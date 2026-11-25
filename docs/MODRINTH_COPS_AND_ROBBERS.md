@@ -1,5 +1,9 @@
 # Cops and Robbers
 
+Rufus, one of the neighborhood kids, wanted to play cops and robbers in Minecraft. So I made him a mod. Then I gave him a badge and made a trailer.
+
+<iframe width="720" height="405" src="https://www.youtube.com/embed/LDPyX4VlTeU" title="Cops and Robbers in Minecraft – Detective Rufus" allowfullscreen></iframe>
+
 Cops and Robbers adds a small playable police-and-bank scenario to Minecraft worlds.
 
 Build a police station, place a bank, patrol in a police cruiser, and chase down robbers before they make off with stolen gold. The mod is designed for family worlds where kids want a clear, playful objective without needing a large quest system.

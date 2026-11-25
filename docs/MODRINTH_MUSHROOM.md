@@ -1,5 +1,7 @@
 # Mushroom the Yorkie
 
+<iframe width="360" height="640" src="https://www.youtube.com/embed/O61UtilABcI" title="Mushroom and the laptop" allowfullscreen></iframe>
+
 **A tiny Yorkie companion with big feelings.**
 
 Mushroom the Yorkie adds one small, loyal dog companion to your Minecraft world. He follows his owner, takes treats and normal food, naps indoors at night, asks to go outside, eats from dog bowls, curls up on a dog bed, fetches a toy ball, does loop-de-loops and barrel rolls when flying with you, and occasionally gets very invested in nearby peaceful animals.
