@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { ensurePlanks, hold, hunt, matchWoolWithDye, placeBeside, retreatFromNearbyMob, stepOut,
-  visible, woolColor } from './expedition-home.mjs';
+  visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 
 const HARNESS = 'mushroom_yorkie:yorkie_harness';
@@ -204,8 +204,9 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
       || player.threats?.some(threat => threat.distance <= 12)
       || Math.hypot(...feet(player).map((coordinate, axis) => coordinate - bed[axis])) > 7) return false;
   const nearby = await action('get_entities', { type: DOG, radius: 10 });
-  const dog = nearby?.entities.find(entity => entity.uuid === uuid && entity.health >= 9 && entity.distance <= 3.6);
+  const dog = nearby?.entities.find(entity => entity.uuid === uuid && entity.health >= 9);
   if (!dog) return false;
+  if (dog.distance > 3.6 && !await waitForForagingCompanion(action, player, dog, 3.6)) return false;
   const here = feet(player);
   const area = await action('get_blocks', { center: here, size: [13, 7, 13], format: 'json' });
   if (!area || area.stats?.unloadedChunks) return false;

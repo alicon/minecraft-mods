@@ -64,6 +64,8 @@ test('camp recall chooses the departure from where the original dog actually sit
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const layouts = [
     { name: 'dog moves before sitting', size: [6, 1], dogX: 0.7, seatedX: 1.9, walk: [[4, 64, 0]] },
+    { name: 'camp reload waits for the original dog to catch up', size: [6, 1], dogX: 0.7, seatedX: 1.9,
+      walk: [[4, 64, 0]], waitForDog: true },
     { name: 'recall stance requires a turn', size: [3, 3], dogX: 0.5, seatedX: 0.5,
       walk: [[2, 64, 0], [2, 64, 2]] },
   ];
@@ -75,13 +77,19 @@ test('camp recall chooses the departure from where the original dog actually sit
     let x = 0;
     let z = 0;
     let sitting = false;
+    let sawDog = false;
     const events = [];
     const steps = [];
     const action = async (name, args) => {
       switch (name) {
-        case 'observe': return { onGround: true, health: 20, position: { x: x + 0.5, y: 64, z: z + 0.5 },
+        case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y: 64, z: z + 0.5 },
           crosshair: { id: dog.id } };
-        case 'get_entities': return { entities: [{ ...dog, distance: Math.hypot(x + 0.5 - dog.pos[0], z) }] };
+        case 'get_entities':
+          if (layout.waitForDog && !sawDog) {
+            sawDog = true;
+            return { entities: [{ ...dog, pos: [9.5, 64, 0.5], distance: 9 }] };
+          }
+          return { entities: [{ ...dog, distance: Math.hypot(x + 0.5 - dog.pos[0], z) }] };
         case 'get_blocks': return { cells: floor };
         case 'get_inventory': return stock();
         case 'select_slot':

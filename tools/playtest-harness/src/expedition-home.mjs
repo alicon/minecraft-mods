@@ -1213,7 +1213,7 @@ export async function forageExpeditionMeal(action, { camp, toward, minimum = 1, 
   return false;
 }
 
-export async function waitForForagingCompanion(action, player, dog) {
+export async function waitForForagingCompanion(action, player, dog, targetDistance = 8) {
   const safeToWait = owner => owner?.inWorld && !owner.dead && owner.onGround && !owner.inWater
     && owner.health >= 14 && !owner.threats?.some(threat => threat.distance <= 12);
   if (!dog || dog.health < 9 || dog.distance > 18 || !safeToWait(player)
@@ -1225,7 +1225,7 @@ export async function waitForForagingCompanion(action, player, dog) {
     const nearby = await action('get_entities', { type: DOG, radius: 24 });
     const original = nearby?.entities.find(entity => entity.uuid === dog.uuid);
     if (!original || original.health < 9 || original.distance > 18) return false;
-    if (original.distance <= 8 && Math.abs(original.pos[1] - owner.position.y) <= 4) return true;
+    if (original.distance <= targetDistance && Math.abs(original.pos[1] - owner.position.y) <= 4) return true;
     if (check < 6) await setTimeout(650);
   }
   return false;

@@ -12,6 +12,7 @@ final class ExpeditionCampRecall {
 	private final Path request;
 	private final Path proof;
 	private String state;
+	private Vec3 settlingAt;
 	private Vec3 seatedAt;
 	private Vec3 ownerAtStay;
 	private Vec3 recallFrom;
@@ -35,8 +36,18 @@ final class ExpeditionCampRecall {
 			double distance = dog.distanceTo(owner);
 			return switch (this.state) {
 				case "ready" -> {
-					if (!dog.isOrderedToSit()) yield null;
-					this.seatedAt = dog.position();
+					if (!dog.isOrderedToSit() || !dog.onGround()) {
+						this.settlingAt = null;
+						yield null;
+					}
+					// A sit order can take effect during a hop. Start the stay check
+					// after Mushroom has landed and held the same position.
+					var grounded = dog.position();
+					if (this.settlingAt == null || grounded.distanceToSqr(this.settlingAt) > 0.0025) {
+						this.settlingAt = grounded;
+						yield null;
+					}
+					this.seatedAt = grounded;
 					this.ownerAtStay = owner.position();
 					yield "seated";
 				}
