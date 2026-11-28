@@ -286,6 +286,39 @@ test('a wool scout without a flock leaves a high ridge on a supported slope', as
   assert.equal(await gatherWool(action, () => assert.fail('A dry route exists')), 'white');
 });
 
+test('a long search without a flock offers a bounded choice between observed dry routes', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  let x = 0;
+  let walks = 0;
+  let picked;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        return { slots: picked && x === picked[0] ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, food: 20, position: { x: x + 0.5, y: 64, z: 0.5 } };
+      case 'get_entities':
+        return { entities: [] };
+      case 'get_blocks':
+        return { cells: Array.from({ length: 25 }, (_, i) => cell(x + i - 12, 63, 0, 'grass_block')) };
+      case 'go_to':
+        assert.ok(++walks <= 13, 'Offer a route choice before continuing indefinitely without a flock');
+        if (picked) assert.deepEqual(args.pos, picked);
+        x = args.pos[0];
+        return { arrived: true, position: [x + 0.5, 64, 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, () => assert.fail('Both routes are dry'), (_, routes, target) => {
+    assert.equal(target, undefined);
+    assert.equal(walks, 12);
+    assert.equal(routes.length, 2);
+    picked = routes[1].pos;
+    return routes[1];
+  }), 'white');
+  assert.equal(walks, 13);
+});
+
 test('a nearly starving player may eat the final mutton and still build the bed once the wool is ready', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, health: 15, food: 6, position: { x: 0.5, y: 64, z: 0.5 } };

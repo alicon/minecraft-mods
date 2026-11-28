@@ -37,6 +37,7 @@ const IRON_RECIPES = [
 ];
 const SWORDS = TOOL_TIERS.map(tier => `minecraft:${tier}_sword`);
 const ARCHER = /:(?:skeleton|stray|bogged|parched|pillager)$/;
+const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
 const CAMP_WORK_END = 11_900;
 const BACKUP_MEAT = {
   'minecraft:chicken': 'minecraft:chicken',
@@ -476,6 +477,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
   let dyeTarget;
   let shelterSteps = 0;
   let stalls = 0;
+  let walksWithoutTarget = 0;
   // The first flock can come into range after several minutes of safe scouting.
   for (let round = 0; round < 400; round++) {
     const inventory = await action('get_inventory');
@@ -612,9 +614,13 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     visited.push(tile);
     let terrain = here.position.y >= 96 ? 'downhill' : 'grass';
     if (target) terrain = target === flower ? 'elevation' : undefined;
-    if (await stepOut(action, here, visited, target?.pos, terrain, rejectedSteps,
-      sheep && target === sheep ? chooseRoute : undefined)
-        || await descendFromCanopy(here)) {
+    const routeChoice = chooseRoute && (sheep && target === sheep
+      || !target && walksWithoutTarget >= SCOUT_WALKS_BEFORE_ROUTE_CHOICE);
+    const moved = await stepOut(action, here, visited, target?.pos, terrain, rejectedSteps,
+      routeChoice ? chooseRoute : undefined);
+    if (target || routeChoice) walksWithoutTarget = 0;
+    else if (moved) walksWithoutTarget++;
+    if (moved || await descendFromCanopy(here)) {
       stalls = 0;
     } else {
       stalls++;
