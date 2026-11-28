@@ -433,7 +433,9 @@ shield in the offhand, and returns to the same seated Mushroom. The server
 checks the mined ore, the player's return above the stair, the equipped
 shield, and the original dog's owner and sit order. In a longer expedition,
 the player can use its first iron for a shield and pack the furnace before
-scouting again for the rest of the kit.
+scouting again for the rest of the kit. Collecting ore or reaching a new dry
+quarry stair renews the search's stall budget. Retracing known stairs and
+companion care alone leave that budget unchanged.
 
 Set `MUSHROOM_EXPEDITION_STAGE=defense` with the same runner for the focused
 native companion protection scenario. The disposable world stages an injured

@@ -2862,6 +2862,47 @@ test('daylight feeding reuses the quarry while a care trip home takes priority',
   }
 });
 
+test('a new dry quarry stair keeps the iron search going after repeated care turns', async () => {
+  const { earnIronKit } = await import('./expedition-home.mjs');
+  const entry = [0, 64, 0];
+  const landing = [1, 63, 0];
+  const next = [2, 62, 0];
+  const pickaxe = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const continued = new Error('Continued working from the new stair');
+  const walks = [];
+  let position = landing;
+  let gameTime = 0;
+  let checks = 0;
+  let savedNewLanding = false;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      const [x, y, z] = position;
+      return { inWorld: true, onGround: true, health: 20, food: 20, gameTime: gameTime += 50,
+        position: { x: x + 0.5, y, z: z + 0.5 } };
+    }
+    if (name === 'get_inventory') return { slots: [pickaxe], mainHand: pickaxe };
+    if (name === 'get_blocks') {
+      return { cells: [cell(0, 63, 0, 'stone'), cell(1, 62, 0, 'granite'), cell(2, 61, 0, 'granite')] };
+    }
+    if (name === 'go_to') {
+      position = args.pos;
+      walks.push(position);
+      return { arrived: true, position };
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(earnIronKit(action, () => assert.fail('No ore to smelt'), { bed: [-20, 64, 0] }, {
+    resumeQuarry: [entry],
+    resumeQuarryLanding: landing,
+    checkCompanion: async () => {
+      if (savedNewLanding) throw continued;
+      if (++checks < 190) return 'regrouped';
+    },
+    saveQuarry: async (_, at) => { if (String(at) === String(next)) savedNewLanding = true; },
+  }), error => error === continued);
+  assert.deepEqual(walks, [next]);
+});
+
 test('a reachable Mushroom eats at the quarry landing before any return climb', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const entry = [0, 64, 0];

@@ -29,6 +29,8 @@ const IRON_INGOT = 'minecraft:iron_ingot';
 export const MAX_IRON_QUARRY_STEPS = 64;
 const IRON_PROSPECTING_Y = 16;
 const MAX_IRON_BRANCH_STEPS = 12;
+const MAX_STALLED_IRON_TURNS = 190;
+const MAX_IRON_TURNS = 760;
 const COAL = 'minecraft:coal';
 const CHARCOAL = 'minecraft:charcoal';
 const SHIELD = 'minecraft:shield';
@@ -2209,6 +2211,7 @@ export async function repeatedQuarryEntrance(action, here, attempts) {
 export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   const stairs = [];
   const protectedGround = new Set();
+  const knownQuarrySteps = new Set();
   const visited = [];
   let quarryLanding;
   let madeBackup = false;
@@ -2251,7 +2254,10 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       quarryLanding = undefined;
     }
     if (quarryLanding) {
-      for (const [x, y, z] of [...stairs, quarryLanding]) protectedGround.add(`${x},${y - 1},${z}`);
+      for (const [x, y, z] of [...stairs, quarryLanding]) {
+        protectedGround.add(`${x},${y - 1},${z}`);
+        knownQuarrySteps.add(`${x},${y},${z}`);
+      }
     }
     await policy.saveQuarry?.(stairs, quarryLanding);
   };
@@ -2261,7 +2267,10 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     if (landing && player?.onGround && player.health >= 14 && feet(player).join(',') === landing.join(',')) {
       stairs.push(...policy.resumeQuarry);
       quarryLanding = landing;
-      for (const [x, y, z] of [...stairs, landing]) protectedGround.add(`${x},${y - 1},${z}`);
+      for (const [x, y, z] of [...stairs, landing]) {
+        protectedGround.add(`${x},${y - 1},${z}`);
+        knownQuarrySteps.add(`${x},${y},${z}`);
+      }
     } else if (policy.reenterQuarry && landing) {
       await reopenQuarry(policy.resumeQuarry, landing);
     } else {
@@ -2301,7 +2310,8 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   let exhaustedQuarries = policy.exhaustedQuarries ?? [];
   let bringFirstIronHome = policy.bringFirstIronHome;
   let productiveQuarry = policy.productiveQuarry;
-  for (let attempt = 0; attempt < 190; attempt++) {
+  let lastProgress = 0;
+  for (let attempt = 0; attempt < MAX_IRON_TURNS && attempt - lastProgress < MAX_STALLED_IRON_TURNS; attempt++) {
     const inventory = await action('get_inventory');
     if (bringFirstIronHome && count(inventory, RAW_IRON)) {
       const route = stairs.length && quarryLanding ? { stairs: [...stairs], landing: quarryLanding } : undefined;
@@ -2426,6 +2436,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     if (usable) {
       const before = mined.size;
       const collected = await mineVisible(action, bed, mined, wanted, drops, protectedGround);
+      if (collected) lastProgress = attempt + 1;
       if (collected || (stairs.length && mined.size > before)) {
         // A broken ore block can open a route to its drop on the next scan.
         misses = 0;
@@ -2494,6 +2505,11 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
           await policy.reportScouting?.('Cut a dry turn around the water to keep the quarry stairs usable.');
         }
         quarryLanding = descent;
+        const step = String(descent);
+        if (!knownQuarrySteps.has(step)) {
+          knownQuarrySteps.add(step);
+          lastProgress = attempt + 1;
+        }
         await policy.saveQuarry?.(stairs, quarryLanding);
         continue;
       }
