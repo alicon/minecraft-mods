@@ -1113,7 +1113,9 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     && Math.abs(entity.pos[1] - player.position.y) < 3);
   if (drop) {
     attempts.drops.add(drop.id);
-    if ((await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 50 }))?.arrived) return;
+    const walk = await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 50 });
+    // A pickup can remove the target entity before movement reports arrival.
+    if (stayNearby || walk?.arrived) return;
   }
   const hostiles = (nearby?.entities ?? []).filter(entity => entity.hostile);
   const safeAround = position => !hostiles.some(threat => Math.hypot(...threat.pos.map((axis, index) =>

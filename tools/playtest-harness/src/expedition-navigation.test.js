@@ -2088,6 +2088,28 @@ test('packing a nearby meal keeps the player and Mushroom together without start
   assert.deepEqual(walked, ['daylight']);
 });
 
+test('a disappearing food drop is checked in inventory before a second nearby hunt', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original-dog', health: 12, distance: 3, pos: [3, 64, 0] };
+  const food = { id: 12, item: { id: 'minecraft:porkchop' }, distance: 2, pos: [2, 64, 0] };
+  const cow = { id: 13, type: 'minecraft:cow', distance: 4, pos: [4, 64, 0] };
+  let portions = 1;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, health: 20, onGround: true, timeOfDay: 2_000, position: { x: 0, y: 64, z: 0 } };
+      case 'get_inventory': return { slots: [{ id: food.item.id, count: portions }] };
+      case 'get_entities': return { entities: args.type === 'mushroom_yorkie:mushroom_yorkie' ? [dog] : [food, cow] };
+      case 'go_to':
+        assert.equal(args.entityId, food.id);
+        portions++;
+        return { arrived: false, reason: 'Entity no longer exists' };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  assert.equal(await forageExpeditionMeal(action, { nearbyCompanion: dog.uuid, minimum: 2 }), true);
+  assert.equal(portions, 2);
+});
+
 test('companion forage checks again after regrouping before looking for food', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const player = { inWorld: true, health: 20, position: { x: 912, y: 72, z: 205 } };
