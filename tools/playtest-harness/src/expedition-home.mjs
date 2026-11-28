@@ -1402,12 +1402,22 @@ export async function climbQuarry(action, pos, chooseEscape) {
       }
     }
     if (pos[1] === here[1] + 1 && Math.abs(pos[0] - here[0]) + Math.abs(pos[2] - here[2]) === 1) {
-      const volume = await action('get_blocks', { center: here, size: [5, 5, 5], format: 'json' });
-      const dry = dryWaypoint(volume.cells, here, [], pos);
-      if (dry?.join(',') === pos.join(',')) choices.jump_step = 'Jump directly onto the verified dry stair.';
+      const volume = await action('get_blocks', { center: here, size: [5, 7, 5], format: 'json' });
+      if (volume && !volume.stats?.unloadedChunks) {
+        const dry = dryWaypoint(volume.cells, here, [], pos);
+        const atExit = ({ x, y, z }) => x === pos[0] && y === pos[1] && z === pos[2];
+        if (String(dry) === String(pos)) choices.jump_step = 'Jump directly onto the verified dry stair.';
+        if (player.onGround && !player.inWater && volume.cells.some(cell => atExit(cell) && cell.b === 'minecraft:dirt_path')) {
+          // The top of a dirt path is inside its block. A recorded landing can be almost two blocks up.
+          const step = uphillScoutingStep(volume.cells, here, pos);
+          if (String(step?.landing) === String(pos) && step.clear.length === 1) {
+            choices.clear_exit_lip = 'Clear the raised dirt path and stand on the solid stair beneath it.';
+          }
+        }
+      }
     }
-    const fallback = choices.clear_headroom ? 'clear_headroom' : choices.jump_step ? 'jump_step'
-      : blocked ? 'clear_leaves' : 'walk_around';
+    const fallback = ['clear_headroom', 'jump_step', 'clear_exit_lip', 'clear_leaves']
+      .find(candidate => choices[candidate]) ?? 'walk_around';
     const choice = chooseEscape ? await chooseEscape(player, {
       attempt: attempt + 1, stepOffset: pos.map((axis, index) => axis - here[index]),
       lastResult: result?.reason ?? 'Player reached the horizontal target but did not land on the step.',
@@ -1416,6 +1426,8 @@ export async function climbQuarry(action, pos, chooseEscape) {
       if ((await breakVisible(action, blocked.slice(1).map(Number)))?.broken) continue;
     } else if (choice === 'clear_headroom' && headroom) {
       if ((await breakVisible(action, headroom))?.broken) continue;
+    } else if (choice === 'clear_exit_lip' && choices.clear_exit_lip) {
+      if ((await breakVisible(action, pos))?.broken) continue;
     } else if (choice === 'jump_step') {
       const yaw = Math.atan2(player.position.x - pos[0] - 0.5, pos[2] + 0.5 - player.position.z) * 180 / Math.PI;
       await action('move', { yaw, forward: true, jump: true, ticks: 6 });

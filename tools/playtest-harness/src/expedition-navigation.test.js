@@ -1157,6 +1157,46 @@ test('a verified flat quarry exit can finish a short move after a false drop war
   assert.ok(nudged);
 });
 
+test('a recorded quarry exit can cut a raised dirt path from a backed stair', async () => {
+  const { climbQuarry } = await import('./expedition-home.mjs');
+  const target = [47, 70, 10];
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 47.5, y: 69, z: 11.3 } };
+  const floor = [
+    { x: 47, y: 68, z: 11, b: 'minecraft:stone' },
+    { x: 47, y: 69, z: 10, b: 'minecraft:dirt' },
+    { x: 47, y: 70, z: 10, b: 'minecraft:dirt_path' },
+  ];
+  for (const unsafe of [false, true]) {
+    let removed = false;
+    let landed = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'go_to': {
+          landed = removed && String(args.pos) === String(target);
+          return landed ? { arrived: true } : { arrived: false,
+            reason: 'blocked by minecraft:dirt at 47,69,10 (feet); break it or go around' };
+        }
+        case 'observe': return landed
+          ? { ...player, position: { x: 47.5, y: 70, z: 10.5 } }
+          : { ...player, crosshair: { pos: target, block: 'minecraft:dirt_path' } };
+        case 'get_blocks': return { cells: [
+          ...floor.filter(cell => !(removed && cell.b === 'minecraft:dirt_path')),
+          ...(unsafe ? [{ x: 48, y: 70, z: 10, b: 'minecraft:lava' }] : []),
+        ] };
+        case 'get_inventory': return { slots: [] };
+        case 'look': return {};
+        case 'break_block':
+          assert.deepEqual(args.pos, target);
+          removed = true;
+          return { broken: true, block: 'minecraft:dirt_path' };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await climbQuarry(action, target), !unsafe);
+    assert.equal(removed, !unsafe);
+  }
+});
+
 test('stronghold scouting walks from half-block footing onto the next slab', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const floor = [
