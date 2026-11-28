@@ -61,6 +61,28 @@ function distance(from, to) {
   return Math.hypot(from.x - to.x, from.y - to.y, from.z - to.z);
 }
 
+async function exerciseMagmaWithoutMat(dimension, dog, owner) {
+  const magma = campAt(4, 5, 230);
+  const start = { x: magma.x + 0.5, y: 231, z: magma.z + 0.5 };
+  dimension.setBlockType(magma, "minecraft:magma");
+  owner.teleport(campAt(12.5, 5.5));
+  dog.teleport(start);
+  await waitFor(() => dog.getProperty(HOME) === "camp"
+    && (Math.floor(dog.location.x) !== magma.x || Math.floor(dog.location.z) !== magma.z),
+  "Mushroom did not leave the magma and hold on safe ground without a camp mat");
+  await system.waitTicks(10);
+  const floor = { x: Math.floor(dog.location.x), y: 230, z: Math.floor(dog.location.z) };
+  if (dog.getProperty(HOME) !== "camp" || dimension.getBlock(floor)?.typeId !== "minecraft:stone"
+    || dog.getComponent("minecraft:health").currentValue <= 0 || dog.getDynamicProperty(CAMP) !== undefined) {
+    throw new Error("Mushroom did not stay alive on cool ground without a camp mat");
+  }
+  owner.teleport({ ...dog.location, x: dog.location.x + 1 });
+  await waitFor(() => dog.getProperty(HOME) === "idle", "The owner could not recall Mushroom from safe footing");
+  dimension.setBlockType(magma, "minecraft:stone");
+  dog.teleport(campAt(7.5, 8.5));
+  console.warn("MUSHROOM_EXPEDITION_MAGMA_WITHOUT_MAT " + dog.id);
+}
+
 async function exerciseRetreat(dimension, dog, owner, guest) {
   const camp = { x: SECOND.x + 0.5, y: SECOND.y, z: SECOND.z + 0.5 };
   const magma = campAt(8, 6, 230);
@@ -169,6 +191,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     const dog = dimension.spawnEntity(YORKIE, campAt(7.5, 8.5));
     await system.waitTicks(6);
     if (!dog.getComponent("minecraft:tameable").tame(owner)) throw new Error("The fixture dog could not be tamed");
+    await exerciseMagmaWithoutMat(dimension, dog, owner);
     const expected = position => JSON.stringify({ dimension: dimension.id, ...position });
     await placeMat(owner, FIRST);
     await waitFor(() => dog.getDynamicProperty(CAMP) === expected(FIRST),

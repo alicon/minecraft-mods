@@ -81,6 +81,13 @@ function holdPosition(dog) {
   if (x || z) dog.applyImpulse({ x: -x, y: 0, z: -z });
 }
 
+function onMagma(entity) {
+  if (!entity.isOnGround) return false;
+  const location = entity.location;
+  const floor = blockAt(entity.dimension, { ...location, y: Math.floor(location.y) - 1 });
+  return floor?.typeId === "minecraft:magma";
+}
+
 function updateRetreat(dog, tick) {
   const owner = dog.getComponent("minecraft:is_tamed")?.tamedToPlayer;
   const holding = dog.getProperty(HOME_GOAL) === "camp";
@@ -91,7 +98,7 @@ function updateRetreat(dog, tick) {
     return;
   }
   const clouds = dragonClouds(dog);
-  const threatened = !outsideClouds(clouds, dog.location) || tick < (state?.hurtUntil ?? 0);
+  const threatened = onMagma(dog) || !outsideClouds(clouds, dog.location) || tick < (state?.hurtUntil ?? 0);
   if (!holding && !threatened) return;
   const retreat = state ?? { nextPlan: 0, route: [] };
   retreats.set(dog.id, retreat);
@@ -108,6 +115,7 @@ function updateRetreat(dog, tick) {
   const arrived = camp && distanceSquared(dog.location, camp) < 0.6 ** 2;
   if (!threatened && (!camp || arrived || !retreat.route.length) && owner?.dimension.id === dog.dimension.id
       && owner.getComponent("minecraft:health")?.currentValue > 0
+      && !onMagma(owner)
       && outsideClouds(clouds, owner.location)
       && distanceSquared(owner.location, dog.location) <= RECALL_RANGE ** 2) {
     dog.triggerEvent(storage("home_idle"));
