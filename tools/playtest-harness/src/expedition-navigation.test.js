@@ -3077,6 +3077,28 @@ test('the iron kit brings carried ore home before smelting it', async () => {
   assert.deepEqual(actions, ['get_inventory', 'get_inventory']);
 });
 
+test('the shielded miner returns to the quarry that yielded iron before opening another', async () => {
+  const { earnIronKit } = await import('./expedition-home.mjs');
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const shield = { id: 'minecraft:shield', slot: 40, count: 1, maxDamage: 336 };
+  const meal = { id: 'minecraft:mutton', slot: 3, count: 1 };
+  const returned = new Error('Started by retracing the productive route');
+  const previous = { stairs: [[10, 64, 0]], landing: [11, 63, 0], trail: [[0, 64, 0], [10, 64, 0]] };
+  const action = async name => {
+    if (name === 'get_inventory') return { slots: [pick, shield, meal], mainHand: pick };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20,
+      timeOfDay: 1_000, gameTime: 25_000, position: { x: 0.5, y: 64, z: 0.5 }, threats: [] };
+    assert.fail(`Unexpected action before returning to the productive quarry: ${name}`);
+  };
+  await assert.rejects(earnIronKit(action, () => assert.fail('No ore to smelt'), { bed: [0, 64, 0] }, {
+    productiveQuarry: previous,
+    approachProductiveQuarry: async route => {
+      assert.deepEqual(route, previous);
+      throw returned;
+    },
+  }), error => error === returned);
+});
+
 test('an empty quarry at the main ore level opens a supported horizontal branch', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const { quarryStep } = await import('./expedition-navigation.mjs');

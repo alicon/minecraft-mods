@@ -225,13 +225,14 @@ export function groundedScoutingTrail(trace) {
   return trail;
 }
 
-export function campOutboundTrail(trace, bed, { beforeIron = false } = {}) {
+export function campOutboundTrail(trace, bed, { beforeIron = false, through } = {}) {
   const trail = [];
   for (const { action, observation } of completeActionRows(trace)) {
     if (beforeIron && action === 'get_inventory' && observation?.slots?.some(stack => stack.id === 'minecraft:raw_iron')) break;
     if (action !== 'observe') continue;
     const point = groundedOverworldPoint(observation);
     if (!point) continue;
+    if (through && String(point) === String(through) && trail.length) return [...trail, point];
     if (Math.hypot(...point.map((value, index) => value - bed[index])) <= 4) {
       trail.splice(0, trail.length, point);
       continue;
@@ -244,7 +245,7 @@ export function campOutboundTrail(trace, bed, { beforeIron = false } = {}) {
     if (previous >= 0) trail.splice(previous + 1);
     else if (Math.hypot(...point.map((value, index) => value - trail.at(-1)[index])) >= 5) trail.push(point);
   }
-  return trail;
+  return through ? [] : trail;
 }
 
 export function companionRegroupTrail(trace, uuid) {
@@ -269,7 +270,9 @@ export function companionRegroupTrail(trace, uuid) {
   return trail;
 }
 
-export async function returnToCampWithCompanion(action, uuid, bed, trail = [], { report, regroupTrail = [] } = {}) {
+export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
+  report, regroupTrail = [], optionalDestination,
+} = {}) {
   let lastSeen;
   const protectCompanion = report && (async player => {
     const dogs = await action('get_entities', { type: DOG, radius: 128 });
@@ -292,7 +295,7 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
   if (protectCompanion) await protectCompanion(await action('observe'));
   let start = await withCompanion(action, OVERWORLD, uuid);
   if (report && careReturnNeedsCover(start, bed)) {
-    await report('The route back is long and it is getting dark. Wait for daylight before travelling with Mushroom.');
+    await report('It is getting dark before a long walk. Wait for daylight before travelling with Mushroom.');
     await waitForDaylightRecovery(action, bed, report, protectCompanion);
     start = await withCompanion(action, OVERWORLD, uuid);
   }
@@ -324,9 +327,12 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
   }
   const steps = Math.min(180, Math.ceil(horizontalDistance(start.position, camp)) + 35);
   const reached = await travelToward(action, camp, atCamp, steps, travel);
+  if (!reached && optionalDestination) return null;
   assert.ok(reached, 'The player could not find a dry route back to the expedition bed');
   for (let check = 0; check < 16; check++) {
     const owner = await action('observe');
+    if (optionalDestination && owner?.inWorld && owner.dimension === OVERWORLD
+        && !owner.dead && !atCamp(owner.position)) return null;
     assert.ok(owner?.inWorld && owner.dimension === OVERWORLD && !owner.dead && atCamp(owner.position),
       'The player moved away from the camp during reunification');
     const dogs = await action('get_entities', { type: DOG, radius: 24 });
@@ -334,6 +340,7 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
     if (dog && Math.hypot(dog.pos[0] - camp.x, dog.pos[1] - bed[1], dog.pos[2] - camp.z) <= 8) return { owner, dog };
     await setTimeout(250);
   }
+  if (optionalDestination) return null;
   throw new Error('The original Mushroom did not arrive beside the expedition bed');
 }
 

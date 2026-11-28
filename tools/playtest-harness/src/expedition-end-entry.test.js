@@ -101,6 +101,8 @@ test('the ore return trail contains grounded outbound observations and ends at t
   const waypoints = [[0, 64, 0], [6, 64, 0], [13, 64, 0]];
   assert.deepEqual(campOutboundTrail(trace, home, { beforeIron: true }), waypoints);
   assert.deepEqual(campOutboundTrail(trace, home), [...waypoints, [88, 64, 0]]);
+  assert.deepEqual(campOutboundTrail(trace, home, { beforeIron: true, through: [13, 64, 0] }), waypoints);
+  assert.deepEqual(campOutboundTrail(trace, home, { beforeIron: true, through: [88, 64, 0] }), []);
 });
 
 test('the camp return drops quarry excursions when the player revisits the same ground', async () => {

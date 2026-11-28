@@ -268,6 +268,11 @@ The first mined iron goes back to the camp bed before smelting. Both trips
 can retrace grounded positions recorded on the outbound path. The iron trip
 uses positions from before the first ore pickup. The trace records the
 original dog, the player's position at the bed, and any raw iron brought back.
+If that ore came from a quarry, the controller remembers the observed
+approach and its supported stairs. With an equipped shield and a meal
+reserved for Mushroom, it tries that route before opening a new quarry.
+It verifies the route on foot and resumes scouting if the entrance or
+stairs can no longer be reached.
 After a meal when it is safe to keep mining, the player checks and retraces the
 existing quarry stairs before extending them. A return to camp takes priority
 when Mushroom or the player needs more care.
@@ -295,7 +300,7 @@ A closed test world can be continued at the iron phase with
 failure, the launcher preserves the generated world in the report's
 `saved-world` directory if it exists. Keep the closed save under
 `build/playtest-reports`. Make a JSON manifest containing the absolute
-`source` directory, the `seed`, the `owner` and `dog` UUIDs, and a `camp`
+`source` directory, the `seed` as a decimal string, the `owner` and `dog` UUIDs, and a `camp`
 object with the `bed` and `table` block coordinates. Start the ordinary
 runner with the manifest path and the `iron`, `nether`, `nether-powder`,
 `stronghold`, or `expedition` stage. The client opens a copy and verifies

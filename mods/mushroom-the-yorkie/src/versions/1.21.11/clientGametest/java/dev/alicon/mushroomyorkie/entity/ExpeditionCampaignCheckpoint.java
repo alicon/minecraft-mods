@@ -70,7 +70,7 @@ final class ExpeditionCampaignCheckpoint {
 			try {
 				var manifest = new JsonObject();
 				manifest.addProperty("source", snapshot.resolve("world").toString());
-				manifest.addProperty("seed", owner.level().getSeed());
+				manifest.addProperty("seed", Long.toString(owner.level().getSeed()));
 				manifest.addProperty("owner", ownerId.toString());
 				manifest.addProperty("dog", dogId.toString());
 				campaign.remove("bridgeFingerprint");

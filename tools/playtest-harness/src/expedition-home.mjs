@@ -2265,13 +2265,15 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   let foodSighting;
   let exhaustedQuarries = policy.exhaustedQuarries ?? [];
   let bringFirstIronHome = policy.bringFirstIronHome;
+  let productiveQuarry = policy.productiveQuarry;
   for (let attempt = 0; attempt < 190; attempt++) {
     const inventory = await action('get_inventory');
     if (bringFirstIronHome && count(inventory, RAW_IRON)) {
+      const route = stairs.length && quarryLanding ? { stairs: [...stairs], landing: quarryLanding } : undefined;
       await leaveQuarry(action, stairs, policy);
       stairs.length = 0;
       await policy.saveQuarry?.([]);
-      await bringFirstIronHome();
+      productiveQuarry = await bringFirstIronHome(route);
       bringFirstIronHome = undefined;
       continue;
     }
@@ -2372,6 +2374,18 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
         inventory, visited, true);
       plan = ironKitPlan(await action('get_inventory'), policy);
       misses = 0;
+      continue;
+    }
+    if (productiveQuarry && policy.approachProductiveQuarry && !stairs.length
+        && inventory.slots.some(stack => stack.slot === 40 && stack.id === SHIELD && durability(stack) > 0)
+        && player.onGround && !player.inWater && player.health >= 16 && player.food >= 16
+        && dogMealCount(inventory) >= 1 && !isBedtime(player)) {
+      if (await policy.approachProductiveQuarry(productiveQuarry)) {
+        await reopenQuarry(productiveQuarry.stairs, productiveQuarry.landing);
+        if (stairs.length) await policy.reportScouting?.('Retraced the supported stairs into the quarry that yielded iron.');
+      }
+      await policy.forgetProductiveQuarry?.();
+      productiveQuarry = undefined;
       continue;
     }
     if (usable) {
@@ -2479,10 +2493,11 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       await policy.reportScouting?.('Two blocked approaches. Looking for a different opening.');
     }
   }
+  const route = stairs.length && quarryLanding ? { stairs: [...stairs], landing: quarryLanding } : undefined;
   await leaveQuarry(action, stairs, policy);
   await policy.saveQuarry?.([]);
   const materials = await action('get_inventory');
-  if (bringFirstIronHome && count(materials, RAW_IRON)) await bringFirstIronHome();
+  if (bringFirstIronHome && count(materials, RAW_IRON)) await bringFirstIronHome(route);
   assert.ok(count(materials, RAW_IRON) >= plan.requiredOre, 'Could not earn enough reachable iron ore for the expedition kit');
   await craftIronKit(action, craft, plan.recipes, plan.requiredOre, materials, visited, false);
 }

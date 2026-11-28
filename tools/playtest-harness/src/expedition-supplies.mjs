@@ -788,6 +788,12 @@ async function runExpedition(start, stage) {
     checkpoint = { owner: start.name, gameTime: start.gameTime, bridgeFingerprint, stage, phase: 'starter' };
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
+  const productiveQuarry = checkpoint.productiveQuarry;
+  assert.ok(productiveQuarry === undefined || (Array.isArray(productiveQuarry.stairs)
+    && productiveQuarry.stairs.length > 0 && productiveQuarry.stairs.length <= MAX_IRON_QUARRY_STEPS
+    && productiveQuarry.stairs.every(blockPosition) && blockPosition(productiveQuarry.landing)
+    && campTrail(productiveQuarry.trail)
+    && String(productiveQuarry.trail.at(-1)) === String(productiveQuarry.stairs[0])), 'Invalid productive quarry route');
   await action('set_reflexes', { chargeRanged: false });
   if (checkpoint.phase === 'starter') {
     await narrate('Objective', 'Collect wood and make the starter tools.');
@@ -998,8 +1004,26 @@ async function runExpedition(start, stage) {
         await writeCheckpoint(checkpoint);
       };
     }
+    policy.productiveQuarry = productiveQuarry;
+    policy.approachProductiveQuarry = async route => {
+      const entrance = route.stairs[0];
+      await narrate('Objective', 'Use the shield and the known dry route to return to the quarry that yielded iron.');
+      const trace = await recentActions();
+      const arrived = await returnToCampWithCompanion(action, checkpoint.dog, entrance, [...route.trail].reverse(), {
+        report: message => narrate('Decision', message, 15_000),
+        regroupTrail: companionRegroupTrail(trace, checkpoint.dog),
+        optionalDestination: true,
+      });
+      if (!arrived || dogMealCount(await action('get_inventory')) < 1) return false;
+      await narrate('Result', 'Reached the productive quarry entrance with the original Mushroom.');
+      return true;
+    };
+    policy.forgetProductiveQuarry = async () => {
+      delete checkpoint.productiveQuarry;
+      if (saveProgress) await writeCheckpoint(checkpoint);
+    };
     if (!checkpoint.firstIronHome) {
-      policy.bringFirstIronHome = async () => {
+      policy.bringFirstIronHome = async route => {
         await narrate('Objective', 'Bring the first mined iron back to camp with Mushroom.');
         const trace = await recentActions();
         const bed = checkpoint.camp.bed;
@@ -1013,12 +1037,17 @@ async function runExpedition(start, stage) {
           .reduce((total, stack) => total + stack.count, 0);
         assert.ok(rawIron > 0, 'The first raw iron must still be in the player inventory at camp');
         checkpoint.firstIronHome = true;
+        if (route) {
+          const trailToEntrance = campOutboundTrail(trace, bed, { beforeIron: true, through: route.stairs[0] });
+          if (trailToEntrance.length) checkpoint.productiveQuarry = { ...route, trail: trailToEntrance };
+        }
         if (saveProgress) await writeCheckpoint(checkpoint);
         if (campaignSaves) await requestCampaignView('04-first-iron-back-at-camp');
         console.log(JSON.stringify({ at: new Date().toISOString(), action: 'first_iron_home',
           rawIron, dog: checkpoint.dog, dogHealth: dog.health, dogPosition: dog.pos,
           player: owner.position, camp: checkpoint.camp.bed, gameTime: owner.gameTime }));
         await narrate('Result', 'Returned to the bed with the first raw iron and the original living Mushroom.');
+        return checkpoint.productiveQuarry;
       };
     }
     const restoreAutoEat = (await action('set_reflexes'))?.autoEat;
