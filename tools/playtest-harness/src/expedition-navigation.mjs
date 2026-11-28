@@ -161,8 +161,12 @@ export function nearestCover(cells, start) {
   for (const { x, y, z, b } of cells) {
     const feetY = y + 1;
     if (!SHELTER_BLOCK.test(b) || Math.abs(feetY - start[1]) > 2
-        || !gap(at(x, feetY, z)) || !gap(at(x, feetY + 1, z)) || !solid(x, feetY + 2, z)) continue;
-    const walls = CARDINAL.filter(([dx, dz]) => solid(x + dx, feetY, z + dz) && solid(x + dx, feetY + 1, z + dz));
+        || !gap(at(x, feetY, z)) || !gap(at(x, feetY + 1, z))) continue;
+    const lowRoof = solid(x, feetY + 2, z);
+    // A quarry staircase needs extra headroom for jumps, but can still provide cover.
+    if (!lowRoof && (!gap(at(x, feetY + 2, z)) || !solid(x, feetY + 3, z))) continue;
+    const walls = CARDINAL.filter(([dx, dz]) => solid(x + dx, feetY, z + dz) && solid(x + dx, feetY + 1, z + dz)
+      && (lowRoof || solid(x + dx, feetY + 2, z + dz)));
     if (walls.length < 2 || walls.length === 4) continue;
     const pos = [x, feetY, z];
     candidates.push({ pos, travel: distance(start, pos) + Math.abs(feetY - start[1]) });

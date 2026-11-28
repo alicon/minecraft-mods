@@ -1465,6 +1465,7 @@ async function takeCover(action, threats = []) {
   if (!player?.inWorld || player.dead || player.timeOfDay < 12_000 || player.timeOfDay >= 23_500) return false;
   const center = feet(player);
   const area = await action('get_blocks', { center, size: [19, 9, 19], format: 'json' });
+  if (!area || area.stats?.unloadedChunks) return false;
   const cover = nearestCover(area.cells, center);
   if (!cover) return false;
   const visited = [];
@@ -1475,7 +1476,8 @@ async function takeCover(action, threats = []) {
     const tile = feet(position);
     if (tile.join(',') === cover.join(',')) return true;
     visited.push(tile);
-    await stepOut(action, position, visited, cover, undefined, rejected, undefined, threats.length ? threats : undefined);
+    if (!await stepOut(action, position, visited, cover, undefined, rejected, undefined, threats.length ? threats : undefined,
+      90, { exactTargets: [cover] })) return false;
   }
   return false;
 }

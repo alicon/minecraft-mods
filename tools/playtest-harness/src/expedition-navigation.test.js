@@ -399,6 +399,27 @@ test('a skeleton in shooting range interrupts an exposed daylight wait before it
   assert.ok(escaped);
 });
 
+test('cover across an impassable gap does not draw the owner away from the dog', async () => {
+  const { waitForDaylightRecovery } = await import('./expedition-home.mjs');
+  const floor = [0, 1, 2, 4].map(x => cell(x, 63, 0, 'stone'));
+  const cover = [cell(4, 66, 0), cell(5, 64, 0), cell(5, 65, 0), cell(4, 64, 1), cell(4, 65, 1)];
+  let lookedForRoute = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: lookedForRoute ? 20 : 18_000,
+        gameTime: 35_500, position: { x: 0.5, y: 64, z: 0.5 }, threats: [] };
+      case 'get_blocks':
+        if (args.size[0] === 17) lookedForRoute = true;
+        return { cells: [...floor, ...cover] };
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [] };
+      default: assert.fail(`Unexpected action toward unreachable cover: ${name}`);
+    }
+  };
+  await waitForDaylightRecovery(action, [50, 64, 0], () => {});
+  assert.ok(lookedForRoute);
+});
+
 test('a wounded owner faces the archer with an offhand shield before taking a step toward Mushroom', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const archer = { id: 69, type: 'minecraft:skeleton', distance: 14 };
@@ -610,6 +631,18 @@ test('night cover requires headroom, a solid roof, and a way out', async () => {
   assert.equal(nearestCover([...alcove, cell(3, 1, 0, 'lava')], [0, 1, 0]), null);
   assert.equal(nearestCover([...alcove, cell(2, 1, 0), cell(2, 2, 0), cell(3, 1, -1), cell(3, 2, -1)],
     [0, 1, 0]), null);
+});
+
+test('a sheltered stair does not send the player farther from Mushroom for a lower ceiling', async () => {
+  const { nearestCover } = await import('./expedition-navigation.mjs');
+  const stair = [337, 41, 119];
+  const walls = [-1, 1].flatMap(dx => [0, 1, 2].map(dy => cell(337 + dx, 41 + dy, 119, 'andesite')));
+  const passage = [cell(337, 40, 119, 'stone'), cell(337, 44, 119, 'andesite'), ...walls];
+  const distantRoof = [cell(331, 42, 121), cell(331, 45, 121), cell(330, 43, 121), cell(330, 44, 121),
+    cell(331, 43, 122), cell(331, 44, 122)];
+  assert.deepEqual(nearestCover([...passage, ...distantRoof], stair), stair);
+  assert.deepEqual(nearestCover([...passage.filter(block => !(block.x === 338 && block.y === 43)), ...distantRoof], stair),
+    [331, 43, 121]);
 });
 
 test('a fire interruption stops further mining and walks away from the lava', async () => {
