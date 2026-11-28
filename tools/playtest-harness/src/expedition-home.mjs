@@ -586,7 +586,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
   throw new Error('Sheep search ended before earning three matching wool blocks');
 }
 
-export async function placeBeside(action, item, { avoidColumns = [] } = {}) {
+export async function placeBeside(action, item, { avoidColumns = [], required = true } = {}) {
   await hold(action, item);
   let player = await action('observe');
   if (item === 'minecraft:crafting_table' && player.inWater) {
@@ -623,7 +623,7 @@ export async function placeBeside(action, item, { avoidColumns = [] } = {}) {
     }
     await hold(action, item);
   }
-  throw new Error(`No nearby supported position for ${item}`);
+  if (required) throw new Error(`No nearby supported position for ${item}`);
 }
 
 export async function collectDroppedLog(action, log, maxTicks = 55) {
@@ -1912,16 +1912,22 @@ export async function earnIronKit(action, craft, { bed }, policy = {}) {
   const visited = [];
   let quarryLanding;
   let madeBackup = false;
-  const makePickaxe = async (avoidColumns = []) => {
+  const makePickaxe = async (avoidColumns = [], required = true) => {
     await ensurePlanks(action, craft, 6);
-    await craft('minecraft:crafting_table', 1);
+    const stock = await action('get_inventory');
+    if (!count(stock, 'minecraft:crafting_table')) await craft('minecraft:crafting_table', 1);
     if (count(await action('get_inventory'), 'minecraft:stick') < 2) await craft('minecraft:stick', 4);
-    const toolTable = await placeBeside(action, 'minecraft:crafting_table', { avoidColumns });
-    await openCampTable(action, toolTable, visited);
+    const toolTable = await placeBeside(action, 'minecraft:crafting_table', { avoidColumns, required });
+    if (required) await openCampTable(action, toolTable, visited);
+    else if (!toolTable || (await action('interact_block', { pos: toolTable }))?.screenOpened !== 'CraftingScreen') {
+      await hold(action, STONE_PICKAXE);
+      return;
+    }
     await craft(STONE_PICKAXE, 1);
     await action('stop', { closeScreen: true });
     await hold(action, STONE_PICKAXE);
     madeBackup = true;
+    return true;
   };
   const reopenQuarry = async (route, landing) => {
     const stock = await action('get_inventory');
@@ -2007,7 +2013,8 @@ export async function earnIronKit(action, craft, { bed }, policy = {}) {
     if (wanted.size && !count(inventory, COAL) && !count(inventory, CHARCOAL)) wanted.add('minecraft:coal_ore');
     if (!wanted.size) break;
     const picks = inventory.slots.filter(stack => stack.id === STONE_PICKAXE);
-    const usable = picks.some(pick => durability(pick) > 8);
+    const usablePicks = picks.filter(pick => durability(pick) > 8);
+    const usable = usablePicks.length > 0;
     if (usable && (inventory.mainHand?.id !== STONE_PICKAXE || durability(inventory.mainHand) <= 8)) {
       await hold(action, STONE_PICKAXE);
     }
@@ -2141,6 +2148,23 @@ export async function earnIronKit(action, craft, { bed }, policy = {}) {
     if (!rejectedEntrance && usable && stairs.length < MAX_IRON_QUARRY_STEPS
         && player.position.y > IRON_PROSPECTING_Y && (stairs.length || work === 'quarry')) {
       const opening = stairs.length === 0;
+      const stepsToIron = Math.min(MAX_IRON_QUARRY_STEPS, here[1] - IRON_PROSPECTING_Y);
+      // A stair through solid rock can require three cuts. Keep the last eight uses for getting out.
+      if (opening && player.onGround && !player.inWater && !madeBackup && usablePicks.length === 1
+          && durability(usablePicks[0]) - 8 < 3 * stepsToIron && count(inventory, COBBLESTONE) >= 3) {
+        const wood = inventory.slots.reduce((planks, item) => {
+          if (item.id.endsWith('_planks')) return planks + item.count;
+          if (item.id.endsWith('_log')) return planks + 4 * item.count;
+          return planks;
+        }, 0);
+        if (wood >= 6) {
+          const area = await action('get_blocks', { center: here, size: [7, 7, 7], format: 'json' });
+          const firstStair = area && quarryStep(area.cells, here, bed, stairs);
+          if (firstStair && await makePickaxe([here, firstStair.landing], false)) {
+            await policy.reportScouting?.('Made a spare stone pickaxe before starting the deep quarry.');
+          }
+        }
+      }
       const descent = await descendQuarry(action, player, bed, stairs, protectedGround);
       if (Array.isArray(descent)) {
         if (opening) await policy.reportScouting?.('Started a supported staircase after scouting for exposed iron.');

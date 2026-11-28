@@ -2386,6 +2386,68 @@ test('reentering a quarry can recover from drift across dry footing', async () =
   }
 });
 
+test('a long quarry starts with a spare pick when materials and dry workspace are available', async () => {
+  const { earnIronKit } = await import('./expedition-home.mjs');
+  for (const [height, workspace, expectedSpare] of [[64, true, true], [35, true, false], [64, false, false]]) {
+    const entered = new Error('Recorded the opening quarry stair');
+    const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131, damage: 18 };
+    const table = { id: 'minecraft:crafting_table', slot: 4, count: 1 };
+    const slots = [pick, { id: 'minecraft:cobblestone', slot: 1, count: 16 },
+      { id: 'minecraft:oak_planks', slot: 2, count: 6 }, { id: 'minecraft:stick', slot: 3, count: 2 }];
+    let at = [0, height, 0];
+    let mainHand = pick;
+    let firstStair;
+    const crafted = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, gameTime: 100,
+          timeOfDay: 100, position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 } };
+        case 'get_inventory': return { slots, mainHand };
+        case 'get_blocks': {
+          const [x, y, z] = at;
+          if (args.size[0] === 7) {
+            firstStair = [x + 1, y - 1, z];
+            return { cells: [cell(x, y - 1, z, 'stone'), cell(x + 1, y - 2, z, 'stone')] };
+          }
+          if (args.size[1] === 5) return { cells: workspace ? [cell(x, y - 1, z + 2, 'stone')] : [] };
+          return { cells: Array.from({ length: 21 }, (_, i) => cell(x - 10 + i, y - 1, z, 'stone')) };
+        }
+        case 'select_slot': mainHand = slots.find(stack => stack.slot === args.slot); return { mainHand };
+        case 'place_block':
+          assert.ok(workspace);
+          assert.notDeepEqual(args.pos, firstStair);
+          return { placed: true, blockAtPos: table.id };
+        case 'interact_block': return { screenOpened: 'CraftingScreen' };
+        case 'stop': return {};
+        case 'go_to': {
+          if (args.pos[1] < height) {
+            assert.deepEqual(args.pos, firstStair);
+            assert.equal(slots.filter(item => item.id === pick.id).length, expectedSpare ? 2 : 1);
+          }
+          at = args.pos;
+          return { arrived: true, position: at };
+        }
+        default: assert.fail(name);
+      }
+    };
+    const craft = async item => {
+      crafted.push(item);
+      if (item === table.id) slots.push(table);
+      else if (item === pick.id) slots.push({ ...pick, slot: 5, damage: 0 });
+      else assert.fail(item);
+    };
+    await assert.rejects(earnIronKit(action, craft, { bed: [-50, height, 0] }, {
+      chooseWork: async () => 'quarry',
+      saveQuarry: async ([entry], landing) => {
+        assert.equal(entry[1], height);
+        assert.deepEqual(landing, firstStair);
+        throw entered;
+      },
+    }), error => error === entered);
+    assert.deepEqual(crafted, expectedSpare ? [table.id, pick.id] : workspace ? [] : [table.id]);
+  }
+});
+
 test('an open iron quarry can continue past the old height and staircase limits', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const pickaxe = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
