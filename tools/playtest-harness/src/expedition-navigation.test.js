@@ -1361,6 +1361,38 @@ test('an escape between two clouds avoids both centers', async () => {
   assert.notEqual(escaped[2], 0);
 });
 
+test('timber scouting continues toward an observed tree while the route gets closer', async () => {
+  const { ensurePlanks } = await import('./expedition-home.mjs');
+  const tree = [24, 64, 0];
+  let x = 0;
+  let aimed = false;
+  let stock = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: stock };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y: 64, z: 0.5 },
+        crosshair: aimed ? { block: 'minecraft:oak_log', pos: tree } : undefined };
+      case 'scan_blocks': return { matches: args.radius === 32 || x >= 13 ? [{ name: 'minecraft:oak_log', positions: [tree] }] : [] };
+      case 'get_blocks': return { cells: [cell(x, 63, 0), cell(x + 1, 63, 0)] };
+      case 'go_to':
+        x = args.pos[0];
+        return { arrived: true, position: [x + 0.5, 64, 0.5] };
+      case 'look': aimed = true; return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, tree);
+        stock = [{ id: 'minecraft:oak_log', count: 1 }];
+        return { broken: true };
+      case 'get_entities': return { entities: [] };
+      default: assert.fail(name);
+    }
+  };
+  await ensurePlanks(action, async item => {
+    assert.equal(item, 'minecraft:oak_planks');
+    stock = [{ id: item, count: 4 }];
+  }, 2);
+  assert.equal(x, tree[0]);
+});
+
 test('timber collection clears leaves blocking the walk and the mining crosshair', async () => {
   const { ensurePlanks } = await import('./expedition-home.mjs');
   const entrance = [1, 65, 0];

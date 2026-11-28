@@ -703,24 +703,35 @@ async function harvestReachableLog(action, camp, timberSite) {
   const initial = (await action('observe')).position;
   const remembered = timberSite && Math.hypot(timberSite[0] - initial.x, timberSite[2] - initial.z) <= 48
     && Math.abs(timberSite[1] - initial.y) <= 10 ? timberSite : undefined;
-  const searchLimit = timberSite ? 32 : 8;
+  const maxScouting = 32;
+  const searchLimit = timberSite ? maxScouting : 8;
   let candidates = candidatesFrom(await action('scan_blocks', scan), initial);
   let scouting = 0;
+  let distantTree;
   for (let attempt = 0; attempt < 8; attempt++) {
     while (!candidates.length) {
       const player = await action('observe');
       candidates = candidatesFrom(await action('scan_blocks', scan), player.position);
       if (candidates.length) break;
-      if (camp || scouting++ >= searchLimit || !player.inWorld || player.dead || player.health < 8) return;
-      if (!await retreatFromNearbyMob(action, player, visited, rejected)) {
-        const wider = await action('scan_blocks', { ...scan, radius: 32 });
-        const { x, y, z } = player.position;
-        const target = candidatesFrom(wider, player.position)[0]?.pos
-          ?? (remembered && Math.hypot(remembered[0] - x, remembered[2] - z) > 8 ? remembered : undefined);
-        visited.push(feet(player));
-        const terrain = !target && timberSite && y >= 88 ? 'downhill' : 'surface';
-        if (!await stepOut(action, player, visited, target, terrain, rejected)) return;
+      if (camp || scouting++ >= maxScouting || !player.inWorld || player.dead || player.health < 8) return;
+      if (await retreatFromNearbyMob(action, player, visited, rejected)) {
+        if (scouting >= searchLimit) return;
+        continue;
       }
+      const wider = await action('scan_blocks', { ...scan, radius: 32 });
+      const { x, y, z } = player.position;
+      const tree = candidatesFrom(wider, player.position)[0]?.pos;
+      if (tree) {
+        const distance = Math.hypot(tree[0] + 0.5 - x, tree[1] + 0.5 - y - 1.62, tree[2] + 0.5 - z);
+        if (String(distantTree?.pos) !== String(tree) || distance < distantTree.best - 0.75) {
+          distantTree = { pos: tree, best: distance, stalled: 0 };
+        } else distantTree.stalled++;
+      }
+      if (scouting > searchLimit && (!tree || distantTree.stalled >= 3)) return;
+      const target = tree ?? (remembered && Math.hypot(remembered[0] - x, remembered[2] - z) > 8 ? remembered : undefined);
+      visited.push(feet(player));
+      const terrain = !target && timberSite && y >= 88 ? 'downhill' : 'surface';
+      if (!await stepOut(action, player, visited, target, terrain, rejected)) return;
     }
     const tree = candidates.shift();
     attempted.add(String(tree.pos));
