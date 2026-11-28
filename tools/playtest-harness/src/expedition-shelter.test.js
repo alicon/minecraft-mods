@@ -97,3 +97,26 @@ test('an open door that blocks the walker at its hinge can be crossed on centere
   assert.deepEqual(moves, [0, -90]);
   assert.equal(open, false);
 });
+
+test('a player halfway through a doorway settles before retrying a timed-out walk', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  let observations = 0;
+  let exited = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'go_to': return { arrived: false, reason: 'timed out 0.99 blocks away' };
+      case 'observe':
+        observations++;
+        return { onGround: observations > 1,
+          position: { x: exited ? 0.5 : 1.49, y: observations === 1 ? 64.97 : 64, z: 0.54 } };
+      case 'move':
+        assert.ok(observations > 1);
+        assert.equal(args.yaw, 90);
+        exited = true;
+        return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await leaveShelter(action, { door, entrance }), true);
+  assert.ok(exited);
+});

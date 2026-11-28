@@ -1,3 +1,4 @@
+import { setTimeout } from 'node:timers/promises';
 import { hasDrySupport, hasPlacedBed } from './expedition-navigation.mjs';
 
 const BEDS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray',
@@ -74,7 +75,8 @@ export async function leaveShelter(action, { door, entrance }) {
 async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
   const walk = async () => {
     const result = await action('go_to', { pos, stopDistance, maxTicks });
-    return result?.arrived || (result?.reason?.includes('_door at') && await walkCenteredDoorway(action, door, pos));
+    const couldBeDoorway = result?.reason?.includes('_door at') || result?.reason?.startsWith('timed out');
+    return result?.arrived || (couldBeDoorway && await walkCenteredDoorway(action, door, pos));
   };
   return Boolean(await walk() || (await useShelterDoor(action, door) && await walk()));
 }
@@ -83,9 +85,14 @@ async function walkCenteredDoorway(action, [doorX, height, doorZ], [targetX, , t
   const acrossX = targetX !== doorX;
   for (let attempt = 0; attempt < 7; attempt++) {
     const player = await action('observe');
-    if (!player?.onGround || player.inWater || !player.position) return false;
+    if (!player?.position || player.inWater) return false;
     const { x, y, z } = player.position;
-    if (Math.hypot(x - doorX - 0.5, z - doorZ - 0.5) > 2.8 || Math.abs(y - height) > 1.1) return false;
+    if (Math.hypot(x - doorX - 0.5, z - doorZ - 0.5) > 2.8 || Math.abs(y - height) > 2) return false;
+    if (!player.onGround) {
+      await setTimeout(150);
+      continue;
+    }
+    if (Math.abs(y - height) > 1.1) return false;
     if (Math.floor(x) === targetX && Math.floor(z) === targetZ) return true;
     const across = acrossX ? doorZ + 0.5 - z : doorX + 0.5 - x;
     // An open door can still block the player near its hinge. Center before moving through.
