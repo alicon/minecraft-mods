@@ -36,7 +36,7 @@ const IRON_RECIPES = [
   ['minecraft:iron_pickaxe', 3], ['minecraft:bucket', 3], [SHIELD, 1],
 ];
 const SWORDS = TOOL_TIERS.map(tier => `minecraft:${tier}_sword`);
-const ARCHER = /:(?:skeleton|stray|bogged|parched)$/;
+const ARCHER = /:(?:skeleton|stray|bogged|parched|pillager)$/;
 const CAMP_WORK_END = 11_900;
 const BACKUP_MEAT = {
   'minecraft:chicken': 'minecraft:chicken',
@@ -213,6 +213,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
   const visited = [];
   const rejectedSteps = new Set();
   let blockedApproaches = 0;
+  let plantClearances = 0;
   for (let hit = 0; hit < 12;) {
     if (canContinue && !await canContinue()) return false;
     const present = (await action('get_entities', { type: animal.type, radius: 16 })).entities
@@ -220,10 +221,17 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     if (!present) return false;
     const movement = await action('go_to', { entityId: animal.id, stopDistance: 1.65, maxTicks: 40 });
     // The movement tolerance is tighter than the native attack reach.
-    if (!await visible(action, animal.id)) {
-      if (++blockedApproaches > 3 || !present.pos) return false;
-      const player = await action('observe');
+    const aimed = await aimAtEntity(action, animal.id);
+    if (aimed?.crosshair?.id !== animal.id) {
+      const player = aimed?.inWorld ? aimed : await action('observe');
       if (!player?.inWorld || player.dead || player.health < 8) return false;
+      const hit = player.crosshair;
+      if (player.onGround && hit?.pos && /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block)
+          && plantClearances < 3) {
+        plantClearances++;
+        if ((await action('break_block', { pos: hit.pos, maxTicks: 20 }))?.broken) continue;
+      }
+      if (++blockedApproaches > 3 || !present.pos) return false;
       if (blockedApproaches > 1 && await clearObstruction?.(player, present, movement?.reason)) continue;
       visited.push(feet(player));
       let detourBlockage;
@@ -317,10 +325,13 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   let hazards;
   for (const threat of player.threats ?? []) {
     const creeper = threat.type === 'minecraft:creeper';
-    const warning = ARCHER.test(threat.type) ? skeletonWarning : warningDistance;
+    const ranged = ARCHER.test(threat.type);
+    const woundedUnderFire = ranged && player.health <= 14;
+    const normalWarning = ranged ? skeletonWarning : warningDistance;
+    const warning = woundedUnderFire ? Math.max(normalWarning, 16) : normalWarning;
     if (threat.distance > (creeper ? creeperWarning : warning)
         || (threat.type === 'minecraft:spider' && !isBedtime(player) && threat.distance > 3)) continue;
-    pursuit = threat.distance < (warning > 7 ? 7 : 3) && !creeper;
+    pursuit = woundedUnderFire || threat.distance < (warning > 7 ? 7 : 3) && !creeper;
     const surveyGroup = pursuit || warning > 7;
     const nearby = await action('get_entities', surveyGroup
       ? { radius: warning + 1, max: 96 } : { type: threat.type, radius: 18, max: 16 });

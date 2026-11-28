@@ -1067,6 +1067,37 @@ test('a hunt uses the native crosshair after an approach times out within reach'
   assert.ok(struck);
 });
 
+test('a hunt clips verified short grass before resuming a wounded pig chase', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const pig = { id: 42, type: 'minecraft:pig', pos: [2.5, 64, 0.5] };
+  const grass = [1, 64, 0];
+  let clipped = false;
+  let struck = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: struck ? [] : [pig] };
+      case 'go_to': return { arrived: true };
+      case 'look': return {};
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 },
+        crosshair: clipped ? { id: pig.id } : { type: 'block', block: 'minecraft:short_grass', pos: grass } };
+      case 'get_blocks': return { cells: [] };
+      case 'break_block':
+        assert.deepEqual(args.pos, grass);
+        clipped = true;
+        return { broken: true };
+      case 'attack_entity':
+        assert.equal(args.entityId, pig.id);
+        assert.ok(clipped);
+        struck = true;
+        return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await hunt(action, pig, item => item === 'minecraft:porkchop'));
+  assert.ok(clipped && struck);
+});
+
 test('an uphill approach takes the stairs toward an animal above a shelf', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const cells = [];
@@ -1631,6 +1662,36 @@ test('a hit while chopping starter wood abandons the trunk and retreats from the
   assert.equal(await chopStarterTrunk(action, logs, [], new Set()), false);
   assert.deepEqual(attempted, logs.slice(0, 2));
   assert.ok(retreated);
+});
+
+test('a wounded player keeps the retreat active through a pillager hit and restores the interrupt', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const pillager = { id: 2194, type: 'minecraft:pillager', pos: [11.5, 64, 0.5], distance: 11, hostile: true };
+  const player = { position: { x: 0.5, y: 64, z: 0.5 }, health: 9, threats: [pillager] };
+  const changes = [];
+  let interrupt = true;
+  let escape;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [pillager] };
+      case 'get_blocks': return { cells: Array.from({ length: 9 }, (_, i) => cell(-i, 63, 0)) };
+      case 'set_reflexes':
+        if (args) {
+          interrupt = args.interruptOnDamage;
+          changes.push(interrupt);
+        }
+        return { interruptOnDamage: interrupt };
+      case 'go_to':
+        if (interrupt) return { arrived: false, position: [0.5, 64, 0.5], reason: 'interrupted: took damage from minecraft:pillager' };
+        assert.ok(args.pos[0] < 0 && args.maxTicks <= 40);
+        escape = args.pos;
+        return { arrived: true, position: [args.pos[0] + 0.5, 64, 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await retreatFromNearbyMob(action, player, [], new Set()));
+  assert.ok(escape);
+  assert.deepEqual(changes, [false, true]);
 });
 
 test('a critically injured player can retreat from a zombie 13 blocks away before regrouping', async () => {
