@@ -1651,9 +1651,11 @@ async function openCampTable(action, table, visited) {
   throw new Error('Could not walk back to the crafting table after quarrying');
 }
 
-async function takeCover(action, threats = []) {
+async function takeCover(action, threats = [], { urgent = false } = {}) {
   const player = await action('observe');
-  if (!player?.inWorld || player.dead || player.timeOfDay < 12_000 || player.timeOfDay >= 23_500) return false;
+  if (!player?.inWorld || player.dead || (!urgent && (player.timeOfDay < 12_000 || player.timeOfDay >= 23_500))) {
+    return false;
+  }
   const center = feet(player);
   const area = await action('get_blocks', { center, size: [19, 9, 19], format: 'json' });
   if (!area || area.stats?.unloadedChunks) return false;
@@ -1669,6 +1671,32 @@ async function takeCover(action, threats = []) {
     visited.push(tile);
     if (!await stepOut(action, position, visited, cover, undefined, rejected, undefined, threats.length ? threats : undefined,
       90, { exactTargets: [cover] })) return false;
+  }
+  return false;
+}
+
+export async function recoverUnderCover(action, player) {
+  const canRest = state => state?.inWorld && !state.dead && state.onGround && !state.inWater
+    && !state.threats?.some(threat => threat.distance <= 18);
+  if (!canRest(player) || player.health >= 8) return false;
+  const stock = player.food < 18 ? await action('get_inventory') : undefined;
+  const meal = stock && [...COOKED_FOOD, ...BACKUP_FOOD, MUTTON].find(item => count(stock, item));
+  if (player.food < 18 && !meal) return false;
+  if (!await takeCover(action, [], { urgent: true })) return false;
+  const sheltered = await action('observe');
+  if (!canRest(sheltered) || sheltered.health < player.health) return false;
+  const tile = String(feet(sheltered));
+  if (sheltered.food < 18 && (!meal || !await eatExpeditionMeal(action, sheltered, meal))) return false;
+  for (let check = 0; check <= 48; check++) {
+    const resting = await action('observe');
+    if (!canRest(resting) || resting.health < sheltered.health || String(feet(resting)) !== tile) return false;
+    if (resting.health >= 8) {
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'healed_under_cover',
+        tile: feet(resting), beforeHealth: player.health, health: resting.health, food: resting.food }));
+      return true;
+    }
+    if (resting.food < 18) return false;
+    if (check < 48) await setTimeout(1_000);
   }
   return false;
 }
@@ -1819,12 +1847,20 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let waypointIndex;
   let blocked = 0;
   let heldShieldTicks = 0;
+  let triedRest = false;
   for (let approach = 0; approach < 36;) {
     let player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health > 0, 'The player did not survive regrouping');
     const dogs = await action('get_entities', { type: DOG, radius: 128 });
     const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     if (dog?.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3) return dog;
+    if (!triedRest && player.health < 8 && player.onGround
+        && !player.threats?.some(threat => threat.distance <= 18)) {
+      triedRest = true;
+      if (await recoverUnderCover(action, player)) continue;
+      player = await action('observe');
+      assert.ok(player?.inWorld && !player.dead && player.health > 0, 'The player did not survive the attempt to take shelter');
+    }
     const archer = player.threats?.find(threat => threat.distance <= 18 && ARCHER.test(threat.type));
     const closePursuer = player.threats?.some(threat => threat.distance < 7 && !ARCHER.test(threat.type));
     if (player.health <= 5 && archer && !closePursuer) {

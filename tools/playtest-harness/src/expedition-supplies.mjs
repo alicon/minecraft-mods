@@ -7,7 +7,7 @@ import {
   adoptAtNight, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry,
   ensurePlanks, hold, packQuarryCraftingKit, packRecoveryMeal, placeBeside, prepareShelteredCamp, recoverDroppedLoadout,
-  regroupExpeditionCompanion, retreatFromNearbyMob,
+  recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOut, waitForDaylightRecovery, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { canopyLanding, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
@@ -822,7 +822,11 @@ async function runExpedition(start, stage) {
   }
   if (needsIron && checkpoint.phase === 'iron') {
     if (checkpoint.fedDog === false && !checkpoint.quarry?.length) {
-      const player = await action('observe');
+      let player = await action('observe');
+      if (await recoverUnderCover(action, player)) {
+        await narrate('Result', 'Rested and recovered health under cover before trying to reach Mushroom.');
+      }
+      if (player?.health < 8) player = await action('observe');
       if (player?.onGround && !player.inWater) {
         await narrate('Objective', 'Offer the original Mushroom our food before leaving for iron.');
         checkpoint.fedDog = await feedMushroom(checkpoint.dog,

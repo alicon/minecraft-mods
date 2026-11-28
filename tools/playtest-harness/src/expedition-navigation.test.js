@@ -1733,6 +1733,38 @@ test('regrouping on a known trail takes short steps before a distant creeper can
   assert.equal(together.distance, 6);
 });
 
+test('the wounded owner eats and heals under existing cover before approaching Mushroom', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', id: 16, health: 11, pos: [9.5, 64, 0.5] };
+  const stock = [{ slot: 0, id: 'minecraft:mutton', count: 1 }];
+  const floor = Array.from({ length: 11 }, (_, x) => cell(x, 63, 0));
+  const cover = [cell(0, 66, 0), cell(-1, 64, 0), cell(-1, 65, 0), cell(0, 64, -1), cell(0, 65, -1)];
+  let x = 0;
+  let fed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: fed ? 8 : 5, food: fed ? 19 : 17, timeOfDay: 15_000,
+        position: { x: x + 0.5, y: 64, z: 0.5 }, threats: [] };
+      case 'get_entities': return { entities: [{ ...dog, distance: Math.abs(9 - x) }] };
+      case 'get_blocks': return { cells: [...floor, ...cover] };
+      case 'get_inventory': return { slots: stock, mainHand: stock[0] };
+      case 'look': return {};
+      case 'select_slot': return { mainHand: stock[0] };
+      case 'use_item':
+        assert.equal(x, 0, 'Eat under the stair roof');
+        fed = true;
+        stock.length = 0;
+        return { completed: true, food: 19 };
+      case 'go_to':
+        assert.ok(fed, 'Recover health before approaching the dog');
+        x = args.pos[0];
+        return { arrived: true, position: [x + 0.5, 64, 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).uuid, dog.uuid);
+});
+
 test('a wounded player retreats from a close zombie before digging cover from a distant skeleton', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', pos: [-10.5, 64, 0.5], health: 12 };
