@@ -6,7 +6,7 @@ import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry,
-  ensurePlanks, hold, packRecoveryMeal, placeBeside, prepareShelteredCamp, recoverDroppedLoadout,
+  ensurePlanks, hold, packQuarryCraftingKit, packRecoveryMeal, placeBeside, prepareShelteredCamp, recoverDroppedLoadout,
   regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOut, waitForDaylightRecovery, WOOD_LOGS,
 } from './expedition-home.mjs';
@@ -961,6 +961,9 @@ async function runExpedition(start, stage) {
     try {
       if (!checkpoint.returningAfterCare && !checkpoint.quarry?.length) {
         const companionStatus = await policy.checkCompanion(await action('observe'), true);
+        if (await packQuarryCraftingKit(action, craft, { camp: checkpoint.camp.bed })) {
+          await narrate('Result', 'The player has a portable table and sticks for a replacement pickaxe.');
+        }
         const miner = await action('observe');
         const minimum = (miner.health >= 16 && miner.food >= 18 ? 1 : 2)
           + Number(companionStatus === 'care');

@@ -772,17 +772,46 @@ async function harvestReachableLog(action, camp, timberSite) {
   }
 }
 
-export async function ensurePlanks(action, craft, needed, timberSite) {
+export async function ensurePlanks(action, craft, needed, timberSite, { camp } = {}) {
   for (let batch = 0; batch <= Math.ceil(needed / 4); batch++) {
     const { slots } = await action('get_inventory');
     const planks = slots.filter(stack => stack.id.endsWith('_planks')).reduce((total, stack) => total + stack.count, 0);
-    if (planks >= needed) return;
+    if (planks >= needed) return true;
     if (batch === Math.ceil(needed / 4)) break;
-    const log = slots.find(stack => stack.id.endsWith('_log'))?.id ?? await harvestReachableLog(action, undefined, timberSite);
+    const log = slots.find(stack => stack.id.endsWith('_log'))?.id ?? await harvestReachableLog(action, camp, timberSite);
+    if (!log && camp) return false;
     assert.ok(log, 'Could not collect a reachable log for more planks');
     await craft(log.replace(/_log$/, '_planks'), 4);
   }
   throw new Error('The crafted planks did not arrive in the inventory');
+}
+
+function quarryCraftingSupplies(inventory) {
+  const needsTable = !count(inventory, 'minecraft:crafting_table');
+  const needsSticks = count(inventory, 'minecraft:stick') < 2;
+  const planksNeeded = 4 * Number(needsTable) + 2 * Number(needsSticks);
+  const wood = inventory.slots.reduce((planks, item) => {
+    if (item.id.endsWith('_planks')) return planks + item.count;
+    if (item.id.endsWith('_log')) return planks + 4 * item.count;
+    return planks;
+  }, 0);
+  return { needsTable, needsSticks, planksNeeded, wood };
+}
+
+export async function packQuarryCraftingKit(action, craft, { camp, carriedOnly = false } = {}) {
+  const { needsTable, needsSticks, planksNeeded, wood } = quarryCraftingSupplies(await action('get_inventory'));
+  if (!planksNeeded) return true;
+  if (carriedOnly && wood < planksNeeded) return false;
+  if (camp) {
+    const player = await action('observe');
+    if (!player?.onGround || player.inWater || player.health < 14
+        || player.threats?.some(threat => threat.distance <= 8)
+        || Math.hypot(...feet(player).map((value, index) => value - camp[index])) > 12) return false;
+  }
+  if (!await ensurePlanks(action, craft, planksNeeded, undefined, { camp })) return false;
+  if (needsTable) await craft('minecraft:crafting_table', 1);
+  if (needsSticks) await craft('minecraft:stick', 4);
+  return true;
 }
 
 async function prepareCamp(action, craft, table, bed) {
@@ -2063,10 +2092,7 @@ export async function earnIronKit(action, craft, { bed }, policy = {}) {
   let quarryLanding;
   let madeBackup = false;
   const makePickaxe = async (avoidColumns = [], required = true) => {
-    await ensurePlanks(action, craft, 6);
-    const stock = await action('get_inventory');
-    if (!count(stock, 'minecraft:crafting_table')) await craft('minecraft:crafting_table', 1);
-    if (count(await action('get_inventory'), 'minecraft:stick') < 2) await craft('minecraft:stick', 4);
+    if (!await packQuarryCraftingKit(action, craft, { carriedOnly: !required })) return false;
     const toolTable = await placeBeside(action, 'minecraft:crafting_table', { avoidColumns, required });
     if (required) await openCampTable(action, toolTable, visited);
     else if (!toolTable || (await action('interact_block', { pos: toolTable }))?.screenOpened !== 'CraftingScreen') {
@@ -2273,8 +2299,7 @@ export async function earnIronKit(action, craft, { bed }, policy = {}) {
     }
     const needsTool = !usable || (!madeBackup && picks.length < 2 && picks.every(pick => durability(pick) < 90));
     if (!stairs.length && needsTool && (misses >= 8 || !usable) && count(inventory, COBBLESTONE) >= 3) {
-      await makePickaxe();
-      continue;
+      if (await makePickaxe([], !usable)) continue;
     }
     const scoutDownhill = !stairs.length && player.position.y >= 88 && highlandSearch < 48
       && (exhaustedQuarries.length > 0 || policy.scoutNewGround);
@@ -2305,12 +2330,8 @@ export async function earnIronKit(action, craft, { bed }, policy = {}) {
       // A stair through solid rock can require three cuts. Keep the last eight uses for getting out.
       if (opening && player.onGround && !player.inWater && !madeBackup && usablePicks.length === 1
           && durability(usablePicks[0]) - 8 < 3 * stepsToIron && count(inventory, COBBLESTONE) >= 3) {
-        const wood = inventory.slots.reduce((planks, item) => {
-          if (item.id.endsWith('_planks')) return planks + item.count;
-          if (item.id.endsWith('_log')) return planks + 4 * item.count;
-          return planks;
-        }, 0);
-        if (wood >= 6) {
+        const { wood, planksNeeded } = quarryCraftingSupplies(inventory);
+        if (wood >= planksNeeded) {
           const area = await action('get_blocks', { center: here, size: [7, 7, 7], format: 'json' });
           const firstStair = area && quarryStep(area.cells, here, bed, stairs);
           if (firstStair && await makePickaxe([here, firstStair.landing], false)) {

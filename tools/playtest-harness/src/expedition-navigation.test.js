@@ -2797,12 +2797,21 @@ test('reentering a quarry can recover from drift across dry footing', async () =
 
 test('a long quarry starts with a spare pick when materials and dry workspace are available', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
-  for (const [height, workspace, expectedSpare] of [[64, true, true], [35, true, false], [64, false, false]]) {
+  const cases = [
+    { height: 64, workspace: true, planks: 6, expectedSpare: true },
+    { height: 35, workspace: true, planks: 6, expectedSpare: false },
+    { height: 64, workspace: false, planks: 6, expectedSpare: false },
+    { height: 64, workspace: true, portable: true, expectedSpare: true },
+    { height: 64, workspace: true, planks: 3, used: 63, expectedSpare: false },
+  ];
+  for (const { height, workspace, expectedSpare, portable, planks, used = 18 } of cases) {
     const entered = new Error('Recorded the opening quarry stair');
-    const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131, damage: 18 };
+    const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131, damage: used };
     const table = { id: 'minecraft:crafting_table', slot: 4, count: 1 };
     const slots = [pick, { id: 'minecraft:cobblestone', slot: 1, count: 16 },
-      { id: 'minecraft:oak_planks', slot: 2, count: 6 }, { id: 'minecraft:stick', slot: 3, count: 2 }];
+      { id: 'minecraft:stick', slot: 3, count: 2 }];
+    if (portable) slots.push(table);
+    else slots.push({ id: 'minecraft:oak_planks', slot: 2, count: planks });
     let at = [0, height, 0];
     let mainHand = pick;
     let firstStair;
@@ -2853,7 +2862,7 @@ test('a long quarry starts with a spare pick when materials and dry workspace ar
         throw entered;
       },
     }), error => error === entered);
-    assert.deepEqual(crafted, expectedSpare ? [table.id, pick.id] : workspace ? [] : [table.id]);
+    assert.deepEqual(crafted, expectedSpare ? (portable ? [pick.id] : [table.id, pick.id]) : workspace ? [] : [table.id]);
   }
 });
 

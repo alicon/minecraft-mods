@@ -185,7 +185,9 @@ After a respawn, the controller can take a direct daylight recovery route
 when it can see both the dropped shield and Field Guide near the recorded
 death site. It verifies the recovered shield in the offhand. Before looking
 for iron again, it replaces a missing stone pickaxe or furnace using earned
-materials and a crafting table it places within reach.
+materials and a crafting table it places within reach. Near camp, it can pack
+a portable table and sticks for a spare pickaxe. A player with a usable pick
+keeps scouting if carrying materials for a spare is impractical.
 
 For Survival routing decisions, use daylight for a sheltered bed, cooked
 food, and a way back to camp. Put a solid barrier between the player and
