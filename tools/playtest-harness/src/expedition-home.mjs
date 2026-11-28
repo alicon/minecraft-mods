@@ -586,7 +586,12 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
 
 export async function placeBeside(action, item, { avoidColumns = [] } = {}) {
   await hold(action, item);
-  const player = await action('observe');
+  let player = await action('observe');
+  if (item === 'minecraft:crafting_table' && player.inWater) {
+    // Drops can take the player off a bank just before setting up the table.
+    await swimToDryGround(action, player);
+    player = await action('observe');
+  }
   const { cells } = await action('get_blocks', { center: feet(player), size: [11, 5, 11], format: 'json' });
   const bed = item.endsWith('_bed');
   const spots = nearbyBuildingSpots(cells, player.position, bed).map(pos => ({ pos, clear: [] }));

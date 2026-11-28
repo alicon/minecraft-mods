@@ -2495,6 +2495,35 @@ test('starter crafting finds a higher terrace and clears the plant above its sup
   assert.deepEqual(await placeBeside(action, table), spot);
 });
 
+test('starter crafting leaves the water after retrieving a dropped log', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const spot = [6, 63, -6];
+  const bank = [cell(8, 62, -6), cell(7, 62, -6), cell(6, 62, -6)];
+  const water = [cell(10, 62, -6, 'water'), cell(9, 62, -6, 'water')];
+  const wet = { inWorld: true, onGround: true, inWater: true, health: 20, air: 300,
+    position: { x: 10.1, y: 62, z: -5.3 } };
+  let current = wet;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [{ id: table, slot: 1, count: 1 }] };
+      case 'select_slot': return { mainHand: { id: table } };
+      case 'observe': return current;
+      case 'get_blocks': return { cells: [...bank, ...water] };
+      case 'move':
+        assert.ok(args.forward && args.jump);
+        current = { ...wet, inWater: false, position: { x: 8.5, y: 63, z: -5.5 } };
+        return {};
+      case 'place_block':
+        assert.equal(current.inWater, false);
+        assert.deepEqual(args.pos, spot);
+        return { placed: true, blockAtPos: table };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await placeBeside(action, table), spot);
+});
+
 test('bed placement finds a supported pair beyond a crowded immediate neighbor', async () => {
   const { nearbyBuildingSpots } = await import('./expedition-navigation.mjs');
   const position = { x: 0.05, y: 1, z: 0.4 };
