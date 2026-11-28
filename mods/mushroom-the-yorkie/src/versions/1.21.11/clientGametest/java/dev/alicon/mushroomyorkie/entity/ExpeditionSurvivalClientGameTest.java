@@ -146,7 +146,8 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				if (recovery != null) {
 					recovery.verifyAndWriteCheckpoint(world, ownerId, status);
 					originalDog.set(recovery.dog());
-					System.out.printf("Expedition restored at iron: dog=%s owner=%s%n", recovery.dog(), ownerId);
+					System.out.printf("Expedition restored at %s: dog=%s owner=%s%n",
+							recovery.provision() == null ? "iron" : "provision", recovery.dog(), ownerId);
 				}
 				if ("defense".equals(stage)) {
 					ExpeditionCompanionClientScenario.run(context, server, ownerId, status);
@@ -399,12 +400,17 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 	private static ExpeditionSaveRecovery recoveryFromManifest(Path status, String stage) {
 		String manifest = System.getenv("MUSHROOM_EXPEDITION_RESTORE_MANIFEST");
 		if (manifest == null) return null;
-		if (!"iron".equals(stage) && !"nether".equals(stage) && !"nether-powder".equals(stage)
+		if (!"adoption".equals(stage) && !"stone".equals(stage) && !"iron".equals(stage) && !"nether".equals(stage) && !"nether-powder".equals(stage)
 				&& !"stronghold".equals(stage) && !"expedition".equals(stage) && !"end-return".equals(stage) && !"reunion".equals(stage)) {
 			throw new AssertionError("The selected stage does not accept an archived save");
 		}
 		try {
-			return ExpeditionSaveRecovery.read(Path.of(manifest), status);
+			var recovery = ExpeditionSaveRecovery.read(Path.of(manifest), status);
+			if (recovery.provision() != null && ("end-return".equals(stage) || "reunion".equals(stage))
+					|| recovery.provision() == null && ("adoption".equals(stage) || "stone".equals(stage))) {
+				throw new AssertionError("The expedition archive phase is incompatible with the selected stage");
+			}
+			return recovery;
 		} catch (IOException failure) {
 			throw new UncheckedIOException(failure);
 		}

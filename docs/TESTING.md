@@ -298,6 +298,13 @@ object with the last observed block position as `lastSeen` and the dog's
 previous `health`. The controller seeks daylight, earns a meal, and uses
 the old sighting to look for Mushroom. The native verifier checks that
 the same living dog has recovered health beside the original owner.
+
+To replay a closed save from the wool search, provide its `source`,
+`seed`, and `owner` with a `provision` object containing the original
+`timberSite` block coordinates. The runner checks the original owner and their
+earned tools, then resumes provisioning with the copied world's inventory.
+Use the adoption stage for a short replay or the expedition stage to continue.
+This replay also records the save recovery as assisted.
 The run report's `source-build.txt` records the Git revision and working
 changes to the mod and controller sources used to launch the native client.
 

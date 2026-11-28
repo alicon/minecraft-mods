@@ -560,6 +560,8 @@ async function runExpedition(start, stage) {
   const policy = await expeditionPolicy(process.env.MUSHROOM_EXPEDITION_POLICY ?? 'rules', coachingFile, narrate);
   policy.reportScouting = message => narrate('Scouting', message, 20_000);
   if (live) policy.waitForCoaching = waitForCoaching;
+  const restored = !resume && process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST
+    ? JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8')) : null;
   let checkpoint;
   if (resume) {
     checkpoint = JSON.parse(await readFile(checkpointFile, 'utf8'));
@@ -719,8 +721,15 @@ async function runExpedition(start, stage) {
     }
     await reportStatus('ready');
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'controller_reattached', phase: checkpoint.phase }));
-  } else if (process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST) {
-    const restored = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
+  } else if (restored?.provision) {
+    assert.ok(start.dimension === OVERWORLD && blockPosition(restored.provision.timberSite),
+      'Expected the archived timber site in the Overworld');
+    checkpoint = { owner: start.name, gameTime: start.gameTime, bridgeFingerprint, stage, phase: 'provision',
+      timberSite: restored.provision.timberSite };
+    if (live) await writeCheckpoint(checkpoint);
+    console.log(JSON.stringify({ at: new Date().toISOString(), action: 'controller_restored_save', assisted: true,
+      phase: checkpoint.phase }));
+  } else if (restored) {
     assert.ok(needsIron && start.dimension === OVERWORLD && /^[\da-f-]{36}$/i.test(restored.dog));
     assert.ok(blockPosition(restored.camp?.bed) && blockPosition(restored.camp?.table));
     checkpoint = { owner: start.name, gameTime: start.gameTime, bridgeFingerprint, stage, phase: 'iron',

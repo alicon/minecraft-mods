@@ -607,7 +607,8 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     await reportScouting?.(sheep && target === sheep
       ? `Saw a sheep about ${Math.round(sheep.distance)} blocks away. Following dry ground toward it.` : next);
     visited.push(tile);
-    const terrain = target && target === flower ? 'elevation' : target ? undefined : 'grass';
+    let terrain = here.position.y >= 96 ? 'downhill' : 'grass';
+    if (target) terrain = target === flower ? 'elevation' : undefined;
     if (await stepOut(action, here, visited, target?.pos, terrain, rejectedSteps,
       sheep && target === sheep ? chooseRoute : undefined)
         || await descendFromCanopy(here)) {

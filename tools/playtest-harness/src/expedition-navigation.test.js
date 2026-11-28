@@ -263,6 +263,29 @@ test('an empty early-game food reserve can reroute the search toward a distant p
   assert.ok(moved);
 });
 
+test('a wool scout without a flock leaves a high ridge on a supported slope', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const ridge = Array.from({ length: 12 }, (_, x) => cell(x, 95, 0, 'grass_block'));
+  const slope = Array.from({ length: 6 }, (_, z) => cell(0, 94 - z, z + 1, 'stone'));
+  let reachedLowerGround = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        return { slots: reachedLowerGround ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, food: 20, position: { x: 0.5, y: 96, z: 0.5 } };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: [...ridge, ...slope] };
+      case 'go_to':
+        assert.ok(args.pos[1] < 96, 'Choose the supported slope over another walk along the grassy ridge');
+        reachedLowerGround = true;
+        return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, () => assert.fail('A dry route exists')), 'white');
+});
+
 test('a nearly starving player may eat the final mutton and still build the bed once the wool is ready', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, health: 15, food: 6, position: { x: 0.5, y: 64, z: 0.5 } };
