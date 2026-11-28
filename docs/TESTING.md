@@ -187,7 +187,9 @@ death site. It verifies the recovered shield in the offhand. Before looking
 for iron again, it replaces a missing stone pickaxe or furnace using earned
 materials and a crafting table it places within reach. Near camp, it can pack
 a portable table and sticks for a spare pickaxe. A player with a usable pick
-keeps scouting if carrying materials for a spare is impractical.
+keeps scouting if carrying materials for a spare is impractical. When a
+replacement is necessary and the field kit is incomplete, it can return with
+Mushroom and use the established camp table.
 
 For Survival routing decisions, use daylight for a sheltered bed, cooked
 food, and a way back to camp. Put a solid barrier between the player and

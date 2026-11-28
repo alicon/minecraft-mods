@@ -786,8 +786,8 @@ export async function ensurePlanks(action, craft, needed, timberSite, { camp } =
   throw new Error('The crafted planks did not arrive in the inventory');
 }
 
-function quarryCraftingSupplies(inventory) {
-  const needsTable = !count(inventory, 'minecraft:crafting_table');
+function quarryCraftingSupplies(inventory, placedTable = false) {
+  const needsTable = !placedTable && !count(inventory, 'minecraft:crafting_table');
   const needsSticks = count(inventory, 'minecraft:stick') < 2;
   const planksNeeded = 4 * Number(needsTable) + 2 * Number(needsSticks);
   const wood = inventory.slots.reduce((planks, item) => {
@@ -798,8 +798,8 @@ function quarryCraftingSupplies(inventory) {
   return { needsTable, needsSticks, planksNeeded, wood };
 }
 
-export async function packQuarryCraftingKit(action, craft, { camp, carriedOnly = false } = {}) {
-  const { needsTable, needsSticks, planksNeeded, wood } = quarryCraftingSupplies(await action('get_inventory'));
+export async function packQuarryCraftingKit(action, craft, { camp, carriedOnly = false, placedTable = false } = {}) {
+  const { needsTable, needsSticks, planksNeeded, wood } = quarryCraftingSupplies(await action('get_inventory'), placedTable);
   if (!planksNeeded) return true;
   if (carriedOnly && wood < planksNeeded) return false;
   if (camp) {
@@ -2085,15 +2085,24 @@ export async function repeatedQuarryEntrance(action, here, attempts) {
   return false;
 }
 
-export async function earnIronKit(action, craft, { bed }, policy = {}) {
+export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   const stairs = [];
   const protectedGround = new Set();
   const visited = [];
   let quarryLanding;
   let madeBackup = false;
   const makePickaxe = async (avoidColumns = [], required = true) => {
-    if (!await packQuarryCraftingKit(action, craft, { carriedOnly: !required })) return false;
-    const toolTable = await placeBeside(action, 'minecraft:crafting_table', { avoidColumns, required });
+    let toolTable;
+    if (required && table && policy.returnForTools) {
+      const { wood, planksNeeded } = quarryCraftingSupplies(await action('get_inventory'));
+      if (wood < planksNeeded) {
+        await policy.returnForTools();
+        const workbench = await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' });
+        if (workbench?.cells?.some(block => block.b === 'minecraft:crafting_table')) toolTable = table;
+      }
+    }
+    if (!await packQuarryCraftingKit(action, craft, { carriedOnly: !required, placedTable: Boolean(toolTable) })) return false;
+    toolTable ??= await placeBeside(action, 'minecraft:crafting_table', { avoidColumns, required });
     if (required) await openCampTable(action, toolTable, visited);
     else if (!toolTable || (await action('interact_block', { pos: toolTable }))?.screenOpened !== 'CraftingScreen') {
       await hold(action, STONE_PICKAXE);

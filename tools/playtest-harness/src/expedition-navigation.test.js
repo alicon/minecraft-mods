@@ -2696,6 +2696,49 @@ test('a reachable Mushroom eats at the quarry landing before any return climb', 
   }
 });
 
+test('a worn pick with no field table or planks is replaced at the established camp table', async () => {
+  const { earnIronKit } = await import('./expedition-home.mjs');
+  const worn = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131, damage: 124 };
+  const slots = [worn, { id: 'minecraft:cobblestone', slot: 1, count: 16 }, { id: 'minecraft:stick', slot: 2, count: 2 }];
+  const bed = [0, 64, 0];
+  const table = [1, 64, 0];
+  const events = [];
+  const restored = new Error('The replacement pick is ready at camp');
+  let at = [20, 64, 0];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots, mainHand: worn };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20,
+        gameTime: events.length ? 160 : 100, position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 } };
+      case 'get_blocks':
+        assert.deepEqual(args.center, table);
+        return { cells: [cell(...table, 'crafting_table')] };
+      case 'interact_block':
+        assert.deepEqual(args.pos, table);
+        events.push('open');
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop': return {};
+      case 'select_slot': return { mainHand: slots.find(stack => stack.slot === args.slot) };
+      default: assert.fail(name);
+    }
+  };
+  const craft = async item => {
+    assert.equal(item, worn.id);
+    events.push('craft');
+    slots.push({ ...worn, slot: 3, damage: 0 });
+  };
+  await assert.rejects(earnIronKit(action, craft, { bed, table }, {
+    async returnForTools() {
+      events.push('return');
+      at = bed;
+    },
+    async checkCompanion() {
+      if (events.includes('craft')) throw restored;
+    },
+  }), error => error === restored);
+  assert.deepEqual(events, ['return', 'open', 'craft']);
+});
+
 test('a worn pick is replaced on the surface before returning to the same quarry', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const entrance = [0, 64, 0];

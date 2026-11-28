@@ -917,6 +917,15 @@ async function runExpedition(start, stage) {
         dog: dog.uuid, dogHealth: dog.health, dogPosition: dog.pos, player: owner.position, camp: bed }));
       await narrate('Result', 'The player and the original living Mushroom reached the camp bed.');
     };
+    policy.returnForTools = async () => {
+      const bed = checkpoint.camp.bed;
+      const trace = await recentActions();
+      await narrate('Objective', 'Return to the camp workbench with Mushroom for a replacement pickaxe.');
+      await returnToCampWithCompanion(action, checkpoint.dog, bed, campOutboundTrail(trace, bed), {
+        report: message => narrate('Decision', message, 15_000),
+        regroupTrail: companionRegroupTrail(trace, checkpoint.dog),
+      });
+    };
     if (live) {
       policy.resumeQuarry = checkpoint.quarry;
       policy.resumeQuarryLanding = checkpoint.quarryLanding;
