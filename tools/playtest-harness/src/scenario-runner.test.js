@@ -49,6 +49,38 @@ test('records evidence and cleanup errors without hiding original failure', asyn
   assert.equal(result.ok, false);
 });
 
+test('the report preserves a failed assertion during evidence capture and fixture cleanup', async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'case-failure-'));
+  t.after(() => fs.rmSync(folder, { recursive: true }));
+  const reportFile = path.join(folder, 'report.json');
+  const readReport = () => JSON.parse(fs.readFileSync(reportFile, 'utf8'));
+  let duringCapture;
+  let duringCleanup;
+  await runCases([{
+    name: 'arrival',
+    setup: async () => {},
+    run: async (fixture, result) => {
+      result.observed = { onGround: false };
+      throw Error('owner did not reach solid ground');
+    },
+    cleanup: async () => { duringCleanup = readReport(); }
+  }], {
+    reportFile,
+    capture: async () => {
+      duringCapture = readReport();
+      return { screenshot: 'arrival.png' };
+    }
+  });
+  for (const report of [duringCapture, duringCleanup]) {
+    assert.equal(report.complete, false);
+    assert.equal(report.cases[0].status, 'failed');
+    assert.equal(report.cases[0].error, 'owner did not reach solid ground');
+    assert.deepEqual(report.cases[0].observed, { onGround: false });
+  }
+  assert.deepEqual(duringCleanup.cases[0].evidence, { screenshot: 'arrival.png' });
+  assert.equal(readReport().complete, true);
+});
+
 test('an investigative failure retains its fixture and reports unexecuted cases', async () => {
   for (const fault of ['behavior', 'cleanup']) {
     let replaced = false, cared = false;
