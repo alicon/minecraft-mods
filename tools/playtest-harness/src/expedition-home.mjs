@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import {
   buildingSpotsWithGroundCover, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, nearbyBuildingSpots,
-  missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, uphillScoutingStep, waterExitWaypoint,
+  missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, SCOUTING_ROCK,
+  uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { cookExpeditionMutton, makeExpeditionCharcoal, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { enterShelter, findShelteredBed, useShelterDoor } from './expedition-shelter.mjs';
@@ -26,6 +27,7 @@ const RAW_IRON = 'minecraft:raw_iron';
 const IRON_INGOT = 'minecraft:iron_ingot';
 export const MAX_IRON_QUARRY_STEPS = 64;
 const IRON_PROSPECTING_Y = 16;
+const MAX_IRON_BRANCH_STEPS = 12;
 const COAL = 'minecraft:coal';
 const CHARCOAL = 'minecraft:charcoal';
 const SHIELD = 'minecraft:shield';
@@ -388,7 +390,7 @@ export async function cutScoutingFoothold(action, player, detour) {
     if (step.clear.some(([bx, by, bz]) => bx === x && bz === z && Math.abs(by - y) <= 1)) return false;
   }
   for (const block of step.clear) {
-    if (!(await breakVisible(action, block))?.broken) return false;
+    if (!(await breakVisible(action, block, undefined, detour))?.broken) return false;
   }
   return climbQuarry(action, step.landing);
 }
@@ -1126,12 +1128,14 @@ async function selectBreakingTool(action, block) {
   return Boolean(await action('select_slot', { slot }));
 }
 
-export async function breakVisible(action, pos, aim = { at: pos }) {
+export async function breakVisible(action, pos, aim = { at: pos }, { allowHandRock = false } = {}) {
   await action('look', aim);
   await setTimeout(80);
   const hit = (await action('observe'))?.crosshair;
-  if (hit?.pos?.join(',') !== pos.join(',') || !await selectBreakingTool(action, hit.block)) return null;
-  return action('break_block', { pos, maxTicks: 115 });
+  if (hit?.pos?.join(',') !== pos.join(',')) return null;
+  if (await selectBreakingTool(action, hit.block)) return action('break_block', { pos, maxTicks: 115 });
+  if (allowHandRock && SCOUTING_ROCK.test(hit.block)) return action('break_block', { pos, maxTicks: 240 });
+  return null;
 }
 
 export async function recoverPlacedFurnace(action, furnace) {
@@ -2138,6 +2142,9 @@ export async function earnIronKit(action, craft, { bed }, policy = {}) {
       : fallback;
     let openedBlockedQuarry = false;
     const here = feet(player);
+    const atIronLevel = here[1] === IRON_PROSPECTING_Y;
+    const branchSteps = atIronLevel ? stairs.filter(([, y]) => y === IRON_PROSPECTING_Y).length : 0;
+    const branchAtIronLevel = atIronLevel && stairs.length > 0 && branchSteps < MAX_IRON_BRANCH_STEPS;
     const rejectedEntrance = !stairs.length && work === 'quarry'
       && await repeatedQuarryEntrance(action, here, exhaustedQuarries);
     if (rejectedEntrance) {
@@ -2146,7 +2153,7 @@ export async function earnIronKit(action, craft, { bed }, policy = {}) {
       await policy.reportScouting?.('The previous quarry footing is unchanged. Looking for a different opening.');
     }
     if (!rejectedEntrance && usable && stairs.length < MAX_IRON_QUARRY_STEPS
-        && player.position.y > IRON_PROSPECTING_Y && (stairs.length || work === 'quarry')) {
+        && (here[1] > IRON_PROSPECTING_Y || branchAtIronLevel) && (stairs.length || work === 'quarry')) {
       const opening = stairs.length === 0;
       const stepsToIron = Math.min(MAX_IRON_QUARRY_STEPS, here[1] - IRON_PROSPECTING_Y);
       // A stair through solid rock can require three cuts. Keep the last eight uses for getting out.
@@ -2165,9 +2172,13 @@ export async function earnIronKit(action, craft, { bed }, policy = {}) {
           }
         }
       }
-      const descent = await descendQuarry(action, player, bed, stairs, protectedGround);
+      const descent = await descendQuarry(action, player, bed, stairs, protectedGround,
+        branchAtIronLevel ? { level: true } : undefined);
       if (Array.isArray(descent)) {
         if (opening) await policy.reportScouting?.('Started a supported staircase after scouting for exposed iron.');
+        if (branchAtIronLevel && branchSteps === 0) {
+          await policy.reportScouting?.('Opened a level branch to prospect for iron while keeping the return stairs.');
+        }
         quarryLanding = descent;
         await policy.saveQuarry?.(stairs, quarryLanding);
         continue;

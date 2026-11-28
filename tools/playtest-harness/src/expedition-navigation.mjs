@@ -5,6 +5,7 @@ const LEAVES = /_leaves$/;
 const TABLE_COVER = /:(?:short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_leaves)$/;
 const QUARRY_BLOCK = /^minecraft:(?:grass_block|dirt|coarse_dirt|podzol|stone|andesite|diorite|granite|deepslate|(?:deepslate_)?(?:coal|iron)_ore)$/;
 const QUARRY_HAZARD = /^minecraft:(?:water|lava|powder_snow|.*sand|gravel)$/;
+export const SCOUTING_ROCK = /^minecraft:(?:stone|andesite|diorite|granite|deepslate)$/;
 const SHELTER_BLOCK = /^minecraft:(?:dirt|grass_block|stone|cobblestone|granite|diorite|andesite|deepslate|end_stone|end_stone_bricks|obsidian|netherrack|blackstone|nether_bricks)$/;
 const MAX_WALK_SEGMENT = 10;
 const IRON_ORE = /^minecraft:(?:deepslate_)?iron_ore$/;
@@ -209,16 +210,17 @@ function quarryBlock(id, masonry) {
   return QUARRY_BLOCK.test(id ?? '') || (masonry && STRONGHOLD_MASONRY.test(id ?? ''));
 }
 
-export function quarryStep(cells, [x, y, z], bed, walked, { toward, rejected, masonry = false } = {}) {
+export function quarryStep(cells, [x, y, z], bed, walked, { toward, rejected, masonry = false, level = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = pos => blocks.get(String(pos));
   const candidates = [];
+  const drops = level ? [0] : masonry ? [1, 2, 3] : [1];
   for (const [dx, dz] of CARDINAL) {
     const tx = x + dx;
     const tz = z + dz;
     if ((bed && Math.max(Math.abs(tx - bed[0]), Math.abs(tz - bed[2])) <= 2)
         || walked.some(([px, , pz]) => px === tx && pz === tz)) continue;
-    for (const drop of masonry ? [1, 2, 3] : [1]) {
+    for (const drop of drops) {
       const landing = [tx, y - drop, tz];
       if (rejected?.has(String(landing)) || !quarryBlock(at([tx, y - drop - 1, tz]), masonry)) continue;
       // A head-height plant may already leave enough room to move.
@@ -243,12 +245,14 @@ export function quarryLandingIsClear(cells, [x, y, z], masonry = false) {
     && !cells.some(cell => cell.y >= y - 1 && QUARRY_HAZARD.test(cell.b));
 }
 
-export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(), { allowCeiling = false } = {}) {
+export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(),
+  { allowCeiling = false, allowHandRock = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
+  const removable = block => quarryBlock(block, false) && (!allowHandRock || !block.endsWith('_ore'));
   const overhead = at(x, y + 2, z);
   const ceiling = gap(overhead) ? [] : [[x, y + 2, z]];
-  if (ceiling.length && (!allowCeiling || !quarryBlock(overhead, false)
+  if (ceiling.length && (!allowCeiling || !removable(overhead)
       || [[0, 0], ...CARDINAL].some(([dx, dz]) => [y + 2, y + 3]
         .some(height => QUARRY_HAZARD.test(at(x + dx, height, z + dz) ?? ''))))) return null;
   const candidates = [];
@@ -258,7 +262,7 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     const landing = [tx, y + 1, tz];
     if (rejected.has(String(landing)) || !quarryBlock(at(tx, y, tz), false)) continue;
     const clear = [y + 2, y + 1].filter(height => !gap(at(tx, height, tz)));
-    if (!clear.length || !clear.every(height => quarryBlock(at(tx, height, tz), false))) continue;
+    if (!clear.length || !clear.every(height => removable(at(tx, height, tz)))) continue;
     const exposed = [[0, 0], ...CARDINAL].some(([sx, sz]) =>
       [y, y + 1, y + 2, y + 3].some(height => QUARRY_HAZARD.test(at(tx + sx, height, tz + sz) ?? '')));
     if (exposed) continue;

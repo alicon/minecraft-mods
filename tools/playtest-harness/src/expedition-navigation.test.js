@@ -151,6 +151,43 @@ test('climbing out of a scouting ledge keeps the reached elevation', async () =>
   assert.deepEqual(dryWaypoint(floor, start, [], target, 'uphill'), [-1, 64, 0]);
 });
 
+test('a starter without tools can clear checked solid rock for a dry climb', async () => {
+  const { cutScoutingFoothold } = await import('./expedition-home.mjs');
+  const start = [0, 63, 0];
+  const landing = [1, 64, 0];
+  const cells = [cell(1, 63, 0, 'stone'), cell(1, 64, 0, 'stone'), cell(1, 65, 0, 'stone')];
+  const cut = [];
+  let at = start;
+  let lookedAt;
+  const state = () => ({ inWorld: true, onGround: true, health: 20,
+    position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 }, crosshair: { pos: lookedAt, block: 'minecraft:stone' } });
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [] };
+      case 'look': lookedAt = args.at; return {};
+      case 'observe': return state();
+      case 'break_block':
+        assert.ok(args.maxTicks >= 150);
+        cut.push(args.pos);
+        return { broken: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, landing);
+        at = landing;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  const options = { anchor: [4, 68, 0], allowCeiling: true, allowHandRock: true };
+  assert.equal(await cutScoutingFoothold(action, state(), { ...options, rejectedClimbs: new Set() }), true);
+  assert.deepEqual(cut, [[1, 65, 0], [1, 64, 0]]);
+  at = start;
+  assert.equal(await cutScoutingFoothold(action, state(), { ...options, allowHandRock: false, rejectedClimbs: new Set() }), false);
+  cells.push(cell(1, 66, 0, 'water'));
+  assert.equal(await cutScoutingFoothold(action, state(), { ...options, rejectedClimbs: new Set() }), false);
+  assert.equal(cut.length, 2);
+});
+
 test('canopy drops are measured to the top of the landing block and reject hazardous floors', async () => {
   const { canopyLanding } = await import('./expedition-navigation.mjs');
   const start = [160, 78, 161];
@@ -2495,6 +2532,49 @@ test('the iron kit brings carried ore home before smelting it', async () => {
     bringFirstIronHome: async () => { throw home; },
   }), error => error === home);
   assert.deepEqual(actions, ['get_inventory', 'get_inventory']);
+});
+
+test('an empty quarry at the main ore level opens a supported horizontal branch', async () => {
+  const { earnIronKit } = await import('./expedition-home.mjs');
+  const { quarryStep } = await import('./expedition-navigation.mjs');
+  const entry = [0, 17, 0];
+  const landing = [1, 16, 0];
+  const branch = [2, 16, 0];
+  const terrain = [cell(0, 16, 0, 'stone'), cell(1, 15, 0, 'stone'), cell(2, 15, 0, 'stone'),
+    cell(2, 16, 0, 'stone'), cell(2, 17, 0, 'stone')];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const opened = new Error('Recorded the branch');
+  const cut = [];
+  let at = landing;
+  let lookedAt;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [pick], mainHand: pick };
+      case 'get_blocks': return { cells: terrain };
+      case 'look': lookedAt = args.at; return {};
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, gameTime: 100,
+        timeOfDay: 100, position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
+        crosshair: { pos: lookedAt, block: 'minecraft:stone' } };
+      case 'break_block':
+        cut.push(args.pos);
+        return { broken: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, branch);
+        at = branch;
+        return { arrived: true, position: at };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(earnIronKit(action, () => assert.fail('No ore to smelt yet'), { bed: [-20, 64, 0] }, {
+    resumeQuarry: [entry], resumeQuarryLanding: landing,
+    saveQuarry: async (route, at) => {
+      assert.deepEqual(route, [entry, landing]);
+      assert.deepEqual(at, branch);
+      throw opened;
+    },
+  }), error => error === opened);
+  assert.deepEqual(cut, [[2, 17, 0], [2, 16, 0]]);
+  assert.equal(quarryStep([...terrain, cell(3, 17, 0, 'lava')], landing, undefined, [entry], { level: true }), null);
 });
 
 test('the first earned ingot funds a shield before scouting for the rest of the kit', async () => {

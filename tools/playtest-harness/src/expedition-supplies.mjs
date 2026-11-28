@@ -5,11 +5,12 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  breakVisible, climbQuarry, collectDroppedLog, daylightLoadoutIsVisible, descendQuarry, ensurePlanks, hold, packRecoveryMeal, placeBeside, recoverDroppedLoadout,
+  breakVisible, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry,
+  ensurePlanks, hold, packRecoveryMeal, placeBeside, recoverDroppedLoadout,
   regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOut, waitForDaylightRecovery, WOOD_LOGS,
 } from './expedition-home.mjs';
-import { canopyLanding } from './expedition-navigation.mjs';
+import { canopyLanding, hasDrySupport } from './expedition-navigation.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
 import { shelterAtEndArrival } from './expedition-end-camp.mjs';
 import { reachEndIslandSurface } from './expedition-end-route.mjs';
@@ -1267,8 +1268,14 @@ async function collectStarterLogs(start, toward) {
   };
   let positionAtStart = start;
   let trunk;
+  let ascent;
   const visited = [];
   const rejected = new Set();
+  const underRock = async (x, y, z) => {
+    const column = await action('get_blocks', { center: [x, y + 7, z].map(Math.floor), size: [1, 11, 1], format: 'json' });
+    if (!column || column.stats?.unloadedChunks) return;
+    return column.cells.some(({ b }) => hasDrySupport(b) && !/_(?:log|leaves)$/.test(b));
+  };
   for (let step = 0; step < 70; step++) {
     // The walker can reach the horizontal target before stepping down lands.
     for (let settle = 0; positionAtStart?.inWorld && !positionAtStart.onGround
@@ -1280,7 +1287,12 @@ async function collectStarterLogs(start, toward) {
       'Could not scout for wood safely');
     const scan = await action('scan_blocks', scanArgs);
     trunk = nearbyTrunk(scan.matches, positionAtStart.position);
-    if (trunk?.distance <= 6) break;
+    const { x, y, z } = positionAtStart.position;
+    if (ascent && (trunk || y >= ascent.anchor[1] - 3) && (await underRock(x, y, z)) === false) {
+      ascent = undefined;
+      visited.length = 0;
+    }
+    if (trunk?.distance <= 6 && !ascent) break;
     const lower = await descendFromCanopy(positionAtStart);
     if (lower) {
       positionAtStart = lower;
@@ -1288,7 +1300,6 @@ async function collectStarterLogs(start, toward) {
     }
     if (step === 0) await narrate('Decision', 'Scout dry ground for a tree before crafting.');
     if (!await retreatFromNearbyMob(action, positionAtStart, visited, rejected)) {
-      const { x, y, z } = positionAtStart.position;
       visited.push([x, y, z].map(Math.floor));
       let target = trunk?.logs[0] ?? toward;
       if (!target) {
@@ -1300,11 +1311,26 @@ async function collectStarterLogs(start, toward) {
             .sort((a, b) => Math.hypot(a[0] - x, a[2] - z) - Math.hypot(b[0] - x, b[2] - z))[0];
         }
       }
-      await stepOut(action, positionAtStart, visited, target, 'surface', rejected);
+      const recent = visited.slice(-8);
+      if (!ascent && !companion && target && recent.length === 8
+          && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 8)
+          && y <= Math.min(...recent.map(tile => tile[1])) + 1
+          && ((!trunk && target[1] >= y + 4) || await underRock(x, y, z))) {
+        ascent = { anchor: target, allowCeiling: true, allowHandRock: true, height: y, stalled: 0, rejectedClimbs: new Set() };
+        await narrate('Decision', 'The trees are above this shelf. Find a way uphill before scouting for more wood.');
+      }
+      if (ascent) {
+        ascent.stalled = y > ascent.height ? 0 : ascent.stalled + 1;
+        ascent.height = Math.max(y, ascent.height);
+        const climbed = ascent.stalled >= 3 && await cutScoutingFoothold(action, positionAtStart, ascent);
+        if (!climbed && !await stepOut(action, positionAtStart, visited, ascent.anchor, 'uphill', rejected)) {
+          await cutScoutingFoothold(action, await action('observe'), ascent);
+        }
+      } else await stepOut(action, positionAtStart, visited, target, 'surface', rejected);
     }
     positionAtStart = await action('observe');
   }
-  assert.ok(trunk?.distance <= 6, 'No usable tree trunk reached during the Survival scout');
+  assert.ok(!ascent && trunk?.distance <= 6, 'No usable tree trunk reached during the Survival scout');
   const alternate = { allowAlternate: true };
   if (!await walk(trunk.logs[1], 2.8, alternate)) {
     await narrate('Decision', 'First trunk route is blocked. Look for reachable wood from dry footing.');
