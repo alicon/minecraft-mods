@@ -69,8 +69,9 @@ arrival and a lead already held by a guest. A second fixture walks a Survival
 simulated player through a native Nether portal. The vest fixture checks same-tick
 owner and guest inputs, damage, repair, plates, removal and saved wear. The camp
 fixture exercises native placement, ownership, a safe route around a wall, recall,
-and a missing mat. It also throws a lingering potion in the End to exercise a
-native cloud and keep Mushroom clear while the owner is still inside it.
+and a missing mat. A staged zombie hit checks retreat before a mat is marked
+and again when that attacker approaches. A lingering potion thrown in the End
+exercises a native cloud and keeps Mushroom clear while the owner is inside it.
 A restart checks the same dog's mark and safety hold. The trail fixture
 checks a one-wide bridge for an owner and for a guest holding the lead. It also
 checks a deep gap beside a solid shoulder. Mushroom resumes walking when the

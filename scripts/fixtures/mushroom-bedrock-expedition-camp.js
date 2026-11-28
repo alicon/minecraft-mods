@@ -107,6 +107,32 @@ async function exerciseRetreat(dimension, dog, owner, guest) {
   console.warn("MUSHROOM_EXPEDITION_CAMP_RETREAT " + dog.id);
 }
 
+async function exerciseRetreatBeforeCamp(dimension, dog, owner) {
+  const start = campAt(7.5, 8.5);
+  owner.teleport(campAt(14.5, 12.5));
+  dog.teleport(start);
+  const zombie = dimension.spawnEntity("minecraft:zombie", campAt(5.5, 8.5));
+  zombie.addEffect("slowness", 480, { amplifier: 255 });
+  zombie.addEffect("fire_resistance", 480);
+  await system.waitTicks(4);
+  const health = dog.getComponent("minecraft:health");
+  const before = health.currentValue;
+  if (!dog.applyDamage(2, { cause: EntityDamageCause.entityAttack, damagingEntity: zombie })
+      || health.currentValue >= before || dog.getDynamicProperty(CAMP)) {
+    throw new Error("The pre-camp fixture did not start with a wounded, unmarked dog");
+  }
+  const clear = () => dog.getProperty(HOME) === "camp" && distance(dog.location, zombie.location) >= 5;
+  await waitFor(clear, "An injured Mushroom did not move away from his attacker before owning a mat", 160);
+  await system.waitTicks(50);
+  zombie.teleport({ ...dog.location, x: dog.location.x - 2 });
+  await waitFor(clear, "Mushroom did not retreat when the same attacker approached again", 160);
+  zombie.remove();
+  owner.teleport({ ...dog.location, z: dog.location.z + 1.25 });
+  await waitFor(() => dog.getProperty(HOME) === "idle", "The owner could not recall Mushroom after the attacker left");
+  if (health.currentValue <= 0) throw new Error("The original dog died before owning a camp mat");
+  console.warn("MUSHROOM_EXPEDITION_CAMP_STARTER_RETREAT " + dog.id);
+}
+
 async function exerciseCloudRetreat() {
   const dimension = world.getDimension("the_end");
   const origin = { x: 104.5, y: 211, z: 88.5 };
@@ -169,6 +195,10 @@ world.afterEvents.worldLoad.subscribe(async () => {
     const dog = dimension.spawnEntity(YORKIE, campAt(7.5, 8.5));
     await system.waitTicks(6);
     if (!dog.getComponent("minecraft:tameable").tame(owner)) throw new Error("The fixture dog could not be tamed");
+    await exerciseRetreatBeforeCamp(dimension, dog, owner);
+    dog.teleport(campAt(7.5, 8.5));
+    const health = dog.getComponent("minecraft:health");
+    health.setCurrentValue(health.effectiveMax);
     const expected = position => JSON.stringify({ dimension: dimension.id, ...position });
     await placeMat(owner, FIRST);
     await waitFor(() => dog.getDynamicProperty(CAMP) === expected(FIRST),

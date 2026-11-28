@@ -5,6 +5,8 @@ const CAMP_RANGE = 24;
 const ESCAPE_RANGE = 5;
 const SEARCH_LIMIT = 512;
 const CLOUD_RADIUS = 4;
+const HOSTILE_RADIUS = 5;
+const HOSTILE_REFUGE_RADIUS = 6;
 const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
 export function dryCampFooting(dimension, location) {
@@ -22,8 +24,18 @@ export function outsideClouds(clouds, point) {
   return !clouds.some(cloud => inCloud(cloud, point));
 }
 
-export function canStepTo(dimension, clouds, from, to) {
+export function outsideAttackerRange(attacker, point) {
+  return !attacker || distanceSquared(attacker, point) >= HOSTILE_RADIUS ** 2;
+}
+
+export function isRetreatRefuge(dimension, clouds, attacker, point) {
+  return dryCampFooting(dimension, point) && outsideClouds(clouds, point)
+    && (!attacker || distanceSquared(attacker, point) >= HOSTILE_REFUGE_RADIUS ** 2);
+}
+
+export function canStepTo(dimension, clouds, from, to, attacker) {
   return dryCampFooting(dimension, { ...to, y: Math.floor(to.y) })
+    && (!attacker || distanceSquared(attacker, to) >= Math.min(HOSTILE_RADIUS ** 2, distanceSquared(attacker, from)))
     && clouds.every(cloud => !inCloud(cloud, to)
       || (inCloud(cloud, from) && distanceSquared(cloud, to) > distanceSquared(cloud, from)));
 }
@@ -50,9 +62,10 @@ export function unsafeTrailStep(dimension, step, dx, dz, approachingEdge) {
     && exposedFooting(dimension, { x: step.x - dz, y: step.y, z: step.z - dx });
 }
 
-export function findRetreat(dimension, location, camp, clouds) {
+export function findRetreat(dimension, location, camp, clouds, attacker) {
   const start = { x: Math.floor(location.x) + 0.5, y: Math.floor(location.y), z: Math.floor(location.z) + 0.5 };
-  const safeHere = dryCampFooting(dimension, start) && outsideClouds(clouds, start);
+  const isRefuge = point => isRetreatRefuge(dimension, clouds, attacker, point);
+  const safeHere = isRefuge(start);
   if (!camp && safeHere) return [];
 
   const queue = [{ step: start, parent: undefined }];
@@ -65,7 +78,7 @@ export function findRetreat(dimension, location, camp, clouds) {
       return routeTo(node);
     }
     if (!escape && !safeHere && distanceSquared(step, start) <= ESCAPE_RANGE ** 2
-        && outsideClouds(clouds, step) && dryCampFooting(dimension, step)) {
+        && isRefuge(step)) {
       escape = node;
       if (!camp) break;
     }
@@ -73,7 +86,8 @@ export function findRetreat(dimension, location, camp, clouds) {
       const to = { x: step.x + dx, y: step.y, z: step.z + dz };
       const key = `${to.x},${to.z}`;
       const radius = camp ? CAMP_RANGE : ESCAPE_RANGE;
-      if (seen.has(key) || distanceSquared(to, start) > radius ** 2 || !canStepTo(dimension, clouds, step, to)) continue;
+      if (seen.has(key) || distanceSquared(to, start) > radius ** 2
+          || !canStepTo(dimension, clouds, step, to, attacker)) continue;
       seen.add(key);
       queue.push({ step: to, parent: node });
     }

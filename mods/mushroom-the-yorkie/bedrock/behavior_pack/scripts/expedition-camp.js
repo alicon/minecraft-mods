@@ -1,5 +1,7 @@
 import { GameMode, InvalidEntityError, system, world } from "@minecraft/server";
-import { CAMP_MAT, canStepTo, dryCampFooting, findRetreat, outsideClouds } from "./expedition-footing.js";
+import {
+  CAMP_MAT, canStepTo, dryCampFooting, findRetreat, isRetreatRefuge, outsideAttackerRange, outsideClouds,
+} from "./expedition-footing.js";
 import { nudgeToward } from "./fetch-ground.js";
 import { blockAt, centerOf, distanceSquared } from "./home-blocks.js";
 import { recordedPetOf } from "./ownership.js";
@@ -91,8 +93,15 @@ function updateRetreat(dog, tick) {
     return;
   }
   const clouds = dragonClouds(dog);
-  const threatened = !outsideClouds(clouds, dog.location) || tick < (state?.hurtUntil ?? 0);
-  if (!holding && !threatened) return;
+  const attacker = state?.attacker;
+  const attackerLocation = attacker?.isValid && attacker.dimension.id === dog.dimension.id
+    && attacker.getComponent("minecraft:health")?.currentValue > 0 ? attacker.location : undefined;
+  const threatened = !outsideClouds(clouds, dog.location) || !outsideAttackerRange(attackerLocation, dog.location)
+    || tick < (state?.hurtUntil ?? 0);
+  if (!holding && !threatened) {
+    if (state) retreats.delete(dog.id);
+    return;
+  }
   const retreat = state ?? { nextPlan: 0, route: [] };
   retreats.set(dog.id, retreat);
   if (!holding) {
@@ -104,11 +113,13 @@ function updateRetreat(dog, tick) {
     return;
   }
   const marked = savedCamp(dog);
-  const camp = marked && validMat(dog.dimension, marked) && outsideClouds(clouds, marked) ? marked : undefined;
+  const camp = marked && blockAt(dog.dimension, marked)?.typeId === CAMP_MAT
+    && isRetreatRefuge(dog.dimension, clouds, attackerLocation, marked) ? marked : undefined;
   const arrived = camp && distanceSquared(dog.location, camp) < 0.6 ** 2;
   if (!threatened && (!camp || arrived || !retreat.route.length) && owner?.dimension.id === dog.dimension.id
       && owner.getComponent("minecraft:health")?.currentValue > 0
       && outsideClouds(clouds, owner.location)
+      && outsideAttackerRange(attackerLocation, owner.location)
       && distanceSquared(owner.location, dog.location) <= RECALL_RANGE ** 2) {
     dog.triggerEvent(storage("home_idle"));
     retreats.delete(dog.id);
@@ -120,13 +131,13 @@ function updateRetreat(dog, tick) {
     return;
   }
   if (tick >= retreat.nextPlan) {
-    retreat.route = findRetreat(dog.dimension, dog.location, camp, clouds);
+    retreat.route = findRetreat(dog.dimension, dog.location, camp, clouds, attackerLocation);
     retreat.nextPlan = tick + REPLAN_TICKS;
   }
   const step = retreat.route[0];
   if (step && distanceSquared(dog.location, step) < 0.28 ** 2) retreat.route.shift();
   const next = retreat.route[0];
-  const canStep = (from, to) => canStepTo(dog.dimension, clouds, from, to);
+  const canStep = (from, to) => canStepTo(dog.dimension, clouds, from, to, attackerLocation);
   if (!next || !canStep(dog.location, next) || !nudgeToward(dog, next, false, canStep)) {
     holdPosition(dog);
   }
@@ -144,9 +155,18 @@ export function installExpeditionCamp() {
       if (placed?.typeId === CAMP_MAT) markCamp(player, placed);
     });
   });
-  world.afterEvents.entityHurt.subscribe(({ hurtEntity: dog, damage }) => {
-    if (damage <= 0 || !savedCamp(dog)) return;
+  world.afterEvents.entityHurt.subscribe(({ hurtEntity: dog, damage, damageSource }) => {
+    if (damage <= 0) return;
+    const attacker = damageSource.damagingEntity;
+    const hostile = attacker?.isValid && attacker.dimension.id === dog.dimension.id
+      && attacker.getComponent("minecraft:type_family")?.hasTypeFamily("monster");
+    const nearbyHostile = hostile && !outsideAttackerRange(attacker.location, dog.location);
+    if (!nearbyHostile && !savedCamp(dog)) return;
     const state = retreats.get(dog.id) ?? { nextPlan: 0, route: [] };
+    if (hostile && state.attacker?.id !== attacker.id) {
+      state.attacker = attacker;
+      state.nextPlan = 0;
+    }
     state.hurtUntil = system.currentTick + DAMAGE_COOLDOWN;
     retreats.set(dog.id, state);
   }, { entityTypes: [YORKIE] });
