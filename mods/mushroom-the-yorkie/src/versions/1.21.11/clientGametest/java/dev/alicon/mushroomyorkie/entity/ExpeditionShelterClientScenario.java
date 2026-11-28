@@ -11,6 +11,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.stats.Stats;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.BedBlock;
@@ -105,6 +106,8 @@ final class ExpeditionShelterClientScenario {
 			owner.teleportTo(site.getX() + 0.5, site.getY(), site.getZ() + 0.5);
 			owner.getInventory().add(new ItemStack(Items.WHITE_WOOL, 3));
 			owner.getInventory().add(new ItemStack(Items.OAK_PLANKS, 3));
+			level.addFreshEntity(new ItemEntity(level, site.getX() + 0.5, site.getY(), site.getZ() + 3.5,
+					new ItemStack(Items.PORKCHOP, 2)));
 			var dog = ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED);
 			dog.claimFor(owner);
 			dog.setPos(site.getX() + 3.5, site.getY(), site.getZ() + 0.5);
@@ -126,6 +129,10 @@ final class ExpeditionShelterClientScenario {
 						if (!owner.getInventory().contains(stack -> stack.is(Items.WHITE_BED))
 								|| owner.getStats().getValue(Stats.ITEM_CRAFTED.get(Items.WHITE_BED)) != 1) {
 							throw new AssertionError("Expected a spare bed crafted through the native table");
+						}
+						if (owner.getInventory().countItem(Items.PORKCHOP) != 2
+								|| owner.getStats().getValue(Stats.ITEM_PICKED_UP.get(Items.PORKCHOP)) != 2) {
+							throw new AssertionError("Expected two field rations picked up through native movement");
 						}
 						minecraft.overworld().setDayTime(13_300);
 					});

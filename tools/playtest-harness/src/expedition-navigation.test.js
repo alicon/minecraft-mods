@@ -2056,6 +2056,38 @@ test('foraging can open one supported fence passage and leaves an unsafe bank in
   }
 });
 
+test('packing a nearby meal keeps the player and Mushroom together without starting a distant hunt', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original-dog', health: 12, distance: 3, pos: [3, 64, 0] };
+  const porkchop = { id: 12, item: { id: 'minecraft:porkchop' }, distance: 2, pos: [2, 64, 0] };
+  const cattle = { id: 13, type: 'minecraft:cow', distance: 22, pos: [22, 64, 0] };
+  const walked = [];
+  for (const conditions of ['daylight', 'night', 'separated']) {
+    let collected = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, health: 20, onGround: true,
+          timeOfDay: conditions === 'night' ? 14_000 : 2_000, position: { x: 0, y: 64, z: 0 } };
+        case 'get_inventory': return { slots: collected ? [{ id: porkchop.item.id, count: 1 }] : [] };
+        case 'get_entities':
+          if (args.type === 'mushroom_yorkie:mushroom_yorkie') {
+            return { entities: conditions === 'separated' ? [] : [dog] };
+          }
+          return { entities: collected ? [cattle] : [porkchop, cattle] };
+        case 'go_to':
+          assert.equal(args.entityId, porkchop.id);
+          walked.push(conditions);
+          collected = true;
+          return { arrived: true };
+        default: assert.fail(`Unexpected action: ${name}`);
+      }
+    };
+    assert.equal(await forageExpeditionMeal(action, { nearbyCompanion: dog.uuid, minimum: 2 }), false);
+    assert.equal(collected, conditions === 'daylight');
+  }
+  assert.deepEqual(walked, ['daylight']);
+});
+
 test('companion forage checks again after regrouping before looking for food', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const player = { inWorld: true, health: 20, position: { x: 912, y: 72, z: 205 } };

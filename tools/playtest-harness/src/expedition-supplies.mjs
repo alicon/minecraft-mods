@@ -310,6 +310,8 @@ try {
     companion = (await readFile(join(dirname(statusFile), 'field-sleep-dog'), 'utf8')).trim();
     const { x, y, z } = start.position;
     const campsite = [x, y, z].map(Math.floor);
+    assert.ok(await forageExpeditionMeal(action, { nearbyCompanion: companion, minimum: 2 }),
+      'The player did not collect the nearby field meals with Mushroom');
     assert.equal(await packFieldBed(action, craft, { bed: campsite }, companion), 'minecraft:white_bed');
     await reportStatus('field-bed-crafted');
     await awaitNativeProof('field-bed-clock', 'dusk', 'The spare-bed fixture did not confirm crafting and reach dusk');
@@ -906,6 +908,13 @@ async function runExpedition(start, stage) {
     }
     policy.reserveCompanionMeal = true;
     policy.scoutNewGround = resume && !checkpoint.quarry?.length;
+    const packNearbyMeals = async () => {
+      const before = dogMealCount(await action('get_inventory'));
+      if (before >= 2) return;
+      await forageExpeditionMeal(action, { nearbyCompanion: checkpoint.dog, minimum: 2 });
+      const after = dogMealCount(await action('get_inventory'));
+      if (after > before) await narrate('Result', `Packed nearby food. Carrying ${after} meal portions for the trip.`);
+    };
     const prepareCampKit = async () => {
       if (visitNether && COMPANION_WEARABLES.some(item => !checkpoint.equipment?.includes(item))) {
         const player = await action('observe');
@@ -924,10 +933,12 @@ async function runExpedition(start, stage) {
         }
       }
       const bed = await packFieldBed(action, craft, checkpoint.camp, checkpoint.dog);
-      if (!bed) return;
-      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'field_bed_packed',
-        bed, dog: checkpoint.dog, camp: checkpoint.camp.bed }));
-      await narrate('Result', 'Made and packed a spare bed for sleeping away from camp.');
+      if (bed) {
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'field_bed_packed',
+          bed, dog: checkpoint.dog, camp: checkpoint.camp.bed }));
+        await narrate('Result', 'Made and packed a spare bed for sleeping away from camp.');
+      }
+      await packNearbyMeals();
     };
     let lastCompanionPosition;
     const regroup = async () => {
@@ -1061,6 +1072,7 @@ async function runExpedition(start, stage) {
     if (!checkpoint.firstIronHome) {
       policy.bringFirstIronHome = async route => {
         await narrate('Objective', 'Bring the first mined iron back to camp with Mushroom.');
+        await packNearbyMeals();
         const trace = await recentActions();
         const bed = checkpoint.camp.bed;
         const trail = campOutboundTrail(trace, bed, { beforeIron: true });

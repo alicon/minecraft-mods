@@ -419,10 +419,12 @@ the controller stocks food and reserves a portion for Mushroom. It returns
 to feed the original dog when he is injured or due for a meal, and records the
 last verified feeding so the schedule survives reattachment. With Mushroom
 nearby in daylight, it also packs one spare bed if it can make one at camp
-from carried timber and wool or a few nearby sheep. On a Nether expedition,
-the player fits any harness or padded vest it can make from carried materials
-at camp, then gathers any missing gear before the portal trip. The server checks
-the earned iron pickaxe, bucket, shield, and original dog.
+from carried timber and wool or a few nearby sheep. Before leaving camp or
+bringing the first ore home, it can collect two nearby field meals on safe
+footing so the player can eat while keeping one for Mushroom. On a Nether
+expedition, the player fits any harness or padded vest it can make from
+carried materials at camp, then gathers any missing gear before the portal
+trip. The server checks the earned iron pickaxe, bucket, shield, and original dog.
 
 Set `MUSHROOM_EXPEDITION_STAGE=quarry-iron` to replay the iron portion in a
 disposable native client. The fixture supplies the stone kit, fuel, timber
@@ -702,9 +704,10 @@ and a Field Guide.
 
 Set `MUSHROOM_EXPEDITION_STAGE=field-sleep` to check the spare-bed route.
 The Normal Survival fixture starts in daylight with the original dog, wool,
-planks, a crafting table, and no placed bed. The verifier checks the native
-craft count, advances the clock to dusk, and checks sleep in the placed bed,
-the resulting dawn, and the same living dog.
+planks, a crafting table, and two portions of food outside the player's pickup
+range. The verifier checks native food pickup and bed crafting, advances the
+clock to dusk, and checks sleep in the placed bed, the resulting dawn, and the
+same living dog.
 
 ### Playtest bridge and server GameTests
 
