@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
   careReturnNeedsCover, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, regroupExpeditionCompanion,
-  retreatFromNearbyMob, spareExpeditionMeal, stepOut, waitForDaylightRecovery,
+  retreatFromNearbyMob, spareExpeditionMeal, stepOut, waitForDaylightRecovery, waitForForagingCompanion,
 } from './expedition-home.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
 
@@ -279,6 +279,10 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
     const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     if (dog) lastSeen = dog.pos;
     if (!dog || dog.distance > 10 || Math.abs(dog.pos[1] - player.position.y) > 4) {
+      if (await waitForForagingCompanion(action, player, dog, 10)) {
+        await report('Mushroom caught up while the player waited on safe footing.');
+        return true;
+      }
       await report('Lost contact with the original Mushroom. Regroup before continuing the return.');
       const together = await regroupExpeditionCompanion(action, uuid, lastSeen ?? regroupTrail[0], regroupTrail);
       lastSeen = together.pos;

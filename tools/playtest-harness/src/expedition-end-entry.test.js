@@ -352,6 +352,34 @@ test('an unfinished care return reaches the bed with an injured dog even without
   assert.ok(Math.abs(returned.owner.position.x - 0.5) <= 4);
 });
 
+test('an iron return lets a healthy nearby Mushroom catch up before walking farther from camp', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const bed = [20, 64, 0];
+  const ground = Array.from({ length: 41 }, (_, x) => cell(x - 20, 63, 0, 'grass_block'));
+  let position = { x: 0.5, y: 64, z: 0.5 };
+  let caughtUp = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20, food: 19,
+        position, timeOfDay: 8_000, gameTime: 8_000 };
+      case 'get_entities': {
+        if (args.radius === 24) caughtUp = true;
+        const dogX = caughtUp ? position.x - 2 : -11.5;
+        return { entities: [{ uuid: 'original', health: 12, distance: position.x - dogX, pos: [dogX, 64, 0.5] }] };
+      }
+      case 'get_blocks': return { cells: ground };
+      case 'go_to':
+        assert.ok(caughtUp && args.pos[0] > position.x, 'The player walked away from camp to chase a nearby dog');
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true, position: args.pos };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const result = await returnToCampWithCompanion(action, 'original', bed, [], { report: async () => {} });
+  assert.equal(result.dog.uuid, 'original');
+  assert.ok(caughtUp);
+});
+
 test('a nighttime care return turns back to an injured dog beyond the ordinary survey radius', async () => {
   const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
   const bed = [50, 64, 0];
