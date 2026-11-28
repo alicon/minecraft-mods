@@ -276,6 +276,8 @@ stairs can no longer be reached.
 When a nearby raw iron drop is blocked by stone, the controller checks for a
 supported, dry opening before making room to collect it. A successful pickup
 requires an increase in the player's raw iron inventory.
+If a stair support blocks the view of ore directly below it, the player aims
+at the exposed side and checks the crosshair before swinging.
 After a meal when it is safe to keep mining, the player checks and retraces the
 existing quarry stairs before extending them. A return to camp takes priority
 when Mushroom or the player needs more care.
@@ -439,8 +441,8 @@ the original dog, owner, and both mobs still at their starting health. The
 fixture stages the danger and checks the native retreat. Use a Survival run
 to verify encounters with mobile creepers and actual blasts.
 Set `MUSHROOM_EXPEDITION_DEFENSE_DISTANT=1` to stage a stationary zombie
-fourteen blocks from the player and within striking distance of injured
-Mushroom. The first interrupt must move toward the zombie. The native
+fourteen blocks from the player and near Mushroom, who starts at nine
+health without a recent hit. The first interrupt must move toward the zombie. The native
 verifier checks kill credit and the original dog's health and ownership.
 Set `MUSHROOM_EXPEDITION_DEFENSE_BLOCKER=1` to put a second skeleton in
 the line of sight. The verifier checks that the player strikes the blocking

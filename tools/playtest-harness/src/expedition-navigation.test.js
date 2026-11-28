@@ -935,6 +935,49 @@ test('a visible basalt lip is removed safely to collect the mined raw iron', asy
   assert.deepEqual(cut, [ore, lip]);
 });
 
+test('the miner aims at the exposed side of ore under a protected quarry stair', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const ore = [-74, 33, -73];
+  const support = [-74, 34, -73];
+  const position = { x: -72.7, y: 33, z: -72.7 };
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 1, count: 1, maxDamage: 131 };
+  const breaks = [];
+  let hit;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position,
+        crosshair: hit && { pos: hit, block: 'minecraft:iron_ore' } };
+      case 'get_blocks': return { cells: [cell(...ore, 'iron_ore'), cell(...support, 'iron_ore')] };
+      case 'get_inventory': return { mainHand: pick, slots: breaks.length
+        ? [pick, { id: 'minecraft:raw_iron', count: 1 }] : [pick] };
+      case 'look': {
+        if (args.at) {
+          assert.deepEqual(args.at, ore);
+          hit = support;
+        } else {
+          const yaw = args.yaw * Math.PI / 180;
+          const pitch = args.pitch * Math.PI / 180;
+          const toFace = (ore[0] + 1 - position.x) / -Math.sin(yaw);
+          const faceY = position.y + 1.62 - Math.tan(pitch) * toFace;
+          const faceZ = position.z + Math.cos(yaw) * toFace;
+          assert.ok(faceY > ore[1] && faceY < ore[1] + 1, 'Aim enters the exposed side below the stair');
+          assert.ok(faceZ > ore[2] && faceZ < ore[2] + 1, 'Aim stays within the ore face');
+          hit = ore;
+        }
+        return {};
+      }
+      case 'break_block':
+        breaks.push(args.pos);
+        return { broken: true };
+      case 'get_entities': return { entities: [] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await mineVisible(action, [50, 64, 0], new Set(), new Set(['minecraft:iron_ore']),
+    new Set(['minecraft:raw_iron']), new Set([String(support)])), true);
+  assert.deepEqual(breaks, [ore]);
+});
+
 test('the quarry changes tools at the soil-to-stone boundary and keeps the pickaxe off dirt', async () => {
   const { breakVisible } = await import('./expedition-home.mjs');
   const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, damage: 0, maxDamage: 131 };

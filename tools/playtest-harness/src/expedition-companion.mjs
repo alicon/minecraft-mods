@@ -9,7 +9,8 @@ export async function defendCompanion(action, player, dogUuid) {
   const snapshot = await action('get_entities', { radius: 24, max: 128 });
   const dog = snapshot?.entities.find(entity => entity.type === DOG && entity.uuid === dogUuid);
   if (!dog) return false;
-  const injured = dog.recentlyHurt || dog.health <= 8;
+  // One zombie hit can leave a full-health Mushroom at nine until the next hit.
+  const injured = dog.recentlyHurt || dog.health <= 9;
   let threats = snapshot.entities.filter(entity => entity.hostile);
   const creeper = threats.filter(entity => entity.type === 'minecraft:creeper'
     && (distance(entity.pos, dog.pos) <= 5 || (injured || dog.distance <= 6) && entity.distance <= 7))

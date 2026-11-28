@@ -30,6 +30,7 @@ final class ExpeditionCompanionClientScenario {
 		boolean creeperApproach = "1".equals(System.getenv("MUSHROOM_EXPEDITION_DEFENSE_CREEPER"));
 		boolean distant = "1".equals(System.getenv("MUSHROOM_EXPEDITION_DEFENSE_DISTANT"));
 		boolean blockedStrike = "1".equals(System.getenv("MUSHROOM_EXPEDITION_DEFENSE_BLOCKER"));
+		int dogHealth = creeperApproach ? 4 : distant ? 9 : 7;
 		if ((cover ? 1 : 0) + (creeperApproach ? 1 : 0) + (distant ? 1 : 0) + (blockedStrike ? 1 : 0) > 1) {
 			throw new IllegalArgumentException("Choose one companion defense fixture");
 		}
@@ -68,7 +69,7 @@ final class ExpeditionCompanionClientScenario {
 			double dogX = distant ? 12.5 : creeperApproach ? 10.5 : cover ? 3.1 : blockedStrike ? 4.6 : 5.6;
 			dog.setPos(origin.getX() + dogX, origin.getY(), origin.getZ() - 0.65);
 			dog.setNoAi(true);
-			dog.setHealth(creeperApproach ? 4 : 7);
+			dog.setHealth(dogHealth);
 			level.addFreshEntity(dog);
 			if (distant || blockedStrike) level.setDayTime(14_000);
 			Monster attacker = Objects.requireNonNull((distant ? EntityType.ZOMBIE : blockedStrike ? EntityType.SKELETON : EntityType.SPIDER)
@@ -122,7 +123,7 @@ final class ExpeditionCompanionClientScenario {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);
 					if (creeperApproach) {
 						if (owner.blockPosition().getX() > fixture.origin().west(2).getX() || owner.getHealth() < 20
-								|| !fixture.dog().isAlive() || !fixture.dog().isOwnedBy(owner) || fixture.dog().getHealth() != 4
+								|| !fixture.dog().isAlive() || !fixture.dog().isOwnedBy(owner) || fixture.dog().getHealth() != dogHealth
 								|| fixture.creeper().getHealth() != 20 || fixture.attacker().getHealth() != 4) {
 							throw new AssertionError("Expected a dry retreat from the creeper before attempting melee near Mushroom");
 						}
@@ -134,7 +135,7 @@ final class ExpeditionCompanionClientScenario {
 							? owner.blockPosition().getX() > fixture.origin().getX()
 							: minecraft.overworld().isEmptyBlock(fixture.vegetation());
 					if (fixture.attacker().isAlive() || fixture.attacker().getKillCredit() != owner
-							|| !fixture.dog().isAlive() || !fixture.dog().isOwnedBy(owner) || fixture.dog().getHealth() != 7
+								|| !fixture.dog().isAlive() || !fixture.dog().isOwnedBy(owner) || fixture.dog().getHealth() != dogHealth
 							|| !approachSucceeded) {
 						throw new AssertionError("Expected the owner to reach the attacker and protect the original dog");
 					}
