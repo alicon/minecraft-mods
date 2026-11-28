@@ -449,7 +449,7 @@ test('an emergency dugout requires solid ground and leaves a three-step exit aft
   assert.equal(planEmergencyDugout(flooded, [0, 64, 0]), null);
 });
 
-test('an off-center player clears leaf litter before digging and waits under the cap', async () => {
+test('a zombie can interrupt the first dugout cut before shelter is retried from safe footing', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();
   for (let x = -3; x <= 3; x++) {
@@ -463,6 +463,7 @@ test('an off-center player clears leaf litter before digging and waits under the
   let aim;
   let centered = false;
   let covered = false;
+  let combatInterrupt = true;
   let selectedSlot = 0;
   const slots = [{ slot: 0, id: 'minecraft:stone_pickaxe', count: 1, maxDamage: 131 },
     { slot: 1, id: 'minecraft:cobblestone', count: 3 }];
@@ -484,6 +485,10 @@ test('an off-center player clears leaf litter before digging and waits under the
           crosshair: hit && { pos: hit, block: terrain.get(String(hit))?.b } };
       }
       case 'break_block':
+        if (combatInterrupt && String(args.pos) === '0,63,0') {
+          combatInterrupt = false;
+          return { broken: false, reason: 'interrupted: defending against minecraft:zombie' };
+        }
         assert.ok(centered && terrain.delete(String(args.pos)));
         if (args.pos[0] === 0 && args.pos[2] === 0 && args.pos[1] === position.y - 1) {
           position = { ...position, y: args.pos[1] };
@@ -505,6 +510,8 @@ test('an off-center player clears leaf litter before digging and waits under the
       default: assert.fail(name);
     }
   };
+  assert.equal(await shelterUnderRangedFire(action, player), false);
+  assert.ok(!covered && terrain.has('0,63,0') && !terrain.has('0,64,0'));
   assert.equal(await shelterUnderRangedFire(action, player), true);
   assert.deepEqual(ascents, [62, 63, 64]);
 });
@@ -1391,18 +1398,21 @@ test('regrouping on a known trail takes short steps before a distant creeper can
   assert.equal(together.distance, 6);
 });
 
-test('a wounded player retreats from a zombie before trying to regroup', async () => {
+test('a wounded player retreats from a close zombie before digging cover from a distant skeleton', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', pos: [-10.5, 64, 0.5], health: 12 };
   const zombie = { id: 12, type: 'minecraft:zombie', pos: [3, 64, 0.5], distance: 2.5, hostile: true };
+  const skeleton = { id: 13, type: 'minecraft:skeleton', distance: 14 };
   for (const escapeIsOpen of [false, true]) {
     let x = 0.5;
     let retreats = 0;
     const action = async (name, args) => {
       switch (name) {
-        case 'observe': return { inWorld: true, onGround: true, health: 5, position: { x, y: 64, z: 0.5 }, threats: [zombie] };
+        case 'observe': return { inWorld: true, onGround: true, health: 5, position: { x, y: 64, z: 0.5 }, threats: [zombie, skeleton] };
         case 'get_entities': return { entities: args.radius === 128 ? [{ ...dog, distance: Math.abs(dog.pos[0] - x) }] : [zombie] };
-        case 'get_blocks': return { cells: Array.from({ length: escapeIsOpen ? 9 : 1 }, (_, i) => cell(-i, 63, 0, 'grass_block')) };
+        case 'get_blocks':
+          assert.notDeepEqual(args.size, [9, 11, 9], 'Do not start a dugout under a close melee threat');
+          return { cells: Array.from({ length: escapeIsOpen ? 9 : 1 }, (_, i) => cell(-i, 63, 0, 'grass_block')) };
         case 'set_reflexes': return { interruptOnDamage: true };
         case 'go_to':
           assert.ok(args.pos[0] < 0, 'Retreat must increase distance from the pursuing zombie');
@@ -1420,6 +1430,27 @@ test('a wounded player retreats from a zombie before trying to regroup', async (
     }
     assert.equal(retreats, Number(escapeIsOpen));
   }
+});
+
+test('a critically injured player can retreat from a zombie 13 blocks away before regrouping', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', pos: [-10.5, 74, 0.5], health: 11.5 };
+  const zombie = { id: 5751, type: 'minecraft:zombie', pos: [13.9, 74, 0.5], distance: 13.4, hostile: true };
+  let x = 0.5;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 4, position: { x, y: 74, z: 0.5 }, threats: [zombie] };
+      case 'get_entities': return { entities: args.radius === 128 ? [{ ...dog, distance: Math.abs(dog.pos[0] - x) }] : [zombie] };
+      case 'get_blocks': return { cells: Array.from({ length: 9 }, (_, i) => cell(-i, 73, 0, 'grass_block')) };
+      case 'go_to':
+        assert.ok(args.pos[0] < 0);
+        x = args.pos[0] + 0.5;
+        return { arrived: true, position: [x, 74, 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).uuid, dog.uuid);
+  assert.ok(x < 0);
 });
 
 test('a regroup climb can cut dry headroom instead of taking the same staircase down', async () => {

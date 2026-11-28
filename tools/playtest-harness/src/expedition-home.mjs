@@ -31,6 +31,7 @@ const IRON_RECIPES = [
   ['minecraft:iron_pickaxe', 3], ['minecraft:bucket', 3], [SHIELD, 1],
 ];
 const SWORDS = TOOL_TIERS.map(tier => `minecraft:${tier}_sword`);
+const ARCHER = /:(?:skeleton|stray|bogged|parched)$/;
 const CAMP_WORK_END = 11_900;
 const BACKUP_MEAT = {
   'minecraft:chicken': 'minecraft:chicken',
@@ -300,7 +301,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   let hazards;
   for (const threat of player.threats ?? []) {
     const creeper = threat.type === 'minecraft:creeper';
-    const warning = /:(?:skeleton|stray|bogged|parched)$/.test(threat.type) ? skeletonWarning : warningDistance;
+    const warning = ARCHER.test(threat.type) ? skeletonWarning : warningDistance;
     if (threat.distance > (creeper ? creeperWarning : warning)
         || (threat.type === 'minecraft:spider' && !isBedtime(player) && threat.distance > 3)) continue;
     pursuit = threat.distance < (warning > 7 ? 7 : 3) && !creeper;
@@ -1580,7 +1581,10 @@ export async function shelterUnderRangedFire(action, player) {
   if (leafLitter && !(await breakVisible(action, here))?.broken) return false;
   const settle = landing => settleOnDryStep(action, landing, setTimeout, false, player.health);
   for (const block of plan.dig) {
-    assert.ok((await breakVisible(action, block))?.broken && await settle(block),
+    const removed = await breakVisible(action, block);
+    // The original floor is intact if the first cut was interrupted by combat.
+    if (block === plan.dig[0] && !removed?.broken && removed?.reason?.startsWith('interrupted: defending against ')) return false;
+    assert.ok(removed?.broken && await settle(block),
       'Could not reach verified footing in the emergency dugout');
   }
   await hold(action, material);
@@ -1618,15 +1622,20 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let blocked = 0;
   let heldShieldTicks = 0;
   for (let approach = 0; approach < 36;) {
-    const player = await action('observe');
+    let player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health > 0, 'The player did not survive regrouping');
     const dogs = await action('get_entities', { type: DOG, radius: 128 });
     const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     if (dog?.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3) return dog;
-    const archer = player.threats?.find(threat => threat.distance <= 18
-      && /:(?:skeleton|stray|bogged|parched)$/.test(threat.type));
-    if (player.health <= 5 && archer && await shelterUnderRangedFire(action, player)) continue;
-    if (player.health < 12 && archer && !player.threats.some(threat => threat.distance < 6)) {
+    const archer = player.threats?.find(threat => threat.distance <= 18 && ARCHER.test(threat.type));
+    const closePursuer = player.threats?.some(threat => threat.distance < 7 && !ARCHER.test(threat.type));
+    if (player.health <= 5 && archer && !closePursuer) {
+      if (await shelterUnderRangedFire(action, player)) continue;
+      player = await action('observe');
+      assert.ok(player?.inWorld && !player.dead && player.health > 0, 'The player did not survive the attempt to take shelter');
+    }
+    if (player.health < 12 && archer && player.threats?.some(threat => threat.id === archer.id && threat.distance <= 18)
+        && !player.threats.some(threat => threat.distance < 6)) {
       const shieldPulse = 96;
       assert.ok(heldShieldTicks + shieldPulse <= 6_000, 'The archer kept the regroup route under fire');
       const inventory = await action('get_inventory');
@@ -1655,9 +1664,10 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     while (waypointIndex >= 0 && distanceFrom(here, trail[waypointIndex]) <= 1.5) waypointIndex--;
     const pacedApproach = waypointIndex >= 0
       && player.threats?.some(entity => entity.type === 'minecraft:creeper' && entity.distance <= 16);
-    const retreatRange = player.health < 8 ? 12 : 7;
-    if (await retreatFromNearbyMob(action, player, visited, rejected, retreatRange, pacedApproach ? 8 : 16)) continue;
-    assert.ok(player.health >= 8 || !player.threats?.some(threat => threat.distance <= 18),
+    const retreatRange = player.health < 8 ? 18 : 7;
+    if (await retreatFromNearbyMob(action, player, visited, rejected, retreatRange,
+      Math.max(retreatRange, pacedApproach ? 8 : 16))) continue;
+    assert.ok(player.health >= 8 || !player.threats?.some(threat => threat.distance <= retreatRange),
       'The player became unsafe during regrouping');
     const target = trail[waypointIndex] ?? lastPosition;
     const nearby = Math.hypot(here[0] - target[0], here[2] - target[2]) <= 8;
