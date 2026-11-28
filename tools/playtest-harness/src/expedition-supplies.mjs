@@ -115,6 +115,7 @@ const milestoneObjectives = {
   'ender-supplies': 'Shelter Mushroom, earn an Ender pearl, and craft an Eye of Ender.',
   shelter: 'Enter the furnished house and sleep with the door closed.',
   'field-sleep': 'Craft and pack a spare bed, then use it to sleep beside Mushroom.',
+  'camp-return': 'Bring the original Mushroom all the way back to the camp bed.',
   equipment: 'Craft the harness, padded vest, and mat. Fit Mushroom’s gear and mark camp.',
   'end-entry': 'Craft Eyes of Ender and bring Mushroom through the active portal.',
   'generated-end-entry': 'Find the generated portal room, open its portal, and bring Mushroom through.',
@@ -308,6 +309,13 @@ try {
   if (!duel && milestoneObjectives[stage]) await narrate('Objective', milestoneObjectives[stage]);
   if (stage === 'defense') await runCompanionDrill(start);
   else if (stage === 'reunion') await runReunion(start);
+  else if (stage === 'camp-return') {
+    const fixture = JSON.parse(await readFile(join(dirname(statusFile), 'camp-return-fixture'), 'utf8'));
+    companion = fixture.dog;
+    await returnToCampWithCompanion(action, companion, fixture.bed, [], {
+      report: message => narrate('Decision', message),
+    });
+  }
   else if (stage === 'field-sleep') {
     companion = (await readFile(join(dirname(statusFile), 'field-sleep-dog'), 'utf8')).trim();
     const { x, y, z } = start.position;

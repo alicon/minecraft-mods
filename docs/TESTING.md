@@ -716,6 +716,13 @@ range. The verifier checks native food pickup and bed crafting, advances the
 clock to dusk, and checks sleep in the placed bed, the resulting dawn, and the
 same living dog.
 
+Set `MUSHROOM_EXPEDITION_STAGE=camp-return` to replay the last walk to camp.
+The native fixture holds Mushroom behind the player until the player goes
+back for him. The server verifies the initial separation beside the bed,
+the player's return to Mushroom, and both back at the bed with the same dog.
+If Mushroom lags on a return trip, the controller takes shorter walks until
+he is close again.
+
 ### Playtest bridge and server GameTests
 
 Matrix setup refuses a dead test owner before screenshots or fixture mutations.
