@@ -4,6 +4,45 @@ const test = require('node:test');
 const mat = 'mushroom_yorkie:camp_mat';
 const stock = (...items) => ({ slots: items.map(([id, count]) => ({ id, count })) });
 
+test('the player packs one bed from earned wool before leaving camp, then keeps it on repeat', async () => {
+  const { packFieldBed } = await import('./expedition-gear.mjs');
+  const table = [1, 64, 0];
+  const bed = [0, 64, 1];
+  const supplies = stock(['minecraft:white_wool', 3], ['minecraft:oak_planks', 3]);
+  const made = [];
+  let safe = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return supplies;
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20,
+        food: 18, timeOfDay: 1_000, position: { x: 0.5, y: 64, z: 0.5 }, crosshair: { pos: table },
+        threats: safe ? [] : [{ type: 'minecraft:zombie', distance: 6 }] };
+      case 'get_entities':
+        assert.ok(safe);
+        assert.equal(args.type, 'mushroom_yorkie:mushroom_yorkie');
+        return { entities: [{ uuid: 'original', health: 12, distance: 1 }] };
+      case 'get_blocks': return { cells: [{ x: table[0], y: table[1], z: table[2], b: 'minecraft:crafting_table' }] };
+      case 'look': return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, table);
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop': return {};
+      default: assert.fail(name);
+    }
+  };
+  const craft = async (item, count) => {
+    assert.equal(item, 'minecraft:white_bed');
+    assert.equal(count, 1);
+    made.push(item);
+    supplies.slots = [{ id: item, count }];
+  };
+  assert.equal(await packFieldBed(action, craft, { bed }, 'original'), undefined);
+  safe = true;
+  assert.equal(await packFieldBed(action, craft, { bed }, 'original'), 'minecraft:white_bed');
+  assert.equal(await packFieldBed(action, craft, { bed }, 'original'), undefined);
+  assert.deepEqual(made, ['minecraft:white_bed']);
+});
+
 test('companion gear counts wool across colors and uses ink as a source of black dye', async () => {
   const { COMPANION_WEARABLES: [harness, vest], gearNeeds } = await import('./expedition-gear.mjs');
   const materials = stock(['minecraft:leather', 3], ['minecraft:string', 5],

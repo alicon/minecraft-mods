@@ -91,7 +91,7 @@ export async function packRecoveryMeal(action) {
   await action('click_slot', { slot: free, action: 'swap', hotbar: meals[0].slot });
 }
 
-function woolColor(inventory) {
+export function woolColor(inventory) {
   const colors = new Set(inventory.slots.map(({ id }) => WOOL.exec(id)?.[1]).filter(Boolean));
   return [...colors].find(color => count(inventory, `minecraft:${color}_wool`) >= 3);
 }

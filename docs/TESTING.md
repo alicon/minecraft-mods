@@ -412,7 +412,9 @@ plank for the first piece of iron or make charcoal for a larger batch when
 coal is scarce. Before the first quarry trip
 the controller stocks food and reserves a portion for Mushroom. It returns
 to feed the original dog when he is injured or due for a meal, and records the
-last verified feeding so the schedule survives reattachment. The server checks
+last verified feeding so the schedule survives reattachment. With Mushroom
+nearby in daylight, it also packs one spare bed if it can make one at camp
+from carried timber and wool or a few nearby sheep. The server checks
 the earned iron pickaxe, bucket, shield, and original dog.
 
 Set `MUSHROOM_EXPEDITION_STAGE=quarry-iron` to replay the iron portion in a
@@ -690,9 +692,10 @@ player slept inside with the door closed and woke to a living owned Mushroom
 and a Field Guide.
 
 Set `MUSHROOM_EXPEDITION_STAGE=field-sleep` to check the spare-bed route.
-The Normal Survival fixture starts after dusk with the original dog, one
-carried bed, and no nearby bed or hostile mobs. The verifier observes the
-player sleeping in the placed bed, the resulting dawn, and the same living dog.
+The Normal Survival fixture starts in daylight with the original dog, wool,
+planks, a crafting table, and no placed bed. The verifier checks the native
+craft count, advances the clock to dusk, and checks sleep in the placed bed,
+the resulting dawn, and the same living dog.
 
 ### Playtest bridge and server GameTests
 

@@ -23,7 +23,7 @@ import { earnEnderPearls } from './expedition-pearls.mjs';
 import {
   campOutboundTrail, companionRegroupTrail, groundedScoutingTrail, navigateToStronghold, returnToCampWithCompanion, scoutByEye,
 } from './expedition-eye-route.mjs';
-import { COMPANION_WEARABLES, markExpeditionCamp, practiceCampRecall, practiceStayAndRecall,
+import { COMPANION_WEARABLES, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
   prepareCompanionGear } from './expedition-gear.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { NETHER, OVERWORLD, netherRoundTrip, prepareNetherPortal, withCompanion } from './expedition-nether.mjs';
@@ -112,7 +112,7 @@ const milestoneObjectives = {
   'nether-distant-supplies': 'Scout for a distant Nether fortress with Mushroom and bring home a blaze rod.',
   'ender-supplies': 'Shelter Mushroom, earn an Ender pearl, and craft an Eye of Ender.',
   shelter: 'Enter the furnished house and sleep with the door closed.',
-  'field-sleep': 'Place the carried bed before the nighttime return with Mushroom.',
+  'field-sleep': 'Craft and pack a spare bed, then use it to sleep beside Mushroom.',
   equipment: 'Craft the harness, padded vest, and mat. Fit Mushroom’s gear and mark camp.',
   'end-entry': 'Craft Eyes of Ender and bring Mushroom through the active portal.',
   'generated-end-entry': 'Find the generated portal room, open its portal, and bring Mushroom through.',
@@ -309,6 +309,10 @@ try {
   else if (stage === 'field-sleep') {
     companion = (await readFile(join(dirname(statusFile), 'field-sleep-dog'), 'utf8')).trim();
     const { x, y, z } = start.position;
+    const campsite = [x, y, z].map(Math.floor);
+    assert.equal(await packFieldBed(action, craft, { bed: campsite }, companion), 'minecraft:white_bed');
+    await reportStatus('field-bed-crafted');
+    await awaitNativeProof('field-bed-clock', 'dusk', 'The spare-bed fixture did not confirm crafting and reach dusk');
     await waitForDaylightRecovery(action, [Math.floor(x) + 64, Math.floor(y), Math.floor(z)],
       message => narrate('Decision', message));
     await withCompanion(action, OVERWORLD, companion);
@@ -894,6 +898,13 @@ async function runExpedition(start, stage) {
     }
     policy.reserveCompanionMeal = true;
     policy.scoutNewGround = resume && !checkpoint.quarry?.length;
+    const packBedAtCamp = async () => {
+      const bed = await packFieldBed(action, craft, checkpoint.camp, checkpoint.dog);
+      if (!bed) return;
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'field_bed_packed',
+        bed, dog: checkpoint.dog, camp: checkpoint.camp.bed }));
+      await narrate('Result', 'Made and packed a spare bed for sleeping away from camp.');
+    };
     let lastCompanionPosition;
     const regroup = async () => {
       const trail = companionRegroupTrail(await recentActions(), checkpoint.dog);
@@ -977,6 +988,7 @@ async function runExpedition(start, stage) {
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_care_return',
         dog: dog.uuid, dogHealth: dog.health, dogPosition: dog.pos, player: owner.position, camp: bed }));
       await narrate('Result', 'The player and the original living Mushroom reached the camp bed.');
+      await packBedAtCamp();
     };
     policy.returnForTools = async () => {
       const bed = checkpoint.camp.bed;
@@ -1047,6 +1059,7 @@ async function runExpedition(start, stage) {
           rawIron, dog: checkpoint.dog, dogHealth: dog.health, dogPosition: dog.pos,
           player: owner.position, camp: checkpoint.camp.bed, gameTime: owner.gameTime }));
         await narrate('Result', 'Returned to the bed with the first raw iron and the original living Mushroom.');
+        await packBedAtCamp();
         return checkpoint.productiveQuarry;
       };
     }
@@ -1075,6 +1088,7 @@ async function runExpedition(start, stage) {
           await earnStoneKit(action, craft, { table, bed: checkpoint.camp.bed });
           await narrate('Result', 'Rebuilt the quarry kit with ordinary Survival materials.');
         }
+        await packBedAtCamp();
       }
       if (!checkpoint.quarry?.length && checkpoint.fedDog === false) await policy.tendCompanion();
       if (!checkpoint.returningAfterCare) {

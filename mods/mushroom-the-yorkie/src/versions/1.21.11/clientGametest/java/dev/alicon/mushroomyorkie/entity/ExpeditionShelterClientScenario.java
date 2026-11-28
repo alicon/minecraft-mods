@@ -100,9 +100,11 @@ final class ExpeditionShelterClientScenario {
 				level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
 			}
 			level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
-			level.setDayTime(13_300);
+			level.setDayTime(1_000);
+			level.setBlockAndUpdate(site.west(2), Blocks.CRAFTING_TABLE.defaultBlockState());
 			owner.teleportTo(site.getX() + 0.5, site.getY(), site.getZ() + 0.5);
-			owner.getInventory().add(new ItemStack(Items.WHITE_BED));
+			owner.getInventory().add(new ItemStack(Items.WHITE_WOOL, 3));
+			owner.getInventory().add(new ItemStack(Items.OAK_PLANKS, 3));
 			var dog = ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED);
 			dog.claimFor(owner);
 			dog.setPos(site.getX() + 3.5, site.getY(), site.getZ() + 0.5);
@@ -110,14 +112,27 @@ final class ExpeditionShelterClientScenario {
 			return new FieldSleepFixture(site, dog.getUUID());
 		});
 		context.waitFor(client -> client.player.blockPosition().equals(fixture.site())
-				&& client.player.getInventory().contains(stack -> stack.is(Items.WHITE_BED))
-				&& client.level.getDayTime() % 24_000 >= 13_300);
+				&& client.player.getInventory().contains(stack -> stack.is(Items.WHITE_WOOL)));
 		Files.writeString(status.resolveSibling("field-sleep-dog"), fixture.dog().toString());
 		Files.writeString(status, "ready");
+		boolean advancedToDusk = false;
 		boolean sleptOnPlacedBed = false;
 		try {
 			for (int tick = 0; tick < 1_000; tick += 5) {
 				String result = Files.readString(status);
+				if (!advancedToDusk && "field-bed-crafted".equals(result)) {
+					server.runOnServer(minecraft -> {
+						var owner = minecraft.getPlayerList().getPlayer(ownerId);
+						if (!owner.getInventory().contains(stack -> stack.is(Items.WHITE_BED))
+								|| owner.getStats().getValue(Stats.ITEM_CRAFTED.get(Items.WHITE_BED)) != 1) {
+							throw new AssertionError("Expected a spare bed crafted through the native table");
+						}
+						minecraft.overworld().setDayTime(13_300);
+					});
+					context.waitFor(client -> client.level.getDayTime() % 24_000 >= 13_300);
+					Files.writeString(status.resolveSibling("field-bed-clock"), "dusk");
+					advancedToDusk = true;
+				}
 				sleptOnPlacedBed |= server.computeOnServer(minecraft -> {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);
 					return owner.isSleeping() && owner.getSleepingPos()

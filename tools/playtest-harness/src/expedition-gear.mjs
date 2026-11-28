@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { ensurePlanks, hold, hunt, placeBeside, retreatFromNearbyMob, stepOut, visible } from './expedition-home.mjs';
+import { ensurePlanks, hold, hunt, matchWoolWithDye, placeBeside, retreatFromNearbyMob, stepOut,
+  visible, woolColor } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 
 const HARNESS = 'mushroom_yorkie:yorkie_harness';
@@ -69,21 +70,63 @@ async function gatherGearSupplies(action, equipped) {
   throw new Error('Could not gather wool, leather, string and black dye for Mushroom’s expedition gear');
 }
 
-export async function openExpeditionTable(action, craft) {
+export async function openExpeditionTable(action, craft, { allowPlacement = true } = {}) {
   const player = await action('observe');
   const area = await action('get_blocks', { center: feet(player), size: [7, 5, 7], format: 'json' });
   for (const cell of area?.cells.filter(cell => cell.b === TABLE) ?? []) {
     const pos = [cell.x, cell.y, cell.z];
     if (!await action('look', { at: pos })) continue;
     if (String((await action('observe'))?.crosshair?.pos) === String(pos)
-        && (await action('interact_block', { pos }))?.screenOpened === 'CraftingScreen') return;
+        && (await action('interact_block', { pos }))?.screenOpened === 'CraftingScreen') return true;
   }
+  if (!allowPlacement) return false;
   if (!count(await action('get_inventory'), TABLE)) {
     await ensurePlanks(action, craft, 4);
     await craft(TABLE, 1);
   }
   const pos = await placeBeside(action, TABLE);
   assert.equal((await action('interact_block', { pos }))?.screenOpened, 'CraftingScreen');
+  return true;
+}
+
+export async function packFieldBed(action, craft, camp, uuid) {
+  let supplies = await action('get_inventory');
+  if (supplies.slots.some(stack => /^minecraft:\w+_bed$/.test(stack.id))) return;
+  if (!supplies.slots.some(stack => stack.id.endsWith('_log'))
+      && supplies.slots.filter(stack => stack.id.endsWith('_planks')).reduce((total, stack) => total + stack.count, 0) < 3) return;
+  const nearCamp = pos => Math.hypot(...pos.map((coordinate, axis) => coordinate - camp.bed[axis])) <= 8;
+  const safeAtCamp = async () => {
+    const player = await action('observe');
+    if (!player?.inWorld || player.dead || player.dimension !== 'minecraft:overworld' || !player.onGround
+        || player.inWater || player.health < 16 || player.food < 16
+        || !Number.isFinite(player.timeOfDay) || player.timeOfDay >= 9_800
+        || !nearCamp(feet(player)) || player.threats?.some(threat => threat.distance <= 10)) return false;
+    const nearby = await action('get_entities', { type: DOG, radius: 10 });
+    return nearby?.entities.some(entity => entity.uuid === uuid && entity.health >= 9 && entity.distance <= 6);
+  };
+  if (!await safeAtCamp()) return;
+  let color = woolColor(supplies) ?? await matchWoolWithDye(action, craft, supplies);
+  const tried = new Set();
+  for (let attempt = 0; !color && attempt < 3; attempt++) {
+    const sheep = await action('get_entities', { type: 'minecraft:sheep', radius: 8 });
+    const target = sheep?.entities.find(entity => entity.distance <= 5 && !tried.has(entity.id) && nearCamp(entity.pos));
+    if (!target) break;
+    tried.add(target.id);
+    await hunt(action, target, item => WOOL.test(item) || item === 'minecraft:mutton', safeAtCamp);
+    if (!await safeAtCamp()) return;
+    supplies = await action('get_inventory');
+    color = woolColor(supplies) ?? await matchWoolWithDye(action, craft, supplies);
+  }
+  if (!color || !await ensurePlanks(action, craft, 3, undefined, { camp: camp.bed }) || !await safeAtCamp()
+      || !await openExpeditionTable(action, craft, { allowPlacement: false })) return;
+  const bed = `minecraft:${color}_bed`;
+  try {
+    await craft(bed, 1);
+  } finally {
+    await action('stop', { closeScreen: true });
+  }
+  assert.ok(count(await action('get_inventory'), bed), 'The crafted field bed did not reach the inventory');
+  return bed;
 }
 
 async function aimAtDog(action, uuid) {
