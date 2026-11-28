@@ -434,6 +434,41 @@ test('a successful two-tile sheep loop retraces dry ground and defers the statio
   assert.ok(scouting.some(message => message.startsWith('The route keeps returning')));
 });
 
+test('an observed closer approach makes a previously deferred stationary sheep eligible again', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const stalledTrail = [[-11, 64, 0], ...Array.from({ length: 8 }, (_, i) => [i % 2, 64, 0])];
+  let x = 0;
+  let backtracked = false;
+  let reconsidered = false;
+  let walks = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        return { slots: reconsidered ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, food: 20, position: { x: x + 0.5, y: 64, z: 0.5 } };
+      case 'get_entities':
+        return { entities: [{ id: 72, type: 'minecraft:sheep', pos: [55.5, 64, 0.5], distance: Math.abs(55 - x) }] };
+      case 'get_blocks': {
+        const left = backtracked ? x : -12;
+        return { cells: Array.from({ length: x + 13 - left }, (_, i) => cell(left + i, 63, 0, 'grass_block')) };
+      }
+      case 'go_to':
+        assert.ok(++walks <= 10, 'A stationary sheep must become eligible from a materially closer approach');
+        x = args.pos[0];
+        backtracked ||= x <= -9;
+        return { arrived: true, position: [x + 0.5, 64, 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  const color = await gatherWool(action, () => assert.fail('A dry route is available'), (_, routes) => {
+    assert.ok(backtracked && x >= 12, 'Recheck the flock only after reaching a materially different approach');
+    reconsidered = true;
+    return routes[0];
+  }, undefined, undefined, stalledTrail);
+  assert.equal(color, 'white');
+});
+
 test('an unarmored scout runs away from a close skeleton along native dry waypoints', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const player = { position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 15_000, health: 20,

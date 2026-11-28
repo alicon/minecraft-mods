@@ -546,10 +546,13 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       shelter = undefined;
     }
     const nearby = await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
-    const sheep = nearby.entities.find(entity => (triedAnimals.get(entity.id) ?? -10) < round - 3
-      && (!deferredSheep.has(entity.id) || Math.hypot(...entity.pos.map((value, axis) =>
-        value - deferredSheep.get(entity.id)[axis])) >= 8)
-      && Math.abs(entity.pos[1] - player.position.y) <= 8);
+    const sheep = nearby.entities.find(entity => {
+      if ((triedAnimals.get(entity.id) ?? -10) >= round - 3 || Math.abs(entity.pos[1] - player.position.y) > 8) return false;
+      const deferred = deferredSheep.get(entity.id);
+      // A different route can reach a closer approach even if the sheep stayed put.
+      return !deferred || entity.distance <= deferred.distance - 12
+        || Math.hypot(...entity.pos.map((value, axis) => value - deferred.pos[axis])) >= 8;
+    });
     let target = sheep;
     if (!meal && player.food <= 15) {
       const { entities } = await action('get_entities', { radius: 24, max: 64 });
@@ -594,7 +597,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       if (sheep && target === sheep && sheep.distance > 6) {
         detour = woolScoutDetour(scoutingTrail);
         if (detour) {
-          deferredSheep.set(sheep.id, sheep.pos);
+          deferredSheep.set(sheep.id, { pos: sheep.pos, distance: sheep.distance });
           scoutingTrail.length = 0;
           await reportScouting?.('The route keeps returning to the same ground. Retracing a dry way out before looking for sheep again.');
           continue;
