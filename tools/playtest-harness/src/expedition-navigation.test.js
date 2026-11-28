@@ -33,6 +33,13 @@ test('camp placement and foot travel accept solid End terrain but reject the voi
   assert.deepEqual(dryWaypoint(rocks, [0, 65, 0], [], [3, 65, 0]), [2, 65, 0]);
 });
 
+test('an icebound spawn can walk toward timber over the frozen river', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const floor = [cell(16, 62, 0, 'ice'), cell(15, 62, 0, 'ice'),
+    cell(14, 62, 0, 'packed_ice'), cell(13, 62, 0, 'blue_ice'), cell(12, 62, 0, 'water')];
+  assert.deepEqual(dryWaypoint(floor, [16, 63, 0], [], [12, 63, 0], 'surface'), [13, 63, 0]);
+});
+
 test('a water exit follows the surface around a cliff to a dry supporting block', async () => {
   const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
   const basin = [cell(0, 59, 0, 'water'), cell(0, 60, 0, 'water'), cell(0, 61, 0, 'water'), cell(0, 62, 0, 'water'),
