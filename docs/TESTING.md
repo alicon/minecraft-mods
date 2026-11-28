@@ -197,7 +197,8 @@ walks around a small shore can trigger a swim toward an observed food source
 once the pilot sees a dry bank with a route inland. It checks on Mushroom
 again after crossing and gives him time to catch up when the bank is safe.
 After the first camp meal, the player can practice stay and recall when there
-is dry ground within interaction range. The native verifier observes the
+is dry ground within interaction range. If Mushroom stays out of reach, the
+player can walk a short dry route around camp to approach him. The native verifier observes the
 original Mushroom settle on the ground after the sit order, then checks that
 he stays in place as the owner steps away and walks back to the
 waiting owner after the second empty-hand interaction.
@@ -418,7 +419,9 @@ the controller stocks food and reserves a portion for Mushroom. It returns
 to feed the original dog when he is injured or due for a meal, and records the
 last verified feeding so the schedule survives reattachment. With Mushroom
 nearby in daylight, it also packs one spare bed if it can make one at camp
-from carried timber and wool or a few nearby sheep. The server checks
+from carried timber and wool or a few nearby sheep. On a Nether expedition,
+the player fits any harness or padded vest it can make from carried materials
+at camp, then gathers any missing gear before the portal trip. The server checks
 the earned iron pickaxe, bucket, shield, and original dog.
 
 Set `MUSHROOM_EXPEDITION_STAGE=quarry-iron` to replay the iron portion in a

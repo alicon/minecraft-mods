@@ -19,8 +19,8 @@ export const COMPANION_WEARABLES = [HARNESS, VEST];
 const count = (stock, item) => stock.slots.reduce((total, stack) => total + (stack.id === item ? stack.count : 0), 0);
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 
-export function gearNeeds(stock, equipped = []) {
-  const missing = GEAR.filter(item => !equipped.includes(item) && !count(stock, item));
+export function gearNeeds(stock, equipped = [], gear = GEAR) {
+  const missing = gear.filter(item => !equipped.includes(item) && !count(stock, item));
   const harness = Number(missing.includes(HARNESS));
   const vest = Number(missing.includes(VEST));
   const mat = Number(missing.includes(MAT));
@@ -142,26 +142,46 @@ async function aimAtDog(action, uuid) {
   throw new Error('Could not reach the original dog to use the expedition gear');
 }
 
-export async function prepareCompanionGear(action, craft, uuid, equipped = [], recordEquipped = async () => {}) {
-  const wanted = await gatherGearSupplies(action, equipped);
+async function craftCompanionGear(action, craft, wanted, allowPlacement = true) {
   if (wanted.dye) await craft(DYE, 1);
   if (wanted.missing.length) {
-    await openExpeditionTable(action, craft);
+    if (!await openExpeditionTable(action, craft, { allowPlacement })) return false;
     try {
       for (const item of wanted.missing) await craft(item, 1);
     } finally {
       await action('stop', { closeScreen: true });
     }
   }
+  return true;
+}
+
+async function equipCompanionItem(action, uuid, item) {
+  await hold(action, item);
+  const before = count(await action('get_inventory'), item);
+  assert.ok(before, `Could not find the crafted ${item}`);
+  assert.ok((await action('interact_entity', { entityId: await aimAtDog(action, uuid) }))?.success,
+    `Could not use ${item} on the original dog`);
+  await setTimeout(350);
+  assert.equal(count(await action('get_inventory'), item), before - 1, `The original dog did not accept ${item}`);
+}
+
+export async function equipCarriedCompanionGear(action, craft, uuid, equipped, recordEquipped) {
   for (const item of COMPANION_WEARABLES) {
     if (equipped.includes(item)) continue;
-    await hold(action, item);
-    const before = count(await action('get_inventory'), item);
-    assert.ok(before, `Could not find the crafted ${item}`);
-    assert.ok((await action('interact_entity', { entityId: await aimAtDog(action, uuid) }))?.success,
-      `Could not use ${item} on the original dog`);
-    await setTimeout(350);
-    assert.equal(count(await action('get_inventory'), item), before - 1, `The original dog did not accept ${item}`);
+    const wanted = gearNeeds(await action('get_inventory'), equipped, [item]);
+    if (wanted.leather || wanted.string || wanted.wool || wanted.ink) return;
+    if (!await craftCompanionGear(action, craft, wanted, false)) return;
+    await equipCompanionItem(action, uuid, item);
+    await recordEquipped(item);
+  }
+}
+
+export async function prepareCompanionGear(action, craft, uuid, equipped = [], recordEquipped = async () => {}) {
+  const wanted = await gatherGearSupplies(action, equipped);
+  await craftCompanionGear(action, craft, wanted);
+  for (const item of COMPANION_WEARABLES) {
+    if (equipped.includes(item)) continue;
+    await equipCompanionItem(action, uuid, item);
     await recordEquipped(item);
   }
 }
@@ -199,14 +219,33 @@ export async function practiceStayAndRecall(action, uuid) {
 }
 
 export async function practiceCampRecall(action, uuid, bed, verify) {
-  const player = await action('observe');
-  if (!player?.onGround || player.inWater || player.health < 16
-      || player.threats?.some(threat => threat.distance <= 12)
-      || Math.hypot(...feet(player).map((coordinate, axis) => coordinate - bed[axis])) > 7) return false;
-  const nearby = await action('get_entities', { type: DOG, radius: 10 });
-  const dog = nearby?.entities.find(entity => entity.uuid === uuid && entity.health >= 9);
+  const nearBed = (pos, distance = 7) => Math.hypot(...pos.map((coordinate, axis) => coordinate - bed[axis])) <= distance;
+  const safeFooting = owner => owner?.onGround && !owner.inWater && owner.health >= 16
+    && !owner.threats?.some(threat => threat.distance <= 12);
+  const findDog = async () => (await action('get_entities', { type: DOG, radius: 10 }))?.entities
+    .find(entity => entity.uuid === uuid && entity.health >= 9);
+  let player = await action('observe');
+  if (!safeFooting(player) || !nearBed(feet(player))) return false;
+  let dog = await findDog();
   if (!dog) return false;
-  if (dog.distance > 3.6 && !await waitForForagingCompanion(action, player, dog, 3.6)) return false;
+  if (dog.distance > 3.6 && !await waitForForagingCompanion(action, player, dog, 3.6)) {
+    const volume = await action('get_blocks', { center: feet(player), size: [23, 9, 23], format: 'json' });
+    if (!volume || volume.stats?.unloadedChunks) return false;
+    const rejected = new Set();
+    for (let attempt = 0; attempt <= 5; attempt++) {
+      player = await action('observe');
+      dog = await findDog();
+      if (!safeFooting(player) || !nearBed(feet(player), 10) || !dog) return false;
+      if (dog.distance <= 3.6) break;
+      if (attempt === 5) return false;
+      const [dx, dy, dz] = dog.pos;
+      const stops = volume.cells.filter(({ x, y, z, b }) => hasDrySupport(b)
+        && nearBed([x, y + 1, z], 10) && Math.hypot(x + 0.5 - dx, y + 1 - dy, z + 0.5 - dz) <= 3.2)
+        .map(({ x, y, z }) => [x, y + 1, z]);
+      if (!stops.length || !await stepOut(action, player, [], undefined, 'surface', rejected,
+        undefined, undefined, 45, { volume, exactTargets: stops })) return false;
+    }
+  }
   const here = feet(player);
   const area = await action('get_blocks', { center: here, size: [13, 7, 13], format: 'json' });
   if (!area || area.stats?.unloadedChunks) return false;
@@ -225,8 +264,7 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
     const rejected = new Set();
     for (let attempt = 0; attempt < 5; attempt++) {
       const current = await action('observe');
-      if (!current?.onGround || current.inWater || current.health < 16
-          || current.threats?.some(threat => threat.distance <= 12)) return false;
+      if (!safeFooting(current)) return false;
       const at = feet(current);
       if (String(at) === String(target)) return true;
       if (attempt === 4) return false;
@@ -244,8 +282,7 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
   try {
     await verify('seated');
     // Mushroom can move between the first sighting and the Use input.
-    const settled = (await action('get_entities', { type: DOG, radius: 10 }))?.entities
-      .find(entity => entity.uuid === uuid && entity.health >= 9);
+    const settled = await findDog();
     const step = settled && chooseStance(settled.pos);
     if (!step) return false;
     triedWalk = true;

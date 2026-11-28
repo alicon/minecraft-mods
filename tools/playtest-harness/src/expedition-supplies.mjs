@@ -23,7 +23,7 @@ import { earnEnderPearls } from './expedition-pearls.mjs';
 import {
   campOutboundTrail, companionRegroupTrail, groundedScoutingTrail, navigateToStronghold, returnToCampWithCompanion, scoutByEye,
 } from './expedition-eye-route.mjs';
-import { COMPANION_WEARABLES, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
+import { COMPANION_WEARABLES, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
   prepareCompanionGear } from './expedition-gear.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { NETHER, OVERWORLD, netherRoundTrip, prepareNetherPortal, withCompanion } from './expedition-nether.mjs';
@@ -340,7 +340,10 @@ try {
   } else if (stage === 'equipment') {
     companion = (await readFile(join(dirname(statusFile), 'gear-companion'), 'utf8')).trim();
     assert.ok(/^[\da-f-]{36}$/i.test(companion));
-    await prepareCompanionGear(action, craft, companion);
+    const equipped = [];
+    await equipCarriedCompanionGear(action, craft, companion, equipped, async item => equipped.push(item));
+    assert.deepEqual(equipped, COMPANION_WEARABLES, 'Expected to fit both wearables from materials at the camp table');
+    await prepareCompanionGear(action, craft, companion, equipped);
     await practiceStayAndRecall(action, companion);
     const camp = await markExpeditionCamp(action);
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'camp_marked', dog: companion, camp }));
@@ -793,6 +796,11 @@ async function runExpedition(start, stage) {
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
   const productiveQuarry = checkpoint.productiveQuarry;
+  const recordEquipped = async item => {
+    checkpoint.equipment ??= [];
+    checkpoint.equipment.push(item);
+    if (saveProgress) await writeCheckpoint(checkpoint);
+  };
   assert.ok(productiveQuarry === undefined || (Array.isArray(productiveQuarry.stairs)
     && productiveQuarry.stairs.length > 0 && productiveQuarry.stairs.length <= MAX_IRON_QUARRY_STEPS
     && productiveQuarry.stairs.every(blockPosition) && blockPosition(productiveQuarry.landing)
@@ -898,7 +906,23 @@ async function runExpedition(start, stage) {
     }
     policy.reserveCompanionMeal = true;
     policy.scoutNewGround = resume && !checkpoint.quarry?.length;
-    const packBedAtCamp = async () => {
+    const prepareCampKit = async () => {
+      if (visitNether && COMPANION_WEARABLES.some(item => !checkpoint.equipment?.includes(item))) {
+        const player = await action('observe');
+        const [campX, campY, campZ] = checkpoint.camp.bed;
+        if (player?.onGround && !player.inWater && player.health >= 16
+            && !player.threats?.some(threat => threat.distance <= 12)
+            && Math.hypot(player.position.x - campX - 0.5, player.position.y - campY,
+              player.position.z - campZ - 0.5) <= 7) {
+          const nearby = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 6 });
+          if (nearby?.entities.some(dog => dog.uuid === checkpoint.dog && dog.health >= 9 && dog.distance <= 4.2)) {
+            await equipCarriedCompanionGear(action, craft, checkpoint.dog, checkpoint.equipment ?? [], async item => {
+              await recordEquipped(item);
+              await narrate('Result', `Fitted ${item === COMPANION_WEARABLES[0] ? 'the harness' : 'the padded vest'} before leaving camp.`);
+            });
+          }
+        }
+      }
       const bed = await packFieldBed(action, craft, checkpoint.camp, checkpoint.dog);
       if (!bed) return;
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'field_bed_packed',
@@ -988,7 +1012,7 @@ async function runExpedition(start, stage) {
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_care_return',
         dog: dog.uuid, dogHealth: dog.health, dogPosition: dog.pos, player: owner.position, camp: bed }));
       await narrate('Result', 'The player and the original living Mushroom reached the camp bed.');
-      await packBedAtCamp();
+      await prepareCampKit();
     };
     policy.returnForTools = async () => {
       const bed = checkpoint.camp.bed;
@@ -1059,7 +1083,7 @@ async function runExpedition(start, stage) {
           rawIron, dog: checkpoint.dog, dogHealth: dog.health, dogPosition: dog.pos,
           player: owner.position, camp: checkpoint.camp.bed, gameTime: owner.gameTime }));
         await narrate('Result', 'Returned to the bed with the first raw iron and the original living Mushroom.');
-        await packBedAtCamp();
+        await prepareCampKit();
         return checkpoint.productiveQuarry;
       };
     }
@@ -1071,6 +1095,7 @@ async function runExpedition(start, stage) {
         if (await packQuarryCraftingKit(action, craft, { camp: checkpoint.camp.bed })) {
           await narrate('Result', 'The player has a portable table and sticks for a replacement pickaxe.');
         }
+        await prepareCampKit();
         const miner = await action('observe');
         const minimum = (miner.health >= 16 && miner.food >= 18 ? 1 : 2)
           + Number(companionStatus === 'care');
@@ -1088,7 +1113,6 @@ async function runExpedition(start, stage) {
           await earnStoneKit(action, craft, { table, bed: checkpoint.camp.bed });
           await narrate('Result', 'Rebuilt the quarry kit with ordinary Survival materials.');
         }
-        await packBedAtCamp();
       }
       if (!checkpoint.quarry?.length && checkpoint.fedDog === false) await policy.tendCompanion();
       if (!checkpoint.returningAfterCare) {
@@ -1123,10 +1147,7 @@ async function runExpedition(start, stage) {
     if (checkpoint.phase !== 'nether') {
       await narrate('Objective', 'Equip Mushroom and pack the camp mat before travelling.');
       checkpoint.equipment ??= [];
-      await prepareCompanionGear(action, craft, checkpoint.dog, checkpoint.equipment, async item => {
-        checkpoint.equipment.push(item);
-        if (saveProgress) await writeCheckpoint(checkpoint);
-      });
+      await prepareCompanionGear(action, craft, checkpoint.dog, checkpoint.equipment, recordEquipped);
       await practiceStayAndRecall(action, checkpoint.dog);
     }
     checkpoint.phase = 'nether';

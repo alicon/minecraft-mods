@@ -60,12 +60,42 @@ test('reattaching with an equipped harness and a packed vest only needs supplies
   });
 });
 
+test('the player fits a carried harness before the quarry while vest and mat ingredients are missing', async () => {
+  const { COMPANION_WEARABLES: [harness], equipCarriedCompanionGear } = await import('./expedition-gear.mjs');
+  const original = { id: 42, uuid: 'original', distance: 2, health: 12 };
+  const nearbyDog = { ...original, id: 7, uuid: 'neighbor', distance: 1 };
+  const stack = { id: harness, slot: 0, count: 1 };
+  const equipped = [];
+  let hasHarness = true;
+  let crosshair;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: hasHarness ? [stack] : [] };
+      case 'select_slot': return { mainHand: stack };
+      case 'get_entities': return { entities: [nearbyDog, original] };
+      case 'look': crosshair = args.entityId; return {};
+      case 'observe': return { crosshair: { id: crosshair } };
+      case 'interact_entity':
+        assert.equal(args.entityId, original.id);
+        assert.ok(hasHarness);
+        hasHarness = false;
+        return { success: true };
+      default: assert.fail(`Unexpected action while fitting the carried harness: ${name}`);
+    }
+  };
+  await equipCarriedCompanionGear(action, async () => assert.fail('Missing recipes must not block early fitting'),
+    original.uuid, equipped, async item => equipped.push(item));
+  assert.deepEqual(equipped, [harness]);
+});
+
 test('camp recall chooses the departure from where the original dog actually sits', async t => {
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const layouts = [
     { name: 'dog moves before sitting', size: [6, 1], dogX: 0.7, seatedX: 1.9, walk: [[4, 64, 0]] },
     { name: 'camp reload waits for the original dog to catch up', size: [6, 1], dogX: 0.7, seatedX: 1.9,
       walk: [[4, 64, 0]], waitForDog: true },
+    { name: 'walks to a stationary dog near camp before practicing recall', size: [14, 1], dogX: 9.8, seatedX: 9.8,
+      bed: [3, 64, 0], approach: [[7, 64, 0]], walk: [[12, 64, 0]] },
     { name: 'recall stance requires a turn', size: [3, 3], dogX: 0.5, seatedX: 0.5,
       walk: [[2, 64, 0], [2, 64, 2]] },
   ];
@@ -79,6 +109,7 @@ test('camp recall chooses the departure from where the original dog actually sit
     let sitting = false;
     let sawDog = false;
     const events = [];
+    const approaches = [];
     const steps = [];
     const action = async (name, args) => {
       switch (name) {
@@ -101,17 +132,23 @@ test('camp recall chooses the departure from where the original dog actually sit
           events.push(sitting ? 'stay input' : 'recall input');
           return { success: true };
         case 'go_to':
-          assert.ok(sitting);
           [x, , z] = args.pos;
-          steps.push(args.pos);
-          events.push('walk');
+          if (sitting) {
+            steps.push(args.pos);
+            events.push('walk');
+          } else {
+            assert.ok(layout.approach);
+            approaches.push(args.pos);
+            events.push('approach');
+          }
           return { arrived: true };
         default: assert.fail(name);
       }
     };
-    assert.equal(await practiceCampRecall(action, dog.uuid, [0, 64, 0], async state => events.push(state)), true);
+    assert.equal(await practiceCampRecall(action, dog.uuid, layout.bed ?? [0, 64, 0], async state => events.push(state)), true);
+    assert.deepEqual(approaches, layout.approach ?? []);
     assert.deepEqual(steps, layout.walk);
-    assert.deepEqual(events, ['ready', 'stay input', 'seated', ...layout.walk.map(() => 'walk'),
+    assert.deepEqual(events, [...(layout.approach ?? []).map(() => 'approach'), 'ready', 'stay input', 'seated', ...layout.walk.map(() => 'walk'),
       'waiting-at-distance', 'recall input', 'followed']);
   });
 });
