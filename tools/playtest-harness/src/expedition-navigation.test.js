@@ -900,6 +900,41 @@ test('breaking an ore without picking up its drop does not count as mining progr
   assert.equal(breaks, 1);
 });
 
+test('a visible basalt lip is removed safely to collect the mined raw iron', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const lip = [1, 1, 0];
+  const ore = [2, 2, 0];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const floor = [cell(0, 0, 0), cell(1, 0, 0, 'smooth_basalt'), cell(2, 1, 0, 'smooth_basalt')];
+  const cut = [];
+  let target;
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 1, z: 0.5 },
+        crosshair: { pos: target, block: String(target) === String(lip) ? 'minecraft:smooth_basalt' : 'minecraft:iron_ore' } };
+      case 'get_blocks': return { cells: [...floor, cell(...lip, 'smooth_basalt'), ...(cut.length ? [] : [cell(...ore, 'iron_ore')])] };
+      case 'get_inventory': return { slots: collected ? [pick, { id: 'minecraft:raw_iron', count: 1 }] : [pick],
+        mainHand: pick };
+      case 'look': target = args.at; return {};
+      case 'break_block':
+        cut.push(args.pos);
+        return { broken: true };
+      case 'get_entities': return { entities: [{ id: 1115, item: { id: 'minecraft:raw_iron', count: 1 },
+        pos: [2.5, 2.15, 0.5], distance: 2.3 }] };
+      case 'go_to':
+        assert.equal(args.entityId, 1115);
+        if (cut.length < 2) return { arrived: false, reason: 'blocked by minecraft:smooth_basalt at 1,1,0 (feet); break it or go around' };
+        collected = true;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await mineVisible(action, [50, 1, 0], new Set(),
+    new Set(['minecraft:iron_ore']), new Set(['minecraft:raw_iron'])), true);
+  assert.deepEqual(cut, [ore, lip]);
+});
+
 test('the quarry changes tools at the soil-to-stone boundary and keeps the pickaxe off dirt', async () => {
   const { breakVisible } = await import('./expedition-home.mjs');
   const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, damage: 0, maxDamage: 131 };

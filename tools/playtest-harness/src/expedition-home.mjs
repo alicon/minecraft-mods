@@ -18,7 +18,7 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const PICKAXE = 'minecraft:wooden_pickaxe';
 const STONE_PICKAXE = 'minecraft:stone_pickaxe';
 const DIGGABLE = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|dirt_path|podzol|mycelium|sand|red_sand|gravel|clay|soul_sand|snow_block)$/;
-const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|andesite|diorite|granite|(?:deepslate_)?(?:coal|iron)_ore|iron_door|iron_bars|spawner|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/;
+const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|iron)_ore|iron_door|iron_bars|spawner|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/;
 const CHOPPABLE = /^minecraft:(?:crafting_table|\w+_(?:log|wood|planks))$/;
 const WOODEN_FENCE = /^minecraft:(?!nether_brick_)\w+_fence$/;
 const TOOL_TIERS = ['netherite', 'diamond', 'iron', 'stone', 'wooden'];
@@ -1385,6 +1385,26 @@ async function moveAwayFromFire(action, hazards) {
   }
 }
 
+async function collectMineDrop(action, item, bed, protectedGround) {
+  const walk = { entityId: item.id, stopDistance: 0.35, maxTicks: 35 };
+  const outcome = await action('go_to', walk);
+  if (item.item.id !== RAW_IRON || outcome?.arrived) return;
+  const block = outcome?.reason?.match(/blocked by minecraft:\w+ at (-?\d+),(-?\d+),(-?\d+) /);
+  if (!block) return;
+  const player = await action('observe');
+  if (!player?.onGround || player.inWater || player.health < 14 || player.threats?.some(threat => threat.distance < 6)) return;
+  const here = feet(player);
+  if (Math.hypot(item.pos[0] - player.position.x, item.pos[1] - player.position.y, item.pos[2] - player.position.z) > 3.5) return;
+  const area = await action('get_blocks', { center: here, size: [7, 7, 7], format: 'json' });
+  const pocket = area && !area.stats?.unloadedChunks && quarryStep(area.cells, here, bed, [], { level: true, toward: item.pos });
+  if (!pocket?.clear.some(pos => String(pos) === block.slice(1).join(','))
+      || pocket.clear.some(pos => protectedGround.has(String(pos)))) return;
+  for (const pos of pocket.clear) {
+    if (!(await breakVisible(action, pos))?.broken) return;
+  }
+  await action('go_to', walk);
+}
+
 export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set()) {
   const player = await action('observe');
   assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'The quarry became unsafe for the player');
@@ -1415,7 +1435,7 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
     alreadyMined.add(pos.join(','));
     const { entities } = await action('get_entities', { type: 'item', radius: 6 });
     for (const item of entities.filter(entity => drops.has(entity.item?.id))) {
-      await action('go_to', { entityId: item.id, stopDistance: 0.35, maxTicks: 35 });
+      await collectMineDrop(action, item, bed, protectedGround);
     }
     await setTimeout(125);
     return sumDrops(await action('get_inventory')) > before;

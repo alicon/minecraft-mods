@@ -273,6 +273,9 @@ approach and its supported stairs. With an equipped shield and a meal
 reserved for Mushroom, it tries that route before opening a new quarry.
 It verifies the route on foot and resumes scouting if the entrance or
 stairs can no longer be reached.
+When a nearby raw iron drop is blocked by stone, the controller checks for a
+supported, dry opening before making room to collect it. A successful pickup
+requires an increase in the player's raw iron inventory.
 After a meal when it is safe to keep mining, the player checks and retraces the
 existing quarry stairs before extending them. A return to camp takes priority
 when Mushroom or the player needs more care.
