@@ -22,7 +22,8 @@ import { prepareEndCombatKit } from './expedition-end-kit.mjs';
 import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom } from './expedition-end-entry.mjs';
 import { earnEnderPearls } from './expedition-pearls.mjs';
 import {
-  campOutboundTrail, companionRegroupTrail, groundedScoutingTrail, navigateToStronghold, returnToCampWithCompanion, scoutByEye,
+  campOutboundTrail, companionRegroupTrail, groundedScoutingTrail, navigateToStronghold, restockQuarryWood,
+  returnToCampWithCompanion, scoutByEye,
 } from './expedition-eye-route.mjs';
 import { COMPANION_WEARABLES, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
   prepareCompanionGear } from './expedition-gear.mjs';
@@ -800,6 +801,7 @@ async function runExpedition(start, stage) {
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
   const productiveQuarry = checkpoint.productiveQuarry;
+  assert.ok(checkpoint.timberTrail === undefined || campTrail(checkpoint.timberTrail), 'Invalid recorded timber trail');
   const recordEquipped = async item => {
     checkpoint.equipment ??= [];
     checkpoint.equipment.push(item);
@@ -818,6 +820,15 @@ async function runExpedition(start, stage) {
     checkpoint.timberSite = [x, y, z].map(Math.floor);
     // Take the bed materials before leaving the timber area for sheep.
     await ensurePlanks(action, craft, 3, checkpoint.timberSite);
+    if (needsIron) {
+      const stock = await action('get_inventory');
+      const sticks = stock.slots.filter(stack => stack.id === 'minecraft:stick')
+        .reduce((total, stack) => total + stack.count, 0);
+      if (sticks < 4 && await ensurePlanks(action, craft, 5, undefined, { camp: checkpoint.timberSite })) {
+        await craft('minecraft:stick', 4);
+        await narrate('Result', 'Packed extra sticks for stone pickaxes before leaving the trees.');
+      }
+    }
     checkpoint.phase = 'provision';
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
@@ -826,6 +837,10 @@ async function runExpedition(start, stage) {
     const observedTrail = resume ? groundedScoutingTrail(await recentActions()) : undefined;
     checkpoint.camp = await prepareAdoptionCamp(action, craft, descendFromCanopy,
       { ...policy, observedTrail, timberSite: checkpoint.timberSite });
+    if (checkpoint.timberSite) {
+      const timberTrail = campOutboundTrail(await recentActions(), checkpoint.timberSite);
+      if (timberTrail.length >= 2 && campTrail(timberTrail)) checkpoint.timberTrail = timberTrail;
+    }
     checkpoint.phase = 'camp';
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
@@ -1027,7 +1042,12 @@ async function runExpedition(start, stage) {
       await narrate('Result', 'The player and the original living Mushroom reached the camp bed.');
       await prepareCampKit();
     };
-    policy.returnForTools = async () => {
+    const restockWood = planks => restockQuarryWood(action, craft, {
+      bed: checkpoint.camp.bed, dog: checkpoint.dog, timberSite: checkpoint.timberSite, planks,
+      timberTrail: checkpoint.timberTrail,
+      readTrace: recentActions, report: message => narrate('Decision', message, 15_000),
+    });
+    policy.returnForTools = async planks => {
       const bed = checkpoint.camp.bed;
       const trace = await recentActions();
       await narrate('Objective', 'Return to the camp workbench with Mushroom for a replacement pickaxe.');
@@ -1035,6 +1055,7 @@ async function runExpedition(start, stage) {
         report: message => narrate('Decision', message, 15_000),
         regroupTrail: companionRegroupTrail(trace, checkpoint.dog),
       });
+      await restockWood(planks);
     };
     if (saveProgress) {
       policy.resumeQuarry = checkpoint.quarry;
@@ -1106,8 +1127,12 @@ async function runExpedition(start, stage) {
     try {
       if (!checkpoint.returningAfterCare && !checkpoint.quarry?.length) {
         const companionStatus = await policy.checkCompanion(await action('observe'), true);
-        if (await packQuarryCraftingKit(action, craft, { camp: checkpoint.camp.bed })) {
+        const quarryKit = { camp: checkpoint.camp.bed };
+        if (await packQuarryCraftingKit(action, craft, quarryKit)) {
           await narrate('Result', 'The player has a portable table and sticks for a replacement pickaxe.');
+        } else if (checkpoint.camp.table && checkpoint.timberSite && await restockWood(2)
+            && await packQuarryCraftingKit(action, craft, { ...quarryKit, placedTable: true })) {
+          await narrate('Result', 'Packed spare sticks for replacing the pickaxe at the camp workbench.');
         }
         await prepareCampKit();
         const miner = await action('observe');

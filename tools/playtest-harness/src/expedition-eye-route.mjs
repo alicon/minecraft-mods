@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
-  careReturnNeedsCover, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, regroupExpeditionCompanion,
+  careReturnNeedsCover, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, hold, regroupExpeditionCompanion,
   retreatFromNearbyMob, spareExpeditionMeal, stepOut, waitForDaylightRecovery, waitForForagingCompanion,
 } from './expedition-home.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
@@ -94,7 +94,10 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health >= 8 && player.dimension === OVERWORLD,
       'Stronghold scouting became unsafe');
-    if (player.onGround && arrived(player.position)) return player.position;
+    if (player.onGround && arrived(player.position)) {
+      if (travel.atCamp?.(player.position) && await travel.protectCompanion?.(player, { distance: 6, regroupOnly: true })) continue;
+      return player.position;
+    }
     if (step === maxSteps) break;
     if (!player.onGround) {
       await setTimeout(150);
@@ -274,12 +277,12 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
   report, regroupTrail = [], optionalDestination,
 } = {}) {
   let lastSeen;
-  const protectCompanion = report && (async player => {
+  const protectCompanion = report && (async (player, { distance = 10, regroupOnly = false } = {}) => {
     const dogs = await action('get_entities', { type: DOG, radius: 128 });
     const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     if (dog) lastSeen = dog.pos;
-    if (!dog || dog.distance > 10 || Math.abs(dog.pos[1] - player.position.y) > 4) {
-      if (await waitForForagingCompanion(action, player, dog, 10)) {
+    if (!dog || dog.distance > distance || Math.abs(dog.pos[1] - player.position.y) > 4) {
+      if (await waitForForagingCompanion(action, player, dog, distance)) {
         await report('Mushroom caught up while the player waited on safe footing.');
         return true;
       }
@@ -289,7 +292,7 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
       await report('The original Mushroom is back within reach.');
       return true;
     }
-    if (dog.health <= 8 && dogMealCount(await action('get_inventory')) > 0
+    if (!regroupOnly && dog.health <= 8 && dogMealCount(await action('get_inventory')) > 0
         && await feedAdoptedDog(action, uuid, feet(player), 24)) {
       await report('Fed the original Mushroom during the return.');
       return true;
@@ -314,7 +317,7 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
     }
   }
   const travel = { visited: [], rejected: new Set(), uuid, nextCareCheck: 0, returning: true, nextOwnerMeal: 0,
-    camp, campTiles, careReturn: Boolean(report), protectCompanion, report, rejectedClimbs: new Set() };
+    camp, campTiles, atCamp, careReturn: Boolean(report), protectCompanion, report, rejectedClimbs: new Set() };
   const nearby = trail.map(([x, y, z], index) => ({ index,
     range: Math.hypot(start.position.x - x - 0.5, start.position.y - y, start.position.z - z - 0.5) }))
     .filter(point => point.range <= 14).sort((a, b) => a.range - b.range)[0];
@@ -346,6 +349,26 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
   }
   if (optionalDestination) return null;
   throw new Error('The original Mushroom did not arrive beside the expedition bed');
+}
+
+export async function restockQuarryWood(action, craft, { bed, dog, timberSite, timberTrail, planks, readTrace, report }) {
+  if (await ensurePlanks(action, craft, planks, undefined, { camp: bed })) return true;
+  if (!timberSite) return false;
+  const trace = await readTrace();
+  const trailToCamp = timberTrail ?? campOutboundTrail(trace, timberSite);
+  await report('There is no reachable wood around camp. Go back to the timber site with Mushroom.');
+  const reached = await returnToCampWithCompanion(action, dog, timberSite, trailToCamp, {
+    report, regroupTrail: companionRegroupTrail(trace, dog), optionalDestination: true,
+  });
+  const gathered = Boolean(reached && await ensurePlanks(action, craft, planks, undefined, { camp: timberSite }));
+  const homeTrail = await readTrace();
+  const travelled = campOutboundTrail(homeTrail, bed);
+  const trailToTimber = travelled.length > 1 ? travelled : [...trailToCamp].reverse();
+  await returnToCampWithCompanion(action, dog, bed, trailToTimber, {
+    report, regroupTrail: companionRegroupTrail(homeTrail, dog),
+  });
+  if (gathered) await report('Brought the replacement tool wood back to camp with Mushroom.');
+  return gathered;
 }
 
 export async function navigateToStronghold(action, uuid, report = async () => {}) {

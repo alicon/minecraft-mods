@@ -2244,9 +2244,10 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   const makePickaxe = async (avoidColumns = [], required = true) => {
     let toolTable;
     if (required && table && policy.returnForTools) {
-      const { wood, planksNeeded } = quarryCraftingSupplies(await action('get_inventory'));
+      const inventory = await action('get_inventory');
+      const { wood, planksNeeded } = quarryCraftingSupplies(inventory);
       if (wood < planksNeeded) {
-        await policy.returnForTools();
+        await policy.returnForTools(quarryCraftingSupplies(inventory, true).planksNeeded);
         const workbench = await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' });
         if (workbench?.cells?.some(block => block.b === 'minecraft:crafting_table')) toolTable = table;
       }

@@ -427,6 +427,11 @@ footing so the player can eat while keeping one for Mushroom. On a Nether
 expedition, the player fits any harness or padded vest it can make from
 carried materials at camp, then gathers any missing gear before the portal
 trip. The server checks the earned iron pickaxe, bucket, shield, and original dog.
+The controller packs spare sticks at the timber site if it can keep enough
+planks for the bed. When camp has no reachable wood for the quarry kit, it can
+revisit the timber site it found during ordinary play and bring the wood back
+with Mushroom. The checkpoint keeps the walked route to help the pair retrace
+it after a restore.
 
 Set `MUSHROOM_EXPEDITION_STAGE=quarry-iron` to replay the iron portion in a
 disposable native client. The fixture supplies the stone kit, fuel, timber
