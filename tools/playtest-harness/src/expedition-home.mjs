@@ -340,6 +340,21 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   return true;
 }
 
+export async function chopStarterTrunk(action, logs, visited, rejectedSteps) {
+  for (const pos of logs) {
+    const mined = await action('break_block', { pos, maxTicks: 100 });
+    if (mined?.broken) continue;
+    if (mined?.reason?.includes('took damage')) {
+      const player = await action('observe');
+      if (player?.inWorld && !player.dead) {
+        await retreatFromNearbyMob(action, player, visited, rejectedSteps, 16);
+      }
+    }
+    return false;
+  }
+  return true;
+}
+
 async function separatedByRock(action, player, threat) {
   const { x, y, z } = player.position;
   const [tx, ty, tz] = threat.pos;

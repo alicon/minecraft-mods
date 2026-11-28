@@ -1606,6 +1606,33 @@ test('a wounded player retreats from a close zombie before digging cover from a 
   }
 });
 
+test('a hit while chopping starter wood abandons the trunk and retreats from the distant attacker', async () => {
+  const { chopStarterTrunk } = await import('./expedition-home.mjs');
+  const pillager = { id: 17, type: 'minecraft:pillager', pos: [13.5, 64, 0.5], distance: 13, hostile: true };
+  const logs = [[2, 64, 0], [2, 65, 0], [2, 66, 0]];
+  const attempted = [];
+  let retreated = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'break_block':
+        attempted.push(args.pos);
+        return { broken: attempted.length === 1, reason: 'interrupted: took damage from unknown (health 16.0)' };
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 16, position: { x: 0.5, y: 64, z: 0.5 }, threats: [pillager] };
+      case 'get_entities': return { entities: [pillager] };
+      case 'get_blocks': return { cells: Array.from({ length: 9 }, (_, i) => cell(-i, 63, 0)) };
+      case 'go_to':
+        assert.ok(args.pos[0] < 0);
+        retreated = true;
+        return { arrived: true, position: [args.pos[0] + 0.5, 64, 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await chopStarterTrunk(action, logs, [], new Set()), false);
+  assert.deepEqual(attempted, logs.slice(0, 2));
+  assert.ok(retreated);
+});
+
 test('a critically injured player can retreat from a zombie 13 blocks away before regrouping', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', pos: [-10.5, 74, 0.5], health: 11.5 };

@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  breakVisible, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry,
+  breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry,
   ensurePlanks, hold, packRecoveryMeal, placeBeside, prepareShelteredCamp, recoverDroppedLoadout,
   regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOut, waitForDaylightRecovery, WOOD_LOGS,
@@ -194,7 +194,7 @@ async function walk(pos, stopDistance, { allowAlternate = false } = {}) {
     if (outcome?.arrived) return true;
     const obstruction = outcome?.reason?.match(/blocked by minecraft:[\w]+_leaves at (-?\d+),(-?\d+),(-?\d+)/);
     if (!obstruction) {
-      if (allowAlternate && /drop of more than|stuck|timed out|blocked by/.test(outcome?.reason ?? '')) return false;
+      if (allowAlternate && /drop of more than|stuck|timed out|blocked by|took damage/.test(outcome?.reason ?? '')) return false;
       throw new Error(`Cannot reach ${pos}: ${outcome?.reason ?? 'no route'}`);
     }
     const clear = await action('break_block', { pos: obstruction.slice(1).map(Number), maxTicks: 30 });
@@ -235,11 +235,12 @@ async function descendFromCanopy(player) {
   return null;
 }
 
-function nearbyTrunk(matches, position) {
+function nearbyTrunk(matches, position, rejectedTrunks) {
   const trunks = [];
   for (const { name, positions } of matches) {
     const columns = Map.groupBy(positions, ([x, , z]) => `${x},${z}`);
-    for (const column of columns.values()) {
+    for (const [location, column] of columns) {
+      if (rejectedTrunks.has(location)) continue;
       const reach = column
         .filter(([, y]) => y >= Math.floor(position.y) - 2 && y <= position.y + 3)
         .sort((a, b) => a[1] - b[1]);
@@ -1271,8 +1272,12 @@ async function collectStarterLogs(start, toward) {
   let positionAtStart = start;
   let trunk;
   let ascent;
+  let chopped = false;
   const visited = [];
   const rejected = new Set();
+  const rejectedTrunks = new Set();
+  const alternate = { allowAlternate: true };
+  const trunkColumn = ([x, , z]) => `${x},${z}`;
   const underRock = async (x, y, z) => {
     const column = await action('get_blocks', { center: [x, y + 7, z].map(Math.floor), size: [1, 11, 1], format: 'json' });
     if (!column || column.stats?.unloadedChunks) return;
@@ -1288,7 +1293,7 @@ async function collectStarterLogs(start, toward) {
     assert.ok(positionAtStart?.onGround && !positionAtStart.dead && positionAtStart.health >= 8,
       'Could not scout for wood safely');
     const scan = await action('scan_blocks', scanArgs);
-    trunk = nearbyTrunk(scan.matches, positionAtStart.position);
+    trunk = nearbyTrunk(scan.matches, positionAtStart.position, rejectedTrunks);
     const { x, y, z } = positionAtStart.position;
     if (ascent && (trunk || y >= ascent.anchor[1] - 3) && (await underRock(x, y, z)) === false) {
       const here = [x, y, z].map(Math.floor);
@@ -1297,7 +1302,19 @@ async function collectStarterLogs(start, toward) {
         ascent = undefined;
       }
     }
-    if (trunk?.distance <= 6 && !ascent) break;
+    if (trunk?.distance <= 6 && !ascent) {
+      if (!await retreatFromNearbyMob(action, positionAtStart, visited, rejected)) {
+        if (await walk(trunk.logs[1], 2.8, alternate)
+            && await chopStarterTrunk(action, trunk.logs, visited, rejected)) {
+          chopped = true;
+          break;
+        }
+        rejectedTrunks.add(trunkColumn(trunk.logs[0]));
+        await narrate('Decision', 'The tree is unsafe or out of reach. Scout for another trunk.');
+      }
+      positionAtStart = await action('observe');
+      continue;
+    }
     const lower = await descendFromCanopy(positionAtStart);
     if (lower) {
       positionAtStart = lower;
@@ -1310,9 +1327,10 @@ async function collectStarterLogs(start, toward) {
       if (!target) {
         const wider = await action('scan_blocks', { ...scanArgs, radius: 32, max: 192 });
         const matches = wider?.matches ?? [];
-        target = nearbyTrunk(matches, positionAtStart.position)?.logs[0];
+        target = nearbyTrunk(matches, positionAtStart.position, rejectedTrunks)?.logs[0];
         if (!target) {
           target = matches.flatMap(match => match.positions)
+            .filter(pos => !rejectedTrunks.has(trunkColumn(pos)))
             .sort((a, b) => Math.hypot(a[0] - x, a[2] - z) - Math.hypot(b[0] - x, b[2] - z))[0];
         }
       }
@@ -1335,16 +1353,7 @@ async function collectStarterLogs(start, toward) {
     }
     positionAtStart = await action('observe');
   }
-  assert.ok(!ascent && trunk?.distance <= 6, 'No usable tree trunk reached during the Survival scout');
-  const alternate = { allowAlternate: true };
-  if (!await walk(trunk.logs[1], 2.8, alternate)) {
-    await narrate('Decision', 'First trunk route is blocked. Look for reachable wood from dry footing.');
-    return;
-  }
-  for (const pos of trunk.logs) {
-    const mined = await action('break_block', { pos, maxTicks: 100 });
-    assert.ok(mined?.broken, `Could not mine the log at ${pos}`);
-  }
+  assert.ok(chopped, 'Could not reach and chop a tree safely during the Survival scout');
   await recoverLooseLogs();
   async function logCount() {
     const inventory = await action('get_inventory');
