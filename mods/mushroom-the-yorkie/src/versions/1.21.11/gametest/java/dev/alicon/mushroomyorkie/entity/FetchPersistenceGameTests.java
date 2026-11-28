@@ -134,6 +134,11 @@ public final class FetchPersistenceGameTests {
 		ExpeditionCampScenarios.airborneStrideBelowOverhang(helper);
 	}
 
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 180)
+	public void expeditionLeavesArmadilloToFollowOwner(GameTestHelper helper) {
+		ExpeditionCampScenarios.leavesArmadilloToFollowOwner(helper);
+	}
+
 	/** Leave hot footing even before the owner has a camp mat. */
 	@GameTest(maxTicks = 120)
 	public void expeditionStepsOffMagmaWithoutMat(GameTestHelper helper) {

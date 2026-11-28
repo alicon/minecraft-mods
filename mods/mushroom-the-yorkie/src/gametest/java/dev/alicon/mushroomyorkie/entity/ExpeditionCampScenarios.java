@@ -5,6 +5,7 @@ import java.util.function.UnaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -93,6 +94,42 @@ final class ExpeditionCampScenarios {
 				.thenExecute(() -> {
 					dog.discard();
 					level.getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
+	static void leavesArmadilloToFollowOwner(GameTestHelper helper) {
+		for (int x = 1; x <= 14; x++) {
+			for (int z = 2; z <= 8; z++) {
+				helper.setBlock(x, 0, z, Blocks.GRASS_BLOCK);
+			}
+		}
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(4.5, 1, 3.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 3, 1, 3);
+		dog.claimFor(owner);
+		var dogId = dog.getUUID();
+		var armadillo = helper.spawn(EntityType.ARMADILLO, 3, 1, 6);
+		armadillo.setNoAi(true);
+
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue(dog.distanceToSqr(armadillo) < 3,
+						"Mushroom never approached the nearby armadillo"))
+				.thenExecute(() -> owner.setPos(helper.absoluteVec(new Vec3(7.5, 1, 6.5))))
+				.thenExecuteAfter(8, () -> owner.setPos(helper.absoluteVec(new Vec3(10.5, 1, 6.5))))
+				.thenExecuteAfter(8, () -> {
+					owner.setPos(helper.absoluteVec(new Vec3(13.5, 1, 6.5)));
+					helper.assertTrue(dog.distanceToSqr(owner) < 144, "The fixture could trigger a vanilla teleport");
+				})
+				.thenWaitUntil(() -> helper.assertTrue(dog.distanceToSqr(owner) <= 4,
+						"Mushroom stayed with the armadillo instead of following: " + dog.position()))
+				.thenExecuteAfter(30, () -> {
+					helper.assertTrue(dog.isAlive() && dog.getUUID().equals(dogId) && dog.isOwnedBy(owner)
+							&& dog.distanceToSqr(owner) <= 4 && armadillo.isAlive(),
+							"The dog did not stay with his owner after leaving the armadillo");
+					armadillo.discard();
+					dog.discard();
+					helper.getLevel().getServer().getPlayerList().remove(owner);
 					helper.succeed();
 				});
 	}
