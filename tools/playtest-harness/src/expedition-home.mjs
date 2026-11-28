@@ -20,6 +20,7 @@ const STONE_PICKAXE = 'minecraft:stone_pickaxe';
 const DIGGABLE = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|dirt_path|podzol|mycelium|sand|red_sand|gravel|clay|soul_sand|snow_block)$/;
 const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|andesite|diorite|granite|(?:deepslate_)?(?:coal|iron)_ore|iron_door|iron_bars|spawner|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/;
 const CHOPPABLE = /^minecraft:(?:crafting_table|\w+_(?:log|wood|planks))$/;
+const WOODEN_FENCE = /^minecraft:(?!nether_brick_)\w+_fence$/;
 const TOOL_TIERS = ['netherite', 'diamond', 'iron', 'stone', 'wooden'];
 const COBBLESTONE = 'minecraft:cobblestone';
 const FURNACE = 'minecraft:furnace';
@@ -194,7 +195,7 @@ export async function visible(action, entityId) {
   return (await aimAtEntity(action, entityId))?.crosshair?.id === entityId;
 }
 
-export async function hunt(action, animal, dropMatches, canContinue) {
+export async function hunt(action, animal, dropMatches, canContinue, clearObstruction) {
   const inventory = await action('get_inventory');
   const sword = SWORDS.find(item => count(inventory, item) > 0);
   // Mining tools lose extra durability in combat. Keep the pickaxe for
@@ -217,14 +218,24 @@ export async function hunt(action, animal, dropMatches, canContinue) {
     const present = (await action('get_entities', { type: animal.type, radius: 16 })).entities
       .find(entity => entity.id === animal.id);
     if (!present) return false;
-    await action('go_to', { entityId: animal.id, stopDistance: 1.65, maxTicks: 40 });
+    const movement = await action('go_to', { entityId: animal.id, stopDistance: 1.65, maxTicks: 40 });
     // The movement tolerance is tighter than the native attack reach.
     if (!await visible(action, animal.id)) {
       if (++blockedApproaches > 3 || !present.pos) return false;
       const player = await action('observe');
       if (!player?.inWorld || player.dead || player.health < 8) return false;
+      if (blockedApproaches > 1 && await clearObstruction?.(player, present, movement?.reason)) continue;
       visited.push(feet(player));
-      if (!await stepOut(action, player, visited, present.pos, 'surface', rejectedSteps)) return false;
+      let detourBlockage;
+      if (!await stepOut(action, player, visited, present.pos, 'surface', rejectedSteps,
+        undefined, undefined, undefined, { onBlocked: reason => { detourBlockage = reason; } })) {
+        if (clearObstruction) {
+          const landing = detourBlockage ? await action('observe') : player;
+          if (landing?.inWorld && !landing.dead && landing.health >= 8
+              && await clearObstruction(landing, present, detourBlockage ?? movement?.reason)) continue;
+        }
+        return false;
+      }
       continue;
     }
     blockedApproaches = 0;
@@ -247,7 +258,7 @@ export async function hunt(action, animal, dropMatches, canContinue) {
 }
 
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
-  chooseRoute, avoid, maxTicks = 90, { volume: observed, exactTargets } = {}) {
+  chooseRoute, avoid, maxTicks = 90, { volume: observed, exactTargets, onBlocked } = {}) {
   const center = feet(player);
   if (preferredGround === 'stronghold' && player.onGround) center[1] = Math.ceil(player.position.y);
   const width = preferredGround || chooseRoute ? 23 : 17;
@@ -285,6 +296,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     pos = (await chooseRoute(player, routes, destination)).pos;
   }
   const result = await action('go_to', { pos, stopDistance: 0.3, maxTicks });
+  if (!result?.arrived && result?.reason) onBlocked?.(result.reason);
   const wrongHeight = result?.arrived && Math.abs(result.position?.[1] - pos[1]) >= 0.9
     && !await settleOnDryStep(action, pos);
   const displacement = Math.hypot(result?.position?.[0] - player.position.x,
@@ -972,7 +984,43 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
 }
 
 function forageAttempts() {
-  return { drops: new Set(), hunts: new Map() };
+  return { drops: new Set(), hunts: new Map(), fenceUsed: false };
+}
+
+async function openForageFence(action, player, animal, reason, attempts) {
+  if (attempts.fenceUsed || player.inWater) return false;
+  const blocked = reason?.match(/blocked by (minecraft:\w+_fence) at (-?\d+),(-?\d+),(-?\d+)/);
+  const hit = blocked ? { block: blocked[1], pos: blocked.slice(2).map(Number) } : player.crosshair;
+  if (!hit?.pos || !WOODEN_FENCE.test(hit.block ?? '')) return false;
+  // The native walker can report the collision before its jump has landed.
+  for (let wait = 0; !player.onGround && wait < 6; wait++) {
+    await setTimeout(125);
+    player = await action('observe');
+    if (!player?.inWorld || player.dead || player.health < 8 || player.inWater) return false;
+  }
+  if (!player.onGround) return false;
+  const here = feet(player);
+  const [x, y, z] = hit.pos;
+  if (Math.abs(x - here[0]) + Math.abs(z - here[2]) > 1 || y < here[1] || y > here[1] + 1) return false;
+  const landing = [x, here[1], z];
+  const volume = await action('get_blocks', { center: landing, size: [5, 5, 5], format: 'json' });
+  if (!volume || volume.stats?.unloadedChunks) return false;
+  const fence = volume.cells.filter(cell => cell.x === x && cell.z === z
+    && (cell.y === here[1] || cell.y === here[1] + 1) && WOODEN_FENCE.test(cell.b));
+  if (!fence.some(cell => cell.y === y)) return false;
+  const opened = volume.cells.filter(cell => !fence.includes(cell));
+  if (!quarryLandingIsClear(opened, landing)) return false;
+  if (String(here) !== String(landing)
+      && String(dryWaypoint(opened, here, [], animal.pos, 'surface', new Set(), undefined, [landing])) !== String(landing)) return false;
+  const next = dryWaypoint(opened, landing, [], animal.pos, 'surface');
+  const distanceToAnimal = point => Math.hypot(...point.map((axis, i) => axis + 0.5 - animal.pos[i]));
+  if (!next || distanceToAnimal(next) >= distanceToAnimal(landing)) return false;
+
+  attempts.fenceUsed = true;
+  for (const post of fence.sort((first, second) => second.y - first.y)) {
+    if (!(await breakVisible(action, [post.x, post.y, post.z]))?.broken) return false;
+  }
+  return true;
 }
 
 async function seekExpeditionFood(action, player, visited, rejectedSteps, attempts, toward, sighting) {
@@ -998,7 +1046,8 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     animal = reachableAnimal(scouting?.entities);
   }
   if (animal?.distance <= 6 && Math.abs(animal.pos[1] - player.position.y) < 3) {
-    if (!await hunt(action, animal, item => item === (BACKUP_MEAT[animal.type] ?? MUTTON))) {
+    if (!await hunt(action, animal, item => item === (BACKUP_MEAT[animal.type] ?? MUTTON), undefined,
+      (owner, prey, reason) => openForageFence(action, owner, prey, reason, attempts))) {
       const blocked = attempts.hunts.get(animal.id) ?? [];
       blocked.push(animal.pos);
       attempts.hunts.set(animal.id, blocked);
@@ -1156,7 +1205,8 @@ export async function adoptAtNight(action, { bed, door, entrance }, craft) {
 }
 
 async function selectBreakingTool(action, block) {
-  const kind = DIGGABLE.test(block) ? 'shovel' : MINEABLE.test(block) ? 'pickaxe' : CHOPPABLE.test(block) ? 'axe' : null;
+  const kind = DIGGABLE.test(block) ? 'shovel' : MINEABLE.test(block) ? 'pickaxe'
+    : CHOPPABLE.test(block) || WOODEN_FENCE.test(block) ? 'axe' : null;
   if (!kind && block !== 'minecraft:leaf_litter') return true;
   const stock = await action('get_inventory');
   const tiers = block.endsWith('iron_ore') ? TOOL_TIERS.slice(0, -1) : TOOL_TIERS;

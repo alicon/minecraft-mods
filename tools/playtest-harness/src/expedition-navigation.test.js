@@ -1684,6 +1684,52 @@ test('a regroup climb can cut dry headroom instead of taking the same staircase 
   assert.deepEqual(broken, [[0, 63, 0], [1, 63, 0], [1, 62, 0]]);
 });
 
+test('foraging can open one supported fence passage and leaves an unsafe bank intact', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const pig = { id: 251, type: 'minecraft:pig', pos: [3.5, 64, 0.5], distance: 3 };
+  const drop = { id: 301, item: { id: 'minecraft:porkchop' }, pos: pig.pos };
+  const fence = [[1, 65, 0], [1, 64, 0]];
+  for (const unsafe of [false, true]) {
+    const removed = [];
+    let aim;
+    let killed = false;
+    let collected = false;
+    let falling = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: collected ? [{ id: 'minecraft:porkchop', count: 1 }] : [] };
+        case 'observe': {
+          const onGround = !falling;
+          falling = false;
+          return { inWorld: true, onGround, health: 20, position: { x: 0.5, y: onGround ? 64 : 64.75, z: 0.5 },
+            crosshair: aim?.at ? { pos: aim.at, block: 'minecraft:acacia_fence' }
+              : removed.length === 2 ? { id: pig.id } : { type: 'miss' } };
+        }
+        case 'get_entities': return { entities: killed ? args.type === 'item' ? [drop] : [] : [pig] };
+        case 'get_blocks': return { cells: [
+          ...Array.from({ length: 5 }, (_, x) => cell(x, 63, 0)),
+          ...Array.from({ length: 3 }, (_, x) => cell(x, 63, 1)),
+          ...fence.filter(pos => !removed.some(cut => String(cut) === String(pos)))
+            .map(pos => cell(...pos, 'acacia_fence')),
+          ...(unsafe ? [cell(2, 64, 0, 'water')] : []),
+        ] };
+        case 'look': aim = args; return {};
+        case 'go_to':
+          if (args.entityId === drop.id) collected = true;
+          if (removed.length === 2) return { arrived: true };
+          if (args.pos) falling = true;
+          return { arrived: false, reason: args.entityId ? 'timed out 2.88 blocks away'
+            : 'blocked by minecraft:acacia_fence at 1,64,0 (feet); break it or go around' };
+        case 'break_block': removed.push(args.pos); return { broken: true, block: 'minecraft:acacia_fence' };
+        case 'attack_entity': assert.equal(args.entityId, pig.id); killed = true; return {};
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await forageExpeditionMeal(action), !unsafe);
+    assert.deepEqual(removed, unsafe ? [] : fence);
+  }
+});
+
 test('companion forage checks again after regrouping before looking for food', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const player = { inWorld: true, health: 20, position: { x: 912, y: 72, z: 205 } };
