@@ -8,6 +8,22 @@ const { promisify } = require('node:util');
 
 const run = promisify(execFile);
 
+test('the first iron return and Overworld Nether departure each receive a checkpoint', async () => {
+  const { campaignMilestone, campaignSaveDue } = await import('./expedition-checkpoint.mjs');
+  const interval = 15 * 60_000;
+  const iron = campaignMilestone({ phase: 'iron' });
+  const ironHome = campaignMilestone({ phase: 'iron', firstIronHome: true });
+  const nether = campaignMilestone({ phase: 'nether', firstIronHome: true });
+  assert.equal(iron, 'iron');
+  assert.equal(ironHome, 'iron-home');
+  assert.equal(nether, 'nether');
+  assert.equal(campaignSaveDue(ironHome, iron, 1, interval), true);
+  assert.equal(campaignSaveDue(ironHome, ironHome, interval, interval), true);
+  assert.equal(campaignSaveDue(nether, ironHome, 1, interval), true);
+  assert.equal(campaignSaveDue(nether, nether, interval, interval), false);
+  assert.equal(campaignSaveDue(campaignMilestone({ phase: 'end-dragon' }), nether, interval, interval), false);
+});
+
 test('an old launcher does not fail the world after a controller takes over', {
   skip: process.platform === 'win32',
   timeout: 15_000,

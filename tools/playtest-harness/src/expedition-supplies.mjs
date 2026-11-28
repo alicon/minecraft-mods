@@ -11,6 +11,7 @@ import {
   settleOnDryStep, sleepNearby, stepOut, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { canopyLanding, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
+import { CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue } from './expedition-checkpoint.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
 import { shelterAtEndArrival } from './expedition-end-camp.mjs';
 import { reachEndIslandSurface } from './expedition-end-route.mjs';
@@ -70,7 +71,6 @@ const STRONGHOLD_EYES = 20;
 const END = 'minecraft:the_end';
 const STRONGHOLD_PHASES = ['gather-eyes', 'arm-for-end', 'follow-eyes', 'descend-stronghold'];
 const END_PHASES = ['cross-end', 'end-camp', 'end-surface', 'end-crystals', 'end-dragon', 'end-return', 'home'];
-const CAMPAIGN_SAVE_PHASES = ['stone', 'iron'];
 const CAMPAIGN_SAVE_INTERVAL = process.env.MUSHROOM_EXPEDITION_CHECKPOINT_DRILL === '1' ? 3_000 : 15 * 60_000;
 const campaignSaveRequest = join(dirname(statusFile), 'campaign-save-request.json');
 const CAMPAIGN_VIEWS = {
@@ -90,8 +90,9 @@ let companionEmergency = false;
 let campaignCheckpoint;
 let lastCampaignPhase;
 let practicingCampRecall = false;
-let savedCampaignPhase;
+let savedCampaignMilestone;
 let campaignSavedAt = 0;
+let attemptedCampaignMilestone;
 let retryCampaignSaveAt = 0;
 const interruptibleWork = new Set(['go_to', 'move', 'break_block', 'interact_block', 'use_item']);
 const lastReport = new Map();
@@ -752,10 +753,11 @@ async function runExpedition(start, stage) {
   } else if (restored?.campaign) {
     const saved = restored.campaign;
     assert.ok(campaignSaves && saved.stage === stage && saved.owner === start.name
-      && CAMPAIGN_SAVE_PHASES.includes(saved.phase) && saved.gameTime <= start.gameTime);
+      && CAMPAIGN_SAVE_PHASES.includes(saved.phase) && (saved.phase !== 'nether' || visitNether)
+      && saved.gameTime <= start.gameTime);
     checkpoint = { ...saved, bridgeFingerprint };
     companion = checkpoint.dog;
-    savedCampaignPhase = saved.phase;
+    savedCampaignMilestone = campaignMilestone(saved);
     campaignSavedAt = Date.now();
     await writeCheckpoint(checkpoint);
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'controller_restored_save', assisted: true,
@@ -1160,6 +1162,8 @@ async function runExpedition(start, stage) {
       await narrate('Objective', 'Equip Mushroom and pack the camp mat before travelling.');
       checkpoint.equipment ??= [];
       await prepareCompanionGear(action, craft, checkpoint.dog, checkpoint.equipment, recordEquipped);
+    }
+    if (checkpoint.phase !== 'nether' || restored?.campaign?.phase === 'nether') {
       await practiceStayAndRecall(action, checkpoint.dog);
     }
     checkpoint.phase = 'nether';
@@ -1416,13 +1420,14 @@ async function requestCampaignView(label) {
 }
 
 async function maybeSaveCampaign(player) {
-  const phase = campaignCheckpoint?.phase;
-  if (practicingCampRecall || !CAMPAIGN_SAVE_PHASES.includes(phase) || !player?.inWorld || player.screen || !player.onGround
+  const milestone = campaignMilestone(campaignCheckpoint);
+  if (practicingCampRecall || !milestone || !player?.inWorld || player.screen || !player.onGround
       || player.dimension !== OVERWORLD || player.inWater || player.health < 14
       || player.threats?.some(threat => threat.distance <= 12)) return;
   const now = Date.now();
-  if (phase === savedCampaignPhase && now - campaignSavedAt < CAMPAIGN_SAVE_INTERVAL) return;
-  if (now < retryCampaignSaveAt) return;
+  if (!campaignSaveDue(milestone, savedCampaignMilestone, now - campaignSavedAt, CAMPAIGN_SAVE_INTERVAL)) return;
+  if (milestone === attemptedCampaignMilestone && now < retryCampaignSaveAt) return;
+  attemptedCampaignMilestone = milestone;
   retryCampaignSaveAt = now + Math.min(10_000, CAMPAIGN_SAVE_INTERVAL);
   const id = `${now}-${process.pid}`;
   await replaceFile(campaignSaveRequest, JSON.stringify({ id, checkpoint: campaignCheckpoint }));
@@ -1434,9 +1439,11 @@ async function maybeSaveCampaign(player) {
     });
     if (outcome === 'unsafe') return;
     if (outcome === 'saved') {
-      savedCampaignPhase = phase;
+      savedCampaignMilestone = milestone;
       campaignSavedAt = Date.now();
-      await narrate('Checkpoint', `Saved the Survival world and its controller progress at ${phase}.`);
+      const location = milestone === 'iron-home' ? 'after bringing the first iron home'
+        : milestone === 'nether' ? 'before the Nether trip' : `during the ${milestone} phase`;
+      await narrate('Checkpoint', `Saved the Survival world and its controller progress ${location}.`);
       return;
     }
     await setTimeout(200);

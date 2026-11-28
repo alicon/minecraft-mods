@@ -67,12 +67,14 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 				throw new AssertionError("The expedition archive reopened with an unexpected world or owner");
 			}
 			if (campaign != null) {
-				if (!ExpeditionCampaignCheckpoint.PHASES.contains(campaign.get("phase").getAsString())
+				String phase = campaign.get("phase").getAsString();
+				if (!ExpeditionCampaignCheckpoint.PHASES.contains(phase)
 						|| !dog.toString().equals(campaign.get("dog").getAsString())
 						|| !player.getGameProfile().name().equals(campaign.get("owner").getAsString())
 						|| level.getGameTime() < campaign.get("gameTime").getAsLong()
 						|| !(level.getEntity(dog) instanceof MushroomYorkieEntity mushroom)
 						|| !mushroom.isAlive() || !mushroom.isTame() || !mushroom.isOwnedBy(player)
+						|| "nether".equals(phase) && !ExpeditionCampaignCheckpoint.readyForNether(player, mushroom)
 						|| !ExpeditionCampaignCheckpoint.inventory(player).equals(inventory)) {
 					throw new AssertionError("Expected the campaign phase, original living Mushroom, and exact saved inventory");
 				}

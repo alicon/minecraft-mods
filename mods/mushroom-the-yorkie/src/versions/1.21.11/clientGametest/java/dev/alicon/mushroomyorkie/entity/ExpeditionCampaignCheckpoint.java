@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
+import dev.alicon.mushroomyorkie.item.ModItems;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -21,7 +22,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 
 final class ExpeditionCampaignCheckpoint {
-	static final Set<String> PHASES = Set.of("stone", "iron");
+	static final Set<String> PHASES = Set.of("stone", "iron", "nether");
 	private final boolean drill = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CHECKPOINT_DRILL"));
 	private int savedCount;
 
@@ -47,7 +48,8 @@ final class ExpeditionCampaignCheckpoint {
 		Files.delete(requestFile);
 		String requestId = request.get("id").getAsString();
 		var campaign = request.getAsJsonObject("checkpoint");
-		if (!requestId.matches("[0-9]+-[0-9]+") || !PHASES.contains(campaign.get("phase").getAsString())
+		String phase = campaign.get("phase").getAsString();
+		if (!requestId.matches("[0-9]+-[0-9]+") || !PHASES.contains(phase)
 				|| !stage.equals(campaign.get("stage").getAsString())) {
 			throw new IOException("Invalid campaign save request");
 		}
@@ -62,6 +64,7 @@ final class ExpeditionCampaignCheckpoint {
 					|| !(owner.level().getEntity(dogId) instanceof MushroomYorkieEntity dog)
 					|| !dog.isAlive() || !dog.belongsTo(owner) || dog.getHealth() < 9 || dog.isInWater()
 					|| dog.isOnFire() || dog.distanceTo(owner) > 8
+					|| "nether".equals(phase) && !readyForNether(owner, dog)
 					|| !owner.level().getEntitiesOfClass(Mob.class, owner.getBoundingBox().inflate(12),
 						mob -> mob instanceof Enemy && mob.isAlive()).isEmpty()) {
 				return false;
@@ -95,7 +98,7 @@ final class ExpeditionCampaignCheckpoint {
 		if (saved) {
 			savedCount++;
 			System.out.printf("Expedition campaign checkpoint: phase=%s owner=%s dog=%s path=%s%n",
-					campaign.get("phase").getAsString(), ownerId, dogId, snapshot);
+					phase, ownerId, dogId, snapshot);
 		}
 		Path result = report.resolve("campaign-save-result-" + requestId);
 		Path pending = Files.writeString(result.resolveSibling(result.getFileName() + ".tmp"), saved ? "saved" : "unsafe");
@@ -110,6 +113,11 @@ final class ExpeditionCampaignCheckpoint {
 				}
 			});
 		}
+	}
+
+	static boolean readyForNether(ServerPlayer owner, MushroomYorkieEntity dog) {
+		return dog.hasHarness() && dog.hasExpeditionVest() && !dog.isOrderedToSit()
+				&& owner.getInventory().contains(stack -> stack.is(ModItems.CAMP_MAT));
 	}
 
 	static JsonObject inventory(ServerPlayer owner) {
