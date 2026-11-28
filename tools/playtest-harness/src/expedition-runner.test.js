@@ -67,3 +67,49 @@ test('an old launcher does not fail the world after a controller takes over', {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('campaign recovery archives a loss and falls back to the older save after repeated losses', {
+  skip: process.platform === 'win32',
+  timeout: 10_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-recovery-'));
+  try {
+    await mkdir(join(root, 'scripts'));
+    await writeFile(join(root, 'scripts/run-mushroom-java-survival.sh'), [
+      '#!/bin/sh',
+      'set -eu',
+      'count=0',
+      'if [ -f count ]; then read -r count < count; fi',
+      'count=$((count + 1))',
+      'printf "%s\\n" "$count" > count',
+      'report="$PWD/build/playtest-reports/expedition-survival.$count"',
+      'mkdir -p "$report/saved-world"',
+      'printf "%s\\n" "$report"',
+      'touch "$report/saved-world/level.dat"',
+      'printf "%s\\n" "${MUSHROOM_EXPEDITION_RESTORE_MANIFEST:-fresh}" >> selected',
+      'if [ "$count" -eq 1 ]; then',
+      '  for point in campaign-checkpoint-10-2 campaign-checkpoint-20-2; do',
+      '    mkdir -p "$report/$point/world"',
+      '    touch "$report/$point/world/level.dat" "$report/$point/restore.json"',
+      '  done',
+      'else',
+      '  test -z "${MUSHROOM_EXPEDITION_CHECKPOINT_DRILL:-}"',
+      '  touch "$report/restored-checkpoint.json"',
+      'fi',
+      'if [ "$count" -eq 4 ]; then exit 0; fi',
+      'printf "Mushroom was slain by Zombie" > "$report/companion-loss"',
+      'exit 1',
+    ].join('\n'));
+    const { stdout } = await run(process.execPath, [resolve(__dirname, 'expedition-recovery.mjs'), 'bridge.jar'], {
+      cwd: root,
+      env: { ...process.env, MUSHROOM_EXPEDITION_RESTORE_MANIFEST: '', MUSHROOM_EXPEDITION_CHECKPOINT_DRILL: '1' },
+    });
+    const selected = (await readFile(join(root, 'selected'), 'utf8')).trim().split('\n');
+    assert.deepEqual(selected.map(path => path.split('/').at(-2) ?? path), [
+      'fresh', 'campaign-checkpoint-20-2', 'campaign-checkpoint-20-2', 'campaign-checkpoint-10-2',
+    ]);
+    assert.match(stdout, /Archived .*Companion loss/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

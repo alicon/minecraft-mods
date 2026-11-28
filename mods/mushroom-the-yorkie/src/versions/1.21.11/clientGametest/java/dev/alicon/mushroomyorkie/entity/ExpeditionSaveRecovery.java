@@ -17,7 +17,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 
 record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, JsonObject camp,
-		JsonObject ironProgress, JsonObject reunion, JsonObject provision) {
+		JsonObject ironProgress, JsonObject reunion, JsonObject provision, JsonObject campaign, JsonObject inventory) {
 	static ExpeditionSaveRecovery read(Path manifest, Path status) throws IOException {
 		var json = JsonParser.parseString(Files.readString(manifest)).getAsJsonObject();
 		var source = Path.of(json.get("source").getAsString()).toRealPath();
@@ -29,7 +29,8 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 		return new ExpeditionSaveRecovery(source, json.get("seed").getAsLong(),
 				UUID.fromString(json.get("owner").getAsString()),
 				provision == null ? UUID.fromString(json.get("dog").getAsString()) : null,
-				json.getAsJsonObject("camp"), json.getAsJsonObject("ironProgress"), json.getAsJsonObject("reunion"), provision);
+				json.getAsJsonObject("camp"), json.getAsJsonObject("ironProgress"), json.getAsJsonObject("reunion"), provision,
+				json.getAsJsonObject("campaign"), json.getAsJsonObject("inventory"));
 	}
 
 	TestSingleplayerContext openCopy(TestWorldBuilder builder) throws IOException {
@@ -39,6 +40,11 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 		}
 		var target = destination.getSaveDirectory();
 		Files.move(target, target.resolveSibling(target.getFileName() + "-empty"));
+		copyWorld(source, target);
+		return destination.open();
+	}
+
+	static void copyWorld(Path source, Path target) throws IOException {
 		try (var entries = Files.walk(source)) {
 			for (Path entry : entries.toList()) {
 				if (Files.isSymbolicLink(entry)) throw new IOException("Symbolic link in expedition archive: " + entry);
@@ -49,7 +55,6 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 				else Files.copy(entry, copied);
 			}
 		}
-		return destination.open();
 	}
 
 	void verifyAndWriteCheckpoint(TestSingleplayerContext world, UUID loadedOwner, Path status) throws IOException {
@@ -60,6 +65,18 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 					|| player.level().dimension() != Level.OVERWORLD || level.getSeed() != seed
 					|| !server.getWorldData().getLevelName().equals("Codex Expedition Survival")) {
 				throw new AssertionError("The expedition archive reopened with an unexpected world or owner");
+			}
+			if (campaign != null) {
+				if (!ExpeditionCampaignCheckpoint.PHASES.contains(campaign.get("phase").getAsString())
+						|| !dog.toString().equals(campaign.get("dog").getAsString())
+						|| !player.getGameProfile().name().equals(campaign.get("owner").getAsString())
+						|| level.getGameTime() < campaign.get("gameTime").getAsLong()
+						|| !(level.getEntity(dog) instanceof MushroomYorkieEntity mushroom)
+						|| !mushroom.isAlive() || !mushroom.isTame() || !mushroom.isOwnedBy(player)
+						|| !ExpeditionCampaignCheckpoint.inventory(player).equals(inventory)) {
+					throw new AssertionError("Expected the campaign phase, original living Mushroom, and exact saved inventory");
+				}
+				return;
 			}
 			if (provision != null) {
 				var inventory = player.getInventory();
@@ -80,7 +97,9 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			}
 		});
 		var checkpoint = new JsonObject();
-		if (provision != null) {
+		if (campaign != null) {
+			checkpoint.add("campaign", campaign);
+		} else if (provision != null) {
 			checkpoint.add("provision", provision);
 		} else {
 			checkpoint.addProperty("dog", dog.toString());

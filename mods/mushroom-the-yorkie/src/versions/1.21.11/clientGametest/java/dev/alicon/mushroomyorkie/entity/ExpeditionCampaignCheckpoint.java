@@ -1,0 +1,111 @@
+package dev.alicon.mushroomyorkie.entity;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.mojang.serialization.JsonOps;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.Set;
+import java.util.UUID;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+
+final class ExpeditionCampaignCheckpoint {
+	static final Set<String> PHASES = Set.of("stone", "iron");
+	private final boolean drill = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CHECKPOINT_DRILL"));
+	private int savedCount;
+
+	void service(TestServerContext server, UUID ownerId, UUID dogId, Path source, Path report, String stage)
+			throws IOException {
+		Path requestFile = report.resolve("campaign-save-request.json");
+		if (!Files.isRegularFile(requestFile)) return;
+		var request = JsonParser.parseString(Files.readString(requestFile)).getAsJsonObject();
+		Files.delete(requestFile);
+		String requestId = request.get("id").getAsString();
+		var campaign = request.getAsJsonObject("checkpoint");
+		if (!requestId.matches("[0-9]+-[0-9]+") || !PHASES.contains(campaign.get("phase").getAsString())
+				|| !stage.equals(campaign.get("stage").getAsString())) {
+			throw new IOException("Invalid campaign save request");
+		}
+		Path snapshot = report.resolve("campaign-checkpoint-" + requestId);
+		boolean saved = server.computeOnServer(minecraft -> {
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			if (dogId == null || owner == null || !owner.isAlive() || owner.getHealth() < 14
+					|| owner.isSleeping() || !owner.onGround() || owner.isInWater() || owner.isOnFire()
+					|| owner.level().dimension() != Level.OVERWORLD
+					|| !owner.getGameProfile().name().equals(campaign.get("owner").getAsString())
+					|| !dogId.toString().equals(campaign.get("dog").getAsString())
+					|| !(owner.level().getEntity(dogId) instanceof MushroomYorkieEntity dog)
+					|| !dog.isAlive() || !dog.belongsTo(owner) || dog.getHealth() < 9 || dog.isInWater()
+					|| dog.isOnFire() || dog.distanceTo(owner) > 8
+					|| !owner.level().getEntitiesOfClass(Mob.class, owner.getBoundingBox().inflate(12),
+						mob -> mob instanceof Enemy && mob.isAlive()).isEmpty()) {
+				return false;
+			}
+			// Flush and copy on the server thread so gameplay cannot interleave with the snapshot.
+			try {
+				var manifest = new JsonObject();
+				manifest.addProperty("source", snapshot.resolve("world").toString());
+				manifest.addProperty("seed", owner.level().getSeed());
+				manifest.addProperty("owner", ownerId.toString());
+				manifest.addProperty("dog", dogId.toString());
+				campaign.remove("bridgeFingerprint");
+				campaign.addProperty("gameTime", owner.level().getGameTime());
+				manifest.add("campaign", campaign);
+				manifest.add("inventory", inventory(owner));
+				if (!minecraft.saveEverything(true, true, true)) {
+					throw new IOException("Minecraft did not flush the campaign save");
+				}
+				Path pending = Files.createTempDirectory(report, ".campaign-checkpoint-");
+				ExpeditionSaveRecovery.copyWorld(source, pending.resolve("world"));
+				if (Files.mismatch(source.resolve("level.dat"), pending.resolve("world/level.dat")) != -1) {
+					throw new IOException("The campaign copy does not match the saved world");
+				}
+				Files.writeString(pending.resolve("restore.json"), manifest.toString());
+				Files.move(pending, snapshot, StandardCopyOption.ATOMIC_MOVE);
+				return true;
+			} catch (IOException failure) {
+				throw new UncheckedIOException(failure);
+			}
+		});
+		if (saved) {
+			savedCount++;
+			System.out.printf("Expedition campaign checkpoint: phase=%s owner=%s dog=%s path=%s%n",
+					campaign.get("phase").getAsString(), ownerId, dogId, snapshot);
+		}
+		Path result = report.resolve("campaign-save-result-" + requestId);
+		Path pending = Files.writeString(result.resolveSibling(result.getFileName() + ".tmp"), saved ? "saved" : "unsafe");
+		Files.move(pending, result, StandardCopyOption.ATOMIC_MOVE);
+		if (saved && drill && savedCount == 2) {
+			server.runOnServer(minecraft -> {
+				var level = minecraft.overworld();
+				var dog = level.getEntity(dogId);
+				if (dog instanceof MushroomYorkieEntity mushroom && mushroom.isAlive()) {
+					System.out.printf("Expedition campaign drill: controlled companion loss dog=%s%n", dogId);
+					mushroom.kill(level);
+				}
+			});
+		}
+	}
+
+	static JsonObject inventory(ServerPlayer owner) {
+		var inventory = owner.getInventory();
+		var ops = owner.registryAccess().createSerializationContext(JsonOps.INSTANCE);
+		var stacks = new JsonArray();
+		for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+			stacks.add(ItemStack.OPTIONAL_CODEC.encodeStart(ops, inventory.getItem(slot)).getOrThrow());
+		}
+		var evidence = new JsonObject();
+		evidence.add("slots", stacks);
+		evidence.addProperty("selected", inventory.getSelectedSlot());
+		return evidence;
+	}
+}

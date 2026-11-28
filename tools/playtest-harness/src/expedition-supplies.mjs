@@ -57,6 +57,8 @@ const checkpointFile = join(dirname(statusFile), 'controller-checkpoint.json');
 const deathFile = join(dirname(statusFile), 'last-owner-death');
 const playtestLog = join(dirname(statusFile), 'playtest.log');
 const live = process.env.MUSHROOM_EXPEDITION_LIVE === '1';
+const campaignSaves = process.env.MUSHROOM_EXPEDITION_CHECKPOINTS === '1';
+const saveProgress = live || campaignSaves;
 const deathAtStart = live ? await readFile(deathFile, 'utf8').catch(() => '') : '';
 const blockPosition = pos => Array.isArray(pos) && pos.length === 3 && pos.every(Number.isInteger);
 const campTrail = trail => Array.isArray(trail) && trail.length <= 256 && trail.every(blockPosition);
@@ -67,6 +69,9 @@ const STRONGHOLD_EYES = 20;
 const END = 'minecraft:the_end';
 const STRONGHOLD_PHASES = ['gather-eyes', 'arm-for-end', 'follow-eyes', 'descend-stronghold'];
 const END_PHASES = ['cross-end', 'end-camp', 'end-surface', 'end-crystals', 'end-dragon', 'end-return', 'home'];
+const CAMPAIGN_SAVE_PHASES = ['stone', 'iron'];
+const CAMPAIGN_SAVE_INTERVAL = process.env.MUSHROOM_EXPEDITION_CHECKPOINT_DRILL === '1' ? 3_000 : 15 * 60_000;
+const campaignSaveRequest = join(dirname(statusFile), 'campaign-save-request.json');
 
 const url = `http://127.0.0.1:${config.port}/mcp`;
 let session;
@@ -75,6 +80,10 @@ let lastPlayer;
 let companion;
 let checkedCompanionAt = -Infinity;
 let companionEmergency = false;
+let campaignCheckpoint;
+let savedCampaignPhase;
+let campaignSavedAt = 0;
+let retryCampaignSaveAt = 0;
 const interruptibleWork = new Set(['go_to', 'move', 'break_block', 'interact_block', 'use_item']);
 const lastReport = new Map();
 
@@ -132,6 +141,7 @@ async function action(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
   const result = await playerAction(name, args);
   if (name === 'observe' && companion && await checkCompanion(result)) return playerAction('observe');
+  if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);
   return result;
 }
 
@@ -721,12 +731,23 @@ async function runExpedition(start, stage) {
     }
     await reportStatus('ready');
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'controller_reattached', phase: checkpoint.phase }));
+  } else if (restored?.campaign) {
+    const saved = restored.campaign;
+    assert.ok(campaignSaves && saved.stage === stage && saved.owner === start.name
+      && CAMPAIGN_SAVE_PHASES.includes(saved.phase) && saved.gameTime <= start.gameTime);
+    checkpoint = { ...saved, bridgeFingerprint };
+    companion = checkpoint.dog;
+    savedCampaignPhase = saved.phase;
+    campaignSavedAt = Date.now();
+    await writeCheckpoint(checkpoint);
+    console.log(JSON.stringify({ at: new Date().toISOString(), action: 'controller_restored_save', assisted: true,
+      dog: checkpoint.dog, phase: checkpoint.phase }));
   } else if (restored?.provision) {
     assert.ok(start.dimension === OVERWORLD && blockPosition(restored.provision.timberSite),
       'Expected the archived timber site in the Overworld');
     checkpoint = { owner: start.name, gameTime: start.gameTime, bridgeFingerprint, stage, phase: 'provision',
       timberSite: restored.provision.timberSite };
-    if (live) await writeCheckpoint(checkpoint);
+    if (saveProgress) await writeCheckpoint(checkpoint);
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'controller_restored_save', assisted: true,
       phase: checkpoint.phase }));
   } else if (restored) {
@@ -750,13 +771,13 @@ async function runExpedition(start, stage) {
       Object.assign(checkpoint, { lastDogMealAt, fedDog: true });
     }
     companion = checkpoint.dog;
-    if (live) await writeCheckpoint(checkpoint);
+    if (saveProgress) await writeCheckpoint(checkpoint);
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'controller_restored_save', assisted: true,
       dog: checkpoint.dog, phase: checkpoint.phase }));
   } else {
     assert.equal(inventory.slots.length, 0, 'Expected an empty expedition inventory');
     checkpoint = { owner: start.name, gameTime: start.gameTime, bridgeFingerprint, stage, phase: 'starter' };
-    if (live) await writeCheckpoint(checkpoint);
+    if (saveProgress) await writeCheckpoint(checkpoint);
   }
   await action('set_reflexes', { chargeRanged: false });
   if (checkpoint.phase === 'starter') {
@@ -767,7 +788,7 @@ async function runExpedition(start, stage) {
     // Take the bed materials before leaving the timber area for sheep.
     await ensurePlanks(action, craft, 3, checkpoint.timberSite);
     checkpoint.phase = 'provision';
-    if (live) await writeCheckpoint(checkpoint);
+    if (saveProgress) await writeCheckpoint(checkpoint);
   }
   if (checkpoint.phase === 'provision') {
     await narrate('Objective', 'Find a sheltered bed, or gather wool to make one.');
@@ -775,7 +796,7 @@ async function runExpedition(start, stage) {
     checkpoint.camp = await prepareAdoptionCamp(action, craft, descendFromCanopy,
       { ...policy, observedTrail, timberSite: checkpoint.timberSite });
     checkpoint.phase = 'camp';
-    if (live) await writeCheckpoint(checkpoint);
+    if (saveProgress) await writeCheckpoint(checkpoint);
   }
   if (checkpoint.phase === 'camp') {
     if (stage !== 'adoption' && checkpoint.camp.door) {
@@ -785,7 +806,7 @@ async function runExpedition(start, stage) {
       await earnStoneKit(action, craft, checkpoint.camp, { ...policy, beforeNight: true });
     }
     checkpoint.phase = 'adoption';
-    if (live) await writeCheckpoint(checkpoint);
+    if (saveProgress) await writeCheckpoint(checkpoint);
   }
   if (checkpoint.phase === 'adoption') {
     await narrate('Objective', 'Sleep at camp, meet Mushroom, and feed him.');
@@ -794,7 +815,7 @@ async function runExpedition(start, stage) {
     checkpoint.fedDog = await feedMushroom(checkpoint.dog, checkpoint.camp.bed, stage === 'adoption' ? 120 : 24);
     if (checkpoint.fedDog) checkpoint.lastDogMealAt = (await action('observe')).gameTime;
     checkpoint.phase = 'stone';
-    if (live && stage !== 'adoption') await writeCheckpoint(checkpoint);
+    if (saveProgress && stage !== 'adoption') await writeCheckpoint(checkpoint);
     if (!checkpoint.fedDog) {
       if (stage === 'adoption') throw new Error('Could not feed the adopted dog at the camp');
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'mushroom_meal_pending', dog: checkpoint.dog }));
@@ -808,17 +829,17 @@ async function runExpedition(start, stage) {
         checkpoint.fedDog = true;
         checkpoint.lastDogMealAt = (await action('observe')).gameTime;
         await narrate('Result', 'Regrouped with the original Mushroom and fed him before looking for stone.');
-        if (live) await writeCheckpoint(checkpoint);
+        if (saveProgress) await writeCheckpoint(checkpoint);
       }
     }
     await narrate('Objective', 'Make a stone pickaxe and furnace near camp.');
     if (!checkpoint.camp.table) {
       checkpoint.camp.table = await placeBeside(action, 'minecraft:crafting_table');
-      if (live) await writeCheckpoint(checkpoint);
+      if (saveProgress) await writeCheckpoint(checkpoint);
     }
     await earnStoneKit(action, craft, checkpoint.camp, policy);
     checkpoint.phase = 'iron';
-    if (live && needsIron) await writeCheckpoint(checkpoint);
+    if (saveProgress && needsIron) await writeCheckpoint(checkpoint);
   }
   if (needsIron && checkpoint.phase === 'iron') {
     if (checkpoint.fedDog === false && !checkpoint.quarry?.length) {
@@ -835,7 +856,7 @@ async function runExpedition(start, stage) {
         if (checkpoint.fedDog) {
           checkpoint.lastDogMealAt = (await action('observe')).gameTime;
           await narrate('Result', 'The original Mushroom ate one portion.');
-          if (live) await writeCheckpoint(checkpoint);
+          if (saveProgress) await writeCheckpoint(checkpoint);
         }
       }
     }
@@ -900,7 +921,7 @@ async function runExpedition(start, stage) {
       const dog = dogs?.entities.find(entity => entity.uuid === checkpoint.dog);
       const returnToCamp = afterMeal.timeOfDay >= 10_500 || afterMeal.health < 14 || !(dog?.health >= 9);
       if (returnToCamp) checkpoint.returningAfterCare = true;
-      if (live) await writeCheckpoint(checkpoint);
+      if (saveProgress) await writeCheckpoint(checkpoint);
       await narrate('Result', 'The original Mushroom ate one portion.'
         + (returnToCamp ? ' Returning to camp.' : ' Continuing from here.'));
       return returnToCamp;
@@ -916,7 +937,7 @@ async function runExpedition(start, stage) {
       });
       delete checkpoint.returningAfterCare;
       delete checkpoint.careReturnTrail;
-      if (live) await writeCheckpoint(checkpoint);
+      if (saveProgress) await writeCheckpoint(checkpoint);
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_care_return',
         dog: dog.uuid, dogHealth: dog.health, dogPosition: dog.pos, player: owner.position, camp: bed }));
       await narrate('Result', 'The player and the original living Mushroom reached the camp bed.');
@@ -930,7 +951,7 @@ async function runExpedition(start, stage) {
         regroupTrail: companionRegroupTrail(trace, checkpoint.dog),
       });
     };
-    if (live) {
+    if (saveProgress) {
       policy.resumeQuarry = checkpoint.quarry;
       policy.resumeQuarryLanding = checkpoint.quarryLanding;
       policy.reenterQuarry = checkpoint.reenterQuarry === true;
@@ -962,7 +983,7 @@ async function runExpedition(start, stage) {
           .reduce((total, stack) => total + stack.count, 0);
         assert.ok(rawIron > 0, 'The first raw iron must still be in the player inventory at camp');
         checkpoint.firstIronHome = true;
-        if (live) await writeCheckpoint(checkpoint);
+        if (saveProgress) await writeCheckpoint(checkpoint);
         console.log(JSON.stringify({ at: new Date().toISOString(), action: 'first_iron_home',
           rawIron, dog: checkpoint.dog, dogHealth: dog.health, dogPosition: dog.pos,
           player: owner.position, camp: checkpoint.camp.bed, gameTime: owner.gameTime }));
@@ -1021,7 +1042,7 @@ async function runExpedition(start, stage) {
     assert.ok(await feedMushroom(checkpoint.dog, position), 'Could not feed the original dog before finishing');
     checkpoint.fedDog = true;
     checkpoint.lastDogMealAt = (await action('observe')).gameTime;
-    if (live) await writeCheckpoint(checkpoint);
+    if (saveProgress) await writeCheckpoint(checkpoint);
   }
   const returnedFromNether = ['nether-returned', ...STRONGHOLD_PHASES, ...END_PHASES].includes(checkpoint.phase);
   if (visitNether && !returnedFromNether) {
@@ -1030,12 +1051,12 @@ async function runExpedition(start, stage) {
       checkpoint.equipment ??= [];
       await prepareCompanionGear(action, craft, checkpoint.dog, checkpoint.equipment, async item => {
         checkpoint.equipment.push(item);
-        if (live) await writeCheckpoint(checkpoint);
+        if (saveProgress) await writeCheckpoint(checkpoint);
       });
       await practiceStayAndRecall(action, checkpoint.dog);
     }
     checkpoint.phase = 'nether';
-    if (live) await writeCheckpoint(checkpoint);
+    if (saveProgress) await writeCheckpoint(checkpoint);
     await narrate('Objective', huntBlazes
       ? 'Find a fortress, shelter Mushroom, and earn blaze rods for the stronghold supply.'
       : 'Make a dry Nether round trip with Mushroom.');
@@ -1043,7 +1064,7 @@ async function runExpedition(start, stage) {
     await netherRoundTrip(action, checkpoint.dog, hold, () => prepareNetherPortal(action, craft, checkpoint.camp), start.dimension, work);
     if (huntBlazes) {
       checkpoint.phase = 'nether-returned';
-      if (live) await writeCheckpoint(checkpoint);
+      if (saveProgress) await writeCheckpoint(checkpoint);
     }
   }
   if (huntBlazes && checkpoint.phase === 'nether-returned') {
@@ -1051,21 +1072,21 @@ async function runExpedition(start, stage) {
     await craftBlazePowder(action, craft, powderNeeded);
     if (findStronghold) {
       checkpoint.phase = 'gather-eyes';
-      if (live) await writeCheckpoint(checkpoint);
+      if (saveProgress) await writeCheckpoint(checkpoint);
     }
   }
   if (findStronghold && checkpoint.phase === 'gather-eyes') {
     await narrate('Objective', 'Shelter Mushroom and earn the Eyes of Ender for scouting and the portal.');
     await earnEyes(checkpoint.dog, STRONGHOLD_EYES);
     checkpoint.phase = 'arm-for-end';
-    if (live) await writeCheckpoint(checkpoint);
+    if (saveProgress) await writeCheckpoint(checkpoint);
   }
   if (findStronghold && checkpoint.phase === 'arm-for-end') {
     await narrate('Objective', 'Earn a durable bow, ammunition, two water buckets and cooked rations for the End.');
     if (full) await prepareCompanionGear(action, craft, checkpoint.dog, checkpoint.equipment);
     await prepareEndCombatKit(action, craft, checkpoint.dog, reportEndKit);
     checkpoint.phase = 'follow-eyes';
-    if (live) await writeCheckpoint(checkpoint);
+    if (saveProgress) await writeCheckpoint(checkpoint);
   }
   if (findStronghold && checkpoint.phase === 'follow-eyes') {
     await narrate('Objective', 'Follow the earned Eyes of Ender to the stronghold with the original Mushroom.');
@@ -1073,7 +1094,7 @@ async function runExpedition(start, stage) {
     const atSurface = await action('observe');
     checkpoint.surfaceFix = [estimate.x, atSurface.position.y, estimate.z].map(Math.floor);
     checkpoint.phase = 'descend-stronghold';
-    if (live) await writeCheckpoint(checkpoint);
+    if (saveProgress) await writeCheckpoint(checkpoint);
   }
   let ring;
   if (findStronghold && checkpoint.phase === 'descend-stronghold') {
@@ -1082,7 +1103,7 @@ async function runExpedition(start, stage) {
     ring = await findStrongholdPortalRoom(action, checkpoint.dog, reportStrongholdEntry);
     if (full) {
       checkpoint.phase = 'cross-end';
-      if (live) await writeCheckpoint(checkpoint);
+      if (saveProgress) await writeCheckpoint(checkpoint);
     }
   }
   if (full) await finishExpeditionInEnd(checkpoint, ring);
@@ -1091,7 +1112,7 @@ async function runExpedition(start, stage) {
 async function finishExpeditionInEnd(checkpoint, observedRing) {
   const uuid = checkpoint.dog;
   const save = async () => {
-    if (live) await writeCheckpoint(checkpoint);
+    if (saveProgress) await writeCheckpoint(checkpoint);
   };
   const next = async phase => {
     checkpoint.phase = phase;
@@ -1274,6 +1295,39 @@ async function replayBucketLanding(reflexes, start, report) {
 
 async function writeCheckpoint(checkpoint) {
   await replaceFile(checkpointFile, JSON.stringify(checkpoint));
+  if (campaignSaves) {
+    campaignCheckpoint = checkpoint;
+    await maybeSaveCampaign(lastPlayer);
+  }
+}
+
+async function maybeSaveCampaign(player) {
+  const phase = campaignCheckpoint?.phase;
+  if (!CAMPAIGN_SAVE_PHASES.includes(phase) || !player?.inWorld || player.screen || !player.onGround
+      || player.dimension !== OVERWORLD || player.inWater || player.health < 14
+      || player.threats?.some(threat => threat.distance <= 12)) return;
+  const now = Date.now();
+  if (phase === savedCampaignPhase && now - campaignSavedAt < CAMPAIGN_SAVE_INTERVAL) return;
+  if (now < retryCampaignSaveAt) return;
+  retryCampaignSaveAt = now + Math.min(10_000, CAMPAIGN_SAVE_INTERVAL);
+  const id = `${now}-${process.pid}`;
+  await replaceFile(campaignSaveRequest, JSON.stringify({ id, checkpoint: campaignCheckpoint }));
+  const result = join(dirname(statusFile), `campaign-save-result-${id}`);
+  for (let attempt = 0; attempt < 150; attempt++) {
+    const outcome = await readFile(result, 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return '';
+      throw error;
+    });
+    if (outcome === 'unsafe') return;
+    if (outcome === 'saved') {
+      savedCampaignPhase = phase;
+      campaignSavedAt = Date.now();
+      await narrate('Checkpoint', `Saved the Survival world and its controller progress at ${phase}.`);
+      return;
+    }
+    await setTimeout(200);
+  }
+  throw new Error('The native campaign save did not acknowledge the requested checkpoint');
 }
 
 async function replaceFile(path, content) {

@@ -23,6 +23,13 @@ case "$MUSHROOM_EXPEDITION_STAGE" in
 esac
 
 cd "$(dirname "$0")/.."
+if [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" = 1 ] && [ "${MUSHROOM_EXPEDITION_CHECKPOINT_CHILD:-0}" != 1 ]; then
+  case "$MUSHROOM_EXPEDITION_STAGE" in
+    stone|iron|nether|nether-powder|stronghold|expedition) ;;
+    *) echo "Campaign checkpoints require a stage that continues after adoption" >&2; exit 2 ;;
+  esac
+  exec "$expedition_node" tools/playtest-harness/src/expedition-recovery.mjs "$expedition_jar"
+fi
 mkdir -p build/playtest-reports
 expedition_report=$(mktemp -d "$PWD/build/playtest-reports/expedition-survival.XXXXXX")
 echo "$expedition_report"

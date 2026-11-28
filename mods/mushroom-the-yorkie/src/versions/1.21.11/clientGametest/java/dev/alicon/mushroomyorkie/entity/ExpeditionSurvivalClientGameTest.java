@@ -56,6 +56,8 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		}
 		Path status = Path.of(statusPath);
 		boolean live = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE"));
+		boolean checkpoints = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CHECKPOINTS"));
+		var campaignCheckpoints = checkpoints ? new ExpeditionCampaignCheckpoint() : null;
 		String seed = System.getenv("MUSHROOM_EXPEDITION_SEED");
 		String spawnRadius = System.getenv("MUSHROOM_EXPEDITION_SPAWN_RADIUS");
 		String requestedStage = System.getenv("MUSHROOM_EXPEDITION_STAGE");
@@ -147,7 +149,8 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 					recovery.verifyAndWriteCheckpoint(world, ownerId, status);
 					originalDog.set(recovery.dog());
 					System.out.printf("Expedition restored at %s: dog=%s owner=%s%n",
-							recovery.provision() == null ? "iron" : "provision", recovery.dog(), ownerId);
+							recovery.campaign() != null ? recovery.campaign().get("phase").getAsString()
+								: recovery.provision() == null ? "iron" : "provision", recovery.dog(), ownerId);
 				}
 				if ("defense".equals(stage)) {
 					ExpeditionCompanionClientScenario.run(context, server, ownerId, status);
@@ -218,6 +221,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				for (int elapsed = 0; elapsed < windowTicks; elapsed += 10) {
 					String dogLoss = companionDeath.get();
 					if (dogLoss != null) {
+						if (checkpoints) Files.writeString(status.resolveSibling("companion-loss"), dogLoss);
 						throw new AssertionError("Expedition lost the original companion: " + dogLoss);
 					}
 					String result = Files.readString(status);
@@ -349,6 +353,10 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						passed = true;
 						break;
 					}
+					if (campaignCheckpoints != null && "ready".equals(result)) {
+						campaignCheckpoints.service(server, ownerId, originalDog.get(), save.getSaveDirectory(),
+								status.getParent(), stage);
+					}
 					context.waitTicks(10);
 				}
 				if (!passed) {
@@ -406,8 +414,10 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		}
 		try {
 			var recovery = ExpeditionSaveRecovery.read(Path.of(manifest), status);
-			if (recovery.provision() != null && ("end-return".equals(stage) || "reunion".equals(stage))
-					|| recovery.provision() == null && ("adoption".equals(stage) || "stone".equals(stage))) {
+			if (recovery.campaign() != null && !stage.equals(recovery.campaign().get("stage").getAsString())
+					|| recovery.provision() != null && ("end-return".equals(stage) || "reunion".equals(stage))
+					|| recovery.campaign() == null && recovery.provision() == null
+						&& ("adoption".equals(stage) || "stone".equals(stage))) {
 				throw new AssertionError("The expedition archive phase is incompatible with the selected stage");
 			}
 			return recovery;
