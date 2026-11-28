@@ -409,8 +409,9 @@ Tick sprint advances real server ticks with a bounded wait; this is a fast
 state check, not a substitute for watching animation or movement over normal time.
 
 Each case is independent and failures do not skip later cases. Reports are
-atomically saved after each case, including failed setup, last observed state,
-and screenshots on failure. An interrupted report has `complete: false`.
+atomically saved after each case. On failure, the runner saves the error and
+last observations before collecting evidence, then saves the evidence or
+capture error before fixture cleanup. An interrupted report has `complete: false`.
 Treat setup failures as harness problems until investigated.
 
 Replay one numbered case directly:

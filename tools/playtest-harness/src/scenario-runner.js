@@ -31,8 +31,10 @@ async function runCases(cases, { reportFile, metadata = {}, capture = async () =
       if (result.observed === undefined && error.observed !== undefined) result.observed = error.observed;
       result.status = phase === 'setup' || error.phase === 'setup' ? 'setup_failed' : 'failed';
       result.error = error.message;
+      save();
       try { result.evidence = await capture(scenario, error); }
       catch (captureError) { result.captureError = captureError.message; }
+      if (scenario.cleanup) save();
     } finally {
       if (scenario.cleanup) {
         try { await scenario.cleanup(result); }
