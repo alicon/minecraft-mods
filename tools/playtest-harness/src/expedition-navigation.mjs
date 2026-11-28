@@ -22,7 +22,7 @@ export function hasDrySupport(id) {
 }
 
 export function waterExitWaypoint(cells, [x, y, z], ceiling,
-  { fromShore = false, requireContinuation = fromShore } = {}) {
+  { fromShore = false, requireContinuation = fromShore, toward, bank } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   const water = id => /:(?:water|bubble_column|kelp(?:_plant)?|(?:tall_)?seagrass)$/.test(id ?? '');
@@ -33,6 +33,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
 
   const visited = new Set([`${x},${z}`]);
   const queue = [{ tile: [x, z], path: [] }];
+  const directedBanks = [];
   let isolatedBank;
   for (const { tile: [px, pz], path } of queue) {
     for (const [dx, dz] of CARDINAL) {
@@ -50,13 +51,28 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
         const turn = next.findIndex(([a, b], i) => a !== x + (i + 1) * (firstX - x) || b !== z + (i + 1) * (firstZ - z));
         const [wx, wz] = next[Math.min(3, (turn < 0 ? next.length : turn) - 1)];
         const waypoint = [wx, wz];
-        if (dryWaypoint(cells, [tx, surface + 1, tz], [], undefined, 'surface')) {
-          return { surface, waypoint };
+        const landing = [tx, surface + 1, tz];
+        if (bank) {
+          if (String(landing) === String(bank) && dryWaypoint(cells, landing, [], undefined, 'surface')) {
+            return { surface, waypoint, bank };
+          }
+        } else if (toward) {
+          const remaining = distance(toward, landing);
+          if (distance(toward, [x, y, z]) - remaining >= 3) {
+            directedBanks.push({ landing, waypoint, score: remaining + next.length * 0.4 });
+          }
+        } else {
+          if (dryWaypoint(cells, landing, [], undefined, 'surface')) return { surface, waypoint };
+          isolatedBank ??= waypoint;
         }
-        isolatedBank ??= waypoint;
       }
       if (water(support) && gap(at(tx, surface + 1, tz))) queue.push({ tile: [tx, tz], path: next });
     }
+  }
+  if (toward || bank) {
+    const exit = directedBanks.sort((first, second) => first.score - second.score)
+      .find(({ landing }) => dryWaypoint(cells, landing, [], undefined, 'surface'));
+    return exit ? { surface, waypoint: exit.waypoint, bank: exit.landing } : { surface, waypoint: null };
   }
   return { surface, waypoint: requireContinuation ? null : isolatedBank ?? null };
 }

@@ -8,7 +8,7 @@ import {
   breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry,
   ensurePlanks, hold, packQuarryCraftingKit, packRecoveryMeal, placeBeside, prepareShelteredCamp, recoverDroppedLoadout,
   recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
-  settleOnDryStep, sleepNearby, stepOut, waitForDaylightRecovery, WOOD_LOGS,
+  settleOnDryStep, sleepNearby, stepOut, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { canopyLanding, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
@@ -72,6 +72,12 @@ const END_PHASES = ['cross-end', 'end-camp', 'end-surface', 'end-crystals', 'end
 const CAMPAIGN_SAVE_PHASES = ['stone', 'iron'];
 const CAMPAIGN_SAVE_INTERVAL = process.env.MUSHROOM_EXPEDITION_CHECKPOINT_DRILL === '1' ? 3_000 : 15 * 60_000;
 const campaignSaveRequest = join(dirname(statusFile), 'campaign-save-request.json');
+const CAMPAIGN_VIEWS = {
+  adoption: '01-bed-and-workbench', stone: '02-first-morning-with-mushroom',
+  iron: '03-ready-for-iron', nether: '05-expedition-gear',
+  'nether-returned': '06-return-from-the-nether', 'cross-end': '07-stronghold-portal',
+  'end-surface': '08-mushroom-at-the-end-camp',
+};
 
 const url = `http://127.0.0.1:${config.port}/mcp`;
 let session;
@@ -81,6 +87,7 @@ let companion;
 let checkedCompanionAt = -Infinity;
 let companionEmergency = false;
 let campaignCheckpoint;
+let lastCampaignPhase;
 let savedCampaignPhase;
 let campaignSavedAt = 0;
 let retryCampaignSaveAt = 0;
@@ -889,6 +896,10 @@ async function runExpedition(start, stage) {
       const dog = nearby?.entities.find(entity => entity.uuid === checkpoint.dog && entity.health > 0);
       if (dog) lastCompanionPosition = dog.pos;
       if (dog?.distance <= 10 && Math.abs(dog.pos[1] - player.position.y) <= 4) return false;
+      if (await waitForForagingCompanion(action, player, dog)) {
+        await narrate('Decision', 'Mushroom caught up while the player waited on dry ground.', 15_000);
+        return false;
+      }
       await narrate('Decision', 'Mushroom is too far away to forage together. Regrouping before searching for food.', 10_000);
       await regroup();
       return true;
@@ -984,6 +995,7 @@ async function runExpedition(start, stage) {
         assert.ok(rawIron > 0, 'The first raw iron must still be in the player inventory at camp');
         checkpoint.firstIronHome = true;
         if (saveProgress) await writeCheckpoint(checkpoint);
+        if (campaignSaves) await requestCampaignView('04-first-iron-back-at-camp');
         console.log(JSON.stringify({ at: new Date().toISOString(), action: 'first_iron_home',
           rawIron, dog: checkpoint.dog, dogHealth: dog.health, dogPosition: dog.pos,
           player: owner.position, camp: checkpoint.camp.bed, gameTime: owner.gameTime }));
@@ -1296,9 +1308,16 @@ async function replayBucketLanding(reflexes, start, report) {
 async function writeCheckpoint(checkpoint) {
   await replaceFile(checkpointFile, JSON.stringify(checkpoint));
   if (campaignSaves) {
+    const phase = checkpoint.phase;
+    if (phase !== lastCampaignPhase && CAMPAIGN_VIEWS[phase]) await requestCampaignView(CAMPAIGN_VIEWS[phase]);
+    lastCampaignPhase = phase;
     campaignCheckpoint = checkpoint;
     await maybeSaveCampaign(lastPlayer);
   }
+}
+
+async function requestCampaignView(label) {
+  await replaceFile(join(dirname(statusFile), 'campaign-progress-view'), label);
 }
 
 async function maybeSaveCampaign(player) {

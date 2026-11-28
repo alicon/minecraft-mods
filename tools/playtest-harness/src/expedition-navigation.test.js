@@ -2051,6 +2051,61 @@ test('daylight forage tries a different trail after a walk separates Mushroom', 
   assert.deepEqual(steps, [1, -1]);
 });
 
+test('daylight forage crosses toward an observed animal after circling a small shore', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const cow = { id: 8, type: 'minecraft:cow', pos: [9.5, 64, 0.5] };
+  const drop = { id: 12, item: { id: 'minecraft:beef' }, pos: [7.5, 64, 0.5] };
+  const shore = Array.from({ length: 11 }, (_, x) => cell(x, 63, 0,
+    x >= 2 && x <= 5 ? 'water' : 'grass_block'));
+  let x = 0;
+  let collected = false;
+  let crossed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20,
+        air: 300, timeOfDay: 1_200, position: { x: x + 0.5, y: 64, z: 0.5 }, threats: [] };
+      case 'get_inventory': return { slots: collected ? [{ id: drop.item.id, count: 1 }] : [] };
+      case 'get_entities': {
+        const entity = crossed ? drop : cow;
+        return { entities: [{ ...entity, distance: entity.pos[0] - x - 0.5 }] };
+      }
+      case 'get_blocks': return { cells: shore };
+      case 'move':
+        assert.ok(args.forward && args.yaw < -80 && args.yaw > -100, 'Swim east toward the dry bank');
+        x = 6;
+        crossed = true;
+        return {};
+      case 'go_to':
+        if (args.entityId === drop.id) collected = true;
+        else x = args.pos[0];
+        return { arrived: true, position: [x + 0.5, 64, 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await forageExpeditionMeal(action));
+  assert.ok(crossed && collected);
+});
+
+test('the forager holds safe footing while the original dog catches up', async () => {
+  const { waitForForagingCompanion } = await import('./expedition-home.mjs');
+  const owner = { inWorld: true, onGround: true, health: 20, threats: [],
+    position: { x: 125.5, y: 64, z: 16.5 } };
+  const dog = { uuid: 'original', health: 12, distance: 11, pos: [124.5, 62.5, 27.5] };
+  const other = { ...dog, uuid: 'other', distance: 1 };
+  const approaching = { ...dog, distance: 7.5, pos: [125.5, 63, 24] };
+  const actions = [];
+  const action = async name => {
+    actions.push(name);
+    if (name === 'observe') return owner;
+    if (name === 'get_entities') return { entities: [other, approaching] };
+    assert.fail(name);
+  };
+  assert.equal(await waitForForagingCompanion(action, owner, dog), true);
+  assert.deepEqual(actions, ['observe', 'get_entities']);
+  const threatened = { ...owner, threats: [{ distance: 6 }] };
+  assert.equal(await waitForForagingCompanion(action, threatened, dog), false);
+});
+
 test('the reserved recovery meal moves out of reach of automatic hotbar eating', async () => {
   const { packRecoveryMeal } = await import('./expedition-home.mjs');
   const actions = [];

@@ -189,7 +189,10 @@ materials and a crafting table it places within reach. Near camp, it can pack
 a portable table and sticks for a spare pickaxe. A player with a usable pick
 keeps scouting if carrying materials for a spare is impractical. When a
 replacement is necessary and the field kit is incomplete, it can return with
-Mushroom and use the established camp table.
+Mushroom and use the established camp table. During daylight foraging, repeated
+walks around a small shore can trigger a swim toward an observed food source
+once the pilot sees a dry bank with a route inland. It checks on Mushroom
+again after crossing and gives him time to catch up when the bank is safe.
 
 For Survival routing decisions, use daylight for a sheltered bed, cooked
 food, and a way back to camp. Put a solid barrier between the player and
@@ -267,6 +270,18 @@ MUSHROOM_EXPEDITION_STATUS="$RUN_DIRECTORY/status" MUSHROOM_EXPEDITION_RESUME=1 
   MUSHROOM_EXPEDITION_LIVE=1 MUSHROOM_EXPEDITION_STAGE=iron MUSHROOM_EXPEDITION_POLICY=jev \
   node tools/playtest-harness/src/expedition-supplies.mjs >> "$RUN_DIRECTORY/actions.jsonl"
 ```
+
+Set `MUSHROOM_EXPEDITION_CHECKPOINTS=1` on the Java launcher to capture
+recoverable checkpoints in the Overworld stone and iron phases. In these
+phases, the controller requests a checkpoint at entry and roughly every
+15 minutes. The integrated server saves only when the owner and the original
+Mushroom are together and safe. On companion loss, the launcher archives the
+failed attempt and reopens a copy of the newest usable checkpoint. The native
+check verifies the same owner, living dog, inventory, and phase before play
+continues. After two losses from the same point, the runner can use an older
+checkpoint. The trace marks restored attempts as assisted.
+The Java client also captures the current view at select milestones in the
+run's `progress-screenshots` directory.
 
 A closed test world can be continued at the iron phase with
 `MUSHROOM_EXPEDITION_RESTORE_MANIFEST`. When the native client exits after a

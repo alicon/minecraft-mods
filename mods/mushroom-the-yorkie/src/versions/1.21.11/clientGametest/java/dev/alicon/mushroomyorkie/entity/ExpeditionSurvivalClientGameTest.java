@@ -354,6 +354,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						break;
 					}
 					if (campaignCheckpoints != null && "ready".equals(result)) {
+						ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 						campaignCheckpoints.service(server, ownerId, originalDog.get(), save.getSaveDirectory(),
 								status.getParent(), stage);
 					}

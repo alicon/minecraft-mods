@@ -11,7 +11,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Set;
 import java.util.UUID;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
+import net.fabricmc.fabric.api.client.gametest.v1.screenshot.TestScreenshotOptions;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.monster.Enemy;
@@ -22,6 +24,20 @@ final class ExpeditionCampaignCheckpoint {
 	static final Set<String> PHASES = Set.of("stone", "iron");
 	private final boolean drill = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CHECKPOINT_DRILL"));
 	private int savedCount;
+
+	static void captureProgress(ClientGameTestContext context, Path report) throws IOException {
+		Path request = report.resolve("campaign-progress-view");
+		if (!Files.isRegularFile(request)) return;
+		Path claimed = report.resolve(".campaign-progress-view");
+		Files.move(request, claimed, StandardCopyOption.ATOMIC_MOVE);
+		String label = Files.readString(claimed);
+		Files.delete(claimed);
+		if (!label.matches("[0-9]{2}-[a-z0-9-]{1,60}")) throw new IOException("Invalid campaign progress view label");
+		Path screenshots = Files.createDirectories(report.resolve("progress-screenshots"));
+		if (!Files.exists(screenshots.resolve(label + ".png"))) {
+			context.takeScreenshot(TestScreenshotOptions.of(label).disableCounterPrefix().withDestinationDir(screenshots));
+		}
+	}
 
 	void service(TestServerContext server, UUID ownerId, UUID dogId, Path source, Path report, String stage)
 			throws IOException {

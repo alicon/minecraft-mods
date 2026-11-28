@@ -434,8 +434,9 @@ export async function cutScoutingFoothold(action, player, detour) {
   return climbQuarry(action, step.landing);
 }
 
-export async function swimToDryGround(action, player, leaveShelf = false) {
+export async function swimToDryGround(action, player, leaveShelf = false, toward) {
   const shelf = leaveShelf ? String(feet(player)) : undefined;
+  let bank;
   for (let pulse = 0; pulse < 48; pulse++) {
     if (!player?.inWorld || player.dead || player.health <= 0) return false;
     const fromShore = player.onGround && !player.inWater && String(feet(player)) === shelf;
@@ -443,9 +444,14 @@ export async function swimToDryGround(action, player, leaveShelf = false) {
     if (fromShore || player.inWater) {
       const center = feet(player);
       const volume = await action('get_blocks', { center, size: [35, 13, 35], format: 'json' });
-      const route = volume && waterExitWaypoint(volume.cells, center, center[1] + 6,
-        { fromShore, requireContinuation: leaveShelf });
+      const cells = volume && !volume.stats?.unloadedChunks ? volume.cells : undefined;
+      let route = cells && waterExitWaypoint(cells, center, center[1] + 6,
+        { fromShore, requireContinuation: leaveShelf, toward, bank });
       if (fromShore && !route?.waypoint) return false;
+      if (route?.bank) bank = route.bank;
+      if (player.inWater && bank && !route?.waypoint && cells) {
+        route = waterExitWaypoint(cells, center, center[1] + 6);
+      }
       const waypoint = route?.waypoint && player.air >= 270 && player.position.y >= route.surface - 0.6
         ? route.waypoint : null;
       if (waypoint) {
@@ -1059,7 +1065,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
 }
 
 function forageAttempts() {
-  return { drops: new Set(), hunts: new Map(), fenceUsed: false };
+  return { drops: new Set(), hunts: new Map(), swims: [], fenceUsed: false };
 }
 
 async function openForageFence(action, player, animal, reason, attempts) {
@@ -1132,7 +1138,18 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     // guide movement but cannot authorize an attack.
     const remembered = sighting?.stepsLeft > 0 && safeAround(sighting.pos) ? sighting : undefined;
     const destination = animal?.pos ?? remembered?.pos ?? toward;
-    visited.push(feet(player));
+    const here = feet(player);
+    visited.push(here);
+    if (destination && player.onGround && player.health >= 14 && !isBedtime(player)
+        && !hostiles.some(threat => threat.distance <= 18) && woolScoutDetour(visited)
+        && !attempts.swims.some(point => Math.hypot(point[0] - here[0], point[2] - here[2]) < 8)) {
+      attempts.swims.push(here);
+      if (await swimToDryGround(action, player, true, destination)) {
+        return { pos: destination, stepsLeft: 5 };
+      }
+      // A failed crossing may still have moved the player. Re-observe before walking.
+      return remembered;
+    }
     let ground = destination ? 'surface' : player.position.y >= 96 ? 'downhill' : 'grass';
     if (destination && Math.abs(destination[1] - player.position.y) > 2) ground = 'elevation';
     if (await stepOut(action, player, visited, destination, ground, rejectedSteps)) {
@@ -1156,6 +1173,10 @@ export async function forageExpeditionMeal(action, { camp, toward, minimum = 1, 
     if (dogMealCount(inventory) >= minimum) return true;
     const player = await action('observe');
     if (!player?.inWorld || player.dead || player.health < 8) return false;
+    if (player.inWater) {
+      if (!await swimToDryGround(action, player)) return false;
+      continue;
+    }
     if (await retreatFromNearbyMob(action, player, visited, rejectedSteps)) {
       forageStart = undefined;
       continue;
@@ -1188,6 +1209,24 @@ export async function forageExpeditionMeal(action, { camp, toward, minimum = 1, 
     }
     forageStart = feet(player);
     sighting = await seekExpeditionFood(action, player, visited, rejectedSteps, attempts, searchToward, sighting);
+  }
+  return false;
+}
+
+export async function waitForForagingCompanion(action, player, dog) {
+  const safeToWait = owner => owner?.inWorld && !owner.dead && owner.onGround && !owner.inWater
+    && owner.health >= 14 && !owner.threats?.some(threat => threat.distance <= 12);
+  if (!dog || dog.health < 9 || dog.distance > 18 || !safeToWait(player)
+      || Math.abs(dog.pos[1] - player.position.y) > 4) return false;
+  const stance = String(feet(player));
+  for (let check = 0; check <= 6; check++) {
+    const owner = await action('observe');
+    if (!safeToWait(owner) || owner.dimension !== player.dimension || String(feet(owner)) !== stance) return false;
+    const nearby = await action('get_entities', { type: DOG, radius: 24 });
+    const original = nearby?.entities.find(entity => entity.uuid === dog.uuid);
+    if (!original || original.health < 9 || original.distance > 18) return false;
+    if (original.distance <= 8 && Math.abs(original.pos[1] - owner.position.y) <= 4) return true;
+    if (check < 6) await setTimeout(650);
   }
   return false;
 }
