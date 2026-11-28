@@ -63,9 +63,39 @@ export async function useShelterDoor(action, door) {
 }
 
 export async function enterShelter(action, site) {
-  const walkInside = () => action('go_to', { pos: site.inside, stopDistance: 0.3, maxTicks: 24 });
-  // An already-open door needs a walk and one click from the inside.
-  const open = (await walkInside())?.arrived || (await useShelterDoor(action, site.door) && (await walkInside())?.arrived);
-  if (!open) return false;
+  if (!await crossShelterDoor(action, site.door, site.inside, 0.3, 24)) return false;
   return useShelterDoor(action, site.door);
+}
+
+export async function leaveShelter(action, { door, entrance }) {
+  return crossShelterDoor(action, door, entrance, 0.35, 35);
+}
+
+async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
+  const walk = async () => {
+    const result = await action('go_to', { pos, stopDistance, maxTicks });
+    return result?.arrived || (result?.reason?.includes('_door at') && await walkCenteredDoorway(action, door, pos));
+  };
+  return Boolean(await walk() || (await useShelterDoor(action, door) && await walk()));
+}
+
+async function walkCenteredDoorway(action, [doorX, height, doorZ], [targetX, , targetZ]) {
+  const acrossX = targetX !== doorX;
+  for (let attempt = 0; attempt < 7; attempt++) {
+    const player = await action('observe');
+    if (!player?.onGround || player.inWater || !player.position) return false;
+    const { x, y, z } = player.position;
+    if (Math.hypot(x - doorX - 0.5, z - doorZ - 0.5) > 2.8 || Math.abs(y - height) > 1.1) return false;
+    if (Math.floor(x) === targetX && Math.floor(z) === targetZ) return true;
+    const across = acrossX ? doorZ + 0.5 - z : doorX + 0.5 - x;
+    // An open door can still block the player near its hinge. Center before moving through.
+    if (Math.abs(across) > 0.12) {
+      const yaw = acrossX ? (across > 0 ? 0 : 180) : (across > 0 ? -90 : 90);
+      await action('move', { forward: true, yaw, ticks: Math.abs(across) > 0.22 ? 3 : 2 });
+    } else {
+      const yaw = acrossX ? (targetX > doorX ? -90 : 90) : (targetZ > doorZ ? 0 : 180);
+      await action('move', { forward: true, yaw, ticks: 6, jump: y < height });
+    }
+  }
+  return false;
 }

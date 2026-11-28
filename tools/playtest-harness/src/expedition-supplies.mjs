@@ -6,7 +6,7 @@ import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   breakVisible, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry,
-  ensurePlanks, hold, packRecoveryMeal, placeBeside, recoverDroppedLoadout,
+  ensurePlanks, hold, packRecoveryMeal, placeBeside, prepareShelteredCamp, recoverDroppedLoadout,
   regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOut, waitForDaylightRecovery, WOOD_LOGS,
 } from './expedition-home.mjs';
@@ -768,7 +768,9 @@ async function runExpedition(start, stage) {
     if (live) await writeCheckpoint(checkpoint);
   }
   if (checkpoint.phase === 'camp') {
-    if (stage !== 'adoption' && !checkpoint.camp.door) {
+    if (stage !== 'adoption' && checkpoint.camp.door) {
+      await prepareShelteredCamp(action, craft, checkpoint.camp, policy);
+    } else if (stage !== 'adoption') {
       await narrate('Objective', 'Use the daylight before bedtime to make stone tools.');
       await earnStoneKit(action, craft, checkpoint.camp, { ...policy, beforeNight: true });
     }

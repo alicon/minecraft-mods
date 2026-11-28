@@ -7,7 +7,7 @@ import {
   uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { cookExpeditionMutton, makeExpeditionCharcoal, smeltExpeditionIron } from './expedition-furnace.mjs';
-import { enterShelter, findShelteredBed, useShelterDoor } from './expedition-shelter.mjs';
+import { enterShelter, findShelteredBed, leaveShelter } from './expedition-shelter.mjs';
 
 export const WOOD_LOGS = ['oak', 'birch', 'spruce', 'acacia', 'dark_oak', 'jungle', 'cherry', 'pale_oak', 'mangrove']
   .map(wood => `${wood}_log`);
@@ -1071,6 +1071,46 @@ export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
   return { table, bed: bedPos };
 }
 
+export async function prepareShelteredCamp(action, craft, camp, { reportScouting } = {}) {
+  const player = await action('observe');
+  if (!player?.onGround || player.inWater || player.dead || player.health < 14 || player.timeOfDay >= 9000
+      || player.threats?.some(threat => threat.distance <= 8)) return;
+  const stock = await action('get_inventory');
+  const needFood = dogMealCount(stock) < 2;
+  const canMakeStoneKit = (!count(stock, STONE_PICKAXE) || !count(stock, FURNACE)) && count(stock, PICKAXE)
+    && (camp.table || count(stock, 'minecraft:crafting_table'));
+  if (!needFood && !canMakeStoneKit) return;
+  const { bed, door, entrance } = camp;
+  const inside = [2 * door[0] - entrance[0], door[1], 2 * door[2] - entrance[2]];
+  if (!await leaveShelter(action, camp)) return;
+  try {
+    await reportScouting?.('Use daylight to collect food and stone near the shelter.');
+    if (needFood) {
+      const nearby = await action('get_entities', { radius: 9, max: 48 });
+      const food = nearby?.entities.find(entity => (BACKUP_MEAT[entity.type] || entity.type === 'minecraft:sheep')
+        && entity.distance <= 5 && Math.abs(entity.pos[1] - entrance[1]) <= 2);
+      if (food) await hunt(action, food, item => item === (BACKUP_MEAT[food.type] ?? MUTTON));
+    }
+    if (canMakeStoneKit) {
+      camp.table ??= await placeBeside(action, 'minecraft:crafting_table', {
+        avoidColumns: [bed, door, entrance, inside], required: false,
+      });
+      if (camp.table) await earnStoneKit(action, craft, camp, { beforeNight: true, surfaceOnly: true, returnPoint: entrance });
+    }
+  } finally {
+    const visited = [];
+    const rejected = new Set();
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const current = await action('observe');
+      const at = feet(current);
+      if (String(at) === String(entrance)) break;
+      visited.push(at);
+      await stepOut(action, current, visited, entrance, 'surface', rejected);
+    }
+    assert.ok(await enterShelter(action, { door, inside }), 'Could not return through the shelter door before bedtime');
+  }
+}
+
 export async function adoptAtNight(action, { bed, door, entrance }, craft) {
   if (!door) await provisionCampBeforeSleep(action, craft, bed);
   await action('look', { pitch: 4 });
@@ -1088,14 +1128,7 @@ export async function adoptAtNight(action, { bed, door, entrance }, craft) {
     const inventory = pup && !player.screen ? await action('get_inventory') : null;
     if (inventory?.slots.some(stack => stack.id === 'mushroom_yorkie:field_guide')) {
       assert.ok(pup.uuid, 'Rebuild the expedition bridge with companion identity support');
-      if (door) {
-        // Waking can put the player beside the bed, so only open the door when crossing the threshold.
-        const outside = () => action('go_to', { pos: entrance, stopDistance: 0.35, maxTicks: 35 });
-        if (!(await outside())?.arrived) {
-          assert.ok(await useShelterDoor(action, door) && (await outside())?.arrived,
-            'Could not leave the sheltered bed through its door');
-        }
-      }
+      if (door) assert.ok(await leaveShelter(action, { door, entrance }), 'Could not leave the sheltered bed through its door');
       return pup.uuid;
     }
     if (!player.screen && player.timeOfDay >= 12_542 && player.timeOfDay < 23_460) {
@@ -1802,7 +1835,7 @@ async function equipExpeditionShield(action) {
 }
 
 export async function earnStoneKit(action, craft, { table, bed },
-    { beforeNight = false, chooseWork, chooseEscape, waitForCoaching } = {}) {
+    { beforeNight = false, surfaceOnly = false, returnPoint = bed, chooseWork, chooseEscape, waitForCoaching } = {}) {
   const initial = await action('get_inventory');
   if (count(initial, STONE_PICKAXE) && count(initial, FURNACE)) return;
   const visited = [];
@@ -1821,6 +1854,7 @@ export async function earnStoneKit(action, craft, { table, bed },
     if (count(inventory, COBBLESTONE) >= needed) break;
     const player = await action('observe');
     if (beforeNight && (player.timeOfDay >= 11_000 || player.health < 14)) break;
+    if (surfaceOnly && player.threats?.some(threat => threat.distance <= 8)) break;
     if (!beforeNight && !stairs.length && isBedtime(player) && player.gameTime >= nextSleepCheck) {
       nextSleepCheck = player.gameTime + 300;
       if (await sleepNearby(action, player)) continue;
@@ -1848,7 +1882,7 @@ export async function earnStoneKit(action, craft, { table, bed },
       ? await chooseWork(player, { beforeNight, missedStone, cobblestone: count(inventory, COBBLESTONE), needed }, normalWork)
       : normalWork;
     if (work === 'camp') break;
-    if (stairs.length || work === 'quarry') {
+    if (!surfaceOnly && (stairs.length || work === 'quarry')) {
       const descent = stairs.length < 14
         ? await descendQuarry(action, player, bed, stairs, protectedGround)
         : 'unavailable';
@@ -1877,9 +1911,9 @@ export async function earnStoneKit(action, craft, { table, bed },
     for (let attempt = 0; attempt < 12; attempt++) {
       const player = await action('observe');
       const at = feet(player);
-      if (Math.hypot(at[0] - bed[0], at[1] - bed[1], at[2] - bed[2]) <= 3) break;
+      if (Math.hypot(at[0] - returnPoint[0], at[1] - returnPoint[1], at[2] - returnPoint[2]) <= 3) break;
       campSteps.push(at);
-      await stepOut(action, player, campSteps, bed, false, campRejections);
+      await stepOut(action, player, campSteps, returnPoint, false, campRejections);
     }
     return;
   }
@@ -1891,7 +1925,7 @@ export async function earnStoneKit(action, craft, { table, bed },
   await craft(STONE_PICKAXE, 1);
   if (!furnace) await craft(FURNACE, 1);
   await action('stop', { closeScreen: true });
-  if (beforeNight) await action('go_to', { pos: bed, stopDistance: 1.6, maxTicks: 55 });
+  if (beforeNight) await action('go_to', { pos: returnPoint, stopDistance: 1.6, maxTicks: 55 });
 }
 
 export async function quarryFooting(action, pos) {

@@ -638,6 +638,61 @@ test('retreat navigation rejects a route whose first step would approach the thr
   assert.deepEqual(dryWaypoint(floor, here, [], [-4, 64, 0], undefined, new Set(), threat), [0, 64, -1]);
 });
 
+test('a sheltered camp uses early daylight to craft supplies outside and closes its door on return', async () => {
+  const { prepareShelteredCamp } = await import('./expedition-home.mjs');
+  const inside = [0, 64, 0];
+  const door = [1, 64, 0];
+  const entrance = [2, 64, 0];
+  const table = [2, 64, 2];
+  const bed = [-1, 64, 0];
+  const slots = ['wooden_pickaxe', 'crafting_table', 'cobblestone', 'stick', 'mutton']
+    .map((item, slot) => ({ id: `minecraft:${item}`, slot, count: [1, 1, 11, 4, 2][slot] }));
+  const events = [];
+  let at = inside;
+  let open = false;
+  let timeOfDay = 8_000;
+  let crosshair;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { onGround: true, health: 20, timeOfDay, crosshair: { pos: crosshair },
+        position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 } };
+      case 'get_inventory': return { slots };
+      case 'go_to':
+        if (!open && String(at) !== String(args.pos)) return { arrived: false };
+        at = args.pos;
+        return { arrived: true };
+      case 'look': crosshair = args.at; return {};
+      case 'interact_block':
+        if (String(args.pos) === String(door)) {
+          open = !open;
+          events.push(open ? 'open door' : 'close door');
+          return { success: true };
+        }
+        assert.deepEqual(args.pos, table);
+        return { screenOpened: 'CraftingScreen' };
+      case 'select_slot': return { mainHand: slots.find(item => item.slot === args.slot) };
+      case 'get_blocks': return { cells: [cell(2, 63, 2, 'grass_block')] };
+      case 'place_block':
+        assert.deepEqual(args.pos, table);
+        assert.deepEqual(at, entrance);
+        return { placed: true, blockAtPos: 'minecraft:crafting_table' };
+      case 'stop': return {};
+      default: assert.fail(name);
+    }
+  };
+  const camp = { bed, door, entrance };
+  const craft = async item => { events.push(item); };
+  await prepareShelteredCamp(action, craft, camp);
+  assert.deepEqual(events, ['open door', 'minecraft:stone_pickaxe', 'minecraft:furnace', 'close door']);
+  assert.deepEqual(camp.table, table);
+  assert.deepEqual(at, inside);
+  assert.equal(open, false);
+  events.length = 0;
+  timeOfDay = 9_000;
+  await prepareShelteredCamp(action, craft, camp);
+  assert.deepEqual(events, []);
+});
+
 test('after adoption the player can sleep in a nearby vanilla bed at night', async () => {
   const { sleepNearby } = await import('./expedition-home.mjs');
   const player = { inWorld: true, dimension: 'minecraft:overworld', timeOfDay: 15_000,
