@@ -4,18 +4,30 @@ import { spawnSimulatedPlayer } from "@minecraft/server-gametest";
 const YORKIE = "mushroom_yorkie:mushroom_yorkie";
 const CREATIVE_EGG = `${YORKIE}_spawn_egg`;
 const ADOPTION_EGG = "mushroom_yorkie:adoption_tag";
+const GUIDE = "mushroom_yorkie:field_guide";
 
-function useAt(player, floor) {
+async function useAt(player, floor) {
+  player.lookAtBlock(floor);
+  await system.waitTicks(2);
   player.useItemInSlotOnBlock(player.selectedSlotIndex, floor, Direction.Up);
+  await system.waitTicks(2);
+  player.stopUsingItem();
+  player.stopInteracting();
 }
 
-function heldAmount(player) {
-  return player.getComponent("minecraft:inventory").container.getItem(player.selectedSlotIndex)?.amount ?? 0;
+function inventory(player) {
+  return player.getComponent("minecraft:inventory").container;
+}
+
+function eggAmount(player, egg) {
+  const stack = inventory(player).getItem(player.selectedSlotIndex);
+  return stack?.typeId === egg ? stack.amount : 0;
 }
 
 world.afterEvents.worldLoad.subscribe(async () => {
   try {
     const dimension = world.getDimension("overworld");
+    world.gameRules.doMobSpawning = false;
     // The sleep-adoption fixture leaves beds on its platform at this height.
     const from = { x: 25, y: 230, z: 25 };
     const to = { x: 39, y: 234, z: 39 };
@@ -31,39 +43,53 @@ world.afterEvents.worldLoad.subscribe(async () => {
         throw new Error(`Missing item ${egg}. Registered Mushroom items: ${packItems.map(({ id }) => id).join(", ")}`);
       }
       const player = spawnSimulatedPlayer({ dimension, x: 28.5, y: 231, z: z + 0.5 }, name, mode);
-      player.setRotation({ x: 40, y: -90 });
-      player.setItem(new ItemStack(egg), 0, true);
       return { player, egg, floor: { x: 30, y: 230, z }, expectedAmount };
     });
     await system.waitTicks(5);
-    const dogs = () => dimension.getEntities({ type: YORKIE });
-    const initialCount = dogs().length;
-    for (const { player, floor } of players) {
-      useAt(player, floor);
-      if (player.getGameMode() === GameMode.Creative) {
-        useAt(player, { ...floor, x: floor.x + 1 });
-      }
-    }
-    await system.waitTicks(12);
-    if (dogs().length !== initialCount + 2) {
-      throw new Error(`Two players should spawn two dogs total, even with repeated Creative input. Spawned ${dogs().length - initialCount}.`);
-    }
-    const originalDogIds = new Set(dogs().map((pet) => pet.id));
+    const dogs = () => dimension.getEntities({ type: YORKIE, location: from, volume: { x: 14, y: 4, z: 14 } });
+    const existingDogIds = new Set(dogs().map((pet) => pet.id));
+    const newDogs = () => dogs().filter((pet) => !existingDogIds.has(pet.id));
+    const ownedDogs = (player) => newDogs().filter((pet) =>
+      pet.getComponent("minecraft:is_tamed")?.tamedToPlayerId === player.id);
     for (const { player, egg, floor, expectedAmount } of players) {
-      if (heldAmount(player) !== expectedAmount) {
-        throw new Error(`${player.name} should have ${expectedAmount} egg left after the first use.`);
-      }
       player.setItem(new ItemStack(egg), 0, true);
-      useAt(player, { ...floor, x: floor.x + 1 });
+      await useAt(player, floor);
+      const survival = player.getGameMode() === GameMode.Survival;
+      if (!survival) {
+        await useAt(player, { ...floor, x: floor.x + 1 });
+      }
+      const items = inventory(player);
+      const itemTypes = () => Array.from({ length: items.size }, (_, slot) => items.getItem(slot)?.typeId);
+      // Native input and the custom tame callback finish on separate ticks.
+      const adopted = () => ownedDogs(player).length === 1 && eggAmount(player, egg) === expectedAmount
+        && (!survival || itemTypes().includes(GUIDE));
+      for (let tick = 0; tick < 60 && !adopted(); tick += 2) await system.waitTicks(2);
+      if (!adopted()) {
+        const owners = newDogs().map((pet) => pet.getComponent("minecraft:is_tamed")?.tamedToPlayerId ?? "wild");
+        throw new Error(`${player.name} expected one owned dog and ${expectedAmount} egg after first use.`
+          + ` Held ${inventory(player).getItem(player.selectedSlotIndex)?.typeId}.`
+          + ` Dog owners: ${owners.join(", ")}. Expected owner: ${player.id}.`);
+      }
+      if (survival && itemTypes().includes(egg)) {
+        throw new Error("Survival adoption should consume the egg.");
+      }
+    }
+    const originalDogIds = new Set(newDogs().map((pet) => pet.id));
+    if (originalDogIds.size !== 2) {
+      throw new Error(`Two players should spawn exactly two dogs, even with repeated Creative input. Spawned ${originalDogIds.size}.`);
+    }
+    for (const { player, egg, floor } of players) {
+      player.setItem(new ItemStack(egg), 1, true);
+      player.selectedSlotIndex = 1;
+      await useAt(player, { ...floor, x: floor.x + 1 });
     }
     await system.waitTicks(8);
-    if (dogs().length !== originalDogIds.size || dogs().some((pet) => !originalDogIds.has(pet.id))
-      || players.some(({ player }) => heldAmount(player) !== 1)) {
+    if (newDogs().length !== originalDogIds.size || newDogs().some((pet) => !originalDogIds.has(pet.id))
+      || players.some(({ player, egg }) => eggAmount(player, egg) !== 1)) {
       throw new Error("Using another egg should preserve both dogs and both eggs.");
     }
     for (const { player } of players) {
-      const owned = dogs().filter((pet) => pet.getComponent("minecraft:is_tamed")?.tamedToPlayerId === player.id);
-      if (owned.length !== 1) {
+      if (ownedDogs(player).length !== 1) {
         throw new Error(`${player.name} should still have one owned dog.`);
       }
     }
