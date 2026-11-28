@@ -272,6 +272,23 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     || a.clear.length - b.clear.length)[0] ?? null;
 }
 
+export function hasOpenTerrace(cells, [x, y, z]) {
+  const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
+  const at = (x, y, z) => blocks.get(`${x},${y},${z}`);
+  const tree = block => /_(?:leaves|log)$/.test(block);
+  let exits = 0;
+  for (const [dx, dz] of CARDINAL) {
+    const tx = x + dx;
+    const tz = z + dz;
+    const open = [y, y + 1].some(height => hasDrySupport(at(tx, height - 1, tz)) && !tree(at(tx, height - 1, tz))
+      && gap(at(tx, height, tz)) && gap(at(tx, height + 1, tz))
+      && (height === y || gap(at(x, y + 2, z)))
+      && [2, 3, 4].every(dy => gap(at(tx, height + dy, tz)) || tree(at(tx, height + dy, tz))));
+    if (open && ++exits >= 2) return true;
+  }
+  return false;
+}
+
 export function missingQuarryExitSupport(cells, [x, y, z]) {
   const blocks = new Map(cells.map(cell => [`${cell.x},${cell.y},${cell.z}`, cell.b]));
   const at = (dx, height, dz) => blocks.get(`${dx},${height},${dz}`);

@@ -10,7 +10,7 @@ import {
   regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOut, waitForDaylightRecovery, WOOD_LOGS,
 } from './expedition-home.mjs';
-import { canopyLanding, hasDrySupport } from './expedition-navigation.mjs';
+import { canopyLanding, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
 import { shelterAtEndArrival } from './expedition-end-camp.mjs';
 import { reachEndIslandSurface } from './expedition-end-route.mjs';
@@ -1289,8 +1289,11 @@ async function collectStarterLogs(start, toward) {
     trunk = nearbyTrunk(scan.matches, positionAtStart.position);
     const { x, y, z } = positionAtStart.position;
     if (ascent && (trunk || y >= ascent.anchor[1] - 3) && (await underRock(x, y, z)) === false) {
-      ascent = undefined;
-      visited.length = 0;
+      const here = [x, y, z].map(Math.floor);
+      const terrace = await action('get_blocks', { center: [here[0], here[1] + 2, here[2]], size: [5, 9, 5], format: 'json' });
+      if (trunk?.distance <= 6 || (terrace && !terrace.stats?.unloadedChunks && hasOpenTerrace(terrace.cells, here))) {
+        ascent = undefined;
+      }
     }
     if (trunk?.distance <= 6 && !ascent) break;
     const lower = await descendFromCanopy(positionAtStart);

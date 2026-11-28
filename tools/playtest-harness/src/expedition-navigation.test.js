@@ -188,6 +188,15 @@ test('a starter without tools can clear checked solid rock for a dry climb', asy
   assert.equal(cut.length, 2);
 });
 
+test('a cave mouth stays in the ascent plan until it has multiple open exits', async () => {
+  const { hasOpenTerrace } = await import('./expedition-navigation.mjs');
+  const here = [3, 72, -9];
+  const shelf = [cell(4, 71, -9, 'dirt'), cell(3, 71, -10, 'dirt'), cell(3, 74, -10, 'grass_block'),
+    cell(3, 70, -8, 'stone')];
+  assert.equal(hasOpenTerrace(shelf, here), false);
+  assert.equal(hasOpenTerrace([...shelf, cell(2, 72, -9, 'grass_block')], here), true);
+});
+
 test('canopy drops are measured to the top of the landing block and reject hazardous floors', async () => {
   const { canopyLanding } = await import('./expedition-navigation.mjs');
   const start = [160, 78, 161];
