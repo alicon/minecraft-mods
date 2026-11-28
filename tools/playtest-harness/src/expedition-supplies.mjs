@@ -801,6 +801,16 @@ async function runExpedition(start, stage) {
     }
   }
   if (stage !== 'adoption' && checkpoint.phase === 'stone') {
+    if (checkpoint.fedDog === false) {
+      const regroupTrail = companionRegroupTrail(await recentActions(), checkpoint.dog);
+      const fed = await feedMushroom(checkpoint.dog, checkpoint.camp.bed, 24, { regroupTrail });
+      if (fed) {
+        checkpoint.fedDog = true;
+        checkpoint.lastDogMealAt = (await action('observe')).gameTime;
+        await narrate('Result', 'Regrouped with the original Mushroom and fed him before looking for stone.');
+        if (live) await writeCheckpoint(checkpoint);
+      }
+    }
     await narrate('Objective', 'Make a stone pickaxe and furnace near camp.');
     if (!checkpoint.camp.table) {
       checkpoint.camp.table = await placeBeside(action, 'minecraft:crafting_table');

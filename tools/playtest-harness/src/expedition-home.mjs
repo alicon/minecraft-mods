@@ -908,10 +908,24 @@ async function clearFeedingObstruction(action, pos, owner, dog) {
     && (await breakVisible(action, pos))?.broken);
 }
 
-export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlace = false } = {}) {
-  const startingStock = await action('get_inventory');
-  const offered = DOG_FOOD.find(item => count(startingStock, item));
+export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlace = false, regroupTrail } = {}) {
+  let startingStock = await action('get_inventory');
+  let offered = DOG_FOOD.find(item => count(startingStock, item));
   if (!offered) return false;
+  if (regroupTrail && !inPlace) {
+    const player = await action('observe');
+    if (!player?.onGround || player.inWater || player.health < 8) return false;
+    const nearby = await action('get_entities', { type: DOG, radius: 32 });
+    const dog = nearby?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
+    if (!dog || (dog.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3)) return false;
+    await regroupExpeditionCompanion(action, uuid, dog.pos, regroupTrail);
+    const arrived = await action('observe');
+    if (!arrived?.inWorld || arrived.dead) return false;
+    bed = feet(arrived);
+    startingStock = await action('get_inventory');
+    offered = DOG_FOOD.find(item => count(startingStock, item));
+    if (!offered) return false;
+  }
   if (startingStock.mainHand?.id !== offered) await hold(action, offered);
   const visited = [];
   const rejectedSteps = new Set();

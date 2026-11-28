@@ -2005,6 +2005,42 @@ test('the reserved recovery meal moves out of reach of automatic hotbar eating',
   ]);
 });
 
+test('a missed first meal can regroup beyond the bed radius before retrying Use', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', id: 17, health: 9, pos: [32.5, 64, 0.5] };
+  let x = 12;
+  let meals = 2;
+  let looking = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': {
+        const food = { id: 'minecraft:mutton', count: meals, slot: 0 };
+        return { slots: [food], mainHand: food };
+      }
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y: 64, z: 0.5 },
+        crosshair: looking ? { id: dog.id } : undefined };
+      case 'get_entities': return { entities: [{ ...dog, distance: 32 - x }] };
+      case 'get_blocks': return { cells: Array.from({ length: 39 }, (_, i) => cell(i, 63, 0, 'stone')) };
+      case 'go_to':
+        assert.ok(args.pos[0] > x);
+        x = args.pos[0];
+        return { arrived: true, position: [x + 0.5, 64, 0.5] };
+      case 'look':
+        assert.equal(args.entityId, dog.id);
+        looking = true;
+        return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        assert.ok(32 - x <= 4.4);
+        meals--;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await feedAdoptedDog(action, dog.uuid, [0, 64, 0], 1, { regroupTrail: [] }), true);
+  assert.equal(meals, 1);
+});
+
 test('feeding only succeeds when the original dog is reached and consumes one meal', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   for (const [hit, accepted, inPlace] of [[19, true], [22, true], [22, false], [22, true, true], [null, true, true]]) {
