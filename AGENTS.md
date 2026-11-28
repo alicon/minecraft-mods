@@ -5,6 +5,24 @@ Read `docs/ENGINEERING.md`, `docs/TESTING.md`, and the relevant mod's documentat
 before changing gameplay or the testing harness. Follow the shared communication
 contract at `/Users/abellicon/.agents/skills/human-communication/references/voice-contract.md`.
 
+## Engineering changes and verification
+
+- Write down the player-visible or caller-visible outcome and how you will
+  prove it. Make the smallest complete change that reaches it, and keep each
+  rule with the code that owns it.
+- For a reproducible bug, see a focused check fail for the expected reason
+  before fixing it. Rerun the same check through the usual entry point after
+  the fix. Use a native reproduction when it is the faithful option. For a
+  refactor, capture the current behavior and run the same checks before and
+  after the change.
+- After two attempts fail at the same check, name the assumption both attempts
+  shared. Identify where that decision or state belongs and choose an
+  experiment that could prove the assumption wrong before retrying.
+- For operations designed to be retried, verify what took effect after an
+  uncertain response. Check that a repeat or restart cannot duplicate the
+  intended outcome. Isolate independent runs and give shared mutable state
+  one writer at a time.
+
 ## GitHub work tracking and continuity
 
 Use GitHub issues in `alicon/minecraft-mods` for active work, progress, bugs, and
