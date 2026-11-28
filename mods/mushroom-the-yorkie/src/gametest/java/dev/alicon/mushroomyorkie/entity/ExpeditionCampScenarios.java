@@ -1,10 +1,12 @@
 package dev.alicon.mushroomyorkie.entity;
 
 import dev.alicon.mushroomyorkie.block.ModBlocks;
+import java.util.function.BiConsumer;
 import java.util.function.UnaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.item.ItemStack;
@@ -61,6 +63,45 @@ final class ExpeditionCampScenarios {
 						level.getServer().getPlayerList().remove(owner);
 						helper.succeed();
 					});
+				});
+	}
+
+	static void retreatsFromHostileWithoutMat(GameTestHelper helper, BiConsumer<MushroomYorkieEntity, DamageSource> hurt) {
+		for (int x = 1; x <= 14; x++) {
+			for (int z = 1; z <= 7; z++) {
+				helper.setBlock(x, 0, z, Blocks.STONE);
+			}
+		}
+		var level = helper.getLevel();
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(12.5, 1, 4.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 8, 1, 4);
+		dog.claimFor(owner);
+		var identity = dog.getUUID();
+		var zombie = helper.spawn(EntityType.ZOMBIE, 10, 1, 4);
+		zombie.setNoAi(true);
+		zombie.setInvulnerable(true);
+		hurt.accept(dog, level.damageSources().mobAttack(zombie));
+		helper.assertTrue(dog.getHealth() < dog.getMaxHealth(), "The hostile hit did not reach Mushroom");
+		helper.startSequence().thenWaitUntil(() -> helper.assertTrue(dog.isHoldingExpeditionShelter()
+				&& dog.distanceToSqr(zombie) >= 25,
+				"An injured Mushroom did not leave his attacker before owning a mat: " + dog.position()))
+				.thenExecuteAfter(110, () -> zombie.setPos(dog.getX() - 2, dog.getY(), dog.getZ()))
+				.thenWaitUntil(() -> helper.assertTrue(dog.isHoldingExpeditionShelter() && dog.distanceToSqr(zombie) >= 25,
+						"Mushroom ignored the same hostile when it approached again"))
+				.thenExecuteAfter(10, () -> {
+					helper.assertTrue(dog.isAlive() && dog.getUUID().equals(identity) && dog.isOwnedBy(owner)
+							&& dog.expeditionCamp.anchor() == null && dog.isHoldingExpeditionShelter()
+							&& dog.distanceToSqr(zombie) >= 25,
+							"The original dog went back toward the hostile instead of staying on safe footing");
+					zombie.discard();
+					owner.setPos(dog.getX() + 1, dog.getY(), dog.getZ());
+					owner.interactOn(dog, InteractionHand.MAIN_HAND);
+					helper.assertTrue(!dog.isHoldingExpeditionShelter() && !dog.isOrderedToSit(),
+							"The owner could not recall the original dog after the danger passed");
+					dog.discard();
+					level.getServer().getPlayerList().remove(owner);
+					helper.succeed();
 				});
 	}
 

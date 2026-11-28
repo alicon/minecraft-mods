@@ -73,9 +73,16 @@ async function approach(action, attacker, dogPosition) {
   const direct = await action('go_to', { entityId: attacker.id, stopDistance: 2.3, maxTicks: 24 });
   // Native walking can report horizontal arrival on a different floor.
   const wrongFloor = direct?.arrived && Math.abs(direct.position?.[1] - attacker.pos[1]) > 2;
-  if (!wrongFloor && !direct?.reason?.startsWith('blocked by ')) return;
-  const player = await action('observe');
-  if (!player?.inWorld || !player.onGround || player.dead || player.inWater || player.health < 7) return;
+  const blocked = /^(?:blocked by |timed out |stuck |drop of more than )/.test(direct?.reason ?? '');
+  if (!wrongFloor && !blocked) return;
+  let player;
+  for (let sample = 0; sample < 6; sample++) {
+    player = await action('observe');
+    if (!player?.inWorld || player.dead || player.inWater || player.health < 7) return;
+    if (player.onGround) break;
+    await setTimeout(125);
+  }
+  if (!player.onGround) return;
   const { x, y, z } = player.position;
   const start = [x, y, z].map(Math.floor);
   const local = await action('get_blocks', { center: start, size: [23, 15, 23], format: 'json' });

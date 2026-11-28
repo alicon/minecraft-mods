@@ -106,6 +106,11 @@ public final class FetchPersistenceGameTests {
 		ExpeditionCampScenarios.retreatAndRecall(helper, dog -> roundTrip(helper, dog));
 	}
 
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 260)
+	public void expeditionRetreatsFromHostileWithoutMat(GameTestHelper helper) {
+		ExpeditionCampScenarios.retreatsFromHostileWithoutMat(helper, (dog, damage) -> dog.hurt(damage, 3.0F));
+	}
+
 	/** A following dog pauses when both sides of a narrow bridge drop away. */
 	@GameTest(template = "fabric-gametest-api-v1:empty", timeoutTicks = 180)
 	public void expeditionCrossesAfterWideningBridge(GameTestHelper helper) {

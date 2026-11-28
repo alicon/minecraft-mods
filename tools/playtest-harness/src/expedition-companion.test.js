@@ -149,6 +149,35 @@ test('a blocked defense approach follows dry footing around the wall toward Mush
   assert.deepEqual(moves[1]?.pos, [0, 64, 1]);
 });
 
+test('a timed-out defense walk waits to land and takes a dry route toward the original dog', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const hurtDog = { ...dog, pos: [4.5, 64, 0.5], distance: 4, recentlyHurt: true };
+  const zombie = { ...spider, type: 'minecraft:zombie', pos: [6.5, 64, 0.5], distance: 6 };
+  const floor = [{ x: 0, y: 63, z: 0, b: 'minecraft:stone' },
+    ...Array.from({ length: 7 }, (_, x) => ({ x, y: 63, z: 1, b: 'minecraft:stone' }))];
+  const moves = [];
+  let observations = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [hurtDog, zombie] };
+      case 'stop': return {};
+      case 'observe': {
+        const onGround = ++observations > 1;
+        return { ...player, onGround, position: { x: 0.5, y: onGround ? 64 : 64.75, z: 0.5 } };
+      }
+      case 'get_blocks': return { cells: floor };
+      case 'go_to':
+        moves.push(args);
+        return args.entityId ? { arrived: false, reason: 'timed out 5.9 blocks away', position: [0.5, 64.75, 0.5] }
+          : { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await defendCompanion(action, player, hurtDog.uuid), true);
+  assert.equal(moves[0].entityId, zombie.id);
+  assert.deepEqual(moves[1]?.pos, [0, 64, 1]);
+});
+
 test('horizontal arrival above a skeleton finds the stairs before trying to protect Mushroom', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const hurtDog = { ...dog, pos: [0.5, 58, 0.5], distance: 5, health: 7 };
