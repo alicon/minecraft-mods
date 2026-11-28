@@ -73,7 +73,7 @@ const CAMPAIGN_SAVE_PHASES = ['stone', 'iron'];
 const CAMPAIGN_SAVE_INTERVAL = process.env.MUSHROOM_EXPEDITION_CHECKPOINT_DRILL === '1' ? 3_000 : 15 * 60_000;
 const campaignSaveRequest = join(dirname(statusFile), 'campaign-save-request.json');
 const CAMPAIGN_VIEWS = {
-  adoption: '01-bed-and-workbench', stone: '02-first-morning-with-mushroom',
+  provision: '00-starter-tools', adoption: '01-bed-and-workbench', stone: '02-first-morning-with-mushroom',
   iron: '03-ready-for-iron', nether: '05-expedition-gear',
   'nether-returned': '06-return-from-the-nether', 'cross-end': '07-stronghold-portal',
   'end-surface': '08-mushroom-at-the-end-camp',

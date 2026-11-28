@@ -180,6 +180,9 @@ For concurrent comparisons, use separate worktrees and set
 `MUSHROOM_EXPEDITION_BRIDGE_PORT` to a different unused loopback port in each
 run. Both clients can use the same bridge JAR. The runner writes each client's
 bridge configuration after Loom clears its disposable run directory.
+Leave the test windows unminimized. The disposable Java client caps rendering
+at 30 FPS and skips Minecraft's long-idle frame cap so unattended runs can
+advance at normal speed. Check observed game ticks before adding more clients.
 
 After a respawn, the controller can take a direct daylight recovery route
 when it can see both the dropped shield and Field Guide near the recorded

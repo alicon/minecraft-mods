@@ -17,6 +17,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldBuilder;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.client.gui.screens.WinScreen;
 import net.minecraft.core.BlockPos;
@@ -55,6 +56,11 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			throw new AssertionError("Set MUSHROOM_EXPEDITION_STATUS to a new absolute run status path");
 		}
 		Path status = Path.of(statusPath);
+		context.runOnClient(client -> {
+			// The test's integrated server tick follows the client frame loop.
+			client.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
+			client.options.framerateLimit().set(30);
+		});
 		boolean live = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE"));
 		boolean checkpoints = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CHECKPOINTS"));
 		var campaignCheckpoints = checkpoints ? new ExpeditionCampaignCheckpoint() : null;
