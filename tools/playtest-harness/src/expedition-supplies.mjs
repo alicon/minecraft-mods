@@ -698,7 +698,7 @@ async function runExpedition(start, stage) {
         checkpoint.recoveredWithoutGuide = recovered === 'companion';
         checkpoint.gameTime = (await action('observe')).gameTime;
         if (checkpoint.recoveredWithoutGuide) {
-          await narrate('Result', 'Recovered the stone kit and verified the original living Mushroom at camp.');
+          await narrate('Result', 'Recovered the stone kit and spotted the original Mushroom alive.');
         }
       } finally {
         if (resumeAutoEat) {
