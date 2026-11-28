@@ -23,7 +23,8 @@ import { earnEnderPearls } from './expedition-pearls.mjs';
 import {
   campOutboundTrail, companionRegroupTrail, groundedScoutingTrail, navigateToStronghold, returnToCampWithCompanion, scoutByEye,
 } from './expedition-eye-route.mjs';
-import { COMPANION_WEARABLES, markExpeditionCamp, practiceStayAndRecall, prepareCompanionGear } from './expedition-gear.mjs';
+import { COMPANION_WEARABLES, markExpeditionCamp, practiceCampRecall, practiceStayAndRecall,
+  prepareCompanionGear } from './expedition-gear.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { NETHER, OVERWORLD, netherRoundTrip, prepareNetherPortal, withCompanion } from './expedition-nether.mjs';
 
@@ -88,6 +89,7 @@ let checkedCompanionAt = -Infinity;
 let companionEmergency = false;
 let campaignCheckpoint;
 let lastCampaignPhase;
+let practicingCampRecall = false;
 let savedCampaignPhase;
 let campaignSavedAt = 0;
 let retryCampaignSaveAt = 0;
@@ -839,6 +841,23 @@ async function runExpedition(start, stage) {
         if (saveProgress) await writeCheckpoint(checkpoint);
       }
     }
+    if (checkpoint.fedDog && !checkpoint.campRecall) {
+      await narrate('Objective', 'Practice asking Mushroom to stay and calling him back from safe ground at camp.');
+      practicingCampRecall = true;
+      try {
+        checkpoint.campRecall = await practiceCampRecall(action, checkpoint.dog, checkpoint.camp.bed, async step => {
+          if (step === 'ready') await replaceFile(join(dirname(statusFile), 'camp-recall-request'), checkpoint.dog);
+          await awaitNativeProof('native-camp-recall', step, `The original Mushroom did not demonstrate camp recall step ${step}`);
+        });
+      } finally {
+        practicingCampRecall = false;
+      }
+      if (checkpoint.campRecall) {
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'camp_recall_verified', dog: checkpoint.dog }));
+        await narrate('Result', 'The original Mushroom stayed put, then walked back to the player when called.');
+        if (saveProgress) await writeCheckpoint(checkpoint);
+      }
+    }
     await narrate('Objective', 'Make a stone pickaxe and furnace near camp.');
     if (!checkpoint.camp.table) {
       checkpoint.camp.table = await placeBeside(action, 'minecraft:crafting_table');
@@ -1322,7 +1341,7 @@ async function requestCampaignView(label) {
 
 async function maybeSaveCampaign(player) {
   const phase = campaignCheckpoint?.phase;
-  if (!CAMPAIGN_SAVE_PHASES.includes(phase) || !player?.inWorld || player.screen || !player.onGround
+  if (practicingCampRecall || !CAMPAIGN_SAVE_PHASES.includes(phase) || !player?.inWorld || player.screen || !player.onGround
       || player.dimension !== OVERWORLD || player.inWater || player.health < 14
       || player.threats?.some(threat => threat.distance <= 12)) return;
   const now = Date.now();

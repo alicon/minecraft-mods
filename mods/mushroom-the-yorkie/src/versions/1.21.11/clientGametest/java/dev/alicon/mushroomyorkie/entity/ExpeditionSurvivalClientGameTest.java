@@ -64,6 +64,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		boolean live = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE"));
 		boolean checkpoints = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CHECKPOINTS"));
 		var campaignCheckpoints = checkpoints ? new ExpeditionCampaignCheckpoint() : null;
+		var campRecall = new ExpeditionCampRecall(status.getParent());
 		String seed = System.getenv("MUSHROOM_EXPEDITION_SEED");
 		String spawnRadius = System.getenv("MUSHROOM_EXPEDITION_SPAWN_RADIUS");
 		String requestedStage = System.getenv("MUSHROOM_EXPEDITION_STAGE");
@@ -359,6 +360,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						passed = true;
 						break;
 					}
+					if ("ready".equals(result)) campRecall.observe(server, ownerId, originalDog.get());
 					if (campaignCheckpoints != null && "ready".equals(result)) {
 						ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 						campaignCheckpoints.service(server, ownerId, originalDog.get(), save.getSaveDirectory(),

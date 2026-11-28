@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { ensurePlanks, hold, hunt, placeBeside, retreatFromNearbyMob, stepOut, visible } from './expedition-home.mjs';
+import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 
 const HARNESS = 'mushroom_yorkie:yorkie_harness';
 const VEST = 'mushroom_yorkie:padded_vest';
@@ -152,6 +153,69 @@ export async function practiceStayAndRecall(action, uuid) {
   await useEmptyHandOnCompanion(action, uuid);
   await setTimeout(1_200);
   await useEmptyHandOnCompanion(action, uuid);
+}
+
+export async function practiceCampRecall(action, uuid, bed, verify) {
+  const player = await action('observe');
+  if (!player?.onGround || player.inWater || player.health < 16
+      || player.threats?.some(threat => threat.distance <= 12)
+      || Math.hypot(...feet(player).map((coordinate, axis) => coordinate - bed[axis])) > 7) return false;
+  const nearby = await action('get_entities', { type: DOG, radius: 10 });
+  const dog = nearby?.entities.find(entity => entity.uuid === uuid && entity.health >= 9 && entity.distance <= 3.6);
+  if (!dog) return false;
+  const here = feet(player);
+  const area = await action('get_blocks', { center: here, size: [13, 7, 13], format: 'json' });
+  if (!area || area.stats?.unloadedChunks) return false;
+  const chooseStance = ([dx, dy, dz]) => {
+    const targets = area.cells.filter(({ x, y, z, b }) => {
+      const fromOwner = Math.hypot(x - here[0], z - here[2]);
+      const fromDog = Math.hypot(x + 0.5 - dx, y + 1 - dy, z + 0.5 - dz);
+      return hasDrySupport(b) && Math.abs(y + 1 - here[1]) <= 1
+        && fromDog >= 2.55 && fromDog <= 2.9 && fromOwner >= 2 && fromOwner <= 5;
+    }).map(({ x, y, z }) => [x, y + 1, z]);
+    return targets.find(target => dryWaypoint(area.cells, here, [], target, 'surface',
+      undefined, undefined, [target]));
+  };
+  const walkStance = async target => {
+    const walked = [];
+    const rejected = new Set();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const current = await action('observe');
+      if (!current?.onGround || current.inWater || current.health < 16
+          || current.threats?.some(threat => threat.distance <= 12)) return false;
+      const at = feet(current);
+      if (String(at) === String(target)) return true;
+      if (attempt === 4) return false;
+      walked.push(at);
+      if (!await stepOut(action, current, walked, target, 'surface', rejected,
+        undefined, undefined, 45, { volume: area, exactTargets: [target] })) return false;
+    }
+    return false;
+  };
+  if (!await visible(action, dog.id)) return false;
+  await verify('ready');
+  await useEmptyHandOnCompanion(action, uuid);
+  let triedWalk = false;
+  let exercisedRecall = false;
+  try {
+    await verify('seated');
+    // Mushroom can move between the first sighting and the Use input.
+    const settled = (await action('get_entities', { type: DOG, radius: 10 }))?.entities
+      .find(entity => entity.uuid === uuid && entity.health >= 9);
+    const step = settled && chooseStance(settled.pos);
+    if (!step) return false;
+    triedWalk = true;
+    assert.ok(await walkStance(step), 'Could not reach the observed stay-and-recall practice spot');
+    await verify('waiting-at-distance');
+    exercisedRecall = await visible(action, dog.id);
+  } finally {
+    if (triedWalk && !exercisedRecall) {
+      assert.ok(await walkStance(here), 'Could not return to the first stance to release Mushroom from stay');
+    }
+    await useEmptyHandOnCompanion(action, uuid);
+  }
+  if (exercisedRecall) await verify('followed');
+  return exercisedRecall;
 }
 
 export async function useEmptyHandOnCompanion(action, uuid) {

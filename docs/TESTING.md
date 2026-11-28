@@ -196,6 +196,10 @@ Mushroom and use the established camp table. During daylight foraging, repeated
 walks around a small shore can trigger a swim toward an observed food source
 once the pilot sees a dry bank with a route inland. It checks on Mushroom
 again after crossing and gives him time to catch up when the bank is safe.
+After the first camp meal, the player can practice stay and recall when there
+is dry ground within interaction range. The native verifier observes the
+original Mushroom stay in place as the owner steps away, then walk to the
+waiting owner after the second empty-hand interaction.
 
 For Survival routing decisions, use daylight for a sheltered bed, cooked
 food, and a way back to camp. Put a solid barrier between the player and
