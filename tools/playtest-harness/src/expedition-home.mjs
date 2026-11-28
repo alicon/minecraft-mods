@@ -24,6 +24,8 @@ const COBBLESTONE = 'minecraft:cobblestone';
 const FURNACE = 'minecraft:furnace';
 const RAW_IRON = 'minecraft:raw_iron';
 const IRON_INGOT = 'minecraft:iron_ingot';
+export const MAX_IRON_QUARRY_STEPS = 64;
+const IRON_PROSPECTING_Y = 16;
 const COAL = 'minecraft:coal';
 const CHARCOAL = 'minecraft:charcoal';
 const SHIELD = 'minecraft:shield';
@@ -2136,7 +2138,8 @@ export async function earnIronKit(action, craft, { bed }, policy = {}) {
       misses = 0;
       await policy.reportScouting?.('The previous quarry footing is unchanged. Looking for a different opening.');
     }
-    if (!rejectedEntrance && usable && stairs.length < 44 && player.position.y > 20 && (stairs.length || work === 'quarry')) {
+    if (!rejectedEntrance && usable && stairs.length < MAX_IRON_QUARRY_STEPS
+        && player.position.y > IRON_PROSPECTING_Y && (stairs.length || work === 'quarry')) {
       const opening = stairs.length === 0;
       const descent = await descendQuarry(action, player, bed, stairs, protectedGround);
       if (Array.isArray(descent)) {

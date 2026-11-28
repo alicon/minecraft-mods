@@ -4,7 +4,7 @@ import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import {
-  adoptAtNight, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp,
+  adoptAtNight, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   breakVisible, climbQuarry, collectDroppedLog, daylightLoadoutIsVisible, descendQuarry, ensurePlanks, hold, packRecoveryMeal, placeBeside, recoverDroppedLoadout,
   regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOut, waitForDaylightRecovery, WOOD_LOGS,
@@ -620,7 +620,7 @@ async function runExpedition(start, stage) {
       }
     }
     assert.ok(checkpoint.quarry === undefined
-      || (Array.isArray(checkpoint.quarry) && checkpoint.quarry.length <= 44 && checkpoint.quarry.every(blockPosition)),
+      || (Array.isArray(checkpoint.quarry) && checkpoint.quarry.length <= MAX_IRON_QUARRY_STEPS && checkpoint.quarry.every(blockPosition)),
     'Invalid recorded quarry path');
     assert.ok(checkpoint.quarryLanding === undefined || blockPosition(checkpoint.quarryLanding), 'Invalid recorded landing');
     assert.ok(checkpoint.firstIronHome === undefined || checkpoint.firstIronHome === true, 'Invalid first iron return');
@@ -731,7 +731,7 @@ async function runExpedition(start, stage) {
         assert.ok(campTrail(careReturnTrail), 'Invalid archived camp trail');
         Object.assign(checkpoint, { returningAfterCare, careReturnTrail });
       } else {
-        assert.ok(Array.isArray(quarry) && quarry.length > 0 && quarry.length <= 44 && quarry.every(blockPosition)
+        assert.ok(Array.isArray(quarry) && quarry.length > 0 && quarry.length <= MAX_IRON_QUARRY_STEPS && quarry.every(blockPosition)
           && blockPosition(quarryLanding), 'Invalid archived quarry route');
         Object.assign(checkpoint, { quarry, quarryLanding });
         if (reenterQuarry === true) checkpoint.reenterQuarry = true;

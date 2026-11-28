@@ -2386,6 +2386,40 @@ test('reentering a quarry can recover from drift across dry footing', async () =
   }
 });
 
+test('an open iron quarry can continue past the old height and staircase limits', async () => {
+  const { earnIronKit } = await import('./expedition-home.mjs');
+  const pickaxe = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  for (const { oldLength, height } of [{ oldLength: 1, height: 20 }, { oldLength: 44, height: 30 }]) {
+    const stairs = Array.from({ length: oldLength }, (_, index) => [index, height + oldLength - index, 0]);
+    const landing = [oldLength, height, 0];
+    const next = [oldLength + 1, height - 1, 0];
+    const terrain = [...stairs, landing, next].map(([x, y, z]) => cell(x, y - 1, z, 'stone'));
+    const descended = new Error('Recorded a deeper iron-quarry stair');
+    let at = landing;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [pickaxe], mainHand: pickaxe };
+        case 'get_blocks': return { cells: terrain };
+        case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, gameTime: 100,
+          timeOfDay: 100, position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 } };
+        case 'go_to':
+          assert.deepEqual(args.pos, next);
+          at = next;
+          return { arrived: true, position: at };
+        default: assert.fail(name);
+      }
+    };
+    await assert.rejects(earnIronKit(action, () => assert.fail('No ore to smelt'), { bed: [-20, 64, 0] }, {
+      resumeQuarry: stairs, resumeQuarryLanding: landing,
+      saveQuarry: async (route, at) => {
+        assert.deepEqual(route, [...stairs, landing]);
+        assert.deepEqual(at, next);
+        throw descended;
+      },
+    }), error => error === descended);
+  }
+});
+
 test('the iron kit brings carried ore home before smelting it', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const home = new Error('Recorded raw iron at camp');
