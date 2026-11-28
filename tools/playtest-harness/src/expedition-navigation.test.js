@@ -107,6 +107,31 @@ test('a quarry stair skips leaf litter above headroom and still removes the soli
     { landing: [318, 68, 288], clear: [[318, 69, 288], [318, 68, 288]] });
 });
 
+test('a dry level turn at the quarry waterline preserves the stairs and opens another descent', async () => {
+  const { quarryStep } = await import('./expedition-navigation.mjs');
+  const here = [-218, 56, -84];
+  const bed = [-193, 71, -91];
+  const walked = [[-216, 58, -84], [-217, 57, -84]];
+  const water = new Set(['-219,54,-84', '-219,55,-85', '-220,55,-84', '-219,55,-83', '-220,56,-84']);
+  const cells = [];
+  for (let x = -221; x <= -215; x++) {
+    for (let y = 54; y <= 57; y++) {
+      for (let z = -87; z <= -81; z++) {
+        if (x !== here[0] || z !== here[2] || y < here[1]) {
+          cells.push(cell(x, y, z, water.has(`${x},${y},${z}`) ? 'water' : 'andesite'));
+        }
+      }
+    }
+  }
+  assert.equal(quarryStep(cells, here, bed, walked), null);
+  const turn = quarryStep(cells, here, bed, walked, { waterBypass: true });
+  assert.deepEqual(turn, { landing: [-218, 56, -83], clear: [[-218, 57, -83], [-218, 56, -83]] });
+  const opened = cells.filter(({ x, y, z }) => !turn.clear.some(pos => String(pos) === `${x},${y},${z}`));
+  assert.equal(quarryStep(opened, turn.landing, bed, [...walked, here])?.landing[1], 55);
+  const withoutNextFloor = cells.filter(({ y }) => y > 54);
+  assert.equal(quarryStep(withoutNextFloor, here, bed, walked, { waterBypass: true }), null);
+});
+
 test('a grounded granite quarry landing can continue to the next dry stair', async () => {
   const { descendQuarry } = await import('./expedition-home.mjs');
   const here = [-49, 56, -74];

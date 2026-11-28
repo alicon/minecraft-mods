@@ -2484,11 +2484,14 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
         }
       }
       const descent = await descendQuarry(action, player, bed, stairs, protectedGround,
-        branchAtIronLevel ? { level: true } : undefined);
+        { level: branchAtIronLevel, waterBypass: stairs.length > 0 && !atIronLevel });
       if (Array.isArray(descent)) {
         if (opening) await policy.reportScouting?.('Started a supported staircase after scouting for exposed iron.');
         if (branchAtIronLevel && branchSteps === 0) {
           await policy.reportScouting?.('Opened a level branch to prospect for iron while keeping the return stairs.');
+        }
+        if (!opening && !branchAtIronLevel && descent[1] === here[1]) {
+          await policy.reportScouting?.('Cut a dry turn around the water to keep the quarry stairs usable.');
         }
         quarryLanding = descent;
         await policy.saveQuarry?.(stairs, quarryLanding);

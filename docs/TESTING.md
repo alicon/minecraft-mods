@@ -246,6 +246,9 @@ A player with the earned starter
 tools can resume searching for food and wool before a camp has been built.
 An interrupted iron quarry retains its grounded steps. The resumed controller
 can continue from the verified landing or use the recorded route to climb out.
+If water blocks the next stair, the controller can cut one level turn when
+the observed floor also permits a dry descent beyond it. The turn becomes
+part of the return route.
 When an old exit has missing support, the player can place carried blocks from
 an observed dry ledge. If Mushroom occupies the build space, the player can
 choose a neighboring foothold. A quarry that ends

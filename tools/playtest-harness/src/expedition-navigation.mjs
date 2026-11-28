@@ -226,7 +226,8 @@ function quarryBlock(id, masonry) {
   return QUARRY_BLOCK.test(id ?? '') || (masonry && STRONGHOLD_MASONRY.test(id ?? ''));
 }
 
-export function quarryStep(cells, [x, y, z], bed, walked, { toward, rejected, masonry = false, level = false } = {}) {
+export function quarryStep(cells, [x, y, z], bed, walked,
+  { toward, rejected, masonry = false, level = false, waterBypass = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = pos => blocks.get(String(pos));
   const candidates = [];
@@ -251,8 +252,26 @@ export function quarryStep(cells, [x, y, z], bed, walked, { toward, rejected, ma
       break;
     }
   }
-  return candidates.sort((a, b) => (toward ? distance(a.landing, toward) - distance(b.landing, toward) : 0)
+  const direct = candidates.sort((a, b) => (toward ? distance(a.landing, toward) - distance(b.landing, toward) : 0)
     || b.clear.length - a.clear.length || (bed ? distance(b.landing, bed) - distance(a.landing, bed) : 0))[0] ?? null;
+  if (direct || !waterBypass || level || walked.some(([, height]) => height === y)) return direct;
+  const water = cells.find(cell => cell.b === 'minecraft:water' && cell.y >= y - 1 && cell.y <= y + 1
+    && Math.abs(cell.x - x) + Math.abs(cell.z - z) <= 3);
+  if (!water) return null;
+
+  // Turn at this level only if the observed ground already shows a dry next stair.
+  const start = [x, y, z];
+  const skipped = new Set(rejected);
+  const inland = [2 * x - water.x, y, 2 * z - water.z];
+  for (let turn = 0; turn < CARDINAL.length; turn++) {
+    const side = quarryStep(cells, start, bed, walked, { toward: inland, rejected: skipped, level: true });
+    if (!side) break;
+    const opened = new Set(side.clear.map(String));
+    const afterCut = cells.filter(cell => !opened.has(`${cell.x},${cell.y},${cell.z}`));
+    if (quarryStep(afterCut, side.landing, bed, [...walked, start], { rejected })) return side;
+    skipped.add(String(side.landing));
+  }
+  return null;
 }
 
 export function quarryLandingIsClear(cells, [x, y, z], masonry = false) {
