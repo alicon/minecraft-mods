@@ -66,6 +66,69 @@ test('the expedition fills its second bucket even when water and stacked empties
   assert.equal(slots.filter(stack => stack.id === 'minecraft:water_bucket').length, 2);
 });
 
+test('End preparation crafts a missing bucket from iron and fills it', async () => {
+  const { prepareEndCombatKit } = await import('./expedition-end-kit.mjs');
+  const slots = [stack('water_bucket'), stack('iron_ingot', 3), stack('oak_planks', 4),
+    stack('stone_sword', 1, 1, 131), stack('bow', 1, 2, 384), stack('arrow', 4),
+    stack('cooked_beef', 2), stack('cobblestone', 32)].map((item, slot) => ({ ...item, slot }));
+  let selectedSlot = 0;
+  let screenOpen = false;
+  let table;
+  const source = [2, 63, 0];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { selectedSlot, slots: slots.filter(item => item.count > 0).map(item => ({ ...item })) };
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20,
+        position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 6000 };
+      case 'get_blocks': return { cells: [{ x: -2, y: 63, z: 0, b: 'minecraft:stone' }] };
+      case 'select_slot':
+        selectedSlot = args.slot;
+        return { mainHand: slots[selectedSlot] };
+      case 'place_block':
+        assert.equal(slots[selectedSlot].id, 'minecraft:crafting_table');
+        table = args.pos;
+        slots[selectedSlot].count--;
+        return { placed: true, blockAtPos: 'minecraft:crafting_table' };
+      case 'interact_block':
+        assert.deepEqual(args.pos, table);
+        screenOpen = true;
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop':
+        assert.equal(args.closeScreen, true);
+        screenOpen = false;
+        return {};
+      case 'scan_blocks':
+        return { waterSourcesOnly: true, matches: [{ name: 'minecraft:water', positions: [source] }] };
+      case 'look':
+        assert.deepEqual(args.at, source);
+        return {};
+      case 'use_item':
+        assert.equal(slots[selectedSlot].id, 'minecraft:bucket');
+        slots[selectedSlot].id = 'minecraft:water_bucket';
+        return { success: true, mainHand: slots[selectedSlot] };
+      case 'get_entities': return { entities: [{ uuid: 'original', health: 12 }] };
+      default: assert.fail(`Unexpected action ${name}`);
+    }
+  };
+  const crafted = [];
+  const craft = async (id, amount) => {
+    assert.equal(amount, 1);
+    if (id === 'minecraft:crafting_table') slots[2].count -= 4;
+    else {
+      assert.equal(id, 'minecraft:bucket');
+      assert.equal(screenOpen, true);
+      slots[1].count -= 3;
+    }
+    const slot = slots.findIndex(item => item.count === 0);
+    assert.ok(slot >= 0);
+    slots[slot] = { id, count: 1, slot };
+    crafted.push(id);
+  };
+  await prepareEndCombatKit(action, craft, 'original', async () => {}, { arrows: 4, rations: 2 });
+  assert.deepEqual(crafted, ['minecraft:crafting_table', 'minecraft:bucket']);
+  assert.equal(slots.filter(item => item.id === 'minecraft:water_bucket' && item.count > 0).length, 2);
+});
+
 test('overworld departure can fill one reachable source without turning it into a new scouting trip', async () => {
   const { fillExpeditionBuckets } = await import('./expedition-end-kit.mjs');
   for (const source of [[2, 63, 0], [5, 63, 0]]) {

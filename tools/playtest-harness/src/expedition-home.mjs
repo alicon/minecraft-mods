@@ -2756,7 +2756,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   const materials = await action('get_inventory');
   if (bringFirstIronHome && count(materials, RAW_IRON)) await bringFirstIronHome(route);
   assert.ok(count(materials, RAW_IRON) >= plan.requiredOre, 'Could not earn enough reachable iron ore for the expedition kit');
-  await craftIronKit(action, craft, plan.recipes, plan.requiredOre, materials, visited, false);
+  await craftIronKit(action, craft, plan.recipes, plan.requiredOre, materials, visited, policy.endBuckets);
 }
 
 function readyIronPickaxe(inventory, recipes) {
@@ -2781,13 +2781,13 @@ export async function craftCampIronPickaxe(action, craft, { bed, table }, player
   return true;
 }
 
-function ironKitPlan(inventory, { reserveIgnitionIron, makeIronSword, extraEndBucket }) {
+function ironKitPlan(inventory, { reserveIgnitionIron, makeIronSword, endBuckets }) {
   const buckets = count(inventory, 'minecraft:bucket') + count(inventory, 'minecraft:water_bucket');
-  const missingBuckets = Math.max(0, (extraEndBucket ? 2 : 1) - buckets);
+  const missingBuckets = Math.max(0, (endBuckets ? 2 : 1) - buckets);
   const recipes = IRON_RECIPES.flatMap(recipe => {
     const [item] = recipe;
     if (item === 'minecraft:bucket') return Array.from({ length: missingBuckets }, () => recipe);
-    return count(inventory, item) ? [] : [recipe];
+    return endBuckets || count(inventory, item) ? [] : [recipe];
   });
   if (makeIronSword && !count(inventory, 'minecraft:iron_sword')) {
     recipes.push(['minecraft:iron_sword', 2]);

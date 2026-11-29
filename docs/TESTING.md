@@ -569,11 +569,13 @@ for the portal, a bow, 96 arrows, two filled water buckets, and the original
 living dog with the same owner at the portal room after reopening.
 
 Set `MUSHROOM_EXPEDITION_STAGE=end-kit` to replay combat preparation separately.
-The Normal Survival fixture starts with an iron sword, raw ingredients and
-nearby chickens and water. The controller hunts for the missing feather,
-crafts a bow and twelve arrows, cooks rations in a furnace, and fills a spare
-bucket. The native verifier checks the kill, crafting statistics, carried food
-and water, and the original living dog with the same owner.
+The Normal Survival fixture starts with one filled bucket, an iron sword, raw
+ingredients, and nearby chickens and water. The Nether leg needs one filled
+bucket to begin scouting. The End controller crafts a furnace, smelts iron for
+the second bucket, hunts for the missing feather, crafts a bow and twelve arrows,
+cooks rations, and fills the new bucket. The native verifier checks the kill,
+furnace and bucket crafting, iron smelting, carried food and water, and the
+original living dog with the same owner.
 
 Set `MUSHROOM_EXPEDITION_STAGE=ender-supplies` to replay the transition from
 blaze powder to an Eye of Ender. The flat Normal Survival fixture supplies an

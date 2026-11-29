@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { breakVisible, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, hold, hunt, placeBeside,
+import { breakVisible, earnIronKit, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, hold, hunt, placeBeside,
   retreatFromNearbyMob, sleepNearby, stepOut } from './expedition-home.mjs';
 import { openExpeditionTable } from './expedition-gear.mjs';
 import { refillEndBucket } from './expedition-dragon-fight.mjs';
@@ -11,6 +11,7 @@ const ARROW = 'minecraft:arrow';
 const BOW = 'minecraft:bow';
 const BUCKET = 'minecraft:bucket';
 const WATER = 'minecraft:water_bucket';
+const IRON_INGOT = 'minecraft:iron_ingot';
 const GRAVEL = 'minecraft:gravel';
 const FLINT = 'minecraft:flint';
 const STICK = 'minecraft:stick';
@@ -91,6 +92,9 @@ async function forageCombatKit(action, uuid, config, report) {
   for (let round = 0; round < 520; round++) {
     const stock = await action('get_inventory');
     const needs = endKitNeeds(stock, config.arrows, config.rations);
+    if (config.furnaceForBuckets && !count(stock, FURNACE)) {
+      needs.blocks = Math.max(needs.blocks, 40 + 2 * Number(needs.sword) - count(stock, COBBLESTONE));
+    }
     const huntingFood = needs.rawFood < needs.food + Number(needs.food > 0);
     const next = needs.string ? STRING : needs.feathers ? FEATHER : huntingFood ? 'food' : null;
     if (!next && !needs.flint && !needs.blocks) return;
@@ -177,15 +181,20 @@ export async function fillExpeditionBuckets(action, wanted, { nearbyOnly = false
   return wanted === 0;
 }
 
+async function ensureFurnace(action, craft) {
+  if (count(await action('get_inventory'), FURNACE)) return;
+  await openExpeditionTable(action, craft);
+  try {
+    await craft(FURNACE, 1);
+  } finally {
+    await action('stop', { closeScreen: true });
+  }
+}
+
 async function cookRations(action, craft, needed) {
   if (!needed) return;
   await ensurePlanks(action, craft, Math.ceil(needed / 1.5) + RAW_MEAT.length - 1 + 4);
-  const stock = await action('get_inventory');
-  if (!count(stock, FURNACE)) {
-    await openExpeditionTable(action, craft);
-    await craft(FURNACE, 1);
-    await action('stop', { closeScreen: true });
-  }
+  await ensureFurnace(action, craft);
   const pos = await placeBeside(action, FURNACE);
   assert.equal((await action('interact_block', { pos }))?.screenOpened, 'FurnaceScreen');
   try {
@@ -209,7 +218,17 @@ export async function prepareEndCombatKit(action, craft, uuid, report = async ()
   const config = { arrows: options.arrows ?? AMMUNITION, rations: options.rations ?? RATIONS };
   const original = await action('get_inventory');
   const buckets = count(original, WATER) + count(original, BUCKET);
-  assert.ok(buckets >= 2, 'The iron phase must provide two buckets before End preparation');
+  const missingBuckets = Math.max(0, 2 - buckets);
+  if (missingBuckets) {
+    if (count(original, IRON_INGOT) < missingBuckets * 3 && !count(original, FURNACE)) {
+      await forageCombatKit(action, uuid, { ...config, furnaceForBuckets: true }, report);
+      await ensureFurnace(action, craft);
+    }
+    const player = await withCompanion(action, OVERWORLD, uuid);
+    await earnIronKit(action, craft, { bed: feet(player) }, { endBuckets: true, reserveCompanionMeal: true });
+    const stock = await action('get_inventory');
+    assert.ok(count(stock, WATER) + count(stock, BUCKET) >= 2, 'Could not earn the remaining buckets for the End');
+  }
   await forageCombatKit(action, uuid, config, report);
   const needs = endKitNeeds(await action('get_inventory'), config.arrows, config.rations);
   const sticks = needs.sticks;

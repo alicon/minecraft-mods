@@ -39,9 +39,10 @@ final class ExpeditionEndKitClientScenario {
 			owner.teleportTo(position.x, position.y, position.z);
 			owner.getInventory().add(new ItemStack(Items.IRON_SWORD));
 			owner.getInventory().add(new ItemStack(Items.WATER_BUCKET));
-			owner.getInventory().add(new ItemStack(Items.BUCKET));
+			owner.getInventory().add(new ItemStack(Items.RAW_IRON, 3));
+			owner.getInventory().add(new ItemStack(Items.COAL));
+			owner.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
 			owner.getInventory().add(new ItemStack(Items.COBBLESTONE, 40));
-			owner.getInventory().add(new ItemStack(Items.FURNACE));
 			owner.getInventory().add(new ItemStack(Items.OAK_PLANKS, 18));
 			owner.getInventory().add(new ItemStack(Items.STRING, 3));
 			owner.getInventory().add(new ItemStack(Items.FLINT, 3));
@@ -76,9 +77,12 @@ final class ExpeditionEndKitClientScenario {
 							|| inventory.countItem(Items.BOW) != 1 || inventory.countItem(Items.ARROW) < 12
 							|| inventory.countItem(Items.WATER_BUCKET) != 2 || inventory.countItem(Items.COOKED_MUTTON) < 3
 							|| stats.getValue(Stats.ENTITY_KILLED.get(EntityType.CHICKEN)) == 0
+							|| stats.getValue(Stats.ITEM_CRAFTED.get(Items.FURNACE)) != 1
+							|| stats.getValue(Stats.ITEM_CRAFTED.get(Items.IRON_INGOT)) < 3
+							|| stats.getValue(Stats.ITEM_CRAFTED.get(Items.BUCKET)) != 1
 							|| stats.getValue(Stats.ITEM_CRAFTED.get(Items.BOW)) == 0
 							|| stats.getValue(Stats.ITEM_CRAFTED.get(Items.ARROW)) < 12) {
-						throw new AssertionError("Expected native hunting, crafting, cooking, water collection and the original dog");
+						throw new AssertionError("Expected native hunting, iron smelting, bucket crafting, cooking, water collection and the original dog");
 					}
 				});
 				context.takeScreenshot("expedition-survival-end-kit");

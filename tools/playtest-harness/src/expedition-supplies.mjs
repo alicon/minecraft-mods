@@ -364,7 +364,7 @@ try {
   } else if (stage === 'end-kit') {
     companion = (await readFile(join(dirname(statusFile), 'end-kit-companion'), 'utf8')).trim();
     assert.ok(/^[\da-f-]{36}$/i.test(companion));
-    await narrate('Objective', 'Earn the missing feather, craft a bow and arrows, and pack cooked food and water.');
+    await narrate('Objective', 'Earn the second bucket and missing feather, craft a bow and arrows, and pack cooked food and water.');
     await prepareEndCombatKit(action, craft, companion, reportEndKit, { arrows: 12, rations: 3 });
   } else if (['end-entry', 'generated-end-entry', 'end-camp', 'end-camp-route'].includes(stage)) {
     companion = (await readFile(join(dirname(statusFile), 'end-companion'), 'utf8')).trim();
@@ -1253,7 +1253,7 @@ async function runExpedition(start, stage) {
       }
       await earnIronKit(action, craft, checkpoint.camp,
         { ...policy, returningAfterCare: checkpoint.returningAfterCare, reserveIgnitionIron: visitNether,
-          makeIronSword: huntBlazes, extraEndBucket: findStronghold });
+          makeIronSword: huntBlazes });
     } finally {
       if (restoreAutoEat) {
         try {
@@ -1292,9 +1292,13 @@ async function runExpedition(start, stage) {
     const work = huntBlazes ? exit => bringBlazeRods(checkpoint.dog, exit, powderNeeded) : undefined;
     const preparePortal = async () => {
       const { slots } = await action('get_inventory');
-      if (!slots.some(stack => stack.id === 'minecraft:water_bucket') && slots.some(stack => stack.id === 'minecraft:bucket')
-          && await fillExpeditionBuckets(action, 1, { nearbyOnly: true })) {
-        await narrate('Result', 'Filled a bucket from a nearby water source before leaving to scout the portal.');
+      if (!slots.some(stack => stack.id === 'minecraft:water_bucket')) {
+        assert.ok(slots.some(stack => stack.id === 'minecraft:bucket'), 'The Nether kit needs one empty or filled bucket');
+        await narrate('Objective', 'Fill one bucket before scouting for the Nether portal.');
+        const filled = await fillExpeditionBuckets(action, 1, { nearbyOnly: true })
+          || await fillExpeditionBuckets(action, 1);
+        assert.ok(filled, 'Could not find safe water before scouting for the Nether portal');
+        await withCompanion(action, OVERWORLD, checkpoint.dog);
       }
       return prepareNetherPortal(action, craft, checkpoint.camp);
     };
