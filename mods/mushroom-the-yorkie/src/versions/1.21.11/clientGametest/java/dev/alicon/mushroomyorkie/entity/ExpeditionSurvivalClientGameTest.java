@@ -85,7 +85,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			case "stronghold" -> STRONGHOLD_WINDOW_TICKS;
 			case "expedition" -> COMPLETE_WINDOW_TICKS;
 			case "end-kit", "defense", "feeding", "portal", "nether-supplies", "nether-distant-supplies", "shelter", "field-sleep", "equipment", "end-entry", "end-camp", "end-camp-route", "end-crystal", "generated-end-crystals",
-					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "quarry-care", "camp-return", "end-return", "reunion" -> 0;
+					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "quarry-care", "camp-return", "end-return", "reunion", "handoff-safety" -> 0;
 			default -> throw new AssertionError("Unknown expedition stage " + stage);
 		};
 		TestWorldSave save;
@@ -152,6 +152,10 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						minecraft.overworld().getSeed(), minecraft.getWorldData().getLevelName(), ownerId);
 			});
 			try {
+				if ("handoff-safety".equals(stage)) {
+					verifyHandoffSafety(context, server, ownerId, status);
+					return;
+				}
 				if (recovery != null) {
 					recovery.verifyAndWriteCheckpoint(world, ownerId, status);
 					originalDog.set(recovery.dog());
@@ -230,7 +234,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				Files.writeString(status, "ready", StandardOpenOption.CREATE_NEW);
 				boolean passed = false;
 				boolean verifiedEndVictory = false;
-				boolean frozenForHandoff = false;
+				String handoff = "running";
 				Path handoffState = status.resolveSibling("live-handoff-safety");
 				if (live) Files.writeString(handoffState, "running");
 				for (int elapsed = 0; elapsed < windowTicks; elapsed += 10) {
@@ -263,9 +267,8 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						System.out.println("Expedition Survival owner respawned in the same save");
 						continue;
 					}
-					if (live && frozenForHandoff != "held".equals(result)) {
-						frozenForHandoff = "held".equals(result);
-						setHandoffFrozen(server, handoffState, frozenForHandoff);
+					if (live) {
+						handoff = updateHandoff(server, ownerId, handoffState, handoff, "held".equals(result));
 					}
 					if (full && !verifiedEndVictory && "victory".equals(result)) {
 						verifyExpeditionVictory(server, ownerId, originalDog.get(), originalDragon.get());
@@ -420,9 +423,65 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		}
 	}
 
-	static void setHandoffFrozen(TestServerContext server, Path handoffState, boolean frozen) throws IOException {
-		server.runOnServer(minecraft -> minecraft.tickRateManager().setFrozen(frozen));
-		Files.writeString(handoffState, frozen ? "frozen" : "running");
+	static String updateHandoff(TestServerContext server, UUID ownerId, Path path, String previous, boolean hold)
+			throws IOException {
+		if (!hold && "running".equals(previous)) return previous;
+		String state = server.computeOnServer(minecraft -> {
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			// Vanilla tick freeze keeps ticking the active player, including air and fire.
+			boolean safe = hold && owner != null && owner.isAlive() && owner.onGround() && !owner.isPassenger()
+					&& !owner.isInWater() && !owner.isInLava() && !owner.isOnFire()
+					&& owner.getAirSupply() >= owner.getMaxAirSupply();
+			boolean wasFrozen = "frozen".equals(previous);
+			if (wasFrozen != safe) minecraft.tickRateManager().setFrozen(safe);
+			return safe ? "frozen" : hold ? "unsafe" : "running";
+		});
+		if (!state.equals(previous)) Files.writeString(path, state);
+		return state;
+	}
+
+	private static void verifyHandoffSafety(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status) throws IOException {
+		Path handoff = status.resolveSibling("live-handoff-safety");
+		var dry = server.computeOnServer(minecraft -> {
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			var pool = owner.blockPosition().above(7);
+			var landing = pool.east(7);
+			for (BlockPos pos : BlockPos.betweenClosed(pool.offset(-1, -1, -1), pool.offset(1, 2, 1))) {
+				owner.level().setBlockAndUpdate(pos, (pos.getY() < pool.getY() ? Blocks.STONE : Blocks.WATER).defaultBlockState());
+			}
+			owner.level().setBlockAndUpdate(landing.below(), Blocks.STONE.defaultBlockState());
+			owner.level().setBlockAndUpdate(landing, Blocks.AIR.defaultBlockState());
+			owner.level().setBlockAndUpdate(landing.above(), Blocks.AIR.defaultBlockState());
+			owner.teleportTo(pool.getX() + 0.5, pool.getY(), pool.getZ() + 0.5);
+			return landing;
+		});
+		context.waitTicks(12);
+		if (!server.computeOnServer(minecraft -> {
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			return owner.isInWater() && owner.getAirSupply() < owner.getMaxAirSupply();
+		})) {
+			throw new AssertionError("Expected ordinary Survival air loss before requesting the handoff");
+		}
+		String state = updateHandoff(server, ownerId, handoff, "running", true);
+		if (!"unsafe".equals(state) || !"unsafe".equals(Files.readString(handoff))) {
+			throw new AssertionError("The live handoff accepted a submerged owner");
+		}
+		server.runOnServer(minecraft -> minecraft.getPlayerList().getPlayer(ownerId)
+				.teleportTo(dry.getX() + 0.5, dry.getY(), dry.getZ() + 0.5));
+		context.waitTicks(30);
+		state = updateHandoff(server, ownerId, handoff, state, true);
+		if (!"frozen".equals(state) || !"frozen".equals(Files.readString(handoff))) {
+			throw new AssertionError("The live handoff did not accept the safe shore");
+		}
+		long clock = server.computeOnServer(minecraft -> minecraft.overworld().getGameTime());
+		context.waitTicks(10);
+		if (server.computeOnServer(minecraft -> minecraft.overworld().getGameTime()) != clock) {
+			throw new AssertionError("The safe handoff did not hold the world clock");
+		}
+		updateHandoff(server, ownerId, handoff, state, false);
+		Files.writeString(status, "finished");
+		System.out.println("Expedition handoff refused a submerged player and held the same player on dry ground");
 	}
 
 	private static ExpeditionSaveRecovery recoveryFromManifest(Path status, String stage) {

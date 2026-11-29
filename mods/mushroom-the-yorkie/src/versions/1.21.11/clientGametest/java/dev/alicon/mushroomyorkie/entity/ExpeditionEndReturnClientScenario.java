@@ -73,14 +73,14 @@ final class ExpeditionEndReturnClientScenario {
 			Files.writeString(status, "ready");
 
 			boolean victory = false;
-			boolean frozenForHandoff = false;
+			String handoff = "running";
 			try {
 				for (int tick = 0; tick < 36_000; tick += 5) {
 					String result = Files.readString(status);
 					if ("failed".equals(result)) break;
-					if (live && frozenForHandoff != "held".equals(result)) {
-						frozenForHandoff = "held".equals(result);
-						ExpeditionSurvivalClientGameTest.setHandoffFrozen(server, handoffState, frozenForHandoff);
+					if (live) {
+						handoff = ExpeditionSurvivalClientGameTest.updateHandoff(server, ownerId, handoffState, handoff,
+								"held".equals(result));
 					}
 					if ("victory".equals(result) && !victory) {
 						verifyVictory(server, ownerId, dogId, start);
