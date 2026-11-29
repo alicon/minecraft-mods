@@ -53,6 +53,10 @@ Another native sleep leaves that same dog alive in his distant chunk. After
 a confirmed death, the following sleep creates one replacement in the
 default respawn mode.
 
+Prefix the same command with `MUSHROOM_EXPEDITION_UNATTENDED_PORTAL_ONLY=1`
+to check Nether portal contact while the owner remains nearby. The original
+dog must stay in the Overworld, then cross when the owner walks through.
+
 For Bedrock, build the add-on and run the expedition fixtures with the official
 Bedrock Dedicated Server archive.
 

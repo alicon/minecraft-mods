@@ -245,7 +245,7 @@ final class ExpeditionPortalClientScenario {
 		return animal instanceof MushroomYorkieEntity dog && dog.isAlive() && dog.belongsTo(owner);
 	}
 
-	private static void preparePortal(ServerLevel level, BlockPos opening, boolean lit) {
+	static void preparePortal(ServerLevel level, BlockPos opening, boolean lit) {
 		for (BlockPos pos : BlockPos.betweenClosed(opening.offset(-3, -1, -5), opening.offset(4, -1, 5))) {
 			level.setBlockAndUpdate(pos, Blocks.COBBLESTONE.defaultBlockState());
 		}

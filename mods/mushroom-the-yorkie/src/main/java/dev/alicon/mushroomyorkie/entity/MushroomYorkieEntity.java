@@ -3,6 +3,7 @@ package dev.alicon.mushroomyorkie.entity;
 import dev.alicon.mushroomyorkie.item.YorkieFetchToyStacks;
 import dev.alicon.mushroomyorkie.pet.PetNeeds;
 import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -19,6 +20,8 @@ import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.NetherPortalBlock;
+import net.minecraft.world.level.block.Portal;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
@@ -149,6 +152,15 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 	public void move(MoverType type, Vec3 movement) {
 		super.move(type, type == MoverType.SELF && this.trailFollowingGoal != null
 				? this.trailFollowingGoal.guardStride(movement) : movement);
+	}
+
+	@Override
+	public void setAsInsidePortal(Portal portal, BlockPos position) {
+		// An unled companion uses owner travel, even if he wanders into the portal.
+		if (portal instanceof NetherPortalBlock && this.isTame() && !(this.getLeashHolder() instanceof Player)) {
+			return;
+		}
+		super.setAsInsidePortal(portal, position);
 	}
 
 	@Override
