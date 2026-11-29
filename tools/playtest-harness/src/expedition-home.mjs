@@ -1378,10 +1378,14 @@ async function selectBreakingTool(action, block) {
   return Boolean(await action('select_slot', { slot }));
 }
 
-export async function breakVisible(action, pos, aim = { at: pos }, { allowHandRock = false } = {}) {
+async function aimAtBlock(action, aim) {
   await action('look', aim);
   await setTimeout(80);
-  const hit = (await action('observe'))?.crosshair;
+  return (await action('observe'))?.crosshair;
+}
+
+export async function breakVisible(action, pos, aim = { at: pos }, { allowHandRock = false } = {}) {
+  const hit = await aimAtBlock(action, aim);
   if (hit?.pos?.join(',') !== pos.join(',')) return null;
   if (await selectBreakingTool(action, hit.block)) return action('break_block', { pos, maxTicks: 115 });
   if (allowHandRock && SCOUTING_ROCK.test(hit.block)) return action('break_block', { pos, maxTicks: 240 });
@@ -1461,12 +1465,18 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
     return reach <= 4.15 ? [{ pos, reach }] : [];
   }).sort((a, b) => a.reach - b.reach);
   if (!targets.length) return false;
+  const safeOre = new Set(targets.map(({ pos }) => String(pos)));
   const sumDrops = stock => [...drops].reduce((total, item) => total + count(stock, item), 0);
   const before = sumDrops(await action('get_inventory'));
   for (const { pos } of targets.slice(0, 12)) {
     const [x, y, z] = pos;
     const supportAbove = `${x},${y + 1},${z}`;
-    let result = await breakVisible(action, pos);
+    const hit = await aimAtBlock(action, { at: pos });
+    let minedAt = hit?.pos;
+    let result;
+    if (wanted.has(hit?.block) && safeOre.has(String(minedAt)) && await selectBreakingTool(action, hit.block)) {
+      result = await action('break_block', { pos: minedAt, maxTicks: 115 });
+    }
     if (!result && player.onGround && y === py && Math.abs(px - x) + Math.abs(pz - z) === 1
         && protectedGround.has(supportAbove)) {
       const view = await action('observe');
@@ -1476,6 +1486,7 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
         const dx = x + 0.5 + 0.48 * (px - x) - view.position.x;
         const dz = z + 0.5 + 0.48 * (pz - z) - view.position.z;
         const dy = y + 0.5 - view.position.y - 1.62;
+        minedAt = pos;
         result = await breakVisible(action, pos, { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
           pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI });
       }
@@ -1485,7 +1496,7 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
       return false;
     }
     if (!result?.broken) continue;
-    alreadyMined.add(pos.join(','));
+    alreadyMined.add(String(minedAt));
     const { entities } = await action('get_entities', { type: 'item', radius: 6 });
     for (const item of entities.filter(entity => drops.has(entity.item?.id))) {
       await collectMineDrop(action, item, bed, protectedGround);

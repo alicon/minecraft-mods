@@ -871,17 +871,18 @@ test('a sheltered stair does not send the player farther from Mushroom for a low
 
 test('a fire interruption stops further mining and walks away from the lava', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
   const positions = [];
   let attempts = 0;
   let target;
   let player = { inWorld: true, health: 9, position: { x: 0.5, y: 1, z: 0.5 } };
   const action = async (name, args) => {
     switch (name) {
-      case 'observe': return { ...player, crosshair: { pos: target } };
+      case 'observe': return { ...player, crosshair: { pos: target, block: 'minecraft:stone' } };
       case 'get_blocks': return { cells: args.size[0] === 11
         ? [cell(1, 1, 0, 'stone'), cell(2, 1, 0, 'stone'), cell(-2, 0, 0, 'lava')]
         : Array.from({ length: 10 }, (_, x) => cell(x, 0, 0)) };
-      case 'get_inventory': return { slots: [] };
+      case 'get_inventory': return { slots: [pick], mainHand: pick };
       case 'look':
         target = args.at;
         return {};
@@ -906,12 +907,14 @@ test('a fire interruption stops further mining and walks away from the lava', as
 
 test('breaking an ore without picking up its drop does not count as mining progress', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
   let breaks = 0;
   const action = async name => {
     switch (name) {
-      case 'observe': return { inWorld: true, health: 20, position: { x: 0.5, y: 1, z: 0.5 }, crosshair: { pos: [1, 1, 0] } };
+      case 'observe': return { inWorld: true, health: 20, position: { x: 0.5, y: 1, z: 0.5 },
+        crosshair: { pos: [1, 1, 0], block: 'minecraft:iron_ore' } };
       case 'get_blocks': return { cells: [cell(1, 1, 0, 'iron_ore')] };
-      case 'get_inventory': return { slots: [] };
+      case 'get_inventory': return { slots: [pick], mainHand: pick };
       case 'look': return {};
       case 'break_block':
         breaks++;
@@ -958,6 +961,38 @@ test('a visible basalt lip is removed safely to collect the mined raw iron', asy
   assert.equal(await mineVisible(action, [50, 1, 0], new Set(),
     new Set(['minecraft:iron_ore']), new Set(['minecraft:raw_iron'])), true);
   assert.deepEqual(cut, [ore, lip]);
+});
+
+test('the miner takes reachable iron at the actual crosshair when it lands on a neighboring block', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const ore = [5, 34, 83];
+  const coveredOre = [5, 33, 83];
+  const stone = [5, 35, 83];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const mined = new Set();
+  let hit = { pos: stone, block: 'minecraft:stone' };
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 6.5, y: 34, z: 83.3 },
+        crosshair: hit };
+      case 'get_blocks': return { cells: [cell(...stone), cell(...ore, 'iron_ore'), cell(...coveredOre, 'iron_ore')] };
+      case 'get_inventory': return { mainHand: pick, slots: collected ? [pick, { id: 'minecraft:raw_iron', count: 1 }] : [pick] };
+      case 'look':
+        hit = String(args.at) === String(coveredOre) ? { pos: ore, block: 'minecraft:iron_ore' }
+          : { pos: stone, block: 'minecraft:stone' };
+        return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, ore);
+        collected = true;
+        return { broken: true };
+      case 'get_entities': return { entities: [] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await mineVisible(action, [-7, 78, 156], mined, new Set(['minecraft:iron_ore']),
+    new Set(['minecraft:raw_iron'])), true);
+  assert.deepEqual([...mined], [String(ore)]);
 });
 
 test('the miner aims at the exposed side of ore under a protected quarry stair', async () => {

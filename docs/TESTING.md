@@ -285,7 +285,9 @@ When a nearby raw iron drop is blocked by stone, the controller checks for a
 supported, dry opening before making room to collect it. A successful pickup
 requires an increase in the player's raw iron inventory.
 If a stair support blocks the view of ore directly below it, the player aims
-at the exposed side and checks the crosshair before swinging.
+at the exposed side and checks the crosshair before swinging. If the crosshair
+lands on a different reachable ore block, the player can mine that block when
+the local survey confirms it is clear of hazards and does not support the stairs.
 After a meal when it is safe to keep mining, the player checks and retraces the
 existing quarry stairs before extending them. A return to camp takes priority
 when Mushroom or the player needs more care. The care checkpoint keeps the
