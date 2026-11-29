@@ -106,8 +106,10 @@ python3 scripts/smoke-mushroom-bedrock.py SERVER.zip ADDON.mcaddon \
   --export-expedition-client-lead build/playtest-reports/Mushroom-Lead-Handoff-QA.mcworld
 ```
 
-Import it in the host client and join as a second, non-operator Survival
-account. The fixture prepares a harnessed dog and gives each player a lead.
+Import it in the host client. The export enables multiplayer and LAN
+visibility for this disposable world, with online access for invited players.
+Join as a second, non-operator Survival account. The fixture prepares a
+harnessed dog and gives each player a lead.
 Use the normal controls to attach and release the owner's lead, then let the
 guest attach a lead, walk Mushroom, and release it. The world reports
 `MUSHROOM_LEAD_HANDOFF_VERIFIED` when the same living dog has completed those

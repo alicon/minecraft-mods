@@ -115,6 +115,28 @@ def install_probe(server_dir, world, source):
     (pack_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
 
+def with_client_lan_settings(level_data):
+    # Imported worlds use the saved intent fields. Keep the active flags and
+    # the server's other world settings as generated.
+    payload = bytearray(level_data[8:])
+    if (len(level_data) < 12 or struct.unpack_from("<I", level_data, 4)[0] != len(payload)
+            or payload[0] != 10 or payload[-1] != 0):
+        raise ValueError("Unexpected Bedrock level.dat header or compound terminator")
+    for name, kind, value in (
+        (b"MultiplayerGameIntent", 1, b"\x01"),
+        (b"LANBroadcastIntent", 1, b"\x01"),
+        (b"XBLBroadcastIntent", 3, struct.pack("<i", 1)),  # Invited players.
+    ):
+        tag = struct.pack("<BH", kind, len(name)) + name
+        if payload.count(tag) != 1:
+            raise ValueError(f"Expected exactly one {name.decode()} flag in the generated world")
+        offset = payload.index(tag) + len(tag)
+        if offset + len(value) >= len(payload):
+            raise ValueError(f"Missing {name.decode()} value in the generated world")
+        payload[offset:offset + len(value)] = value
+    return level_data[:8] + payload
+
+
 def enable_beta_test_apis(server_dir, world):
     # The production packs have already been exercised in a normal world.
     # This edit is limited to the newly generated, disposable GameTest world.

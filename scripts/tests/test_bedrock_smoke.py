@@ -3,6 +3,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import queue
+import struct
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,29 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bedrock_smoke import SmokeWorld, expect_line, install_addon, install_companion_addons
+
+
+class BedrockClientExportTests(unittest.TestCase):
+    def test_lead_client_multiplayer_intent_matches_invited_player_lan_settings(self):
+        from bedrock_smoke import with_client_lan_settings
+
+        def field(name, tag, value):
+            key = name.encode()
+            return struct.pack("<BH", tag, len(key)) + key + struct.pack({1: "<b", 3: "<i"}[tag], value)
+
+        def level(multiplayer_intent, lan_intent, xbox_access):
+            payload = b"\x0a\0\0" + b"".join((
+                field("MultiplayerGame", 1, 0),
+                field("LANBroadcast", 1, 0),
+                field("MultiplayerGameIntent", 1, multiplayer_intent),
+                field("LANBroadcastIntent", 1, lan_intent),
+                field("XBLBroadcastIntent", 3, xbox_access),
+                field("PlatformBroadcastIntent", 3, 0),
+            )) + b"\0"
+            return struct.pack("<II", 10, len(payload)) + payload
+
+        self.assertEqual(with_client_lan_settings(level(0, 0, 0)), level(1, 1, 1))
+        self.assertEqual(with_client_lan_settings(level(1, 1, 1)), level(1, 1, 1))
 
 
 def write_addon(path, behavior_id, resource_id, version):
