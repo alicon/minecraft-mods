@@ -3767,6 +3767,20 @@ test('a dry destination across water routes around the shore', async () => {
   assert.deepEqual(dryWaypoint(blocks, [0, 1, 0], [], [2, 1, 0]), [0, 1, 1]);
 });
 
+test('a dry scout can leave its spawn through ordinary snow layers', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 65, 16];
+  const blocks = [
+    cell(0, 64, 16, 'grass_block'), cell(0, 65, 16, 'snow'),
+    cell(0, 65, 15, 'grass_block'), cell(0, 66, 15, 'snow'),
+    cell(0, 65, 14, 'grass_block'), cell(0, 66, 14, 'snow'),
+    cell(0, 65, 13, 'grass_block'), cell(0, 66, 13, 'powder_snow'),
+  ];
+  const target = [0, 66, 14];
+  assert.deepEqual(dryWaypoint(blocks, start, [], target, 'surface'), target);
+  assert.equal(dryWaypoint(blocks, target, [], [0, 66, 13], 'surface', new Set(), undefined, [[0, 66, 13]]), null);
+});
+
 test('an open stretch can run ten blocks while a trunk interrupts the segment', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const ground = Array.from({ length: 13 }, (_, x) => cell(x, 0, 0));

@@ -394,13 +394,14 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const step = [tx, ty, tz];
         const key = step.join(',');
         const support = block(tx, ty - 1, tz);
+        const feet = block(tx, ty, tz);
         const supported = hasDrySupport(support) || preferredGround === 'stronghold'
           && (STRONGHOLD_STEPS.test(support ?? '') || INFESTED_STONE_BRICKS.test(support ?? ''));
         if (seen.has(key) || rejectedSteps.has(dryStepKey(pos, step)) || !supported
             || (preferredGround === 'uphill' && ty < y)
             || (['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill'].includes(preferredGround) && /_(?:leaves|log)$/.test(support))
             || (hazards.length && clearance(step) <= clearance(pos))
-            || !gap(block(tx, ty, tz)) || !gap(block(tx, ty + 1, tz))
+            || (!gap(feet) && feet !== 'minecraft:snow') || !gap(block(tx, ty + 1, tz))
             || (ty > y && !gap(block(x, ty + 1, z)))
             || (ty < y && !gap(block(tx, y + 1, tz)))) continue;
         seen.add(key);
