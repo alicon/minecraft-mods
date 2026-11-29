@@ -43,7 +43,9 @@ const bridgeFingerprint = createHash('sha256').update(config.authToken).digest('
 const statusFile = process.env.MUSHROOM_EXPEDITION_STATUS;
 assert.ok(statusFile && isAbsolute(statusFile), 'Set MUSHROOM_EXPEDITION_STATUS to the absolute run status path');
 const resume = process.env.MUSHROOM_EXPEDITION_RESUME === '1';
-const blockedStrike = process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
+const defenseVisibility = process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
+  && process.env.MUSHROOM_EXPEDITION_DEFENSE_VISIBILITY === '1';
+const blockedStrike = !defenseVisibility && process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
   && process.env.MUSHROOM_EXPEDITION_DEFENSE_BLOCKER === '1';
 const startingStatus = blockedStrike ? 'defense-config' : 'ready';
 let nativeStatus = await readFile(statusFile, 'utf8');
@@ -310,7 +312,8 @@ try {
     || (resume && stage === 'expedition' && start.dimension === END)),
   'The controller was not in its expected starting dimension');
   if (!duel && milestoneObjectives[stage]) await narrate('Objective', milestoneObjectives[stage]);
-  if (stage === 'defense') await runCompanionDrill(start);
+  if (defenseVisibility) await runDefenseVisibility();
+  else if (stage === 'defense') await runCompanionDrill(start);
   else if (stage === 'reunion') await runReunion(start);
   else if (stage === 'camp-return') {
     const fixture = JSON.parse(await readFile(join(dirname(statusFile), 'camp-return-fixture'), 'utf8'));
@@ -518,6 +521,21 @@ try {
   await narrate('Result', `Run ${live ? 'held' : 'stopped'}. ${error.message.split('\n')[0]}`);
   await reportStatus(live ? 'held' : 'failed');
   throw error;
+}
+
+async function runDefenseVisibility() {
+  const reflexes = await action('set_reflexes', { autoDefend: true, chargeRanged: false });
+  assert.ok(reflexes?.autoDefend && !reflexes.chargeRanged);
+  const target = await readFile(join(dirname(statusFile), 'reflex-cover-target'), 'utf8');
+  const pos = target.trim().split(/\s+/).map(Number);
+  assert.ok(blockPosition(pos));
+  const covered = await action('break_block', { pos, maxTicks: 100 });
+  assert.ok(covered?.broken, covered?.reason ?? 'The player could not mine behind a solid wall');
+  await reportStatus('covered-mined');
+  await awaitNativeProof('status', 'visible', 'The skeleton did not become visible');
+  const visible = await action('break_block', { pos, maxTicks: 100 });
+  assert.equal(visible?.broken, false);
+  assert.match(visible?.reason ?? '', /interrupted: defending against minecraft:skeleton/);
 }
 
 async function runQuarryCare() {

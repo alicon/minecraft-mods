@@ -535,6 +535,10 @@ that the player abandons the errand and walks away before trying melee, with
 the original dog, owner, and both mobs still at their starting health. The
 fixture stages the danger and checks the native retreat. Use a Survival run
 to verify encounters with mobile creepers and actual blasts.
+Set `MUSHROOM_EXPEDITION_DEFENSE_VISIBILITY=1` with the same stage and the
+patched bridge to test a skeleton inside melee reach behind a solid wall.
+Mining must succeed with the wall in place. Once the fixture removes the
+wall, the same skeleton must interrupt mining.
 Set `MUSHROOM_EXPEDITION_DEFENSE_DISTANT=1` to stage a stationary zombie
 fourteen blocks from the player and near Mushroom, who starts at nine
 health without a recent hit. The first interrupt must move toward the zombie. The native

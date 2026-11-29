@@ -78,6 +78,9 @@ index c6e24bc..61f6ee0 100644
 +		}
 +	}
 +
+@@ -211 +249 @@ private boolean defend(Minecraft mc, LocalPlayer p, List<Entity> hostiles) {
+-			if (p.isWithinEntityInteractionRange(e, 0)) {
++			if (p.isWithinEntityInteractionRange(e, 0) && p.hasLineOfSight(e)) {
 diff --git a/src/client/java/com/mcagent/mcp/client/tools/SetReflexesTool.java b/src/client/java/com/mcagent/mcp/client/tools/SetReflexesTool.java
 index 669fd52..d76d90f 100644
 --- a/src/client/java/com/mcagent/mcp/client/tools/SetReflexesTool.java
