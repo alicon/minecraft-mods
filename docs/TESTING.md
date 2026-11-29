@@ -301,6 +301,8 @@ underground detour. If Mushroom is nearby, has six health or less, and
 there is no food to give him, the pair can leave the overnight stop early.
 The player checks dry footing, their own health, and nearby hostiles before
 continuing toward camp and food.
+If the pair separates near camp, the return checks Mushroom's position after
+short steps through the rest of the approach, including after he catches up.
 
 ```shell
 MUSHROOM_EXPEDITION_STATUS="$RUN_DIRECTORY/status" MUSHROOM_EXPEDITION_RESUME=1 \

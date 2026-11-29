@@ -406,6 +406,32 @@ test('after Mushroom catches up partway, the next return walk is shorter', async
     error => error === finish);
 });
 
+test('the final approach stays slow after Mushroom catches up at a camp ledge', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const ground = Array.from({ length: 45 }, (_, i) => cell(i - 20, 63, 0, 'grass_block'));
+  const finish = new Error('First paired step toward camp');
+  let caughtUp = false;
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+      health: 20, food: 20, timeOfDay: 2_000, gameTime: 2_000, position: { x: 0.5, y: 64, z: 0.5 } };
+    if (name === 'get_entities') {
+      if (args.radius === 24) caughtUp = true;
+      const distance = caughtUp ? 3 : 12;
+      return { entities: [{ uuid: 'original', pos: [0.5 - distance, 64, 0.5], health: 12, distance }] };
+    }
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'go_to') {
+      assert.ok(caughtUp);
+      assert.ok(args.pos[0] > 0, 'The return took a step away from camp');
+      assert.ok(args.maxTicks <= 12, `Took another ${args.maxTicks}-tick walk after catching up beside camp`);
+      throw finish;
+    }
+    assert.fail(`Unexpected action ${name}`);
+  };
+  await assert.rejects(returnToCampWithCompanion(action, 'original', [13, 64, 0], [], { report: () => {} }),
+    error => error === finish);
+});
+
 test('arriving at the bed checks for a dog that stalled during the last walk', async () => {
   const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
   const ground = Array.from({ length: 35 }, (_, x) => cell(x - 3, 63, 0, 'grass_block'));

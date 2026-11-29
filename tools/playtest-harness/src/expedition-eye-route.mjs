@@ -277,16 +277,22 @@ export function companionRegroupTrail(trace, uuid) {
 export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
   report, regroupTrail = [], optionalDestination,
 } = {}) {
+  const camp = { x: bed[0] + 0.5, y: bed[1], z: bed[2] + 0.5 };
   let lastSeen;
   let lastDog;
   let shortWalks = false;
-  const protectCompanion = report && (async (player, { distance = 10, regroupOnly = false } = {}) => {
+  let pairedApproach = false;
+  const protectCompanion = report && (async (player, { distance = pairedApproach ? 6 : 10, regroupOnly = false } = {}) => {
     const dogs = await action('get_entities', { type: DOG, radius: 128 });
     const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     lastDog = dog;
     if (dog) lastSeen = dog.pos;
     if (!dog || dog.distance > distance || Math.abs(dog.pos[1] - player.position.y) > 4) {
       shortWalks = true;
+      if (!pairedApproach && horizontalDistance(player.position, camp) <= 16) {
+        pairedApproach = true;
+        await report('Mushroom lost contact near the camp. Take short steps together for the final approach.');
+      }
       if (await waitForForagingCompanion(action, player, dog, distance)) {
         await report('Mushroom caught up while the player waited on safe footing.');
         return true;
@@ -320,7 +326,6 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
     await waitForDaylightRecovery(action, bed, report, { protectCompanion, resumeEarly });
     start = await withCompanion(action, OVERWORLD, uuid);
   }
-  const camp = { x: bed[0] + 0.5, y: bed[1], z: bed[2] + 0.5 };
   const atCamp = pos => horizontalDistance(pos, camp) <= 4 && Math.abs(pos.y - bed[1]) <= 2;
   const campTiles = [];
   for (let x = bed[0] - 4; x <= bed[0] + 4; x++) {
@@ -332,7 +337,7 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
   }
   const travel = { visited: [], rejected: new Set(), uuid, nextCareCheck: 0, returning: true, nextOwnerMeal: 0,
     camp, campTiles, atCamp, careReturn: Boolean(report), protectCompanion, report, rejectedClimbs: new Set(),
-    walkTicks: report ? () => shortWalks ? 22 : 40 : undefined };
+    walkTicks: report ? () => pairedApproach ? 12 : shortWalks ? 22 : 40 : undefined };
   const nearby = trail.map(([x, y, z], index) => ({ index,
     range: Math.hypot(start.position.x - x - 0.5, start.position.y - y, start.position.z - z - 0.5) }))
     .filter(point => point.range <= 14).sort((a, b) => a.range - b.range)[0];
