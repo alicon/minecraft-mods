@@ -881,6 +881,8 @@ brakes on the bank, and check that the same living dog rejoins once there is
 a supported route. A second quarry case starts him on the recorded isolated
 shelf. He stays there until the uphill route is lowered into supported steps,
 then walks back to the owner with his health and identity intact.
+A separate native case ignites a nearby Creeper beside a healthy Mushroom
+and verifies that he reaches safe ground without taking damage from the blast.
 
 Flight and airborne-reload fetch tests declare a 16×16 horizontal arena. Their
 toys at relative x8 and cliff floor through x10 extend past Fabric's default

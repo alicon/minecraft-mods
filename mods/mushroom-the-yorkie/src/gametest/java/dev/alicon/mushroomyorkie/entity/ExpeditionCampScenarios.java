@@ -109,6 +109,31 @@ final class ExpeditionCampScenarios {
 		}
 	}
 
+	static void retreatsBeforeCreeperBlast(GameTestHelper helper) {
+		buildHostileArena(helper);
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(12.5, 1, 4.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 7, 1, 4);
+		dog.claimFor(owner);
+		var dogId = dog.getUUID();
+		var creeper = helper.spawn(EntityType.CREEPER, 8, 1, 4);
+		creeper.setNoAi(true);
+		var blast = creeper.position();
+		creeper.ignite();
+		helper.startSequence().thenExecuteAfter(9, () -> {
+			helper.assertTrue(dog.isHoldingExpeditionShelter() && dog.getHealth() == dog.getMaxHealth(),
+					"Mushroom did not react to the primed Creeper before damage");
+		}).thenWaitUntil(() -> helper.assertTrue(!creeper.isAlive(), "The primed Creeper did not explode"))
+				.thenExecuteAfter(8, () -> {
+					helper.assertTrue(dog.isAlive() && dog.isOwnedBy(owner) && dog.getUUID().equals(dogId)
+							&& dog.distanceToSqr(blast) >= 36 && dog.getHealth() == dog.getMaxHealth(),
+							"The original Mushroom did not clear the blast: " + dog.position() + ", health=" + dog.getHealth());
+					dog.discard();
+					helper.getLevel().getServer().getPlayerList().remove(owner);
+					helper.succeed();
+				});
+	}
+
 	static void narrowCrossing(GameTestHelper helper) {
 		int floor = 4;
 		int feet = floor + 1;

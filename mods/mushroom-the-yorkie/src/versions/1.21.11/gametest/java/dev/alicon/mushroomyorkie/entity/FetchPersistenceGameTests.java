@@ -118,6 +118,11 @@ public final class FetchPersistenceGameTests {
 		ExpeditionWoundedCampScenario.run(helper);
 	}
 
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 80)
+	public void expeditionDogRetreatsBeforeCreeperBlast(GameTestHelper helper) {
+		ExpeditionCampScenarios.retreatsBeforeCreeperBlast(helper);
+	}
+
 	/** A following dog pauses when both sides of a narrow bridge drop away. */
 	@GameTest(maxTicks = 180)
 	public void expeditionCrossesAfterWideningBridge(GameTestHelper helper) {
