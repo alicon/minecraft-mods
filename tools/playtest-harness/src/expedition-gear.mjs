@@ -249,14 +249,14 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
   const here = feet(player);
   const area = await action('get_blocks', { center: here, size: [13, 7, 13], format: 'json' });
   if (!area || area.stats?.unloadedChunks) return false;
-  const chooseStance = ([dx, dy, dz]) => {
+  const recallStances = ([dx, dy, dz]) => {
     const targets = area.cells.filter(({ x, y, z, b }) => {
       const fromOwner = Math.hypot(x - here[0], z - here[2]);
       const fromDog = Math.hypot(x + 0.5 - dx, y + 1 - dy, z + 0.5 - dz);
       return hasDrySupport(b) && Math.abs(y + 1 - here[1]) <= 1
         && fromDog >= 2.55 && fromDog <= 2.9 && fromOwner >= 2 && fromOwner <= 5;
     }).map(({ x, y, z }) => [x, y + 1, z]);
-    return targets.find(target => dryWaypoint(area.cells, here, [], target, 'surface',
+    return targets.filter(target => dryWaypoint(area.cells, here, [], target, 'surface',
       undefined, undefined, [target]));
   };
   const walkStance = async target => {
@@ -283,12 +283,16 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
     await verify('seated');
     // Mushroom can move between the first sighting and the Use input.
     const settled = await findDog();
-    const step = settled && chooseStance(settled.pos);
-    if (!step) return false;
-    triedWalk = true;
-    assert.ok(await walkStance(step), 'Could not reach the observed stay-and-recall practice spot');
-    await verify('waiting-at-distance');
-    exercisedRecall = await visible(action, dog.id);
+    if (!settled) return false;
+    // A valid walking route can still end with grass or terrain in the way.
+    for (const step of recallStances(settled.pos).slice(0, 3)) {
+      triedWalk = true;
+      if (!await walkStance(step)) continue;
+      await verify('waiting-at-distance');
+      if (!await visible(action, dog.id)) continue;
+      exercisedRecall = true;
+      break;
+    }
   } finally {
     if (triedWalk && !exercisedRecall) {
       assert.ok(await walkStance(here), 'Could not return to the first stance to release Mushroom from stay');

@@ -98,11 +98,13 @@ test('camp recall chooses the departure from where the original dog actually sit
       bed: [3, 64, 0], approach: [[7, 64, 0]], walk: [[12, 64, 0]] },
     { name: 'recall stance requires a turn', size: [3, 3], dogX: 0.5, seatedX: 0.5,
       walk: [[2, 64, 0], [2, 64, 2]] },
+    { name: 'grass occludes the first recall stance', size: [5, 3], originX: -2, dogX: 0.5, seatedX: 0.5,
+      blockedStance: [-2, 64, 2], clearStance: [2, 64, 2] },
   ];
   for (const layout of layouts) await t.test(layout.name, async () => {
     const [width, depth] = layout.size;
     const floor = Array.from({ length: width * depth }, (_, i) =>
-      ({ x: Math.floor(i / depth), y: 63, z: i % depth, b: 'minecraft:grass_block' }));
+      ({ x: Math.floor(i / depth) + (layout.originX ?? 0), y: 63, z: i % depth, b: 'minecraft:grass_block' }));
     const dog = { id: 17, uuid: 'original', health: 12, pos: [layout.dogX, 64, 0.5] };
     let x = 0;
     let z = 0;
@@ -114,7 +116,8 @@ test('camp recall chooses the departure from where the original dog actually sit
     const action = async (name, args) => {
       switch (name) {
         case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y: 64, z: z + 0.5 },
-          crosshair: { id: dog.id } };
+          crosshair: sitting && String(layout.blockedStance) === String([x, 64, z])
+            ? { type: 'block', block: 'minecraft:short_grass' } : { id: dog.id } };
         case 'get_entities':
           if (layout.waitForDog && !sawDog) {
             sawDog = true;
@@ -147,6 +150,12 @@ test('camp recall chooses the departure from where the original dog actually sit
     };
     assert.equal(await practiceCampRecall(action, dog.uuid, layout.bed ?? [0, 64, 0], async state => events.push(state)), true);
     assert.deepEqual(approaches, layout.approach ?? []);
+    if (layout.blockedStance) {
+      assert.ok(steps.some(step => String(step) === String(layout.blockedStance)));
+      assert.deepEqual(steps.at(-1), layout.clearStance);
+      assert.deepEqual(events.slice(-3), ['waiting-at-distance', 'recall input', 'followed']);
+      return;
+    }
     assert.deepEqual(steps, layout.walk);
     assert.deepEqual(events, [...(layout.approach ?? []).map(() => 'approach'), 'ready', 'stay input', 'seated', ...layout.walk.map(() => 'walk'),
       'waiting-at-distance', 'recall input', 'followed']);
