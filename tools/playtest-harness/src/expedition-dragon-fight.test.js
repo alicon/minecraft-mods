@@ -261,6 +261,39 @@ test('End water search prioritizes reachable sources and skips rejected position
   assert.deepEqual(chooseEndWater({ ...scan, waterSourcesOnly: undefined }, player, fountain, new Set()), farther);
 });
 
+test('a neutral Enderman beside the water route does not send the player back to the fountain', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const sword = { id: 'minecraft:diamond_sword', slot: 0 };
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 20,
+    gameTime: 300, position: { x: -12.44, y: 61, z: 10.5 }, threats: [], mainHand: sword };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const ground = Array.from({ length: 34 }, (_, i) => Array.from({ length: 21 }, (_, z) =>
+    ({ x: i - 36, y: 60, z, b: 'minecraft:end_stone' }))).flat();
+  const continued = new Error('Continued toward the water past the neutral Enderman');
+  let walks = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return walks ? { ...player, gameTime: 337, position: { x: -20.07, y: 61, z: 10.5 },
+      threats: [{ id: 36, type: 'minecraft:enderman', distance: 1.7, health: 34 }] } : player;
+    if (name === 'get_inventory') return { slots: [sword, { id: 'minecraft:bucket', slot: 1 }] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'scan_blocks') return { matches: args.blocks[0] === 'bedrock'
+      ? [{ name: 'minecraft:bedrock', positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }]
+      : [{ name: 'minecraft:water', positions: [[-28, 61, 10]] }], waterSourcesOnly: true };
+    if (name === 'go_to') {
+      if (!walks++) {
+        assert.ok(args.pos[0] < -12);
+        return { arrived: true, position: args.pos };
+      }
+      assert.ok(args.pos[0] < -20, `Turned back toward the fountain at ${args.pos}`);
+      throw continued;
+    }
+    assert.fail(`Unexpected action ${name}`);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { shootWhileFlying: true, nativeWaterLanding: true }),
+    error => error === continued);
+});
+
 test('leaving an Enderman refuge keeps the full bucket out of the working slot', async () => {
   const { refillEndBucket } = await import('./expedition-dragon-fight.mjs');
   const full = { id: 'minecraft:water_bucket', slot: 1 };

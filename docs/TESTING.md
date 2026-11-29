@@ -705,7 +705,8 @@ well fed, and on dry footing, it approaches a clear perch before breath
 spreads, even when arrows remain. It updates its aim during the draw from observed
 movement, prefers an exposed head at close range, and records a hit
 only after the native health reading drops. An Enderman attack interrupts
-the dragon fight so the player can take cover and recover.
+the dragon fight so the player can take cover and recover. The player looks
+down and continues toward water past neutral Endermen while refilling.
 
 Set `MUSHROOM_EXPEDITION_STAGE=eye-route` to replay using an Eye of Ender
 to choose a route. The disposable fixture supplies one eye, Mushroom, and

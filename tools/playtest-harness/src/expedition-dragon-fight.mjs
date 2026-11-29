@@ -411,7 +411,11 @@ export async function fightEndDragon(action, report, progress = {},
       await setTimeout(200);
       continue;
     }
-    if (nativeWaterLanding && player.onGround && player.health >= 14 && !player.threats?.some(threat => threat.distance < 6)
+    // The bridge lists neutral Endermen alongside active threats. The water
+    // route looks down, so only an Enderman that attacked interrupts it.
+    const waterThreat = player.threats?.some(threat => threat.distance < 6
+      && (threat.type !== ENDERMAN || threat.id === endermanAttacker && player.gameTime < refugeUntil));
+    if (nativeWaterLanding && player.onGround && player.health >= 14 && !waterThreat
         && (waterTarget || player.gameTime >= nextWaterSearch)) {
       const inventory = await action('get_inventory');
       if (inventory.slots.some(stack => stack.id === WATER_BUCKET)) {
