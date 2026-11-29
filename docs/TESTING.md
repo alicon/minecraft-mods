@@ -455,6 +455,7 @@ also apply the camera patch.
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-companion.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-smooth-camera.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-dragon-combat.patch"
+git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-companion-sleep.patch"
 ```
 
 With the dragon patch, a targeted entity query reports the dragon's current
@@ -483,6 +484,21 @@ footing so the player can eat while keeping one for Mushroom. On a Nether
 expedition, the player fits any harness or padded vest it can make from
 carried materials at camp, then gathers any missing gear before the portal
 trip. The server checks the earned iron pickaxe, bucket, shield, and original dog.
+
+The sleep-pose patch reads the same client flag that renders Mushroom curled
+up. Before a quarry climb, the controller can approach on checked dry blocks
+and use the normal empty-hand wake cue when the original dog is within reach.
+Run the focused nighttime check with the updated bridge JAR.
+
+```shell
+MUSHROOM_EXPEDITION_STAGE=quarry-wake \
+  sh scripts/run-mushroom-java-survival.sh /path/to/mc-agent-mcp-0.2.1-dev.jar
+```
+
+The fixture supplies a sheltered staircase and the original, already adopted
+dog. It waits for natural night sleep. The native server checks that the same
+living dog received the wake cue, remains in follow mode, and climbed to the
+entrance with the player.
 The controller packs spare sticks at the timber site if it can keep enough
 planks for the bed. A verified camp workbench and spare sticks cover a tool
 repair when there is too little carried wood for a portable table. When camp

@@ -85,7 +85,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			case "stronghold" -> STRONGHOLD_WINDOW_TICKS;
 			case "expedition" -> COMPLETE_WINDOW_TICKS;
 			case "end-kit", "defense", "feeding", "portal", "nether-supplies", "nether-distant-supplies", "shelter", "field-sleep", "equipment", "end-entry", "end-camp", "end-camp-route", "end-crystal", "generated-end-crystals",
-					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "quarry-care", "camp-return", "end-return", "reunion", "handoff-safety" -> 0;
+					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "quarry-care", "quarry-wake", "camp-return", "end-return", "reunion", "handoff-safety" -> 0;
 			default -> throw new AssertionError("Unknown expedition stage " + stage);
 		};
 		TestWorldSave save;
@@ -227,6 +227,10 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				}
 				if ("quarry-iron".equals(stage)) {
 					ExpeditionIronClientScenario.run(context, server, ownerId, status);
+					return;
+				}
+				if ("quarry-wake".equals(stage)) {
+					ExpeditionIronClientScenario.runWakeReturn(context, server, ownerId, status);
 					return;
 				}
 				if ("quarry-care".equals(stage)) {

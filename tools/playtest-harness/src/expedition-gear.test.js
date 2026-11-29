@@ -207,3 +207,39 @@ test('camp recall chooses the departure from where the original dog actually sit
       'waiting-at-distance', 'recall input', 'followed']);
   });
 });
+
+test('the quarry player wakes only the living original Mushroom with empty-hand Use', async () => {
+  const { wakeQuarryCompanion } = await import('./expedition-gear.mjs');
+  const owner = { inWorld: true, onGround: true, health: 20, threats: [] };
+  const original = { id: 42, uuid: 'original', health: 12, distance: 2, sleeping: true };
+  const checked = [];
+  for (const scenario of ['awake', 'unobserved', 'danger', 'obstructed', 'already-poked', 'sleeping']) {
+    const uses = [];
+    const dog = { ...original, sleeping: scenario === 'awake' ? false : scenario === 'unobserved' ? undefined : true };
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [{ ...original, id: 7, uuid: 'other' }, { ...dog }] };
+        case 'observe': return { ...owner, position: { x: 0.5, y: 64, z: 0.5 },
+          threats: scenario === 'danger' ? [{ distance: 6 }] : [],
+          crosshair: { id: scenario === 'obstructed' ? 7 : 42 } };
+        case 'get_blocks': return { stats: { unloadedChunks: true } };
+        case 'look': assert.equal(args.entityId, dog.id); return {};
+        case 'get_inventory': return stock();
+        case 'select_slot': assert.equal(args.slot, 0); return {};
+        case 'interact_entity':
+          assert.equal(args.entityId, dog.id);
+          assert.equal(dog.sleeping, true);
+          uses.push(args.entityId);
+          if (uses.length === (scenario === 'already-poked' ? 1 : 2)) dog.sleeping = false;
+          return { success: true };
+        default: assert.fail(`Unexpected ${name} in ${scenario}`);
+      }
+    };
+    const outcome = await wakeQuarryCompanion(action, original.uuid);
+    checked.push([scenario, Boolean(outcome), uses.length]);
+  }
+  assert.deepEqual(checked, [
+    ['awake', false, 0], ['unobserved', false, 0], ['danger', false, 0], ['obstructed', false, 0],
+    ['already-poked', true, 1], ['sleeping', true, 2],
+  ]);
+});

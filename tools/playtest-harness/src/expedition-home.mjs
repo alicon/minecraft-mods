@@ -1930,7 +1930,8 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
   return returnedFromWater && await settleOnDryStep(action, pos);
 }
 
-async function leaveQuarry(action, stairs, { chooseEscape, waitForCoaching }) {
+export async function leaveQuarry(action, stairs, { chooseEscape, waitForCoaching, prepareQuarryCompanion } = {}) {
+  await prepareQuarryCompanion?.();
   const entry = stairs[0];
   const reachedSurface = async () => {
     const player = await action('observe');

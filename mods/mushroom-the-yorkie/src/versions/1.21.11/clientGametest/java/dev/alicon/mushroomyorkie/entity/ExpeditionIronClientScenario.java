@@ -89,6 +89,59 @@ final class ExpeditionIronClientScenario {
 		}
 	}
 
+	static void runWakeReturn(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
+		var fixture = server.computeOnServer(minecraft -> {
+			var level = minecraft.overworld();
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			var entrance = owner.blockPosition().above(16);
+			var landing = entrance.east(3).below(3);
+			for (BlockPos pos : BlockPos.betweenClosed(entrance.offset(-6, -4, -4), entrance.offset(8, 4, 4))) {
+				int east = pos.getX() - entrance.getX();
+				int ground = entrance.getY() - 1 - Math.clamp(east, 0, 3);
+				boolean shelter = east >= 3 && (east == 8 || Math.abs(pos.getZ() - entrance.getZ()) == 4
+						|| pos.getY() == landing.getY() + 3);
+				level.setBlockAndUpdate(pos, (pos.getY() <= ground || shelter ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+			}
+			level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
+			level.setDayTime(15_000);
+			var playerPos = Vec3.atBottomCenterOf(landing);
+			owner.teleportTo(playerPos.x, playerPos.y, playerPos.z);
+			var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
+			dog.claimFor(owner);
+			dog.setPos(Vec3.atBottomCenterOf(landing.east(2)));
+			level.addFreshEntity(dog);
+			return new WakeFixture(entrance, landing, dog.getUUID(), dog.getId());
+		});
+		context.waitFor(client -> client.player.onGround() && client.player.blockPosition().equals(fixture.landing())
+				&& client.level.getEntity(fixture.runtimeId()) instanceof MushroomYorkieEntity dog && dog.isCurledUpSleeping());
+		var entrance = fixture.entrance();
+		Files.writeString(status.resolveSibling("quarry-wake-fixture"),
+				"{\"dog\":\"%s\",\"stairs\":[[%s],[%s],[%s]]}".formatted(fixture.dog(), entrance.toShortString(),
+						entrance.east().below().toShortString(), entrance.east(2).below(2).toShortString()));
+		Files.writeString(status, "ready");
+		for (int tick = 0; tick < 600; tick += 2) {
+			String result = Files.readString(status);
+			if ("finished".equals(result)) {
+				server.runOnServer(minecraft -> {
+					var owner = minecraft.getPlayerList().getPlayer(ownerId);
+					if (!(minecraft.overworld().getEntity(fixture.dog()) instanceof MushroomYorkieEntity dog)
+							|| !dog.isAlive() || !dog.isOwnedBy(owner) || dog.isOrderedToSit()
+							|| dog.isCurledUpSleeping() || dog.nightWakeTicks <= 0 || !owner.isAlive()
+							|| Math.min(owner.getY(), dog.getY()) < entrance.getY() || owner.distanceTo(dog) > 6) {
+						throw new AssertionError("Expected the native wake cue to bring the original dog above the quarry");
+					}
+				});
+				context.takeScreenshot("expedition-survival-quarry-wake");
+				System.out.printf("Expedition native quarry wake passed: original dog=%s climbed out alive%n", fixture.dog());
+				return;
+			}
+			if ("failed".equals(result)) break;
+			context.waitTicks(2);
+		}
+		context.takeScreenshot("expedition-survival-quarry-wake-failure");
+		throw new AssertionError("The native quarry wake did not finish");
+	}
+
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
 		var fixture = server.computeOnServer(minecraft -> {
 			var level = minecraft.overworld();
@@ -167,6 +220,9 @@ final class ExpeditionIronClientScenario {
 	}
 
 	private record Fixture(BlockPos start, List<BlockPos> ores, UUID dogId, int runtimeId) {
+	}
+
+	private record WakeFixture(BlockPos entrance, BlockPos landing, UUID dog, int runtimeId) {
 	}
 
 	private record CareFixture(BlockPos bed, BlockPos entrance, BlockPos step, BlockPos landing, UUID dog, int runtimeId) {

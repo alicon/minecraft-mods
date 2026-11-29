@@ -6,7 +6,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry,
+  breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
   ensurePlanks, hold, joinCompanionOnForagingFooting, packRecoveryMeal, placeBeside, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOut, timberScoutingRecovery, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
@@ -27,7 +27,7 @@ import {
   returnToCampWithCompanion, scoutByEye,
 } from './expedition-eye-route.mjs';
 import { COMPANION_WEARABLES, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
-  prepareCompanionGear } from './expedition-gear.mjs';
+  prepareCompanionGear, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { NETHER, OVERWORLD, netherRoundTrip, prepareNetherPortal, withCompanion } from './expedition-nether.mjs';
 
@@ -131,6 +131,7 @@ const milestoneObjectives = {
   'stronghold-approach': 'Measure two Eye of Ender bearings and reach the stronghold area with Mushroom.',
   'quarry-tools': 'Craft the starter kit, shovel soil, and switch to a pickaxe for stone.',
   'quarry-iron': 'Mine the iron below camp, return up the stairs, and make the expedition kit.',
+  'quarry-wake': 'Wake the original Mushroom on a safe quarry landing and climb out together.',
   'quarry-care': 'Feed the original Mushroom below the quarry entrance and bring him back to camp.',
 };
 
@@ -512,6 +513,20 @@ try {
     assert.ok(blockPosition(landing), 'The opening quarry stair could not be descended');
     await earnIronKit(action, craft, { bed: fixture.bed }, { resumeQuarry: stairs, resumeQuarryLanding: landing });
     assert.ok(await climbQuarry(action, stairs[0]), 'Could not return to camp with the earned iron kit');
+  } else if (stage === 'quarry-wake') {
+    const { dog, stairs } = JSON.parse(await readFile(join(dirname(statusFile), 'quarry-wake-fixture'), 'utf8'));
+    assert.ok(/^[\da-f-]{36}$/i.test(dog) && stairs.length === 3 && stairs.every(blockPosition));
+    companion = dog;
+    await leaveQuarry(action, stairs, {
+      prepareQuarryCompanion: async () => {
+        assert.ok(await wakeQuarryCompanion(action, dog), 'The original dog did not wake after the quarry Use inputs');
+      },
+    });
+    for (let check = 0; check < 20; check++) {
+      const view = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 8 });
+      if (view?.entities.some(entity => entity.uuid === dog && entity.pos[1] >= stairs[0][1] && entity.health > 0)) break;
+      await setTimeout(150);
+    }
   } else if (stage === 'quarry-care') {
     await runQuarryCare();
   } else await runExpedition(start, stage);
@@ -1046,6 +1061,14 @@ async function runExpedition(start, stage) {
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_regrouped',
         dog: together.uuid, position: together.pos, health: together.health, distance: together.distance }));
       await narrate('Result', 'The original Mushroom is nearby on reachable footing.');
+    };
+    policy.prepareQuarryCompanion = async () => {
+      const dog = await wakeQuarryCompanion(action, checkpoint.dog);
+      if (!dog) return;
+      lastCompanionPosition = dog.pos;
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'quarry_companion_woke',
+        dog: dog.uuid, position: dog.pos, health: dog.health }));
+      await narrate('Result', 'Woke the original Mushroom before climbing out of the quarry.');
     };
     policy.checkCompanion = async (player, canRegroup) => {
       const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 32 });
