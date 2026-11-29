@@ -4,7 +4,7 @@ import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import {
-  adoptAtNight, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
+  adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry,
   ensurePlanks, hold, packRecoveryMeal, placeBeside, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
@@ -1024,6 +1024,11 @@ async function runExpedition(start, stage) {
         || player.gameTime - (checkpoint.lastDogMealAt ?? checkpoint.gameTime) >= DOG_MEAL_INTERVAL)) return 'care';
       return null;
     };
+    policy.campCompanionCanWait = async player => {
+      const nearby = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 12 });
+      return nearby?.entities.some(dog => dog.uuid === checkpoint.dog && dog.health > 8 && dog.distance <= 12
+        && !dog.recentlyHurt && Math.abs(dog.pos[1] - player.position.y) <= 4);
+    };
     const regroupForCare = async player => {
       const nearby = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 32 });
       const dog = nearby?.entities.find(entity => entity.uuid === checkpoint.dog && entity.health > 0);
@@ -1193,7 +1198,13 @@ async function runExpedition(start, stage) {
     if (restoreAutoEat) await action('set_reflexes', { autoEat: false });
     try {
       if (!checkpoint.returningAfterCare && !checkpoint.quarry?.length) {
-        const companionStatus = await policy.checkCompanion(await action('observe'), true);
+        const atStart = await action('observe');
+        const upgraded = await craftCampIronPickaxe(action, craft, checkpoint.camp, atStart,
+          await action('get_inventory'), policy.campCompanionCanWait);
+        if (upgraded) {
+          await narrate('Result', 'Crafted an iron pickaxe at camp from the ore we brought back.');
+        }
+        const companionStatus = await policy.checkCompanion(upgraded ? await action('observe') : atStart, true);
         const quarryKit = await prepareQuarryCraftingAtCamp(action, craft, checkpoint.camp,
           checkpoint.timberSite ? restockWood : undefined);
         if (quarryKit === 'portable') {

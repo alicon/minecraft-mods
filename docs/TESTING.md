@@ -466,6 +466,9 @@ pickaxe, it can climb the existing stairs and return to camp with Mushroom
 in daylight, smelt the ore, and use the camp workbench before mining again.
 If a resumed quarry trip needs a replacement pickaxe, the player can use
 the earned iron at camp before reopening the staircase.
+When the player is safely beside the workbench with the materials on hand
+and the original Mushroom is nearby and healthy, the player finishes the
+pickaxe before leaving camp again to look for food.
 Collecting ore, crafting an upgrade, or reaching a new dry
 quarry stair renews the search's stall budget. Retracing known stairs and
 companion care alone leave that budget unchanged.

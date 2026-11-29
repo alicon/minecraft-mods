@@ -2455,6 +2455,15 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
         continue;
       }
     }
+    if (!stairs.length && policy.campCompanionCanWait && await craftCampIronPickaxe(
+      action, craft, { bed, table }, player, inventory, policy.campCompanionCanWait, visited,
+    )) {
+      await policy.reportScouting?.('Crafted an iron pickaxe at camp from the ore we brought back.');
+      plan = ironKitPlan(await action('get_inventory'), policy);
+      lastProgress = attempt + 1;
+      misses = 0;
+      continue;
+    }
     if (policy.checkCompanion && player.gameTime >= nextCompanionCheck) {
       nextCompanionCheck = player.gameTime + 40;
       const dogStatus = await policy.checkCompanion(player, !stairs.length);
@@ -2701,6 +2710,21 @@ function readyIronPickaxe(inventory, recipes) {
   const raw = count(inventory, RAW_IRON);
   return recipes.find(([item, cost]) => item === IRON_PICKAXE && ingots + raw >= cost
     && (ingots >= cost || count(inventory, FURNACE)));
+}
+
+export async function craftCampIronPickaxe(action, craft, { bed, table }, player, inventory, companionCanWait, visited = []) {
+  if (!table || !player?.onGround || player.inWater || !(player.health >= 14 && player.food >= 12)
+      || player.threats?.some(threat => threat.distance <= 8)
+      || Math.hypot(...feet(player).map((axis, index) => axis - bed[index])) > 6
+      || !count(inventory, SHIELD) || count(inventory, IRON_PICKAXE) || count(inventory, 'minecraft:stick') < 2) return false;
+  const ore = Math.max(0, 3 - count(inventory, IRON_INGOT));
+  if (ore && (count(inventory, RAW_IRON) < ore || !count(inventory, FURNACE)
+      || !(count(inventory, COAL) || count(inventory, CHARCOAL)))) return false;
+  if (!await companionCanWait(player)) return false;
+  const workbench = await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' });
+  if (!workbench?.cells?.some(block => block.b === 'minecraft:crafting_table')) return false;
+  await craftIronKit(action, craft, [[IRON_PICKAXE, 3]], ore, inventory, visited, true, table);
+  return true;
 }
 
 function ironKitPlan(inventory, { reserveIgnitionIron, makeIronSword, extraEndBucket }) {

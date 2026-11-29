@@ -3590,7 +3590,7 @@ test('a resumed quarry job uses the earned iron before looking for another stone
   assert.deepEqual(saved, [[]]);
 });
 
-test('the miner crafts an iron pickaxe from earned ore at the existing camp workbench', async () => {
+test('the miner crafts earned iron at camp before leaving again to forage', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const pick = 'minecraft:iron_pickaxe';
   const iron = 'minecraft:raw_iron';
@@ -3613,7 +3613,8 @@ test('the miner crafts an iron pickaxe from earned ore at the existing camp work
     switch (name) {
       case 'get_inventory': return { slots, mainHand: held };
       case 'observe':
-        return { inWorld: true, onGround: true, health: 20, food: 20, position: { x: 0.5, y: 1, z: 0.5 }, crosshair };
+        return { inWorld: true, onGround: true, health: 20, food: 13, gameTime: 6000,
+          position: { x: 0.5, y: 1, z: 0.5 }, crosshair };
       case 'get_blocks':
         if (args.size[0] === 1) {
           assert.deepEqual(args.center, tableAt);
@@ -3662,11 +3663,32 @@ test('the miner crafts an iron pickaxe from earned ore at the existing camp work
     if (item === pick) slots.find(stack => stack.id === ingot).count -= 3;
     slots.push({ id: item, count: amount, slot: slots.length, ...(item === pick ? { maxDamage: 250 } : {}) });
   };
-  await assert.rejects(earnIronKit(action, craft, { bed: [0, 1, 0], table: tableAt }), error => error === nextScoutingPass);
+  await assert.rejects(earnIronKit(action, craft, { bed: [0, 1, 0], table: tableAt }, {
+    campCompanionCanWait: async () => true,
+    async checkCompanion() {
+      assert.deepEqual(crafted, [pick], 'The healthy dog can wait next to the workbench before foraging');
+      return 'care';
+    },
+    async tendCompanion() { throw nextScoutingPass; },
+  }), error => error === nextScoutingPass);
   assert.deepEqual(crafted, [pick]);
   assert.equal(slots.find(stack => stack.id === iron)?.count, 0);
   assert.equal(slots.find(stack => stack.id === pick)?.count, 1);
   assert.equal(slots.find(stack => stack.id === furnace)?.count, 1);
+});
+
+test('an earned upgrade at camp waits when the companion needs immediate care', async () => {
+  const { craftCampIronPickaxe } = await import('./expedition-home.mjs');
+  const player = { onGround: true, health: 20, food: 13, position: { x: 0.5, y: 1, z: 0.5 } };
+  const inventory = { slots: [
+    { id: 'minecraft:iron_ingot', count: 3 },
+    { id: 'minecraft:stick', count: 2 },
+    { id: 'minecraft:shield', count: 1, slot: 40 },
+  ] };
+  const camp = { bed: [0, 1, 0], table: [2, 1, 0] };
+  const action = async name => assert.fail(`Started ${name} before urgent care`);
+  assert.equal(await craftCampIronPickaxe(action, async () => assert.fail('Crafted before urgent care'),
+    camp, player, inventory, async () => false), false);
 });
 
 test('a dry destination across water routes around the shore', async () => {
