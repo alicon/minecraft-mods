@@ -47,6 +47,12 @@ public final class VehicleWaterRestGameTests {
 		BoatBankEscapeScenarios.escapeBank(helper, null);
 	}
 
+	/** The original dog follows a Survival owner up dry steps from open water. */
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 450)
+	public void openWaterSwimmerReachesHighBank(GameTestHelper helper) {
+		HighBankSwimmingScenario.reachOwnerOnBank(helper);
+	}
+
 	/** Dry floating boat passengers retain their explicit sit order. */
 	@GameTest(template = "fabric-gametest-api-v1:empty", timeoutTicks = 40)
 	public void floatingBoatKeepsSit(GameTestHelper helper) {

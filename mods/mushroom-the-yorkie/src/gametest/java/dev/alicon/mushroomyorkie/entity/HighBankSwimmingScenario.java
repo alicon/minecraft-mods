@@ -1,0 +1,47 @@
+package dev.alicon.mushroomyorkie.entity;
+
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
+
+/** A surface swimmer should follow a Survival owner up a supported riverbank. */
+final class HighBankSwimmingScenario {
+	private HighBankSwimmingScenario() {
+	}
+
+	static void reachOwnerOnBank(GameTestHelper helper) {
+		for (int x = 0; x < 16; x++) {
+			for (int z = 0; z < 16; z++) {
+				boolean bank = x >= 9 || x == 0 || z == 0 || z == 15;
+				int height = x >= 11 ? Math.min(6, x - 7) : 3;
+				helper.setBlock(x, 0, z, Blocks.STONE);
+				for (int y = 1; y <= height; y++) {
+					helper.setBlock(x, y, z, bank ? Blocks.STONE : Blocks.WATER);
+				}
+			}
+		}
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(14.5D, 7.0D, 7.5D)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 4, 3, 7);
+		GameTestSeeds.apply(dog, "surface-high-bank");
+		dog.setPos(helper.absoluteVec(new Vec3(4.5D, 3.6D, 7.5D)));
+		dog.claimFor(owner);
+		helper.assertTrue(helper.getLevel().getFluidState(dog.blockPosition()).is(FluidTags.WATER),
+				"The original Mushroom must begin in open water");
+		helper.runAfterDelay(300, () -> {
+			try {
+				helper.assertTrue(dog.isAlive() && dog.isOwnedBy(owner) && dog.getHealth() == dog.getMaxHealth()
+								&& dog.onGround() && !dog.isInWater() && dog.distanceToSqr(owner) < 4.0D,
+						"Mushroom did not reach his Survival owner on the high bank: relative="
+								+ dog.position().subtract(owner.position()) + ", wet=" + dog.isInWater()
+								+ ", health=" + dog.getHealth());
+				helper.succeed();
+			} finally {
+				dog.discard();
+				helper.getLevel().getServer().getPlayerList().remove(owner);
+				owner.discard();
+			}
+		});
+	}
+}
