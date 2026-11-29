@@ -32,6 +32,7 @@ final class MushroomCampRetreatGoal extends Goal {
 	private static final double HOSTILE_DESTINATION_CLEARANCE_SQR = 36;
 	private static final double VISIBLE_THREAT_RANGE = 8;
 	private static final double VISIBLE_THREAT_RANGE_SQR = VISIBLE_THREAT_RANGE * VISIBLE_THREAT_RANGE;
+	private static final double VISIBLE_CREEPER_WARNING_SQR = 49;
 	private static final double BANK_STROKE_PER_TICK = 0.15;
 
 	private final MushroomYorkieEntity dog;
@@ -61,7 +62,7 @@ final class MushroomCampRetreatGoal extends Goal {
 		boolean woundedThreat = MushroomYorkieStateQueries.badlyHurt(this.dog) && attacker != null
 				&& this.dog.distanceToSqr(attacker) <= VISIBLE_THREAT_RANGE_SQR;
 		boolean danger = onMagma || (this.dog.hurtTime > 0 && (camp.anchor() != null || attackerNearby))
-				|| woundedThreat || isPrimedCreeper(attacker) && this.dog.distanceToSqr(attacker) <= VISIBLE_THREAT_RANGE_SQR
+				|| woundedThreat || this.creeperInWarningRange(attacker)
 				|| inBreath(this.breathAt(level), this.dog.position());
 		if (!camp.holding()) {
 			return danger;
@@ -228,13 +229,14 @@ final class MushroomCampRetreatGoal extends Goal {
 			this.retreatAttacker = null;
 		}
 		AABB range = this.dog.getBoundingBox().inflate(VISIBLE_THREAT_RANGE, 3, VISIBLE_THREAT_RANGE);
-		var primedCreeper = level.getEntitiesOfClass(Creeper.class, range, creeper -> isPrimedCreeper(creeper)
-				&& this.dog.distanceToSqr(creeper) <= VISIBLE_THREAT_RANGE_SQR
-				&& this.dog.getSensing().hasLineOfSight(creeper)).stream()
-				.min(Comparator.comparingDouble(creeper -> this.dog.distanceToSqr(creeper))).orElse(null);
-		if (primedCreeper != null) {
-			this.retreatAttacker = primedCreeper;
-			return primedCreeper;
+		// Warn before the fuse when the terrain puts Mushroom above a visible creeper.
+		var creeper = level.getEntitiesOfClass(Creeper.class, this.dog.getBoundingBox().inflate(VISIBLE_THREAT_RANGE),
+				candidate -> this.creeperInWarningRange(candidate) && this.dog.getSensing().hasLineOfSight(candidate))
+				.stream().min(Comparator.<Creeper>comparingInt(candidate -> isPrimedCreeper(candidate) ? 0 : 1)
+						.thenComparingDouble(this.dog::distanceToSqr)).orElse(null);
+		if (creeper != null) {
+			this.retreatAttacker = creeper;
+			return creeper;
 		}
 		if (MushroomYorkieStateQueries.badlyHurt(this.dog)) {
 			var nearbyThreat = level.getEntitiesOfClass(Monster.class, range, monster ->
@@ -248,6 +250,11 @@ final class MushroomCampRetreatGoal extends Goal {
 			}
 		}
 		return this.retreatAttacker;
+	}
+
+	private boolean creeperInWarningRange(LivingEntity entity) {
+		return entity instanceof Creeper && entity.isAlive()
+				&& this.dog.distanceToSqr(entity) <= (isPrimedCreeper(entity) ? VISIBLE_THREAT_RANGE_SQR : VISIBLE_CREEPER_WARNING_SQR);
 	}
 
 	private static boolean isPrimedCreeper(LivingEntity entity) {

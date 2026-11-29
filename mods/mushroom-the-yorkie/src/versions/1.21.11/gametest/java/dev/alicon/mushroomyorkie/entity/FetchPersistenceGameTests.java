@@ -139,6 +139,11 @@ public final class FetchPersistenceGameTests {
 		ExpeditionCampScenarios.retreatsBeforeCreeperBlast(helper);
 	}
 
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 120)
+	public void expeditionRetreatsFromVisibleCreeperOnLowerSlope(GameTestHelper helper) {
+		ExpeditionCreeperSlopeScenario.run(helper);
+	}
+
 	@GameTest
 	public void expeditionDogStaysWithOwnerPastDistantNetherMob(GameTestHelper helper) {
 		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
