@@ -372,7 +372,7 @@ function hasVisibleIron(ores, block, [x, y, z]) {
 // Each edge fits a standing player through two adjacent columns, including the lift for a step up.
 // Use the native movement controller for the resulting straight segment.
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
-    { allowTwoBlockDrop = false, avoidOverheadCover = false } = {}) {
+    { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
   const hazards = Array.isArray(avoid?.[0]) ? avoid : avoid ? [avoid] : [];
@@ -410,6 +410,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const supported = hasDrySupport(support) || preferredGround === 'stronghold'
           && (STRONGHOLD_STEPS.test(support ?? '') || INFESTED_STONE_BRICKS.test(support ?? ''));
         if (seen.has(key) || rejectedSteps.has(dryStepKey(pos, step)) || !supported
+            || (stayNear && (Math.abs(ty - stayNear.pos[1]) > 4
+              || distance([tx + 0.5, ty, tz + 0.5], stayNear.pos) > stayNear.distance))
             || (preferredGround === 'uphill' && ty < y)
             || (avoidOverheadCover && hasOverheadCover(tx, ty, tz))
             || (['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill'].includes(preferredGround) && /_(?:leaves|log)$/.test(support))

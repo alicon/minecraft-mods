@@ -282,7 +282,9 @@ follow a verified dry staircase down to it. If the pair gets separated, the
 player checks for the original dog at longer range and
 regroups before continuing to wait or travel. When the quarry opens into a
 cavern below the visible dog, the controller checks for an ascent before
-walking farther downhill. If mobs repeatedly interrupt the
+walking farther downhill. If the owner's route leaves Mushroom on the same
+footing, the return planner keeps its next route within reach until Mushroom
+moves. If mobs repeatedly interrupt the
 approach at night while Mushroom is visible and healthy, the player seeks a
 bed or cover and resumes at daylight. The wait ends early if the dog catches
 up, is injured, or goes out of sight. A player in water swims to a verified dry

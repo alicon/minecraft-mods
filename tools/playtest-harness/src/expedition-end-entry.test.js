@@ -568,6 +568,49 @@ test('the replacement kit brings wood and the original Mushroom back from the kn
   assert.ok(Math.abs(position.x - 0.5) <= 4, 'The player did not bring the wood back to the workbench');
 });
 
+test('a care return chooses another climb after the first ledge separates Mushroom', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const bed = [26, 67, 0];
+  const ground = [
+    cell(0, 63, 0, 'stone'), cell(1, 64, 0, 'stone'), cell(2, 65, 0, 'stone'), cell(3, 66, 0, 'stone'),
+    cell(4, 66, 0, 'stone'), cell(5, 66, 0, 'stone'),
+    cell(0, 63, 1, 'stone'), cell(0, 63, 2, 'stone'),
+    ...Array.from({ length: 27 }, (_, x) => cell(x, Math.max(63, Math.min(66, x + 49)), -1, 'stone')),
+  ];
+  let position = { x: 0.5, y: 64, z: 0.5 };
+  let highLedgeVisits = 0;
+  let pairedRoute = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+        food: 20, position, timeOfDay: 3_000, gameTime: 3_000 };
+      case 'get_entities': {
+        const pos = pairedRoute ? [position.x - 1, position.y, position.z] : [0.5, 62, 2.5];
+        return { entities: [{ uuid: 'original', health: 12, pos,
+          distance: Math.hypot(position.x - pos[0], position.y - pos[1], position.z - pos[2]) }] };
+      }
+      case 'get_blocks': return { cells: ground };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        if (z === 0 && y === 67) {
+          assert.equal(++highLedgeVisits, 1, 'The controller repeated the same climb while Mushroom stayed below');
+        }
+        if (z === -1) {
+          assert.equal(highLedgeVisits, 1, 'The first climb must separate the dog before trying the alternate route');
+          pairedRoute = true;
+        }
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: [position.x, y, position.z] };
+      }
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const result = await returnToCampWithCompanion(action, 'original', bed, [], { report: async () => {} });
+  assert.ok(pairedRoute);
+  assert.equal(result.dog.uuid, 'original');
+  assert.equal(result.dog.health, 12);
+});
+
 test('a nighttime care return turns back to an injured dog beyond the ordinary survey radius', async () => {
   const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
   const bed = [50, 64, 0];
