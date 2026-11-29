@@ -830,6 +830,45 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
   assert.deepEqual(ascents, [62, 63, 64]);
 });
 
+test('the emergency dugout clears the short grass that hides its first dirt block', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const position = { x: -373.494, y: 64, z: 243.5 };
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 10_532, position };
+  const surface = [-374, 64, 243];
+  const floor = [-374, 63, 243];
+  const terrain = [cell(...surface, 'short_grass')];
+  for (let x = -377; x <= -371; x++) {
+    for (let z = 240; z <= 246; z++) {
+      for (let y = 60; y < 64; y++) terrain.push(cell(x, y, z, y === 63 ? 'grass_block' : 'dirt'));
+    }
+  }
+  const attempted = [];
+  let aim;
+  let grass = true;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells: terrain };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:oak_planks', count: 4 }] };
+      case 'look': aim = args.at; return {};
+      case 'observe': return { ...player, crosshair: {
+        type: 'block', pos: grass ? surface : aim, block: grass ? 'minecraft:short_grass' : 'minecraft:grass_block',
+      } };
+      case 'break_block':
+        attempted.push(args.pos);
+        if (grass) {
+          assert.deepEqual(args.pos, surface);
+          grass = false;
+          return { broken: true };
+        }
+        assert.deepEqual(args.pos, floor);
+        return { broken: false, reason: 'interrupted: defending against minecraft:zombie' };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await shelterUnderRangedFire(action, player), false);
+  assert.deepEqual(attempted, [surface, floor]);
+});
+
 test('a creeper at fourteen blocks diverts the next scouting walk before the fuse', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const player = { position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 5_850, health: 16,

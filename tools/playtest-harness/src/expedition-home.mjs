@@ -1997,9 +1997,14 @@ export async function shelterUnderRangedFire(action, player, { report, waitThrou
     await action('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true, ticks: 2 });
     aligned = await action('observe');
   }
-  const surfaceCover = volume.cells.some(({ x, y, z, b }) => x === here[0] && y === here[1] && z === here[2]
-    && ['minecraft:leaf_litter', 'minecraft:snow'].includes(b));
-  if (surfaceCover && !(await breakVisible(action, here))?.broken) return false;
+  const [surfaceX, surfaceY, surfaceZ] = here;
+  const surfaceCover = volume.cells.find(({ x, y, z }) => x === surfaceX && y === surfaceY && z === surfaceZ)?.b;
+  const upperCover = volume.cells.some(({ x, y, z, b }) => x === surfaceX && y === surfaceY + 1 && z === surfaceZ
+    && b === surfaceCover && /^minecraft:(?:tall_grass|large_fern)$/.test(b));
+  if (/^minecraft:(?:leaf_litter|snow|short_grass|tall_grass|fern|large_fern)$/.test(surfaceCover ?? '')) {
+    const cover = upperCover ? [surfaceX, surfaceY + 1, surfaceZ] : here;
+    if (!(await breakVisible(action, cover))?.broken) return false;
+  }
   const settle = landing => settleOnDryStep(action, landing, setTimeout, false, player.health);
   for (const block of plan.dig) {
     const removed = await breakVisible(action, block);
