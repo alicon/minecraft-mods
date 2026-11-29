@@ -570,6 +570,41 @@ test('a successful two-tile sheep loop retraces dry ground and defers the statio
   assert.ok(scouting.some(message => message.startsWith('The route keeps returning')));
 });
 
+test('a scout with mixed wool retraces dry ground when it loops after losing sight of the flock', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const floor = Array.from({ length: 24 }, (_, i) => cell(80 + i, 62, 41, 'grass_block'));
+  const observedTrail = [[86, 64, 41], ...Array.from({ length: 8 }, (_, i) => [97 + i % 2, 63, 41])];
+  let x = 97;
+  let escaped = false;
+  const scouting = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        return { slots: [{ id: 'minecraft:white_wool', count: escaped ? 3 : 2 },
+          { id: 'minecraft:black_wool', count: 2 }, { id: 'minecraft:mutton', count: 7 }] };
+      case 'observe':
+        return { inWorld: true, onGround: true, position: { x: x + 0.5, y: 63, z: 41.5 }, health: 20, food: 17 };
+      case 'get_entities':
+        assert.equal(args.type, 'sheep');
+        return { entities: [] };
+      case 'get_blocks':
+        return { cells: floor };
+      case 'go_to':
+        assert.ok(scouting.some(message => message.startsWith('The route keeps returning')),
+          'A successful two-tile bounce needs a change of plan even when the flock is out of sight');
+        assert.ok(args.pos[0] < 97, 'Retrace toward the last distinct patch of dry ground');
+        x = args.pos[0];
+        escaped = x <= 89;
+        return { arrived: true, position: [x + 0.5, 63, 41.5] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, () => assert.fail('A dry path leads out of the patch'),
+    () => assert.fail('Retracing an observed route needs no model decision'), undefined,
+    message => scouting.push(message), observedTrail), 'white');
+  assert.ok(escaped);
+});
+
 test('an observed closer approach makes a previously deferred stationary sheep eligible again', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const stalledTrail = [[-11, 64, 0], ...Array.from({ length: 8 }, (_, i) => [i % 2, 64, 0])];

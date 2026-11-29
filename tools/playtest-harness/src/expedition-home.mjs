@@ -631,10 +631,10 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     const tile = feet(here);
     if (here.onGround && !here.inWater) {
       scoutingTrail.push(tile);
-      if (target?.distance > 6 && (target === sheep || BACKUP_MEAT[target.type])) {
+      if (!target || (target.distance > 6 && (target === sheep || BACKUP_MEAT[target.type]))) {
         detour = woolScoutDetour(scoutingTrail);
         if (detour) {
-          deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
+          if (target) deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
           scoutingTrail.length = 0;
           await reportScouting?.('The route keeps returning to the same ground. Retracing a dry way out before resuming the search.');
           continue;
