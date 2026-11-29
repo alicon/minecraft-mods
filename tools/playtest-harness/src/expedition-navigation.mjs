@@ -80,7 +80,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
   return { surface, waypoint: requireContinuation ? null : isolatedBank ?? null };
 }
 
-export function canopyLanding(cells, [x, y, z], health) {
+export function canopyLanding(cells, [x, y, z], health, { starterRecovery = false } = {}) {
   const blocks = cells.filter(cell => cell.x === x && cell.z === z);
   const support = blocks.find(cell => cell.y === y - 1);
   if (!/_(?:leaves|log)$/.test(support?.b ?? '')) return null;
@@ -93,9 +93,10 @@ export function canopyLanding(cells, [x, y, z], health) {
   if (!floor || !hasDrySupport(floor.b)) return null;
   const landingY = floor.y + 1;
   const drop = y - landingY;
-  // A full-health starter can take a short drop when loot is directly
-  // below the canopy. Keep the no-fall-damage limit when already hurt.
-  return drop <= (health >= 18 ? 4 : 3) ? [x, landingY, z] : null;
+  // Leave an isolated spawn canopy only after checking the drop to real ground.
+  const strandedAtFullHealth = starterRecovery && health >= 20 && !/_(?:leaves|log)$/.test(floor.b);
+  const limit = strandedAtFullHealth ? 6 : health >= 18 ? 4 : 3;
+  return drop <= limit ? [x, landingY, z] : null;
 }
 
 export function hasPlacedBed(cells, [x, y, z], item) {

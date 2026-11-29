@@ -366,6 +366,20 @@ test('canopy drops are measured to the top of the landing block and reject hazar
   assert.equal(canopyLanding([support, floor, cell(160, 75, 161, 'water')], start, 20), null);
 });
 
+test('a stranded full-health starter can drop from the spawn canopy to a verified forest floor', async () => {
+  const { canopyLanding } = await import('./expedition-navigation.mjs');
+  const start = [0, 80, 21];
+  const leaves = cell(0, 79, 21, 'oak_leaves');
+  const grass = cell(0, 73, 21);
+  const litter = cell(0, 74, 21, 'leaf_litter');
+  const recovery = { starterRecovery: true };
+  assert.equal(canopyLanding([leaves, grass, litter], start, 20), null);
+  assert.deepEqual(canopyLanding([leaves, grass, litter], start, 20, recovery), [0, 74, 21]);
+  assert.equal(canopyLanding([leaves, grass, litter], start, 17, recovery), null);
+  assert.equal(canopyLanding([leaves, grass, cell(0, 74, 21, 'water')], start, 20, recovery), null);
+  assert.equal(canopyLanding([leaves, { ...grass, y: 72 }], start, 20, recovery), null);
+});
+
 test('a full-health starter can leave spruce leaves over a snowy forest floor', async () => {
   const { canopyLanding } = await import('./expedition-navigation.mjs');
   const start = [0, 74, -1];

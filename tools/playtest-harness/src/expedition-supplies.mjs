@@ -239,12 +239,15 @@ async function craft(item, count) {
   await narrate('Action', `Crafted ${result.crafted} × ${item.split(':').at(-1).replaceAll('_', ' ')}.`);
 }
 
-async function descendFromCanopy(player) {
+async function descendFromCanopy(player, { starterRecovery = false } = {}) {
   if (!player?.inWorld || !player.onGround || player.health < 8 || player.inWater) return null;
+  if (starterRecovery && (player.health < 20 || player.timeOfDay >= 11500
+      || player.threats?.some(threat => threat.distance <= 12))) return null;
   const feet = [player.position.x, player.position.y, player.position.z].map(Math.floor);
   const [x, y, z] = feet;
-  const column = await action('get_blocks', { center: [x, y - 2, z], size: [1, 7, 1], format: 'json' });
-  const landing = canopyLanding(column?.cells ?? [], feet, player.health);
+  const column = await action('get_blocks', { center: [x, y - (starterRecovery ? 3 : 2), z],
+    size: [1, starterRecovery ? 11 : 7, 1], format: 'json' });
+  const landing = canopyLanding(column?.cells ?? [], feet, player.health, { starterRecovery });
   if (!landing) return null;
   // The player is wider than a point. Center over the checked column so
   // the edge of a neighboring leaf does not catch the fall.
@@ -1782,8 +1785,15 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
         const chooseAnotherRoute = (lookElsewhere && walksWithoutTimber === 0)
           || (sustainedSearch && walksWithoutTimber % 12 === 0);
         const chooseRoute = chooseAnotherRoute ? chooseTimberRoute : undefined;
-        await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, undefined, 90,
+        const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, undefined, 90,
           { allowTwoBlockDrop: sustainedSearch, avoidOverheadCover: !target });
+        if (!moved && !companion) {
+          const landing = await descendFromCanopy(await action('observe'), { starterRecovery: true });
+          if (landing) {
+            positionAtStart = landing;
+            continue;
+          }
+        }
         walksWithoutTimber = target ? 0 : walksWithoutTimber + 1;
       }
     }
