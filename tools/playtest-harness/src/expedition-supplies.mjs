@@ -1718,11 +1718,15 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
           await cutScoutingFoothold(action, await action('observe'), ascent);
         }
       } else {
-        const terrain = !target && y >= 96 ? 'downhill' : 'surface';
-        const chooseRoute = !target && walksWithoutTimber >= 12 ? chooseTimberRoute : undefined;
-        const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute);
-        if (target || chooseRoute) walksWithoutTimber = 0;
-        else if (moved && chooseTimberRoute) walksWithoutTimber++;
+        const sustainedSearch = !target && walksWithoutTimber >= 12;
+        if (sustainedSearch && walksWithoutTimber === 12) {
+          await narrate('Decision', 'No timber in sight. Look for a dry way downhill toward new terrain.');
+        }
+        const terrain = !target && (y >= 96 || sustainedSearch) ? 'downhill' : 'surface';
+        const chooseRoute = sustainedSearch && walksWithoutTimber % 12 === 0 ? chooseTimberRoute : undefined;
+        await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, undefined, 90,
+          { allowTwoBlockDrop: sustainedSearch });
+        walksWithoutTimber = target ? 0 : walksWithoutTimber + 1;
       }
     }
     positionAtStart = await action('observe');

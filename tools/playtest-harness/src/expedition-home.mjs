@@ -271,14 +271,15 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
 }
 
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
-  chooseRoute, avoid, maxTicks = 90, { volume: observed, exactTargets, onBlocked } = {}) {
+  chooseRoute, avoid, maxTicks = 90, { volume: observed, exactTargets, onBlocked, allowTwoBlockDrop } = {}) {
   const center = feet(player);
   if (preferredGround === 'stronghold' && player.onGround) center[1] = Math.ceil(player.position.y);
   const width = preferredGround || chooseRoute ? 23 : 17;
   const height = ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill'].includes(preferredGround) ? 15 : 9;
   const volume = observed ?? await action('get_blocks', { center, size: [width, height, width], format: 'json' });
   if (!volume) return false;
-  let pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets);
+  const footing = { allowTwoBlockDrop };
+  let pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
   if ((avoid || exactTargets) && !pos) return false;
   const repeated = visited.filter(tile => tile.every((coordinate, axis) => coordinate === center[axis])).length > 2;
   if (!exactTargets && (!pos || repeated)) {
@@ -304,7 +305,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
         surface: volume.cells.find(cell => cell.x === x && cell.y === y - 1 && cell.z === z)?.b,
       });
       exits.add(dryStepKey(center, route));
-      route = dryWaypoint(volume.cells, center, visited, destination, preferredGround, exits, avoid);
+      route = dryWaypoint(volume.cells, center, visited, destination, preferredGround, exits, avoid, undefined, footing);
     }
     pos = (await chooseRoute(player, routes, destination)).pos;
   }

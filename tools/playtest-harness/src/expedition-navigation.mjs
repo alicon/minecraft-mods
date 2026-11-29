@@ -367,7 +367,8 @@ function hasVisibleIron(ores, block, [x, y, z]) {
 
 // Each edge fits a standing player through two adjacent columns, including the lift for a step up.
 // Use the native movement controller for the resulting straight segment.
-export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets) {
+export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
+    { allowTwoBlockDrop = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
   const hazards = Array.isArray(avoid?.[0]) ? avoid : avoid ? [avoid] : [];
@@ -392,7 +393,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     for (const [dx, dz] of CARDINAL) {
       const tx = x + dx;
       const tz = z + dz;
-      for (const ty of [y, y + 1, y - 1]) {
+      const heights = allowTwoBlockDrop ? [y, y + 1, y - 1, y - 2] : [y, y + 1, y - 1];
+      for (const ty of heights) {
         const step = [tx, ty, tz];
         const key = step.join(',');
         const support = block(tx, ty - 1, tz);
@@ -405,7 +407,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             || (hazards.length && clearance(step) <= clearance(pos))
             || (!gap(feet) && feet !== 'minecraft:snow') || !gap(block(tx, ty + 1, tz))
             || (ty > y && !gap(block(x, ty + 1, z)))
-            || (ty < y && !gap(block(tx, y + 1, tz)))) continue;
+            || (ty < y && !gap(block(tx, y + 1, tz)))
+            || (ty === y - 2 && !gap(block(tx, y, tz)))) continue;
         seen.add(key);
         const route = [...path, step];
         const routeRepeatCost = repeatCost + Math.min(12, visits.get(`${tx},${tz}`) ?? 0);

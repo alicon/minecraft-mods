@@ -56,6 +56,19 @@ test('a badlands spawn can follow its solid colored terracotta shelf', async () 
   assert.deepEqual(dryWaypoint(shelf, [0, 89, 0], [], [3, 89, 0], 'surface'), [3, 89, 0]);
 });
 
+test('a timber scout can step down two blocks when the full drop is clear', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [8, 89, 0];
+  const lower = [9, 87, 0];
+  const shelf = [cell(8, 88, 0, 'light_gray_terracotta'), cell(9, 86, 0, 'red_terracotta')];
+  const plan = cells => dryWaypoint(cells, start, [], lower, 'downhill', new Set(), undefined, undefined,
+    { allowTwoBlockDrop: true });
+  assert.equal(dryWaypoint(shelf, start, [], lower, 'downhill'), null);
+  assert.deepEqual(plan(shelf), lower);
+  assert.equal(plan([...shelf, cell(9, 89, 0, 'terracotta'), cell(9, 90, 0, 'terracotta')]), null);
+  assert.equal(plan([shelf[0], cell(9, 85, 0, 'red_terracotta')]), null);
+});
+
 test('a water exit follows the surface around a cliff to a dry supporting block', async () => {
   const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
   const basin = [cell(0, 59, 0, 'water'), cell(0, 60, 0, 'water'), cell(0, 61, 0, 'water'), cell(0, 62, 0, 'water'),
