@@ -13,6 +13,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.phys.Vec3;
 
 final class ExpeditionCampScenarios {
@@ -407,6 +408,38 @@ final class ExpeditionCampScenarios {
 					helper.getLevel().getServer().getPlayerList().remove(owner);
 					helper.succeed();
 				});
+	}
+
+	static void snowShelfDoesNotCatchAFall(GameTestHelper helper) {
+		for (int x = 1; x <= 4; x++) {
+			for (int z = 2; z <= 4; z++) {
+				helper.setBlock(x, x < 3 ? 5 : 1, z, Blocks.STONE);
+				if (x >= 3) {
+					helper.setBlock(x, 2, z, Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 7));
+				}
+			}
+		}
+		var level = helper.getLevel();
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 1, 6, 3);
+		dog.claimFor(owner);
+		dog.setHealth(1.0F);
+		owner.setPos(helper.absoluteVec(new Vec3(4.5, 2.875, 3.5)));
+		var brink = helper.absoluteVec(new Vec3(2.83, 6, 3.5));
+		var overSnow = helper.absoluteVec(new Vec3(3.45, 6, 3.5));
+		helper.startSequence().thenExecute(() -> {
+			dog.setPos(brink);
+			dog.setOnGround(true);
+			dog.move(MoverType.SELF, overSnow.subtract(brink).add(0, -0.08, 0));
+			helper.assertTrue(dog.position().subtract(brink).horizontalDistanceSqr() < 0.01
+					&& dog.lastWarnedTrailStep != null, "Mushroom mistook thin snow below a drop for a safe landing");
+		}).thenExecuteAfter(8, () -> {
+			helper.assertTrue(dog.isAlive() && dog.getHealth() == 1.0F && dog.getY() >= brink.y - 0.05,
+					"The expedition dog fell from the snowy shelf");
+			dog.discard();
+			level.getServer().getPlayerList().remove(owner);
+			helper.succeed();
+		});
 	}
 
 	static void airborneStrideBelowOverhang(GameTestHelper helper) {

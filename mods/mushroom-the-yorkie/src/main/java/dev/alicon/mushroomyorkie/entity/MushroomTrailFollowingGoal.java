@@ -83,15 +83,15 @@ final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
 		if (owner == null) {
 			return movement;
 		}
-		double y = this.dog.getY();
-		// An airborne dog can pass under the block above its feet. That block cannot catch the fall.
-		double footY = this.dog.onGround() ? Math.ceil(y - 1.0E-4) : Math.floor(y);
-		BlockPos here = BlockPos.containing(this.dog.getX(), footY, this.dog.getZ());
-		BlockPos ahead = BlockPos.containing(this.dog.getX() + movement.x, footY, this.dog.getZ() + movement.z);
-		if (here.equals(ahead) || MushroomExpeditionFooting.hasSafeLanding(level, ahead)
-				|| !MushroomExpeditionFooting.hasSafeLanding(level, here)) {
+		double x = this.dog.getX();
+		double footY = this.dog.getY();
+		double z = this.dog.getZ();
+		double fallDistance = this.dog.onGround() ? 0.0D : this.dog.fallDistance;
+		if (MushroomExpeditionFooting.hasSafeStrideLanding(level, x + movement.x, footY, z + movement.z, fallDistance)
+				|| !MushroomExpeditionFooting.hasSafeStrideLanding(level, x, footY, z, fallDistance)) {
 			return movement;
 		}
+		BlockPos ahead = BlockPos.containing(x + movement.x, footY, z + movement.z);
 		this.blockedStep = ahead;
 		this.ownerAtWarning = owner.position();
 		warn(this.dog, level, owner, ahead);

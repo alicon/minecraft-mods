@@ -9,6 +9,9 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 final class MushroomExpeditionFooting {
+	private static final double SAFE_DROP = 3.0D;
+	private static final double COLLISION_EPSILON = 1.0E-4D;
+
 	private MushroomExpeditionFooting() {
 	}
 
@@ -56,6 +59,33 @@ final class MushroomExpeditionFooting {
 			}
 			if (state.getFluidState().is(FluidTags.WATER) || !state.getCollisionShape(level, pos).isEmpty()) {
 				return true;
+			}
+		}
+		return false;
+	}
+
+	static boolean hasSafeStrideLanding(ServerLevel level, double x, double footY, double z, double fallDistance) {
+		BlockPos column = BlockPos.containing(x, footY, z);
+		if (!level.hasChunkAt(column)) {
+			return false;
+		}
+		double minimumTop = footY - Math.max(0.0D, SAFE_DROP - fallDistance) - COLLISION_EPSILON;
+		double localX = x - column.getX();
+		double localZ = z - column.getZ();
+		// A thin layer of snow or a partial block can be in the right cell and still be too low.
+		for (BlockPos pos = column; pos.getY() + 2 >= minimumTop; pos = pos.below()) {
+			var state = level.getBlockState(pos);
+			if (dangerousBlock(level, pos)) {
+				return false;
+			}
+			if (state.getFluidState().is(FluidTags.WATER) && pos.getY() + 1 >= minimumTop) {
+				return true;
+			}
+			for (var box : state.getCollisionShape(level, pos).toAabbs()) {
+				if (localX >= box.minX && localX <= box.maxX && localZ >= box.minZ && localZ <= box.maxZ
+						&& pos.getY() + box.minY <= footY + COLLISION_EPSILON && pos.getY() + box.maxY >= minimumTop) {
+					return true;
+				}
 			}
 		}
 		return false;
