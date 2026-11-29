@@ -6,7 +6,7 @@ const TABLE_COVER = /:(?:short_grass|tall_grass|fern|large_fern|dead_bush|dandel
 const QUARRY_BLOCK = /^minecraft:(?:grass_block|dirt|coarse_dirt|podzol|stone|andesite|diorite|granite|deepslate|smooth_basalt|(?:deepslate_)?(?:coal|iron)_ore)$/;
 const QUARRY_HAZARD = /^minecraft:(?:water|lava|powder_snow|.*sand|gravel)$/;
 export const SCOUTING_ROCK = /^minecraft:(?:stone|andesite|diorite|granite|deepslate)$/;
-const SHELTER_BLOCK = /^minecraft:(?:dirt|grass_block|stone|cobblestone|granite|diorite|andesite|deepslate|end_stone|end_stone_bricks|obsidian|netherrack|blackstone|nether_bricks)$/;
+const SHELTER_BLOCK = /^minecraft:(?:dirt|grass_block|stone|cobblestone|granite|diorite|andesite|deepslate|end_stone|end_stone_bricks|obsidian|netherrack|blackstone|nether_bricks|snow_block)$/;
 const MAX_WALK_SEGMENT = 10;
 const IRON_ORE = /^minecraft:(?:deepslate_)?iron_ore$/;
 export const STRONGHOLD_MASONRY = /^minecraft:(?:(?:cracked_|mossy_|chiseled_)?stone_bricks|(?:mossy_)?stone_brick_stairs)$/;
@@ -194,8 +194,9 @@ export function nearestCover(cells, start) {
 export function planEmergencyDugout(cells, [x, y, z]) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const block = pos => blocks.get(String(pos));
+  const canClear = id => QUARRY_BLOCK.test(id ?? '') || id === 'minecraft:snow_block' || id === 'minecraft:snow';
   const dig = [1, 2, 3].map(depth => [x, y - depth, z]);
-  if (!dig.every(pos => QUARRY_BLOCK.test(block(pos) ?? ''))
+  if (!dig.every(pos => canClear(block(pos)))
       || !SHELTER_BLOCK.test(block([x, y - 4, z]) ?? '')
       || !CARDINAL.every(([dx, dz]) => dig.every(([, height]) =>
         SHELTER_BLOCK.test(block([x + dx, height, z + dz]) ?? '')))) return null;
@@ -210,7 +211,7 @@ export function planEmergencyDugout(cells, [x, y, z]) {
       const [lx, ly, lz] = landing;
       const footprint = [[lx, ly - 1, lz], landing, [lx, ly + 1, lz], [previous[0], ly + 1, previous[2]]];
       if (!SHELTER_BLOCK.test(block(footprint[0]) ?? '')
-          || footprint.slice(1).some(pos => !gap(block(pos)) && !QUARRY_BLOCK.test(block(pos) ?? ''))) break;
+          || footprint.slice(1).some(pos => !gap(block(pos)) && !canClear(block(pos)))) break;
       const clear = footprint.slice(1).filter(pos => !opened.has(String(pos)) && !gap(block(pos)));
       if (clear.some(([bx, by, bz]) => exposedNeighbors
         .some(([ox, oy, oz]) => QUARRY_HAZARD.test(block([bx + ox, by + oy, bz + oz]) ?? '')))) break;

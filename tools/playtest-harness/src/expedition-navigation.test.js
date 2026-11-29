@@ -717,6 +717,22 @@ test('an emergency dugout requires solid ground and leaves a three-step exit aft
   assert.equal(planEmergencyDugout(flooded, [0, 64, 0]), null);
 });
 
+test('an emergency dugout can use solid snow but rejects a powder snow wall', async () => {
+  const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
+  const terrain = [];
+  for (let x = -3; x <= 3; x++) {
+    for (let z = -3; z <= 3; z++) {
+      for (let y = 60; y < 64; y++) terrain.push(cell(x, y, z, y > 61 ? 'snow_block' : 'stone'));
+    }
+  }
+  const plan = planEmergencyDugout(terrain, [0, 64, 0]);
+  assert.deepEqual(plan?.dig, [[0, 63, 0], [0, 62, 0], [0, 61, 0]]);
+  assert.deepEqual(plan.exit.at(-1).landing, [3, 64, 0]);
+  const powder = terrain.map(block => block.x === -1 && block.z === 0 && block.y === 62
+    ? cell(-1, 62, 0, 'powder_snow') : block);
+  assert.equal(planEmergencyDugout(powder, [0, 64, 0]), null);
+});
+
 test('a zombie can interrupt the first dugout cut before shelter is retried from safe footing', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();

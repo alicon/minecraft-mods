@@ -1934,7 +1934,8 @@ export async function shelterUnderRangedFire(action, player) {
   const plan = volume && !volume.stats?.unloadedChunks && planEmergencyDugout(volume.cells, here);
   if (!plan) return false;
   const stock = await action('get_inventory');
-  const material = [COBBLESTONE, 'minecraft:dirt'].find(item => count(stock, item) > 0);
+  const material = [COBBLESTONE, 'minecraft:dirt'].find(item => count(stock, item) > 0)
+    ?? stock.slots.find(stack => /^minecraft:\w+_planks$/.test(stack.id) && stack.count > 0)?.id;
   if (!material) return false;
 
   const [x, , z] = here;
@@ -1948,9 +1949,9 @@ export async function shelterUnderRangedFire(action, player) {
     await action('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true, ticks: 2 });
     aligned = await action('observe');
   }
-  const leafLitter = volume.cells.some(({ x, y, z, b }) => x === here[0] && y === here[1] && z === here[2]
-    && b === 'minecraft:leaf_litter');
-  if (leafLitter && !(await breakVisible(action, here))?.broken) return false;
+  const surfaceCover = volume.cells.some(({ x, y, z, b }) => x === here[0] && y === here[1] && z === here[2]
+    && ['minecraft:leaf_litter', 'minecraft:snow'].includes(b));
+  if (surfaceCover && !(await breakVisible(action, here))?.broken) return false;
   const settle = landing => settleOnDryStep(action, landing, setTimeout, false, player.health);
   for (const block of plan.dig) {
     const removed = await breakVisible(action, block);
