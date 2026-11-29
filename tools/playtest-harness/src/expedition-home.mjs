@@ -1965,6 +1965,57 @@ export async function recoverUnderCover(action, player) {
   return false;
 }
 
+async function selectShieldUseSlot(action) {
+  const inventory = await action('get_inventory');
+  if (!inventory?.slots.some(stack => stack.slot === 40 && stack.id === SHIELD && durability(stack) > 0)) return false;
+  const slot = Array.from({ length: 9 }, (_, index) => index).find(index =>
+    !inventory.slots.some(stack => stack.slot === index && !/_(?:sword|pickaxe|shovel|axe|hoe)$/.test(stack.id)));
+  if (slot === undefined) return false;
+  if (inventory.selectedSlot !== slot) await action('select_slot', { slot });
+  return true;
+}
+
+async function strafeToCoverWithShield(action, player, archer) {
+  if (!await selectShieldUseSlot(action)) return false;
+  const here = feet(player);
+  const area = await action('get_blocks', { center: here, size: [13, 9, 13], format: 'json' });
+  if (!area || area.stats?.unloadedChunks) return false;
+  const cover = nearestCover(area.cells, here, { maxDrop: 1 });
+  if (!cover || Math.abs(cover[0] - here[0]) + Math.abs(cover[2] - here[2]) !== 1
+      || Math.abs(cover[1] - here[1]) > 1
+      || !dryWaypoint(area.cells, here, [], cover, 'elevation', new Set(), undefined, [cover])) return false;
+  const threats = await action('get_entities', { type: archer.type, radius: 18, max: 16 });
+  const shooter = threats?.entities.find(entity => entity.id === archer.id);
+  if (!shooter) return false;
+
+  const yawToward = (dx, dz) => Math.atan2(-dx, dz) * 180 / Math.PI;
+  const travelYaw = yawToward(cover[0] - here[0], cover[2] - here[2]);
+  const threatYaw = yawToward(shooter.pos[0] - player.position.x, shooter.pos[2] - player.position.z);
+  const choices = [['back', 180], ['left', 90], ['right', -90]].map(([key, offset]) => {
+    const yaw = ((travelYaw + offset + 540) % 360) - 180;
+    return { key, yaw, facing: Math.cos((yaw - threatYaw) * Math.PI / 180) };
+  });
+  const { key, yaw, facing } = choices.sort((a, b) => b.facing - a.facing)[0];
+  if (facing < 0.5 || !await action('look', { yaw, pitch: 15 })) return false;
+  try {
+    for (let pulse = 0; pulse < 3; pulse++) {
+      const movement = await action('move', { [key]: true, jump: cover[1] > here[1], ticks: 11, wait: false });
+      if (!movement?.started) return false;
+      const blocked = await action('use_item', { ticks: 14 });
+      if (!blocked?.completed || blocked.health < player.health) return false;
+      const current = await action('observe');
+      if (!current?.inWorld || current.dead || current.inWater || current.health < player.health) return false;
+      const now = feet(current);
+      if (now[0] === cover[0] && now[2] === cover[2]) {
+        return await settleOnDryStep(action, cover, setTimeout, false, player.health);
+      }
+    }
+    return false;
+  } finally {
+    await action('stop');
+  }
+}
+
 export async function sleepNearby(action, player) {
   if (!isBedtime(player)) return false;
   const center = feet(player);
@@ -2152,6 +2203,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   const rejected = new Set();
   const rejectedClimbs = new Set();
   const triedShoreCrossings = new Set();
+  const triedShieldCover = new Set();
   let waypointIndex;
   let blocked = 0;
   let heldShieldTicks = 0;
@@ -2210,16 +2262,20 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       player = await action('observe');
       assert.ok(player?.inWorld && !player.dead && player.health > 0, 'The player did not survive the attempt to take shelter');
     }
+    if (player.health >= 7 && player.health < 14 && player.onGround && archer?.distance <= 10
+        && !player.threats?.some(threat => threat.distance < 5 && !ARCHER.test(threat.type))) {
+      const here = String(feet(player));
+      if (!triedShieldCover.has(here)) {
+        triedShieldCover.add(here);
+        if (await strafeToCoverWithShield(action, player, archer)) continue;
+        player = await action('observe');
+      }
+    }
     if (player.health < 12 && archer && player.threats?.some(threat => threat.id === archer.id && threat.distance <= 18)
         && !player.threats.some(threat => threat.distance < 6)) {
       const shieldPulse = 96;
       assert.ok(heldShieldTicks + shieldPulse <= 6_000, 'The archer kept the regroup route under fire');
-      const inventory = await action('get_inventory');
-      const usableShield = inventory?.slots.some(stack => stack.slot === 40 && stack.id === SHIELD && durability(stack) > 0);
-      const freeUseSlot = Array.from({ length: 9 }, (_, slot) => slot).find(slot =>
-        !inventory?.slots.some(stack => stack.slot === slot && !/_(?:sword|pickaxe|shovel|axe|hoe)$/.test(stack.id)));
-      if (usableShield && freeUseSlot !== undefined) {
-        if (inventory.selectedSlot !== freeUseSlot) await action('select_slot', { slot: freeUseSlot });
+      if (await selectShieldUseSlot(action)) {
         assert.ok(await action('look', { entityId: archer.id }), 'Could not face the archer before raising the shield');
         const blockedShot = await action('use_item', { ticks: shieldPulse });
         assert.ok(blockedShot?.completed && blockedShot.health >= player.health, 'The shield did not keep the player safe during regrouping');

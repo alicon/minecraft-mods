@@ -287,10 +287,10 @@ up, is injured, or goes out of sight. A player in water swims to a verified dry
 bank before waiting or attempting the overland reunion. When the dry route
 ends on a ledge in daylight, the player can swim toward Mushroom if the local
 survey shows a bank with a walking route and no nearby mobs are threatening the
-player. A wounded player first checks
-for a supported retreat away from nearby melee pursuers. An injured player under fire
-faces the archer and uses a carried shield before attempting another exposed
-step toward the dog. At critical health, it can dig and cap a shallow shelter
+player. A wounded player first checks for a supported retreat away from nearby
+melee pursuers. Against an archer, it can keep an equipped shield facing
+the shot while stepping sideways or backward into verified adjacent cover.
+At critical health, it can dig and cap a shallow shelter
 when the observed terrain has solid walls, a floor and a climbable exit. The
 controller checks the landing at each level and waits for daylight and a clear
 approach before reopening the exit.

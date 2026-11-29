@@ -978,6 +978,43 @@ test('a wounded owner faces the archer with an offhand shield before taking a st
   assert.ok(reunited);
 });
 
+test('a wounded owner crosses an adjacent quarry step with the shield raised toward the archer', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const waiting = { uuid: 'original', health: 12, pos: [6.0, 54, 216.63] };
+  const skeleton = { id: 27, type: 'minecraft:skeleton', pos: [4.3, 51.62, 219.51], distance: 5.48, hostile: true };
+  const cover = [-1, 54, 216];
+  const blocks = [cell(-1, 52, 217, 'stone'), cell(-1, 53, 216, 'stone'), cell(-1, 57, 216, 'stone'),
+    ...[54, 55, 56].flatMap(y => [cell(-2, y, 216, 'stone'), cell(-1, y, 215, 'stone')])];
+  let position = { x: -0.52, y: 53, z: 217.3 };
+  let dog = waiting;
+  const controls = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { position, inWorld: true, onGround: true, health: 13, threats: [skeleton] };
+      case 'get_inventory': return { selectedSlot: 0, slots: [{ slot: 40, id: 'minecraft:shield', maxDamage: 336 }] };
+      case 'get_entities': return { entities: args.type === 'minecraft:skeleton'
+        ? [skeleton] : [{ ...dog, distance: Math.hypot(...Object.values(position).map((axis, i) => axis - dog.pos[i])) }] };
+      case 'get_blocks': return { cells: blocks };
+      case 'look': controls.push({ name, ...args }); return {};
+      case 'move': controls.push({ name, ...args }); return { started: true };
+      case 'stop': return {};
+      case 'use_item':
+        controls.push({ name, ...args });
+        position = { x: cover[0] + 0.5, y: cover[1], z: cover[2] + 0.5 };
+        dog = { ...dog, pos: [3.21, 54, 216.63] };
+        return { health: 13, completed: true };
+      case 'go_to': assert.fail('A walking pulse without the shield would expose the owner');
+      default: assert.fail(name);
+    }
+  };
+  assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).uuid, dog.uuid);
+  assert.deepEqual(controls, [
+    { name: 'look', yaw: -90, pitch: 15 },
+    { name: 'move', left: true, jump: true, ticks: 11, wait: false },
+    { name: 'use_item', ticks: 14 },
+  ]);
+});
+
 test('an emergency dugout requires solid ground and leaves a three-step exit after its cap is removed', async () => {
   const { planEmergencyDugout } = await import('./expedition-navigation.mjs');
   const terrain = [];
