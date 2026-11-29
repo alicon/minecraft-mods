@@ -115,7 +115,8 @@ guest attach a lead, walk Mushroom, and release it. The world reports
 `MUSHROOM_LEAD_HANDOFF_VERIFIED` when the same living dog has completed those
 steps with the original owner. Save and reopen the world, then rejoin with both
 accounts to check `MUSHROOM_LEAD_REOPEN_VERIFIED`. Record both devices, client
-versions, input methods and the join route alongside the result.
+versions and the join route alongside the result. The proof records the guest's
+member role and the input modes reported at the lead actions and guest walk.
 
 ### Mushroom fresh-world Survival adoption
 

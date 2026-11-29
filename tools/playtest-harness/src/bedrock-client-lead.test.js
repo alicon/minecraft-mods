@@ -1,0 +1,69 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const test = require('node:test');
+const vm = require('node:vm');
+const path = require('node:path');
+
+test('the official Bedrock lead fixture cannot certify an operator guest', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../../../scripts/fixtures/mushroom-bedrock-expedition-client-lead.js'), 'utf8');
+  const member = 1;
+  const operator = 2;
+  for (const guestPermission of [operator, member]) {
+    const messages = [];
+    const owner = { id: 'owner', getGameMode: () => 'Survival', inputInfo: { lastInputModeUsed: 'KeyboardAndMouse' } };
+    const guest = { id: 'guest', playerPermissionLevel: guestPermission, getGameMode: () => 'Survival',
+      inputInfo: { lastInputModeUsed: 'Touch' } };
+    const state = { owner: owner.id, guest: guest.id, dog: 'original', phase: 'owner_lead' };
+    let holder = owner;
+    const dog = { id: state.dog, isValid: true, location: { x: 0, y: 0, z: 0 }, dimension: { getEntities: () => [dog] },
+      getComponent: component => ({
+        'minecraft:health': { currentValue: 12 },
+        'minecraft:is_tamed': { tamedToPlayerId: owner.id },
+        'minecraft:leashable': { isLeashed: Boolean(holder), leashHolder: holder },
+      })[component] };
+    owner.sendMessage = guest.sendMessage = () => {};
+    let raw = JSON.stringify(state);
+    let load;
+    let tick;
+    vm.runInNewContext(source.replace(/^import .*;$/m, ''), {
+      GameMode: { Survival: 'Survival' },
+      PlayerPermissionLevel: { Member: member, Operator: operator },
+      console: { warn: line => messages.push(line) },
+      system: { runInterval: callback => { tick = callback; return 1; }, clearRun: () => {} },
+      world: {
+        afterEvents: { worldLoad: { subscribe: callback => { load = callback; } }, playerSpawn: { subscribe: () => {} } },
+        getAllPlayers: () => [owner, guest],
+        getEntity: () => dog,
+        getDynamicProperty: () => raw,
+        setDynamicProperty: (_key, state) => { raw = state; },
+        sendMessage: () => {},
+      },
+    });
+    load();
+    await tick();
+    if (guestPermission === operator) {
+      assert.equal(JSON.parse(raw).phase, 'owner_lead');
+      assert.match(messages.at(-1), /MUSHROOM_LEAD_TEST_FAIL .* Survival member/);
+      continue;
+    }
+    holder = undefined;
+    await tick();
+    holder = guest;
+    await tick();
+    dog.location = { x: 3, y: 0, z: 0 };
+    await tick();
+    holder = undefined;
+    await tick();
+    const handoff = messages.find(line => line.startsWith('MUSHROOM_LEAD_HANDOFF_VERIFIED '));
+    assert.ok(handoff);
+    const proof = JSON.parse(handoff.slice(handoff.indexOf(' ') + 1));
+    assert.equal(proof.guestPermission, 'member');
+    assert.equal(proof.ownerLeadInput, 'KeyboardAndMouse');
+    assert.equal(proof.guestLeadInput, 'Touch');
+    assert.equal(proof.guestWalkInput, 'Touch');
+    assert.equal(JSON.parse(raw).phase, 'complete');
+    load();
+    await tick();
+    assert.ok(messages.some(line => line.startsWith('MUSHROOM_LEAD_REOPEN_VERIFIED ')));
+  }
+});
