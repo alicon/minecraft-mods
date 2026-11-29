@@ -2065,7 +2065,8 @@ test('regrouping retraces each recorded stair through a tight downhill quarry tu
   const stairs = [[-271, 33, -77], [-270, 32, -77], [-270, 31, -76], [-270, 30, -75],
     [-269, 29, -75], [-268, 28, -75], [-267, 27, -75], [-266, 26, -75]];
   const dog = { uuid: 'original', health: 12, pos: [-265.5, 26, -74.5] };
-  const cells = stairs.map(([x, y, z]) => cell(x, y - 1, z, 'stone'));
+  const cells = [...stairs.map(([x, y, z]) => cell(x, y - 1, z, 'stone')),
+    cell(-269, 32, -73, 'water')];
   let index = 1;
   const landings = [];
   const action = async (name, args) => {
@@ -2075,7 +2076,8 @@ test('regrouping retraces each recorded stair through a tight downhill quarry tu
         position: { x: x + 0.5, y, z: z + 0.5 } };
       case 'get_entities': return { entities: [{ ...dog,
         distance: Math.hypot(dog.pos[0] - x - 0.5, dog.pos[1] - y, dog.pos[2] - z - 0.5) }] };
-      case 'get_blocks': return { cells };
+      case 'get_blocks': return { cells: cells.filter(({ x, y, z }) => [x, y, z].every((coordinate, axis) =>
+        Math.abs(coordinate - args.center[axis]) <= Math.floor(args.size[axis] / 2))) };
       case 'go_to':
         if (String(args.pos) !== String(stairs[index + 1])) {
           return { arrived: false, position: [x + 0.5, y, z + 0.5], reason: 'timed out at the quarry bend' };

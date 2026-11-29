@@ -2110,7 +2110,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       if (stair >= 0 && dogStair > stair && next && here[1] - next[1] >= 0 && here[1] - next[1] <= 1
           && Math.abs(here[0] - next[0]) + Math.abs(here[2] - next[2]) === 1
           && !rejected.has(dryStepKey(here, next))) {
-        const view = await action('get_blocks', { center: here, size: [5, 7, 5], format: 'json' });
+        const view = await action('get_blocks', { center: next, size: [3, 5, 3], format: 'json' });
         if (view && !view.stats?.unloadedChunks && quarryLandingIsClear(view.cells, next)
             && await reachQuarryLanding(action, next, here[1] - next[1])) {
           blocked = 0;
