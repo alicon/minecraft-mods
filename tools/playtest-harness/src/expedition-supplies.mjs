@@ -1850,7 +1850,12 @@ async function packStarterTable(pos) {
     }
   }
   if (!removed?.broken) removed = await breakVisible(action, pos, undefined, { clearNearbyLeaves: true });
-  assert.ok(removed?.broken, 'Could not pack up the crafting table');
+  if (!removed?.broken) {
+    // Mining can finish after the bridge's response deadline. Check the block before abandoning pickup.
+    const view = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
+    assert.ok(view?.stats?.unloadedChunks === 0 && !view.cells.some(cell => cell.b === 'minecraft:crafting_table'),
+      'Could not pack up the crafting table');
+  }
   await setTimeout(400);
   const hasTable = stock => stock.slots.some(stack => stack.id === 'minecraft:crafting_table');
   if (hasTable(await action('get_inventory'))) return;
