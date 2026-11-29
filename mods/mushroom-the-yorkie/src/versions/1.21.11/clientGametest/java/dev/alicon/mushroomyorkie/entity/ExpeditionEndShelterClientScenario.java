@@ -65,16 +65,29 @@ final class ExpeditionEndShelterClientScenario {
 				cloud.discard();
 			}
 		});
+		respawnOwnerInOverworld(context, server);
+		if (!sheltered(server, ownerId, dogId)) {
+			throw new AssertionError("The living dog did not wait at the End camp after its owner respawned");
+		}
+		System.out.println("Expedition End shelter held the original dog during owner death and respawn");
+
+		// Give the respawned player time to leave vanilla spawn protection.
+		context.waitTicks(65);
+		respawnOwnerInOverworld(context, server);
+		ExpeditionTravelClientGameTest.assertDog(server, ownerId, dogId, Level.OVERWORLD, Level.END, false);
+		if (!sheltered(server, ownerId, dogId)) {
+			throw new AssertionError("The owner died in the Overworld and the living dog abandoned his End camp");
+		}
+		System.out.println("Expedition End shelter held the original dog while the owner died in the Overworld");
+	}
+
+	private static void respawnOwnerInOverworld(ClientGameTestContext context, TestServerContext server) {
 		server.runCommand("kill @a");
 		context.waitForScreen(DeathScreen.class);
 		context.waitTicks(21);
 		context.clickScreenButton("deathScreen.respawn");
 		context.waitFor(client -> client.screen == null && client.level != null && client.level.dimension().equals(Level.OVERWORLD)
 				&& client.player != null && client.player.isAlive());
-		if (!sheltered(server, ownerId, dogId)) {
-			throw new AssertionError("The living dog did not wait at the End camp after its owner respawned");
-		}
-		System.out.println("Expedition End shelter held the original dog during owner death and respawn");
 	}
 
 	static void recallInEnd(ClientGameTestContext context, TestServerContext server, UUID dogId) {

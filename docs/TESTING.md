@@ -36,7 +36,8 @@ crouch and movement bindings. It opens the adoption guide, calls Mushroom off
 a chase and uses a treat to record the first paw. It also equips the vest,
 attaches scute plates and places the camp mat. In the End, a staged breath cloud
 tests whether Mushroom retreats and keeps shelter while his owner dies and
-returns. Each crossing checks the original dog's UUID, ownership and living
+returns. The owner also dies in the Overworld while Mushroom waits at the
+End camp. Each crossing checks the original dog's UUID, ownership and living
 arrival. The final fight fixture starts with the crystals cleared, the vanilla
 dragon perched at two health, and a nearby sheltered camp. A native sword
 strike kills the dragon. The server verifies that vanilla opens the exit and
