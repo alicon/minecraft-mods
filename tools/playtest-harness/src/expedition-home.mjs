@@ -481,7 +481,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
   const triedFlowers = new Set();
   const blockedShelters = new Set();
   const scoutingTrail = [...observedTrail];
-  const deferredSheep = new Map();
+  const deferredAnimals = new Map();
   let detour;
   let shelter;
   let dyeTarget;
@@ -557,19 +557,23 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       blockedShelters.add(String(shelter.bed));
       shelter = undefined;
     }
-    const nearby = await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
-    const sheep = nearby.entities.find(entity => {
-      if ((triedAnimals.get(entity.id) ?? -10) >= round - 3 || Math.abs(entity.pos[1] - player.position.y) > 8) return false;
-      const deferred = deferredSheep.get(entity.id);
-      // A different route can reach a closer approach even if the sheep stayed put.
+    const canPursue = (entity, maxHeightDifference) => {
+      if ((triedAnimals.get(entity.id) ?? -10) >= round - 3
+          || Math.abs(entity.pos[1] - player.position.y) > maxHeightDifference) return false;
+      const deferred = deferredAnimals.get(entity.id);
+      // A different route can reach a closer approach even if the animal stayed put.
       return !deferred || entity.distance <= deferred.distance - 12
         || Math.hypot(...entity.pos.map((value, axis) => value - deferred.pos[axis])) >= 8;
-    });
+    };
+    const nearby = await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
+    const sheep = nearby.entities.find(entity => canPursue(entity, 8));
     let target = sheep;
     if (!meal && player.food <= 15) {
       const { entities } = await action('get_entities', { radius: 24, max: 64 });
-      const food = entities.find(entity => BACKUP_MEAT[entity.type] && Math.abs(entity.pos[1] - player.position.y) <= 3
-        && (triedAnimals.get(entity.id) ?? -10) < round - 3);
+      // An empty food reserve makes a nearby hillside worth scouting. Movement
+      // still needs a supported route through the locally observed blocks.
+      const maxHeightDifference = player.food <= 8 ? 20 : 3;
+      const food = entities.find(entity => BACKUP_MEAT[entity.type] && canPursue(entity, maxHeightDifference));
       if (food && (!sheep || food.distance + (player.food <= 8 ? 0 : 5) < sheep.distance)) target = food;
     }
     if (target?.distance <= 6) {
@@ -606,12 +610,12 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     const tile = feet(here);
     if (here.onGround && !here.inWater) {
       scoutingTrail.push(tile);
-      if (sheep && target === sheep && sheep.distance > 6) {
+      if (target?.distance > 6 && (target === sheep || BACKUP_MEAT[target.type])) {
         detour = woolScoutDetour(scoutingTrail);
         if (detour) {
-          deferredSheep.set(sheep.id, { pos: sheep.pos, distance: sheep.distance });
+          deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
           scoutingTrail.length = 0;
-          await reportScouting?.('The route keeps returning to the same ground. Retracing a dry way out before looking for sheep again.');
+          await reportScouting?.('The route keeps returning to the same ground. Retracing a dry way out before resuming the search.');
           continue;
         }
       }
@@ -623,7 +627,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       ? `Saw a sheep about ${Math.round(sheep.distance)} blocks away. Following dry ground toward it.` : next);
     visited.push(tile);
     let terrain = here.position.y >= 96 ? 'downhill' : 'grass';
-    if (target) terrain = target === flower ? 'elevation' : undefined;
+    if (target) terrain = target === flower || Math.abs(target.pos[1] - here.position.y) > 8 ? 'elevation' : undefined;
     const routeChoice = chooseRoute && (sheep && target === sheep
       || !target && walksWithoutTarget >= SCOUT_WALKS_BEFORE_ROUTE_CHOICE);
     const moved = await stepOut(action, here, visited, target?.pos, terrain, rejectedSteps,
