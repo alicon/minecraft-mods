@@ -3039,6 +3039,38 @@ test('foraging can open one supported fence passage and leaves an unsafe bank in
   }
 });
 
+test('a shared forage hunt breaks off when a short approach separates Mushroom vertically', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const pig = { id: 93, type: 'minecraft:pig', distance: 4.5, pos: [-15.55, 86, 9.32] };
+  let separated = false;
+  const attempts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 10_000,
+        position: { x: separated ? -15.26 : -18.26, y: separated ? 86 : 88, z: separated ? 9.7 : 7.46 },
+        crosshair: { id: pig.id } };
+      case 'get_entities':
+        if (args.type !== 'mushroom_yorkie:mushroom_yorkie') return { entities: [pig] };
+        return { entities: [{ uuid: 'original-dog', health: 12, distance: separated ? 8.5 : 2,
+          pos: separated ? [-18.26, 80, 4.47] : [-19.14, 87, 5.59] }] };
+      case 'go_to':
+        assert.equal(args.entityId, pig.id);
+        attempts.push(args.maxTicks);
+        separated = true;
+        return { arrived: true };
+      case 'look': return {};
+      case 'attack_entity': assert.fail('The hunt struck while the original dog was stranded below the player');
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await forageExpeditionMeal(action, {
+    companionUuid: 'original-dog', regroup: async () => separated,
+  }), false);
+  assert.equal(attempts.length, 1);
+  assert.ok(attempts[0] < 40);
+});
+
 test('packing a nearby meal keeps the player and Mushroom together without starting a distant hunt', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original-dog', health: 12, distance: 3, pos: [3, 64, 0] };

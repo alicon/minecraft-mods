@@ -1065,6 +1065,7 @@ async function runExpedition(start, stage) {
       return true;
     };
     const companionForage = {
+      companionUuid: checkpoint.dog,
       regroup: regroupForCare,
       restUntilDaylight: async () => {
         await narrate('Decision', 'It is night and Mushroom keeps falling behind. Seeking cover until daylight.');

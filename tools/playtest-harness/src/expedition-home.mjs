@@ -200,7 +200,7 @@ export async function visible(action, entityId) {
   return (await aimAtEntity(action, entityId))?.crosshair?.id === entityId;
 }
 
-export async function hunt(action, animal, dropMatches, canContinue, clearObstruction) {
+export async function hunt(action, animal, dropMatches, canContinue, clearObstruction, { paired = false } = {}) {
   const inventory = await action('get_inventory');
   const sword = SWORDS.find(item => count(inventory, item) > 0);
   // Mining tools lose extra durability in combat. Keep the pickaxe for
@@ -224,9 +224,10 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     const present = (await action('get_entities', { type: animal.type, radius: 16 })).entities
       .find(entity => entity.id === animal.id);
     if (!present) return false;
-    const movement = await action('go_to', { entityId: animal.id, stopDistance: 1.65, maxTicks: 40 });
+    const movement = await action('go_to', { entityId: animal.id, stopDistance: 1.65, maxTicks: paired ? 22 : 40 });
     // The movement tolerance is tighter than the native attack reach.
     const aimed = await aimAtEntity(action, animal.id);
+    if (canContinue && !await canContinue()) return false;
     if (aimed?.crosshair?.id !== animal.id) {
       const player = aimed?.inWorld ? aimed : await action('observe');
       if (!player?.inWorld || player.dead || player.health < 8) return false;
@@ -241,7 +242,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       visited.push(feet(player));
       let detourBlockage;
       if (!await stepOut(action, player, visited, present.pos, 'surface', rejectedSteps,
-        undefined, undefined, undefined, { onBlocked: reason => { detourBlockage = reason; } })) {
+        undefined, undefined, paired ? 22 : undefined, { onBlocked: reason => { detourBlockage = reason; } })) {
         if (clearObstruction) {
           const landing = detourBlockage ? await action('observe') : player;
           if (landing?.inWorld && !landing.dead && landing.health >= 8
@@ -252,7 +253,6 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       continue;
     }
     blockedApproaches = 0;
-    if (canContinue && !await canContinue()) return false;
     await action('attack_entity', { entityId: animal.id });
     hit++;
     await setTimeout(725);
@@ -261,7 +261,8 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       if (canContinue && !await canContinue()) return false;
       const drops = await action('get_entities', { type: 'item', radius: 6 });
       for (const drop of drops.entities.filter(drop => dropMatches(drop.item?.id))) {
-        await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 65 });
+        if (paired && !await canContinue()) return false;
+        await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: paired ? 22 : 65 });
       }
       await setTimeout(350);
       return true;
@@ -1193,14 +1194,15 @@ async function openForageFence(action, player, animal, reason, attempts) {
   return true;
 }
 
-async function seekExpeditionFood(action, player, visited, rejectedSteps, attempts, toward, sighting, stayNearby) {
+async function seekExpeditionFood(action, player, visited, rejectedSteps, attempts, toward, sighting,
+  { stayNearby, keepCompanion } = {}) {
   const nearby = await action('get_entities', { radius: 32, max: 96 });
   const drop = nearby?.entities.find(entity => entity.item?.id && DOG_FOOD.includes(entity.item.id)
     && !attempts.drops.has(entity.id) && entity.distance < (stayNearby ? 6 : 12)
     && Math.abs(entity.pos[1] - player.position.y) < 3);
   if (drop) {
     attempts.drops.add(drop.id);
-    const walk = await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 50 });
+    const walk = await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: keepCompanion ? 22 : 50 });
     // A pickup can remove the target entity before movement reports arrival.
     if (stayNearby || walk?.arrived) return;
   }
@@ -1221,7 +1223,8 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
   }
   if (animal?.distance <= 6 && Math.abs(animal.pos[1] - player.position.y) < 3) {
     const clearFence = stayNearby ? undefined : (owner, prey, reason) => openForageFence(action, owner, prey, reason, attempts);
-    if (!await hunt(action, animal, item => item === (BACKUP_MEAT[animal.type] ?? MUTTON), stayNearby, clearFence)) {
+    if (!await hunt(action, animal, item => item === (BACKUP_MEAT[animal.type] ?? MUTTON),
+      stayNearby ?? keepCompanion, clearFence, { paired: Boolean(keepCompanion) })) {
       const blocked = attempts.hunts.get(animal.id) ?? [];
       blocked.push(animal.pos);
       attempts.hunts.set(animal.id, blocked);
@@ -1254,7 +1257,7 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
 }
 
 export async function forageExpeditionMeal(action, {
-  camp, toward, minimum = 1, regroup, restUntilDaylight, nearbyCompanion, minimumCompanionHealth = 9,
+  camp, toward, minimum = 1, regroup, restUntilDaylight, companionUuid, nearbyCompanion, minimumCompanionHealth = 9,
 } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
@@ -1275,6 +1278,13 @@ export async function forageExpeditionMeal(action, {
     return Boolean(dogs?.entities.some(dog => dog.uuid === nearbyCompanion && dog.health >= minimumCompanionHealth
       && dog.distance <= 8 && Math.abs(dog.pos[1] - player.position.y) <= 3));
   };
+  const keepCompanion = companionUuid && (async (owner = undefined) => {
+    owner ??= await action('observe');
+    if (!owner?.inWorld || owner.dead || owner.inWater || owner.health < 8) return false;
+    const dogs = await action('get_entities', { type: DOG, radius: 12 });
+    return Boolean(dogs?.entities.some(dog => dog.uuid === companionUuid && dog.health > 0
+      && dog.distance <= 10 && Math.abs(dog.pos[1] - owner.position.y) <= 4));
+  });
   const attemptsAllowed = nearbyCompanion ? 3 : camp || toward ? 48 : 28;
   for (let attempt = 0; attempt < attemptsAllowed; attempt++) {
     const inventory = await action('get_inventory');
@@ -1283,8 +1293,9 @@ export async function forageExpeditionMeal(action, {
     if (!player?.inWorld || player.dead || player.health < 8) return false;
     if (nearbyCompanion) {
       if (!await canForageNearby(player)) return false;
-      const found = await seekExpeditionFood(action, player, visited, rejectedSteps, attempts, undefined, undefined,
-        async () => canForageNearby(await action('observe')));
+      const found = await seekExpeditionFood(action, player, visited, rejectedSteps, attempts, undefined, undefined, {
+        stayNearby: async () => canForageNearby(await action('observe')),
+      });
       if (found === false) return dogMealCount(await action('get_inventory')) >= minimum;
       continue;
     }
@@ -1310,6 +1321,7 @@ export async function forageExpeditionMeal(action, {
       }
       continue;
     }
+    if (!regroup && keepCompanion && !await keepCompanion(player)) return false;
     if (returning) {
       const here = feet(player);
       returning = Math.hypot(...here.map((coordinate, axis) => coordinate - camp[axis])) > 6;
@@ -1323,7 +1335,8 @@ export async function forageExpeditionMeal(action, {
       searchToward = undefined;
     }
     forageStart = feet(player);
-    sighting = await seekExpeditionFood(action, player, visited, rejectedSteps, attempts, searchToward, sighting);
+    sighting = await seekExpeditionFood(action, player, visited, rejectedSteps, attempts, searchToward, sighting,
+      { keepCompanion });
   }
   return dogMealCount(await action('get_inventory')) >= minimum;
 }

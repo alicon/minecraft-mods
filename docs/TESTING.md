@@ -378,6 +378,8 @@ that they stay together while looking for food nearby. If the dog gets
 separated by terrain, it can retrace dry footing from their last same-level
 contact. When the original dog is just below a safe shelf, the controller
 checks the landing and can step down to the dog's level before foraging.
+The player pursues food in short movements and checks the original dog's
+distance and height before continuing an approach or striking.
 After a surface meal away from the quarry, the return trail can include the
 observed walk from the quarry exit to the meal. The surface retreat check
 looks for intervening solid rock when a
