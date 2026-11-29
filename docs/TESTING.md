@@ -359,6 +359,12 @@ attempts as assisted.
 The Java client also captures the current view at select milestones in the
 run's `progress-screenshots` directory.
 
+On Windows, start the same campaign with
+`powershell.exe -File scripts/run-mushroom-java-survival.ps1 -BridgeJar PATH_TO_MC_AGENT_JAR`.
+Set the same checkpoint, stage, seed, and optional restore-manifest environment
+variables. Both launchers use the same recovery supervisor. Each Windows
+attempt keeps its native exit codes and closed failed save in its own report.
+
 A closed test world can be continued at the iron phase with
 `MUSHROOM_EXPEDITION_RESTORE_MANIFEST`. When the native client exits after a
 failure, the launcher preserves the generated world in the report's

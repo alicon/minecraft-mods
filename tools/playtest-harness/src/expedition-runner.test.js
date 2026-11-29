@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');
 const { cp, mkdir, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
-const { join, resolve } = require('node:path');
+const { basename, dirname, join, resolve } = require('node:path');
 const test = require('node:test');
 const { promisify } = require('node:util');
 
@@ -142,8 +142,7 @@ test('campaign recovery archives a loss and falls back to the older save after r
 });
 
 test('campaign recovery retains the newest milestone on owner death or a gameplay stall', {
-  skip: process.platform === 'win32',
-  timeout: 10_000,
+  timeout: 30_000,
 }, async t => {
   for (const failure of ['owner-death', 'gameplay-stall', 'unclassified', 'missing-archive']) {
     await t.test(failure, async () => {
@@ -154,39 +153,45 @@ test('campaign recovery retains the newest milestone on owner death or a gamepla
         await writeFile(join(initial, 'restore.json'), '{}');
         await writeFile(join(initial, 'world/level.dat'), '');
         await mkdir(join(root, 'scripts'));
-        await writeFile(join(root, 'scripts/run-mushroom-java-survival.sh'), [
-          '#!/bin/sh',
-          'set -eu',
-          'count=0',
-          'if [ -f count ]; then read -r count < count; fi',
-          'count=$((count + 1))',
-          'printf "%s\\n" "$count" > count',
-          'report="$PWD/build/playtest-reports/expedition-survival.$count"',
-          'mkdir -p "$report/saved-world"',
-          'printf "%s\\n" "$report"',
-          'printf "%s|%s\\n" "${MUSHROOM_EXPEDITION_RESTORE_MANIFEST:-fresh}" "${MUSHROOM_EXPEDITION_RECOVERY_REASON:-initial}" >> selected',
-          'touch "$report/restored-checkpoint.json"',
-          'if [ "$RECOVERY_TEST_FAILURE" != missing-archive ]; then touch "$report/saved-world/level.dat"; fi',
-          'if [ "$count" -eq 1 ] && [ "$RECOVERY_TEST_FAILURE" = gameplay-stall ]; then',
-          '  latest="$report/campaign-checkpoint-20-2"',
-          '  mkdir -p "$latest/world"',
-          '  touch "$latest/world/level.dat" "$latest/restore.json"',
-          'fi',
-          'if [ "$RECOVERY_TEST_FAILURE" != unclassified ]; then',
-          '  marker=$RECOVERY_TEST_FAILURE',
-          '  if [ "$marker" = missing-archive ]; then marker=owner-death; fi',
-          '  printf "%s" "$marker" > "$report/$marker"',
-          'fi',
-          'exit 1',
+        await writeFile(join(root, 'scripts/run-mushroom-java-survival.sh'),
+          '#!/bin/sh\nexec "$MUSHROOM_EXPEDITION_NODE" fixture.cjs\n');
+        await writeFile(join(root, 'scripts/run-mushroom-java-survival.ps1'),
+          "param([string] $BridgeJar)\n& $env:MUSHROOM_EXPEDITION_NODE fixture.cjs\nexit $LASTEXITCODE\n");
+        await writeFile(join(root, 'fixture.cjs'), [
+          "const { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');",
+          "const { join, resolve } = require('node:path');",
+          "const count = existsSync('count') ? Number(readFileSync('count', 'utf8')) + 1 : 1;",
+          "const failure = process.env.RECOVERY_TEST_FAILURE;",
+          "const report = resolve('build', 'playtest-reports', 'expedition-survival.' + count);",
+          "writeFileSync('count', String(count));",
+          "mkdirSync(join(report, 'saved-world'), { recursive: true });",
+          "console.log('Report: ' + report);",
+          "const selected = process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST || 'fresh';",
+          "const reason = process.env.MUSHROOM_EXPEDITION_RECOVERY_REASON || 'initial';",
+          "appendFileSync('selected', selected + '|' + reason + '\\n');",
+          "writeFileSync(join(report, 'restored-checkpoint.json'), '');",
+          "if (failure !== 'missing-archive') writeFileSync(join(report, 'saved-world', 'level.dat'), '');",
+          "if (count === 1 && failure === 'gameplay-stall') {",
+          "  const latest = join(report, 'campaign-checkpoint-20-2');",
+          "  mkdirSync(join(latest, 'world'), { recursive: true });",
+          "  writeFileSync(join(latest, 'world', 'level.dat'), '');",
+          "  writeFileSync(join(latest, 'restore.json'), '{}');",
+          "}",
+          "if (failure !== 'unclassified') {",
+          "  const marker = failure === 'missing-archive' ? 'owner-death' : failure;",
+          "  writeFileSync(join(report, marker), marker);",
+          "}",
+          "process.exitCode = 1;",
         ].join('\n'));
         await assert.rejects(run(process.execPath, [resolve(__dirname, 'expedition-recovery.mjs'), 'bridge.jar'], {
           cwd: root,
-          env: { ...process.env, MUSHROOM_EXPEDITION_RESTORE_MANIFEST: join(initial, 'restore.json'),
+          env: { ...process.env, MUSHROOM_EXPEDITION_NODE: process.execPath,
+            MUSHROOM_EXPEDITION_RESTORE_MANIFEST: join(initial, 'restore.json'),
             RECOVERY_TEST_FAILURE: failure },
         }), { code: 1 });
         const selected = (await readFile(join(root, 'selected'), 'utf8')).trim().split('\n').map(line => {
           const [path, reason] = line.split('|');
-          return [path.split('/').at(-2), reason];
+          return [basename(dirname(path)), reason];
         });
         const latest = failure === 'gameplay-stall' ? 'campaign-checkpoint-20-2' : 'campaign-checkpoint-10-2';
         const expected = [['campaign-checkpoint-10-2', 'initial']];
