@@ -1528,7 +1528,19 @@ export async function recoverPlacedFurnace(action, furnace) {
   }
   if (!removal?.broken) return false;
   await action('go_to', { pos: furnace, stopDistance: 0.3, maxTicks: 55 });
+  return collectCampFurnace(action, furnace, before);
+}
+
+export async function collectCampFurnace(action, furnace, before) {
   await setTimeout(350);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (count(await action('get_inventory'), FURNACE) > before) return true;
+    const drops = await action('get_entities', { type: 'item', radius: 7 });
+    const drop = drops?.entities?.find(entity => entity.item?.id === FURNACE && entity.pos
+      && Math.hypot(...entity.pos.map((coordinate, axis) => coordinate - furnace[axis] - 0.5)) <= 5);
+    if (drop) await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 55 });
+    await setTimeout(350);
+  }
   return count(await action('get_inventory'), FURNACE) > before;
 }
 

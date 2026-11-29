@@ -2181,6 +2181,34 @@ test('the player clears tall grass from the crosshair before packing the camp fu
   assert.ok(pickedUp);
 });
 
+test('packing the furnace follows the item that fell onto the lower bank', async () => {
+  const { recoverPlacedFurnace } = await import('./expedition-home.mjs');
+  const furnace = [-14, 79, 156];
+  const pickaxe = { id: 'minecraft:stone_pickaxe', slot: 6, maxDamage: 131 };
+  const walks = [];
+  let pickedUp = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': return {};
+      case 'observe': return { crosshair: { pos: furnace, block: 'minecraft:furnace' } };
+      case 'get_inventory': return { slots: pickedUp ? [pickaxe, { id: 'minecraft:furnace', count: 1 }] : [pickaxe],
+        mainHand: pickaxe };
+      case 'break_block': return { broken: true };
+      case 'get_entities': return { entities: [
+        { id: 60, pos: [-13.5, 79, 156.5], item: { id: 'minecraft:birch_log' } },
+        { id: 61, pos: [-14.875, 78, 157.475], item: { id: 'minecraft:furnace' } },
+      ] };
+      case 'go_to':
+        walks.push(args.pos ?? args.entityId);
+        if (args.entityId === 61) pickedUp = true;
+        return { arrived: true, position: args.entityId ? [-14.875, 78, 157.475] : [-13.39, 79.56, 156.66] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await recoverPlacedFurnace(action, furnace), true);
+  assert.deepEqual(walks, [furnace, 61]);
+});
+
 test('the player clears the spruce leaf block that hides the camp furnace', async () => {
   const { recoverPlacedFurnace } = await import('./expedition-home.mjs');
   const furnace = [120, 71, 206];
