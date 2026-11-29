@@ -740,6 +740,7 @@ async function harvestReachableLog(action, camp, timberSite) {
   const visited = [];
   const rejected = new Set();
   const attempted = new Set();
+  const attemptedDrops = new Set();
   const detoured = new Set();
   const scan = { blocks: WOOD_LOGS, radius: 12, max: 40 };
   const candidatesFrom = (view, { x, y, z }) => view.matches
@@ -759,9 +760,27 @@ async function harvestReachableLog(action, camp, timberSite) {
   let distantTree;
   for (let attempt = 0; attempt < 8; attempt++) {
     while (!candidates.length) {
-      const player = await action('observe');
+      let player = await action('observe');
       candidates = candidatesFrom(await action('scan_blocks', scan), player.position);
       if (candidates.length) break;
+      if (player.inWorld && player.onGround && !player.dead && !player.inWater && player.health >= 8
+          && !player.threats?.some(threat => threat.distance <= 6)) {
+        const { x, y, z } = player.position;
+        const drops = await action('get_entities', { type: 'item', radius: 6 });
+        const nearby = drops?.entities?.filter(drop => drop.pos && !attemptedDrops.has(drop.id)
+          && WOOD_LOGS.includes(drop.item?.id.replace(/^minecraft:/, '')) && Math.abs(drop.pos[1] - y) <= 1.5
+          && (!camp || Math.hypot(...drop.pos.map((axis, index) => axis - camp[index])) <= 9)) ?? [];
+        const distance = ({ pos }) => Math.hypot(pos[0] - x, pos[1] - y, pos[2] - z);
+        for (const drop of nearby.sort((a, b) => distance(a) - distance(b))) {
+          attemptedDrops.add(drop.id);
+          const item = drop.item.id;
+          const before = count(await action('get_inventory'), item);
+          await collectDroppedLog(action, drop, 40);
+          await setTimeout(350);
+          if (count(await action('get_inventory'), item) > before) return item;
+        }
+        if (nearby.length) player = await action('observe');
+      }
       if (camp || scouting++ >= maxScouting || !player.inWorld || player.dead || player.health < 8) return;
       if (await retreatFromNearbyMob(action, player, visited, rejected)) {
         if (scouting >= searchLimit) return;

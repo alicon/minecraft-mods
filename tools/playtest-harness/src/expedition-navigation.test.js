@@ -1995,6 +1995,35 @@ test('starter planks can use a reachable fourth log above the first three', asyn
   assert.equal(stock[0].count, 16);
 });
 
+test('plank restocking picks up a fallen log before leaving the chopped tree', async () => {
+  const { ensurePlanks } = await import('./expedition-home.mjs');
+  const camp = [182, 70, -168];
+  const logs = [
+    { id: 545, item: { id: 'minecraft:oak_log' }, pos: [182.26, 69, -168.87] },
+    { id: 561, item: { id: 'minecraft:oak_log' }, pos: [182.88, 69, -168.12] },
+    { id: 562, item: { id: 'minecraft:oak_log' }, pos: [183, 66, -168] },
+  ];
+  let stock = [{ id: 'minecraft:oak_planks', count: 4 }];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: stock };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 182.7, y: 70, z: -167.93 } };
+      case 'scan_blocks': return { matches: [] };
+      case 'get_entities': return { entities: logs };
+      case 'go_to':
+        assert.equal(args.entityId, 561);
+        stock.push({ id: 'minecraft:oak_log', count: 1 });
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await ensurePlanks(action, async (item, quantity) => {
+    assert.equal(item, 'minecraft:oak_planks');
+    stock = [{ id: item, count: stock[0].count + quantity }];
+  }, 8, undefined, { camp }), true);
+  assert.equal(stock[0].count, 8);
+});
+
 test('timber scouting leaves a failed canopy log for a reachable trunk found farther away', async () => {
   const { ensurePlanks } = await import('./expedition-home.mjs');
   const canopy = [0, 69, 0];
