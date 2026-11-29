@@ -1029,6 +1029,10 @@ test('an emergency dugout requires solid ground and leaves a three-step exit aft
   assert.deepEqual(plan.cap, [0, 63, 0]);
   assert.deepEqual(plan.exit.map(step => step.landing), [[1, 62, 0], [2, 63, 0], [3, 64, 0]]);
   assert.ok(plan.exit.every(step => step.clear.every(block => String(block) !== String(plan.cap))));
+  const raised = [...terrain, cell(1, 64, 0, 'grass_block'), cell(2, 64, 0, 'dirt')];
+  assert.deepEqual(planEmergencyDugout(raised, [0, 64, 0]).exit[1].clear, [
+    [1, 64, 0], [2, 63, 0], [2, 64, 0],
+  ], "Open the ceiling over the player's head before aiming at the upper face of the next stair");
   const flooded = terrain.map(block => block.x === 0 && block.z === 0 && block.y === 60
     ? cell(0, 60, 0, 'lava') : block);
   assert.equal(planEmergencyDugout(flooded, [0, 64, 0]), null);
