@@ -870,6 +870,30 @@ test('an unarmored scout runs away from a close skeleton along native dry waypoi
   assert.ok(stepped);
 });
 
+test('an Overworld scout routes away from an Enderman before the melee reflex can engage', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const enderman = { id: 4655, type: 'minecraft:enderman', distance: 11, health: 40,
+    hostile: true, pos: [77.5, 80, 24.0] };
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 720,
+    dimension: 'minecraft:overworld', position: { x: 86.45, y: 80, z: 30.25 }, threats: [enderman] };
+  const ground = [86, 87, 88, 89, 90].map(x => cell(x, 79, 30));
+  const walked = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities':
+        return { entities: args.radius >= 11 ? [enderman] : [] };
+      case 'get_blocks': return { cells: ground };
+      case 'go_to':
+        walked.push(args.pos);
+        return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+  assert.deepEqual(walked, [[90, 80, 30]]);
+  assert.equal(await retreatFromNearbyMob(action, { ...player, dimension: 'minecraft:the_end' }, [], new Set()), false);
+});
+
 test('a skeleton in shooting range interrupts an exposed daylight wait before it reaches seven blocks', async () => {
   const { waitForDaylightRecovery } = await import('./expedition-home.mjs');
   const skeleton = { id: 3029, type: 'minecraft:skeleton', hostile: true, distance: 10.3, pos: [10.8, 94, 0.5] };

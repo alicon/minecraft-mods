@@ -349,9 +349,11 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   for (const threat of player.threats ?? []) {
     const creeper = threat.type === 'minecraft:creeper';
     const ranged = ARCHER.test(threat.type);
+    const enderman = player.dimension === 'minecraft:overworld' && threat.type === 'minecraft:enderman';
     const woundedUnderFire = ranged && player.health <= 14;
     const normalWarning = ranged ? skeletonWarning : warningDistance;
-    const warning = woundedUnderFire ? Math.max(normalWarning, 16) : normalWarning;
+    // The bridge reports nearby Endermen as hostile before its melee reflex engages them.
+    const warning = woundedUnderFire || enderman ? Math.max(normalWarning, 16) : normalWarning;
     if (threat.distance > (creeper ? creeperWarning : warning)
         || (threat.type === 'minecraft:spider' && !isBedtime(player) && threat.distance > 3)) continue;
     pursuit = woundedUnderFire || threat.distance < (warning > 7 ? 7 : 3) && !creeper;
