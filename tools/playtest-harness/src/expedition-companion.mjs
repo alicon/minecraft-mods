@@ -2,6 +2,7 @@ import { setTimeout } from 'node:timers/promises';
 import { dryWaypoint } from './expedition-navigation.mjs';
 
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
+const NEUTRAL_PIGLIN = 'minecraft:zombified_piglin';
 const SWORDS = ['minecraft:iron_sword', 'minecraft:stone_sword', 'minecraft:wooden_sword'];
 const distance = (from, to) => Math.hypot(...from.map((axis, index) => axis - to[index]));
 
@@ -11,7 +12,9 @@ export async function defendCompanion(action, player, dogUuid) {
   if (!dog) return false;
   // One zombie hit can leave a full-health Mushroom at nine until the next hit.
   const injured = dog.recentlyHurt || dog.health <= 9;
-  let threats = snapshot.entities.filter(entity => entity.hostile);
+  // The bridge's hostile flag includes unprovoked zombified piglins.
+  const threatensDog = entity => entity.hostile && entity.type !== NEUTRAL_PIGLIN;
+  let threats = snapshot.entities.filter(threatensDog);
   const creeper = threats.filter(entity => entity.type === 'minecraft:creeper'
     && (distance(entity.pos, dog.pos) <= 5 || (injured || dog.distance <= 6) && entity.distance <= 7))
     .sort((a, b) => a.distance - b.distance)[0];
@@ -38,7 +41,7 @@ export async function defendCompanion(action, player, dogUuid) {
     const view = await action('get_entities', { radius: 24, max: 128 });
     const nearbyDog = view?.entities.find(entity => entity.uuid === dogUuid && entity.health > 0);
     if (!nearbyDog) return true;
-    threats = view.entities.filter(entity => entity.hostile);
+    threats = view.entities.filter(threatensDog);
     attacker = threats.find(entity => entity.id === attacker.id
       && entity.distance <= 4.25 && distance(entity.pos, nearbyDog.pos) <= 4.5);
     if (!attacker) return true;

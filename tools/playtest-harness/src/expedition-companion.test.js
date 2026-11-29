@@ -7,6 +7,16 @@ const spider = { id: 6300, type: 'minecraft:spider', pos: [3.5, 64, 0],
   distance: 3.5, hostile: true, health: 2 };
 const player = { inWorld: true, health: 20, position: { x: 0, y: 64, z: 0 }, attackStrength: 1 };
 
+test('an injured Mushroom beside a zombified piglin does not trigger an attack', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const piglin = { ...spider, type: 'minecraft:zombified_piglin', health: 20 };
+  const action = async name => {
+    assert.equal(name, 'get_entities');
+    return { entities: [dog, piglin] };
+  };
+  assert.equal(await defendCompanion(action, player, dog.uuid), false);
+});
+
 test('an injured original dog interrupts normal work and the player hits only the creature under the crosshair', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   for (const crosshair of [spider.id, dog.id]) {

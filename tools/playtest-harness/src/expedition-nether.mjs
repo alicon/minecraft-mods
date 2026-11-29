@@ -175,6 +175,7 @@ async function walk(action, pos) {
 }
 
 export async function netherRoundTrip(action, uuid, hold, prepare, startDimension = OVERWORLD, workInNether) {
+  let entrance;
   if (startDimension === OVERWORLD) {
     await withCompanion(action, OVERWORLD, uuid);
     const { frame, lighter } = await prepare();
@@ -195,8 +196,13 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
         return lit?.cells.some(cell => cell.b === PORTAL);
       }, 'The obsidian frame did not light as a native Nether portal');
     }
-    await walk(action, frame.opening);
+    entrance = frame.opening;
   }
+  // The native bridge classifies even unprovoked zombified piglins as hostile.
+  // Keep automatic attacks quiet until the original dog is home with the player.
+  const { autoDefend, chargeRanged } = await action('set_reflexes');
+  await action('set_reflexes', { autoDefend: false, chargeRanged: false });
+  if (entrance) await walk(action, entrance);
   const arrived = await withCompanion(action, NETHER, uuid);
   const exit = await nearbyFrame(action, arrived);
   assert.ok(exit?.lit, 'Could not find the return portal with a dry landing');
@@ -210,4 +216,5 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
   }
   await walk(action, exit.opening);
   await withCompanion(action, OVERWORLD, uuid);
+  await action('set_reflexes', { autoDefend, chargeRanged });
 }

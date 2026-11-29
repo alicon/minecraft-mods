@@ -85,3 +85,43 @@ test('a portal supplies chest is opened only when the player can actually see it
   }, [2, 0, 0]);
   assert.equal(result, false);
 });
+
+test('Nether travel quiets automatic attacks before either crossing', async () => {
+  const { netherRoundTrip, NETHER, OVERWORLD } = await import('./expedition-nether.mjs');
+  const opening = [0, 0, 0];
+  const landing = [0, 0, 3];
+  const interior = [0, 1].flatMap(x => [0, 1, 2].map(y => ({ x, y, z: 0, b: 'minecraft:nether_portal' })));
+  const frame = { axis: 'x', opening, landing, missing: [], lit: true };
+  for (const interrupted of [false, true]) {
+    const retreat = new Error('Stopped with Mushroom in the Nether');
+    const reflexes = { autoDefend: true, chargeRanged: true };
+    let dimension = OVERWORLD;
+    let gameTime = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe':
+          gameTime += 400;
+          return { inWorld: true, dimension, gameTime, position: { x: 0.5, y: 0, z: 3.5 } };
+        case 'get_entities': return { entities: [{ uuid: 'mushroom', health: 12 }] };
+        case 'get_blocks': return { cells: [...portalCells('x'), ...interior] };
+        case 'set_reflexes': return { ...Object.assign(reflexes, args) };
+        case 'go_to':
+          if (String(args.pos) === String(opening)) {
+            assert.deepEqual(reflexes, { autoDefend: false, chargeRanged: false });
+            dimension = dimension === OVERWORLD ? NETHER : OVERWORLD;
+          }
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    const trip = netherRoundTrip(action, 'mushroom', () => assert.fail('The portal is lit'), async () => ({ frame }),
+      OVERWORLD, async () => {
+        assert.deepEqual(reflexes, { autoDefend: false, chargeRanged: false });
+        if (interrupted) throw retreat;
+      });
+    if (interrupted) await assert.rejects(trip, error => error === retreat);
+    else await trip;
+    assert.equal(dimension, interrupted ? NETHER : OVERWORLD);
+    assert.deepEqual(reflexes, { autoDefend: !interrupted, chargeRanged: !interrupted });
+  }
+});

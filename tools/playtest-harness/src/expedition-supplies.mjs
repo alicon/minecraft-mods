@@ -1489,16 +1489,8 @@ async function bringBlazeRods(uuid, exit, neededPowder) {
   const powder = blazePowderCount(await action('get_inventory'));
   const wantedRods = Math.max(0, Math.ceil((neededPowder - powder) / 2));
   if (!wantedRods) return;
-  const reflexes = await action('set_reflexes');
-  await action('set_reflexes', { autoDefend: false, chargeRanged: false });
-  try {
-    const mat = await earnBlazeRods(action, uuid, exit, wantedRods);
-    console.log(JSON.stringify({ at: new Date().toISOString(), action: 'blaze_rod_earned', dog: uuid, wantedRods, mat }));
-  } finally {
-    if (reflexes) {
-      await action('set_reflexes', { autoDefend: reflexes.autoDefend, chargeRanged: reflexes.chargeRanged });
-    }
-  }
+  const mat = await earnBlazeRods(action, uuid, exit, wantedRods);
+  console.log(JSON.stringify({ at: new Date().toISOString(), action: 'blaze_rod_earned', dog: uuid, wantedRods, mat }));
 }
 
 function verifiedDeathSite(player, checkpoint) {
