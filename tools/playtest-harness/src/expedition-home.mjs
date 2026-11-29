@@ -2104,19 +2104,21 @@ export async function shelterUnderRangedFire(action, player, { report, waitThrou
   return true;
 }
 
-async function descendRegroupCanopy(action, player, dog, visited, rejected) {
-  if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.health < 14
-      || player.position.y - dog.pos[1] <= 3 || player.threats?.some(threat => threat.distance <= 8)) return false;
+async function leaveRegroupCanopy(action, player, dog, visited, rejected, observed) {
+  if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire
+      || (player.health < 14 && !(player.timeOfDay < 12_000))
+      || player.threats?.some(threat => threat.distance <= (player.health < 14 ? 18 : 8))) return false;
   const center = feet(player);
   const [x, y, z] = center;
-  const area = await action('get_blocks', { center, size: [23, 15, 23], format: 'json' });
+  const area = observed ?? await action('get_blocks', { center, size: [23, 15, 23], format: 'json' });
   if (!area || area.stats?.unloadedChunks) return false;
   const tree = /_(?:leaves|log)$/;
   if (!area.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && tree.test(cell.b))) return false;
   const [dogX, dogY, dogZ] = dog.pos;
+  const highestLanding = player.position.y - dogY > 3 ? y - 1 : y + 1;
   const initialDistance = Math.hypot(player.position.x - dogX, player.position.y - dogY, player.position.z - dogZ);
   const landings = area.cells.filter(cell => {
-    if (!hasDrySupport(cell.b) || tree.test(cell.b) || cell.y + 1 >= y) return false;
+    if (!hasDrySupport(cell.b) || tree.test(cell.b) || cell.y + 1 > highestLanding) return false;
     const heightGap = Math.abs(cell.y + 1 - dogY);
     const distance = Math.hypot(cell.x + 0.5 - dogX, heightGap, cell.z + 0.5 - dogZ);
     return (heightGap <= 3 && distance <= 6) || distance <= initialDistance - 2;
@@ -2248,9 +2250,13 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     const uphill = nearby && target[1] - here[1] >= 2;
     const ground = uphill ? 'uphill' : waypointIndex >= 0 || nearby ? 'elevation' : 'surface';
     visited.push(here);
-    let walked = await stepOut(action, player, visited, target, ground, rejected, undefined, undefined, pacedApproach ? 12 : 90);
-    if (!walked && !pacedApproach && dog && player.position.y - dog.pos[1] > 3) {
-      walked = await descendRegroupCanopy(action, await action('observe'), dog, visited, rejected);
+    const volume = await action('get_blocks', { center: here, size: [23, 15, 23], format: 'json' });
+    let walked = volume && await stepOut(action, player, visited, target, ground, rejected, undefined, undefined,
+      pacedApproach ? 12 : 90, { volume });
+    if (!walked && !pacedApproach && dog) {
+      const stopped = await action('observe');
+      const sameTile = stopped?.position && String(feet(stopped)) === String(here);
+      walked = await leaveRegroupCanopy(action, stopped, dog, visited, rejected, sameTile ? volume : undefined);
     }
     // The foothold below the companion must stay intact while cutting a way up.
     const stopped = !walked && uphill && !pacedApproach ? await action('observe') : undefined;

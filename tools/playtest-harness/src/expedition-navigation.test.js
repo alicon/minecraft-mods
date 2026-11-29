@@ -33,6 +33,30 @@ test('camp placement and foot travel accept solid End terrain but reject the voi
   assert.deepEqual(dryWaypoint(rocks, [0, 65, 0], [], [3, 65, 0]), [2, 65, 0]);
 });
 
+test('a wounded player regroups by leaving a canopy for a verified bank in daylight', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const cells = [cell(0, 64, 0, 'oak_leaves'), cell(1, 64, 0, 'oak_leaves'),
+    cell(2, 64, 0, 'oak_log'), cell(3, 64, 0), cell(4, 64, 0)];
+  const dog = { uuid: 'original', health: 12, pos: [7.5, 68, 0.5] };
+  let x = 0.5;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 7.4, food: 11,
+        timeOfDay: 2254, position: { x, y: 65, z: 0.5 } };
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [{ ...dog, distance: Math.hypot(dog.pos[0] - x, 3) }] };
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        assert.deepEqual(args.pos, [3, 65, 0]);
+        x = 3.5;
+        return { arrived: true, position: [x, 65, 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).uuid, dog.uuid);
+  assert.equal(x, 3.5);
+});
+
 test('an exposed diamond vein is firm footing for a dry approach', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const floor = [cell(0, 5, 0, 'stone'), cell(1, 5, 0, 'deepslate_diamond_ore'), cell(2, 5, 0, 'diamond_ore')];
