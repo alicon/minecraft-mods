@@ -2873,7 +2873,12 @@ test('daylight feeding reuses the quarry while a care trip home takes priority',
   const entry = [0, 64, 0];
   const landing = [1, 63, 0];
   const pickaxe = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
-  for (const returnHome of [false, true]) {
+  const cases = [
+    { returnHome: false, carePosition: entry, expectedWalks: [entry, landing] },
+    { returnHome: true, carePosition: entry, expectedWalks: [entry] },
+    { returnHome: true, carePosition: landing, expectedWalks: [entry, entry] },
+  ];
+  for (const { returnHome, carePosition, expectedWalks } of cases) {
     const endpoint = new Error('Reached the next care decision');
     const walks = [];
     const saves = [];
@@ -2904,13 +2909,18 @@ test('daylight feeding reuses the quarry while a care trip home takes priority',
       },
       tendCompanion: async () => {
         assert.deepEqual(position, entry);
+        position = carePosition;
         cared = true;
         return returnHome;
       },
-      returnAfterCare: async () => { assert.ok(returnHome); throw endpoint; },
+      returnAfterCare: async () => {
+        assert.ok(returnHome);
+        assert.deepEqual(position, entry, 'Use the known stairs if feeding took the player back below the quarry entrance');
+        throw endpoint;
+      },
       saveQuarry: async (stairs, at, reenter) => saves.push([[...stairs], at, Boolean(reenter)]),
     }), error => error === endpoint);
-    assert.deepEqual(walks, returnHome ? [entry] : [entry, landing]);
+    assert.deepEqual(walks, expectedWalks);
     assert.deepEqual(saves, returnHome ? [[[], undefined, false]]
       : [[[], undefined, false], [[entry], landing, true], [[entry], landing, false]]);
   }

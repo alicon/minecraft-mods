@@ -2399,6 +2399,17 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
           await policy.saveQuarry?.([]);
         }
         if (localReturn ?? await policy.tendCompanion()) {
+          if (paused) {
+            const afterCare = await action('observe');
+            if (afterCare?.inWorld && !afterCare.dead && afterCare.onGround && !afterCare.inWater) {
+              const here = String(feet(afterCare));
+              const stair = [...paused.stairs, paused.landing].findIndex(pos => String(pos) === here);
+              if (stair > 0) {
+                await policy.reportScouting?.('Retracing the known quarry stairs after feeding Mushroom below the entrance.');
+                await leaveQuarry(action, paused.stairs.slice(0, stair), policy);
+              }
+            }
+          }
           await policy.returnAfterCare();
         } else if (paused) {
           await policy.reportScouting?.('Mushroom ate and it is safe to continue. Returning to the known quarry stairs.');
