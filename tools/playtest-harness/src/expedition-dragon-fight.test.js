@@ -66,6 +66,48 @@ test('a still-visible breath cloud blocks a walk back in from safe ground', asyn
   assert.equal(breathBlocksWalk(player, [-7, 61, -1], [{ pos: [-7.17, 82, 4.42] }]), false);
 });
 
+test('a recent breath cloud keeps the pilot from immediately returning to the same perch approach', async () => {
+  const { breathBlocksWalk, fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 20,
+    pitch: 50, position: { x: -18.63, y: 61, z: 2.48 } };
+  const cloud = { id: 1686, distance: 9.42, pos: [-9.21, 61, 2.48] };
+  const sword = { id: 'minecraft:iron_sword', slot: 0 };
+  const dragon = { uuid: 'original', health: 170.5, perched: true,
+    parts: [{ name: 'head', center: [-7.8, 62.4, 2.2], inReach: false }] };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const ground = Array.from({ length: 24 }, (_, x) => Array.from({ length: 25 }, (_, z) =>
+    ({ x: x - 30, y: 60, z: z - 12, b: 'minecraft:end_stone' }))).flat();
+  const resumed = new Error('Returned after the breath cleared');
+  const sightings = [100, 100, 112, 220];
+  let tick;
+  const walk = [];
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      tick = sightings.shift();
+      assert.ok(tick, 'The pilot should resume its approach after the cooldown');
+      return { ...player, gameTime: tick };
+    }
+    if (name === 'get_inventory') return { slots: [sword] };
+    if (name === 'select_slot') return { mainHand: sword };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+      positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
+    if (name === 'get_entities') return { entities: ({
+      'minecraft:ender_dragon': [dragon],
+      'minecraft:area_effect_cloud': tick === 100 ? [cloud] : [],
+    })[args.type] ?? [] };
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'go_to') {
+      walk.push({ tick, blocked: breathBlocksWalk(player, args.pos, [cloud]) });
+      if (tick === 220) throw resumed;
+      return { arrived: false, position: Object.values(player.position) };
+    }
+    assert.fail(`Unexpected action ${name}`);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { shootWhileFlying: true }), error => error === resumed);
+  assert.ok(walk.every(step => step.tick >= 220 || !step.blocked), 'Reentered the recent breath cloud too early');
+  assert.deepEqual(walk.at(-1), { tick: 220, blocked: true });
+});
+
 test('a bow shot leads a moving dragon through the remaining draw and arrow flight', async () => {
   const { bowAim, movingBowAim } = await import('./expedition-ballistics.mjs');
   const player = { position: { x: 0, y: 60, z: 0 } };

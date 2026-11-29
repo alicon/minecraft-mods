@@ -302,6 +302,7 @@ export async function fightEndDragon(action, report, progress = {},
   let waterSteps = 0;
   const triedWater = new Set();
   const knownWater = new Map();
+  const recentBreath = new Map();
   const retreatTrail = [];
   let rearming = false;
   let recovering = false;
@@ -371,6 +372,13 @@ export async function fightEndDragon(action, report, progress = {},
     }
 
     const clouds = (await action('get_entities', { type: 'minecraft:area_effect_cloud', radius: 24, max: 12 }))?.entities ?? [];
+    // A perched dragon can breathe again into the same spot just after its
+    // last cloud disappears. Give that route five seconds to clear.
+    for (const cloud of clouds) recentBreath.set(cloud.id ?? String(cloud.pos), { ...cloud, lastSeen: player.gameTime });
+    for (const [id, cloud] of recentBreath) {
+      if (player.gameTime - cloud.lastSeen >= 100) recentBreath.delete(id);
+    }
+    const approachClouds = [...recentBreath.values()];
     const danger = await dragonBreathThreat(action, clouds);
     if (danger) {
       await retreatFromDragonThreat(action, player, danger);
@@ -511,7 +519,7 @@ export async function fightEndDragon(action, report, progress = {},
         await setTimeout(130);
         continue;
       }
-      const approach = perchApproach(player, head, fountain, clouds);
+      const approach = perchApproach(player, head, fountain, approachClouds);
       if (!approach.target) {
         if (player.pitch < 30) await action('look', { pitch: 50 });
         await setTimeout(350);
@@ -537,7 +545,7 @@ export async function fightEndDragon(action, report, progress = {},
       continue;
     }
     if (Math.hypot(player.position.x - ready[0] - 0.5, player.position.z - ready[2] - 0.5) > 2
-        && !breathBlocksWalk(player, ready, clouds)) {
+        && !breathBlocksWalk(player, ready, approachClouds)) {
       visited.push(feet(player));
       await stepOut(action, player, visited.slice(-24), ready, 'surface', rejected, undefined, undefined, 44);
       continue;
