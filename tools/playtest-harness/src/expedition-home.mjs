@@ -418,7 +418,7 @@ async function separatedByRock(action, player, threat) {
   return false;
 }
 
-function scoutingDetour(trail) {
+export function scoutingDetour(trail, { minRise = -12 } = {}) {
   const recent = trail.slice(-8);
   const origin = recent.at(-1);
   if (recent.length < 8 || recent.some(tile => Math.hypot(...tile.map((value, axis) => value - origin[axis])) > 4)) {
@@ -426,7 +426,8 @@ function scoutingDetour(trail) {
   }
   const anchor = trail.slice(0, -8).findLast(([x, y, z]) => {
     const distance = Math.hypot(x - origin[0], z - origin[2]);
-    return distance >= 9 && distance <= 18 && Math.abs(y - origin[1]) <= 12;
+    const rise = y - origin[1];
+    return distance >= 9 && distance <= 18 && rise >= minRise && rise <= 12;
   });
   return { origin, anchor, steps: 0, best: Infinity, stalled: 0, walked: [], rejectedClimbs: new Set() };
 }
