@@ -388,6 +388,23 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   return true;
 }
 
+export async function approachStarterTrunk(action, player, logs, visited, rejectedSteps, walk) {
+  const [x, y, z] = feet(player);
+  const volume = await action('get_blocks', { center: [x, y - 2, z], size: [17, 13, 17], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return 'unreachable';
+  if (!volume.cells.some(cell => cell.b === 'minecraft:lava')) {
+    return await walk(logs[1]) ? 'direct' : 'unreachable';
+  }
+
+  // Stay on load-bearing ground near a lava drop, even if the straight walk is short.
+  const targets = volume.cells.filter(({ x, y, z, b }) => hasDrySupport(b) && !/_(?:log|leaves)$/.test(b)
+    && logs.every(([tx, ty, tz]) => Math.hypot(tx - x, (ty + 0.5) - (y + 1 + 1.62), tz - z) <= 4.1))
+    .map(({ x, y, z }) => [x, y + 1, z]);
+  if (targets.some(([tx, ty, tz]) => tx === x && ty === y && tz === z)) return 'in-reach';
+  return await stepOut(action, player, visited, logs[1], 'surface', rejectedSteps, undefined, undefined, 90,
+    { volume, exactTargets: targets }) ? 'routed' : 'unreachable';
+}
+
 export async function chopStarterTrunk(action, logs, visited, rejectedSteps) {
   for (const pos of logs) {
     const mined = await action('break_block', { pos, maxTicks: 100 });

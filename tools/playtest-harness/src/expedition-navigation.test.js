@@ -5,6 +5,31 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('starter timber above lava is approached along surveyed dry ground', async () => {
+  const { approachStarterTrunk } = await import('./expedition-home.mjs');
+  const player = { position: { x: 0.5, y: 74, z: 21.5 }, onGround: true };
+  const logs = [72, 73, 74].map(y => [4, y, 17]);
+  const cells = [
+    cell(2, 70, 20, 'lava'),
+    ...[[0, 21], [0, 20], [0, 19], [0, 18], [1, 18], [2, 18]].map(([x, z]) => cell(x, 73, z)),
+    ...logs.map(([x, y, z]) => cell(x, y, z, 'oak_log')),
+  ];
+  const moves = [];
+  const action = async (name, { pos }) => {
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    assert.equal(name, 'go_to');
+    moves.push(pos);
+    return { arrived: true, position: pos };
+  };
+  const walk = () => assert.fail('The direct walk to the trunk crosses the lava drop');
+  assert.equal(await approachStarterTrunk(action, player, logs, [], new Set(), walk), 'routed');
+  assert.deepEqual(moves, [[0, 74, 18]]);
+
+  player.position = { x: 2.5, y: 74, z: 18.5 };
+  assert.equal(await approachStarterTrunk(action, player, logs, [], new Set(), walk), 'in-reach');
+  assert.equal(moves.length, 1);
+});
+
 test('eating at camp closes the crafting screen and checks that the food was actually consumed', async () => {
   const { eatExpeditionMeal } = await import('./expedition-home.mjs');
   const player = { screen: 'CraftingScreen', food: 15 };

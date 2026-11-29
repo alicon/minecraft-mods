@@ -6,7 +6,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
+  approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
   ensurePlanks, hold, joinCompanionOnForagingFooting, packRecoveryMeal, placeBeside, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOut, timberScoutingRecovery, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
@@ -1688,6 +1688,7 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
   let trunk;
   let ascent;
   let chopped = false;
+  let harvestedFromDryRoute = false;
   let walksWithoutTimber = 0;
   let lookElsewhereUntil = 0;
   const visited = [];
@@ -1726,13 +1727,17 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
     }
     if (trunk?.distance <= 6 && !ascent) {
       if (!await retreatFromNearbyMob(action, positionAtStart, visited, rejected)) {
-        if (await walk(trunk.logs[1], 2.8, alternate)
-            && await chopStarterTrunk(action, trunk.logs, visited, rejected)) {
-          chopped = true;
-          break;
+        const approach = await approachStarterTrunk(action, positionAtStart, trunk.logs, visited, rejected,
+          pos => walk(pos, 2.8, alternate));
+        if (approach !== 'routed') {
+          if (approach !== 'unreachable' && await chopStarterTrunk(action, trunk.logs, visited, rejected)) {
+            harvestedFromDryRoute = approach === 'in-reach';
+            chopped = true;
+            break;
+          }
+          rejectedTrunks.add(trunkColumn(trunk.logs[0]));
+          await narrate('Decision', 'The tree is unsafe or out of reach. Scout for another trunk.');
         }
-        rejectedTrunks.add(trunkColumn(trunk.logs[0]));
-        await narrate('Decision', 'The tree is unsafe or out of reach. Scout for another trunk.');
       }
       positionAtStart = await action('observe');
       continue;
@@ -1806,7 +1811,7 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
     return inventory.slots.filter(stack => stack.id === trunk.name)
       .reduce((count, stack) => count + stack.count, 0);
   }
-  if (await logCount() < 3) {
+  if (!harvestedFromDryRoute && await logCount() < 3) {
     // go_to may reach the horizontal point with the logs still below.
     if (!await walk(trunk.logs[0], 0.8, alternate)) {
       await narrate('Decision', 'Logs fell across unsafe ground. Look for reachable wood from dry footing.');
