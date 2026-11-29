@@ -1463,7 +1463,7 @@ async function moveAwayFromFire(action, hazards) {
 async function collectMineDrop(action, item, bed, protectedGround) {
   const walk = { entityId: item.id, stopDistance: 0.35, maxTicks: 35 };
   const outcome = await action('go_to', walk);
-  if (item.item.id !== RAW_IRON || outcome?.arrived) return;
+  if (![RAW_IRON, COBBLESTONE].includes(item.item.id) || outcome?.arrived) return;
   const block = outcome?.reason?.match(/blocked by minecraft:\w+ at (-?\d+),(-?\d+),(-?\d+) /);
   if (!block) return;
   const player = await action('observe');
@@ -1471,7 +1471,8 @@ async function collectMineDrop(action, item, bed, protectedGround) {
   const here = feet(player);
   if (Math.hypot(item.pos[0] - player.position.x, item.pos[1] - player.position.y, item.pos[2] - player.position.z) > 3.5) return;
   const area = await action('get_blocks', { center: here, size: [7, 7, 7], format: 'json' });
-  const pocket = area && !area.stats?.unloadedChunks && quarryStep(area.cells, here, bed, [], { level: true, toward: item.pos });
+  const pocket = area && !area.stats?.unloadedChunks
+    && quarryStep(area.cells, here, bed, [], { level: item.pos[1] >= here[1], toward: item.pos });
   if (!pocket?.clear.some(pos => String(pos) === block.slice(1).join(','))
       || pocket.clear.some(pos => protectedGround.has(String(pos)))) return;
   for (const pos of pocket.clear) {
