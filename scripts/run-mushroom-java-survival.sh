@@ -44,6 +44,13 @@ fi
 export MUSHROOM_EXPEDITION_STATUS="$expedition_report/status"
 export MUSHROOM_EXPEDITION_SEED="${MUSHROOM_EXPEDITION_SEED:-1}"
 export MUSHROOM_EXPEDITION_SPAWN_RADIUS="${MUSHROOM_EXPEDITION_SPAWN_RADIUS:-0}"
+if [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" = 1 ]; then
+  expedition_mode=fresh
+  if [ -n "${MUSHROOM_EXPEDITION_RESTORE_MANIFEST:-}" ]; then expedition_mode=restore; fi
+  printf 'mode=%s\nstage=%s\nreason=%s\ndrill=%s\n' "$expedition_mode" "$MUSHROOM_EXPEDITION_STAGE" \
+    "${MUSHROOM_EXPEDITION_RECOVERY_REASON:-}" "${MUSHROOM_EXPEDITION_RECOVERY_DRILL:-${MUSHROOM_EXPEDITION_CHECKPOINT_DRILL:-}}" \
+    > "$expedition_report/campaign-launch"
+fi
 
 ./gradlew :mushroom-the-yorkie:runClientGameTest -Pclient_game_tests -Pyorkie_expedition_survival \
   "-Pyorkie_expedition_agent_jar=$expedition_jar" > "$expedition_report/game.log" 2>&1 &

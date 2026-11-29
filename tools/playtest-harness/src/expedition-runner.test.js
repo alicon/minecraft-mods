@@ -13,12 +13,15 @@ test('the first iron return and Overworld Nether departure each receive a checkp
   const interval = 15 * 60_000;
   const iron = campaignMilestone({ phase: 'iron' });
   const ironHome = campaignMilestone({ phase: 'iron', firstIronHome: true });
+  const ironPickaxe = campaignMilestone({ phase: 'iron', firstIronHome: true, earnedIronPickaxe: true });
   const nether = campaignMilestone({ phase: 'nether', firstIronHome: true });
   assert.equal(iron, 'iron');
   assert.equal(ironHome, 'iron-home');
+  assert.equal(ironPickaxe, 'iron-pickaxe');
   assert.equal(nether, 'nether');
   assert.equal(campaignSaveDue(ironHome, iron, 1, interval, 'ready'), true);
   assert.equal(campaignSaveDue(ironHome, ironHome, interval, interval, 'ready'), true);
+  assert.equal(campaignSaveDue(ironPickaxe, ironHome, 1, interval, 'ready'), true);
   assert.equal(campaignSaveDue(nether, ironHome, 1, interval, 'ready'), true);
   assert.equal(campaignSaveDue(nether, nether, interval, interval, 'ready'), false);
   assert.equal(campaignSaveDue(campaignMilestone({ phase: 'end-dragon' }), nether, interval, interval, 'ready'), false);
@@ -135,5 +138,63 @@ test('campaign recovery archives a loss and falls back to the older save after r
     assert.match(stdout, /Archived .*Companion loss/);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('campaign recovery retains the newest milestone on owner death or a gameplay stall', {
+  skip: process.platform === 'win32',
+  timeout: 10_000,
+}, async t => {
+  for (const failure of ['owner-death', 'gameplay-stall', 'unclassified', 'missing-archive']) {
+    await t.test(failure, async () => {
+      const root = await mkdtemp(join(tmpdir(), 'expedition-rewind-'));
+      try {
+        const initial = join(root, 'build/playtest-reports/expedition-survival.initial/campaign-checkpoint-10-2');
+        await mkdir(join(initial, 'world'), { recursive: true });
+        await writeFile(join(initial, 'restore.json'), '{}');
+        await writeFile(join(initial, 'world/level.dat'), '');
+        await mkdir(join(root, 'scripts'));
+        await writeFile(join(root, 'scripts/run-mushroom-java-survival.sh'), [
+          '#!/bin/sh',
+          'set -eu',
+          'count=0',
+          'if [ -f count ]; then read -r count < count; fi',
+          'count=$((count + 1))',
+          'printf "%s\\n" "$count" > count',
+          'report="$PWD/build/playtest-reports/expedition-survival.$count"',
+          'mkdir -p "$report/saved-world"',
+          'printf "%s\\n" "$report"',
+          'printf "%s|%s\\n" "${MUSHROOM_EXPEDITION_RESTORE_MANIFEST:-fresh}" "${MUSHROOM_EXPEDITION_RECOVERY_REASON:-initial}" >> selected',
+          'touch "$report/restored-checkpoint.json"',
+          'if [ "$RECOVERY_TEST_FAILURE" != missing-archive ]; then touch "$report/saved-world/level.dat"; fi',
+          'if [ "$count" -eq 1 ] && [ "$RECOVERY_TEST_FAILURE" = gameplay-stall ]; then',
+          '  latest="$report/campaign-checkpoint-20-2"',
+          '  mkdir -p "$latest/world"',
+          '  touch "$latest/world/level.dat" "$latest/restore.json"',
+          'fi',
+          'if [ "$RECOVERY_TEST_FAILURE" != unclassified ]; then',
+          '  marker=$RECOVERY_TEST_FAILURE',
+          '  if [ "$marker" = missing-archive ]; then marker=owner-death; fi',
+          '  printf "%s" "$marker" > "$report/$marker"',
+          'fi',
+          'exit 1',
+        ].join('\n'));
+        await assert.rejects(run(process.execPath, [resolve(__dirname, 'expedition-recovery.mjs'), 'bridge.jar'], {
+          cwd: root,
+          env: { ...process.env, MUSHROOM_EXPEDITION_RESTORE_MANIFEST: join(initial, 'restore.json'),
+            RECOVERY_TEST_FAILURE: failure },
+        }), { code: 1 });
+        const selected = (await readFile(join(root, 'selected'), 'utf8')).trim().split('\n').map(line => {
+          const [path, reason] = line.split('|');
+          return [path.split('/').at(-2), reason];
+        });
+        const latest = failure === 'gameplay-stall' ? 'campaign-checkpoint-20-2' : 'campaign-checkpoint-10-2';
+        const expected = [['campaign-checkpoint-10-2', 'initial']];
+        if (['owner-death', 'gameplay-stall'].includes(failure)) expected.push([latest, failure], [latest, failure]);
+        assert.deepEqual(selected, expected);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
   }
 });

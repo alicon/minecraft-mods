@@ -12,7 +12,7 @@ import {
   settleOnDryStep, sleepNearby, stepOut, timberScoutingRecovery, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { canopyLanding, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
-import { CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue } from './expedition-checkpoint.mjs';
+import { CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, ExpeditionStall } from './expedition-checkpoint.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
 import { shelterAtEndArrival } from './expedition-end-camp.mjs';
 import { reachEndIslandSurface } from './expedition-end-route.mjs';
@@ -533,8 +533,14 @@ try {
   await narrate('Result', 'The controller finished its stage. The game test is checking the outcome.');
   await reportStatus('finished');
 } catch (error) {
-  await narrate('Result', `Run ${live ? 'held' : 'stopped'}. ${error.message.split('\n')[0]}`);
-  await reportStatus(live ? 'held' : 'failed');
+  if (launchOwner && await readFile(ownerFile, 'utf8') !== launchOwner) throw error;
+  const reason = error.message.split('\n')[0];
+  const rewind = error instanceof ExpeditionStall && campaignSaves && launchOwner
+    && process.env.MUSHROOM_EXPEDITION_CHECKPOINT_CHILD === '1';
+  if (rewind) await replaceFile(join(dirname(statusFile), 'gameplay-stall'), reason);
+  const holdWorld = live && !rewind;
+  await narrate('Result', `Run ${holdWorld ? 'held' : 'stopped'}. ${reason}`);
+  await reportStatus(holdWorld ? 'held' : 'failed');
   throw error;
 }
 
@@ -1020,7 +1026,16 @@ async function runExpedition(start, stage) {
       }
     }
     policy.reserveCompanionMeal = true;
-    policy.scoutNewGround = resume && !checkpoint.quarry?.length;
+    const rewound = ['owner-death', 'gameplay-stall'].includes(process.env.MUSHROOM_EXPEDITION_RECOVERY_REASON);
+    policy.scoutNewGround = (resume || rewound) && !checkpoint.quarry?.length;
+    const saveIronPickaxe = async () => {
+      if (!campaignSaves || checkpoint.earnedIronPickaxe) return;
+      if (!(await action('get_inventory')).slots.some(stack => stack.id === 'minecraft:iron_pickaxe')) return;
+      checkpoint.earnedIronPickaxe = true;
+      await action('observe');
+      await writeCheckpoint(checkpoint);
+    };
+    await saveIronPickaxe();
     const packNearbyMeals = async () => {
       const before = dogMealCount(await action('get_inventory'));
       if (before >= 2) return;
@@ -1283,6 +1298,7 @@ async function runExpedition(start, stage) {
         if (await craftCampIronPickaxe(action, craft, checkpoint.camp, await action('observe'),
           await action('get_inventory'), policy.campCompanionCanWait)) {
           await narrate('Result', 'Crafted an iron pickaxe at camp from the ore we brought back.');
+          await saveIronPickaxe();
         }
         const quarryKit = await prepareQuarryCraftingAtCamp(action, craft, checkpoint.camp,
           checkpoint.timberSite ? restockWood : undefined,
@@ -1330,6 +1346,7 @@ async function runExpedition(start, stage) {
       await earnIronKit(action, craft, checkpoint.camp,
         { ...policy, returningAfterCare: checkpoint.returningAfterCare, reserveIgnitionIron: visitNether,
           makeIronSword: huntBlazes });
+      await saveIronPickaxe();
     } finally {
       if (restoreAutoEat) {
         try {
@@ -1643,7 +1660,8 @@ async function maybeSaveCampaign(player) {
     if (outcome === 'saved') {
       savedCampaignMilestone = milestone;
       campaignSavedAt = performance.now();
-      const location = milestone === 'iron-home' ? 'after bringing the first iron home'
+      const location = milestone === 'iron-pickaxe' ? 'after obtaining the iron pickaxe'
+        : milestone === 'iron-home' ? 'after bringing the first iron home'
         : milestone === 'nether' ? 'before the Nether trip' : `during the ${milestone} phase`;
       await narrate('Checkpoint', `Saved the Survival world and its controller progress ${location}.`);
       return;

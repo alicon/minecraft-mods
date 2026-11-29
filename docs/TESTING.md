@@ -343,14 +343,19 @@ MUSHROOM_EXPEDITION_STATUS="$RUN_DIRECTORY/status" MUSHROOM_EXPEDITION_RESUME=1 
 Set `MUSHROOM_EXPEDITION_CHECKPOINTS=1` on the Java launcher to capture
 recoverable Overworld checkpoints. The controller requests one at entry and
 roughly every 15 minutes during the stone and iron phases. It requests a new
-checkpoint after bringing the first ore to camp and one before departing for
-the Nether with Mushroom equipped and the camp mat packed. The integrated
-server saves only when the owner and the original Mushroom are together and
-safe. On companion loss, the launcher archives the
-failed attempt and reopens a copy of the newest usable checkpoint. The native
+checkpoint after bringing the first ore to camp, after obtaining the iron
+pickaxe, and before departing for the Nether with Mushroom equipped and the
+camp mat packed. The integrated server saves only when the owner and the
+original Mushroom are together and safe. On companion loss, a terminal
+player death, or a recognized gameplay stall, the launcher archives the
+failed attempt and reopens a copy of the newest usable checkpoint. Live
+campaigns can still recover player deaths through normal respawn in the same
+world. The native
 check verifies the same owner, living dog, inventory, and phase before play
 continues. After two losses from the same point, the runner can use an older
-checkpoint. The trace marks restored attempts as assisted.
+checkpoint. On repeated player deaths or stalls the runner stops at the latest
+checkpoint and reports the failure for review. The trace marks restored
+attempts as assisted.
 The Java client also captures the current view at select milestones in the
 run's `progress-screenshots` directory.
 
