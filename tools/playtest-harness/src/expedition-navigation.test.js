@@ -2553,6 +2553,36 @@ test('the player steps onto dry ground beside Mushroom before packing the camp f
   assert.ok(pickedUp);
 });
 
+test('a dropped furnace on a shelf is collected by taking the dry route around an obstructed climb', async () => {
+  const { collectCampFurnace } = await import('./expedition-home.mjs');
+  const furnace = { id: 3419, item: { id: 'minecraft:furnace', count: 1 }, pos: [2.2, 65, 0.35] };
+  const terrain = [cell(0, 63, 0, 'dirt'), cell(0, 63, 1, 'dirt'), cell(1, 64, 0, 'dirt'),
+    cell(1, 66, 0, 'oak_leaves'), cell(1, 64, 1, 'dirt'), cell(2, 64, 1, 'dirt'), cell(2, 64, 0, 'dirt')];
+  let onApproach = false;
+  let pickedUp = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: pickedUp ? [furnace.item] : [] };
+      case 'get_entities': return { entities: [furnace] };
+      case 'get_blocks': return { cells: terrain, stats: { unloadedChunks: 0 } };
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 } };
+      case 'go_to':
+        if (args.pos) {
+          assert.deepEqual(args.pos, [0, 64, 1]);
+          onApproach = true;
+          return { arrived: true, position: [0.5, 64, 1.5] };
+        }
+        assert.equal(args.entityId, furnace.id);
+        if (!onApproach) return { arrived: false, reason: 'blocked by minecraft:dirt at 1,64,0 (feet)' };
+        pickedUp = true;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await collectCampFurnace(action, [2, 65, 0], 0), true);
+});
+
 test('a recovery forage keeps the chicken collected through ordinary play', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const chicken = { id: 11, type: 'minecraft:chicken', distance: 2, pos: [2, 64, 0] };

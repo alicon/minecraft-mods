@@ -1591,13 +1591,28 @@ export async function recoverPlacedFurnace(action, furnace) {
 }
 
 export async function collectCampFurnace(action, furnace, before) {
+  const visited = [];
+  const rejected = new Set();
   await setTimeout(350);
   for (let attempt = 0; attempt < 3; attempt++) {
     if (count(await action('get_inventory'), FURNACE) > before) return true;
     const drops = await action('get_entities', { type: 'item', radius: 7 });
     const drop = drops?.entities?.find(entity => entity.item?.id === FURNACE && entity.pos
       && Math.hypot(...entity.pos.map((coordinate, axis) => coordinate - furnace[axis] - 0.5)) <= 5);
-    if (drop) await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 55 });
+    if (drop) {
+      const pickup = await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 55 });
+      if (!pickup?.arrived && /^blocked by /.test(pickup?.reason ?? '')) {
+        const player = await action('observe');
+        if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire || player.health < 14
+            || player.threats?.some(threat => threat.distance <= 6)) break;
+        const here = feet(player);
+        visited.push(here);
+        const volume = await action('get_blocks', { center: here, size: [15, 9, 15], format: 'json' });
+        if (!volume || volume.stats?.unloadedChunks) break;
+        if (!await stepOut(action, player, visited, drop.pos, 'elevation', rejected, undefined, undefined, 45,
+          { volume, exactTargets: [drop.pos.map(Math.floor)] })) break;
+      }
+    }
     await setTimeout(350);
   }
   return count(await action('get_inventory'), FURNACE) > before;
