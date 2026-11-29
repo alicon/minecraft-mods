@@ -75,7 +75,7 @@ final class ExpeditionEndReturnClientScenario {
 			boolean victory = false;
 			String handoff = "running";
 			try {
-				for (int tick = 0; tick < 36_000; tick += 5) {
+				for (int tick = 0; tick < 36_000; tick += "frozen".equals(handoff) ? 0 : 5) {
 					String result = Files.readString(status);
 					if ("failed".equals(result)) break;
 					if (live) {

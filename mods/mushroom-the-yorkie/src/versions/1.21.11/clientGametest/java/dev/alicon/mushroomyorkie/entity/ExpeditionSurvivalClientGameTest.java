@@ -237,7 +237,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				String handoff = "running";
 				Path handoffState = status.resolveSibling("live-handoff-safety");
 				if (live) Files.writeString(handoffState, "running");
-				for (int elapsed = 0; elapsed < windowTicks; elapsed += 10) {
+				for (int elapsed = 0; elapsed < windowTicks; elapsed += "frozen".equals(handoff) ? 0 : 10) {
 					String dogLoss = companionDeath.get();
 					if (dogLoss != null) {
 						if (checkpoints) Files.writeString(status.resolveSibling("companion-loss"), dogLoss);
