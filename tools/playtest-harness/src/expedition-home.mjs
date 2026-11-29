@@ -47,9 +47,13 @@ const BACKUP_MEAT = {
   'minecraft:cow': 'minecraft:beef',
   'minecraft:pig': 'minecraft:porkchop',
 };
-const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), 'minecraft:apple'];
-const COOKED_FOOD = ['minecraft:cooked_mutton', 'minecraft:cooked_beef', 'minecraft:cooked_porkchop', 'minecraft:cooked_chicken'];
-const PLAYER_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple'];
+const RAW_FISH = ['minecraft:cod', 'minecraft:salmon'];
+const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, 'minecraft:apple'];
+const COOKED_FOOD = [
+  'minecraft:cooked_mutton', 'minecraft:cooked_beef', 'minecraft:cooked_porkchop', 'minecraft:cooked_chicken',
+  'minecraft:cooked_cod', 'minecraft:cooked_salmon',
+];
+const PLAYER_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH];
 const DOG_FOOD = [...PLAYER_FOOD, 'minecraft:rotten_flesh'];
 const FEEDING_SEARCH_RADIUS = 24;
 const FEEDING_OBSTRUCTION = /^minecraft:(?:stone|andesite|diorite|granite|dirt|grass_block)$/;

@@ -3488,6 +3488,34 @@ test('rotten flesh is available to Mushroom without becoming a player ration', a
   assert.equal(dogMealCount(stock), 1);
 });
 
+test('caught fish can feed Mushroom and supply a spare player ration', async () => {
+  const { dogMealCount, feedAdoptedDog, spareExpeditionMeal } = await import('./expedition-home.mjs');
+  const fish = { id: 'minecraft:salmon', count: 2, slot: 1 };
+  const cookedFish = { id: 'minecraft:cooked_cod', count: 1, slot: 2 };
+  const stock = { mainHand: fish, slots: [fish, cookedFish] };
+  const dog = { id: 22, uuid: 'original', distance: 2.2, pos: [2, 64, 0], health: 6.5 };
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return stock;
+    if (name === 'observe') return { onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 },
+      crosshair: { id: dog.id } };
+    if (name === 'get_entities') return { entities: [dog] };
+    if (name === 'look') return {};
+    if (name === 'interact_entity') {
+      assert.equal(args.entityId, dog.id);
+      fish.count--;
+      dog.health++;
+      return { success: true };
+    }
+    assert.fail(name);
+  };
+  assert.equal(dogMealCount(stock), 3);
+  assert.equal(spareExpeditionMeal(stock), cookedFish.id);
+  stock.slots = [fish];
+  assert.equal(spareExpeditionMeal(stock), fish.id);
+  assert.equal(await feedAdoptedDog(action, dog.uuid, [0, 64, 0], 1), true);
+  assert.equal(dogMealCount(stock), 1);
+});
+
 test('a missed first meal can regroup beyond the bed radius before retrying Use', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', id: 17, health: 9, pos: [32.5, 64, 0.5] };
