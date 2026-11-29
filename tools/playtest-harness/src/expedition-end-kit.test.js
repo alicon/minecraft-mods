@@ -28,3 +28,40 @@ test('multiple carried ammo and ration stacks satisfy the End kit without recraf
     feathers: 0, string: 0, sticks: 0, water: 0, blocks: 0,
   });
 });
+
+test('the expedition fills its second bucket even when water and stacked empties are already carried', async () => {
+  const { prepareEndCombatKit } = await import('./expedition-end-kit.mjs');
+  const slots = [
+    stack('stone_sword', 1, 1, 131), stack('bow', 1, 2, 384), stack('arrow', 4),
+    stack('cooked_beef', 2), stack('cobblestone', 32), stack('water_bucket'), stack('bucket', 2),
+  ].map((item, slot) => ({ ...item, slot }));
+  let selectedSlot = 0;
+  const source = [2, 63, 0];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { selectedSlot, slots: slots.map(item => ({ ...item })) };
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20,
+        position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 6000 };
+      case 'scan_blocks': return { waterSourcesOnly: true, matches: [{ name: 'minecraft:water', positions: [source] }] };
+      case 'select_slot':
+        selectedSlot = args.slot;
+        return { mainHand: slots.find(item => item.slot === selectedSlot) };
+      case 'look':
+        assert.deepEqual(args.at, source);
+        return {};
+      case 'use_item': {
+        const empty = slots.find(item => item.slot === selectedSlot);
+        assert.equal(empty.id, 'minecraft:bucket');
+        empty.count--;
+        slots.push({ ...stack('water_bucket'), slot: 10 });
+        return { success: true, mainHand: empty };
+      }
+      case 'get_entities':
+        return { entities: [{ uuid: 'original', health: 12 }] };
+      default: assert.fail(`Unexpected action ${name}`);
+    }
+  };
+  await prepareEndCombatKit(action, () => assert.fail('All other gear is stocked'), 'original',
+    async () => {}, { arrows: 4, rations: 2 });
+  assert.equal(slots.filter(stack => stack.id === 'minecraft:water_bucket').length, 2);
+});

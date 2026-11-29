@@ -213,19 +213,22 @@ export async function keepLandingBucketOnHotbar(action, stock) {
   await action('select_slot', { slot: workingSlot });
 }
 
-export async function refillEndBucket(action, inventory, water) {
-  if (inventory.slots.some(stack => stack.id === WATER_BUCKET)) {
+export async function refillEndBucket(action, inventory, water, { fillAdditional = false } = {}) {
+  const previousFull = inventory.slots.filter(stack => stack.id === WATER_BUCKET).length;
+  if (previousFull && !fillAdditional) {
     await keepLandingBucketOnHotbar(action, inventory);
     return false;
   }
   if (!inventory.slots.some(stack => stack.id === BUCKET)) return false;
   await hold(action, BUCKET);
   await action('look', water ? { at: water } : { pitch: 90 });
-  const filled = await action('use_item');
-  if (filled?.mainHand?.id !== WATER_BUCKET) return false;
-  const selected = (await action('get_inventory')).selectedSlot;
+  await action('use_item');
+  const after = await action('get_inventory');
+  if (after.slots.filter(stack => stack.id === WATER_BUCKET).length <= previousFull) return false;
+  const selected = after.selectedSlot;
   const workSlot = selected === inventory.selectedSlot ? (selected + 1) % 9 : inventory.selectedSlot;
   await action('select_slot', { slot: workSlot });
+  if (!fillAdditional) await keepLandingBucketOnHotbar(action, await action('get_inventory'));
   return true;
 }
 
@@ -267,10 +270,16 @@ export async function fightEndDragon(action, report, progress = {},
   const [fx, , fz] = fountain;
   const bearingX = start.position.x - fx - 0.5;
   const bearingZ = start.position.z - fz - 0.5;
-  const bearingLength = Math.hypot(bearingX, bearingZ) || 1;
+  const bearingLength = Math.hypot(bearingX, bearingZ);
+  const outwardX = bearingLength ? bearingX / bearingLength : 1;
+  const outwardZ = bearingLength ? bearingZ / bearingLength : 0;
   const archerRadius = shootWhileFlying ? 13 : 8;
-  const ready = [Math.floor(fx + 0.5 + archerRadius * bearingX / bearingLength), Math.floor(start.position.y),
-    Math.floor(fz + 0.5 + archerRadius * bearingZ / bearingLength)];
+  const ready = [Math.floor(fx + 0.5 + archerRadius * outwardX), Math.floor(start.position.y),
+    Math.floor(fz + 0.5 + archerRadius * outwardZ)];
+  const fallback = bearingLength >= 20 ? feet(start) : [
+    Math.floor(fx + 0.5 + 24 * outwardX), Math.floor(start.position.y), Math.floor(fz + 0.5 + 24 * outwardZ),
+  ];
+  const needsLandingBucket = nativeWaterLanding && stock.slots.some(stack => [BUCKET, WATER_BUCKET].includes(stack.id));
   const visited = [];
   const rejected = new Set();
   let lastPerch;
@@ -292,6 +301,9 @@ export async function fightEndDragon(action, report, progress = {},
   let waterTarget;
   let waterSteps = 0;
   const triedWater = new Set();
+  const knownWater = new Map();
+  const retreatTrail = [];
+  let rearming = false;
   let recovering = false;
   for (let attempt = 0; attempt < 1_200; attempt++) {
     const player = await action('observe');
@@ -421,35 +433,60 @@ export async function fightEndDragon(action, report, progress = {},
     }
     // The bridge lists neutral Endermen alongside active threats. The water
     // route looks down, so only an Enderman that attacked interrupts it.
-    const waterThreat = player.threats?.some(threat => threat.distance < 6
-      && (threat.type !== ENDERMAN || threat.id === endermanAttacker && player.gameTime < refugeUntil));
-    if (nativeWaterLanding && player.onGround && player.health >= 14 && !waterThreat
-        && (waterTarget || player.gameTime >= nextWaterSearch)) {
+    if (needsLandingBucket) {
       const inventory = await action('get_inventory');
       if (inventory.slots.some(stack => stack.id === WATER_BUCKET)) {
-        await keepLandingBucketOnHotbar(action, inventory);
-        waterTarget = undefined;
-      } else if (!waterTarget) {
-        const water = await action('scan_blocks', { blocks: ['water'], radius: 28, max: 256, waterSourcesOnly: true });
-        waterTarget = chooseEndWater(water, player, fountain, triedWater, { allowReachableInner: !dragon?.perched, clouds });
-        waterSteps = 0;
-      }
-      nextWaterSearch = player.gameTime + 180;
-      if (waterTarget && !breathBlocksWalk(player, waterTarget, clouds)) {
-        const water = waterTarget;
-        if (endWaterInReach(water, player)) {
-          if (await refillEndBucket(action, inventory, water)) {
-            await report('bucket_refilled', { position: water });
-          } else {
-            triedWater.add(String(water));
-          }
-          waterTarget = undefined;
-          continue;
+        if (rearming || player.gameTime >= nextWaterSearch) {
+          await keepLandingBucketOnHotbar(action, inventory);
+          nextWaterSearch = player.gameTime + 180;
         }
-        if (waterSteps++ < 6 && await stepOut(action, player, [], water, 'surface', rejected, undefined, undefined, 36)) continue;
-        triedWater.add(String(water));
+        rearming = false;
+        waterTarget = undefined;
+      } else {
+        if (!rearming) {
+          rearming = true;
+          nextWaterSearch = 0;
+          triedWater.clear();
+          retreatTrail.length = 0;
+          await report('rearming', { position: feet(player) });
+        }
+        const waterThreat = player.threats?.some(threat => threat.distance < 6
+          && (threat.type !== ENDERMAN || threat.id === endermanAttacker && player.gameTime < refugeUntil));
+        if (!waterThreat && !waterTarget && player.gameTime >= nextWaterSearch && player.health >= 14) {
+          const water = await action('scan_blocks', { blocks: ['water'], radius: 28, max: 256, waterSourcesOnly: true });
+          const visible = water?.matches?.find(group => group.name === 'minecraft:water')?.positions ?? [];
+          if (water?.waterSourcesOnly) for (const pos of visible) knownWater.set(String(pos), pos);
+          const options = { allowReachableInner: !dragon?.perched, clouds };
+          waterTarget = chooseEndWater(water, player, fountain, triedWater, options);
+          waterTarget ??= chooseEndWater({ waterSourcesOnly: true, matches: [
+            { name: 'minecraft:water', positions: [...knownWater.values()] },
+          ] }, player, fountain, triedWater, options);
+          waterSteps = 0;
+          nextWaterSearch = player.gameTime + 80;
+        }
+        if (!waterThreat && waterTarget && !breathBlocksWalk(player, waterTarget, clouds)) {
+          const water = waterTarget;
+          if (endWaterInReach(water, player)) {
+            if (await refillEndBucket(action, inventory, water)) {
+              await report('bucket_refilled', { position: water });
+            }
+            knownWater.delete(String(water));
+            triedWater.add(String(water));
+            waterTarget = undefined;
+            continue;
+          }
+          if (waterSteps++ < 8 && await stepOut(action, player, [], water, 'surface', rejected, undefined, undefined, 36)) continue;
+          triedWater.add(String(water));
+        }
+        waterTarget = undefined;
+        if (player.onGround && Math.hypot(player.position.x - fallback[0] - 0.5, player.position.z - fallback[2] - 0.5) > 2
+            && !breathBlocksWalk(player, fallback, clouds)) {
+          retreatTrail.push(feet(player));
+          if (await stepOut(action, player, retreatTrail.slice(-24), fallback, 'surface', rejected, undefined, undefined, 32)) continue;
+        }
+        await setTimeout(300);
+        continue;
       }
-      waterTarget = undefined;
     }
     const endermanNearby = player.threats?.some(threat => threat.type === ENDERMAN && threat.distance < 4);
     const head = dragon?.perched && dragon.parts.find(part => part.name === 'head');

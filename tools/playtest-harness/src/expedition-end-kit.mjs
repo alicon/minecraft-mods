@@ -160,7 +160,7 @@ async function fillExpeditionBuckets(action, wanted) {
     candidates.sort((a, b) => within(a, player.position, 1.62) - within(b, player.position, 1.62));
     const water = candidates[0];
     if (water && within(water, player.position, 1.62) <= 4.15) {
-      if (await refillEndBucket(action, await action('get_inventory'), water)) wanted--;
+      if (await refillEndBucket(action, await action('get_inventory'), water, { fillAdditional: true })) wanted--;
       tried.add(String(water));
       continue;
     }

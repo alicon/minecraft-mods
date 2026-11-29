@@ -726,6 +726,10 @@ the dragon fight so the player can take cover and recover. The player looks
 down and continues toward water past neutral Endermen while refilling.
 Between perches, it can refill from clear water already within reach near the
 fountain when there is no equally reachable source outside it.
+After spending its last landing bucket, the pilot interrupts its attacks.
+It looks for known water and backs away from the fountain when a source
+is unavailable. The Overworld gear check verifies both buckets are filled,
+including when a refill from stacked empties puts the full bucket elsewhere.
 
 Set `MUSHROOM_EXPEDITION_STAGE=eye-route` to replay using an Eye of Ender
 to choose a route. The disposable fixture supplies one eye, Mushroom, and

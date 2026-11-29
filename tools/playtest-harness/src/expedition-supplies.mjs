@@ -449,6 +449,7 @@ try {
           await narrate('Action', 'Recovered from dragon knockback and reached the ground.');
         }
         if (kind === 'enderman_refuge') await narrate('Action', 'Used water to take cover from an attacking Enderman.');
+        if (kind === 'rearming') await narrate('Objective', 'Back away from the fountain and refill the landing bucket.');
         if (kind === 'bucket_refilled') await narrate('Action', 'Refilled a bucket from nearby water.');
         if (kind === 'health_recovered') await narrate('Result', 'Recovered enough health to return to the fight.');
         if (kind === 'victory') await narrate('Result', 'The native End exit is open.');
@@ -1366,6 +1367,8 @@ async function finishExpeditionInEnd(checkpoint, observedRing) {
     if (kind === 'fountain') checkpoint.dragonProgress.fountain = observation.position;
     if (kind === 'strike') Object.assign(checkpoint.dragonProgress, { dragon: observation.dragon, hits: observation.hits });
     if (kind === 'strike' || kind === 'fountain') await save();
+    if (kind === 'rearming') await narrate('Objective', 'Back away from the fountain and refill the landing bucket.');
+    if (kind === 'bucket_refilled') await narrate('Action', 'Refilled a bucket from nearby water.');
     if (kind === 'victory') await narrate('Result', 'The native End exit is open.');
   };
   if (checkpoint.phase === 'end-dragon') {

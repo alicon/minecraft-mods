@@ -279,6 +279,37 @@ test('an empty bucket can use clear water already in reach beside the fountain',
     undefined);
 });
 
+test('an unarmed pilot backs out of a clear perch to rearm after spending the last bucket', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const sword = { id: 'minecraft:iron_sword', slot: 0 };
+  const stance = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 20,
+    gameTime: 400, position: { x: -7.5, y: 61, z: 2.5 }, mainHand: sword, attackStrength: 1,
+    crosshair: { id: 42 } };
+  const dragon = { uuid: 'original', health: 200, perched: true,
+    parts: [{ name: 'head', id: 42, center: [-5.49, 63.6, 2.2], inReach: true }] };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const rearming = new Error('Retreated away from the fountain');
+  const ground = Array.from({ length: 30 }, (_, i) => Array.from({ length: 21 }, (_, j) =>
+    ({ x: i - 32, y: 60, z: j - 7, b: 'minecraft:end_stone' }))).flat();
+  const action = async (name, args) => {
+    if (name === 'observe') return stance;
+    if (name === 'get_inventory') return { slots: [sword, { id: 'minecraft:bucket', slot: 1, count: 2 }] };
+    if (name === 'scan_blocks') return { waterSourcesOnly: true, matches: args.blocks[0] === 'bedrock'
+      ? [{ name: 'minecraft:bedrock', positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] : [] };
+    if (name === 'get_entities') return { entities: args.type === 'minecraft:ender_dragon' ? [dragon] : [] };
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'look') return {};
+    if (name === 'go_to') {
+      assert.ok(args.pos[0] < -7, 'The route should increase distance from the fountain');
+      throw rearming;
+    }
+    if (name === 'attack_entity') assert.fail('Took a melee opening with no full landing bucket');
+    assert.fail(name);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { nativeWaterLanding: true, shootWhileFlying: true }),
+    error => error === rearming);
+});
+
 test('a neutral Enderman beside the water route does not send the player back to the fountain', async () => {
   const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
   const sword = { id: 'minecraft:diamond_sword', slot: 0 };
