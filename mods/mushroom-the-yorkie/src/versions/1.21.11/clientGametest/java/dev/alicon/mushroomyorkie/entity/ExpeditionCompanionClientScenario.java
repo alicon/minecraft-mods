@@ -33,9 +33,12 @@ final class ExpeditionCompanionClientScenario {
 		boolean cover = "1".equals(System.getenv("MUSHROOM_EXPEDITION_DEFENSE_COVER"));
 		boolean creeperApproach = "1".equals(System.getenv("MUSHROOM_EXPEDITION_DEFENSE_CREEPER"));
 		boolean distant = "1".equals(System.getenv("MUSHROOM_EXPEDITION_DEFENSE_DISTANT"));
+		boolean early = "1".equals(System.getenv("MUSHROOM_EXPEDITION_DEFENSE_EARLY"));
 		boolean blockedStrike = "1".equals(System.getenv("MUSHROOM_EXPEDITION_DEFENSE_BLOCKER"));
-		int dogHealth = creeperApproach ? 4 : distant ? 9 : 7;
-		if ((cover ? 1 : 0) + (creeperApproach ? 1 : 0) + (distant ? 1 : 0) + (blockedStrike ? 1 : 0) > 1) {
+		boolean zombieApproach = distant || early;
+		int dogHealth = early ? 12 : creeperApproach ? 4 : distant ? 9 : 7;
+		if ((cover ? 1 : 0) + (creeperApproach ? 1 : 0) + (distant ? 1 : 0)
+				+ (early ? 1 : 0) + (blockedStrike ? 1 : 0) > 1) {
 			throw new IllegalArgumentException("Choose one companion defense fixture");
 		}
 		if (blockedStrike) {
@@ -52,7 +55,7 @@ final class ExpeditionCompanionClientScenario {
 			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
 			BlockPos origin = owner.blockPosition().above(5);
 			int west = creeperApproach ? -9 : -4;
-			int east = distant ? 17 : creeperApproach ? 13 : 9;
+			int east = zombieApproach ? 17 : creeperApproach ? 13 : 9;
 			for (BlockPos pos : BlockPos.betweenClosed(origin.offset(west, -1, -4), origin.offset(east, -1, 4))) {
 				level.setBlockAndUpdate(pos, Blocks.COBBLESTONE.defaultBlockState());
 			}
@@ -70,15 +73,15 @@ final class ExpeditionCompanionClientScenario {
 			owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.STONE_SWORD));
 			var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
 			dog.claimFor(owner);
-			double dogX = distant ? 12.5 : creeperApproach ? 10.5 : cover ? 3.1 : blockedStrike ? 4.6 : 5.6;
+			double dogX = early ? 8.5 : distant ? 12.5 : creeperApproach ? 10.5 : cover ? 3.1 : blockedStrike ? 4.6 : 5.6;
 			dog.setPos(origin.getX() + dogX, origin.getY(), origin.getZ() - 0.65);
 			dog.setNoAi(true);
 			dog.setHealth(dogHealth);
 			level.addFreshEntity(dog);
-			if (distant || blockedStrike) level.setDayTime(14_000);
-			Monster attacker = Objects.requireNonNull((distant ? EntityType.ZOMBIE : blockedStrike ? EntityType.SKELETON : EntityType.SPIDER)
+			if (zombieApproach || blockedStrike) level.setDayTime(14_000);
+			Monster attacker = Objects.requireNonNull((zombieApproach ? EntityType.ZOMBIE : blockedStrike ? EntityType.SKELETON : EntityType.SPIDER)
 					.create(level, EntitySpawnReason.TRIGGERED));
-			double attackerX = distant ? 14.5 : creeperApproach ? 11.2 : cover || blockedStrike ? 3.2 : 6.2;
+			double attackerX = early ? 10.5 : distant ? 14.5 : creeperApproach ? 11.2 : cover || blockedStrike ? 3.2 : 6.2;
 			attacker.setPos(origin.getX() + attackerX, origin.getY(), origin.getZ() + 0.4);
 			attacker.setHealth(4);
 			// Hold the replay pose so the attack path is isolated from the bridge's owner-defense reflex.
@@ -150,8 +153,8 @@ final class ExpeditionCompanionClientScenario {
 							fixture.dog().getUUID(), fixture.creeper().getUUID(), ownerId);
 					return;
 				}
-				System.out.printf("Expedition companion defense passed: dog=%s attacker=%s cover=%s distant=%s blocker=%s%n",
-						fixture.dog().getUUID(), fixture.attacker().getUUID(), cover, distant, blockedStrike);
+				System.out.printf("Expedition companion defense passed: dog=%s attacker=%s cover=%s distant=%s early=%s blocker=%s%n",
+						fixture.dog().getUUID(), fixture.attacker().getUUID(), cover, distant, early, blockedStrike);
 				return;
 			}
 			if ("failed".equals(result)) break;
