@@ -319,6 +319,18 @@ test('canopy drops are measured to the top of the landing block and reject hazar
   assert.equal(canopyLanding([support, floor, cell(160, 75, 161, 'water')], start, 20), null);
 });
 
+test('a full-health starter can leave spruce leaves over a snowy forest floor', async () => {
+  const { canopyLanding } = await import('./expedition-navigation.mjs');
+  const start = [0, 74, -1];
+  const leaves = cell(0, 73, -1, 'spruce_leaves');
+  const grass = cell(0, 69, -1, 'grass_block');
+  const snow = cell(0, 70, -1, 'snow');
+  assert.deepEqual(canopyLanding([leaves, snow, grass], start, 20), [0, 70, -1]);
+  assert.equal(canopyLanding([leaves, snow, grass], start, 12), null);
+  assert.equal(canopyLanding([leaves, snow], start, 20), null);
+  assert.equal(canopyLanding([leaves, cell(0, 70, -1, 'powder_snow'), grass], start, 20), null);
+});
+
 test('the starter bed can use two solid tiles covered in snow layers', async () => {
   const { placeBeside } = await import('./expedition-home.mjs');
   const bed = 'minecraft:black_bed';

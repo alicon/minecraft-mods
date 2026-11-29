@@ -81,8 +81,12 @@ export function canopyLanding(cells, [x, y, z], health) {
   const blocks = cells.filter(cell => cell.x === x && cell.z === z);
   const support = blocks.find(cell => cell.y === y - 1);
   if (!/_(?:leaves|log)$/.test(support?.b ?? '')) return null;
-  const floor = blocks.filter(cell => cell.y < y - 1 && cell.b !== 'minecraft:leaf_litter')
+  const firstBelow = blocks.filter(cell => cell.y < y - 1 && cell.b !== 'minecraft:leaf_litter')
     .sort((first, second) => second.y - first.y)[0];
+  // Snow layers can cover a solid landing. Measure the drop to that floor
+  // because the block scan does not include the number of snow layers.
+  const floor = firstBelow?.b === 'minecraft:snow'
+    ? blocks.find(cell => cell.y === firstBelow.y - 1) : firstBelow;
   if (!floor || !hasDrySupport(floor.b)) return null;
   const landingY = floor.y + 1;
   const drop = y - landingY;
