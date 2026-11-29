@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
+import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import {
   careReturnNeedsCover, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, forageExpeditionMeal, hold, regroupExpeditionCompanion,
   retreatFromNearbyMob, spareExpeditionMeal, stepOut, waitForDaylightRecovery, waitForForagingCompanion,
@@ -429,8 +430,10 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
   }
   const steps = Math.min(180, Math.ceil(horizontalDistance(start.position, camp)) + 35);
   const reached = await travelToward(action, camp, atCamp, steps, travel);
-  if (!reached && optionalDestination) return null;
-  assert.ok(reached, 'The player could not find a dry route back to the expedition bed');
+  if (!reached) {
+    if (optionalDestination) return null;
+    throw new ExpeditionStall('The player could not find a dry route back to the expedition bed');
+  }
   for (let check = 0; check < 16; check++) {
     const owner = await action('observe');
     if (optionalDestination && owner?.inWorld && owner.dimension === OVERWORLD

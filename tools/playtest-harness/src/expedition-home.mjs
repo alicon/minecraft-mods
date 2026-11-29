@@ -980,7 +980,7 @@ export async function packQuarryCraftingKit(action, craft, { camp, carriedOnly =
 }
 
 export async function prepareQuarryCraftingAtCamp(action, craft, { bed, table }, restockWood,
-    { preferPortable = false } = {}) {
+    { preferPortable = false, packWorkbench } = {}) {
   const workbench = table && await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' });
   const hasWorkbench = Boolean(workbench?.cells?.some(block => block.b === 'minecraft:crafting_table'));
   if (await packQuarryCraftingKit(action, craft, { camp: bed, carriedOnly: hasWorkbench })) return 'portable';
@@ -992,8 +992,36 @@ export async function prepareQuarryCraftingAtCamp(action, craft, { bed, table },
     }
   }
   const campKit = { camp: bed, placedTable: true };
-  if (await packQuarryCraftingKit(action, craft, campKit)) return 'camp';
-  if (await restockWood?.(2) && await packQuarryCraftingKit(action, craft, campKit)) return 'camp';
+  const stocked = await packQuarryCraftingKit(action, craft, campKit)
+    || await restockWood?.(2) && await packQuarryCraftingKit(action, craft, campKit);
+  if (!stocked) return;
+  if (packWorkbench && await reachQuarryWorkbench(action, bed, table)) {
+    await packWorkbench(table);
+    if (count(await action('get_inventory'), 'minecraft:crafting_table')) return 'portable';
+  }
+  return 'camp';
+}
+
+async function reachQuarryWorkbench(action, bed, table) {
+  const [x, y, z] = table;
+  const rejected = new Set();
+  for (let walk = 0; walk <= 3; walk++) {
+    const player = await action('observe');
+    if (!player?.onGround || player.dead || player.inWater || player.health < 14
+        || player.threats?.some(threat => threat.distance <= 8)) return false;
+    const here = feet(player);
+    if (Math.hypot(...here.map((axis, index) => axis - bed[index])) > 12) return false;
+    if (Math.hypot(player.position.x - x - 0.5, player.position.y - y, player.position.z - z - 0.5) <= 2.5) return true;
+    if (walk === 3) return false;
+    const volume = await action('get_blocks', { center: here, size: [23, 11, 23], format: 'json' });
+    if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+    const landings = volume.cells.filter(block => Math.abs(block.y + 1 - y) <= 1
+      && Math.hypot(block.x - x, block.z - z) <= 2 && hasDrySupport(block.b))
+      .map(block => [block.x, block.y + 1, block.z]);
+    if (!await stepOut(action, player, [here], table, 'surface', rejected, undefined, undefined, 24,
+      { volume, exactTargets: landings })) return false;
+  }
+  return false;
 }
 
 async function prepareCamp(action, craft, table, bed) {

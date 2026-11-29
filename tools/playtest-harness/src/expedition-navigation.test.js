@@ -4589,6 +4589,38 @@ test('five spare sticks and a camp workbench avoid a timber trip for a portable 
   assert.ok(!observations.includes('scan_blocks'), 'The controller looked for wood it did not need');
 });
 
+test('the quarry player takes a dry approach to pack the existing workbench before departure', async () => {
+  const { prepareQuarryCraftingAtCamp } = await import('./expedition-home.mjs');
+  const bed = [-103, 78, 183];
+  const table = [-104, 78, 186];
+  const slots = [{ id: 'minecraft:stick', count: 5 }];
+  let position = [-107.5, 78, 181.5];
+  let packed = false;
+  const floor = Array.from({ length: 9 }, (_, x) =>
+    Array.from({ length: 9 }, (_, z) => cell(-110 + x, 77, 180 + z, 'grass_block'))).flat();
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_blocks') return { cells: [...floor, cell(...table, 'crafting_table')] };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+      position: { x: position[0], y: position[1], z: position[2] } };
+    if (name === 'go_to') {
+      assert.ok(args.pos, 'Use a surveyed landing to approach the workbench');
+      position = [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5];
+      return { arrived: true, position };
+    }
+    assert.fail(name);
+  };
+  const packWorkbench = async pos => {
+    assert.deepEqual(pos, table);
+    assert.ok(Math.hypot(position[0] - table[0] - 0.5, position[2] - table[2] - 0.5) <= 2.5);
+    slots.push({ id: 'minecraft:crafting_table', count: 1 });
+    packed = true;
+  };
+  assert.equal(await prepareQuarryCraftingAtCamp(action, () => assert.fail('Use the existing table'), { bed, table },
+    undefined, { packWorkbench }), 'portable');
+  assert.ok(packed);
+});
+
 test('a long quarry trip packs a field workbench when timber can be restocked safely', async () => {
   const { prepareQuarryCraftingAtCamp } = await import('./expedition-home.mjs');
   const bed = [0, 64, 0];

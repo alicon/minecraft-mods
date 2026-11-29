@@ -415,6 +415,24 @@ test('an iron return lets a healthy nearby Mushroom catch up before walking fart
   assert.ok(caughtUp);
 });
 
+test('an exhausted dry return with the original dog is eligible for checkpoint recovery', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const { ExpeditionStall } = await import('./expedition-checkpoint.mjs');
+  const dog = { uuid: 'original', pos: [-58.5, 75, 225.5], distance: 1.4, health: 12 };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20, food: 20,
+    timeOfDay: 9600, gameTime: 33600, position: { x: -59.5, y: 75, z: 226.5 } };
+  const action = async name => {
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities: [dog] };
+    if (name === 'get_blocks') return { cells: [cell(-60, 74, 226, 'stone')] };
+    assert.fail(`Unexpected action ${name}`);
+  };
+  const bed = [-103, 78, 183];
+  await assert.rejects(returnToCampWithCompanion(action, dog.uuid, bed),
+    error => error instanceof ExpeditionStall && /dry route back to the expedition bed/.test(error.message));
+  assert.equal(await returnToCampWithCompanion(action, dog.uuid, bed, [], { optionalDestination: true }), null);
+});
+
 test('after Mushroom catches up partway, the next return walk is shorter', async () => {
   const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
   const ground = Array.from({ length: 80 }, (_, x) => cell(x - 40, 63, 0, 'grass_block'));
