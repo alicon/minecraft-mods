@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
+import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import {
   buildingSpotsWithGroundCover, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
@@ -2024,7 +2025,7 @@ export async function leaveQuarry(action, stairs, { chooseEscape, waitForCoachin
       if (await climbQuarry(action, pos, chooseEscape, entry[1])) continue;
       if (await reachedSurface()) return;
     }
-    throw new Error('Could not find a safe way back up the quarry stairs');
+    throw new ExpeditionStall('Could not find a safe way back up the quarry stairs');
   }
 }
 
@@ -2559,7 +2560,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       blocked = 0;
     }
   }
-  throw new Error('Could not reach the last known position of the original Mushroom');
+  throw new ExpeditionStall('Could not reach the last known position of the original Mushroom');
 }
 
 export async function daylightLoadoutIsVisible(action, player, destination) {
@@ -3176,7 +3177,9 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   await policy.saveQuarry?.([]);
   const materials = await action('get_inventory');
   if (bringFirstIronHome && count(materials, RAW_IRON)) await bringFirstIronHome(route);
-  assert.ok(count(materials, RAW_IRON) >= plan.requiredOre, 'Could not earn enough reachable iron ore for the expedition kit');
+  if (count(materials, RAW_IRON) < plan.requiredOre) {
+    throw new ExpeditionStall('Could not earn enough reachable iron ore for the expedition kit');
+  }
   await craftIronKit(action, craft, plan.recipes, plan.requiredOre, materials, visited, policy.endBuckets,
     undefined, policy.packFieldWorkbench);
 }

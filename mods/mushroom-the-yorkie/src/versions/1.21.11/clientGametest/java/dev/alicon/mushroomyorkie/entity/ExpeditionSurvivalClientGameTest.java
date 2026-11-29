@@ -142,6 +142,14 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			world.getClientWorld().waitForChunksRender();
 			save = world.getWorldSave();
 			ownerId = context.computeOnClient(client -> client.player.getUUID());
+			var ownerDeath = new AtomicReference<String>();
+			if (checkpoints && !live) {
+				ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+					if (entity instanceof ServerPlayer player && player.getUUID().equals(ownerId)) {
+						ownerDeath.set(source.getLocalizedDeathMessage(player).getString());
+					}
+				});
+			}
 			var server = world.getServer();
 			server.runOnServer(minecraft -> {
 				var owner = minecraft.getPlayerList().getPlayer(ownerId);
@@ -250,6 +258,11 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						throw new AssertionError("Expedition lost the original companion: " + dogLoss);
 					}
 					String result = Files.readString(status);
+					String playerDeath = ownerDeath.get();
+					if (playerDeath != null) {
+						Files.writeString(status.resolveSibling("owner-death"), playerDeath);
+						throw new AssertionError("The Survival player died: " + playerDeath);
+					}
 					if ("failed".equals(result)) {
 						throw new AssertionError("The Survival controller reported a failure. See its action trace.");
 					}
@@ -384,6 +397,9 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 					context.waitTicks(10);
 				}
 				if (!passed) {
+					if (checkpoints && !live) {
+						Files.writeString(status.resolveSibling("gameplay-stall"), "The Survival stage exhausted its native time window");
+					}
 					throw new AssertionError("The Survival controller did not finish the selected stage within its window");
 				}
 			} catch (AssertionError failure) {

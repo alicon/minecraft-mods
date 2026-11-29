@@ -24,7 +24,7 @@ import net.minecraft.world.level.Level;
 
 final class ExpeditionCampaignCheckpoint {
 	static final Set<String> PHASES = Set.of("stone", "iron", "nether");
-	private final boolean drill = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CHECKPOINT_DRILL"));
+	private final String drill = System.getenv("MUSHROOM_EXPEDITION_CHECKPOINT_DRILL");
 	private int savedCount;
 
 	static void captureProgress(ClientGameTestContext context, Path report) throws IOException {
@@ -118,7 +118,16 @@ final class ExpeditionCampaignCheckpoint {
 		Path result = report.resolve("campaign-save-result-" + requestId);
 		Path pending = Files.writeString(result.resolveSibling(result.getFileName() + ".tmp"), saved ? "saved" : "unsafe");
 		Files.move(pending, result, StandardCopyOption.ATOMIC_MOVE);
-		if (saved && drill && savedCount == 2) {
+		if (saved && "owner-death".equals(drill) && savedCount == 1) {
+			server.runOnServer(minecraft -> {
+				var owner = minecraft.getPlayerList().getPlayer(ownerId);
+				if (owner != null && owner.isAlive()) {
+					System.out.printf("Expedition campaign drill: controlled player death owner=%s%n", ownerId);
+					owner.kill(owner.level());
+				}
+			});
+		}
+		if (saved && "1".equals(drill) && savedCount == 2) {
 			server.runOnServer(minecraft -> {
 				var level = minecraft.overworld();
 				var dog = level.getEntity(dogId);
