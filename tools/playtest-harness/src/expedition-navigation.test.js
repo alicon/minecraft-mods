@@ -290,6 +290,38 @@ test('canopy drops are measured to the top of the landing block and reject hazar
   assert.equal(canopyLanding([support, floor, cell(160, 75, 161, 'water')], start, 20), null);
 });
 
+test('the starter bed can use two solid tiles covered in snow layers', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const bed = 'minecraft:black_bed';
+  const foot = [2, 64, 0], head = [3, 64, 0];
+  const blocks = [cell(2, 63, 0), cell(3, 63, 0), cell(...foot, 'snow'), cell(...head, 'snow')];
+  const cleared = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [{ id: bed, slot: 3, count: 1 }] };
+      case 'select_slot': return { mainHand: { id: bed } };
+      case 'observe': return { position: { x: 0.5, y: 64, z: 0.5 }, onGround: true };
+      case 'get_blocks': return { cells: blocks };
+      case 'look': return {};
+      case 'break_block': {
+        const index = blocks.findIndex(({ x, y, z, b }) => b === 'minecraft:snow'
+          && String([x, y, z]) === String(args.pos));
+        assert.ok(index >= 0, 'Only remove the snow covering the bed');
+        blocks.splice(index, 1);
+        cleared.push(args.pos);
+        return { broken: true };
+      }
+      case 'place_block':
+        assert.deepEqual(args.pos, foot);
+        assert.deepEqual(cleared, [foot, head]);
+        blocks.push(cell(...foot, 'black_bed'), cell(...head, 'black_bed'));
+        return { placed: true, blockAtPos: bed };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await placeBeside(action, bed), foot);
+});
+
 test('a false drop warning can only nudge onto the verified one-block quarry stair', async () => {
   const { reachQuarryLanding } = await import('./expedition-home.mjs');
   const landing = [488, 64, 284];

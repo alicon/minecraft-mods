@@ -136,8 +136,9 @@ export function nearbyBuildingSpots(cells, player, bed) {
 
 export function buildingSpotsWithGroundCover(cells, player, bed) {
   const coverType = bed ? HEADROOM : TABLE_COVER;
-  const cover = new Set(cells.filter(({ b }) => coverType.test(b)).map(({ x, y, z }) => `${x},${y},${z}`));
-  return buildingSpots(cells, player, bed, id => id === undefined || coverType.test(id)).flatMap(({ pos, head, adjacent }) => {
+  const clearable = id => id === 'minecraft:snow' || coverType.test(id);
+  const cover = new Set(cells.filter(({ b }) => clearable(b)).map(({ x, y, z }) => `${x},${y},${z}`));
+  return buildingSpots(cells, player, bed, id => id === undefined || clearable(id)).flatMap(({ pos, head, adjacent }) => {
     const space = bed ? [pos, head, ...adjacent].flatMap(([x, y, z]) => [[x, y, z], [x, y + 1, z]]) : [pos];
     const covered = new Map(space.filter(point => cover.has(point.join(','))).map(point => [point.join(','), point]));
     return covered.size ? [{ pos, clear: [...covered.values()] }] : [];
