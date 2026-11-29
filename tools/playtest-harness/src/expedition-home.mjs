@@ -2313,6 +2313,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   const visited = [];
   let quarryLanding;
   let madeBackup = false;
+  let triedPickaxeReturn = false;
   const makePickaxe = async (avoidColumns = [], required = true) => {
     let toolTable;
     if (required && table && policy.returnForTools) {
@@ -2339,8 +2340,15 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   };
   const reopenQuarry = async (route, landing) => {
     const stock = await action('get_inventory');
-    if (!stock.slots.some(stack => [IRON_PICKAXE, STONE_PICKAXE].includes(stack.id) && durability(stack) > 8)
-        && count(stock, COBBLESTONE) >= 3) {
+    const needsPickaxe = !stock.slots.some(stack => [IRON_PICKAXE, STONE_PICKAXE].includes(stack.id) && durability(stack) > 8);
+    if (needsPickaxe && !triedPickaxeReturn && policy.returnForIronPickaxe && count(stock, SHIELD)
+        && readyIronPickaxe(stock, ironKitPlan(stock, policy).recipes)) {
+      triedPickaxeReturn = true;
+      await policy.saveQuarry?.([]);
+      await policy.returnForIronPickaxe(route[0]);
+      return;
+    }
+    if (needsPickaxe && count(stock, COBBLESTONE) >= 3) {
       await makePickaxe([...route, landing]);
       await policy.reportScouting?.('Replaced a worn stone pickaxe. Returning to the known quarry stairs.');
     }
@@ -2409,7 +2417,6 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   let foodSighting;
   let exhaustedQuarries = policy.exhaustedQuarries ?? [];
   let bringFirstIronHome = policy.bringFirstIronHome;
-  let triedPickaxeReturn = false;
   let productiveQuarry = policy.productiveQuarry;
   let lastProgress = 0;
   for (let attempt = 0; attempt < MAX_IRON_TURNS && attempt - lastProgress < MAX_STALLED_IRON_TURNS; attempt++) {
@@ -2515,8 +2522,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     const atCamp = !stairs.length && Math.hypot(...feet(player).map((axis, index) => axis - bed[index])) <= 6;
     const canWork = player.onGround && !player.inWater && player.health >= 14
       && !player.threats?.some(threat => threat.distance <= 8);
-    const pickaxe = !shield && plan.recipes.find(([item, cost]) => item === IRON_PICKAXE && ingots + rawIron >= cost
-      && (ingots >= cost || count(inventory, FURNACE)));
+    const pickaxe = !shield && readyIronPickaxe(inventory, plan.recipes);
     if (pickaxe && !atCamp && !triedPickaxeReturn && policy.returnForIronPickaxe
         && canWork && player.food >= 15 && !isBedtime(player)) {
       triedPickaxeReturn = true;
@@ -2688,6 +2694,13 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   if (bringFirstIronHome && count(materials, RAW_IRON)) await bringFirstIronHome(route);
   assert.ok(count(materials, RAW_IRON) >= plan.requiredOre, 'Could not earn enough reachable iron ore for the expedition kit');
   await craftIronKit(action, craft, plan.recipes, plan.requiredOre, materials, visited, false);
+}
+
+function readyIronPickaxe(inventory, recipes) {
+  const ingots = count(inventory, IRON_INGOT);
+  const raw = count(inventory, RAW_IRON);
+  return recipes.find(([item, cost]) => item === IRON_PICKAXE && ingots + raw >= cost
+    && (ingots >= cost || count(inventory, FURNACE)));
 }
 
 function ironKitPlan(inventory, { reserveIgnitionIron, makeIronSword, extraEndBucket }) {

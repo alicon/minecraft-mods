@@ -462,6 +462,8 @@ the player can use its first iron for a shield and pack the furnace before
 scouting again for the rest of the kit. With enough earned iron for a
 pickaxe, it can climb the existing stairs and return to camp with Mushroom
 in daylight, smelt the ore, and use the camp workbench before mining again.
+If a resumed quarry trip needs a replacement pickaxe, the player can use
+the earned iron at camp before reopening the staircase.
 Collecting ore, crafting an upgrade, or reaching a new dry
 quarry stair renews the search's stall budget. Retracing known stairs and
 companion care alone leave that budget unchanged.

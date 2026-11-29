@@ -3560,6 +3560,36 @@ test('enough earned ore sends the protected miner home to upgrade before digging
   }), error => error === backAtCamp);
 });
 
+test('a resumed quarry job uses the earned iron before looking for another stone pickaxe', async () => {
+  const { earnIronKit } = await import('./expedition-home.mjs');
+  const returningForIron = new Error('The miner chose the iron upgrade');
+  const entry = [5, 79, 174];
+  const landing = [8, 34, 212];
+  const action = async name => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 15,
+      position: { x: -12.42, y: 78, z: 153.5 } };
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:stone_pickaxe', maxDamage: 131, damage: 129, count: 1 },
+      { id: 'minecraft:raw_iron', count: 3 }, { id: 'minecraft:cobblestone', count: 9 },
+      { id: 'minecraft:shield', count: 1, slot: 40 }, { id: 'minecraft:furnace', count: 1 },
+    ] };
+    assert.fail(`Unexpected ${name} before choosing the iron upgrade`);
+  };
+  const saved = [];
+  await assert.rejects(earnIronKit(action, () => assert.fail('Crafted the wrong pickaxe'), {
+    bed: [-7, 78, 156], table: [-6, 78, 155],
+  }, {
+    resumeQuarry: [entry], resumeQuarryLanding: landing, reenterQuarry: true,
+    saveQuarry: steps => saved.push([...steps]),
+    returnForTools: () => assert.fail('Searched for wood for a replacement stone pickaxe'),
+    returnForIronPickaxe: from => {
+      assert.deepEqual(from, entry);
+      throw returningForIron;
+    },
+  }), error => error === returningForIron);
+  assert.deepEqual(saved, [[]]);
+});
+
 test('the miner crafts an iron pickaxe from earned ore at the existing camp workbench', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const pick = 'minecraft:iron_pickaxe';
