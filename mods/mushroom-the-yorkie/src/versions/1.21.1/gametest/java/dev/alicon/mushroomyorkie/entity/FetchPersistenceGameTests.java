@@ -111,6 +111,11 @@ public final class FetchPersistenceGameTests {
 		ExpeditionCampScenarios.retreatsFromHostileWithoutMat(helper, (dog, damage) -> dog.hurt(damage, 3.0F));
 	}
 
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 180)
+	public void expeditionRetreatsOutOfWaterAfterArrow(GameTestHelper helper) {
+		ExpeditionCampScenarios.retreatsOutOfWaterAfterArrow(helper, (dog, damage) -> dog.hurt(damage, 8.0F));
+	}
+
 	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 160)
 	public void expeditionWoundedDogRetreatsBeforeDamage(GameTestHelper helper) {
 		ExpeditionWoundedCampScenario.run(helper);

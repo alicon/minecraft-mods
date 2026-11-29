@@ -110,6 +110,47 @@ final class ExpeditionCampScenarios {
 		}
 	}
 
+	static void retreatsOutOfWaterAfterArrow(GameTestHelper helper, BiConsumer<MushroomYorkieEntity, DamageSource> hurt) {
+		buildHostileArena(helper);
+		for (int x = 1; x <= 14; x++) {
+			for (int z = 1; z <= 7; z++) {
+				boolean pool = x >= 7 && x <= 9 && z >= 2 && z <= 6;
+				helper.setBlock(x, 1, z, pool ? Blocks.WATER : Blocks.STONE);
+			}
+		}
+		var level = helper.getLevel();
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(12.5, 2, 4.5)));
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 8, 1, 4);
+		dog.claimFor(owner);
+		var original = dog.getUUID();
+		var skeleton = helper.spawn(EntityType.SKELETON, 10, 2, 4);
+		skeleton.setNoAi(true);
+		skeleton.setInvulnerable(true);
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue(dog.isInWater(), "The original dog never entered the water"))
+				.thenExecute(() -> {
+					var arrow = helper.spawn(EntityType.ARROW, 10, 2, 5);
+					arrow.setOwner(skeleton);
+					hurt.accept(dog, level.damageSources().arrow(arrow, skeleton));
+					arrow.discard();
+					helper.assertTrue(dog.getLastHurtByMob() == skeleton && dog.getHealth() == 4.0F,
+							"The arrow did not leave the expected wounded dog in the pool");
+				})
+				.thenWaitUntil(() -> helper.assertTrue(dog.isHoldingExpeditionShelter() && !dog.isInWater() && dog.onGround()
+						&& dog.distanceToSqr(skeleton) >= 25,
+						"Mushroom did not hold on a dry bank away from the archer: " + dog.position()))
+				.thenExecuteAfter(10, () -> {
+					helper.assertTrue(dog.isAlive() && dog.getUUID().equals(original) && dog.isOwnedBy(owner)
+							&& dog.isHoldingExpeditionShelter() && !dog.isInWater() && dog.distanceToSqr(skeleton) >= 25,
+							"The original dog did not stay on dry footing after retreating");
+					dog.discard();
+					skeleton.discard();
+					level.getServer().getPlayerList().remove(owner);
+				})
+				.thenSucceed();
+	}
+
 	static void retreatsBeforeCreeperBlast(GameTestHelper helper) {
 		buildHostileArena(helper);
 		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);

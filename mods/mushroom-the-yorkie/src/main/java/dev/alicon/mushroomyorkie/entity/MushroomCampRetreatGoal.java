@@ -39,13 +39,14 @@ final class MushroomCampRetreatGoal extends Goal {
 
 	MushroomCampRetreatGoal(MushroomYorkieEntity dog) {
 		this.dog = dog;
-		this.setFlags(EnumSet.of(Flag.MOVE, Flag.JUMP));
+		// Floating still supplies the jump input while the retreat chooses a route to shore.
+		this.setFlags(EnumSet.of(Flag.MOVE));
 	}
 
 	@Override
 	public boolean canUse() {
 		if (!(this.dog.level() instanceof ServerLevel level) || !this.dog.isTame() || this.dog.isOrderedToSit()
-				|| this.dog.isInWater() || this.dog.isPassenger() || this.dog.isLeashed()
+				|| this.dog.isPassenger() || this.dog.isLeashed()
 				|| MushroomYorkieStateQueries.ownerIsCreative(this.dog)) {
 			return false;
 		}
