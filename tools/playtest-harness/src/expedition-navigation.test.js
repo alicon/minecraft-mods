@@ -288,9 +288,9 @@ test('an empty early-game food reserve can reroute the search toward a distant p
   assert.ok(moved);
 });
 
-test('a hungry wool scout can take supported steps toward food uphill', async () => {
+test('a wool scout can take supported steps toward food uphill before becoming desperate', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
-  const player = { inWorld: true, onGround: true, health: 20, food: 6, position: { x: 0.5, y: 87, z: 0.5 } };
+  const player = { inWorld: true, onGround: true, health: 20, food: 14, position: { x: 0.5, y: 87, z: 0.5 } };
   const meadow = Array.from({ length: 10 }, (_, i) => cell(-i, 86, 0, 'grass_block'));
   const slope = Array.from({ length: 7 }, (_, i) => cell(i + 1, 87 + i, 0, 'stone'));
   let moved = false;
@@ -310,6 +310,35 @@ test('a hungry wool scout can take supported steps toward food uphill', async ()
   };
   assert.equal(await gatherWool(action, () => assert.fail('There are supported steps uphill')), 'white');
   assert.ok(moved);
+});
+
+test('the wool scout verifies an emergency meal before taking the next scouting step', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const flesh = { id: 'minecraft:rotten_flesh', count: 1, slot: 2 };
+  const player = { inWorld: true, onGround: true, health: 9, food: 6,
+    position: { x: 0.5, y: 64, z: 0.5 }, crosshair: { type: 'block', block: 'minecraft:crafting_table' } };
+  let used = false;
+  let aimedAway = false;
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: used ? [{ id: 'minecraft:white_wool', count: 3 }] : [flesh] };
+    if (name === 'observe') return player;
+    if (name === 'look') {
+      aimedAway = args.pitch < 0;
+      return {};
+    }
+    if (name === 'select_slot') {
+      assert.equal(args.slot, flesh.slot);
+      return { mainHand: flesh };
+    }
+    if (name === 'use_item') {
+      assert.ok(aimedAway);
+      used = true;
+      return { completed: true, food: player.food + 4 };
+    }
+    assert.fail(`Scouted before eating with ${name}`);
+  };
+  assert.equal(await gatherWool(action, () => assert.fail('Already on dry ground')), 'white');
+  assert.ok(used);
 });
 
 test('a wool scout without a flock leaves a high ridge on a supported slope', async () => {
@@ -370,15 +399,16 @@ test('a long search without a flock offers a bounded choice between observed dry
 
 test('a nearly starving player may eat the final mutton and still build the bed once the wool is ready', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
-  const player = { inWorld: true, health: 15, food: 6, position: { x: 0.5, y: 64, z: 0.5 } };
+  const player = { inWorld: true, onGround: true, health: 15, food: 6, position: { x: 0.5, y: 64, z: 0.5 } };
   let ate = false;
   const action = async (name, args) => {
     switch (name) {
       case 'get_inventory': return { slots: [{ id: 'minecraft:white_wool', count: ate ? 3 : 2 },
         ...(!ate ? [{ id: 'minecraft:mutton', count: 1, slot: 1 }] : [])] };
       case 'observe': return player;
+      case 'look': return {};
       case 'select_slot': return { mainHand: { id: 'minecraft:mutton' } };
-      case 'use_item': ate = true; return { completed: true };
+      case 'use_item': ate = true; return { completed: true, food: 8 };
       case 'get_entities': return { entities: [] };
       case 'get_blocks': return { cells: [cell(0, 63, 0), cell(1, 63, 0)] };
       case 'go_to': return { arrived: true, position: args.pos };

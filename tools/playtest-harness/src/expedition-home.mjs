@@ -512,11 +512,14 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       continue;
     }
     if (await retreatFromNearbyMob(action, player, visited, rejectedSteps)) continue;
-    const meal = BACKUP_FOOD.find(item => count(inventory, item) > 0)
-      ?? (count(inventory, MUTTON) > (player.food <= 8 ? 0 : 1) ? MUTTON : undefined);
-    if (player.food <= 16 && meal) {
-      await hold(action, meal);
-      await action('use_item', { ticks: 36 });
+    const safeToEat = player.onGround && !player.threats?.some(threat => threat.distance <= 12);
+    const emergencyFood = 'minecraft:rotten_flesh';
+    const meal = [...COOKED_FOOD, ...BACKUP_FOOD].find(item => count(inventory, item) > 0)
+      ?? (count(inventory, MUTTON) > (player.food <= 8 ? 0 : 1) ? MUTTON : undefined)
+      ?? (player.food <= 8 && safeToEat && count(inventory, emergencyFood) > 0 ? emergencyFood : undefined);
+    if (player.food <= 16 && meal && safeToEat && await eatExpeditionMeal(action, player, meal)) {
+      await reportScouting?.('Ate a meal before scouting for wool.');
+      continue;
     }
     if (detour) {
       const tile = feet(player);
@@ -577,8 +580,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       const { entities } = await action('get_entities', { radius: 24, max: 64 });
       // An empty food reserve makes a nearby hillside worth scouting. Movement
       // still needs a supported route through the locally observed blocks.
-      const maxHeightDifference = player.food <= 8 ? 20 : 3;
-      const food = entities.find(entity => BACKUP_MEAT[entity.type] && canPursue(entity, maxHeightDifference));
+      const food = entities.find(entity => BACKUP_MEAT[entity.type] && canPursue(entity, 20));
       if (food && (!sheep || food.distance + (player.food <= 8 ? 0 : 5) < sheep.distance)) target = food;
     }
     if (target?.distance <= 6) {
