@@ -2409,6 +2409,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   let foodSighting;
   let exhaustedQuarries = policy.exhaustedQuarries ?? [];
   let bringFirstIronHome = policy.bringFirstIronHome;
+  let triedPickaxeReturn = false;
   let productiveQuarry = policy.productiveQuarry;
   let lastProgress = 0;
   for (let attempt = 0; attempt < MAX_IRON_TURNS && attempt - lastProgress < MAX_STALLED_IRON_TURNS; attempt++) {
@@ -2507,25 +2508,27 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       if (await eatExpeditionMeal(action, player, meal)) continue;
       nextMealAttempt = player.gameTime + 100;
     }
-    if (!meal && (player.food <= 16 || (player.food < 18 && player.health < 14))) {
-      if (stairs.length) {
-        await leaveQuarry(action, stairs, policy);
-        stairs.length = 0;
-        await policy.saveQuarry?.([]);
-        continue;
-      }
-      foodSighting = await seekExpeditionFood(action, player, visited, rejectedSteps, foodAttempts, undefined, foodSighting);
-      continue;
-    }
+    const needsForage = !meal && (player.food <= 16 || (player.food < 18 && player.health < 14));
     const ingots = count(inventory, IRON_INGOT);
     const rawIron = count(inventory, RAW_IRON);
     const shield = ingots + rawIron > 0 && plan.recipes.find(([item]) => item === SHIELD);
     const atCamp = !stairs.length && Math.hypot(...feet(player).map((axis, index) => axis - bed[index])) <= 6;
-    const pickaxe = atCamp && plan.recipes.find(([item, cost]) => item === IRON_PICKAXE && ingots + rawIron >= cost);
-    const earlyRecipe = shield || pickaxe;
-    if (earlyRecipe && (!stairs.length || resumedWithIron || misses >= 6)
-        && player.onGround && !player.inWater && player.health >= 14
-        && !player.threats?.some(threat => threat.distance <= 8)) {
+    const canWork = player.onGround && !player.inWater && player.health >= 14
+      && !player.threats?.some(threat => threat.distance <= 8);
+    const pickaxe = !shield && plan.recipes.find(([item, cost]) => item === IRON_PICKAXE && ingots + rawIron >= cost
+      && (ingots >= cost || count(inventory, FURNACE)));
+    if (pickaxe && !atCamp && !triedPickaxeReturn && policy.returnForIronPickaxe
+        && canWork && player.food >= 15 && !isBedtime(player)) {
+      triedPickaxeReturn = true;
+      const entrance = stairs[0];
+      await leaveQuarry(action, stairs, policy);
+      stairs.length = 0;
+      await policy.saveQuarry?.([]);
+      await policy.returnForIronPickaxe(entrance);
+      continue;
+    }
+    const earlyRecipe = shield ? !needsForage && shield : atCamp && player.food >= 14 && pickaxe;
+    if (earlyRecipe && canWork && (!stairs.length || resumedWithIron || misses >= 6)) {
       if (stairs.length) {
         await leaveQuarry(action, stairs, policy);
         stairs.length = 0;
@@ -2533,11 +2536,23 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
         continue;
       }
       const ore = shield ? Math.min(requiredOre, rawIron) : Math.max(0, earlyRecipe[1] - ingots);
-      await craftIronKit(action, craft, [earlyRecipe], ore, inventory, visited, true);
+      const workbench = !shield && table && (await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' }))
+        ?.cells?.some(block => block.b === 'minecraft:crafting_table') ? table : undefined;
+      await craftIronKit(action, craft, [earlyRecipe], ore, inventory, visited, true, workbench);
       if (!shield) await policy.reportScouting?.('Crafted an iron pickaxe at camp from the ore we brought back.');
       plan = ironKitPlan(await action('get_inventory'), policy);
       lastProgress = attempt + 1;
       misses = 0;
+      continue;
+    }
+    if (needsForage) {
+      if (stairs.length) {
+        await leaveQuarry(action, stairs, policy);
+        stairs.length = 0;
+        await policy.saveQuarry?.([]);
+        continue;
+      }
+      foodSighting = await seekExpeditionFood(action, player, visited, rejectedSteps, foodAttempts, undefined, foodSighting);
       continue;
     }
     if (productiveQuarry && policy.approachProductiveQuarry && !stairs.length
@@ -2692,13 +2707,13 @@ function ironKitPlan(inventory, { reserveIgnitionIron, makeIronSword, extraEndBu
   return { recipes, requiredOre: Math.max(0, ingots - count(inventory, IRON_INGOT)) };
 }
 
-async function craftIronKit(action, craft, recipes, ore, inventory, visited, packFurnace) {
+async function craftIronKit(action, craft, recipes, ore, inventory, visited, packFurnace, workbench) {
   const fuel = count(inventory, COAL) ? COAL : CHARCOAL;
   const needsFuel = ore > 0 && !count(inventory, fuel);
   const burnsPlank = needsFuel && ore === 1;
   const needsCharcoal = needsFuel && !burnsPlank;
   const hasShieldRecipe = recipes.some(([item]) => item === SHIELD);
-  const tablePlanks = hasShieldRecipe ? 10 : recipes.length ? 4 : 0;
+  const tablePlanks = hasShieldRecipe ? 10 : recipes.length && !workbench ? 4 : 0;
   const planks = tablePlanks + Number(needsFuel);
   await ensurePlanks(action, craft, planks);
   const sticks = recipes.reduce((total, [item]) => total + (
@@ -2725,9 +2740,11 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
     }
   }
   if (!recipes.length) return;
-  await craft('minecraft:crafting_table', 1);
-  const table = await placeBeside(action, 'minecraft:crafting_table');
-  await openCampTable(action, table, visited);
+  if (!workbench) {
+    await craft('minecraft:crafting_table', 1);
+    workbench = await placeBeside(action, 'minecraft:crafting_table');
+  }
+  await openCampTable(action, workbench, visited);
   for (const [item] of recipes) {
     await craft(item, 1);
   }

@@ -3543,23 +3543,39 @@ test('the first earned ingot funds a shield before scouting for the rest of the 
   assert.equal(slots.find(stack => stack.id === shield)?.slot, 40);
 });
 
-test('the miner crafts an iron pickaxe from earned ore on a safe return to camp', async () => {
+test('enough earned ore sends the protected miner home to upgrade before digging again', async () => {
+  const { earnIronKit } = await import('./expedition-home.mjs');
+  const pick = { id: 'minecraft:stone_pickaxe', maxDamage: 131, count: 1 };
+  const backAtCamp = new Error('The controller chose to bring the iron home');
+  const action = async name => {
+    if (name === 'get_inventory') return { mainHand: pick, slots: [pick,
+      { id: 'minecraft:shield', count: 1, slot: 40 }, { id: 'minecraft:raw_iron', count: 3 },
+      { id: 'minecraft:furnace', count: 1 }, { id: 'minecraft:coal', count: 1 }] };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 16,
+      gameTime: 5000, timeOfDay: 5000, position: { x: 20.5, y: 72, z: 0.5 } };
+    assert.fail(`Started ${name} before returning with three earned ore`);
+  };
+  await assert.rejects(earnIronKit(action, () => assert.fail('Crafted away from camp'), { bed: [0, 70, 0] }, {
+    returnForIronPickaxe: () => { throw backAtCamp; },
+  }), error => error === backAtCamp);
+});
+
+test('the miner crafts an iron pickaxe from earned ore at the existing camp workbench', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const pick = 'minecraft:iron_pickaxe';
   const iron = 'minecraft:raw_iron';
   const ingot = 'minecraft:iron_ingot';
   const fuel = 'minecraft:coal';
   const furnace = 'minecraft:furnace';
-  const table = 'minecraft:crafting_table';
+  const tableAt = [2, 1, 0];
   const slots = [
     { id: iron, count: 3, slot: 0 }, { id: fuel, count: 1, slot: 1 },
-    { id: furnace, count: 1, slot: 2 }, { id: 'minecraft:oak_planks', count: 4, slot: 3 },
+    { id: furnace, count: 1, slot: 2 },
     { id: 'minecraft:stick', count: 2, slot: 4 }, { id: 'minecraft:shield', count: 1, slot: 40 },
   ];
   const crafted = [];
   const nextScoutingPass = new Error('The controller resumed scouting');
   let held;
-  let placed;
   let furnaceAt;
   let crosshair;
   let smelting;
@@ -3569,20 +3585,24 @@ test('the miner crafts an iron pickaxe from earned ore on a safe return to camp'
       case 'observe':
         return { inWorld: true, onGround: true, health: 20, food: 20, position: { x: 0.5, y: 1, z: 0.5 }, crosshair };
       case 'get_blocks':
+        if (args.size[0] === 1) {
+          assert.deepEqual(args.center, tableAt);
+          return { cells: [cell(...tableAt, 'crafting_table')] };
+        }
         if (args.size[1] === 5) {
           return { cells: [cell(0, 0, 0), cell(2, 0, 0), cell(0, 0, 2),
-            ...(furnaceAt ? [cell(...furnaceAt, 'furnace')] : [])] };
+            cell(...tableAt, 'crafting_table')] };
         }
         throw nextScoutingPass;
       case 'select_slot':
         held = slots.find(item => item.slot === args.slot);
         return { mainHand: held };
       case 'place_block':
-        placed = held.id;
-        if (placed === furnace) furnaceAt = args.pos;
+        assert.equal(held.id, furnace);
+        furnaceAt = args.pos;
         held.count--;
-        return { placed: true, blockAtPos: placed };
-      case 'interact_block': return { screenOpened: placed === table ? 'CraftingScreen' : 'FurnaceScreen' };
+        return { placed: true, blockAtPos: furnace };
+      case 'interact_block': return { screenOpened: String(args.pos) === String(tableAt) ? 'CraftingScreen' : 'FurnaceScreen' };
       case 'get_container':
         return { type: furnace, containerId: 1, slots: smelting ? [{ id: ingot, count: 3, section: 'result' }] :
           slots.map(stack => ({ ...stack, section: 'player' })) };
@@ -3612,8 +3632,8 @@ test('the miner crafts an iron pickaxe from earned ore on a safe return to camp'
     if (item === pick) slots.find(stack => stack.id === ingot).count -= 3;
     slots.push({ id: item, count: amount, slot: slots.length, ...(item === pick ? { maxDamage: 250 } : {}) });
   };
-  await assert.rejects(earnIronKit(action, craft, { bed: [0, 1, 0] }), error => error === nextScoutingPass);
-  assert.deepEqual(crafted, [table, pick]);
+  await assert.rejects(earnIronKit(action, craft, { bed: [0, 1, 0], table: tableAt }), error => error === nextScoutingPass);
+  assert.deepEqual(crafted, [pick]);
   assert.equal(slots.find(stack => stack.id === iron)?.count, 0);
   assert.equal(slots.find(stack => stack.id === pick)?.count, 1);
   assert.equal(slots.find(stack => stack.id === furnace)?.count, 1);

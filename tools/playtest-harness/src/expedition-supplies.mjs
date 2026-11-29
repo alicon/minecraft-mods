@@ -1100,6 +1100,20 @@ async function runExpedition(start, stage) {
       timberTrail: checkpoint.timberTrail,
       readTrace: recentActions, report: message => narrate('Decision', message, 15_000),
     });
+    policy.returnForIronPickaxe = async entrance => {
+      const bed = checkpoint.camp.bed;
+      const trace = await recentActions();
+      const trail = campOutboundTrail(trace, bed, { through: entrance });
+      await narrate('Objective', 'Bring the earned iron back to the camp workbench with Mushroom.');
+      const arrived = await returnToCampWithCompanion(action, checkpoint.dog, bed, trail, {
+        report: message => narrate('Decision', message, 15_000),
+        regroupTrail: companionRegroupTrail(trace, checkpoint.dog),
+        optionalDestination: true,
+      });
+      if (arrived) {
+        await narrate('Result', 'Reached the camp workbench with the earned iron and the original Mushroom.');
+      }
+    };
     policy.returnForTools = async planks => {
       const bed = checkpoint.camp.bed;
       const trace = await recentActions();
