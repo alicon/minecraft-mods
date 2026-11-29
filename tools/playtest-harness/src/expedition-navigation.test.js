@@ -3816,7 +3816,7 @@ test('a worn pick with no field table or planks is replaced at the established c
   assert.deepEqual(events, ['return', 'open', 'craft']);
 });
 
-test('a worn pick is replaced on the surface before returning to the same quarry', async () => {
+test('a worn pick is replaced and its workbench packed before returning to the same quarry', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const entrance = [0, 64, 0];
   const landing = [1, 63, 0];
@@ -3828,9 +3828,12 @@ test('a worn pick is replaced on the surface before returning to the same quarry
     let at = fromSurface ? entrance : landing;
     let mainHand = worn;
     const slots = [worn, { id: 'minecraft:cobblestone', slot: 2, count: 32 },
-      { id: 'minecraft:oak_planks', slot: 3, count: 6 }, { id: 'minecraft:stick', slot: 5, count: 2 }];
+      { id: 'minecraft:oak_planks', slot: 3, count: fromSurface ? 1 : 6 },
+      { id: 'minecraft:stick', slot: 5, count: 2 }];
+    if (fromSurface) slots.push(table);
     const walked = [];
     const saves = [];
+    let packed = false;
     const action = async (name, args) => {
       switch (name) {
         case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, gameTime: at === landing ? 80 : 120,
@@ -3840,6 +3843,8 @@ test('a worn pick is replaced on the surface before returning to the same quarry
         case 'select_slot': mainHand = slots.find(stack => stack.slot === args.slot); return { mainHand };
         case 'place_block':
           assert.deepEqual(args.pos, [0, 64, 2], 'Keep the entrance and staircase clear');
+          assert.ok(slots.includes(table));
+          slots.splice(slots.indexOf(table), 1);
           return { placed: true, blockAtPos: table.id };
         case 'interact_block': return { screenOpened: 'CraftingScreen' };
         case 'stop': return {};
@@ -3852,18 +3857,29 @@ test('a worn pick is replaced on the surface before returning to the same quarry
     };
     const craft = async item => {
       assert.equal(at, entrance);
-      if (item === table.id) slots.push(table);
+      if (item === table.id) {
+        assert.ok(!fromSurface, 'A carried workbench should be reused');
+        slots.push(table);
+      }
       else if (item === fresh.id) slots.push(fresh);
       else assert.fail(item);
     };
     await assert.rejects(earnIronKit(action, craft, { bed: [-10, 64, 0] }, {
       resumeQuarry: [entrance], resumeQuarryLanding: landing, reenterQuarry: fromSurface,
       checkCompanion: async () => {},
+      packFieldWorkbench: async pos => {
+        assert.deepEqual(pos, [0, 64, 2]);
+        assert.equal(at, entrance);
+        assert.ok(!slots.includes(table));
+        slots.push(table);
+        packed = true;
+      },
       saveQuarry: async (route, lower, reenter) => {
         saves.push([[...route], lower, Boolean(reenter)]);
         if (!reenter) {
           assert.equal(at, landing);
           assert.equal(mainHand, fresh);
+          assert.ok(packed && slots.includes(table));
           throw resume;
         }
       },

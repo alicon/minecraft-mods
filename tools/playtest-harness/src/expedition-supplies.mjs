@@ -1152,6 +1152,7 @@ async function runExpedition(start, stage) {
         && !(await action('get_inventory')).slots.some(stack => stack.id === 'minecraft:crafting_table');
       await restockWood(planks + (packFieldWood ? 4 : 0));
     };
+    if (visitNether) policy.packFieldWorkbench = packStarterTable;
     if (saveProgress) {
       policy.resumeQuarry = checkpoint.quarry;
       policy.resumeQuarryLanding = checkpoint.quarryLanding;
@@ -1236,7 +1237,18 @@ async function runExpedition(start, stage) {
         if (quarryKit === 'portable') {
           await narrate('Result', 'The player has a portable table and sticks for a replacement pickaxe.');
         } else if (quarryKit === 'camp') {
-          await narrate('Result', 'The player has spare sticks and a workbench at camp for a replacement pickaxe.');
+          const player = await action('observe');
+          const table = checkpoint.camp.table;
+          const position = [player.position.x, player.position.y, player.position.z];
+          const canTakeTable = visitNether && player.onGround && !player.inWater && player.health >= 14
+            && !player.threats?.some(threat => threat.distance <= 8)
+            && Math.hypot(...table.map((value, axis) => value + 0.5 - position[axis])) <= 3.5;
+          if (canTakeTable) {
+            await packStarterTable(table);
+            await narrate('Result', 'Packed the camp workbench for field repairs before going to the quarry.');
+          } else {
+            await narrate('Result', 'The player has spare sticks and a workbench at camp for a replacement pickaxe.');
+          }
         }
         await prepareCampKit();
         const miner = await action('observe');

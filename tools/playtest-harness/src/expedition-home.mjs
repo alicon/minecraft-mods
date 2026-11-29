@@ -2472,6 +2472,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     }
     await craft(STONE_PICKAXE, 1);
     await action('stop', { closeScreen: true });
+    if (toolTable !== table) await policy.packFieldWorkbench?.(toolTable);
     await hold(action, STONE_PICKAXE);
     madeBackup = true;
     return true;
@@ -2701,7 +2702,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       const ore = shield ? Math.min(requiredOre, rawIron) : Math.max(0, earlyRecipe[1] - ingots);
       const workbench = !shield && table && (await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' }))
         ?.cells?.some(block => block.b === 'minecraft:crafting_table') ? table : undefined;
-      await craftIronKit(action, craft, [earlyRecipe], ore, inventory, visited, true, workbench);
+      await craftIronKit(action, craft, [earlyRecipe], ore, inventory, visited, true, workbench, policy.packFieldWorkbench);
       if (!shield) await policy.reportScouting?.('Crafted an iron pickaxe at camp from the ore we brought back.');
       plan = ironKitPlan(await action('get_inventory'), policy);
       lastProgress = attempt + 1;
@@ -2850,7 +2851,8 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   const materials = await action('get_inventory');
   if (bringFirstIronHome && count(materials, RAW_IRON)) await bringFirstIronHome(route);
   assert.ok(count(materials, RAW_IRON) >= plan.requiredOre, 'Could not earn enough reachable iron ore for the expedition kit');
-  await craftIronKit(action, craft, plan.recipes, plan.requiredOre, materials, visited, policy.endBuckets);
+  await craftIronKit(action, craft, plan.recipes, plan.requiredOre, materials, visited, policy.endBuckets,
+    undefined, policy.packFieldWorkbench);
 }
 
 function readyIronPickaxe(inventory, recipes) {
@@ -2892,14 +2894,15 @@ function ironKitPlan(inventory, { reserveIgnitionIron, makeIronSword, endBuckets
   return { recipes, requiredOre: Math.max(0, ingots - count(inventory, IRON_INGOT)) };
 }
 
-async function craftIronKit(action, craft, recipes, ore, inventory, visited, packFurnace, workbench) {
+async function craftIronKit(action, craft, recipes, ore, inventory, visited, packFurnace, workbench, packFieldWorkbench) {
   const fuel = count(inventory, COAL) ? COAL : CHARCOAL;
   const needsFuel = ore > 0 && !count(inventory, fuel);
   const burnsPlank = needsFuel && ore === 1;
   const needsCharcoal = needsFuel && !burnsPlank;
   const hasShieldRecipe = recipes.some(([item]) => item === SHIELD);
-  const tablePlanks = hasShieldRecipe ? 10 : recipes.length && !workbench ? 4 : 0;
-  const planks = tablePlanks + Number(needsFuel);
+  const carriedWorkbench = count(inventory, 'minecraft:crafting_table') > 0;
+  const placeWorkbench = recipes.length && !workbench;
+  const planks = 6 * Number(hasShieldRecipe) + 4 * Number(placeWorkbench && !carriedWorkbench) + Number(needsFuel);
   await ensurePlanks(action, craft, planks);
   const sticks = recipes.reduce((total, [item]) => total + (
     item === IRON_PICKAXE ? 2 : item === 'minecraft:iron_sword' ? 1 : 0), 0);
@@ -2925,8 +2928,8 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
     }
   }
   if (!recipes.length) return;
-  if (!workbench) {
-    await craft('minecraft:crafting_table', 1);
+  if (placeWorkbench) {
+    if (!carriedWorkbench) await craft('minecraft:crafting_table', 1);
     workbench = await placeBeside(action, 'minecraft:crafting_table');
   }
   await openCampTable(action, workbench, visited);
@@ -2935,6 +2938,7 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   }
   await action('stop', { closeScreen: true });
   if (hasShieldRecipe) await equipExpeditionShield(action);
+  if (placeWorkbench) await packFieldWorkbench?.(workbench);
   if (packFurnace && furnace) {
     assert.ok(await recoverPlacedFurnace(action, furnace), 'Could not pack the furnace after crafting with the earned iron');
   }
