@@ -88,6 +88,44 @@ test('the player fits a carried harness before the quarry while vest and mat ing
   assert.deepEqual(equipped, [harness]);
 });
 
+test('the owner changes footing when a grass block hides a dog already within reach', async () => {
+  const { useEmptyHandOnCompanion } = await import('./expedition-gear.mjs');
+  const original = { id: 42, uuid: 'original', health: 12, pos: [39.5, 65.56, 174.5] };
+  const blocker = { x: 38, y: 65, z: 175, b: 'minecraft:grass_block' };
+  const floor = [[37, 176], [37, 175], [38, 175]].map(([x, z]) => ({ x, y: 64, z, b: 'minecraft:grass_block' }));
+  const steps = [];
+  const used = [];
+  let pos = [37, 65, 176];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return stock();
+      case 'select_slot': return {};
+      case 'get_entities':
+        return { entities: [{ ...original,
+          distance: Math.hypot(pos[0] + 0.5 - original.pos[0], pos[1] - original.pos[1], pos[2] + 0.5 - original.pos[2]) }] };
+      case 'look':
+        assert.equal(args.entityId, original.id);
+        return {};
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20,
+          position: { x: pos[0] + 0.5, y: pos[1], z: pos[2] + 0.5 },
+          crosshair: steps.length ? { id: original.id } : { block: blocker.b, pos: [blocker.x, blocker.y, blocker.z] } };
+      case 'get_blocks': return { cells: [...floor, blocker] };
+      case 'go_to':
+        pos = args.pos;
+        steps.push(pos);
+        return { arrived: true, position: [pos[0] + 0.5, pos[1], pos[2] + 0.5] };
+      case 'interact_entity':
+        used.push(args.entityId);
+        return { success: true };
+      default: assert.fail(`Unexpected action while approaching the obscured dog: ${name}`);
+    }
+  };
+  await useEmptyHandOnCompanion(action, original.uuid);
+  assert.deepEqual(steps, [[37, 65, 175]]);
+  assert.deepEqual(used, [original.id]);
+});
+
 test('camp recall chooses the departure from where the original dog actually sits', async t => {
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const layouts = [

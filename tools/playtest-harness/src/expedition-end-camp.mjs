@@ -75,7 +75,8 @@ export async function shelterAtEndArrival(action, uuid, report) {
     await useEmptyHandOnCompanion(action, uuid);
     const stopped = await observeDog();
     assert.deepEqual(stopped && tile(stopped.pos), tile(dog.pos), 'Mushroom moved from the camp footing');
-    if (String(owner) !== String(plan.entrance)) {
+    const pos = (await action('observe')).position;
+    if (String(tile([pos.x, pos.y, pos.z])) !== String(plan.entrance)) {
       const reached = await action('go_to', { pos: plan.entrance, stopDistance: 0.3, maxTicks: 36 });
       assert.ok(reached?.arrived, 'Could not reach the supported End camp entrance');
     }

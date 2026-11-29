@@ -130,10 +130,30 @@ export async function packFieldBed(action, craft, camp, uuid) {
 }
 
 async function aimAtDog(action, uuid) {
+  const triedStances = new Set();
+  const rejectedSteps = new Set();
   for (let attempt = 0; attempt < 16; attempt++) {
     const view = await action('get_entities', { type: DOG, radius: 24 });
     const dog = view?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
-    if (dog?.distance <= 4.2 && await visible(action, dog.id)) return dog.id;
+    if (dog?.distance <= 4.2) {
+      if (await visible(action, dog.id)) return dog.id;
+      const player = await action('observe');
+      if (player?.onGround && !player.inWater && player.health >= 12
+          && !player.threats?.some(threat => threat.distance <= 8)) {
+        const here = feet(player);
+        triedStances.add(String(here));
+        const volume = await action('get_blocks', { center: here, size: [11, 9, 11], format: 'json' });
+        if (volume && !volume.stats?.unloadedChunks) {
+          const [dx, dy, dz] = dog.pos;
+          const exactTargets = volume.cells.filter(({ x, y, z, b }) => {
+            const reach = Math.hypot(x + 0.5 - dx, y + 1 - dy, z + 0.5 - dz);
+            return hasDrySupport(b) && reach >= 1.3 && reach <= 3.4 && !triedStances.has(String([x, y + 1, z]));
+          }).map(({ x, y, z }) => [x, y + 1, z]);
+          if (exactTargets.length) await stepOut(action, player, [], dog.pos, 'surface', rejectedSteps,
+            undefined, undefined, 32, { volume, exactTargets });
+        }
+      }
+    }
     if (dog?.distance > 4.2 && dog.distance < 12) {
       await action('go_to', { entityId: dog.id, stopDistance: 2.2, maxTicks: 40 });
     }
