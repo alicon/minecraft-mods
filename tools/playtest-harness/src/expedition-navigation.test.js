@@ -1880,20 +1880,23 @@ test('a hunt routes around an obstruction before giving up a wounded cow', async
   let detoured = false;
   let struck = false;
   let pickedUp = false;
+  let position = { x: 0.5, y: 64, z: 0.5 };
   const action = async (name, args) => {
     switch (name) {
       case 'get_inventory': return { slots: [] };
-      case 'get_entities': return { entities: args.type === 'item'
-        ? [{ id: 11, item: { id: 'minecraft:beef' } }] : struck ? [] : [cow] };
+      case 'get_entities': return { entities: /item$/.test(args.type)
+        ? (pickedUp ? [] : [{ id: 11, pos: [3.5, 64, 1.5], item: { id: 'minecraft:beef' } }])
+        : struck ? [] : [cow] };
       case 'go_to':
-        if (args.entityId === 11) pickedUp = true;
         if (args.pos) {
           assert.equal(args.pos[2], 1);
           detoured = true;
+          position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+          if (struck) pickedUp = args.pos[0] === 3;
         }
         return { arrived: detoured, position: args.pos };
       case 'look': return {};
-      case 'observe': return { inWorld: true, health: 15, position: { x: 0.5, y: 64, z: 0.5 },
+      case 'observe': return { inWorld: true, onGround: true, health: 15, position,
         crosshair: detoured ? { id: cow.id } : { type: 'block' } };
       case 'get_blocks': return { cells: floor };
       case 'attack_entity':
@@ -1905,6 +1908,44 @@ test('a hunt routes around an obstruction before giving up a wounded cow', async
   };
   assert.ok(await hunt(action, cow, item => item === 'minecraft:beef'));
   assert.ok(detoured && struck && pickedUp);
+});
+
+test('a sheep hunt collects drops by the supported approach around a cliff', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const sheep = { id: 546, type: 'minecraft:sheep', pos: [-114, 75, 185] };
+  const wool = { id: 1149, pos: [-115.07, 77, 187.94], item: { id: 'minecraft:white_wool' } };
+  const mutton = { id: 1148, pos: [-115.45, 77, 188.18], item: { id: 'minecraft:mutton' } };
+  const route = [[-113, 75, 185], [-113, 75, 186], [-113, 76, 187], [-114, 77, 187],
+    [-115, 77, 187], [-116, 77, 187]];
+  const floor = route.map(([x, y, z]) => cell(x, y - 1, z));
+  const moves = [];
+  let location = route[0];
+  let struck = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities':
+        if (args.type === 'item') return { entities: location[0] === -116 ? [mutton] : [wool, mutton] };
+        return { entities: struck ? [] : [sheep] };
+      case 'observe':
+        return { inWorld: true, health: 20, onGround: true, crosshair: { id: sheep.id },
+          position: { x: location[0] + 0.5, y: location[1], z: location[2] + 0.5 } };
+      case 'look': return {};
+      case 'attack_entity': struck = true; return {};
+      case 'get_blocks': return { cells: floor, stats: { unloadedChunks: 0 } };
+      case 'go_to':
+        if (args.entityId === sheep.id) return { arrived: true };
+        assert.ok(args.pos, 'The drops are across a cliff and need a surveyed route');
+        assert.ok(route.some(pos => String(pos) === String(args.pos)));
+        moves.push(args.pos);
+        location = args.pos;
+        return { arrived: true, position: [location[0] + 0.5, location[1], location[2] + 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await hunt(action, sheep, id => ['minecraft:white_wool', 'minecraft:mutton'].includes(id)));
+  assert.ok(struck && moves.length > 1);
+  assert.deepEqual(location, route.at(-1));
 });
 
 test('a hunt rechecks safety after approaching and can cancel the swing', async () => {
@@ -2697,17 +2738,22 @@ test('a recovery forage keeps the chicken collected through ordinary play', asyn
   const drop = { id: 12, item: { id: chicken.type }, pos: chicken.pos };
   let hunted = false;
   let collected = false;
+  let x = 0.5;
   const action = async (name, args) => {
     switch (name) {
       case 'observe':
-        return { inWorld: true, health: 20, position: { x: 0, y: 64, z: 0 }, crosshair: { id: chicken.id } };
+        return { inWorld: true, onGround: true, health: 20, position: { x, y: 64, z: 0.5 },
+          crosshair: { id: chicken.id } };
       case 'get_inventory': return { slots: collected ? [{ id: chicken.type, count: 1 }] : [] };
       case 'get_entities':
-        return { entities: args.type === 'item' ? [drop] : hunted ? [] : [chicken] };
+        return { entities: args.type === 'item' ? (collected ? [] : [drop]) : hunted ? [] : [chicken] };
+      case 'get_blocks': return { cells: Array.from({ length: 3 }, (_, index) => cell(index, 63, 0)) };
       case 'go_to':
-        if (args.entityId === drop.id) collected = true;
-        else assert.equal(args.entityId, chicken.id);
-        return { arrived: true };
+        if (args.entityId === chicken.id) return { arrived: true };
+        assert.ok(args.pos);
+        x = args.pos[0] + 0.5;
+        collected = x === 2.5;
+        return { arrived: true, position: [x, 64, 0.5] };
       case 'look': return {};
       case 'attack_entity':
         assert.equal(args.entityId, chicken.id);
@@ -2814,24 +2860,28 @@ test('foraging retries a wounded sheep after it leaves the blocked hillside', as
   let moved = false;
   let struck = false;
   let collected = false;
+  let x = 0.5;
   const action = async (name, args) => {
     switch (name) {
       case 'observe': return { inWorld: true, onGround: true, health: 20,
-        position: { x: moved ? 6.5 : 0.5, y: 64, z: 0.5 }, crosshair: moved ? { id: sheep.id } : { type: 'block' } };
+        position: { x, y: 64, z: 0.5 }, crosshair: moved ? { id: sheep.id } : { type: 'block' } };
       case 'get_inventory': return { slots: collected ? [{ id: drop.item.id, count: 1 }] : [] };
       case 'get_entities':
         if (!args.type && args.radius === 32) sightings++;
-        return { entities: args.type === 'item' ? [drop] : struck ? [] : [moved ? { ...sheep, pos: drop.pos } : sheep] };
-      case 'get_blocks': return { cells: sightings < 2 ? [] : Array.from({ length: 8 }, (_, x) => cell(x, 63, 0)) };
+        return { entities: args.type === 'item' ? (collected ? [] : [drop])
+          : struck ? [] : [moved ? { ...sheep, pos: drop.pos } : sheep] };
+      case 'get_blocks': return { cells: sightings < 2 ? [] : Array.from({ length: 9 }, (_, index) => cell(index, 63, 0)) };
       case 'go_to':
         if (args.entityId === sheep.id) {
           attempts++;
           assert.ok(attempts === 1 || moved, 'Do not retry unchanged blocked footing');
           return { arrived: moved };
         }
-        if (args.entityId === drop.id) collected = true;
-        else moved = true;
-        return { arrived: true, position: args.pos };
+        assert.ok(args.pos);
+        moved = true;
+        x = args.pos[0] + 0.5;
+        if (struck) collected = x === 8.5;
+        return { arrived: true, position: [x, 64, 0.5] };
       case 'look': return {};
       case 'attack_entity':
         assert.equal(args.entityId, sheep.id);
@@ -3257,17 +3307,20 @@ test('foraging can open one supported fence passage and leaves an unsafe bank in
     let killed = false;
     let collected = false;
     let falling = false;
+    let position = [0.5, 64, 0.5];
     const action = async (name, args) => {
       switch (name) {
         case 'get_inventory': return { slots: collected ? [{ id: 'minecraft:porkchop', count: 1 }] : [] };
         case 'observe': {
           const onGround = !falling;
           falling = false;
-          return { inWorld: true, onGround, health: 20, position: { x: 0.5, y: onGround ? 64 : 64.75, z: 0.5 },
+          return { inWorld: true, onGround, health: 20,
+            position: { x: position[0], y: position[1] + (onGround ? 0 : 0.75), z: position[2] },
             crosshair: aim?.at ? { pos: aim.at, block: 'minecraft:acacia_fence' }
               : removed.length === 2 ? { id: pig.id } : { type: 'miss' } };
         }
-        case 'get_entities': return { entities: killed ? args.type === 'item' ? [drop] : [] : [pig] };
+        case 'get_entities': return { entities: killed
+          ? (args.type === 'item' && !collected ? [drop] : []) : [pig] };
         case 'get_blocks': return { cells: [
           ...Array.from({ length: 5 }, (_, x) => cell(x, 63, 0)),
           ...Array.from({ length: 3 }, (_, x) => cell(x, 63, 1)),
@@ -3277,7 +3330,12 @@ test('foraging can open one supported fence passage and leaves an unsafe bank in
         ] };
         case 'look': aim = args; return {};
         case 'go_to':
-          if (args.entityId === drop.id) collected = true;
+          if (removed.length === 2 && killed) {
+            assert.ok(args.pos);
+            position = [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5];
+            collected = position[0] === 3.5 && position[2] === 0.5;
+            return { arrived: true, position };
+          }
           if (removed.length === 2) return { arrived: true };
           if (args.pos) falling = true;
           return { arrived: false, reason: args.entityId ? 'timed out 2.88 blocks away'

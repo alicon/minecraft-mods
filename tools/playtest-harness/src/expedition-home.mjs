@@ -204,6 +204,27 @@ export async function visible(action, entityId) {
   return (await aimAtEntity(action, entityId))?.crosshair?.id === entityId;
 }
 
+async function collectLivestockDrop(action, drop, canContinue, maxTicks) {
+  const visited = [];
+  const rejectedSteps = new Set();
+  let item = drop;
+  for (let step = 0; step < 6 && item?.pos; step++) {
+    if (canContinue && !await canContinue()) return;
+    const player = await action('observe');
+    if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.health < 8) return;
+    const here = feet(player);
+    const target = item.pos.map(Math.floor);
+    if (String(here) === String(target)) return;
+    const volume = await action('get_blocks', { center: here, size: [17, 13, 17], format: 'json' });
+    if (!volume?.cells || volume.stats?.unloadedChunks) return;
+    visited.push(here);
+    if (!await stepOut(action, player, visited, item.pos, 'surface', rejectedSteps, undefined, undefined, maxTicks,
+      { volume, exactTargets: [target] })) return;
+    const drops = await action('get_entities', { type: 'item', radius: 12 });
+    item = drops?.entities.find(entity => entity.id === drop.id);
+  }
+}
+
 export async function hunt(action, animal, dropMatches, canContinue, clearObstruction, { paired = false } = {}) {
   const inventory = await action('get_inventory');
   const sword = SWORDS.find(item => count(inventory, item) > 0);
@@ -273,7 +294,11 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       const drops = await action('get_entities', { type: 'item', radius: 6 });
       for (const drop of drops.entities.filter(drop => dropMatches(drop.item?.id))) {
         if (paired && !await canContinue()) return false;
-        await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: paired ? 22 : 65 });
+        if (livestock) {
+          await collectLivestockDrop(action, drop, canContinue, paired ? 22 : 65);
+        } else {
+          await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: paired ? 22 : 65 });
+        }
       }
       await setTimeout(350);
       return true;
