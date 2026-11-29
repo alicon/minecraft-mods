@@ -31,9 +31,12 @@ final class ExpeditionCampaignCheckpoint {
 		if (!Files.isRegularFile(request)) return;
 		Path claimed = report.resolve(".campaign-progress-view");
 		Files.move(request, claimed, StandardCopyOption.ATOMIC_MOVE);
-		String label = Files.readString(claimed);
+		String label = Files.readString(claimed).strip();
 		Files.delete(claimed);
-		if (!label.matches("[0-9]{2}-[a-z0-9-]{1,60}")) throw new IOException("Invalid campaign progress view label");
+		if (!label.matches("[0-9]{2}-[a-z0-9-]{1,60}")) {
+			System.err.println("Skipped campaign progress view with an invalid label");
+			return;
+		}
 		Path screenshots = Files.createDirectories(report.resolve("progress-screenshots"));
 		if (!Files.exists(screenshots.resolve(label + ".png"))) {
 			context.takeScreenshot(TestScreenshotOptions.of(label).disableCounterPrefix().withDestinationDir(screenshots));
