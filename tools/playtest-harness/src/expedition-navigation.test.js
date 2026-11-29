@@ -1033,6 +1033,9 @@ test('an emergency dugout requires solid ground and leaves a three-step exit aft
   assert.deepEqual(planEmergencyDugout(raised, [0, 64, 0]).exit[1].clear, [
     [1, 64, 0], [2, 63, 0], [2, 64, 0],
   ], "Open the ceiling over the player's head before aiming at the upper face of the next stair");
+  const hillside = [...raised, cell(3, 66, 0, 'stone')];
+  assert.deepEqual(planEmergencyDugout(hillside, [0, 64, 0]).exit.at(-1).landing, [0, 64, 3],
+    'Prefer a stair that reaches open ground when the first direction ends under a hillside');
   const flooded = terrain.map(block => block.x === 0 && block.z === 0 && block.y === 60
     ? cell(0, 60, 0, 'lava') : block);
   assert.equal(planEmergencyDugout(flooded, [0, 64, 0]), null);

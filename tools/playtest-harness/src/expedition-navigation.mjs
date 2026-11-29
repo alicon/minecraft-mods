@@ -208,6 +208,7 @@ export function planEmergencyDugout(cells, [x, y, z]) {
 
   const opened = new Set(dig.map(String));
   const exposedNeighbors = [[0, 0, 0], [0, 1, 0], ...CARDINAL.map(([dx, dz]) => [dx, 0, dz])];
+  let coveredExit;
   for (const [dx, dz] of CARDINAL) {
     const exit = [];
     let previous = [x, y - 3, z];
@@ -224,9 +225,14 @@ export function planEmergencyDugout(cells, [x, y, z]) {
       exit.push({ landing, clear });
       previous = landing;
     }
-    if (exit.length === 3) return { dig, floor: [x, y - 3, z], cap: dig[0], exit };
+    if (exit.length !== 3) continue;
+    const plan = { dig, floor: [x, y - 3, z], cap: dig[0], exit };
+    const [exitX, exitY, exitZ] = exit.at(-1).landing;
+    // A stair at the starting height can still end underneath a hillside.
+    if ([2, 3, 4].every(height => gap(block([exitX, exitY + height, exitZ])))) return plan;
+    coveredExit ??= plan;
   }
-  return null;
+  return coveredExit ?? null;
 }
 
 function quarryBlock(id, masonry) {
