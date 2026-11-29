@@ -3013,6 +3013,31 @@ test('a reachable Mushroom eats at the quarry landing before any return climb', 
   }
 });
 
+test('five spare sticks and a camp workbench avoid a timber trip for a portable table', async () => {
+  const { prepareQuarryCraftingAtCamp } = await import('./expedition-home.mjs');
+  const bed = [0, 64, 0];
+  const table = [1, 64, 0];
+  const observations = [];
+  const action = async (name, args) => {
+    observations.push(name);
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:stick', count: 5, slot: 0 },
+      { id: 'minecraft:oak_planks', count: 1, slot: 1 },
+    ] };
+    if (name === 'get_blocks') {
+      assert.deepEqual(args.center, table);
+      return { cells: [cell(...table, 'crafting_table')] };
+    }
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 } };
+    if (name === 'scan_blocks') return { matches: [] };
+    assert.fail(name);
+  };
+  assert.equal(await prepareQuarryCraftingAtCamp(action, async () => assert.fail('The sticks are already packed'),
+    { bed, table }, async () => assert.fail('An installed workbench and five sticks already cover the next pickaxe')), 'camp');
+  assert.ok(observations.includes('get_blocks'), 'The controller did not verify the recorded workbench');
+  assert.ok(!observations.includes('scan_blocks'), 'The controller looked for wood it did not need');
+});
+
 test('a worn pick with no field table or planks is replaced at the established camp table', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const worn = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131, damage: 124 };

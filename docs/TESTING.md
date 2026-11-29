@@ -428,7 +428,9 @@ expedition, the player fits any harness or padded vest it can make from
 carried materials at camp, then gathers any missing gear before the portal
 trip. The server checks the earned iron pickaxe, bucket, shield, and original dog.
 The controller packs spare sticks at the timber site if it can keep enough
-planks for the bed. When camp has no reachable wood for the quarry kit, it can
+planks for the bed. A verified camp workbench and spare sticks cover a tool
+repair when there is too little carried wood for a portable table. When camp
+has no reachable wood for the quarry kit, the controller can
 revisit the timber site it found during ordinary play and bring the wood back
 with Mushroom. The checkpoint keeps the walked route to help the pair retrace
 it after a restore.

@@ -6,7 +6,7 @@ import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry,
-  ensurePlanks, hold, packQuarryCraftingKit, packRecoveryMeal, placeBeside, prepareShelteredCamp, recoverDroppedLoadout,
+  ensurePlanks, hold, packRecoveryMeal, placeBeside, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
   recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOut, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
@@ -1135,12 +1135,12 @@ async function runExpedition(start, stage) {
     try {
       if (!checkpoint.returningAfterCare && !checkpoint.quarry?.length) {
         const companionStatus = await policy.checkCompanion(await action('observe'), true);
-        const quarryKit = { camp: checkpoint.camp.bed };
-        if (await packQuarryCraftingKit(action, craft, quarryKit)) {
+        const quarryKit = await prepareQuarryCraftingAtCamp(action, craft, checkpoint.camp,
+          checkpoint.timberSite ? restockWood : undefined);
+        if (quarryKit === 'portable') {
           await narrate('Result', 'The player has a portable table and sticks for a replacement pickaxe.');
-        } else if (checkpoint.camp.table && checkpoint.timberSite && await restockWood(2)
-            && await packQuarryCraftingKit(action, craft, { ...quarryKit, placedTable: true })) {
-          await narrate('Result', 'Packed spare sticks for replacing the pickaxe at the camp workbench.');
+        } else if (quarryKit === 'camp') {
+          await narrate('Result', 'The player has spare sticks and a workbench at camp for a replacement pickaxe.');
         }
         await prepareCampKit();
         const miner = await action('observe');
