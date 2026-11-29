@@ -1915,7 +1915,7 @@ async function openCampTable(action, table, visited) {
   throw new Error('Could not walk back to the crafting table after quarrying');
 }
 
-async function takeCover(action, threats = [], { urgent = false } = {}) {
+async function takeCover(action, threats = [], { urgent = false, maxDrop } = {}) {
   const player = await action('observe');
   if (!player?.inWorld || player.dead || (!urgent && (player.timeOfDay < 12_000 || player.timeOfDay >= 23_500))) {
     return false;
@@ -1923,7 +1923,7 @@ async function takeCover(action, threats = [], { urgent = false } = {}) {
   const center = feet(player);
   const area = await action('get_blocks', { center, size: [19, 9, 19], format: 'json' });
   if (!area || area.stats?.unloadedChunks) return false;
-  const cover = nearestCover(area.cells, center);
+  const cover = nearestCover(area.cells, center, { maxDrop });
   if (!cover) return false;
   const visited = [];
   const rejected = new Set();
@@ -2038,7 +2038,9 @@ export async function waitForDaylightRecovery(action, bed, report, { protectComp
       nextShelter = player.gameTime + 160;
       const nearby = await action('get_entities', { radius: 12, max: 64 });
       const hazards = nearby?.entities.filter(entity => entity.hostile).map(entity => entity.pos) ?? [];
-      if (await takeCover(action, hazards)) {
+      // A quarry can be sheltered a few steps below an exposed entrance.
+      // The dry-route check still limits each individual descent to one block.
+      if (await takeCover(action, hazards, { maxDrop: 3 })) {
         await report?.('Found cover while waiting for a daylight route to Mushroom.');
         continue;
       }

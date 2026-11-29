@@ -877,6 +877,52 @@ test('cover across an impassable gap does not draw the owner away from the dog',
   assert.ok(lookedForRoute);
 });
 
+test('a pair waiting for daylight descends a verified quarry stair to nearby cover', async () => {
+  const { waitForDaylightRecovery } = await import('./expedition-home.mjs');
+  const entrance = [-52, 74, 138];
+  const shelter = [-55, 71, 138];
+  // The failed native run had a three-step staircase under a grass overhang
+  // with solid walls on both sides of the lowest landing.
+  const terrain = [
+    cell(-52, 73, 138), cell(-53, 72, 138, 'dirt'), cell(-54, 71, 138, 'stone'), cell(-55, 70, 138, 'stone'),
+    cell(-55, 74, 138), cell(-55, 71, 137, 'dirt'), cell(-55, 72, 137, 'dirt'), cell(-55, 73, 137),
+    cell(-55, 71, 139, 'stone'), cell(-55, 72, 139, 'dirt'), cell(-55, 73, 139, 'dirt'),
+  ];
+  let position = entrance;
+  let surveyed = false;
+  let waitedAtShelter = false;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      const [x, y, z] = position;
+      return { inWorld: true, onGround: true, health: 20, threats: [], dimension: 'minecraft:overworld',
+        timeOfDay: waitedAtShelter ? 50 : 12_858, gameTime: 30_000, position: { x: x + 0.5, y, z: z + 0.5 } };
+    }
+    if (name === 'get_blocks') {
+      if (args.size[0] === 19) surveyed = true;
+      return { cells: terrain };
+    }
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, shelter);
+      position = args.pos;
+      return { arrived: true, position };
+    }
+    assert.fail(name);
+  };
+  await waitForDaylightRecovery(action, [-14, 79, 157], () => {}, {
+    protectCompanion: async () => {
+      if (surveyed && !waitedAtShelter) {
+        assert.deepEqual(position, shelter, 'The next wait would leave the player and dog exposed above the covered stair');
+        waitedAtShelter = true;
+        return true;
+      }
+      return false;
+    },
+  });
+  assert.ok(waitedAtShelter);
+});
+
 test('at dawn the owner climbs out of water before finishing the wait or reunion', async () => {
   const { regroupExpeditionCompanion, waitForDaylightRecovery } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', distance: 4, health: 12, pos: [89.5, 64, 116.5] };

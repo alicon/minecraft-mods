@@ -270,7 +270,9 @@ if his first meal is still pending. A decision to return after a meal
 survives a handoff and takes priority over mining until both the player and
 the original living dog reach the bed. For a long return near nightfall, the
 player looks for shelter and can sleep until daylight in a carried bed. If the
-pair gets separated, the player checks for the original dog at longer range and
+terrain shows a covered quarry landing a few steps lower, the player can
+follow a verified dry staircase down to it. If the pair gets separated, the
+player checks for the original dog at longer range and
 regroups before continuing to wait or travel. If mobs repeatedly interrupt the
 approach at night while Mushroom is visible and healthy, the player seeks a
 bed or cover and resumes at daylight. The wait ends early if the dog catches

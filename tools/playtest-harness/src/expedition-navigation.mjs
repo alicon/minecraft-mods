@@ -175,14 +175,14 @@ function distance(a, b) {
   return Math.hypot(a[0] - b[0], a[2] - b[2]);
 }
 
-export function nearestCover(cells, start) {
+export function nearestCover(cells, start, { maxDrop = 2 } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (x, y, z) => blocks.get(`${x},${y},${z}`);
   const solid = (x, y, z) => SHELTER_BLOCK.test(at(x, y, z) ?? '');
   const candidates = [];
   for (const { x, y, z, b } of cells) {
     const feetY = y + 1;
-    if (!SHELTER_BLOCK.test(b) || Math.abs(feetY - start[1]) > 2
+    if (!SHELTER_BLOCK.test(b) || feetY < start[1] - maxDrop || feetY > start[1] + 2
         || !gap(at(x, feetY, z)) || !gap(at(x, feetY + 1, z))) continue;
     const lowRoof = solid(x, feetY + 2, z);
     // A quarry staircase needs extra headroom for jumps, but can still provide cover.
