@@ -92,6 +92,7 @@
       },
       "mushroom_yorkie:tamed": {
         "minecraft:is_tamed": {},
+        "minecraft:dimension_bound": {},
         "minecraft:sittable": {
           "sit_event": {
             "event": "mushroom_yorkie:ordered_sit",

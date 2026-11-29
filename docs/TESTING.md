@@ -70,7 +70,8 @@ python3 scripts/smoke-mushroom-bedrock.py SERVER.zip ADDON.mcaddon \
 The travel fixture stages safe Nether and End crossings and checks the original
 dog's identity. It also covers an ordered sit, an unsafe landing, a remote End
 arrival and a lead already held by a guest. A second fixture walks a Survival
-simulated player through a native Nether portal. The vest fixture checks same-tick
+simulated player through a native Nether portal after checking that contact
+alone leaves the same dog with the owner. The vest fixture checks same-tick
 owner and guest inputs, damage, repair, plates, removal and saved wear. The camp
 fixture exercises native placement, ownership, a safe route around a wall, recall,
 and a missing mat. A staged zombie hit checks retreat before a mat is marked
