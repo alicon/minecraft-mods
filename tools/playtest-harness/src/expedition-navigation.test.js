@@ -363,6 +363,34 @@ test('the starter bed can use two solid tiles covered in snow layers', async () 
   assert.deepEqual(await placeBeside(action, bed), foot);
 });
 
+test('a wool scout takes a checked canopy descent before walking farther along the leaves', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const terrain = [
+    cell(26, 74, -44, 'spruce_leaves'),
+    cell(25, 74, -44, 'spruce_leaves'),
+    cell(24, 74, -44, 'spruce_leaves'),
+    cell(26, 71, -44, 'grass_block'),
+  ];
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 1991,
+    position: { x: 26.5, y: 75, z: -43.5 } };
+  let descended = false;
+  const action = async name => {
+    switch (name) {
+      case 'get_inventory':
+        return { slots: descended ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe': return player;
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: terrain, stats: { unloadedChunks: 0 } };
+      case 'go_to': assert.fail('The visible landing should take priority over another canopy walk');
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, async () => {
+    descended = true;
+    return { ...player, position: { ...player.position, y: 72 } };
+  }), 'white');
+});
+
 test('a false drop warning can only nudge onto the verified one-block quarry stair', async () => {
   const { reachQuarryLanding } = await import('./expedition-home.mjs');
   const landing = [488, 64, 284];

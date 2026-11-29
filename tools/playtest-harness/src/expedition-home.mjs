@@ -271,13 +271,16 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
 }
 
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
-  chooseRoute, avoid, maxTicks = 90, { volume: observed, exactTargets, onBlocked, allowTwoBlockDrop } = {}) {
+  chooseRoute, avoid, maxTicks = 90, { volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, leaveCanopy } = {}) {
   const center = feet(player);
   if (preferredGround === 'stronghold' && player.onGround) center[1] = Math.ceil(player.position.y);
   const width = preferredGround || chooseRoute ? 23 : 17;
   const height = ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill'].includes(preferredGround) ? 15 : 9;
   const volume = observed ?? await action('get_blocks', { center, size: [width, height, width], format: 'json' });
   if (!volume) return false;
+  const [x, y, z] = center;
+  if (leaveCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
+      && cell.y === y - 1 && /_(?:leaves|log)$/.test(cell.b)) && await leaveCanopy(player)) return true;
   const footing = { allowTwoBlockDrop };
   let pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
   if ((avoid || exactTargets) && !pos) return false;
@@ -495,6 +498,12 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
   let stalls = 0;
   let walksWithoutTarget = 0;
   let nextDugoutSurvey = 0;
+  const leaveCanopy = async player => {
+    if (!await descendFromCanopy(player)) return false;
+    detour = undefined;
+    scoutingTrail.length = 0;
+    return true;
+  };
   // The first flock can come into range after several minutes of safe scouting.
   for (let round = 0; round < 400; round++) {
     const inventory = await action('get_inventory');
@@ -542,8 +551,9 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
         // Ignore visits from the outbound trail, but count revisits while heading back.
         detour.walked.push(tile);
         const moved = await stepOut(action, player, detour.anchor ? detour.walked : visited, detour.anchor,
-          goingUp ? 'uphill' : detour.anchor ? 'elevation' : 'grass', rejectedSteps);
-        if (moved || await descendFromCanopy(player)) continue;
+          goingUp ? 'uphill' : detour.anchor ? 'elevation' : 'grass', rejectedSteps, undefined, undefined, 90,
+          { leaveCanopy });
+        if (moved || await leaveCanopy(player)) continue;
         if (goingUp && await cutScoutingFoothold(action, player, detour)) {
           await reportScouting?.('Cut a dry foothold to climb back out of the ledge.');
           continue;
@@ -653,10 +663,10 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     const routeChoice = chooseRoute && (sheep && target === sheep
       || !target && walksWithoutTarget >= SCOUT_WALKS_BEFORE_ROUTE_CHOICE);
     const moved = await stepOut(action, here, visited, target?.pos, terrain, rejectedSteps,
-      routeChoice ? chooseRoute : undefined);
+      routeChoice ? chooseRoute : undefined, undefined, 90, { leaveCanopy });
     if (target || routeChoice) walksWithoutTarget = 0;
     else if (moved) walksWithoutTarget++;
-    if (moved || await descendFromCanopy(here)) {
+    if (moved || await leaveCanopy(here)) {
       stalls = 0;
     } else {
       stalls++;
