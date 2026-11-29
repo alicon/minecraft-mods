@@ -378,6 +378,9 @@ To replay a closed save from the wool search, provide its `source`,
 `timberSite` block coordinates. The runner checks the original owner and their
 earned tools, then resumes provisioning with the copied world's inventory.
 Use the adoption stage for a short replay or the expedition stage to continue.
+If the archived player already prepared camp, include a `camp` object with
+the placed `bed` and `table` coordinates. The verifier checks both blocks and
+the earned stone pickaxe. The controller resumes at bedtime.
 This replay also records the save recovery as assisted.
 The run report's `source-build.txt` records the Git revision and working
 changes to the mod and controller sources used to launch the native client.

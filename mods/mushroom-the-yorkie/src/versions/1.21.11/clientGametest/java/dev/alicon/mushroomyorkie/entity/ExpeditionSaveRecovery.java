@@ -89,6 +89,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			checkpoint.add("campaign", campaign);
 		} else if (provision != null) {
 			checkpoint.add("provision", provision);
+			if (camp != null) checkpoint.add("camp", camp);
 		} else {
 			checkpoint.addProperty("dog", dog.toString());
 			checkpoint.add("camp", camp);
@@ -122,8 +123,12 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			}
 			if (provision != null) {
 				var inventory = player.getInventory();
-				if (inventory.countItem(Items.WOODEN_PICKAXE) == 0 || inventory.countItem(Items.WOODEN_SWORD) == 0
-						|| inventory.countItem(Items.CRAFTING_TABLE) == 0 || inventory.countItem(ModItems.FIELD_GUIDE) != 0) {
+				boolean starterKit = camp == null && inventory.countItem(Items.WOODEN_PICKAXE) > 0
+						&& inventory.countItem(Items.WOODEN_SWORD) > 0 && inventory.countItem(Items.CRAFTING_TABLE) > 0;
+				boolean preparedCamp = camp != null && inventory.countItem(Items.STONE_PICKAXE) > 0
+						&& level.getBlockState(position("bed")).is(BlockTags.BEDS)
+						&& level.getBlockState(position("table")).is(Blocks.CRAFTING_TABLE);
+				if (!(starterKit || preparedCamp) || inventory.countItem(ModItems.FIELD_GUIDE) != 0) {
 					throw new AssertionError("Expected an archived starter kit before adopting Mushroom");
 				}
 				return;

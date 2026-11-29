@@ -815,8 +815,13 @@ async function runExpedition(start, stage) {
   } else if (restored?.provision) {
     assert.ok(start.dimension === OVERWORLD && blockPosition(restored.provision.timberSite),
       'Expected the archived timber site in the Overworld');
-    checkpoint = { owner: start.name, gameTime: start.gameTime, bridgeFingerprint, stage, phase: 'provision',
+    checkpoint = { owner: start.name, gameTime: start.gameTime, bridgeFingerprint, stage,
+      phase: restored.camp ? 'adoption' : 'provision',
       timberSite: restored.provision.timberSite };
+    if (restored.camp) {
+      assert.ok(blockPosition(restored.camp.bed) && blockPosition(restored.camp.table));
+      checkpoint.camp = restored.camp;
+    }
     if (saveProgress) await writeCheckpoint(checkpoint);
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'controller_restored_save', assisted: true,
       phase: checkpoint.phase }));
