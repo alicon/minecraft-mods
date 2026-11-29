@@ -265,7 +265,8 @@ pair gets separated, the player checks for the original dog at longer range and
 regroups before continuing to wait or travel. If mobs repeatedly interrupt the
 approach at night while Mushroom is visible and healthy, the player seeks a
 bed or cover and resumes at daylight. The wait ends early if the dog catches
-up, is injured, or goes out of sight. A wounded player first checks
+up, is injured, or goes out of sight. A player in water swims to a verified dry
+bank before waiting or attempting the overland reunion. A wounded player first checks
 for a supported retreat away from nearby melee pursuers. An injured player under fire
 faces the archer and uses a carried shield before attempting another exposed
 step toward the dog. At critical health, it can dig and cap a shallow shelter

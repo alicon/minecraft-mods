@@ -1880,6 +1880,10 @@ export async function waitForDaylightRecovery(action, bed, report, { protectComp
   for (let check = 0; check < 500; check++) {
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead, 'The player did not survive the night before the reunion');
+    if (player.inWater) {
+      assert.ok(await swimToDryGround(action, player, false, bed), 'Could not reach a dry bank while waiting for daylight');
+      continue;
+    }
     if (await protectCompanion?.(player)) continue;
     if (player.timeOfDay < 12_000 || await resumeEarly?.(player)) return;
     if (player.gameTime >= nextSleep) {
@@ -1979,6 +1983,11 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     let player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health > 0, 'The player did not survive regrouping');
     const dog = await findDog();
+    if (player.inWater) {
+      assert.ok(await swimToDryGround(action, player, false, dog?.pos ?? lastPosition),
+        'Could not reach a dry bank before regrouping with Mushroom');
+      continue;
+    }
     if (dog?.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3) return dog;
     if (!triedRest && player.health < 8 && player.onGround
         && !player.threats?.some(threat => threat.distance <= 18)) {

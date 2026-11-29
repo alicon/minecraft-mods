@@ -589,6 +589,30 @@ test('cover across an impassable gap does not draw the owner away from the dog',
   assert.ok(lookedForRoute);
 });
 
+test('at dawn the owner climbs out of water before finishing the wait or reunion', async () => {
+  const { regroupExpeditionCompanion, waitForDaylightRecovery } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', distance: 4, health: 12, pos: [89.5, 64, 116.5] };
+  for (const reunite of [false, true]) {
+    let inWater = true;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: !inWater, inWater, air: inWater ? 140 : 300,
+          dimension: 'minecraft:overworld', timeOfDay: 24, health: 17, position: { x: 85.5, y: inWater ? 61 : 64, z: 116.5 } };
+        case 'get_blocks': return { cells: [] };
+        case 'get_entities': return { entities: [dog] };
+        case 'move':
+          assert.equal(args.jump, true);
+          inWater = false;
+          return {};
+        default: assert.fail(name);
+      }
+    };
+    if (reunite) assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).uuid, dog.uuid);
+    else await waitForDaylightRecovery(action, [90, 64, 116]);
+    assert.equal(inWater, false, 'Verify dry footing before resuming an overland reunion');
+  }
+});
+
 test('a wounded owner faces the archer with an offhand shield before taking a step toward Mushroom', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const archer = { id: 69, type: 'minecraft:skeleton', distance: 14 };
