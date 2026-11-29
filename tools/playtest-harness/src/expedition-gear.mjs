@@ -283,7 +283,13 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
     const walked = [];
     const rejected = new Set();
     for (let attempt = 0; attempt < 5; attempt++) {
-      const current = await action('observe');
+      let current = await action('observe');
+      // The native walker can finish its input while still descending a step.
+      for (let sample = 0; sample < 6 && current?.inWorld && !current.onGround
+          && !current.inWater && !current.dead && current.health >= 16; sample++) {
+        await setTimeout(125);
+        current = await action('observe');
+      }
       if (!safeFooting(current)) return false;
       const at = feet(current);
       if (String(at) === String(target)) return true;

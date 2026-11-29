@@ -136,6 +136,8 @@ test('camp recall chooses the departure from where the original dog actually sit
       bed: [3, 64, 0], approach: [[7, 64, 0]], walk: [[12, 64, 0]] },
     { name: 'recall stance requires a turn', size: [3, 3], dogX: 0.5, seatedX: 0.5,
       walk: [[2, 64, 0], [2, 64, 2]] },
+    { name: 'waits for the native recall walk to finish landing', size: [3, 3], dogX: 0.5, seatedX: 0.5,
+      walk: [[2, 64, 0], [2, 64, 2]], airborneSamples: 2 },
     { name: 'grass occludes the first recall stance', size: [5, 3], originX: -2, dogX: 0.5, seatedX: 0.5,
       blockedStance: [-2, 64, 2], clearStance: [2, 64, 2] },
   ];
@@ -148,14 +150,19 @@ test('camp recall chooses the departure from where the original dog actually sit
     let z = 0;
     let sitting = false;
     let sawDog = false;
+    let airborne = 0;
     const events = [];
     const approaches = [];
     const steps = [];
     const action = async (name, args) => {
       switch (name) {
-        case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y: 64, z: z + 0.5 },
-          crosshair: sitting && String(layout.blockedStance) === String([x, 64, z])
-            ? { type: 'block', block: 'minecraft:short_grass' } : { id: dog.id } };
+        case 'observe': {
+          const onGround = airborne === 0;
+          if (airborne) airborne--;
+          return { inWorld: true, onGround, health: 20, position: { x: x + 0.5, y: onGround ? 64 : 64.1, z: z + 0.5 },
+            crosshair: sitting && String(layout.blockedStance) === String([x, 64, z])
+              ? { type: 'block', block: 'minecraft:short_grass' } : { id: dog.id } };
+        }
         case 'get_entities':
           if (layout.waitForDog && !sawDog) {
             sawDog = true;
@@ -175,6 +182,7 @@ test('camp recall chooses the departure from where the original dog actually sit
         case 'go_to':
           [x, , z] = args.pos;
           if (sitting) {
+            airborne = layout.airborneSamples ?? 0;
             steps.push(args.pos);
             events.push('walk');
           } else {
