@@ -1198,13 +1198,15 @@ async function runExpedition(start, stage) {
     if (restoreAutoEat) await action('set_reflexes', { autoEat: false });
     try {
       if (!checkpoint.returningAfterCare && !checkpoint.quarry?.length) {
-        const atStart = await action('observe');
-        const upgraded = await craftCampIronPickaxe(action, craft, checkpoint.camp, atStart,
-          await action('get_inventory'), policy.campCompanionCanWait);
-        if (upgraded) {
+        let companionStatus = await policy.checkCompanion(await action('observe'), true);
+        if (companionStatus === 'care' && dogMealCount(await action('get_inventory')) >= 2) {
+          if (await policy.tendCompanion()) await policy.returnAfterCare();
+          companionStatus = null;
+        }
+        if (await craftCampIronPickaxe(action, craft, checkpoint.camp, await action('observe'),
+          await action('get_inventory'), policy.campCompanionCanWait)) {
           await narrate('Result', 'Crafted an iron pickaxe at camp from the ore we brought back.');
         }
-        const companionStatus = await policy.checkCompanion(upgraded ? await action('observe') : atStart, true);
         const quarryKit = await prepareQuarryCraftingAtCamp(action, craft, checkpoint.camp,
           checkpoint.timberSite ? restockWood : undefined);
         if (quarryKit === 'portable') {

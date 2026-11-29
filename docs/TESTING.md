@@ -473,6 +473,9 @@ the earned iron at camp before reopening the staircase.
 When the player is safely beside the workbench with the materials on hand
 and the original Mushroom is nearby and healthy, the player finishes the
 pickaxe before leaving camp again to look for food.
+Before leaving for the quarry, the player feeds Mushroom from carried food
+when a meal is due and there is a second portion to spare. The pilot can
+use rotten flesh for Mushroom and keeps it out of the player's meal choices.
 Collecting ore, crafting an upgrade, or reaching a new dry
 quarry stair renews the search's stall budget. Retracing known stairs and
 companion care alone leave that budget unchanged.

@@ -2424,6 +2424,30 @@ test('the reserved recovery meal moves out of reach of automatic hotbar eating',
   ]);
 });
 
+test('rotten flesh is available to Mushroom without becoming a player ration', async () => {
+  const { dogMealCount, feedAdoptedDog, spareExpeditionMeal } = await import('./expedition-home.mjs');
+  const emergencyFood = { id: 'minecraft:rotten_flesh', count: 2, slot: 1 };
+  const stock = { mainHand: emergencyFood, slots: [emergencyFood] };
+  const dog = { id: 22, uuid: 'original', distance: 2.2, pos: [2, 64, 0], health: 12 };
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return stock;
+    if (name === 'observe') return { onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 },
+      crosshair: { id: dog.id } };
+    if (name === 'get_entities') return { entities: [dog] };
+    if (name === 'look') return {};
+    if (name === 'interact_entity') {
+      assert.equal(args.entityId, dog.id);
+      emergencyFood.count--;
+      return { success: true };
+    }
+    assert.fail(name);
+  };
+  assert.equal(dogMealCount(stock), 2);
+  assert.equal(spareExpeditionMeal(stock), undefined);
+  assert.equal(await feedAdoptedDog(action, dog.uuid, [0, 64, 0], 1), true);
+  assert.equal(dogMealCount(stock), 1);
+});
+
 test('a missed first meal can regroup beyond the bed radius before retrying Use', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', id: 17, health: 9, pos: [32.5, 64, 0.5] };

@@ -49,7 +49,8 @@ const BACKUP_MEAT = {
 };
 const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), 'minecraft:apple'];
 const COOKED_FOOD = ['minecraft:cooked_mutton', 'minecraft:cooked_beef', 'minecraft:cooked_porkchop', 'minecraft:cooked_chicken'];
-const DOG_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple'];
+const PLAYER_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple'];
+const DOG_FOOD = [...PLAYER_FOOD, 'minecraft:rotten_flesh'];
 const FEEDING_SEARCH_RADIUS = 24;
 const FEEDING_OBSTRUCTION = /^minecraft:(?:stone|andesite|diorite|granite|dirt|grass_block)$/;
 const WOOL_DYES = {
@@ -2154,7 +2155,7 @@ export async function recoverDroppedLoadout(action, destination,
     }
     if (reserveMeal && player.food <= 16 && player.health < 18) {
       const stock = await action('get_inventory');
-      const meal = DOG_FOOD.find(item => count(stock, item));
+      const meal = PLAYER_FOOD.find(item => count(stock, item));
       if (meal && dogMealCount(stock) > 1 && await eatExpeditionMeal(action, player, meal)) continue;
     }
     const here = feet(player);
