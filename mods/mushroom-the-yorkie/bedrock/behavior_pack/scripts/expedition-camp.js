@@ -9,6 +9,8 @@ import { FLIGHT_MODE, WALKING_AFTER_STAY, YORKIE, storage } from "./yorkie.js";
 
 const ASSIGNED_CAMP = storage("expedition_camp");
 const HOME_GOAL = storage("home_goal");
+const FIELD_GUIDE = storage("field_guide");
+const MAT_CUE = storage("camp_cue");
 const ASSIGN_RADIUS = 12;
 const CAMP_RANGE = 24;
 const RECALL_RANGE = 2;
@@ -77,6 +79,49 @@ function canRetreat(dog, owner) {
     && !dog.getComponent("minecraft:riding") && !dog.isInWater;
 }
 
+function activeAttackerLocation(dog, state) {
+  const attacker = state?.attacker;
+  return attacker?.isValid && attacker.dimension.id === dog.dimension.id
+    && attacker.getComponent("minecraft:health")?.currentValue > 0 ? attacker.location : undefined;
+}
+
+function campRefuge(dog, clouds, attacker) {
+  const marked = savedCamp(dog);
+  return marked && blockAt(dog.dimension, marked)?.typeId === CAMP_MAT
+    && isRetreatRefuge(dog.dimension, clouds, attacker, marked) ? marked : undefined;
+}
+
+function sendToMat(dog) {
+  const owner = dog.getComponent("minecraft:is_tamed")?.tamedToPlayer;
+  if (!owner?.isValid || owner.dimension.id !== dog.dimension.id) return;
+  const item = owner.getComponent("minecraft:inventory")?.container?.getItem(owner.selectedSlotIndex);
+  if (item?.typeId !== FIELD_GUIDE) return;
+  if (!canRetreat(dog, owner) || !dog.isOnGround || dog.getProperty(HOME_GOAL) === "sleep") {
+    owner.onScreenDisplay.setActionBar({ translate: "mushroom.camp.cue_unavailable" });
+    return;
+  }
+  const retreat = retreats.get(dog.id) ?? { nextPlan: 0, route: [] };
+  const clouds = dragonClouds(dog);
+  const attacker = activeAttackerLocation(dog, retreat);
+  const mat = campRefuge(dog, clouds, attacker);
+  if (!mat) {
+    owner.onScreenDisplay.setActionBar({ translate: "mushroom.camp.cue_no_mat" });
+    return;
+  }
+  const route = findRetreat(dog.dimension, dog.location, mat, clouds, attacker);
+  if (distanceSquared(route.at(-1) ?? dog.location, mat) >= 0.6 ** 2) {
+    owner.onScreenDisplay.setActionBar({ translate: "mushroom.camp.cue_blocked" });
+    return;
+  }
+  // The owner is still nearby when giving the cue. Seed the route before
+  // entering camp mode so the next tick does not mistake this for a recall.
+  retreat.route = route;
+  retreat.nextPlan = system.currentTick + REPLAN_TICKS;
+  retreats.set(dog.id, retreat);
+  dog.triggerEvent(storage("home_camp"));
+  owner.onScreenDisplay.setActionBar({ translate: "mushroom.camp.cue" });
+}
+
 function holdPosition(dog) {
   if (!dog.isOnGround) return;
   const { x, z } = dog.getVelocity();
@@ -93,9 +138,7 @@ function updateRetreat(dog, tick) {
     return;
   }
   const clouds = dragonClouds(dog);
-  const attacker = state?.attacker;
-  const attackerLocation = attacker?.isValid && attacker.dimension.id === dog.dimension.id
-    && attacker.getComponent("minecraft:health")?.currentValue > 0 ? attacker.location : undefined;
+  const attackerLocation = activeAttackerLocation(dog, state);
   const threatened = !outsideClouds(clouds, dog.location) || !outsideAttackerRange(attackerLocation, dog.location)
     || tick < (state?.hurtUntil ?? 0);
   if (!holding && !threatened) {
@@ -112,9 +155,7 @@ function updateRetreat(dog, tick) {
     }
     return;
   }
-  const marked = savedCamp(dog);
-  const camp = marked && blockAt(dog.dimension, marked)?.typeId === CAMP_MAT
-    && isRetreatRefuge(dog.dimension, clouds, attackerLocation, marked) ? marked : undefined;
+  const camp = campRefuge(dog, clouds, attackerLocation);
   const arrived = camp && distanceSquared(dog.location, camp) < 0.6 ** 2;
   if (!threatened && (!camp || arrived || !retreat.route.length) && owner?.dimension.id === dog.dimension.id
       && owner.getComponent("minecraft:health")?.currentValue > 0
@@ -144,6 +185,8 @@ function updateRetreat(dog, tick) {
 }
 
 export function installExpeditionCamp() {
+  world.afterEvents.dataDrivenEntityTrigger.subscribe(({ entity: dog }) => sendToMat(dog),
+    { entityTypes: [YORKIE], eventTypes: [MAT_CUE] });
   world.afterEvents.playerPlaceBlock.subscribe(({ player, block }) => {
     if (block.typeId !== CAMP_MAT) return;
     const { dimension, location } = block;

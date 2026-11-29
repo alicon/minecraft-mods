@@ -104,6 +104,7 @@ public final class ExpeditionTravelClientGameTest implements FabricClientGameTes
 				ExpeditionGuideClientScenario.practice(context, server, ownerId, dogId);
 				ExpeditionVestClientScenario.equipAndInspect(context, server, ownerId, dogId);
 				ExpeditionCampClientScenario.placeAndMark(context, server, ownerId, dogId);
+				ExpeditionCampClientScenario.practiceMatCue(context, server, ownerId, dogId);
 				walkThroughPortal(context, world, ownerId, dogId, Level.NETHER, new BlockPos(16, 90, 16), false);
 				walkThroughPortal(context, world, ownerId, dogId, Level.OVERWORLD, new BlockPos(24, 95, 24), false);
 				walkThroughPortal(context, world, ownerId, dogId, Level.END, new BlockPos(48, 90, 48), false);

@@ -26,6 +26,11 @@ your shelter with Mushroom nearby. In Java, use the placed mat with an empty
 hand. In Bedrock, placing the mat marks the camp. He remembers one camp at a
 time, even when you quit or travel.
 
+To practice, stand a few blocks away from the marked mat with Mushroom.
+Hold his Field Guide and Use it on him while he is awake and standing.
+He walks to the mat and waits for you to come back. Try the same cue early
+when you see danger. Hold the guide and look away from Mushroom to read it.
+
 When he retreats, he looks for a safe path to the marked mat. If the mat has
 been moved or the path is unsafe, he tries to stop on safe ground. He waits for
 you to come back. In Java, a following Mushroom also tries to step off magma

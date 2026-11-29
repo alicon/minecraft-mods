@@ -15,6 +15,8 @@ const PAGES = [
   { title: "Heel on the trail", image: ICONS + "heel",
     steps: "With Mushroom beside you, crouch and Use the guide. Walk past a squirrel on a new trail and keep him close.\n\nCrouch and Use again to let him play." },
   { title: "Leave it memories", image: ICONS + "treat", steps: "" },
+  { title: "To your mat", image: ICONS + "heel",
+    steps: "Place a camp mat on clear ground with Mushroom nearby. Stand a few blocks from the mat with him. Hold this guide and Use it on Mushroom. He walks to his mat and waits. Come close to him to bring him along again.\n\nPractice at home, then give him the cue early when you see trouble." },
 ];
 
 function memoryText(paws, pup) {
@@ -30,13 +32,14 @@ async function readGuide(player) {
   let page = paws.length;
   while (player.isValid) {
     const { title, image, steps } = PAGES[page];
+    const lastPage = PAGES.length - 1;
     const text = page === 3 ? memoryText(paws, pup) : steps;
     const form = new ActionFormData().title(title)
       .body(`Paws earned: ${paws.length} / 3\n\n${text}`)
-      .button(page < 3 ? "Next page" : "Done", image);
+      .button(page < lastPage ? "Next page" : "Done", image);
     if (page > 0) form.button("Previous page");
     const response = await form.show(player);
-    if (response.canceled || (page === 3 && response.selection === 0)) return;
+    if (response.canceled || (page === lastPage && response.selection === 0)) return;
     page += response.selection === 0 ? 1 : -1;
   }
 }

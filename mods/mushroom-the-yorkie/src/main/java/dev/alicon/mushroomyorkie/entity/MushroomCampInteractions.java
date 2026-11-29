@@ -36,6 +36,23 @@ public final class MushroomCampInteractions {
 		}
 	}
 
+	static void sendToMat(MushroomYorkieEntity dog, Player owner) {
+		if (!(dog.level() instanceof ServerLevel level) || owner.isSpectator()) {
+			return;
+		}
+		if (!MushroomCampRetreatGoal.canRetreat(dog) || dog.isMushroomSleeping() || !dog.onGround() || dog.isInWater()) {
+			notice(owner, "camp_cue_unavailable");
+			return;
+		}
+		BlockPos mat = MushroomCampRetreatGoal.markedMat(level, dog);
+		if (mat == null || !MushroomExpeditionFooting.standable(level, dog, mat)) {
+			notice(owner, "camp_cue_no_mat");
+			return;
+		}
+		dog.expeditionCamp.setHolding(true);
+		notice(owner, "camp_cue");
+	}
+
 	static boolean recall(MushroomYorkieEntity dog, Player owner) {
 		if (!dog.expeditionCamp.holding()) {
 			return false;

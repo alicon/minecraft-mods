@@ -61,6 +61,61 @@ function distance(from, to) {
   return Math.hypot(from.x - to.x, from.y - to.y, from.z - to.z);
 }
 
+async function exerciseMatCue(dimension, dog, owner, guest) {
+  const guide = "mushroom_yorkie:field_guide";
+  const mat = { x: FIRST.x + 0.5, y: FIRST.y, z: FIRST.z + 0.5 };
+  const start = campAt(5.5, 8.5);
+  const ownerStart = campAt(4.5, 8.5);
+  for (const player of [owner, guest]) {
+    player.selectedSlotIndex = 5;
+    player.getComponent("minecraft:inventory").container.setItem(5, new ItemStack(guide));
+  }
+  owner.teleport(ownerStart);
+  guest.teleport(campAt(5.5, 9.75));
+  dog.teleport(start);
+  await system.waitTicks(4);
+  guest.lookAtLocation(dog.location);
+  guest.interactWithEntity(dog);
+  await system.waitTicks(6);
+  if (dog.getProperty(HOME) === "camp") throw new Error("A guest sent another player's Mushroom to camp");
+
+  const atMat = () => dog.getProperty(HOME) === "camp" && distance(dog.location, mat) < 0.7;
+  owner.lookAtLocation(dog.location);
+  owner.interactWithEntity(dog);
+  await waitFor(() => dog.getProperty(HOME) === "camp", "The Field Guide did not start calm mat practice");
+  await waitFor(atMat, "The original Mushroom did not leave the owner and reach his mat", 170);
+  await system.waitTicks(12);
+  if (!atMat()) throw new Error("Mushroom left the mat before his owner returned");
+  owner.teleport({ ...mat, z: mat.z - 1.5 });
+  await waitFor(() => dog.getProperty(HOME) === "idle", "The owner could not recall Mushroom after practice");
+
+  owner.teleport(ownerStart);
+  dog.teleport(start);
+  await system.waitTicks(4);
+  const zombie = dimension.spawnEntity("minecraft:zombie", campAt(2.5, 8.5));
+  zombie.addEffect("slowness", 120, { amplifier: 255 });
+  zombie.addEffect("fire_resistance", 120);
+  const health = dog.getComponent("minecraft:health");
+  const before = health.currentValue;
+  owner.lookAtLocation(dog.location);
+  owner.interactWithEntity(dog);
+  await waitFor(() => dog.getProperty(HOME) === "camp", "The owner could not give the early mat cue");
+  if (health.currentValue !== before) throw new Error("The original dog was hurt before the cue");
+  if (!owner.applyDamage(1, { cause: EntityDamageCause.entityAttack, damagingEntity: zombie })) {
+    throw new Error("The staged pressure did not hit the owner");
+  }
+  await waitFor(atMat, "Mushroom did not reach his mat while the owner faced the zombie", 170);
+  zombie.remove();
+  const tame = dog.getComponent("minecraft:is_tamed");
+  if (health.currentValue !== before || tame?.tamedToPlayerId !== owner.id
+      || owner.getComponent("minecraft:inventory").container.getItem(5)?.typeId !== guide) {
+    throw new Error("The original dog, ownership, or guide changed during the cue");
+  }
+  owner.teleport({ ...mat, z: mat.z - 1.5 });
+  await waitFor(() => dog.getProperty(HOME) === "idle", "The owner could not recall Mushroom after the pressure exercise");
+  console.warn("MUSHROOM_EXPEDITION_CAMP_OWNER_CUE " + dog.id);
+}
+
 async function exerciseRetreat(dimension, dog, owner, guest) {
   const camp = { x: SECOND.x + 0.5, y: SECOND.y, z: SECOND.z + 0.5 };
   const magma = campAt(8, 6, 230);
@@ -209,6 +264,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
         health: dog.getComponent("minecraft:health")?.currentValue,
       }));
 
+    await exerciseMatCue(dimension, dog, owner, guest);
     await placeMat(guest, SECOND);
     if (dog.getDynamicProperty(CAMP) !== expected(FIRST)) throw new Error("A guest changed the owner's camp");
     dimension.setBlockType({ ...UNSAFE, y: UNSAFE.y - 1 }, "minecraft:magma");

@@ -1,5 +1,6 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import dev.alicon.mushroomyorkie.item.ModItems;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
@@ -12,6 +13,12 @@ final class MushroomOwnerCommandInteractions {
 	}
 
 	static InteractionResult handle(MushroomYorkieEntity yorkie, Player player, ItemStack stack) {
+		if (yorkie.isTame() && yorkie.isOwnedBy(player) && stack.is(ModItems.FIELD_GUIDE)) {
+			if (!yorkie.level().isClientSide()) {
+				MushroomCampInteractions.sendToMat(yorkie, player);
+			}
+			return InteractionResult.SUCCESS;
+		}
 		if (!yorkie.isTame() || !yorkie.isOwnedBy(player) || !stack.isEmpty()) {
 			return null;
 		}

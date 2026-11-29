@@ -321,6 +321,20 @@
             },
             {
               "cooldown": 0.25,
+              "interact_text": "action.interact.mushroom_camp_cue",
+              "on_interact": {
+                "filters": {
+                  "all_of": [
+                    { "test": "is_owner", "subject": "other", "value": true },
+                    { "test": "has_equipment", "subject": "other", "domain": "main_hand", "value": "mushroom_yorkie:field_guide" }
+                  ]
+                },
+                "event": "mushroom_yorkie:camp_cue",
+                "target": "self"
+              }
+            },
+            {
+              "cooldown": 0.25,
               "interact_text": "action.interact.mushroom_vest_equip",
               "on_interact": {
                 "filters": {
@@ -686,6 +700,7 @@
       }
     },
     "events": {
+      "mushroom_yorkie:camp_cue": {},
       "mushroom_yorkie:use_expedition_vest": {},
       "mushroom_yorkie:maintain_expedition_vest": {},
       "mushroom_yorkie:unclip_expedition_vest": {},

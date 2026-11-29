@@ -50,9 +50,7 @@ final class MushroomCampRetreatGoal extends Goal {
 
 	@Override
 	public boolean canUse() {
-		if (!(this.dog.level() instanceof ServerLevel level) || !this.dog.isTame() || this.dog.isOrderedToSit()
-				|| this.dog.isPassenger() || this.dog.isLeashed()
-				|| MushroomYorkieStateQueries.ownerIsCreative(this.dog)) {
+		if (!(this.dog.level() instanceof ServerLevel level) || !canRetreat(this.dog)) {
 			return false;
 		}
 		var camp = this.dog.expeditionCamp;
@@ -67,7 +65,7 @@ final class MushroomCampRetreatGoal extends Goal {
 		if (!camp.holding()) {
 			return danger;
 		}
-		BlockPos mat = this.campIn(level);
+		BlockPos mat = markedMat(level, this.dog);
 		if (!danger && !attackerNearby && this.dog.getOwner() instanceof Player owner && owner.isAlive() && this.dog.distanceToSqr(owner) <= 4
 				&& (mat == null || this.at(level, mat))) {
 			camp.setHolding(false);
@@ -108,7 +106,7 @@ final class MushroomCampRetreatGoal extends Goal {
 		}
 		var breath = this.breathAt(level);
 		var attacker = this.hostileAttacker(level);
-		BlockPos camp = this.campIn(level);
+		BlockPos camp = markedMat(level, this.dog);
 		if (this.destination != null && (!this.headingToCamp || this.destination.equals(camp))
 				&& (this.isSafe(level, this.destination, breath, attacker)
 						|| this.headingToBank && this.canKeepSwimming(level, this.destination, breath, attacker))) {
@@ -203,10 +201,15 @@ final class MushroomCampRetreatGoal extends Goal {
 		return true;
 	}
 
-	private BlockPos campIn(ServerLevel level) {
-		var mark = this.dog.expeditionCamp.anchor();
+	static boolean canRetreat(MushroomYorkieEntity dog) {
+		return dog.isTame() && !dog.isOrderedToSit() && !dog.isPassenger() && !dog.isLeashed()
+				&& !MushroomYorkieStateQueries.ownerIsCreative(dog);
+	}
+
+	static BlockPos markedMat(ServerLevel level, MushroomYorkieEntity dog) {
+		var mark = dog.expeditionCamp.anchor();
 		if (mark == null || !mark.dimension().equals(level.dimension())
-				|| !mark.pos().closerThan(this.dog.blockPosition(), CAMP_RANGE)
+				|| !mark.pos().closerThan(dog.blockPosition(), CAMP_RANGE)
 				|| !level.hasChunkAt(mark.pos()) || !level.getBlockState(mark.pos()).is(ModBlocks.CAMP_MAT)) {
 			return null;
 		}
