@@ -7,6 +7,7 @@ import com.mojang.serialization.JsonOps;
 import dev.alicon.mushroomyorkie.item.ModItems;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -30,7 +31,13 @@ final class ExpeditionCampaignCheckpoint {
 		Path request = report.resolve("campaign-progress-view");
 		if (!Files.isRegularFile(request)) return;
 		Path claimed = report.resolve(".campaign-progress-view");
-		Files.move(request, claimed, StandardCopyOption.ATOMIC_MOVE);
+		try {
+			Files.move(request, claimed, StandardCopyOption.ATOMIC_MOVE);
+		} catch (FileSystemException unavailable) {
+			// Windows can hold a screenshot request open while it is being published.
+			// Leave it queued for the next tick so the campaign keeps playing.
+			return;
+		}
 		String label = Files.readString(claimed).strip();
 		Files.delete(claimed);
 		if (!label.matches("[0-9]{2}-[a-z0-9-]{1,60}")) {
