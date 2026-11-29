@@ -689,7 +689,7 @@ async function runExpedition(start, stage) {
         await writeCheckpoint(checkpoint);
         console.log(JSON.stringify({ at: new Date().toISOString(), action: 'rebuild_after_early_respawn' }));
       } else {
-        await gatherStarterTools(start);
+        await gatherStarterTools(start, { chooseTimberRoute: policy.chooseTimberRoute });
       }
     }
     if (checkpoint.phase !== 'starter' && checkpoint.phase !== 'provision') {
@@ -861,7 +861,7 @@ async function runExpedition(start, stage) {
   await action('set_reflexes', { chargeRanged: false });
   if (checkpoint.phase === 'starter') {
     await narrate('Objective', 'Collect wood and make the starter tools.');
-    await gatherStarterTools(start);
+    await gatherStarterTools(start, { chooseTimberRoute: policy.chooseTimberRoute });
     const { x, y, z } = (await action('observe')).position;
     checkpoint.timberSite = [x, y, z].map(Math.floor);
     // Take the bed materials before leaving the timber area for sheep.
@@ -1581,7 +1581,7 @@ async function waitForCoaching(context) {
   return false;
 }
 
-async function collectStarterLogs(start, toward) {
+async function collectStarterLogs(start, toward, chooseTimberRoute) {
   const scanArgs = {
     blocks: WOOD_LOGS,
     radius: 16,
@@ -1591,6 +1591,7 @@ async function collectStarterLogs(start, toward) {
   let trunk;
   let ascent;
   let chopped = false;
+  let walksWithoutTimber = 0;
   const visited = [];
   const rejected = new Set();
   const rejectedTrunks = new Set();
@@ -1667,7 +1668,13 @@ async function collectStarterLogs(start, toward) {
         if (!climbed && !await stepOut(action, positionAtStart, visited, ascent.anchor, 'uphill', rejected)) {
           await cutScoutingFoothold(action, await action('observe'), ascent);
         }
-      } else await stepOut(action, positionAtStart, visited, target, 'surface', rejected);
+      } else {
+        const terrain = !target && y >= 96 ? 'downhill' : 'surface';
+        const chooseRoute = !target && walksWithoutTimber >= 12 ? chooseTimberRoute : undefined;
+        const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute);
+        if (target || chooseRoute) walksWithoutTimber = 0;
+        else if (moved && chooseTimberRoute) walksWithoutTimber++;
+      }
     }
     positionAtStart = await action('observe');
   }
@@ -1751,7 +1758,7 @@ async function packStarterTable(pos) {
   await craft('crafting_table', 1);
 }
 
-async function gatherStarterTools(start, { combatOnly = false, timberToward } = {}) {
+async function gatherStarterTools(start, { combatOnly = false, timberToward, chooseTimberRoute } = {}) {
   const stock = await action('get_inventory');
   const amount = item => stock.slots.reduce((total, stack) => total + (stack.id === item ? stack.count : 0), 0);
   const tools = [['wooden_pickaxe', 3, 2], ['wooden_sword', 2, 1], ['wooden_shovel', 1, 2]]
@@ -1775,7 +1782,7 @@ async function gatherStarterTools(start, { combatOnly = false, timberToward } = 
   if (!planks) return;
 
   const hasWood = stock.slots.some(stack => /_(?:log|planks)$/.test(stack.id));
-  if (!hasWood) await collectStarterLogs(start, timberToward);
+  if (!hasWood) await collectStarterLogs(start, timberToward, chooseTimberRoute);
   else await recoverLooseLogs();
 
   let player = await action('observe');

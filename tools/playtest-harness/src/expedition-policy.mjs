@@ -25,11 +25,13 @@ export async function expeditionPolicy(mode, coachingFile, narrate) {
   const lastDecisionTick = new Map();
   let unavailable = false;
   async function ask(player, stage, state, instructions, criteria, fallback) {
-    if (unavailable || !remaining[stage] || player.gameTime - (lastDecisionTick.get(stage) ?? -Infinity) < 45) {
+    // Keep the existing saved scouting quota shared across both materials.
+    const budgetStage = stage === 'scout_for_timber' ? 'scout_for_wool' : stage;
+    if (unavailable || !remaining[budgetStage] || player.gameTime - (lastDecisionTick.get(stage) ?? -Infinity) < 45) {
       return fallback;
     }
     lastDecisionTick.set(stage, player.gameTime);
-    remaining[stage]--;
+    remaining[budgetStage]--;
     const budgetUpdate = `${budgetFile}.${process.pid}.tmp`;
     await writeFile(budgetUpdate, JSON.stringify(remaining), { flag: 'wx' });
     await rename(budgetUpdate, budgetFile);
@@ -67,7 +69,9 @@ export async function expeditionPolicy(mode, coachingFile, narrate) {
     } finally {
       trace.latencyMs = Math.round(performance.now() - start);
       console.log(JSON.stringify(trace));
-      const description = stage === 'scout_for_wool'
+      const description = stage === 'scout_for_timber'
+        ? `Take route ${trace.chosen ?? fallback} while looking for timber.`
+        : stage === 'scout_for_wool'
         ? `Take route ${trace.chosen ?? fallback} toward ${state.sheepOffset ? 'the visible sheep' : 'fresh terrain'}.`
         : criteria[trace.chosen ?? fallback];
       await narrate?.('Decision', trace.chosen ? `Jev selected the next action. ${description}`
@@ -76,7 +80,7 @@ export async function expeditionPolicy(mode, coachingFile, narrate) {
     return fallback;
   }
 
-  async function chooseRoute(player, routes, sheep) {
+  async function chooseScoutingRoute(player, routes, sheep, forTimber) {
     if (routes.length < 2) return routes[0];
     const offset = ([x, y, z]) => [
       Number((x - player.position.x).toFixed(1)),
@@ -89,10 +93,18 @@ export async function expeditionPolicy(mode, coachingFile, narrate) {
     const labels = ['a', 'b', 'c'];
     const criteria = Object.fromEntries(localRoutes.map((route, index) =>
       [labels[index], `Take route ${labels[index]}: ${JSON.stringify(route)}`]));
-    const choice = await ask(player, 'scout_for_wool', {
-      goal: 'Explore in Normal Survival and gather matching wool to make a bed and adopt Mushroom.',
-      sheepOffset: sheep ? offset(sheep) : null, routes: localRoutes,
-    }, 'Choose the safest useful walking route toward sheep or fresh grass. Avoid revisiting terrain. Use the coaching note when it helps.', criteria, labels[0]);
+    const objective = forTimber ? {
+      stage: 'scout_for_timber',
+      state: { goal: 'Find fresh wood for starter tools in Normal Survival. No reachable tree is visible.' },
+      instructions: 'Choose a supported route into fresh terrain. On a bare high ridge, prefer lower ground if it is reachable. Avoid retracing paths. Use the coaching note when it helps.',
+    } : {
+      stage: 'scout_for_wool',
+      state: { goal: 'Explore in Normal Survival and gather matching wool to make a bed and adopt Mushroom.',
+        sheepOffset: sheep ? offset(sheep) : null },
+      instructions: 'Choose the safest useful walking route toward sheep or fresh grass. Avoid revisiting terrain. Use the coaching note when it helps.',
+    };
+    const choice = await ask(player, objective.stage, { ...objective.state, routes: localRoutes },
+      objective.instructions, criteria, labels[0]);
     return routes[labels.indexOf(choice)];
   }
 
@@ -118,5 +130,9 @@ export async function expeditionPolicy(mode, coachingFile, narrate) {
       choices, fallback);
   }
 
-  return { chooseRoute, chooseWork, chooseEscape };
+  return {
+    chooseRoute: (player, routes, sheep) => chooseScoutingRoute(player, routes, sheep, false),
+    chooseTimberRoute: (player, routes) => chooseScoutingRoute(player, routes, undefined, true),
+    chooseWork, chooseEscape,
+  };
 }

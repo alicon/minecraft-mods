@@ -169,8 +169,9 @@ the starting area, including the possible canopy spawn.
 
 The default policy uses local rules. Set `MUSHROOM_EXPEDITION_POLICY=jev` to
 let TypeSafe Jev choose dry scouting routes and how to proceed when the player
-is missing stone or finds a blocked quarry exit. When no flock or nearby food
-is available, the scout offers a route choice after twelve dry walks. The runner
+is missing stone or finds a blocked quarry exit. The timber and wool scouts
+offer a route choice after twelve dry walks without a target and share one
+request allowance. The runner
 uses `OPENROUTER_API_KEY` or the Mac Keychain entry `mushroom-qa-openrouter`.
 Each run reserves at most 76 requests, including after controller reattachment.
 It logs the choices, latency and reported input cost in `actions.jsonl`.

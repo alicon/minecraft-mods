@@ -35,3 +35,29 @@ test('reattaching the controller cannot refill its Jev request budget', async t 
   assert.equal(await reattached.chooseRoute({ ...player, gameTime: 200 }, routes), routes[0]);
   assert.equal(request.mock.callCount(), 1);
 });
+
+test('Jev can choose a timber-scout route without increasing the shared scouting budget', async t => {
+  const { expeditionPolicy } = await import('./expedition-policy.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'expedition-timber-budget.'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const key = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'local-test-key';
+  t.after(() => {
+    if (key === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = key;
+  });
+  const request = t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    const input = JSON.parse(body);
+    assert.match(input.state.goal, /wood|timber/i);
+    assert.match(input.questions.next.instructions, /downhill|lower ground/i);
+    assert.doesNotMatch(input.questions.next.instructions, /sheep|wool/i);
+    return { ok: true, json: async () => ({ answers: { next: { type: 'choice', choice: 'b' } } }) };
+  });
+  await writeFile(join(report, 'jev-budget.json'), JSON.stringify({ scout_for_wool: 1 }));
+  const policy = await expeditionPolicy('jev', join(report, 'coach.txt'));
+  const player = { gameTime: 100, position: { x: 0, y: 100, z: 0 } };
+  const routes = [{ pos: [1, 100, 0] }, { pos: [0, 96, 1] }];
+  assert.equal(await policy.chooseTimberRoute(player, routes), routes[1]);
+  assert.equal(await policy.chooseRoute({ ...player, gameTime: 200 }, routes), routes[0]);
+  assert.equal(request.mock.callCount(), 1);
+});
