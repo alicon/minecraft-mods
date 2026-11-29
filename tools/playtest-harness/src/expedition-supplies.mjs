@@ -1755,6 +1755,7 @@ async function packStarterTable(pos) {
       if (removed?.broken) break;
     }
   }
+  if (!removed?.broken) removed = await breakVisible(action, pos, undefined, { clearNearbyLeaves: true });
   assert.ok(removed?.broken, 'Could not pack up the crafting table');
   await setTimeout(400);
   const hasTable = stock => stock.slots.some(stack => stack.id === 'minecraft:crafting_table');

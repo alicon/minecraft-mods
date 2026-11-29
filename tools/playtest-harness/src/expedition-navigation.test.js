@@ -1235,6 +1235,26 @@ test('the quarry changes tools at the soil-to-stone boundary and keeps the picka
   assert.deepEqual(breaking, [shovel.id, pick.id, undefined]);
 });
 
+test('packing a starter table can clear the leaf block actually in its sightline', async () => {
+  const { breakVisible } = await import('./expedition-home.mjs');
+  const table = [-461, 69, -292];
+  const obstruction = [-462, 70, -292];
+  const broken = [];
+  const action = async (name, args) => {
+    if (name === 'look') return {};
+    if (name === 'observe') return { crosshair: broken.length
+      ? { pos: table, block: 'minecraft:crafting_table' }
+      : { pos: obstruction, block: 'minecraft:oak_leaves' } };
+    if (name === 'get_inventory') return { slots: [] };
+    assert.equal(name, 'break_block');
+    broken.push(args.pos);
+    return { broken: true };
+  };
+  assert.equal(await breakVisible(action, table), null);
+  assert.ok((await breakVisible(action, table, undefined, { clearNearbyLeaves: true }))?.broken);
+  assert.deepEqual(broken, [obstruction, table]);
+});
+
 test('a route to an elevated camp climbs instead of stopping directly below it', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const terrain = [
