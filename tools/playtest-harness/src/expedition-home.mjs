@@ -412,7 +412,7 @@ async function separatedByRock(action, player, threat) {
   return false;
 }
 
-function woolScoutDetour(trail) {
+function scoutingDetour(trail) {
   const recent = trail.slice(-8);
   const origin = recent.at(-1);
   if (recent.length < 8 || recent.some(tile => Math.hypot(...tile.map((value, axis) => value - origin[axis])) > 4)) {
@@ -632,7 +632,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     if (here.onGround && !here.inWater) {
       scoutingTrail.push(tile);
       if (!target || (target.distance > 6 && (target === sheep || BACKUP_MEAT[target.type]))) {
-        detour = woolScoutDetour(scoutingTrail);
+        detour = scoutingDetour(scoutingTrail);
         if (detour) {
           if (target) deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
           scoutingTrail.length = 0;
@@ -1196,7 +1196,7 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     const here = feet(player);
     visited.push(here);
     if (destination && player.onGround && player.health >= 14 && !isBedtime(player)
-        && !hostiles.some(threat => threat.distance <= 18) && woolScoutDetour(visited)
+        && !hostiles.some(threat => threat.distance <= 18) && scoutingDetour(visited)
         && !attempts.swims.some(point => Math.hypot(point[0] - here[0], point[2] - here[2]) < 8)) {
       attempts.swims.push(here);
       if (await swimToDryGround(action, player, true, destination)) {
@@ -2050,13 +2050,30 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   const visited = [];
   const rejected = new Set();
   const rejectedClimbs = new Set();
+  const triedShoreCrossings = new Set();
   let waypointIndex;
   let blocked = 0;
   let heldShieldTicks = 0;
   let triedRest = false;
   let nightRetreats = 0;
   let waitedForDaylight = false;
-  let triedShoreCrossing = false;
+  const canWait = dog => dog?.health >= 9 && !dog.recentlyHurt && !waitedForDaylight;
+  const waitForSafeLight = async dog => {
+    waitedForDaylight = true;
+    console.log(JSON.stringify({ at: new Date().toISOString(), action: 'regroup_wait_for_daylight',
+      dog: uuid, position: dog.pos, health: dog.health }));
+    await waitForDaylightRecovery(action, dog.pos.map(Math.floor), undefined, {
+      resumeEarly: async current => {
+        const seen = await findDog();
+        return !seen || seen.health < 9 || seen.recentlyHurt
+          || (seen.distance <= 6 && Math.abs(seen.pos[1] - current.position.y) <= 3);
+      },
+    });
+    blocked = 0;
+    visited.length = 0;
+    rejected.clear();
+    waypointIndex = undefined;
+  };
   for (let approach = 0; approach < 36;) {
     let player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health > 0, 'The player did not survive regrouping');
@@ -2114,21 +2131,9 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     const retreatRange = player.health < 8 ? 18 : 7;
     if (await retreatFromNearbyMob(action, player, visited, rejected, retreatRange,
       Math.max(retreatRange, pacedApproach ? 8 : 16))) {
-      if (isBedtime(player) && dog?.health >= 9 && !dog.recentlyHurt && !waitedForDaylight && ++nightRetreats >= 3) {
-        waitedForDaylight = true;
-        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'regroup_wait_for_daylight',
-          dog: uuid, position: dog.pos, health: dog.health }));
-        await waitForDaylightRecovery(action, dog.pos.map(Math.floor), undefined, {
-          resumeEarly: async current => {
-            const seen = await findDog();
-            return !seen || seen.health < 9 || seen.recentlyHurt
-              || (seen.distance <= 6 && Math.abs(seen.pos[1] - current.position.y) <= 3);
-          },
-        });
+      if (isBedtime(player) && canWait(dog) && ++nightRetreats >= 3) {
+        await waitForSafeLight(dog);
         approach = 0;
-        visited.length = 0;
-        rejected.clear();
-        waypointIndex = undefined;
       }
       continue;
     }
@@ -2163,15 +2168,27 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     const stopped = !walked && uphill && !pacedApproach ? await action('observe') : undefined;
     const cut = stopped?.inWorld && !stopped.dead && lastPosition[1] - Math.floor(stopped.position.y) >= 4
       && await cutScoutingFoothold(action, stopped, { anchor: target, rejectedClimbs, allowCeiling: true });
-    if (walked || cut) {
-      blocked = 0;
-      continue;
-    }
-    if (++blocked >= 2 && !triedShoreCrossing && dog && player.timeOfDay < 12_000) {
+    blocked = walked || cut ? 0 : blocked + 1;
+    // Successful steps can still loop on the same bank without getting any closer.
+    if ((blocked >= 2 || (walked && scoutingDetour(visited))) && dog
+        && (player.timeOfDay < 12_000 || (isBedtime(player) && canWait(dog)))) {
       const shore = stopped ?? await action('observe');
+      const center = shore?.position && feet(shore);
+      const tile = String(center);
       if (shore?.onGround && !shore.inWater && shore.health >= 14
-          && !shore.threats?.some(threat => threat.distance <= 16)) {
-        triedShoreCrossing = true;
+          && !shore.threats?.some(threat => threat.distance <= 16) && !triedShoreCrossings.has(tile)) {
+        if (isBedtime(shore)) {
+          const volume = await action('get_blocks', { center, size: [35, 13, 35], format: 'json' });
+          if (volume && !volume.stats?.unloadedChunks && waterExitWaypoint(volume.cells, center, center[1] + 6,
+            { fromShore: true, toward: dog.pos })?.waypoint) {
+            await waitForSafeLight(dog);
+            approach = 0;
+            continue;
+          }
+          triedShoreCrossings.add(tile);
+          continue;
+        }
+        triedShoreCrossings.add(tile);
         if (await swimToDryGround(action, shore, true, dog.pos)) {
           blocked = 0;
           visited.length = 0;

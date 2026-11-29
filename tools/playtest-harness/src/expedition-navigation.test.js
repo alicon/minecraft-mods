@@ -95,6 +95,56 @@ test('a wool scout stranded on a shelf swims past isolated blocks to find a walk
   assert.deepEqual(moves, []);
 });
 
+for (const atNight of [false, true]) {
+  test(`regrouping tries a verified swim after circling the bank ${atNight ? 'at night' : 'in daylight'}`, async () => {
+    const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+    const dog = { uuid: 'original', health: 11, pos: [0.5, 64, 15.5] };
+    const cells = [
+      cell(0, 62, 0), cell(1, 62, 0),
+      ...Array.from({ length: 9 }, (_, z) => cell(0, 62, z + 1, 'water')),
+      ...Array.from({ length: 6 }, (_, z) => cell(0, 62, z + 10)),
+    ];
+    let position = [0.5, 63, 0.5];
+    let daylight = !atNight;
+    let swimming = false;
+    let walks = 0;
+    let swimPulses = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe':
+          return { inWorld: true, onGround: !swimming, inWater: swimming, air: 300, health: 20,
+            timeOfDay: daylight ? 0 : 13_500, gameTime: 26_200, dimension: 'minecraft:overworld',
+            position: { x: position[0], y: position[1], z: position[2] } };
+        case 'get_entities':
+          return { entities: [{ ...dog, distance: Math.hypot(...dog.pos.map((value, axis) => value - position[axis])) }] };
+        case 'get_blocks':
+          return { cells: args.size[1] === 7 ? [cell(1, 63, 0, 'red_bed')] : cells };
+        case 'interact_block':
+          assert.ok(!daylight && walks >= 8);
+          assert.deepEqual(args.pos, [1, 63, 0]);
+          daylight = true;
+          return { screenOpened: 'InBedChatScreen' };
+        case 'go_to':
+          walks++;
+          position = [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5];
+          return { arrived: true, position };
+        case 'move':
+          assert.ok(daylight, 'Cross only after daylight');
+          assert.equal(args.jump, swimming);
+          assert.ok(args.forward && Math.abs(args.yaw) < 1);
+          swimming = ++swimPulses === 1;
+          position = swimming ? [0.5, 62.9, 4.5] : [0.5, 63, 10.5];
+          return {};
+        default:
+          assert.fail(name);
+      }
+    };
+    assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).uuid, dog.uuid);
+    assert.equal(swimPulses, 2);
+    assert.ok(walks >= 8 && walks < 22, 'Stop circling once the recent moves stay on the same bank');
+  });
+}
+
 test('a quarry stair skips leaf litter above headroom and still removes the solid face', async () => {
   const { quarryStep } = await import('./expedition-navigation.mjs');
   const start = [318, 69, 289];
