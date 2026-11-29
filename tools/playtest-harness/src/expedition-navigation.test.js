@@ -2155,6 +2155,44 @@ test('the player clears the spruce leaf block that hides the camp furnace', asyn
   assert.ok(pickedUp);
 });
 
+test('the player shovels the supported grass beside a furnace screened by leaves', async () => {
+  const { recoverPlacedFurnace } = await import('./expedition-home.mjs');
+  const furnace = [-9, 75, 144];
+  const leaves = [[-9, 76, 145], [-9, 76, 144]];
+  const grass = [-9, 75, 145];
+  const pickaxe = { id: 'minecraft:stone_pickaxe', slot: 2, maxDamage: 131 };
+  const shovel = { id: 'minecraft:wooden_shovel', slot: 3, maxDamage: 59 };
+  const broken = [];
+  let aim;
+  let mainHand = pickaxe;
+  let pickedUp = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': aim = args; return {};
+      case 'observe': {
+        const crosshair = Number.isFinite(aim.pitch)
+          ? (broken.includes(grass) ? { pos: furnace, block: 'minecraft:furnace' } : { pos: grass, block: 'minecraft:grass_block' })
+          : { pos: leaves[Math.min(broken.length, 1)], block: 'minecraft:oak_leaves' };
+        return { inWorld: true, onGround: true, health: 20, position: { x: -9.3, y: 75, z: 145.3 }, crosshair };
+      }
+      case 'get_blocks': return { cells: [cell(-9, 74, 145, 'dirt')] };
+      case 'get_inventory': return { slots: pickedUp ? [pickaxe, shovel, { id: 'minecraft:furnace', count: 1 }] : [pickaxe, shovel], mainHand };
+      case 'select_slot':
+        mainHand = [pickaxe, shovel].find(tool => tool.slot === args.slot);
+        return { mainHand };
+      case 'break_block':
+        if (String(args.pos) === String(grass)) assert.equal(mainHand, shovel);
+        if (String(args.pos) === String(furnace)) assert.equal(mainHand, pickaxe);
+        broken.push([leaves[0], grass, furnace].find(pos => String(pos) === String(args.pos)));
+        return { broken: true };
+      case 'go_to': pickedUp = true; return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await recoverPlacedFurnace(action, furnace), true);
+  assert.deepEqual(broken, [leaves[0], grass, furnace]);
+});
+
 test('the player steps onto dry ground beside Mushroom before packing the camp furnace', async () => {
   const { recoverPlacedFurnace } = await import('./expedition-home.mjs');
   const furnace = [252, 83, 149];

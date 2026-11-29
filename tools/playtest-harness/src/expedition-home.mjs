@@ -1451,6 +1451,32 @@ export async function breakVisible(action, pos, aim = { at: pos }, { allowHandRo
   return null;
 }
 
+async function recoverLowFurnaceFace(action, furnace, player) {
+  if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire
+      || player.threats?.some(threat => threat.distance <= 6)) return null;
+  const { x, y, z } = player.position;
+  const [fx, fy, fz] = furnace;
+  const offsetX = x - (fx + 0.5);
+  const offsetZ = z - (fz + 0.5);
+  const faceX = Math.abs(offsetX) > Math.abs(offsetZ);
+  const dx = fx + 0.5 + (faceX ? 0.495 * Math.sign(offsetX) : 0) - x;
+  const dz = fz + 0.5 + (faceX ? 0 : 0.495 * Math.sign(offsetZ)) - z;
+  const aim = { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
+    pitch: -Math.atan2(fy + 0.45 - (y + 1.62), Math.hypot(dx, dz)) * 180 / Math.PI };
+  const hit = await aimAtBlock(action, aim);
+  if (hit?.block === FURNACE && String(hit.pos) === String(furnace)) return breakVisible(action, furnace, aim);
+  if (hit?.block !== 'minecraft:grass_block') return null;
+  const [gx, gy, gz] = hit.pos;
+  const [px, py, pz] = feet(player);
+  if (gy !== py || gy !== fy || (gx === px && gz === pz) || Math.abs(gx - fx) + Math.abs(gz - fz) !== 1) return null;
+  const ground = await action('get_blocks', { center: [gx, gy - 1, gz], size: [3, 3, 3], format: 'json' });
+  const footing = ground?.cells?.find(cell => cell.x === gx && cell.y === gy - 1 && cell.z === gz);
+  if (!hasDrySupport(footing?.b) || ground.stats?.unloadedChunks
+      || ground.cells.some(cell => /:(?:water|lava|powder_snow|fire|soul_fire|sand|red_sand|gravel)$/.test(cell.b))) return null;
+  if (!(await breakVisible(action, hit.pos, aim))?.broken) return null;
+  return breakVisible(action, furnace, aim);
+}
+
 export async function recoverPlacedFurnace(action, furnace) {
   const before = count(await action('get_inventory'), FURNACE);
   const clearLeaves = { clearNearbyLeaves: true };
@@ -1477,6 +1503,8 @@ export async function recoverPlacedFurnace(action, furnace) {
     } else if (hit?.pos && /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block ?? '')
         && (await breakVisible(action, hit.pos))?.broken) {
       removal = await breakVisible(action, furnace, undefined, clearLeaves);
+    } else if (hit?.block === 'minecraft:grass_block' || /_leaves$/.test(hit?.block ?? '')) {
+      removal = await recoverLowFurnaceFace(action, furnace, player);
     }
   }
   if (!removal?.broken) return false;
