@@ -34,7 +34,12 @@ mkdir -p build/playtest-reports
 expedition_report=$(mktemp -d "$PWD/build/playtest-reports/expedition-survival.XXXXXX")
 echo "$expedition_report"
 touch "$expedition_report/start"
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+expedition_archive_revision='$Format:%H$'
+case "$expedition_archive_revision" in
+  ''|*[!0-9a-f]*) ;; # Git leaves the marker literal in a checkout.
+  *) printf 'Revision %s\n' "$expedition_archive_revision" > "$expedition_report/source-build.txt" ;;
+esac
+if [ ! -f "$expedition_report/source-build.txt" ] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   {
     git log -1 --format='Revision %H'
     git status --short --untracked-files=all -- mods/mushroom-the-yorkie/src mods/mushroom-the-yorkie/build.gradle \

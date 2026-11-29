@@ -32,6 +32,40 @@ test('an overdue checkpoint waits for the native ready state during gear recover
   assert.equal(campaignSaveDue('iron', 'stone', interval, interval, 'ready'), true);
 });
 
+test('a launcher extracted from a Git archive records the exact source revision', {
+  skip: process.platform === 'win32',
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-source-'));
+  try {
+    const checkout = join(root, 'checkout');
+    const extracted = join(root, 'extracted');
+    await mkdir(join(checkout, 'scripts'), { recursive: true });
+    await mkdir(extracted);
+    const launcher = 'scripts/run-mushroom-java-survival.sh';
+    await cp(resolve(__dirname, '../../../', launcher), join(checkout, launcher));
+    await cp(resolve(__dirname, '../../../.gitattributes'), join(checkout, '.gitattributes'));
+    await writeFile(join(checkout, 'gradlew'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    await run('git', ['init', '-q'], { cwd: checkout });
+    await run('git', ['add', '.'], { cwd: checkout });
+    await run('git', ['-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', '-c', 'commit.gpgSign=false',
+      'commit', '-qm', 'Fixture'], { cwd: checkout });
+    const { stdout: revision } = await run('git', ['rev-parse', 'HEAD'], { cwd: checkout });
+    const archive = join(root, 'source.tar');
+    await run('git', ['archive', '-o', archive, 'HEAD'], { cwd: checkout });
+    await run('tar', ['-xf', archive], { cwd: extracted });
+    const bridge = join(root, 'bridge.jar');
+    await writeFile(bridge, '');
+    const failure = await run('sh', [launcher, bridge], {
+      cwd: extracted,
+      env: { ...process.env, MUSHROOM_EXPEDITION_NODE: process.execPath, MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
+    }).catch(error => error);
+    assert.equal(failure.code, 1);
+    assert.equal(await readFile(join(failure.stdout.trim(), 'source-build.txt'), 'utf8'), `Revision ${revision}`);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('an old launcher does not fail the world after a controller takes over', {
   skip: process.platform === 'win32',
   timeout: 15_000,
