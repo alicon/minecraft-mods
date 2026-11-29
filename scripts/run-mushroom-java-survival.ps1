@@ -47,6 +47,8 @@ try {
     $client = Start-Process $env:ComSpec -ArgumentList '/d','/c',$gradle -WorkingDirectory $root `
         -RedirectStandardOutput (Join-Path $run 'game.log') -RedirectStandardError (Join-Path $run 'game-stderr.log') `
         -NoNewWindow -PassThru
+    # Keep the process handle open so Windows PowerShell can read the exit code after termination.
+    $null = $client.Handle
     $deadline = (Get-Date).AddMinutes(12)
     $status = $env:MUSHROOM_EXPEDITION_STATUS
     while (!(Test-Path -LiteralPath $status) -and !$client.HasExited -and (Get-Date) -lt $deadline) {
@@ -63,11 +65,13 @@ try {
             $controller = Start-Process $node -ArgumentList 'tools/playtest-harness/src/expedition-supplies.mjs' -WorkingDirectory $root `
                 -RedirectStandardOutput (Join-Path $run 'actions.jsonl') -RedirectStandardError (Join-Path $run 'controller.log') `
                 -NoNewWindow -PassThru
+            $null = $controller.Handle
         } finally {
             Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue
         }
         $controller.WaitForExit()
         $controllerExit = $controller.ExitCode
+        if ($null -eq $controllerExit) { $controllerExit = 1 }
         Set-Content -Encoding ascii (Join-Path $run 'controller-exit-code') $controllerExit
         if ($controllerExit -ne 0 -and (Get-Content -Raw $status) -eq 'ready' -and (Get-Content -Raw $ownerFile) -eq $owner) {
             $pending = Join-Path $run 'controller-failed'
@@ -79,6 +83,7 @@ try {
     }
     $client.WaitForExit()
     $clientExit = $client.ExitCode
+    if ($null -eq $clientExit) { $clientExit = 1 }
     Set-Content -Encoding ascii (Join-Path $run 'client-exit-code') $clientExit
 } finally {
     foreach ($child in @($controller, $client)) {

@@ -203,3 +203,53 @@ test('campaign recovery retains the newest milestone on owner death or a gamepla
     });
   }
 });
+
+test('the Windows launcher preserves child exit codes and the closed failed world', {
+  skip: process.platform !== 'win32',
+  timeout: 20_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-windows-launcher-'));
+  try {
+    const scripts = join(root, 'scripts');
+    const launcher = join(scripts, 'run-mushroom-java-survival.ps1');
+    const harness = join(root, 'tools/playtest-harness/src');
+    const save = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/saves/Codex Expedition Survival');
+    await Promise.all([scripts, harness, save].map(path => mkdir(path, { recursive: true })));
+    await cp(resolve(__dirname, '../../../scripts/run-mushroom-java-survival.ps1'), launcher);
+    await writeFile(join(save, 'level.dat'), 'failed world');
+    await writeFile(join(root, 'bridge.jar'), '');
+    await writeFile(join(root, 'gradlew.bat'),
+      '@echo off\r\n"%MUSHROOM_EXPEDITION_NODE%" fake-client.cjs\r\nexit /b %ERRORLEVEL%\r\n');
+    await writeFile(join(root, 'fake-client.cjs'), [
+      "const { readFileSync, writeFileSync } = require('node:fs');",
+      'const status = process.env.MUSHROOM_EXPEDITION_STATUS;',
+      "writeFileSync(status, 'ready');",
+      'const deadline = Date.now() + 10_000;',
+      'const timer = setInterval(() => {',
+      "  if (Date.now() >= deadline) process.exit(8);",
+      "  if (readFileSync(status, 'utf8') !== 'failed') return;",
+      '  clearInterval(timer);',
+      '  process.exitCode = 9;',
+      '}, 50);',
+    ].join('\n'));
+    await writeFile(join(harness, 'expedition-supplies.mjs'), [
+      "import { writeFile } from 'node:fs/promises';",
+      "await writeFile(process.env.MUSHROOM_EXPEDITION_STATUS, 'failed');",
+      'process.exitCode = 7;',
+    ].join('\n'));
+    let report;
+    await assert.rejects(run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned',
+      '-File', launcher, '-BridgeJar', join(root, 'bridge.jar')], {
+      cwd: root,
+      env: { ...process.env, MUSHROOM_EXPEDITION_NODE: process.execPath, MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
+    }), error => {
+      assert.equal(error.code, 9, error.stderr);
+      report = error.stdout.trim().replace(/^Report: /, '');
+      return true;
+    });
+    assert.equal((await readFile(join(report, 'controller-exit-code'), 'utf8')).trim(), '7');
+    assert.equal(await readFile(join(report, 'saved-world/level.dat'), 'utf8'), 'failed world');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
