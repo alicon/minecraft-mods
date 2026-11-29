@@ -1108,6 +1108,13 @@ async function runExpedition(start, stage) {
       timberTrail: checkpoint.timberTrail,
       readTrace: recentActions, report: message => narrate('Decision', message, 15_000),
     });
+    const [bedX, bedY, bedZ] = checkpoint.camp.bed;
+    const timberIsClose = checkpoint.timberSite
+      && Math.hypot(...checkpoint.timberSite.map((axis, index) => axis - checkpoint.camp.bed[index])) <= 32;
+    const canPackFieldWorkbench = player => visitNether && timberIsClose && player?.onGround && !player.inWater
+      && player.health >= 16 && player.timeOfDay < 8_500
+      && Math.hypot(player.position.x - bedX, player.position.y - bedY, player.position.z - bedZ) <= 12
+      && !player.threats?.some(threat => threat.distance <= 12);
     policy.returnForIronPickaxe = async entrance => {
       const bed = checkpoint.camp.bed;
       const trace = await recentActions();
@@ -1130,7 +1137,9 @@ async function runExpedition(start, stage) {
         report: message => narrate('Decision', message, 15_000),
         regroupTrail: companionRegroupTrail(trace, checkpoint.dog),
       });
-      await restockWood(planks);
+      const packFieldWood = canPackFieldWorkbench(await action('observe'))
+        && !(await action('get_inventory')).slots.some(stack => stack.id === 'minecraft:crafting_table');
+      await restockWood(planks + (packFieldWood ? 4 : 0));
     };
     if (saveProgress) {
       policy.resumeQuarry = checkpoint.quarry;
@@ -1211,7 +1220,8 @@ async function runExpedition(start, stage) {
           await narrate('Result', 'Crafted an iron pickaxe at camp from the ore we brought back.');
         }
         const quarryKit = await prepareQuarryCraftingAtCamp(action, craft, checkpoint.camp,
-          checkpoint.timberSite ? restockWood : undefined);
+          checkpoint.timberSite ? restockWood : undefined,
+          { preferPortable: canPackFieldWorkbench(await action('observe')) });
         if (quarryKit === 'portable') {
           await narrate('Result', 'The player has a portable table and sticks for a replacement pickaxe.');
         } else if (quarryKit === 'camp') {

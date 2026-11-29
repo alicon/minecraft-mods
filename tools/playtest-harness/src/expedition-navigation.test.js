@@ -3411,6 +3411,33 @@ test('five spare sticks and a camp workbench avoid a timber trip for a portable 
   assert.ok(!observations.includes('scan_blocks'), 'The controller looked for wood it did not need');
 });
 
+test('a long quarry trip packs a field workbench when timber can be restocked safely', async () => {
+  const { prepareQuarryCraftingAtCamp } = await import('./expedition-home.mjs');
+  const bed = [0, 64, 0];
+  const table = [1, 64, 0];
+  const slots = [{ id: 'minecraft:stick', count: 5, slot: 0 }];
+  const actions = [];
+  const action = async name => {
+    if (name === 'get_inventory') return { slots };
+    if (name === 'get_blocks') return { cells: [cell(...table, 'crafting_table')] };
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 } };
+    assert.fail(name);
+  };
+  const craft = async item => {
+    assert.equal(item, 'minecraft:crafting_table');
+    actions.push(item);
+    slots.push({ id: item, count: 1, slot: 2 });
+  };
+  const restock = async needed => {
+    assert.equal(needed, 4);
+    actions.push('restock');
+    slots.push({ id: 'minecraft:oak_planks', count: 4, slot: 1 });
+    return true;
+  };
+  assert.equal(await prepareQuarryCraftingAtCamp(action, craft, { bed, table }, restock, { preferPortable: true }), 'portable');
+  assert.deepEqual(actions, ['restock', 'minecraft:crafting_table']);
+});
+
 test('a worn pick with no field table or planks is replaced at the established camp table', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const worn = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131, damage: 124 };

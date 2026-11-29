@@ -860,11 +860,18 @@ export async function packQuarryCraftingKit(action, craft, { camp, carriedOnly =
   return true;
 }
 
-export async function prepareQuarryCraftingAtCamp(action, craft, { bed, table }, restockWood) {
+export async function prepareQuarryCraftingAtCamp(action, craft, { bed, table }, restockWood,
+    { preferPortable = false } = {}) {
   const workbench = table && await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' });
   const hasWorkbench = Boolean(workbench?.cells?.some(block => block.b === 'minecraft:crafting_table'));
   if (await packQuarryCraftingKit(action, craft, { camp: bed, carriedOnly: hasWorkbench })) return 'portable';
   if (!hasWorkbench) return;
+  if (preferPortable && restockWood) {
+    const { planksNeeded } = quarryCraftingSupplies(await action('get_inventory'));
+    if (await restockWood(planksNeeded) && await packQuarryCraftingKit(action, craft, { camp: bed, carriedOnly: true })) {
+      return 'portable';
+    }
+  }
   const campKit = { camp: bed, placedTable: true };
   if (await packQuarryCraftingKit(action, craft, campKit)) return 'camp';
   if (await restockWood?.(2) && await packQuarryCraftingKit(action, craft, campKit)) return 'camp';
