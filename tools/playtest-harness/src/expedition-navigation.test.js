@@ -4392,6 +4392,20 @@ test('a dry scout can leave its spawn through ordinary snow layers', async () =>
   assert.equal(dryWaypoint(blocks, target, [], [0, 66, 13], 'surface', new Set(), undefined, [[0, 66, 13]]), null);
 });
 
+test('a timber scout passes the covered downhill route for verified open footing', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const here = [0, 63, 0];
+  const roof = cell(-1, 65, 0, 'grass_block');
+  const ground = [
+    cell(0, 62, 0, 'grass_block'), cell(1, 62, 0, 'grass_block'), cell(2, 62, 0, 'grass_block'),
+    cell(-1, 61, 0, 'stone'), cell(-2, 60, 0, 'stone'),
+  ];
+  const route = cells => dryWaypoint(cells, here, [here], undefined, 'downhill', new Set(),
+    undefined, undefined, { avoidOverheadCover: true, allowTwoBlockDrop: true });
+  assert.deepEqual(route([...ground, roof]), [2, 63, 0]);
+  assert.deepEqual(route([...ground, { ...roof, b: 'minecraft:spruce_leaves' }]), [-2, 61, 0]);
+});
+
 test('an open stretch can run ten blocks while a trunk interrupts the segment', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const ground = Array.from({ length: 13 }, (_, x) => cell(x, 0, 0));

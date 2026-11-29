@@ -1717,7 +1717,7 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
         const terrain = !target && (y >= 96 || sustainedSearch) ? 'downhill' : 'surface';
         const chooseRoute = sustainedSearch && walksWithoutTimber % 12 === 0 ? chooseTimberRoute : undefined;
         await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, undefined, 90,
-          { allowTwoBlockDrop: sustainedSearch });
+          { allowTwoBlockDrop: sustainedSearch, avoidOverheadCover: !target });
         walksWithoutTimber = target ? 0 : walksWithoutTimber + 1;
       }
     }
