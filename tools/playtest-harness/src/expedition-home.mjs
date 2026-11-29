@@ -386,9 +386,10 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps) {
 async function separatedByRock(action, player, threat) {
   const { x, y, z } = player.position;
   const [tx, ty, tz] = threat.pos;
-  if (!player.onGround || y - ty < 6) return false;
+  if (!player.onGround || Math.abs(y - ty) < 6) return false;
   const from = [x, y + 1.3, z];
   const to = [tx, ty + 1.3, tz];
+  const [upper, lower] = y > ty ? [from, to] : [to, from];
   const low = from.map((value, index) => Math.floor(Math.min(value, to[index])));
   const high = from.map((value, index) => Math.floor(Math.max(value, to[index])));
   const size = high.map((value, index) => value - low[index] + 1);
@@ -399,9 +400,13 @@ async function separatedByRock(action, player, threat) {
     /^minecraft:(?:stone|deepslate|andesite|diorite|granite|tuff|dirt|grass_block|cobblestone)$/.test(cell.b))
     .map(cell => String([cell.x, cell.y, cell.z])));
   let layers = 0;
-  for (let height = Math.ceil(to[1]); height < high[1]; height++) {
-    const progress = (from[1] - height - 0.5) / (from[1] - to[1]);
-    const column = [Math.floor(x + progress * (tx - x)), height, Math.floor(z + progress * (tz - z))];
+  for (let height = Math.ceil(lower[1]); height < high[1]; height++) {
+    const progress = (upper[1] - height - 0.5) / (upper[1] - lower[1]);
+    const column = [
+      Math.floor(upper[0] + progress * (lower[0] - upper[0])),
+      height,
+      Math.floor(upper[2] + progress * (lower[2] - upper[2])),
+    ];
     if (rock.has(String(column)) && ++layers >= 3) return true;
   }
   return false;
