@@ -697,8 +697,9 @@ the original dragon died and Mushroom is still at shelter before the
 pilot recalls him and enters the exit. The server checks both identities
 in the Overworld and again after reopening. This continuation starts
 with the equipment and world state from the crystal fixture.
-The pilot waits farther from the fountain while the dragon is healthy and
-shoots during flight. It updates its aim during the draw from observed
+The pilot shoots from outside the fountain during flight. While healthy,
+well fed, and on dry footing, it approaches a clear perch before breath
+spreads, even when arrows remain. It updates its aim during the draw from observed
 movement, prefers an exposed head at close range, and records a hit
 only after the native health reading drops. An Enderman attack interrupts
 the dragon fight so the player can take cover and recover.

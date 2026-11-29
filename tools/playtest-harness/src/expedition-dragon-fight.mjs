@@ -260,7 +260,7 @@ export async function fightEndDragon(action, report, progress = {},
   const bearingX = start.position.x - fx - 0.5;
   const bearingZ = start.position.z - fz - 0.5;
   const bearingLength = Math.hypot(bearingX, bearingZ) || 1;
-  const archerRadius = shootWhileFlying ? 17 : 8;
+  const archerRadius = shootWhileFlying ? 13 : 8;
   const ready = [Math.floor(fx + 0.5 + archerRadius * bearingX / bearingLength), Math.floor(start.position.y),
     Math.floor(fz + 0.5 + archerRadius * bearingZ / bearingLength)];
   const visited = [];
@@ -440,9 +440,10 @@ export async function fightEndDragon(action, report, progress = {},
       }
       waterTarget = undefined;
     }
-    // Stay beyond the breath around the fountain while the bow is the
-    // safer way to whittle down the dragon. Approach for the final hits.
-    if (dragon?.perched && (!shootWhileFlying || !shots || dragon.health <= 65)) {
+    const endermanNearby = player.threats?.some(threat => threat.type === ENDERMAN && threat.distance < 4);
+    // Use the opening before a new breath cloud forms while approaching from range.
+    const readyForPerch = player.onGround && !player.inWater && player.health >= 18 && player.food >= 18 && !endermanNearby;
+    if (dragon?.perched && (!shootWhileFlying || !shots || dragon.health <= 65 || readyForPerch)) {
       const hit = await strikePerchedDragon(action, player, dragon, weapon);
       if (hit) {
         pendingShot = null;
@@ -470,7 +471,7 @@ export async function fightEndDragon(action, report, progress = {},
     }
     if (dragon && !dragon.perched && shots && player.health >= 14 && player.gameTime >= nextShot
         && dragon.distance >= 12 && dragon.distance <= 58
-        && !player.threats?.some(threat => threat.type === ENDERMAN && threat.distance < 4)) {
+        && !endermanNearby) {
       const shot = await shootFlyingDragon(action, player, dragon);
       shots--;
       nextShot = player.gameTime + 55;

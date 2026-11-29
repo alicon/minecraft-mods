@@ -148,6 +148,42 @@ test('a real Enderman hit interrupts the duel for a water refuge', async () => {
   }), error => error === protectedByWater);
 });
 
+test('a healthy player uses a clear perch while arrows are still available', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const sword = { id: 'minecraft:diamond_sword', slot: 0 };
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 20,
+    gameTime: 200, position: { x: -6.5, y: 61, z: 2.5 }, attackStrength: 1, mainHand: sword,
+    crosshair: { type: 'entity', id: 42 } };
+  const dragon = { uuid: 'original', health: 200, perched: true,
+    parts: [{ name: 'head', id: 42, center: [-5.49, 64.28, 2.2], inReach: true }] };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const struck = new Error('Native head strike reported');
+  let observations = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      assert.ok(observations++ < 3, 'Waited through a clear perch with the head in reach');
+      return player;
+    }
+    if (name === 'get_inventory') return { slots: [sword, { id: 'minecraft:bow', slot: 1 },
+      { id: 'minecraft:arrow', slot: 2, count: 40 }] };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+      positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
+    if (name === 'get_entities') return { entities: args.type === 'minecraft:ender_dragon' ? [dragon] : [] };
+    if (name === 'look') return {};
+    if (name === 'attack_entity') {
+      assert.equal(args.entityId, 42);
+      return { attackStrength: 1 };
+    }
+    assert.fail(`Unexpected action ${name} before using the clear perch`);
+  };
+  await assert.rejects(fightEndDragon(action, (kind, evidence) => {
+    if (kind === 'strike') {
+      assert.equal(evidence.before, 200);
+      throw struck;
+    }
+  }, {}, { shootWhileFlying: true }), error => error === struck);
+});
+
 test('a dragon launch keeps checking until a water landing is in reach', async () => {
   const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
   const state = { inWorld: true, dimension: 'minecraft:the_end', onGround: true,
