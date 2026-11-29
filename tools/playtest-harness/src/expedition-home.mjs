@@ -1859,6 +1859,9 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
   const visited = [];
   const rejectedSteps = new Set();
   let returnedFromWater = false;
+  let followingDryDetour = false;
+  const followDryDetour = player => stepOut(action, player, visited, pos, undefined, rejectedSteps,
+    undefined, undefined, 35, { exactTargets: [pos] });
   for (let attempt = 0; attempt < 8; attempt++) {
     let before = await action('observe');
     if (!before?.inWorld || before.dead || before.health < 8) return false;
@@ -1889,6 +1892,11 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
       if (!await stepOut(action, before, visited, undefined, 'elevation', rejectedSteps,
         undefined, undefined, 35, { volume, exactTargets: targets })) return false;
       continue;
+    }
+    if (followingDryDetour) {
+      if (String(feet(before)) === String(pos)) return true;
+      if (await followDryDetour(before)) continue;
+      followingDryDetour = false;
     }
     const result = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 35 });
     if (result?.arrived && await settleOnDryStep(action, pos)) return true;
@@ -1944,9 +1952,15 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
       if (await settleOnDryStep(action, pos)) return true;
     }
     visited.push(here);
+    // The direct approach can treat a sound stair's support as a wall.
+    // Stay with a known dry route so the next direct attempt cannot undo its first step.
+    if (choice === 'walk_around' && result?.reason?.includes(' (feet)') && await followDryDetour(player)) {
+      followingDryDetour = true;
+      continue;
+    }
     await stepOut(action, player, visited, pos, false, rejectedSteps);
   }
-  return returnedFromWater && await settleOnDryStep(action, pos);
+  return (returnedFromWater || followingDryDetour) && await settleOnDryStep(action, pos);
 }
 
 export async function leaveQuarry(action, stairs, { chooseEscape, waitForCoaching, prepareQuarryCompanion } = {}) {

@@ -2008,6 +2008,51 @@ test('a verified flat quarry exit can finish a short move after a false drop war
   assert.ok(nudged);
 });
 
+test('quarry exit follows the full dry detour around a blocked stair face', async () => {
+  const { climbQuarry } = await import('./expedition-home.mjs');
+  const shelf = [-60, 65, 58];
+  const lowerLanding = [-60, 64, 57];
+  const nextStair = [-61, 65, 57];
+  const exit = [-61, 66, 58];
+  const cells = [
+    cell(-60, 64, 58, 'stone'), cell(-60, 63, 57, 'stone'),
+    cell(-61, 64, 57, 'stone'), cell(-61, 65, 58, 'stone'),
+    cell(-60, 67, 58, 'dirt'), cell(-60, 67, 57, 'dirt'),
+  ];
+  const walked = [];
+  let current = shelf;
+  let blocked = 0;
+  const position = () => [current[0] + 0.5, current[1], current[2] + 0.5];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': {
+        const [x, y, z] = position();
+        return { inWorld: true, onGround: true, health: 20, position: { x, y, z } };
+      }
+      case 'get_blocks': return { cells };
+      case 'look': return {};
+      case 'go_to': {
+        const adjacent = Math.abs(current[0] - args.pos[0]) + Math.abs(current[2] - args.pos[2]) === 1;
+        if (String(args.pos) === String(exit) && String(current) !== String(nextStair)) {
+          blocked++;
+          current = shelf;
+          return { arrived: false, reason: 'blocked by minecraft:stone at -61,65,58 (feet); break it or go around' };
+        }
+        if (adjacent) {
+          current = args.pos;
+          walked.push(current);
+          return { arrived: true, position: position() };
+        }
+        return { arrived: false, reason: 'no direct route' };
+      }
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await climbQuarry(action, exit));
+  assert.deepEqual(walked, [lowerLanding, nextStair, exit]);
+  assert.equal(blocked, 1);
+});
+
 for (const [description, connected, surfaceY] of [
   ['climbs from the bank along connected dry ground', true],
   ['holds at a bank disconnected from the old stairs', false],
