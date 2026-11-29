@@ -2569,6 +2569,43 @@ test('regrouping retraces each recorded stair through a tight downhill quarry tu
   assert.deepEqual(landings, stairs.slice(2, 5));
 });
 
+test('a regroup that finally reaches the quarry stairs can finish the descent', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const stairs = [[7, 64, 212], [7, 63, 213], [6, 62, 213], [5, 61, 215], [4, 60, 215],
+    [3, 59, 215], [2, 58, 215], [2, 57, 216]];
+  const route = [...stairs, [5, 62, 214], [5, 62, 213]];
+  const floor = route.map(([x, y, z]) => cell(x, y - 1, z, 'stone'));
+  const start = stairs[0];
+  const dog = { uuid: 'original', pos: [3.21, 54, 216.63], health: 12 };
+  for (const canDescend of [true, false]) {
+    let pos = start;
+    let motions = 0;
+    const action = async (name, args) => {
+      const [x, y, z] = pos;
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+        timeOfDay: 11_900, position: { x: x + 0.5, y, z: z + 0.5 } };
+      if (name === 'get_entities') return { entities: [{ ...dog, distance:
+        Math.hypot(dog.pos[0] - x - 0.5, dog.pos[1] - y, dog.pos[2] - z - 0.5) }] };
+      if (name === 'get_blocks') return { cells: floor };
+      if (name === 'go_to') {
+        // The client previously spent many attempts retrying the upper
+        // landing. Only count progress confirmed by the next observation.
+        if (++motions > 33 && canDescend) pos = args.pos;
+        return { arrived: true, position: args.pos };
+      }
+      assert.fail(name);
+    };
+    if (canDescend) {
+      assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).uuid, dog.uuid);
+      assert.equal(pos[1], 57);
+      assert.ok(motions > 36 && motions <= 44);
+    } else {
+      await assert.rejects(regroupExpeditionCompanion(action, dog.uuid, dog.pos), /Could not reach/);
+      assert.equal(motions, 36);
+    }
+  }
+});
+
 test('the owner leaves a dead-end dry ledge by swimming to a verified bank toward Mushroom', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', health: 12, pos: [72.5, 63, 114.5] };

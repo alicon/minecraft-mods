@@ -2158,6 +2158,9 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let triedRest = false;
   let nightRetreats = 0;
   let waitedForDaylight = false;
+  const normalApproachLimit = 36;
+  let approachLimit = normalApproachLimit;
+  let previousRange;
   const canWait = dog => dog?.health >= 9 && !dog.recentlyHurt && !waitedForDaylight;
   const waitForSafeLight = async dog => {
     waitedForDaylight = true;
@@ -2175,7 +2178,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     rejected.clear();
     waypointIndex = undefined;
   };
-  for (let approach = 0; approach < 36;) {
+  for (let approach = 0; approach <= approachLimit;) {
     let player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health > 0, 'The player did not survive regrouping');
     const dog = await findDog();
@@ -2185,6 +2188,14 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       continue;
     }
     if (dog?.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3) return dog;
+    if (approach === approachLimit) {
+      // A delayed safe descent should get a few more steps. A stalled or
+      // injured pair still stops at the normal limit.
+      if (approachLimit !== normalApproachLimit || !player.onGround || player.health < 14
+          || !dog || dog.health < 9 || dog.distance > 9 || !(previousRange - dog.distance >= 0.5)) break;
+      approachLimit += 8;
+    }
+    previousRange = dog?.distance;
     if (!triedRest && player.health < 8 && player.onGround
         && !player.threats?.some(threat => threat.distance <= 18)) {
       triedRest = true;
