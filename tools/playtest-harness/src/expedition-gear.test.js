@@ -140,11 +140,14 @@ test('camp recall chooses the departure from where the original dog actually sit
       walk: [[2, 64, 0], [2, 64, 2]], airborneSamples: 2 },
     { name: 'grass occludes the first recall stance', size: [5, 3], originX: -2, dogX: 0.5, seatedX: 0.5,
       blockedStance: [-2, 64, 2], clearStance: [2, 64, 2] },
+    { name: 'visible stone ranks the clear recall stance first', size: [5, 3], originX: -2, dogX: 0.5, seatedX: 0.5,
+      blockedStance: [-2, 64, 2], clearStance: [2, 64, 2], visibleObstruction: true },
   ];
   for (const layout of layouts) await t.test(layout.name, async () => {
     const [width, depth] = layout.size;
     const floor = Array.from({ length: width * depth }, (_, i) =>
       ({ x: Math.floor(i / depth) + (layout.originX ?? 0), y: 63, z: i % depth, b: 'minecraft:grass_block' }));
+    if (layout.visibleObstruction) floor.push({ x: -1, y: 64, z: 1, b: 'minecraft:stone' });
     const dog = { id: 17, uuid: 'original', health: 12, pos: [layout.dogX, 64, 0.5] };
     let x = 0;
     let z = 0;
@@ -197,7 +200,7 @@ test('camp recall chooses the departure from where the original dog actually sit
     assert.equal(await practiceCampRecall(action, dog.uuid, layout.bed ?? [0, 64, 0], async state => events.push(state)), true);
     assert.deepEqual(approaches, layout.approach ?? []);
     if (layout.blockedStance) {
-      assert.ok(steps.some(step => String(step) === String(layout.blockedStance)));
+      assert.equal(steps.some(step => String(step) === String(layout.blockedStance)), !layout.visibleObstruction);
       assert.deepEqual(steps.at(-1), layout.clearStance);
       assert.deepEqual(events.slice(-3), ['waiting-at-distance', 'recall input', 'followed']);
       return;
@@ -242,4 +245,28 @@ test('the quarry player wakes only the living original Mushroom with empty-hand 
     ['awake', false, 0], ['unobserved', false, 0], ['danger', false, 0], ['obstructed', false, 0],
     ['already-poked', true, 1], ['sleeping', true, 2],
   ]);
+});
+
+test('the player leaves Mushroom in follow mode when his paws overlap a drop and no better recall spot is reachable', async () => {
+  const { practiceCampRecall } = await import('./expedition-gear.mjs');
+  const dog = { id: 17, uuid: 'original', health: 12, pos: [1.1, 64, 0.5], distance: 0.6 };
+  const foothold = [{ x: 0, y: 63, z: 0, b: 'minecraft:grass_block' }];
+  const uses = [];
+  const proofs = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: { x: 0.5, y: 64, z: 0.5 }, crosshair: { id: dog.id } };
+      case 'get_entities': return { entities: [dog] };
+      case 'get_blocks': return { cells: foothold };
+      case 'get_inventory': return stock();
+      case 'look':
+      case 'select_slot': return {};
+      case 'interact_entity': uses.push(args.entityId); return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await practiceCampRecall(action, dog.uuid, [0, 64, 0], async state => proofs.push(state)), false);
+  assert.deepEqual(uses, []);
+  assert.deepEqual(proofs, []);
 });

@@ -275,20 +275,75 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
         undefined, undefined, 45, { volume, exactTargets: stops })) return false;
     }
   }
-  const here = feet(player);
-  const area = await action('get_blocks', { center: here, size: [13, 7, 13], format: 'json' });
+  player = await action('observe');
+  dog = await findDog();
+  if (!safeFooting(player) || !dog) return false;
+  const area = await action('get_blocks', { center: feet(player), size: [13, 7, 13], format: 'json' });
   if (!area || area.stats?.unloadedChunks) return false;
+  const blocks = new Map(area.cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
+  const supportedDog = ([x, y, z]) => {
+    const floor = Math.round(y) - 1;
+    if (Math.abs(y - (floor + 1)) > 0.05) return false;
+    // The adult has a 0.42-block hitbox. Leave room for observation rounding
+    // and check both columns when his paws overlap a block boundary.
+    for (const dx of [x - 0.24, x + 0.24]) {
+      for (const dz of [z - 0.24, z + 0.24]) {
+        if (!hasDrySupport(blocks.get(`${Math.floor(dx)},${floor},${Math.floor(dz)}`))) return false;
+      }
+    }
+    return true;
+  };
+  const rejected = new Set();
+  const visited = [];
+  for (let attempt = 0; !supportedDog(dog.pos) && attempt < 4; attempt++) {
+    const [x, y, z] = dog.pos;
+    const destinations = area.cells.filter(({ x: bx, y: by, z: bz, b }) => {
+      const gap = Math.hypot(bx + 0.5 - x, by + 1 - y, bz + 0.5 - z);
+      return hasDrySupport(b) && Math.abs(by + 1 - y) <= 2 && gap >= 3.25 && gap <= 5.5
+        && nearBed([bx, by + 1, bz], 8);
+    }).map(({ x: bx, y: by, z: bz }) => [bx, by + 1, bz]);
+    visited.push(feet(player));
+    // Let him follow onto a supported tile before issuing stay. Do not ask
+    // him to sit on an edge or make a dangerous crossing to practice recall.
+    if (!destinations.length || !await stepOut(action, player, visited, undefined, 'elevation', rejected,
+      undefined, undefined, 35, { volume: area, exactTargets: destinations, stayNear: { pos: dog.pos, distance: 6 } })) return false;
+    await setTimeout(600);
+    player = await action('observe');
+    dog = await findDog();
+    if (!safeFooting(player) || !dog) return false;
+  }
+  if (!supportedDog(dog.pos) || dog.distance > 3.6) return false;
+  const here = feet(player);
+  const openRecallSightline = ([x, y, z], [dx, dy, dz]) => {
+    const eye = [x + 0.5, y + 1.62, z + 0.5];
+    const target = [dx, dy + 0.23, dz];
+    // Rank clear-looking stances first. The native crosshair still decides
+    // whether normal Use can reach him from the actual standing position.
+    for (let sample = 1; sample < 12; sample++) {
+      const block = blocks.get(eye.map((at, axis) => Math.floor(at + (target[axis] - at) * sample / 12)).join(','));
+      if (hasDrySupport(block) || /:(?:crafting_table|furnace)$/.test(block ?? '')) return false;
+    }
+    return true;
+  };
   const recallStances = ([dx, dy, dz]) => {
     const targets = area.cells.filter(({ x, y, z, b }) => {
       const fromOwner = Math.hypot(x - here[0], z - here[2]);
       const fromDog = Math.hypot(x + 0.5 - dx, y + 1 - dy, z + 0.5 - dz);
-      return hasDrySupport(b) && Math.abs(y + 1 - here[1]) <= 1
-        && fromDog >= 2.55 && fromDog <= 2.9 && fromOwner >= 2 && fromOwner <= 5;
+      return hasDrySupport(b) && Math.abs(y + 1 - here[1]) <= 2
+        && fromDog >= 2.35 && fromDog <= 2.9 && fromOwner >= 2 && fromOwner <= 5;
     }).map(({ x, y, z }) => [x, y + 1, z]);
     return targets.filter(target => dryWaypoint(area.cells, here, [], target, 'surface',
-      undefined, undefined, [target]));
+      undefined, undefined, [target]))
+      .map(target => ({
+        target,
+        open: openRecallSightline(target, [dx, dy, dz]),
+        margin: Math.abs(target[1] - here[1]) <= 1
+          && Math.hypot(target[0] + 0.5 - dx, target[1] - dy, target[2] + 0.5 - dz) >= 2.55,
+      }))
+      .sort((first, second) => Number(second.open) - Number(first.open) || Number(second.margin) - Number(first.margin))
+      .map(({ target }) => target);
   };
-  const walkStance = async target => {
+  const walkStance = async (target, seatedPosition) => {
     const walked = [];
     const rejected = new Set();
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -304,14 +359,20 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
       if (String(at) === String(target)) return true;
       if (attempt === 4) return false;
       walked.push(at);
+      const stayNear = seatedPosition && { pos: seatedPosition, distance: 5 };
       if (!await stepOut(action, current, walked, target, 'surface', rejected,
-        undefined, undefined, 45, { volume: area, exactTargets: [target] })) return false;
+        undefined, undefined, 45, { volume: area, exactTargets: [target], stayNear })) return false;
     }
     return false;
   };
   if (!await visible(action, dog.id)) return false;
+  await selectEmptyHand(action);
   await verify('ready');
-  await useEmptyHandOnCompanion(action, uuid);
+  const beforeStay = await findDog();
+  const ownerReady = await action('observe');
+  if (!safeFooting(ownerReady) || beforeStay?.id !== dog.id || beforeStay.distance > 3.6
+      || !supportedDog(beforeStay.pos) || ownerReady.crosshair?.id !== dog.id) return false;
+  assert.ok((await action('interact_entity', { entityId: dog.id }))?.success, 'Mushroom did not accept the stay interaction');
   let triedWalk = false;
   let exercisedRecall = false;
   try {
@@ -322,9 +383,11 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
     // A valid walking route can still end with grass or terrain in the way.
     for (const step of recallStances(settled.pos).slice(0, 3)) {
       triedWalk = true;
-      if (!await walkStance(step)) continue;
+      if (!await walkStance(step, settled.pos) || !await visible(action, dog.id)) continue;
+      const waiting = await findDog();
+      if (!waiting || waiting.distance < 2.27 || waiting.distance > 3.2) continue;
       await verify('waiting-at-distance');
-      if (!await visible(action, dog.id)) continue;
+      if ((await action('observe'))?.crosshair?.id !== dog.id) continue;
       exercisedRecall = true;
       break;
     }

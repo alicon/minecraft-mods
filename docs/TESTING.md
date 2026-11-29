@@ -214,10 +214,12 @@ once the pilot sees a dry bank with a route inland. It checks on Mushroom
 again after crossing and gives him time to catch up when the bank is safe.
 After the first camp meal, the player can practice stay and recall when there
 is dry ground within interaction range. If Mushroom stays out of reach, the
-player can walk a short dry route around camp to approach him. The native verifier observes the
-original Mushroom settle on the ground after the sit order, then checks that
-he stays in place as the owner steps away and walks back to the
-waiting owner after the second empty-hand interaction.
+player can walk a short dry route around camp to approach him. When his paws
+overlap a ledge, the player looks for a nearby place where he can follow onto
+solid footing before asking him to stay. The player checks the real crosshair
+from the recall stance. The native verifier watches the original Mushroom
+settle after the sit order, stay while the owner steps away, and walk back to
+the waiting owner after the second empty-hand interaction.
 
 For Survival routing decisions, use daylight for a sheltered bed, cooked
 food, and a way back to camp. Put a solid barrier between the player and
