@@ -438,6 +438,43 @@ test('arriving at the bed checks for a dog that stalled during the last walk', a
   assert.ok(returned.owner.position.x <= 4.5);
 });
 
+test('a hungry injured Mushroom without a meal brings the safe camp walk forward before dawn', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20, food: 18,
+    gameTime: 95_870, timeOfDay: 21_870, position: { x: 43.5, y: 72, z: 228.5 }, threats: [] };
+  const dog = { uuid: 'original', distance: 0.8, health: 5.5, pos: [43.5, 72, 227.7] };
+  const bed = [-7, 78, 156];
+  const leftForFood = new Error('The return resumed before dawn');
+  const keptCover = new Error('An active threat made the route unsafe');
+  const ground = Array.from({ length: 19 }, (_, x) =>
+    Array.from({ length: 19 }, (_, z) => cell(x + 34, 71, z + 219, 'grass_block'))).flat();
+  for (const threats of [[], [{ type: 'minecraft:skeleton', distance: 12, pos: [31, 72, 228] }]]) {
+    let leaving = false;
+    const action = async (name, args) => {
+      if (name === 'observe') return { ...player, threats };
+      if (name === 'get_entities') return { entities: [dog] };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'get_blocks') {
+        if (threats.length) {
+          assert.equal(leaving, false);
+          throw keptCover;
+        }
+        assert.ok(leaving, 'Still checking places to wait without a meal for Mushroom');
+        return { cells: ground };
+      }
+      if (name === 'go_to') {
+        const [x, , z] = args.pos;
+        assert.ok(Math.hypot(x - bed[0], z - bed[2]) < Math.hypot(43 - bed[0], 228 - bed[2]));
+        throw leftForFood;
+      }
+      assert.fail(`Unexpected ${name}`);
+    };
+    const report = message => { leaving ||= message.includes('before dawn to find food'); };
+    await assert.rejects(returnToCampWithCompanion(action, dog.uuid, bed, [], { report }),
+      error => error === (threats.length ? keptCover : leftForFood));
+  }
+});
+
 test('the replacement kit brings wood and the original Mushroom back from the known timber site', async () => {
   const { restockQuarryWood } = await import('./expedition-eye-route.mjs');
   const bed = [0, 64, 0];

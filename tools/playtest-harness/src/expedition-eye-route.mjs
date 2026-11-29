@@ -278,10 +278,12 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
   report, regroupTrail = [], optionalDestination,
 } = {}) {
   let lastSeen;
+  let lastDog;
   let shortWalks = false;
   const protectCompanion = report && (async (player, { distance = 10, regroupOnly = false } = {}) => {
     const dogs = await action('get_entities', { type: DOG, radius: 128 });
     const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
+    lastDog = dog;
     if (dog) lastSeen = dog.pos;
     if (!dog || dog.distance > distance || Math.abs(dog.pos[1] - player.position.y) > 4) {
       shortWalks = true;
@@ -307,7 +309,15 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
   let start = await withCompanion(action, OVERWORLD, uuid);
   if (report && careReturnNeedsCover(start, bed)) {
     await report('It is getting dark before a long walk. Wait for daylight before travelling with Mushroom.');
-    await waitForDaylightRecovery(action, bed, report, { protectCompanion });
+    const resumeEarly = async player => {
+      if (!lastDog || lastDog.health > 6 || lastDog.distance > 6 || Math.abs(lastDog.pos[1] - player.position.y) > 3
+          || !player.onGround || player.inWater || player.health < 16
+          || player.threats?.some(threat => threat.distance < 18)
+          || dogMealCount(await action('get_inventory'))) return false;
+      await report('Mushroom is losing health without a meal. Continue before dawn to find food.');
+      return true;
+    };
+    await waitForDaylightRecovery(action, bed, report, { protectCompanion, resumeEarly });
     start = await withCompanion(action, OVERWORLD, uuid);
   }
   const camp = { x: bed[0] + 0.5, y: bed[1], z: bed[2] + 0.5 };

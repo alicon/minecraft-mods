@@ -297,7 +297,10 @@ existing quarry stairs before extending them. A return to camp takes priority
 when Mushroom or the player needs more care. The care checkpoint keeps the
 walked route from camp through the quarry entrance. After climbing out, the
 player can follow those surface waypoints home without retracing the later
-underground detour.
+underground detour. If Mushroom is nearby, has six health or less, and
+there is no food to give him, the pair can leave the overnight stop early.
+The player checks dry footing, their own health, and nearby hostiles before
+continuing toward camp and food.
 
 ```shell
 MUSHROOM_EXPEDITION_STATUS="$RUN_DIRECTORY/status" MUSHROOM_EXPEDITION_RESUME=1 \
