@@ -3119,6 +3119,24 @@ test('a hit while chopping starter wood abandons the trunk and retreats from the
   assert.ok(retreated);
 });
 
+test('a skeleton hit during a short retreat forces a new observation before scouting', async () => {
+  const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
+  const skeleton = { id: 5843, type: 'minecraft:skeleton', hostile: true, distance: 3.5, pos: [163.7, 87, 49.3] };
+  const player = { position: { x: 160.5, y: 86, z: 48.4 }, health: 16, onGround: true, threats: [skeleton] };
+  const floor = Array.from({ length: 9 }, (_, step) => cell(160 - step, 85, 48));
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [skeleton] };
+    if (name === 'get_blocks') return { cells: floor };
+    if (name === 'go_to') {
+      assert.ok(args.pos[0] < 160);
+      return { arrived: false, position: [160.41, 86, 48.7],
+        reason: 'interrupted: took damage from minecraft:skeleton #5843 (health 12.0)' };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await retreatFromNearbyMob(action, player, [], new Set()), true);
+});
+
 test('a wounded player keeps the retreat active through a pillager hit and restores the interrupt', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const pillager = { id: 2194, type: 'minecraft:pillager', pos: [11.5, 64, 0.5], distance: 11, hostile: true };

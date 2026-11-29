@@ -377,8 +377,11 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   const restoreInterrupt = pursuit && (await action('set_reflexes'))?.interruptOnDamage;
   if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: false });
   try {
-    if (await stepOut(action, player, visited, away, undefined, rejectedSteps, undefined, hazards,
-      pursuit ? 40 : 90)) return true;
+    let interruptedByDamage = false;
+    const moved = await stepOut(action, player, visited, away, undefined, rejectedSteps, undefined, hazards,
+      pursuit ? 40 : 90, { onBlocked: reason => { interruptedByDamage = reason.includes('took damage'); } });
+    // A hit can change health and footing even when the retreat barely moved.
+    if (moved || interruptedByDamage) return true;
   } finally {
     if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: true });
   }
