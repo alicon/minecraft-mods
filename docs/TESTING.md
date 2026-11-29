@@ -303,6 +303,8 @@ The player checks dry footing, their own health, and nearby hostiles before
 continuing toward camp and food.
 If the pair separates near camp, the return checks Mushroom's position after
 short steps through the rest of the approach, including after he catches up.
+On safe dry ground the player waits longer if Mushroom is visibly getting
+closer, so small climbs do not send the pair back down to regroup.
 
 ```shell
 MUSHROOM_EXPEDITION_STATUS="$RUN_DIRECTORY/status" MUSHROOM_EXPEDITION_RESUME=1 \

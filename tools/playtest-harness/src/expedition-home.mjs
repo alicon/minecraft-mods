@@ -1258,14 +1258,16 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
   if (!dog || dog.health < 9 || dog.distance > 18 || !safeToWait(player)
       || Math.abs(dog.pos[1] - player.position.y) > 4) return false;
   const stance = String(feet(player));
-  for (let check = 0; check <= 6; check++) {
+  let lastCheck = 6;
+  for (let check = 0; check <= lastCheck; check++) {
     const owner = await action('observe');
     if (!safeToWait(owner) || owner.dimension !== player.dimension || String(feet(owner)) !== stance) return false;
     const nearby = await action('get_entities', { type: DOG, radius: 24 });
     const original = nearby?.entities.find(entity => entity.uuid === dog.uuid);
     if (!original || original.health < 9 || original.distance > 18) return false;
     if (original.distance <= targetDistance && Math.abs(original.pos[1] - owner.position.y) <= 4) return true;
-    if (check < 6) await setTimeout(650);
+    if (check === 6 && original.distance <= dog.distance - 1.5) lastCheck = 12;
+    if (check < lastCheck) await setTimeout(650);
   }
   return false;
 }

@@ -2388,6 +2388,24 @@ test('the forager holds safe footing while the original dog catches up', async (
   assert.equal(await waitForForagingCompanion(action, threatened, dog), false);
 });
 
+test('the player stays on safe footing when Mushroom is still climbing closer', async () => {
+  const { waitForForagingCompanion } = await import('./expedition-home.mjs');
+  const owner = { inWorld: true, onGround: true, health: 20, threats: [],
+    position: { x: -2.5, y: 77, z: 152.7 }, dimension: 'minecraft:overworld' };
+  const dog = { uuid: 'original', health: 12, distance: 13.42, pos: [-2.45, 74, 139.62] };
+  const distances = [13.42, 13.36, 13.1, 12.7, 11.9, 11.5, 11.37, 9.6, 7.7, 5.8];
+  let samples = 0;
+  const action = async name => {
+    if (name === 'observe') return owner;
+    assert.equal(name, 'get_entities');
+    assert.ok(samples < distances.length, 'The player already saw Mushroom return');
+    const distance = distances[samples++];
+    return { entities: [{ ...dog, distance, pos: [-2.5, distance > 10 ? 75 : 77, 152.7 - distance] }] };
+  };
+  assert.equal(await waitForForagingCompanion(action, owner, dog, 6), true);
+  assert.equal(samples, distances.length);
+});
+
 test('the reserved recovery meal moves out of reach of automatic hotbar eating', async () => {
   const { packRecoveryMeal } = await import('./expedition-home.mjs');
   const actions = [];
