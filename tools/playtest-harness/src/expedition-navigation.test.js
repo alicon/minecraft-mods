@@ -33,6 +33,12 @@ test('camp placement and foot travel accept solid End terrain but reject the voi
   assert.deepEqual(dryWaypoint(rocks, [0, 65, 0], [], [3, 65, 0]), [2, 65, 0]);
 });
 
+test('an exposed diamond vein is firm footing for a dry approach', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const floor = [cell(0, 5, 0, 'stone'), cell(1, 5, 0, 'deepslate_diamond_ore'), cell(2, 5, 0, 'diamond_ore')];
+  assert.deepEqual(dryWaypoint(floor, [0, 6, 0], [], [2, 6, 0], 'surface'), [2, 6, 0]);
+});
+
 test('an icebound spawn can walk toward timber over the frozen river', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const floor = [cell(16, 62, 0, 'ice'), cell(15, 62, 0, 'ice'),
