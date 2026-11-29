@@ -285,7 +285,10 @@ If a stair support blocks the view of ore directly below it, the player aims
 at the exposed side and checks the crosshair before swinging.
 After a meal when it is safe to keep mining, the player checks and retraces the
 existing quarry stairs before extending them. A return to camp takes priority
-when Mushroom or the player needs more care.
+when Mushroom or the player needs more care. The care checkpoint keeps the
+walked route from camp through the quarry entrance. After climbing out, the
+player can follow those surface waypoints home without retracing the later
+underground detour.
 
 ```shell
 MUSHROOM_EXPEDITION_STATUS="$RUN_DIRECTORY/status" MUSHROOM_EXPEDITION_RESUME=1 \

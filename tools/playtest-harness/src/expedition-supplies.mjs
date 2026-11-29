@@ -1044,7 +1044,7 @@ async function runExpedition(start, stage) {
         await waitForDaylightRecovery(action, checkpoint.camp.bed, message => narrate('Decision', message));
       },
     };
-    policy.tendCompanion = async ({ inQuarry = false } = {}) => {
+    policy.tendCompanion = async ({ inQuarry = false, quarryEntrance } = {}) => {
       if (inQuarry) {
         await narrate('Objective', 'Offer Mushroom a carried meal at the quarry landing.');
       } else {
@@ -1064,7 +1064,13 @@ async function runExpedition(start, stage) {
       const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 24 });
       const dog = dogs?.entities.find(entity => entity.uuid === checkpoint.dog);
       const returnToCamp = afterMeal.timeOfDay >= 10_500 || afterMeal.health < 14 || !(dog?.health >= 9);
-      if (returnToCamp) checkpoint.returningAfterCare = true;
+      if (returnToCamp) {
+        checkpoint.returningAfterCare = true;
+        if (quarryEntrance) {
+          const trail = campOutboundTrail(await recentActions(), checkpoint.camp.bed, { through: quarryEntrance });
+          if (trail.length && campTrail(trail)) checkpoint.careReturnTrail = trail;
+        }
+      }
       if (saveProgress) await writeCheckpoint(checkpoint);
       await narrate('Result', 'The original Mushroom ate one portion.'
         + (returnToCamp ? ' Returning to camp.' : ' Continuing from here.'));
@@ -1074,7 +1080,9 @@ async function runExpedition(start, stage) {
       const bed = checkpoint.camp.bed;
       const trace = await recentActions();
       const trail = checkpoint.careReturnTrail ?? campOutboundTrail(trace, bed);
-      await narrate('Objective', 'Get the original Mushroom safely back to camp before looking for more iron.');
+      await narrate('Objective', checkpoint.careReturnTrail?.length
+        ? 'Follow the recorded surface route to camp with the original Mushroom.'
+        : 'Get the original Mushroom safely back to camp before looking for more iron.');
       const { owner, dog } = await returnToCampWithCompanion(action, checkpoint.dog, bed, trail, {
         report: message => narrate('Decision', message, 15_000),
         regroupTrail: companionRegroupTrail(trace, checkpoint.dog),

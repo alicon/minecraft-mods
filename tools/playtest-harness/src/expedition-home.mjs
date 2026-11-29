@@ -2388,9 +2388,10 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       const dogStatus = await policy.checkCompanion(player, !stairs.length);
       if (dogStatus === 'regrouped') continue;
       if (dogStatus === 'care') {
+        const quarryEntrance = stairs[0];
         // A carried meal can avoid sending the player up the quarry and back to the same dog.
         const localReturn = stairs.length && dogMealCount(inventory) > 0
-          ? await policy.tendCompanion({ inQuarry: true }) : undefined;
+          ? await policy.tendCompanion({ inQuarry: true, quarryEntrance }) : undefined;
         if (localReturn === false) continue;
         const paused = stairs.length && quarryLanding ? { stairs: [...stairs], landing: quarryLanding } : undefined;
         if (stairs.length) {
@@ -2398,7 +2399,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
           stairs.length = 0;
           await policy.saveQuarry?.([]);
         }
-        if (localReturn ?? await policy.tendCompanion()) {
+        if (localReturn ?? await policy.tendCompanion({ quarryEntrance })) {
           if (paused) {
             const afterCare = await action('observe');
             if (afterCare?.inWorld && !afterCare.dead && afterCare.onGround && !afterCare.inWater) {

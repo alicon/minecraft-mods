@@ -2907,8 +2907,9 @@ test('daylight feeding reuses the quarry while a care trip home takes priority',
         if (cared) throw endpoint;
         return 'care';
       },
-      tendCompanion: async () => {
+      tendCompanion: async ({ quarryEntrance } = {}) => {
         assert.deepEqual(position, entry);
+        assert.deepEqual(quarryEntrance, entry, 'Keep the surface entrance available after clearing the mining route');
         position = carePosition;
         cared = true;
         return returnHome;
