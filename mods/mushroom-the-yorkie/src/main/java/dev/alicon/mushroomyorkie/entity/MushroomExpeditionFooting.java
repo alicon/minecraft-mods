@@ -8,11 +8,27 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
-final class MushroomExpeditionFooting {
+public final class MushroomExpeditionFooting {
 	private static final double SAFE_DROP = 3.0D;
 	private static final double COLLISION_EPSILON = 1.0E-4D;
 
 	private MushroomExpeditionFooting() {
+	}
+
+	/** Finds dry footing near the owner in the destination, or returns null if the dog should stay behind. */
+	public static Vec3 findOwnerTravelLanding(ServerLevel destination, MushroomYorkieEntity dog, BlockPos owner) {
+		for (BlockPos pos : BlockPos.withinManhattan(owner, 3, 1, 3)) {
+			if (!pos.equals(owner) && destination.hasChunkAt(pos)
+					&& destination.getWorldBorder().isWithinBounds(pos)
+					&& !destination.getBlockState(pos).is(Blocks.NETHER_PORTAL)
+					&& standable(destination, dog, pos)) {
+				return Vec3.atBottomCenterOf(pos);
+			}
+		}
+		// A narrow portal room may leave only the owner's tile. Portal cooldown
+		// gives the dog time to walk clear if that tile is itself a portal.
+		return destination.getWorldBorder().isWithinBounds(owner) && standable(destination, dog, owner)
+				? Vec3.atBottomCenterOf(owner) : null;
 	}
 
 	static boolean standable(ServerLevel level, MushroomYorkieEntity dog, BlockPos pos) {
