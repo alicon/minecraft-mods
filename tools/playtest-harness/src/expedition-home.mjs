@@ -1979,6 +1979,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let triedRest = false;
   let nightRetreats = 0;
   let waitedForDaylight = false;
+  let triedShoreCrossing = false;
   for (let approach = 0; approach < 36;) {
     let player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health > 0, 'The player did not survive regrouping');
@@ -2069,7 +2070,25 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       && await cutScoutingFoothold(action, stopped, { anchor: target, rejectedClimbs, allowCeiling: true });
     if (walked || cut) {
       blocked = 0;
-    } else if (++blocked >= 4) {
+      continue;
+    }
+    if (++blocked >= 2 && !triedShoreCrossing && dog && player.timeOfDay < 12_000) {
+      const shore = stopped ?? await action('observe');
+      if (shore?.onGround && !shore.inWater && shore.health >= 14
+          && !shore.threats?.some(threat => threat.distance <= 16)) {
+        triedShoreCrossing = true;
+        if (await swimToDryGround(action, shore, true, dog.pos)) {
+          blocked = 0;
+          visited.length = 0;
+          rejected.clear();
+          waypointIndex = undefined;
+          continue;
+        }
+        // A swim that stops short can still leave the player off the ledge.
+        continue;
+      }
+    }
+    if (blocked >= 4) {
       if (waypointIndex < 0) break;
       waypointIndex = -1;
       blocked = 0;

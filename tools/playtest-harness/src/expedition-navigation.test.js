@@ -1895,6 +1895,36 @@ test('regrouping on a known trail takes short steps before a distant creeper can
   assert.equal(together.distance, 6);
 });
 
+test('the owner leaves a dead-end dry ledge by swimming to a verified bank toward Mushroom', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 12, pos: [72.5, 63, 114.5] };
+  const river = [cell(81, 62, 114), cell(80, 62, 114, 'water'), cell(79, 62, 114, 'water'),
+    cell(78, 62, 114, 'water'), cell(77, 62, 114), cell(76, 62, 114)];
+  let drySurveys = 0;
+  let pulses = 0;
+  const action = async (name, args) => {
+    const x = [81.5, 80.5, 77.5][pulses];
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: pulses !== 1, inWater: pulses === 1, air: 300,
+        dimension: 'minecraft:overworld', health: 17, timeOfDay: 20, position: { x, y: pulses === 1 ? 62.8 : 63, z: 114.5 } };
+      case 'get_entities': return { entities: [{ ...dog, distance: Math.abs(dog.pos[0] - x) }] };
+      case 'get_blocks':
+        if (args.size[0] === 23) drySurveys++;
+        return { cells: river };
+      case 'move':
+        assert.equal(args.forward, true);
+        assert.ok(Math.abs(args.yaw - 90) < 1);
+        assert.equal(args.jump, pulses === 1);
+        pulses++;
+        return {};
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).uuid, dog.uuid);
+  assert.equal(drySurveys, 2);
+  assert.equal(pulses, 2);
+});
+
 test('repeated nighttime retreats use a reachable bed before resuming the reunion', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', health: 12, pos: [15.5, 64, 0.5] };
