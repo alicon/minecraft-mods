@@ -2043,6 +2043,30 @@ export async function shelterUnderRangedFire(action, player, { report, waitThrou
   return true;
 }
 
+async function descendRegroupCanopy(action, player, dog, visited, rejected) {
+  if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.health < 14
+      || player.position.y - dog.pos[1] <= 3 || player.threats?.some(threat => threat.distance <= 8)) return false;
+  const center = feet(player);
+  const [x, y, z] = center;
+  const area = await action('get_blocks', { center, size: [23, 15, 23], format: 'json' });
+  if (!area || area.stats?.unloadedChunks) return false;
+  const tree = /_(?:leaves|log)$/;
+  if (!area.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && tree.test(cell.b))) return false;
+  const [dogX, dogY, dogZ] = dog.pos;
+  const initialDistance = Math.hypot(player.position.x - dogX, player.position.y - dogY, player.position.z - dogZ);
+  const landings = area.cells.filter(cell => {
+    if (!hasDrySupport(cell.b) || tree.test(cell.b) || cell.y + 1 >= y) return false;
+    const heightGap = Math.abs(cell.y + 1 - dogY);
+    const distance = Math.hypot(cell.x + 0.5 - dogX, heightGap, cell.z + 0.5 - dogZ);
+    return (heightGap <= 3 && distance <= 6) || distance <= initialDistance - 2;
+  })
+    .map(cell => [cell.x, cell.y + 1, cell.z]);
+  if (!landings.length) return false;
+  // Temporary tree footing is useful only when the same route reaches firm ground.
+  return stepOut(action, player, visited, undefined, undefined, rejected, undefined, undefined, 45,
+    { volume: area, exactTargets: landings });
+}
+
 export async function regroupExpeditionCompanion(action, uuid, lastPosition, trail = [], { quarryTrail = [] } = {}) {
   const distanceFrom = (first, second) => Math.hypot(...first.map((value, axis) => value - second[axis]));
   const findDog = async () => (await action('get_entities', { type: DOG, radius: 128 }))?.entities
@@ -2163,7 +2187,10 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     const uphill = nearby && target[1] - here[1] >= 2;
     const ground = uphill ? 'uphill' : waypointIndex >= 0 || nearby ? 'elevation' : 'surface';
     visited.push(here);
-    const walked = await stepOut(action, player, visited, target, ground, rejected, undefined, undefined, pacedApproach ? 12 : 90);
+    let walked = await stepOut(action, player, visited, target, ground, rejected, undefined, undefined, pacedApproach ? 12 : 90);
+    if (!walked && !pacedApproach && dog && player.position.y - dog.pos[1] > 3) {
+      walked = await descendRegroupCanopy(action, await action('observe'), dog, visited, rejected);
+    }
     // The foothold below the companion must stay intact while cutting a way up.
     const stopped = !walked && uphill && !pacedApproach ? await action('observe') : undefined;
     const cut = stopped?.inWorld && !stopped.dead && lastPosition[1] - Math.floor(stopped.position.y) >= 4
