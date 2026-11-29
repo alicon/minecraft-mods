@@ -275,7 +275,7 @@ export function companionRegroupTrail(trace, uuid) {
 }
 
 export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
-  report, regroupTrail = [], optionalDestination,
+  report, regroupTrail = [], quarryTrail, optionalDestination,
 } = {}) {
   const camp = { x: bed[0] + 0.5, y: bed[1], z: bed[2] + 0.5 };
   let lastSeen;
@@ -298,7 +298,7 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
         return true;
       }
       await report('Lost contact with the original Mushroom. Regroup before continuing the return.');
-      const together = await regroupExpeditionCompanion(action, uuid, lastSeen ?? regroupTrail[0], regroupTrail);
+      const together = await regroupExpeditionCompanion(action, uuid, lastSeen ?? regroupTrail[0], regroupTrail, { quarryTrail });
       lastSeen = together.pos;
       await report('The original Mushroom is back within reach.');
       return true;

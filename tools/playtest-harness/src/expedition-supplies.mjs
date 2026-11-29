@@ -1129,13 +1129,14 @@ async function runExpedition(start, stage) {
         await narrate('Result', 'Reached the camp workbench with the earned iron and the original Mushroom.');
       }
     };
-    policy.returnForTools = async planks => {
+    policy.returnForTools = async (planks, quarryTrail) => {
       const bed = checkpoint.camp.bed;
       const trace = await recentActions();
       await narrate('Objective', 'Return to the camp workbench with Mushroom for a replacement pickaxe.');
       await returnToCampWithCompanion(action, checkpoint.dog, bed, campOutboundTrail(trace, bed), {
         report: message => narrate('Decision', message, 15_000),
         regroupTrail: companionRegroupTrail(trace, checkpoint.dog),
+        quarryTrail,
       });
       const packFieldWood = canPackFieldWorkbench(await action('observe'))
         && !(await action('get_inventory')).slots.some(stack => stack.id === 'minecraft:crafting_table');

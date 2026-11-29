@@ -2011,7 +2011,7 @@ export async function shelterUnderRangedFire(action, player, { report, waitThrou
   return true;
 }
 
-export async function regroupExpeditionCompanion(action, uuid, lastPosition, trail = []) {
+export async function regroupExpeditionCompanion(action, uuid, lastPosition, trail = [], { quarryTrail = [] } = {}) {
   const distanceFrom = (first, second) => Math.hypot(...first.map((value, axis) => value - second[axis]));
   const findDog = async () => (await action('get_entities', { type: DOG, radius: 128 }))?.entities
     .find(entity => entity.uuid === uuid && entity.health > 0);
@@ -2103,6 +2103,24 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     nightRetreats = 0;
     assert.ok(player.health >= 8 || !player.threats?.some(threat => threat.distance <= retreatRange),
       'The player became unsafe during regrouping');
+    if (quarryTrail.length && player.onGround && player.health >= 14) {
+      const stair = quarryTrail.findIndex(point => String(point) === String(here));
+      const dogStair = quarryTrail.findIndex(point => String(point) === String(lastPosition.map(Math.floor)));
+      const next = quarryTrail[stair + 1];
+      if (stair >= 0 && dogStair > stair && next && here[1] - next[1] >= 0 && here[1] - next[1] <= 1
+          && Math.abs(here[0] - next[0]) + Math.abs(here[2] - next[2]) === 1
+          && !rejected.has(dryStepKey(here, next))) {
+        const view = await action('get_blocks', { center: here, size: [5, 7, 5], format: 'json' });
+        if (view && !view.stats?.unloadedChunks && quarryLandingIsClear(view.cells, next)
+            && await reachQuarryLanding(action, next, here[1] - next[1])) {
+          blocked = 0;
+          continue;
+        }
+        // The move may have stopped partway. Reobserve before another route is attempted.
+        rejected.add(dryStepKey(here, next));
+        continue;
+      }
+    }
     const target = trail[waypointIndex] ?? lastPosition;
     const nearby = Math.hypot(here[0] - target[0], here[2] - target[2]) <= 8;
     const uphill = nearby && target[1] - here[1] >= 2;
@@ -2364,7 +2382,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       const inventory = await action('get_inventory');
       const { wood, planksNeeded } = quarryCraftingSupplies(inventory);
       if (wood < planksNeeded) {
-        await policy.returnForTools(quarryCraftingSupplies(inventory, true).planksNeeded);
+        await policy.returnForTools(quarryCraftingSupplies(inventory, true).planksNeeded, avoidColumns);
         const workbench = await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' });
         if (workbench?.cells?.some(block => block.b === 'minecraft:crafting_table')) toolTable = table;
       }

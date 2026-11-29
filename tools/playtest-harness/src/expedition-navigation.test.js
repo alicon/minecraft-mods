@@ -2060,6 +2060,36 @@ test('regrouping on a known trail takes short steps before a distant creeper can
   assert.equal(together.distance, 6);
 });
 
+test('regrouping retraces each recorded stair through a tight downhill quarry turn', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const stairs = [[-271, 33, -77], [-270, 32, -77], [-270, 31, -76], [-270, 30, -75],
+    [-269, 29, -75], [-268, 28, -75], [-267, 27, -75], [-266, 26, -75]];
+  const dog = { uuid: 'original', health: 12, pos: [-265.5, 26, -74.5] };
+  const cells = stairs.map(([x, y, z]) => cell(x, y - 1, z, 'stone'));
+  let index = 1;
+  const landings = [];
+  const action = async (name, args) => {
+    const [x, y, z] = stairs[index];
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 7300,
+        position: { x: x + 0.5, y, z: z + 0.5 } };
+      case 'get_entities': return { entities: [{ ...dog,
+        distance: Math.hypot(dog.pos[0] - x - 0.5, dog.pos[1] - y, dog.pos[2] - z - 0.5) }] };
+      case 'get_blocks': return { cells };
+      case 'go_to':
+        if (String(args.pos) !== String(stairs[index + 1])) {
+          return { arrived: false, position: [x + 0.5, y, z + 0.5], reason: 'timed out at the quarry bend' };
+        }
+        index++;
+        landings.push(args.pos);
+        return { arrived: true, position: stairs[index] };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos, [], { quarryTrail: stairs })).uuid, dog.uuid);
+  assert.deepEqual(landings, stairs.slice(2, 5));
+});
+
 test('the owner leaves a dead-end dry ledge by swimming to a verified bank toward Mushroom', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', health: 12, pos: [72.5, 63, 114.5] };
