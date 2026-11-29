@@ -2478,6 +2478,41 @@ test('the player shovels the supported grass beside a furnace screened by leaves
   assert.deepEqual(broken, [leaves[0], grass, furnace]);
 });
 
+test('packing a low furnace clears the supported birch log on the sightline', async () => {
+  const { recoverPlacedFurnace } = await import('./expedition-home.mjs');
+  const furnace = [-69, 68, -157];
+  const log = [-69, 68, -156];
+  const pickaxe = { id: 'minecraft:stone_pickaxe', slot: 2, maxDamage: 131 };
+  const broken = [];
+  let mainHand = pickaxe;
+  let pickedUp = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': return {};
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, position: { x: -68.46, y: 68, z: -154.7 },
+          crosshair: broken.length ? { pos: furnace, block: 'minecraft:furnace' }
+            : { pos: log, block: 'minecraft:birch_log' } };
+      case 'get_blocks': return { cells: [cell(-69, 67, -156, 'dirt')] };
+      case 'get_inventory': return { slots: pickedUp ? [pickaxe, { id: 'minecraft:furnace', count: 1 }] : [pickaxe], mainHand };
+      case 'select_slot':
+        mainHand = args.slot === pickaxe.slot ? pickaxe : undefined;
+        return { mainHand };
+      case 'break_block':
+        assert.equal(mainHand, broken.length ? pickaxe : undefined);
+        broken.push(args.pos);
+        return { broken: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, furnace);
+        pickedUp = true;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await recoverPlacedFurnace(action, furnace), true);
+  assert.deepEqual(broken, [log, furnace]);
+});
+
 test('the player steps onto dry ground beside Mushroom before packing the camp furnace', async () => {
   const { recoverPlacedFurnace } = await import('./expedition-home.mjs');
   const furnace = [252, 83, 149];

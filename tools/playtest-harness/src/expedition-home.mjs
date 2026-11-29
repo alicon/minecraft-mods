@@ -1538,12 +1538,13 @@ async function recoverLowFurnaceFace(action, furnace, player) {
     pitch: -Math.atan2(fy + 0.45 - (y + 1.62), Math.hypot(dx, dz)) * 180 / Math.PI };
   const hit = await aimAtBlock(action, aim);
   if (hit?.block === FURNACE && String(hit.pos) === String(furnace)) return breakVisible(action, furnace, aim);
-  if (hit?.block !== 'minecraft:grass_block') return null;
-  const [gx, gy, gz] = hit.pos;
+  if (!/^minecraft:(?:grass_block|\w+_log)$/.test(hit?.block ?? '')) return null;
+  const [blockX, blockY, blockZ] = hit.pos;
   const [px, py, pz] = feet(player);
-  if (gy !== py || gy !== fy || (gx === px && gz === pz) || Math.abs(gx - fx) + Math.abs(gz - fz) !== 1) return null;
-  const ground = await action('get_blocks', { center: [gx, gy - 1, gz], size: [3, 3, 3], format: 'json' });
-  const footing = ground?.cells?.find(cell => cell.x === gx && cell.y === gy - 1 && cell.z === gz);
+  if (blockY !== py || blockY !== fy || (blockX === px && blockZ === pz)
+      || Math.abs(blockX - fx) + Math.abs(blockZ - fz) !== 1) return null;
+  const ground = await action('get_blocks', { center: [blockX, blockY - 1, blockZ], size: [3, 3, 3], format: 'json' });
+  const footing = ground?.cells?.find(cell => cell.x === blockX && cell.y === blockY - 1 && cell.z === blockZ);
   if (!hasDrySupport(footing?.b) || ground.stats?.unloadedChunks
       || ground.cells.some(cell => /:(?:water|lava|powder_snow|fire|soul_fire|sand|red_sand|gravel)$/.test(cell.b))) return null;
   if (!(await breakVisible(action, hit.pos, aim))?.broken) return null;
@@ -1576,7 +1577,7 @@ export async function recoverPlacedFurnace(action, furnace) {
     } else if (hit?.pos && /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block ?? '')
         && (await breakVisible(action, hit.pos))?.broken) {
       removal = await breakVisible(action, furnace, undefined, clearLeaves);
-    } else if (hit?.block === 'minecraft:grass_block' || /_leaves$/.test(hit?.block ?? '')) {
+    } else if (hit?.block === 'minecraft:grass_block' || /_(?:leaves|log)$/.test(hit?.block ?? '')) {
       removal = await recoverLowFurnaceFace(action, furnace, player);
     }
   }
