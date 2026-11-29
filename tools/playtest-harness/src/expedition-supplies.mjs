@@ -700,8 +700,9 @@ async function runExpedition(start, stage) {
         assert.ok(blockPosition(pos), 'Invalid recorded camp');
       }
     }
+    const maxRecordedStairs = MAX_IRON_QUARRY_STEPS + Number(checkpoint.quarryLanding === undefined);
     assert.ok(checkpoint.quarry === undefined
-      || (Array.isArray(checkpoint.quarry) && checkpoint.quarry.length <= MAX_IRON_QUARRY_STEPS && checkpoint.quarry.every(blockPosition)),
+      || (Array.isArray(checkpoint.quarry) && checkpoint.quarry.length <= maxRecordedStairs && checkpoint.quarry.every(blockPosition)),
     'Invalid recorded quarry path');
     assert.ok(checkpoint.quarryLanding === undefined || blockPosition(checkpoint.quarryLanding), 'Invalid recorded landing');
     assert.ok(checkpoint.firstIronHome === undefined || checkpoint.firstIronHome === true, 'Invalid first iron return');

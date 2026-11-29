@@ -3138,9 +3138,40 @@ test('daylight feeding reuses the quarry while a care trip home takes priority',
       saveQuarry: async (stairs, at, reenter) => saves.push([[...stairs], at, Boolean(reenter)]),
     }), error => error === endpoint);
     assert.deepEqual(walks, expectedWalks);
-    assert.deepEqual(saves, returnHome ? [[[], undefined, false]]
-      : [[[], undefined, false], [[entry], landing, true], [[entry], landing, false]]);
+    assert.deepEqual(saves, returnHome ? [[[entry, landing], undefined, false], [[], undefined, false]]
+      : [[[entry, landing], undefined, false], [[entry], landing, true], [[entry], landing, false]]);
   }
+});
+
+test('a handoff during companion care climbs from the current stair without going deeper', async () => {
+  const { earnIronKit } = await import('./expedition-home.mjs');
+  const entrance = [0, 66, 0];
+  const middle = [1, 65, 0];
+  const landing = [2, 64, 0];
+  const pickaxe = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const reachedSurface = new Error('Reached the next companion check');
+  const walks = [];
+  const saves = [];
+  let position = middle;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      const [x, y, z] = position;
+      return { inWorld: true, onGround: true, health: 20, food: 20, gameTime: 120,
+        position: { x: x + 0.5, y, z: z + 0.5 } };
+    }
+    if (name === 'get_inventory') return { slots: [pickaxe], mainHand: pickaxe };
+    assert.equal(name, 'go_to');
+    position = args.pos;
+    walks.push(position);
+    return { arrived: true, position };
+  };
+  await assert.rejects(earnIronKit(action, () => assert.fail('No ore to smelt'), { bed: [-20, 66, 0] }, {
+    resumeQuarry: [entrance, middle, landing],
+    checkCompanion: async () => { throw reachedSurface; },
+    saveQuarry: async route => { saves.push([...route]); },
+  }), error => error === reachedSurface);
+  assert.deepEqual(walks, [entrance]);
+  assert.deepEqual(saves, [[]]);
 });
 
 test('a new dry quarry stair keeps the iron search going after repeated care turns', async () => {

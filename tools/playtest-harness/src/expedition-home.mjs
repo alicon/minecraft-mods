@@ -2393,7 +2393,14 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     } else if (policy.reenterQuarry && landing) {
       await reopenQuarry(policy.resumeQuarry, landing);
     } else {
-      await leaveQuarry(action, policy.resumeQuarry, policy);
+      const route = policy.resumeQuarry;
+      const here = player?.onGround && !player.inWater ? String(feet(player)) : undefined;
+      const stair = route.findIndex(pos => String(pos) === here);
+      if (stair >= 0) {
+        await leaveQuarry(action, route.slice(0, stair), policy);
+      } else if (landing || player?.position?.y < route[0][1]) {
+        await leaveQuarry(action, route, policy);
+      }
       await policy.saveQuarry?.([]);
     }
   }
@@ -2489,7 +2496,9 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
         if (stairs.length) {
           await leaveQuarry(action, stairs, policy);
           stairs.length = 0;
-          await policy.saveQuarry?.([]);
+          // Regrouping for a meal can lead back down the quarry. Keep the exit
+          // route until care finishes, with no mining landing to resume from.
+          await policy.saveQuarry?.(paused ? [...paused.stairs, paused.landing] : []);
         }
         if (localReturn ?? await policy.tendCompanion({ quarryEntrance })) {
           if (paused) {
@@ -2502,6 +2511,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
                 await leaveQuarry(action, paused.stairs.slice(0, stair), policy);
               }
             }
+            await policy.saveQuarry?.([]);
           }
           await policy.returnAfterCare();
         } else if (paused) {
