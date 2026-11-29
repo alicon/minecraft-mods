@@ -1286,7 +1286,7 @@ export async function forageExpeditionMeal(action, {
     forageStart = feet(player);
     sighting = await seekExpeditionFood(action, player, visited, rejectedSteps, attempts, searchToward, sighting);
   }
-  return Boolean(nearbyCompanion && dogMealCount(await action('get_inventory')) >= minimum);
+  return dogMealCount(await action('get_inventory')) >= minimum;
 }
 
 export async function waitForForagingCompanion(action, player, dog, targetDistance = 8) {

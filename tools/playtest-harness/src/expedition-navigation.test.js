@@ -1912,6 +1912,32 @@ test('a recovery forage keeps the chicken collected through ordinary play', asyn
   assert.ok(hunted && collected);
 });
 
+test('foraging keeps the meal picked up on the final search attempt', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const drop = { id: 12, item: { id: 'minecraft:beef' }, distance: 2, pos: [2, 64, 0] };
+  let round = 0;
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        round++;
+        return { slots: collected ? [{ id: drop.item.id, count: 1 }] : [] };
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, position: { x: 0, y: 64, z: 0 } };
+      case 'get_entities': return { entities: round === 28 ? [drop] : [] };
+      case 'get_blocks': return { cells: [] };
+      case 'go_to':
+        assert.equal(args.entityId, drop.id);
+        collected = true;
+        return { arrived: false };
+      default: assert.fail(name);
+    }
+  };
+  const stocked = await forageExpeditionMeal(action);
+  assert.ok(collected);
+  assert.equal(stocked, true);
+});
+
 test('foraging from a ridge follows dry steps toward livestock in the valley', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const sheep = { id: 11, type: 'minecraft:sheep', distance: 14, pos: [7, 112, 0] };
