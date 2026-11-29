@@ -45,7 +45,8 @@ const resume = process.env.MUSHROOM_EXPEDITION_RESUME === '1';
 const blockedStrike = process.env.MUSHROOM_EXPEDITION_STAGE === 'defense'
   && process.env.MUSHROOM_EXPEDITION_DEFENSE_BLOCKER === '1';
 const startingStatus = blockedStrike ? 'defense-config' : 'ready';
-assert.equal(await readFile(statusFile, 'utf8'), resume ? 'held' : startingStatus, 'The disposable expedition is not in the expected state');
+let nativeStatus = await readFile(statusFile, 'utf8');
+assert.equal(nativeStatus, resume ? 'held' : startingStatus, 'The disposable expedition is not in the expected state');
 const ownerFile = join(dirname(statusFile), 'controller-owner');
 const launchOwner = process.env.MUSHROOM_EXPEDITION_CONTROLLER_OWNER;
 if (launchOwner) {
@@ -1465,6 +1466,7 @@ function verifiedDeathSite(player, checkpoint) {
 
 async function reportStatus(status) {
   await replaceFile(statusFile, status);
+  nativeStatus = status;
 }
 
 async function awaitNativeProof(file, expected, failure) {
@@ -1533,7 +1535,8 @@ async function maybeSaveCampaign(player) {
       || player.dimension !== OVERWORLD || player.inWater || player.health < 14
       || player.threats?.some(threat => threat.distance <= 12)) return;
   const now = Date.now();
-  if (!campaignSaveDue(milestone, savedCampaignMilestone, now - campaignSavedAt, CAMPAIGN_SAVE_INTERVAL)) return;
+  // The native game services save requests only after recovery reports ready.
+  if (!campaignSaveDue(milestone, savedCampaignMilestone, now - campaignSavedAt, CAMPAIGN_SAVE_INTERVAL, nativeStatus)) return;
   if (milestone === attemptedCampaignMilestone && now < retryCampaignSaveAt) return;
   attemptedCampaignMilestone = milestone;
   retryCampaignSaveAt = now + Math.min(10_000, CAMPAIGN_SAVE_INTERVAL);

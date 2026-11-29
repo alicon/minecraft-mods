@@ -17,11 +17,19 @@ test('the first iron return and Overworld Nether departure each receive a checkp
   assert.equal(iron, 'iron');
   assert.equal(ironHome, 'iron-home');
   assert.equal(nether, 'nether');
-  assert.equal(campaignSaveDue(ironHome, iron, 1, interval), true);
-  assert.equal(campaignSaveDue(ironHome, ironHome, interval, interval), true);
-  assert.equal(campaignSaveDue(nether, ironHome, 1, interval), true);
-  assert.equal(campaignSaveDue(nether, nether, interval, interval), false);
-  assert.equal(campaignSaveDue(campaignMilestone({ phase: 'end-dragon' }), nether, interval, interval), false);
+  assert.equal(campaignSaveDue(ironHome, iron, 1, interval, 'ready'), true);
+  assert.equal(campaignSaveDue(ironHome, ironHome, interval, interval, 'ready'), true);
+  assert.equal(campaignSaveDue(nether, ironHome, 1, interval, 'ready'), true);
+  assert.equal(campaignSaveDue(nether, nether, interval, interval, 'ready'), false);
+  assert.equal(campaignSaveDue(campaignMilestone({ phase: 'end-dragon' }), nether, interval, interval, 'ready'), false);
+});
+
+test('an overdue checkpoint waits for the native ready state during gear recovery', async () => {
+  const { campaignSaveDue } = await import('./expedition-checkpoint.mjs');
+  const interval = 15 * 60_000;
+  assert.equal(campaignSaveDue('iron', 'stone', interval, interval, 'resuming'), false);
+  assert.equal(campaignSaveDue('iron', 'stone', interval, interval, 'held'), false);
+  assert.equal(campaignSaveDue('iron', 'stone', interval, interval, 'ready'), true);
 });
 
 test('an old launcher does not fail the world after a controller takes over', {

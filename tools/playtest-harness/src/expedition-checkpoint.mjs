@@ -5,6 +5,7 @@ export function campaignMilestone({ phase, firstIronHome } = {}) {
   if (CAMPAIGN_SAVE_PHASES.includes(phase)) return phase;
 }
 
-export function campaignSaveDue(milestone, lastSaved, elapsed, interval) {
-  return Boolean(milestone && (milestone !== lastSaved || (milestone !== 'nether' && elapsed >= interval)));
+export function campaignSaveDue(milestone, lastSaved, elapsed, interval, nativeStatus) {
+  return nativeStatus === 'ready'
+    && Boolean(milestone && (milestone !== lastSaved || (milestone !== 'nether' && elapsed >= interval)));
 }
