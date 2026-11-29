@@ -2606,6 +2606,29 @@ test('regrouping retraces each recorded stair through a tight downhill quarry tu
   assert.deepEqual(landings, stairs.slice(2, 5));
 });
 
+test('a visible Mushroom high above the quarry exit draws the player uphill before they are eight blocks across', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const player = { position: { x: 80.54, y: 38, z: 189.5 }, health: 20, onGround: true,
+    inWorld: true, timeOfDay: 10_526, threats: [] };
+  const dog = { uuid: 'original', pos: [79.33, 50, 198.57], health: 12, distance: 15.09 };
+  const floor = [cell(80, 37, 189, 'stone'), cell(80, 38, 188, 'stone'),
+    cell(79, 36, 189, 'stone'), cell(79, 35, 190, 'stone')];
+  const enteredStair = new Error('Stopped at the first observed ascent');
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities: [dog] };
+    if (name === 'get_blocks') return { cells: floor };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, [80, 39, 188], 'The player took the stairs descending away from Mushroom');
+      throw enteredStair;
+    }
+    assert.fail(name);
+  };
+  const formerTrail = [[80, 39, 188], [79, 37, 189]];
+  await assert.rejects(regroupExpeditionCompanion(action, dog.uuid, dog.pos, formerTrail),
+    error => error === enteredStair);
+});
+
 test('a regroup that finally reaches the quarry stairs can finish the descent', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const stairs = [[7, 64, 212], [7, 63, 213], [6, 62, 213], [5, 61, 215], [4, 60, 215],

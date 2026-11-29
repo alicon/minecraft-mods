@@ -2327,8 +2327,13 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       }
     }
     const target = trail[waypointIndex] ?? lastPosition;
-    const nearby = Math.hypot(here[0] - target[0], here[2] - target[2]) <= 8;
-    const uphill = nearby && target[1] - here[1] >= 2;
+    const lateral = Math.hypot(here[0] - target[0], here[2] - target[2]);
+    const rise = target[1] - here[1];
+    const nearby = lateral <= 8;
+    // A quarry exit can still be well below the dog. Look for a nearby
+    // ascent before following the cave back downhill to close the gap.
+    const belowDog = waypointIndex < 0 && dog && lateral <= 16 && rise >= 4;
+    const uphill = rise >= 2 && (nearby || belowDog);
     const ground = uphill ? 'uphill' : waypointIndex >= 0 || nearby ? 'elevation' : 'surface';
     visited.push(here);
     const volume = await action('get_blocks', { center: here, size: [23, 15, 23], format: 'json' });
