@@ -46,6 +46,16 @@ test('an icebound spawn can walk toward timber over the frozen river', async () 
   assert.deepEqual(dryWaypoint(floor, [16, 63, 0], [], [12, 63, 0], 'surface'), [13, 63, 0]);
 });
 
+test('a badlands spawn can follow its solid colored terracotta shelf', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const shelf = [
+    cell(0, 88, 0, 'light_gray_terracotta'), cell(1, 88, 0, 'light_gray_terracotta'),
+    cell(2, 88, 0, 'orange_terracotta'), cell(3, 88, 0, 'red_terracotta'),
+    cell(2, 89, 1, 'terracotta'), cell(2, 90, 1, 'terracotta'),
+  ];
+  assert.deepEqual(dryWaypoint(shelf, [0, 89, 0], [], [3, 89, 0], 'surface'), [3, 89, 0]);
+});
+
 test('a water exit follows the surface around a cliff to a dry supporting block', async () => {
   const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
   const basin = [cell(0, 59, 0, 'water'), cell(0, 60, 0, 'water'), cell(0, 61, 0, 'water'), cell(0, 62, 0, 'water'),
