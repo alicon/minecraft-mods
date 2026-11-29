@@ -500,6 +500,41 @@ test('a false drop warning can only nudge onto the verified one-block quarry sta
   }
 });
 
+test('the wool scout keeps the flock bearing briefly when the next scan loses sight of it', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const ridge = Array.from({ length: 48 }, (_, index) => cell(index, 63, 0, 'stone'));
+  const sheep = { id: 72, type: 'minecraft:sheep', pos: [68.5, 64, 0.5], distance: 68 };
+  let x = 0;
+  let walks = 0;
+  let lastScanHadSheep = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: walks >= 3 ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20,
+        position: { x: x + 0.5, y: 64, z: 0.5 } };
+      case 'get_entities':
+        assert.equal(args.type, 'sheep');
+        lastScanHadSheep = walks === 0;
+        return { entities: lastScanHadSheep ? [sheep] : [] };
+      case 'get_blocks': {
+        const meadow = Array.from({ length: 12 }, (_, index) => cell(x, 63, index + 1, 'grass_block'));
+        return { cells: [...meadow, ...ridge.filter(block => Math.abs(block.x - x) <= 11)] };
+      }
+      case 'go_to': {
+        assert.ok(args.pos[0] > x && args.pos[2] === 0,
+          `Retain the observed bearing after ${walks} walks: ${x},0 → ${args.pos}`);
+        assert.equal(lastScanHadSheep, walks === 0);
+        x = args.pos[0];
+        walks++;
+        return { arrived: true, position: [x + 0.5, 64, 0.5] };
+      }
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, () => assert.fail('The flock has a dry approach')), 'white');
+  assert.equal(walks, 3);
+});
+
 test('an empty early-game food reserve can reroute the search toward a distant pig', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, health: 20, food: 6, position: { x: 0.5, y: 64, z: 0.5 } };

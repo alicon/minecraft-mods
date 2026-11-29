@@ -572,6 +572,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
   let detour;
   let shelter;
   let dyeTarget;
+  let sheepSighting;
   let shelterSteps = 0;
   let stalls = 0;
   let walksWithoutTarget = 0;
@@ -664,6 +665,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
           && await shelterUnderRangedFire(action, player, { report: reportScouting, waitThroughNight: true })) {
         await reportScouting?.('Reached daylight in the shelter. Resuming the wool search.');
         detour = undefined;
+        sheepSighting = undefined;
         stalls = 0;
         continue;
       }
@@ -678,6 +680,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     };
     const nearby = await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
     const sheep = nearby.entities.find(entity => canPursue(entity, 8));
+    if (sheep) sheepSighting = sheep.distance > 6 ? { pos: sheep.pos, expires: round + 6 } : undefined;
     let target = sheep;
     if (!meal && player.food <= 15) {
       const { entities } = await action('get_entities', { radius: 24, max: 64 });
@@ -724,13 +727,19 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
         detour = scoutingDetour(scoutingTrail);
         if (detour) {
           if (target) deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
+          sheepSighting = undefined;
           scoutingTrail.length = 0;
           await reportScouting?.('The route keeps returning to the same ground. Retracing a dry way out before resuming the search.');
           continue;
         }
       }
     }
-    const next = target === sheep ? 'No sheep nearby. Looking for open grassland.'
+    // A flock can leave the next scan while the player crosses a ridge. Its
+    // last position can guide dry walking, but only a fresh entity can be hunted.
+    const lastSeen = !target && sheepSighting?.expires >= round
+      && Math.hypot(...tile.map((axis, index) => axis - sheepSighting.pos[index])) > 6 ? sheepSighting.pos : undefined;
+    const next = lastSeen ? 'Lost sight of the sheep. Following dry ground toward the last sighting.'
+      : target === sheep ? 'No sheep nearby. Looking for open grassland.'
       : flower === target ? 'Looking for dye to make the wool match.'
         : 'Looking for food before continuing the wool search.';
     await reportScouting?.(sheep && target === sheep
@@ -738,12 +747,14 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     visited.push(tile);
     let terrain = here.position.y >= 96 ? 'downhill' : 'grass';
     if (target) terrain = target === flower || Math.abs(target.pos[1] - here.position.y) > 8 ? 'elevation' : undefined;
+    if (lastSeen) terrain = 'surface';
     const routeChoice = chooseRoute && (sheep && target === sheep
-      || !target && walksWithoutTarget >= SCOUT_WALKS_BEFORE_ROUTE_CHOICE);
-    const moved = await stepOut(action, here, visited, target?.pos, terrain, rejectedSteps,
+      || !target && !lastSeen && walksWithoutTarget >= SCOUT_WALKS_BEFORE_ROUTE_CHOICE);
+    const moved = await stepOut(action, here, visited, target?.pos ?? lastSeen, terrain, rejectedSteps,
       routeChoice ? chooseRoute : undefined, undefined, 90, { leaveCanopy });
-    if (target || routeChoice) walksWithoutTarget = 0;
+    if (target || lastSeen || routeChoice) walksWithoutTarget = 0;
     else if (moved) walksWithoutTarget++;
+    if (lastSeen && !moved) sheepSighting = undefined;
     if (moved || await leaveCanopy(here)) {
       stalls = 0;
     } else {
