@@ -13,6 +13,7 @@ PASSED = re.compile(r"Expedition Survival ([\w-]+) passed: dog=(\S+) owner=(\S+)
 REOPENED = re.compile(r"Expedition Survival ([\w-]+) reopened: dog=(\S+) owner=(\S+)")
 SEED = re.compile(r"Expedition Survival ready: seed=(-?\d+)")
 START = re.compile(r"Run \| Started the Survival controller\. Stage ([\w-]+), policy (\w+)\.")
+CLIENT_TASK_FAILED = re.compile(r"^> Task :mushroom-the-yorkie:runClientGameTest FAILED$", re.MULTILINE)
 BEDROCK_LINE = re.compile(
     r"^\[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}):(\d{3}) (?:WARN|ERROR)] "
     r"\[Scripting] MUSHROOM_(PLAY_\w+|TEST_FAIL) (\{.*\})"
@@ -146,7 +147,7 @@ def summarize(path):
     assisted |= reattachments > actions["controller_resume_started"]
     same_dog_after_reopen = bool(passed and reopened and passed.groups() == reopened.groups())
     native_finished = "BUILD SUCCESSFUL" in game_log
-    native_failed = "BUILD FAILED" in game_log
+    native_failed = "BUILD FAILED" in game_log or bool(CLIENT_TASK_FAILED.search(game_log))
     verified_expedition = (same_dog_after_reopen and passed.group(1) == "expedition"
                            and (path / "native-end-victory").is_file())
     return {

@@ -71,6 +71,16 @@ class ExpeditionComparisonTests(unittest.TestCase):
         self.assertEqual(result["requestsWithUnknownCost"], 1)
         self.assertIsNone(result["reportedCostPerWinUsd"])
 
+    def test_native_task_failure_in_windows_stdout_counts_for_reported_spend(self):
+        rules = self.make_run("rules", self.winning_log)
+        jev = self.make_run("jev", "> Task :mushroom-the-yorkie:runClientGameTest FAILED\n",
+                            [{"policy": "jev", "chosen": "a", "costUsd": 0.02}], stopped_reason="No reachable wood")
+        self.assertTrue(jev["nativeClientFailed"])
+        result = API["compare_policies"]([rules, jev])["pairedByRevision"]["verified-build"]["jev"]
+        self.assertEqual(result["terminalAttempts"], 1)
+        self.assertEqual(result["reportedCostOnTerminalAttemptsUsd"], 0.02)
+        self.assertIsNone(result["reportedCostPerWinUsd"])
+
     def test_a_failed_attempt_can_verify_meals_and_report_a_controller_stop(self):
         meal = {"action": "companion_meal_consumed", "dog": "original"}
         rules = self.make_run("rules", "BUILD FAILED\n", [meal], stopped_reason="Ran out of provisions")
