@@ -3543,6 +3543,82 @@ test('the first earned ingot funds a shield before scouting for the rest of the 
   assert.equal(slots.find(stack => stack.id === shield)?.slot, 40);
 });
 
+test('the miner crafts an iron pickaxe from earned ore on a safe return to camp', async () => {
+  const { earnIronKit } = await import('./expedition-home.mjs');
+  const pick = 'minecraft:iron_pickaxe';
+  const iron = 'minecraft:raw_iron';
+  const ingot = 'minecraft:iron_ingot';
+  const fuel = 'minecraft:coal';
+  const furnace = 'minecraft:furnace';
+  const table = 'minecraft:crafting_table';
+  const slots = [
+    { id: iron, count: 3, slot: 0 }, { id: fuel, count: 1, slot: 1 },
+    { id: furnace, count: 1, slot: 2 }, { id: 'minecraft:oak_planks', count: 4, slot: 3 },
+    { id: 'minecraft:stick', count: 2, slot: 4 }, { id: 'minecraft:shield', count: 1, slot: 40 },
+  ];
+  const crafted = [];
+  const nextScoutingPass = new Error('The controller resumed scouting');
+  let held;
+  let placed;
+  let furnaceAt;
+  let crosshair;
+  let smelting;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots, mainHand: held };
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, food: 20, position: { x: 0.5, y: 1, z: 0.5 }, crosshair };
+      case 'get_blocks':
+        if (args.size[1] === 5) {
+          return { cells: [cell(0, 0, 0), cell(2, 0, 0), cell(0, 0, 2),
+            ...(furnaceAt ? [cell(...furnaceAt, 'furnace')] : [])] };
+        }
+        throw nextScoutingPass;
+      case 'select_slot':
+        held = slots.find(item => item.slot === args.slot);
+        return { mainHand: held };
+      case 'place_block':
+        placed = held.id;
+        if (placed === furnace) furnaceAt = args.pos;
+        held.count--;
+        return { placed: true, blockAtPos: placed };
+      case 'interact_block': return { screenOpened: placed === table ? 'CraftingScreen' : 'FurnaceScreen' };
+      case 'get_container':
+        return { type: furnace, containerId: 1, slots: smelting ? [{ id: ingot, count: 3, section: 'result' }] :
+          slots.map(stack => ({ ...stack, section: 'player' })) };
+      case 'transfer_items':
+        if (args.item === fuel) smelting = true;
+        if (args.item === ingot) slots.push({ id: ingot, count: args.count, slot: slots.length });
+        else slots.find(stack => stack.id === args.item).count -= args.count;
+        return { moved: args.count };
+      case 'look':
+        if (String(args.at) === String(furnaceAt)) crosshair = { pos: furnaceAt, block: furnace };
+        return {};
+      case 'break_block':
+        assert.equal(held?.id, pick);
+        assert.deepEqual(args.pos, furnaceAt);
+        return { broken: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, furnaceAt);
+        slots.find(stack => stack.id === furnace).count++;
+        return { arrived: true };
+      case 'stop': return {};
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const craft = async (item, amount) => {
+    crafted.push(item);
+    assert.equal(amount, 1);
+    if (item === pick) slots.find(stack => stack.id === ingot).count -= 3;
+    slots.push({ id: item, count: amount, slot: slots.length, ...(item === pick ? { maxDamage: 250 } : {}) });
+  };
+  await assert.rejects(earnIronKit(action, craft, { bed: [0, 1, 0] }), error => error === nextScoutingPass);
+  assert.deepEqual(crafted, [table, pick]);
+  assert.equal(slots.find(stack => stack.id === iron)?.count, 0);
+  assert.equal(slots.find(stack => stack.id === pick)?.count, 1);
+  assert.equal(slots.find(stack => stack.id === furnace)?.count, 1);
+});
+
 test('a dry destination across water routes around the shore', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const blocks = [

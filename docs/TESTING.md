@@ -456,7 +456,9 @@ shield in the offhand, and returns to the same seated Mushroom. The server
 checks the mined ore, the player's return above the stair, the equipped
 shield, and the original dog's owner and sit order. In a longer expedition,
 the player can use its first iron for a shield and pack the furnace before
-scouting again for the rest of the kit. Collecting ore or reaching a new dry
+scouting again for the rest of the kit. A safe return to camp with enough
+earned iron also lets it craft a pickaxe and take it back to the quarry.
+Collecting ore, crafting an upgrade, or reaching a new dry
 quarry stair renews the search's stall budget. Retracing known stairs and
 companion care alone leave that budget unchanged.
 

@@ -34,8 +34,9 @@ const MAX_IRON_TURNS = 760;
 const COAL = 'minecraft:coal';
 const CHARCOAL = 'minecraft:charcoal';
 const SHIELD = 'minecraft:shield';
+const IRON_PICKAXE = 'minecraft:iron_pickaxe';
 const IRON_RECIPES = [
-  ['minecraft:iron_pickaxe', 3], ['minecraft:bucket', 3], [SHIELD, 1],
+  [IRON_PICKAXE, 3], ['minecraft:bucket', 3], [SHIELD, 1],
 ];
 const SWORDS = TOOL_TIERS.map(tier => `minecraft:${tier}_sword`);
 const ARCHER = /:(?:skeleton|stray|bogged|parched|pillager)$/;
@@ -2338,7 +2339,8 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   };
   const reopenQuarry = async (route, landing) => {
     const stock = await action('get_inventory');
-    if (!stock.slots.some(stack => stack.id === STONE_PICKAXE && durability(stack) > 8) && count(stock, COBBLESTONE) >= 3) {
+    if (!stock.slots.some(stack => [IRON_PICKAXE, STONE_PICKAXE].includes(stack.id) && durability(stack) > 8)
+        && count(stock, COBBLESTONE) >= 3) {
       await makePickaxe([...route, landing]);
       await policy.reportScouting?.('Replaced a worn stone pickaxe. Returning to the known quarry stairs.');
     }
@@ -2428,11 +2430,12 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     }
     if (wanted.size && !count(inventory, COAL) && !count(inventory, CHARCOAL)) wanted.add('minecraft:coal_ore');
     if (!wanted.size) break;
-    const picks = inventory.slots.filter(stack => stack.id === STONE_PICKAXE);
+    const picks = inventory.slots.filter(stack => [IRON_PICKAXE, STONE_PICKAXE].includes(stack.id));
     const usablePicks = picks.filter(pick => durability(pick) > 8);
-    const usable = usablePicks.length > 0;
-    if (usable && (inventory.mainHand?.id !== STONE_PICKAXE || durability(inventory.mainHand) <= 8)) {
-      await hold(action, STONE_PICKAXE);
+    const preferredPick = usablePicks.find(pick => pick.id === IRON_PICKAXE) ?? usablePicks[0];
+    const usable = Boolean(preferredPick);
+    if (usable && (inventory.mainHand?.id !== preferredPick.id || durability(inventory.mainHand) <= 8)) {
+      await hold(action, preferredPick.id);
     }
     const player = await action('observe');
     if (!stairs.length && await retreatFromNearbyMob(action, player, visited, rejectedSteps)) continue;
@@ -2514,20 +2517,26 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       foodSighting = await seekExpeditionFood(action, player, visited, rejectedSteps, foodAttempts, undefined, foodSighting);
       continue;
     }
-    const shield = plan.recipes.find(([item]) => item === SHIELD);
-    if (shield && (!stairs.length || resumedWithIron || misses >= 6)
+    const ingots = count(inventory, IRON_INGOT);
+    const rawIron = count(inventory, RAW_IRON);
+    const shield = ingots + rawIron > 0 && plan.recipes.find(([item]) => item === SHIELD);
+    const atCamp = !stairs.length && Math.hypot(...feet(player).map((axis, index) => axis - bed[index])) <= 6;
+    const pickaxe = atCamp && plan.recipes.find(([item, cost]) => item === IRON_PICKAXE && ingots + rawIron >= cost);
+    const earlyRecipe = shield || pickaxe;
+    if (earlyRecipe && (!stairs.length || resumedWithIron || misses >= 6)
         && player.onGround && !player.inWater && player.health >= 14
-        && !player.threats?.some(threat => threat.distance <= 8)
-        && (count(inventory, IRON_INGOT) || count(inventory, RAW_IRON))) {
+        && !player.threats?.some(threat => threat.distance <= 8)) {
       if (stairs.length) {
         await leaveQuarry(action, stairs, policy);
         stairs.length = 0;
         await policy.saveQuarry?.([]);
         continue;
       }
-      await craftIronKit(action, craft, [shield], Math.min(requiredOre, count(inventory, RAW_IRON)),
-        inventory, visited, true);
+      const ore = shield ? Math.min(requiredOre, rawIron) : Math.max(0, earlyRecipe[1] - ingots);
+      await craftIronKit(action, craft, [earlyRecipe], ore, inventory, visited, true);
+      if (!shield) await policy.reportScouting?.('Crafted an iron pickaxe at camp from the ore we brought back.');
       plan = ironKitPlan(await action('get_inventory'), policy);
+      lastProgress = attempt + 1;
       misses = 0;
       continue;
     }
@@ -2693,7 +2702,7 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   const planks = tablePlanks + Number(needsFuel);
   await ensurePlanks(action, craft, planks);
   const sticks = recipes.reduce((total, [item]) => total + (
-    item === 'minecraft:iron_pickaxe' ? 2 : item === 'minecraft:iron_sword' ? 1 : 0), 0);
+    item === IRON_PICKAXE ? 2 : item === 'minecraft:iron_sword' ? 1 : 0), 0);
   if (sticks && count(await action('get_inventory'), 'minecraft:stick') < sticks) {
     await ensurePlanks(action, craft, planks + 2);
     await craft('minecraft:stick', 4);
@@ -2701,16 +2710,18 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   if (needsCharcoal && !(await action('get_inventory')).slots.some(stack => stack.id.endsWith('_log'))) {
     assert.ok(await harvestReachableLog(action), 'Could not collect a reachable log for charcoal');
   }
+  let furnace;
   if (ore) {
-    const furnace = await placeBeside(action, FURNACE);
+    furnace = await placeBeside(action, FURNACE);
     await action('interact_block', { pos: furnace });
     if (needsCharcoal) await makeExpeditionCharcoal(action);
     const plank = burnsPlank && (await action('get_inventory')).slots.find(stack => stack.id.endsWith('_planks'));
     if (burnsPlank) assert.ok(plank, 'Need a plank to smelt the first raw iron');
     await smeltExpeditionIron(action, ore, plank ? plank.id : fuel);
     await action('stop', { closeScreen: true });
-    if (packFurnace) {
+    if (packFurnace && hasShieldRecipe) {
       assert.ok(await recoverPlacedFurnace(action, furnace), 'Could not pack the furnace after smelting the first iron');
+      furnace = undefined;
     }
   }
   if (!recipes.length) return;
@@ -2722,4 +2733,7 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   }
   await action('stop', { closeScreen: true });
   if (hasShieldRecipe) await equipExpeditionShield(action);
+  if (packFurnace && furnace) {
+    assert.ok(await recoverPlacedFurnace(action, furnace), 'Could not pack the furnace after crafting with the earned iron');
+  }
 }
