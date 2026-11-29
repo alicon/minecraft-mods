@@ -266,7 +266,9 @@ An interrupted iron quarry retains its grounded steps. The resumed controller
 can continue from the verified landing or use the recorded route to climb out.
 If water blocks the next stair, the controller can cut one level turn when
 the observed floor also permits a dry descent beyond it. The turn becomes
-part of the return route.
+part of the return route. It checks for water beyond a downhill landing and
+swims to verified dry footing after a fall. If the recorded stairs are
+disconnected, it looks for a dry route to open ground at the entrance height.
 When an old exit has missing support, the player can place carried blocks from
 an observed dry ledge. If Mushroom occupies the build space, the player can
 choose a neighboring foothold. A quarry that ends

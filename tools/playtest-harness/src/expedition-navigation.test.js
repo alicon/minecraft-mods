@@ -1946,6 +1946,58 @@ test('a verified flat quarry exit can finish a short move after a false drop war
   assert.ok(nudged);
 });
 
+for (const [description, connected, surfaceY] of [
+  ['climbs from the bank along connected dry ground', true],
+  ['holds at a bank disconnected from the old stairs', false],
+  ['takes another route to the surface when the old stairs are across water', false, 64],
+]) {
+  test(`a quarry exit ${description}`, async () => {
+    const { climbQuarry } = await import('./expedition-home.mjs');
+    const target = connected ? [2, 64, 0] : [5, 66, 0];
+    const wet = { inWorld: true, health: 20, air: 300, inWater: true, onGround: false,
+      position: { x: 0.5, y: 62.2, z: 0.5 } };
+    const bank = { ...wet, inWater: false, onGround: true, position: { x: 1.5, y: 63, z: 0.5 } };
+    const floor = [cell(0, 61, 0, 'water'), cell(0, 62, 0, 'water'),
+      cell(1, 62, 0, 'stone'), cell(2, 63, 0, 'stone')];
+    let current = wet;
+    const moves = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return current;
+        case 'get_blocks': return { cells: floor };
+        case 'move':
+          moves.push(args);
+          current = bank;
+          return {};
+        case 'go_to':
+          assert.ok(!current.inWater && current.onGround, 'Find dry footing before trying to climb');
+          assert.ok(connected || surfaceY, 'The dry bank has no route back to the stairs');
+          assert.deepEqual(args.pos, [2, 64, 0]);
+          current = { ...bank, position: { x: 2.5, y: 64, z: 0.5 } };
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await climbQuarry(action, target, undefined, surfaceY), connected);
+    assert.deepEqual(moves, [{ yaw: -90, forward: true, jump: true, ticks: 14 }]);
+    assert.equal(current.position.y, connected || surfaceY ? 64 : 63);
+  });
+}
+
+test('a quarry exits away from a cliff when the checked stair ends above water', async () => {
+  const { quarryStep } = await import('./expedition-navigation.mjs');
+  const start = [149, 65, -88];
+  const east = [150, 64, -88];
+  const south = [149, 64, -87];
+  const terrain = [
+    cell(150, 63, -88, 'stone'), cell(150, 64, -88, 'dirt'),
+    cell(149, 63, -87, 'stone'), cell(149, 64, -87, 'dirt'),
+    cell(151, 62, -88, 'water'),
+  ];
+  assert.deepEqual(quarryStep(terrain, start, undefined, []).landing, south);
+  assert.deepEqual(quarryStep([...terrain, cell(151, 63, -88, 'stone')], start, undefined, []).landing, east);
+});
+
 test('a recorded quarry exit can cut a raised dirt path from a backed stair', async () => {
   const { climbQuarry } = await import('./expedition-home.mjs');
   const target = [47, 70, 10];

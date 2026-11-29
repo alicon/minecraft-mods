@@ -253,6 +253,10 @@ export function quarryStep(cells, [x, y, z], bed, walked,
     for (const drop of drops) {
       const landing = [tx, y - drop, tz];
       if (rejected?.has(String(landing)) || !quarryBlock(at([tx, y - drop - 1, tz]), masonry)) continue;
+      // The native walk can carry the player past its landing while airborne.
+      const ahead = at([tx + dx, landing[1] - 1, tz + dz]);
+      if (!masonry && drop && !hasDrySupport(ahead)
+          && [ahead, at([tx + dx, landing[1] - 2, tz + dz])].some(block => QUARRY_HAZARD.test(block ?? ''))) continue;
       // A head-height plant may already leave enough room to move.
       const height = Array.from({ length: drop + 2 }, (_, index) => y + 1 - index);
       const clear = height.map(by => [tx, by, tz]).filter(pos =>
@@ -291,6 +295,14 @@ export function quarryLandingIsClear(cells, [x, y, z], masonry = false) {
   const at = (by) => cells.find(cell => cell.x === x && cell.y === by && cell.z === z)?.b;
   return quarryBlock(at(y - 1), masonry) && gap(at(y)) && gap(at(y + 1))
     && !cells.some(cell => cell.y >= y - 1 && QUARRY_HAZARD.test(cell.b));
+}
+
+export function quarrySurfaceLandings(cells, minimumY, surveyedCeiling) {
+  const blocks = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  return cells.filter(({ x, y, z, b }) => y + 1 >= minimumY && y + 4 <= surveyedCeiling
+      && hasDrySupport(b) && !/_(?:leaves|log)$/.test(b)
+      && [1, 2, 3, 4].every(height => gap(blocks.get(String([x, y + height, z])))))
+    .map(({ x, y, z }) => [x, y + 1, z]);
 }
 
 export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(),

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import {
   buildingSpotsWithGroundCover, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, nearbyBuildingSpots,
-  missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, SCOUTING_ROCK,
+  missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
   uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { cookExpeditionMutton, makeExpeditionCharcoal, smeltExpeditionIron } from './expedition-furnace.mjs';
@@ -1787,14 +1787,46 @@ async function rebuildQuarryExit(action, player, pos) {
   return false;
 }
 
-export async function climbQuarry(action, pos, chooseEscape) {
+export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
   const visited = [];
   const rejectedSteps = new Set();
+  let returnedFromWater = false;
   for (let attempt = 0; attempt < 8; attempt++) {
+    let before = await action('observe');
+    if (!before?.inWorld || before.dead || before.health < 8) return false;
+    if (before.inWater) {
+      if (!await swimToDryGround(action, before)) return false;
+      before = await action('observe');
+      if (!before?.inWorld || before.dead || !before.onGround || before.inWater || before.health < 8) return false;
+      returnedFromWater = true;
+    } else if (before.onGround === false) {
+      await setTimeout(125);
+      continue;
+    }
+    if (returnedFromWater) {
+      const here = feet(before);
+      if (String(here) === String(pos)) return true;
+      if (Number.isFinite(surfaceY) && before.position.y >= surfaceY) return false;
+      const size = [35, 25, 35];
+      const volume = await action('get_blocks', { center: here, size, format: 'json' });
+      if (!volume || volume.stats?.unloadedChunks) return false;
+      // The nearest bank can be across the water from the original stairs.
+      visited.push(here);
+      let targets = [pos];
+      if (Number.isFinite(surfaceY) && !dryWaypoint(volume.cells, here, visited,
+        undefined, 'elevation', rejectedSteps, undefined, targets)) {
+        targets = quarrySurfaceLandings(volume.cells, surfaceY, here[1] + Math.floor(size[1] / 2));
+      }
+      if (!targets.length) return false;
+      if (!await stepOut(action, before, visited, undefined, 'elevation', rejectedSteps,
+        undefined, undefined, 35, { volume, exactTargets: targets })) return false;
+      continue;
+    }
     const result = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 35 });
     if (result?.arrived && await settleOnDryStep(action, pos)) return true;
     const player = await action('observe');
     if (!player?.inWorld || player.dead || player.health < 8) return false;
+    if (player.inWater || player.onGround === false) continue;
     if (attempt < 2 && result?.arrived && player.position.y < pos[1]
         && await rebuildQuarryExit(action, player, pos)) return true;
     if (result?.reason?.includes('drop of more than 3 blocks')
@@ -1846,17 +1878,22 @@ export async function climbQuarry(action, pos, chooseEscape) {
     visited.push(here);
     await stepOut(action, player, visited, pos, false, rejectedSteps);
   }
-  return false;
+  return returnedFromWater && await settleOnDryStep(action, pos);
 }
 
 async function leaveQuarry(action, stairs, { chooseEscape, waitForCoaching }) {
   const entry = stairs[0];
-  for (const pos of [...stairs].reverse()) {
-    if (await climbQuarry(action, pos, chooseEscape)) continue;
+  const reachedSurface = async () => {
     const player = await action('observe');
-    if (player?.onGround && player.position.y >= entry[1]) return;
-    if (await waitForCoaching?.({ reason: 'Quarry exit blocked', target: pos })
-      && await climbQuarry(action, pos, chooseEscape)) continue;
+    return player?.onGround && !player.inWater && player.position.y >= entry[1];
+  };
+  for (const pos of [...stairs].reverse()) {
+    if (await climbQuarry(action, pos, chooseEscape, entry[1])) continue;
+    if (await reachedSurface()) return;
+    if (await waitForCoaching?.({ reason: 'Quarry exit blocked', target: pos })) {
+      if (await climbQuarry(action, pos, chooseEscape, entry[1])) continue;
+      if (await reachedSurface()) return;
+    }
     throw new Error('Could not find a safe way back up the quarry stairs');
   }
 }
