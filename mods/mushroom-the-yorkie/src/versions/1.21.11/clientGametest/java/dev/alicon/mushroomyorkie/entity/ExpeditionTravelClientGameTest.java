@@ -38,11 +38,23 @@ public final class ExpeditionTravelClientGameTest implements FabricClientGameTes
 				sleepWithUnloadedCompanion(context);
 			} else if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_UNATTENDED_PORTAL_ONLY"))) {
 				unattendedNetherPortal(context);
+			} else if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_TRAIL_WARNING_ONLY"))) {
+				trailWarning(context);
 			} else {
 				travelAndReopen(context);
 			}
 		} finally {
 			context.runOnClient(client -> client.options.pauseOnLostFocus = pauseOnLostFocus);
+		}
+	}
+
+	private static void trailWarning(ClientGameTestContext context) {
+		try (var world = context.worldBuilder().create()) {
+			world.getClientWorld().waitForChunksRender();
+			var server = world.getServer();
+			var ownerId = context.computeOnClient(client -> client.player.getUUID());
+			var dogId = adoptAfterSleep(context, server, ownerId);
+			ExpeditionTrailWarningClientScenario.crossAndWiden(context, server, ownerId, dogId);
 		}
 	}
 

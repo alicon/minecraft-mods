@@ -57,6 +57,12 @@ Prefix the same command with `MUSHROOM_EXPEDITION_UNATTENDED_PORTAL_ONLY=1`
 to check Nether portal contact while the owner remains nearby. The original
 dog must stay in the Overworld, then cross when the owner walks through.
 
+Prefix it with `MUSHROOM_EXPEDITION_TRAIL_WARNING_ONLY=1` to check the visual
+and audio warning in the Java client. The owner walks across a one-block-wide
+bridge. The fixture checks for one action-bar warning and one bark while the
+original dog waits on the bank. It widens the bridge and verifies that the
+same living dog follows. The fixture captures the warning and the reunion.
+
 For Bedrock, build the add-on and run the expedition fixtures with the official
 Bedrock Dedicated Server archive.
 
