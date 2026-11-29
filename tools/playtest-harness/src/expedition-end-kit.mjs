@@ -139,19 +139,23 @@ async function forageCombatKit(action, uuid, config, report) {
   throw new Error('Could not earn the bow materials, arrow supplies, and rations for the End');
 }
 
-async function fillExpeditionBuckets(action, wanted) {
+export async function fillExpeditionBuckets(action, wanted, { nearbyOnly = false } = {}) {
   const visited = [];
   const rejected = new Set();
   const tried = new Set();
-  for (let attempt = 0; attempt < 64 && wanted > 0; attempt++) {
+  const attempts = nearbyOnly ? 1 : 64;
+  for (let attempt = 0; attempt < attempts && wanted > 0; attempt++) {
     const player = await action('observe');
+    if (nearbyOnly && (!player?.onGround || player.inWater || player.health < 14
+        || player.threats?.some(threat => threat.distance <= 12))) return false;
     assert.ok(player?.inWorld && !player.dead && player.health >= 10, 'Could not safely reach water');
-    if (await retreatFromNearbyMob(action, player, visited, rejected)) continue;
+    if (!nearbyOnly && await retreatFromNearbyMob(action, player, visited, rejected)) continue;
     let candidates = [];
     // Use a smaller cube first. A broad scan can fill the result limit with
     // distant lower water before it reaches a pool beside the player.
-    for (const radius of [6, 14, 32]) {
+    for (const radius of nearbyOnly ? [6] : [6, 14, 32]) {
       const scan = await action('scan_blocks', { blocks: ['water'], radius, max: 256, waterSourcesOnly: true });
+      if (nearbyOnly && !scan?.waterSourcesOnly) return false;
       assert.ok(scan?.waterSourcesOnly, 'End preparations require the bridge with native water source filtering');
       candidates = (scan.matches.find(match => match.name === 'minecraft:water')?.positions ?? [])
         .filter(pos => !tried.has(String(pos)) && Math.abs(pos[1] - player.position.y) < 6);
@@ -164,12 +168,13 @@ async function fillExpeditionBuckets(action, wanted) {
       tried.add(String(water));
       continue;
     }
+    if (nearbyOnly) return false;
     visited.push(feet(player));
     if (!await stepOut(action, player, visited, water, 'surface', rejected, undefined, undefined, 50) && water) {
       tried.add(String(water));
     }
   }
-  assert.equal(wanted, 0, 'Could not fill the carried water buckets before entering the End');
+  return wanted === 0;
 }
 
 async function cookRations(action, craft, needed) {
@@ -223,7 +228,8 @@ export async function prepareEndCombatKit(action, craft, uuid, report = async ()
     }
   }
   await cookRations(action, craft, needs.food);
-  if (needs.water) await fillExpeditionBuckets(action, needs.water);
+  if (needs.water) assert.ok(await fillExpeditionBuckets(action, needs.water),
+    'Could not fill the carried water buckets before entering the End');
   await withCompanion(action, OVERWORLD, uuid);
   const packed = endKitNeeds(await action('get_inventory'), config.arrows, config.rations);
   assert.ok(!packed.bow && !packed.batches && !packed.sword && !packed.food && !packed.water && !packed.blocks,

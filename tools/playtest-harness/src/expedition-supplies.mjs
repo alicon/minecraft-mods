@@ -18,7 +18,7 @@ import { reachEndIslandSurface } from './expedition-end-route.mjs';
 import { blazePowderCount, craftBlazePowder, earnBlazeRods } from './expedition-blaze-rods.mjs';
 import { clearGeneratedCrystals, readCrystalProgress, shootEndCrystal } from './expedition-end-crystals.mjs';
 import { fightEndDragon, recallAndExitEnd, recallEndCompanion } from './expedition-dragon-fight.mjs';
-import { prepareEndCombatKit } from './expedition-end-kit.mjs';
+import { fillExpeditionBuckets, prepareEndCombatKit } from './expedition-end-kit.mjs';
 import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom } from './expedition-end-entry.mjs';
 import { earnEnderPearls } from './expedition-pearls.mjs';
 import {
@@ -1280,7 +1280,15 @@ async function runExpedition(start, stage) {
       ? 'Find a fortress, shelter Mushroom, and earn blaze rods for the stronghold supply.'
       : 'Make a dry Nether round trip with Mushroom.');
     const work = huntBlazes ? exit => bringBlazeRods(checkpoint.dog, exit, powderNeeded) : undefined;
-    await netherRoundTrip(action, checkpoint.dog, hold, () => prepareNetherPortal(action, craft, checkpoint.camp), start.dimension, work);
+    const preparePortal = async () => {
+      const { slots } = await action('get_inventory');
+      if (!slots.some(stack => stack.id === 'minecraft:water_bucket') && slots.some(stack => stack.id === 'minecraft:bucket')
+          && await fillExpeditionBuckets(action, 1, { nearbyOnly: true })) {
+        await narrate('Result', 'Filled a bucket from a nearby water source before leaving to scout the portal.');
+      }
+      return prepareNetherPortal(action, craft, checkpoint.camp);
+    };
+    await netherRoundTrip(action, checkpoint.dog, hold, preparePortal, start.dimension, work);
     if (huntBlazes) {
       checkpoint.phase = 'nether-returned';
       if (saveProgress) await writeCheckpoint(checkpoint);

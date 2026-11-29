@@ -65,3 +65,33 @@ test('the expedition fills its second bucket even when water and stacked empties
     async () => {}, { arrows: 4, rations: 2 });
   assert.equal(slots.filter(stack => stack.id === 'minecraft:water_bucket').length, 2);
 });
+
+test('overworld departure can fill one reachable source without turning it into a new scouting trip', async () => {
+  const { fillExpeditionBuckets } = await import('./expedition-end-kit.mjs');
+  for (const source of [[2, 63, 0], [5, 63, 0]]) {
+    const inventory = { selectedSlot: 1, slots: [stack('bucket', 1, 2)] };
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
+          health: 20, position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 6000 };
+        case 'scan_blocks':
+          assert.equal(args.radius, 6);
+          assert.equal(args.waterSourcesOnly, true);
+          return { waterSourcesOnly: true, matches: [{ name: 'minecraft:water', positions: [source] }] };
+        case 'get_inventory': return { ...inventory, slots: [...inventory.slots] };
+        case 'select_slot':
+          inventory.selectedSlot = args.slot;
+          return { mainHand: inventory.slots.find(item => item.slot === args.slot) };
+        case 'look':
+          assert.deepEqual(args.at, source);
+          return {};
+        case 'use_item':
+          inventory.slots[0] = stack('water_bucket', 1, 2);
+          return { success: true };
+        default: assert.fail(`Unexpected scouting action ${name}`);
+      }
+    };
+    assert.equal(await fillExpeditionBuckets(action, 1, { nearbyOnly: true }), source[0] === 2);
+    assert.equal(inventory.slots[0].id, source[0] === 2 ? 'minecraft:water_bucket' : 'minecraft:bucket');
+  }
+});
