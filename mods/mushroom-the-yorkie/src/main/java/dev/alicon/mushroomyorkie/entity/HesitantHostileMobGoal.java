@@ -7,10 +7,13 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 final class HesitantHostileMobGoal extends Goal {
+	private static final double EXPEDITION_DEFENSE_RANGE_SQUARED = 36.0D;
+
 	private final MushroomYorkieEntity yorkie;
 	private Monster target;
 	private int nextSearchTick;
@@ -125,8 +128,21 @@ final class HesitantHostileMobGoal extends Goal {
 		return closest;
 	}
 
-	private boolean isThreat(Monster monster) {
-		return MushroomYorkieStateQueries.isHostileThreat(this.yorkie, monster);
+	boolean isThreat(Monster monster) {
+		if (!MushroomYorkieStateQueries.isHostileThreat(this.yorkie, monster)) {
+			return false;
+		}
+		var dimension = this.yorkie.level().dimension();
+		if (!dimension.equals(Level.NETHER) && !dimension.equals(Level.END)) {
+			return true;
+		}
+		var owner = this.yorkie.getOwner();
+		var target = monster.getTarget();
+		return owner != null && owner.level() == this.yorkie.level()
+				&& this.yorkie.distanceToSqr(owner) <= EXPEDITION_DEFENSE_RANGE_SQUARED
+				&& owner.distanceToSqr(monster) <= EXPEDITION_DEFENSE_RANGE_SQUARED
+				&& (target == owner || target == this.yorkie)
+				&& this.yorkie.getSensing().hasLineOfSight(monster);
 	}
 
 	private void moveBehindPlayer(Player player) {

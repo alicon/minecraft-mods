@@ -98,8 +98,10 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		var companionDeath = new AtomicReference<String>();
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damage, blocked) -> {
 			if (damage > 0 && !blocked && entity instanceof MushroomYorkieEntity dog && dog.getUUID().equals(originalDog.get())) {
-				System.out.printf("Expedition companion hurt: dog=%s source=%s amount=%.2f health=%.2f dimension=%s pos=%s%n",
-						dog.getUUID(), source.getMsgId(), damage, dog.getHealth(), dog.level().dimension().identifier(), dog.blockPosition());
+				var attacker = source.getEntity();
+				System.out.printf("Expedition companion hurt: dog=%s source=%s amount=%.2f health=%.2f dimension=%s pos=%s attacker=%s%n",
+						dog.getUUID(), source.getMsgId(), damage, dog.getHealth(), dog.level().dimension().identifier(), dog.blockPosition(),
+						attacker == null ? "none" : attacker.getType().builtInRegistryHolder().key().identifier());
 			}
 		});
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
