@@ -229,17 +229,25 @@ export async function refillEndBucket(action, inventory, water) {
   return true;
 }
 
-export function chooseEndWater(scan, player, fountain, triedWater) {
+function endWaterInReach([wx, wy, wz], { position: { x, y, z } }) {
+  return Math.hypot(wx + 0.5 - x, wy + 0.5 - y - 1.62, wz + 0.5 - z) <= 4.15;
+}
+
+export function chooseEndWater(scan, player, fountain, triedWater, { allowReachableInner = false, clouds = [] } = {}) {
   const positions = scan?.matches?.find(group => group.name === 'minecraft:water')?.positions ?? [];
   const { x, y, z } = player.position;
   const reachable = ([wx, wy, wz]) => Math.hypot(wx + 0.5 - x, wz + 0.5 - z) + 3 * Math.abs(wy - y);
-  const candidates = positions.filter(pos => !triedWater.has(String(pos))
-    && Math.hypot(pos[0] - fountain[0], pos[2] - fountain[2]) >= 10);
-  if (scan?.waterSourcesOnly) return candidates.sort((a, b) => reachable(a) - reachable(b))[0];
   // Older clients report every flowing block. Prefer the high point of each nearby pool.
-  const poolTops = candidates.filter(([wx, wy, wz]) => !positions.some(([px, py, pz]) =>
+  const sources = scan?.waterSourcesOnly ? positions : positions.filter(([wx, wy, wz]) => !positions.some(([px, py, pz]) =>
     py > wy && Math.hypot(px - wx, pz - wz) <= 8));
-  return poolTops.sort((a, b) => reachable(a) - reachable(b))[0];
+  const candidates = sources.filter(pos => !triedWater.has(String(pos)))
+    .sort((a, b) => reachable(a) - reachable(b));
+  const outside = candidates.find(([wx, , wz]) => Math.hypot(wx - fountain[0], wz - fountain[2]) >= 10);
+  if (allowReachableInner && (!outside || !endWaterInReach(outside, player))) {
+    const nearby = candidates.find(pos => endWaterInReach(pos, player) && !breathBlocksWalk(player, pos, clouds));
+    if (nearby) return nearby;
+  }
+  return outside;
 }
 
 export async function fightEndDragon(action, report, progress = {},
@@ -423,14 +431,13 @@ export async function fightEndDragon(action, report, progress = {},
         waterTarget = undefined;
       } else if (!waterTarget) {
         const water = await action('scan_blocks', { blocks: ['water'], radius: 28, max: 256, waterSourcesOnly: true });
-        waterTarget = chooseEndWater(water, player, fountain, triedWater);
+        waterTarget = chooseEndWater(water, player, fountain, triedWater, { allowReachableInner: !dragon?.perched, clouds });
         waterSteps = 0;
       }
       nextWaterSearch = player.gameTime + 180;
       if (waterTarget && !breathBlocksWalk(player, waterTarget, clouds)) {
         const water = waterTarget;
-        const eye = [player.position.x, player.position.y + 1.62, player.position.z];
-        if (Math.hypot(...water.map((axis, index) => axis + 0.5 - eye[index])) <= 4.15) {
+        if (endWaterInReach(water, player)) {
           if (await refillEndBucket(action, inventory, water)) {
             await report('bucket_refilled', { position: water });
           } else {
@@ -445,18 +452,24 @@ export async function fightEndDragon(action, report, progress = {},
       waterTarget = undefined;
     }
     const endermanNearby = player.threats?.some(threat => threat.type === ENDERMAN && threat.distance < 4);
+    const head = dragon?.perched && dragon.parts.find(part => part.name === 'head');
     // Use the opening before a new breath cloud forms while approaching from range.
-    const readyForPerch = player.onGround && !player.inWater && player.health >= 18 && player.food >= 18 && !endermanNearby;
+    const minimum = head?.inReach ? 16 : 18;
+    const readyForPerch = player.onGround && !player.inWater && player.health >= minimum
+      && player.food >= minimum && !endermanNearby;
     if (dragon?.perched && (!shootWhileFlying || !shots || dragon.health <= 65 || readyForPerch)) {
       const hit = await strikePerchedDragon(action, player, dragon, weapon);
       if (hit) {
         pendingShot = null;
-        hits++;
-        await report('strike', { dragon: dragon.uuid, before: dragon.health, attackStrength: hit.attackStrength, hits });
         await setTimeout(350);
+        const after = await observeDragon(action);
+        if (after?.uuid === dragon.uuid && after.health < dragon.health) {
+          hits++;
+          await report('strike', { dragon: dragon.uuid, before: dragon.health, after: after.health,
+            attackStrength: hit.attackStrength, hits });
+        }
         continue;
       }
-      const head = dragon.parts.find(part => part.name === 'head');
       if (head.inReach) {
         await setTimeout(130);
         continue;
@@ -467,6 +480,7 @@ export async function fightEndDragon(action, report, progress = {},
         await setTimeout(350);
         continue;
       }
+      if (!approach.waiting && player.mainHand?.id !== weapon) await hold(action, weapon);
       visited.push(feet(player));
       const moved = await stepOut(action, player, visited.slice(-24), approach.target,
         approach.waiting ? 'surface' : 'elevation', rejected, undefined, undefined, 26);

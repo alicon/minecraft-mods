@@ -26,7 +26,7 @@ final class ExpeditionEndReturnClientScenario {
 	}
 
 	static void run(ClientGameTestContext context, TestWorldBuilder builder, ExpeditionSaveRecovery recovery,
-			Path status) throws IOException {
+			Path status, boolean live) throws IOException {
 		UUID ownerId = recovery.owner();
 		UUID dogId = recovery.dog();
 		TestWorldSave save;
@@ -68,13 +68,20 @@ final class ExpeditionEndReturnClientScenario {
 			initial.add("camp", coordinates(start.mat()));
 			initial.add("shelter", coordinates(start.shelter()));
 			Files.writeString(status.resolveSibling("archived-end-start.json"), initial.toString());
+			Path handoffState = status.resolveSibling("live-handoff-safety");
+			if (live) Files.writeString(handoffState, "running");
 			Files.writeString(status, "ready");
 
 			boolean victory = false;
+			boolean frozenForHandoff = false;
 			try {
 				for (int tick = 0; tick < 36_000; tick += 5) {
 					String result = Files.readString(status);
 					if ("failed".equals(result)) break;
+					if (live && frozenForHandoff != "held".equals(result)) {
+						frozenForHandoff = "held".equals(result);
+						ExpeditionSurvivalClientGameTest.setHandoffFrozen(server, handoffState, frozenForHandoff);
+					}
 					if ("victory".equals(result) && !victory) {
 						verifyVictory(server, ownerId, dogId, start);
 						context.takeScreenshot("expedition-survival-end-return-victory");

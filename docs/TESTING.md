@@ -709,13 +709,18 @@ the original dragon died and Mushroom is still at shelter before the
 pilot recalls him and enters the exit. The server checks both identities
 in the Overworld and again after reopening. This continuation starts
 with the equipment and world state from the crystal fixture.
+In live mode, a controller hold also freezes the archived fight. The
+`live-handoff-safety` file confirms when the paused world can be handed over.
 The pilot shoots from outside the fountain during flight. While healthy,
 well fed, and on dry footing, it approaches a clear perch before breath
-spreads, even when arrows remain. It updates its aim during the draw from observed
+spreads, even when arrows remain, and readies its melee weapon while it walks in.
+It updates its aim during the draw from observed
 movement, prefers an exposed head at close range, and records a hit
 only after the native health reading drops. An Enderman attack interrupts
 the dragon fight so the player can take cover and recover. The player looks
 down and continues toward water past neutral Endermen while refilling.
+Between perches, it can refill from clear water already within reach near the
+fountain when there is no equally reachable source outside it.
 
 Set `MUSHROOM_EXPEDITION_STAGE=eye-route` to replay using an Eye of Ender
 to choose a route. The disposable fixture supplies one eye, Mushroom, and

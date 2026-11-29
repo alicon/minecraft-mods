@@ -121,7 +121,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		if (endReturn) {
 			if (recovery == null) throw new AssertionError("The End return requires a closed crystal-stage save");
 			try {
-				ExpeditionEndReturnClientScenario.run(context, builder, recovery, status);
+				ExpeditionEndReturnClientScenario.run(context, builder, recovery, status, live);
 			} catch (IOException failure) {
 				throw new UncheckedIOException(failure);
 			}
@@ -265,9 +265,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 					}
 					if (live && frozenForHandoff != "held".equals(result)) {
 						frozenForHandoff = "held".equals(result);
-						boolean freeze = frozenForHandoff;
-						server.runOnServer(minecraft -> minecraft.tickRateManager().setFrozen(freeze));
-						Files.writeString(handoffState, freeze ? "frozen" : "running");
+						setHandoffFrozen(server, handoffState, frozenForHandoff);
 					}
 					if (full && !verifiedEndVictory && "victory".equals(result)) {
 						verifyExpeditionVictory(server, ownerId, originalDog.get(), originalDragon.get());
@@ -420,6 +418,11 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				throw failure;
 			}
 		}
+	}
+
+	static void setHandoffFrozen(TestServerContext server, Path handoffState, boolean frozen) throws IOException {
+		server.runOnServer(minecraft -> minecraft.tickRateManager().setFrozen(frozen));
+		Files.writeString(handoffState, frozen ? "frozen" : "running");
 	}
 
 	private static ExpeditionSaveRecovery recoveryFromManifest(Path status, String stage) {
