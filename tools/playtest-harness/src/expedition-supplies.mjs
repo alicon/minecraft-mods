@@ -7,7 +7,7 @@ import {
   adoptAtNight, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry,
   ensurePlanks, hold, packRecoveryMeal, placeBeside, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
-  recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
+  reachQuarryLanding, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOut, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { canopyLanding, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
@@ -127,6 +127,7 @@ const milestoneObjectives = {
   'stronghold-approach': 'Measure two Eye of Ender bearings and reach the stronghold area with Mushroom.',
   'quarry-tools': 'Craft the starter kit, shovel soil, and switch to a pickaxe for stone.',
   'quarry-iron': 'Mine the iron below camp, return up the stairs, and make the expedition kit.',
+  'quarry-care': 'Feed the original Mushroom below the quarry entrance and bring him back to camp.',
 };
 
 async function rpc(method, params) {
@@ -505,6 +506,8 @@ try {
     assert.ok(blockPosition(landing), 'The opening quarry stair could not be descended');
     await earnIronKit(action, craft, { bed: fixture.bed }, { resumeQuarry: stairs, resumeQuarryLanding: landing });
     assert.ok(await climbQuarry(action, stairs[0]), 'Could not return to camp with the earned iron kit');
+  } else if (stage === 'quarry-care') {
+    await runQuarryCare();
   } else await runExpedition(start, stage);
   await narrate('Result', 'The controller finished its stage. The game test is checking the outcome.');
   await reportStatus('finished');
@@ -512,6 +515,40 @@ try {
   await narrate('Result', `Run ${live ? 'held' : 'stopped'}. ${error.message.split('\n')[0]}`);
   await reportStatus(live ? 'held' : 'failed');
   throw error;
+}
+
+async function runQuarryCare() {
+  const { dog, bed, stairs, landing } = JSON.parse(await readFile(join(dirname(statusFile), 'quarry-care-fixture'), 'utf8'));
+  assert.ok(/^[\da-f-]{36}$/i.test(dog) && [bed, ...stairs, landing].every(blockPosition) && stairs.length === 2);
+  companion = dog;
+  const entrance = stairs[0];
+  const reachedCamp = new Error('Quarry care return finished');
+  let returned = false;
+  await earnIronKit(action, craft, { bed }, {
+    resumeQuarry: stairs,
+    resumeQuarryLanding: landing,
+    checkCompanion: async () => {
+      if (returned) throw reachedCamp;
+      return 'care';
+    },
+    tendCompanion: async ({ inQuarry = false } = {}) => {
+      if (inQuarry) return undefined; // Reproduce a missed feeding attempt before moving to regroup.
+      assert.ok(await settleOnDryStep(action, entrance), 'The first climb did not reach the quarry entrance');
+      assert.ok(await reachQuarryLanding(action, stairs[1]) && await reachQuarryLanding(action, landing),
+        'Could not retrace the stairs to feed Mushroom');
+      assert.ok(await feedMushroom(dog, landing, 10), 'The original Mushroom did not eat below the entrance');
+      return true;
+    },
+    returnAfterCare: async () => {
+      assert.ok(await settleOnDryStep(action, entrance), 'Return to camp started below the recorded quarry entrance');
+      await returnToCampWithCompanion(action, dog, bed, [], { report: message => narrate('Decision', message) });
+      returned = true;
+    },
+    reportScouting: message => narrate('Scouting', message),
+  }).catch(error => {
+    if (error !== reachedCamp) throw error;
+  });
+  assert.ok(returned, 'Quarry care fixture did not return to camp');
 }
 
 async function runCompanionDrill(start) {

@@ -448,6 +448,12 @@ scouting again for the rest of the kit. Collecting ore or reaching a new dry
 quarry stair renews the search's stall budget. Retracing known stairs and
 companion care alone leave that budget unchanged.
 
+Set `MUSHROOM_EXPEDITION_STAGE=quarry-care` to verify the case where regrouping
+takes a player below the entrance again. The controller climbs out, goes back
+down to feed the injured Mushroom, retraces the stairs before starting the
+camp route, and brings the same dog back to the bed. The integrated server
+checks that his meal was consumed and that he recovered health.
+
 Set `MUSHROOM_EXPEDITION_STAGE=defense` with the same runner for the focused
 native companion protection scenario. The disposable world stages an injured
 Mushroom next to a spider beyond the player's melee reach and gives the owner

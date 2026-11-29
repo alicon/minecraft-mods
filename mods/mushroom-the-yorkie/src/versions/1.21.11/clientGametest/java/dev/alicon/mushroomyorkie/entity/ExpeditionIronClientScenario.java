@@ -9,14 +9,84 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.phys.Vec3;
 
 final class ExpeditionIronClientScenario {
 	private ExpeditionIronClientScenario() {
+	}
+
+	static void runCareReturn(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
+		var fixture = server.computeOnServer(minecraft -> {
+			var level = minecraft.overworld();
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			var entrance = owner.blockPosition().above(16);
+			var bed = entrance.west(9);
+			var step = entrance.east().below();
+			var landing = entrance.east(2).below(2);
+			for (BlockPos pos : BlockPos.betweenClosed(entrance.offset(-12, -3, -4), entrance.offset(7, 3, 4))) {
+				int ground = entrance.getY() - 1 - Math.clamp(pos.getX() - entrance.getX(), 0, 2);
+				level.setBlockAndUpdate(pos, (pos.getY() <= ground ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+			}
+			var state = Blocks.RED_BED.defaultBlockState().setValue(BedBlock.FACING, Direction.WEST);
+			level.setBlockAndUpdate(bed, state.setValue(BedBlock.PART, BedPart.FOOT));
+			level.setBlockAndUpdate(bed.west(), state.setValue(BedBlock.PART, BedPart.HEAD));
+			level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
+			level.setDayTime(2_000);
+			var playerPos = Vec3.atBottomCenterOf(landing);
+			owner.teleportTo(playerPos.x, playerPos.y, playerPos.z);
+			owner.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+			owner.getInventory().add(new ItemStack(Items.COOKED_MUTTON));
+			var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
+			dog.claimFor(owner);
+			dog.setHealth(7);
+			dog.setNoAi(true);
+			dog.setPos(Vec3.atBottomCenterOf(landing.south(2)));
+			level.addFreshEntity(dog);
+			return new CareFixture(bed, entrance, step, landing, dog.getUUID(), dog.getId());
+		});
+		context.waitFor(client -> client.player.onGround() && client.player.blockPosition().equals(fixture.landing())
+				&& client.player.getInventory().contains(stack -> stack.is(Items.COOKED_MUTTON))
+				&& client.level.getEntity(fixture.runtimeId()) instanceof MushroomYorkieEntity);
+		Files.writeString(status.resolveSibling("quarry-care-fixture"),
+				"{\"dog\":\"%s\",\"bed\":[%s],\"stairs\":[[%s],[%s]],\"landing\":[%s]}".formatted(fixture.dog(),
+						fixture.bed().toShortString(), fixture.entrance().toShortString(),
+						fixture.step().toShortString(), fixture.landing().toShortString()));
+		Files.writeString(status, "ready");
+		try {
+			for (int tick = 0; tick < 1_200; tick += 2) {
+				boolean finished = "finished".equals(Files.readString(status));
+				server.runOnServer(minecraft -> {
+					var owner = minecraft.getPlayerList().getPlayer(ownerId);
+					if (!(minecraft.overworld().getEntity(fixture.dog()) instanceof MushroomYorkieEntity dog)
+							|| !dog.isAlive() || !dog.isOwnedBy(owner)) throw new AssertionError("The original quarry dog is missing");
+					boolean fed = dog.getHealth() > 7 && !owner.getInventory().contains(stack -> stack.is(Items.COOKED_MUTTON));
+					if (fed && dog.isNoAi()) dog.setNoAi(false);
+					if (finished && (!fed || !owner.isAlive() || owner.distanceTo(dog) > 6
+							|| Vec3.atBottomCenterOf(fixture.bed()).distanceTo(owner.position()) > 4.5)) {
+						throw new AssertionError("Expected the meal to heal the original dog and both to reach the bed");
+					}
+				});
+				if (finished) {
+					context.takeScreenshot("expedition-survival-quarry-care");
+					System.out.printf("Expedition native quarry care passed: fed original dog=%s and returned to bed%n", fixture.dog());
+					return;
+				}
+				if ("failed".equals(Files.readString(status))) break;
+				context.waitTicks(2);
+			}
+			throw new AssertionError("The native quarry care return did not finish");
+		} catch (AssertionError failure) {
+			context.takeScreenshot("expedition-survival-quarry-care-failure");
+			throw failure;
+		}
 	}
 
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
@@ -97,5 +167,8 @@ final class ExpeditionIronClientScenario {
 	}
 
 	private record Fixture(BlockPos start, List<BlockPos> ores, UUID dogId, int runtimeId) {
+	}
+
+	private record CareFixture(BlockPos bed, BlockPos entrance, BlockPos step, BlockPos landing, UUID dog, int runtimeId) {
 	}
 }
