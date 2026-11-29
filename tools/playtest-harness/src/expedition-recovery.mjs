@@ -5,7 +5,8 @@ import { createInterface } from 'node:readline';
 
 const jar = process.argv[2];
 const nativeLauncher = process.platform === 'win32'
-  ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-File', 'scripts/run-mushroom-java-survival.ps1', '-BridgeJar']
+  ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned',
+    '-File', 'scripts/run-mushroom-java-survival.ps1', '-BridgeJar']
   : ['sh', 'scripts/run-mushroom-java-survival.sh'];
 const reportsRoot = resolve('build', 'playtest-reports');
 const reports = new Set();
