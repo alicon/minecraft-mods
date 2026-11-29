@@ -224,7 +224,14 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
     const present = (await action('get_entities', { type: animal.type, radius: 16 })).entities
       .find(entity => entity.id === animal.id);
     if (!present) return false;
-    const movement = await action('go_to', { entityId: animal.id, stopDistance: 1.65, maxTicks: paired ? 22 : 40 });
+    const livestock = animal.type === 'minecraft:sheep' || BACKUP_MEAT[animal.type];
+    const before = livestock && present.pos ? await action('observe') : undefined;
+    const lowerGround = before?.position && before.position.y - present.pos[1] > 1;
+    if (before && (before.dead || before.inWater || before.onGround === false)) return false;
+    // A nearby animal can be below a cliff with no direct descent. Approach on
+    // surveyed footing, then check its new position before chasing again.
+    const movement = lowerGround ? null
+      : await action('go_to', { entityId: animal.id, stopDistance: 1.65, maxTicks: paired ? 22 : 40 });
     // The movement tolerance is tighter than the native attack reach.
     const aimed = await aimAtEntity(action, animal.id);
     if (canContinue && !await canContinue()) return false;
@@ -241,8 +248,8 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       if (blockedApproaches > 1 && await clearObstruction?.(player, present, movement?.reason)) continue;
       visited.push(feet(player));
       let detourBlockage;
-      if (!await stepOut(action, player, visited, present.pos, 'surface', rejectedSteps,
-        undefined, undefined, paired ? 22 : undefined, { onBlocked: reason => { detourBlockage = reason; } })) {
+      if (!await stepOut(action, player, visited, present.pos, lowerGround ? 'elevation' : 'surface', rejectedSteps,
+        undefined, undefined, paired || lowerGround ? 22 : undefined, { onBlocked: reason => { detourBlockage = reason; } })) {
         if (clearObstruction) {
           const landing = detourBlockage ? await action('observe') : player;
           if (landing?.inWorld && !landing.dead && landing.health >= 8

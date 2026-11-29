@@ -380,6 +380,8 @@ contact. When the original dog is just below a safe shelf, the controller
 checks the landing and can step down to the dog's level before foraging.
 The player pursues food in short movements and checks the original dog's
 distance and height before continuing an approach or striking.
+When livestock is below the player, the controller follows surveyed dry
+footing down the slope before it attempts a direct chase.
 After a surface meal away from the quarry, the return trail can include the
 observed walk from the quarry exit to the meal. The surface retreat check
 looks for intervening solid rock when a

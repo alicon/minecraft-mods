@@ -1746,6 +1746,45 @@ test('a gear recovery with low health stops before approaching the old death loc
   }, [10, 64, 10]), /return to the dropped gear became unsafe/);
 });
 
+test('a wool hunt takes supported footing toward a sheep three blocks below', async () => {
+  const { hunt } = await import('./expedition-home.mjs');
+  const sheep = { id: 15, type: 'minecraft:sheep', pos: [-72.23, 75, -24.38] };
+  const floor = [
+    cell(-71, 77, -20), cell(-71, 76, -21), cell(-71, 75, -22),
+    cell(-71, 75, -23), cell(-71, 75, -24), cell(-71, 75, -25),
+    cell(-72, 74, -25), cell(-72, 71, -24),
+  ];
+  let position = { x: -70.44, y: 78, z: -19.5 };
+  let approached = false;
+  let struck = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: struck ? [] : [sheep] };
+      case 'observe': return { inWorld: true, health: 20, onGround: true, position,
+        crosshair: approached ? { id: sheep.id } : { type: 'block' } };
+      case 'look': return {};
+      case 'get_blocks': return { cells: floor };
+      case 'go_to':
+        if (args.entityId) {
+          assert.ok(approached, 'The direct chase would send the player over the cliff');
+          return { arrived: true };
+        }
+        assert.deepEqual(args.pos, [-71, 76, -25]);
+        approached = true;
+        position = { x: -70.5, y: 76, z: -24.5 };
+        return { arrived: true, position: Object.values(position) };
+      case 'attack_entity':
+        assert.ok(approached);
+        struck = true;
+        return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await hunt(action, sheep, item => item === 'minecraft:mutton'), true);
+  assert.ok(struck);
+});
+
 test('a hunt routes around an obstruction before giving up a wounded cow', async () => {
   const { hunt } = await import('./expedition-home.mjs');
   const cow = { id: 10, type: 'minecraft:cow', pos: [3, 64, 0] };
@@ -3048,7 +3087,7 @@ test('a shared forage hunt breaks off when a short approach separates Mushroom v
     switch (name) {
       case 'get_inventory': return { slots: [] };
       case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 10_000,
-        position: { x: separated ? -15.26 : -18.26, y: separated ? 86 : 88, z: separated ? 9.7 : 7.46 },
+        position: { x: separated ? -15.26 : -18.26, y: separated ? 86 : 87, z: separated ? 9.7 : 7.46 },
         crosshair: { id: pig.id } };
       case 'get_entities':
         if (args.type !== 'mushroom_yorkie:mushroom_yorkie') return { entities: [pig] };
