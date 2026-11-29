@@ -1215,7 +1215,7 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
 }
 
 export async function forageExpeditionMeal(action, {
-  camp, toward, minimum = 1, regroup, restUntilDaylight, nearbyCompanion,
+  camp, toward, minimum = 1, regroup, restUntilDaylight, nearbyCompanion, minimumCompanionHealth = 9,
 } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
@@ -1233,7 +1233,7 @@ export async function forageExpeditionMeal(action, {
     nearbyOrigin ??= here;
     if (Math.hypot(...here.map((axis, index) => axis - nearbyOrigin[index])) > 8) return false;
     const dogs = await action('get_entities', { type: DOG, radius: 8 });
-    return Boolean(dogs?.entities.some(dog => dog.uuid === nearbyCompanion && dog.health >= 9
+    return Boolean(dogs?.entities.some(dog => dog.uuid === nearbyCompanion && dog.health >= minimumCompanionHealth
       && dog.distance <= 8 && Math.abs(dog.pos[1] - player.position.y) <= 3));
   };
   const attemptsAllowed = nearbyCompanion ? 3 : camp || toward ? 48 : 28;

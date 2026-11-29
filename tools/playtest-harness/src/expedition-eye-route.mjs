@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import {
-  careReturnNeedsCover, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, hold, regroupExpeditionCompanion,
+  careReturnNeedsCover, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, forageExpeditionMeal, hold, regroupExpeditionCompanion,
   retreatFromNearbyMob, spareExpeditionMeal, stepOut, waitForDaylightRecovery, waitForForagingCompanion,
 } from './expedition-home.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
@@ -282,18 +282,21 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
   let lastDog;
   let shortWalks = false;
   let pairedApproach = false;
+  let nextNearbyFoodSearch = 0;
   const protectCompanion = report && (async (player, { distance = pairedApproach ? 6 : 10, regroupOnly = false } = {}) => {
     const dogs = await action('get_entities', { type: DOG, radius: 128 });
     const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     lastDog = dog;
     if (dog) lastSeen = dog.pos;
-    if (!dog || dog.distance > distance || Math.abs(dog.pos[1] - player.position.y) > 4) {
+    const injured = dog?.health <= 8;
+    const followDistance = injured ? Math.min(distance, 6) : distance;
+    if (!dog || dog.distance > followDistance || Math.abs(dog.pos[1] - player.position.y) > 4) {
       shortWalks = true;
       if (!pairedApproach && horizontalDistance(player.position, camp) <= 16) {
         pairedApproach = true;
         await report('Mushroom lost contact near the camp. Take short steps together for the final approach.');
       }
-      if (await waitForForagingCompanion(action, player, dog, distance)) {
+      if (await waitForForagingCompanion(action, player, dog, followDistance)) {
         await report('Mushroom caught up while the player waited on safe footing.');
         return true;
       }
@@ -303,11 +306,24 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
       await report('The original Mushroom is back within reach.');
       return true;
     }
-    if (dog.distance <= 4) shortWalks = false;
-    if (!regroupOnly && dog.health <= 8 && dogMealCount(await action('get_inventory')) > 0
-        && await feedAdoptedDog(action, uuid, feet(player), 24)) {
-      await report('Fed the original Mushroom during the return.');
-      return true;
+    if (injured || dog.distance <= 4) shortWalks = injured;
+    if (injured && !regroupOnly) {
+      if (dogMealCount(await action('get_inventory')) > 0) {
+        if (await feedAdoptedDog(action, uuid, feet(player), 24)) {
+          await report('Fed the original Mushroom during the return.');
+          return true;
+        }
+      } else if (player.gameTime >= nextNearbyFoodSearch && player.timeOfDay < 10_500
+          && player.onGround && !player.inWater && Math.abs(dog.pos[1] - player.position.y) <= 3) {
+        nextNearbyFoodSearch = player.gameTime + 200;
+        if (await forageExpeditionMeal(action, { nearbyCompanion: uuid, minimumCompanionHealth: dog.health })) {
+          const current = await action('observe');
+          if (await feedAdoptedDog(action, uuid, feet(current), 6, { inPlace: true })) {
+            await report('Found a nearby portion and fed the injured Mushroom during the return.');
+          }
+        }
+        return true; // The search may have moved the player.
+      }
     }
     return false;
   });

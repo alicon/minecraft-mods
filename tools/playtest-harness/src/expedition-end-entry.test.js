@@ -346,7 +346,7 @@ test('an unfinished care return reaches the bed with an injured dog even without
       returned = await returnToCampWithCompanion(action, 'original', bed, [], { report: () => {} });
     },
   });
-  assert.equal(walkLimit, 40);
+  assert.ok(walkLimit < 40, 'The player should take shorter steps with an injured dog');
   assert.equal(returned.dog.uuid, 'original');
   assert.equal(returned.dog.health, 4);
   assert.ok(Math.abs(returned.owner.position.x - 0.5) <= 4);

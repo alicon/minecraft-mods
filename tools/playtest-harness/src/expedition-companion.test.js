@@ -275,3 +275,41 @@ test('harmless nearby mobs and injury to another dog leave the current task alon
   };
   assert.equal(await defendCompanion(action, player, unhurt.uuid), false);
 });
+
+test('returning with an injured Mushroom gathers nearby food before resuming the trip', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const droppedMeal = { id: 7011, item: { id: 'minecraft:mutton', count: 1 }, distance: 2, pos: [2, 64, 0] };
+  const owner = { ...player, dimension: 'minecraft:overworld', onGround: true, timeOfDay: 4_000, gameTime: 24_000 };
+  const companion = { ...dog, recentlyHurt: false };
+  const care = [];
+  let hasMeal = false;
+  let aimingAtDog = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { ...owner, crosshair: aimingAtDog ? { type: 'entity', id: dog.id } : { type: 'miss' } };
+      case 'get_entities': return { entities: args.type || hasMeal ? [companion] : [companion, droppedMeal] };
+      case 'get_inventory': return hasMeal
+        ? { slots: [{ ...droppedMeal.item, slot: 0 }], mainHand: droppedMeal.item }
+        : { slots: [] };
+      case 'go_to':
+        assert.equal(args.entityId, droppedMeal.id);
+        care.push('collect');
+        hasMeal = true;
+        return { arrived: true };
+      case 'look':
+        assert.equal(args.entityId, dog.id);
+        aimingAtDog = true;
+        return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        care.push('feed');
+        hasMeal = false;
+        companion.health = 10;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  const result = await returnToCampWithCompanion(action, dog.uuid, [0, 64, 0], [], { report: () => {} });
+  assert.deepEqual(care, ['collect', 'feed']);
+  assert.equal(result.dog.health, 10);
+});
