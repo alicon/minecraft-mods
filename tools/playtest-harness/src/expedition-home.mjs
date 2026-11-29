@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import {
-  buildingSpotsWithGroundCover, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, nearbyBuildingSpots,
+  buildingSpotsWithGroundCover, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
   uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
@@ -464,20 +464,30 @@ export async function cutScoutingFoothold(action, player, detour) {
   return climbQuarry(action, step.landing);
 }
 
+async function standingOverWater(action, [x, y, z]) {
+  const floor = await action('get_blocks', { center: [x, y - 1, z], size: [1, 1, 1], format: 'json' });
+  return floor?.cells?.some(block => block.x === x && block.y === y - 1 && block.z === z
+    && isWaterColumnBlock(block.b));
+}
+
 export async function swimToDryGround(action, player, leaveShelf = false, toward) {
   const shelf = leaveShelf ? String(feet(player)) : undefined;
   let bank;
-  for (let pulse = 0; pulse < 48; pulse++) {
+  for (let pulse = 0; pulse <= 48; pulse++) {
     if (!player?.inWorld || player.dead || player.health <= 0) return false;
-    const fromShore = player.onGround && !player.inWater && String(feet(player)) === shelf;
-    if (!player.inWater && player.onGround && !fromShore) return true;
-    if (fromShore || player.inWater) {
-      const center = feet(player);
+    const center = feet(player);
+    const standing = player.onGround && !player.inWater;
+    // A boat can support the player without giving them a route back over land.
+    const overWater = standing && await standingOverWater(action, center);
+    const fromShore = standing && !overWater && String(center) === shelf;
+    if (standing && !fromShore && !overWater) return true;
+    if (pulse === 48) return false;
+    if (fromShore || overWater || player.inWater) {
       const volume = await action('get_blocks', { center, size: [35, 13, 35], format: 'json' });
       const cells = volume && !volume.stats?.unloadedChunks ? volume.cells : undefined;
       let route = cells && waterExitWaypoint(cells, center, center[1] + 6,
         { fromShore, requireContinuation: leaveShelf, toward, bank });
-      if (fromShore && !route?.waypoint) return false;
+      if ((fromShore || overWater) && !route?.waypoint) return false;
       if (route?.bank) bank = route.bank;
       if (player.inWater && bank && !route?.waypoint && cells) {
         route = waterExitWaypoint(cells, center, center[1] + 6);
@@ -488,7 +498,7 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
         const dx = waypoint[0] + 0.5 - player.position.x;
         const dz = waypoint[1] + 0.5 - player.position.z;
         const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
-        await action('move', { yaw, forward: true, jump: !fromShore, ticks: 14 });
+        await action('move', { yaw, forward: true, jump: player.inWater, ticks: 14 });
       } else {
         await action('move', { jump: true, ticks: 18 });
       }
@@ -497,7 +507,6 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
     }
     player = await action('observe');
   }
-  return Boolean(player?.inWorld && !player.dead && !player.inWater && player.onGround && String(feet(player)) !== shelf);
 }
 
 export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = []) {

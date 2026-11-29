@@ -21,14 +21,17 @@ export function hasDrySupport(id) {
   return SUPPORT.test(id ?? '');
 }
 
+export function isWaterColumnBlock(id) {
+  return /:(?:water|bubble_column|kelp(?:_plant)?|(?:tall_)?seagrass)$/.test(id ?? '');
+}
+
 export function waterExitWaypoint(cells, [x, y, z], ceiling,
   { fromShore = false, requireContinuation = fromShore, toward, bank } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
-  const water = id => /:(?:water|bubble_column|kelp(?:_plant)?|(?:tall_)?seagrass)$/.test(id ?? '');
-  let surface = fromShore ? y - 1 : [y, y - 1, y + 1].find(height => water(at(x, height, z)));
+  let surface = fromShore ? y - 1 : [y, y - 1, y + 1].find(height => isWaterColumnBlock(at(x, height, z)));
   if (surface === undefined) return null;
-  while (surface < ceiling && water(at(x, surface + 1, z))) surface++;
+  while (surface < ceiling && isWaterColumnBlock(at(x, surface + 1, z))) surface++;
   if (surface + 2 > ceiling || !gap(at(x, surface + 1, z))) return null;
 
   const visited = new Set([`${x},${z}`]);
@@ -66,7 +69,7 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
           isolatedBank ??= waypoint;
         }
       }
-      if (water(support) && gap(at(tx, surface + 1, tz))) queue.push({ tile: [tx, tz], path: next });
+      if (isWaterColumnBlock(support) && gap(at(tx, surface + 1, tz))) queue.push({ tile: [tx, tz], path: next });
     }
   }
   if (toward || bank) {
