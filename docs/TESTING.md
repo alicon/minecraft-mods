@@ -294,8 +294,10 @@ lands on a different reachable ore block, the player can mine that block when
 the local survey confirms it is clear of hazards and does not support the stairs.
 After a meal when it is safe to keep mining, the player checks and retraces the
 existing quarry stairs before extending them. A return to camp takes priority
-when Mushroom or the player needs more care. The care checkpoint keeps the
-walked route from camp through the quarry entrance. After climbing out, the
+when Mushroom or the player needs more care. The player waits briefly on a
+safe landing when Mushroom is nearby and can still walk into feeding reach.
+The care checkpoint keeps the walked route from camp through the quarry entrance.
+After climbing out, the
 player can follow those surface waypoints home without retracing the later
 underground detour. If Mushroom is nearby, has six health or less, and
 there is no food to give him, the pair can leave the overnight stop early.

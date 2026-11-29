@@ -1060,7 +1060,7 @@ async function runExpedition(start, stage) {
       }
       const player = await action('observe');
       const fed = await feedMushroom(checkpoint.dog,
-        [player.position.x, player.position.y, player.position.z].map(Math.floor), inQuarry ? 1 : 30, { inPlace: inQuarry });
+        [player.position.x, player.position.y, player.position.z].map(Math.floor), inQuarry ? 6 : 30, { inPlace: inQuarry });
       if (inQuarry && !fed) return undefined;
       assert.ok(fed, 'Could not feed the original dog before returning to the quarry');
       checkpoint.fedDog = true;

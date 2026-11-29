@@ -1032,7 +1032,11 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
         continue;
       }
     }
-    if (inPlace) return false;
+    if (inPlace) {
+      if (!dog || dog.distance > 8) return false;
+      if (attempt + 1 < attempts) await setTimeout(350);
+      continue;
+    }
     // Holding meat can interrupt barking at a peaceful mob. Let the dog
     // return on his own while the offer is fresh or he is coming closer.
     const returning = dog && offered !== 'minecraft:apple'

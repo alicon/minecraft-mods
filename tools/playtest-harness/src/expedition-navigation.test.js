@@ -2487,6 +2487,31 @@ test('feeding only succeeds when the original dog is reached and consumes one me
   }
 });
 
+test('a miner waits on the landing for the original dog to come into feeding reach', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', id: 22, health: 12, distance: 5.2, pos: [75.8, 36.7, 116.8] };
+  let observations = 0;
+  let meals = 2;
+  const action = async (name, args) => {
+    if (name === 'get_inventory') {
+      const food = { id: 'minecraft:mutton', count: meals };
+      return { mainHand: food, slots: [food] };
+    }
+    if (name === 'observe') return { onGround: true, health: 20, position: { x: 75.5, y: 35, z: 121.7 },
+      crosshair: { id: dog.id } };
+    if (name === 'get_entities') return { entities: [observations++ ? { ...dog, distance: 2.7 } : dog] };
+    if (name === 'look') return {};
+    if (name === 'interact_entity') {
+      assert.equal(args.entityId, dog.id);
+      meals--;
+      return { success: true };
+    }
+    assert.fail(`Tried ${name} while holding the quarry landing`);
+  };
+  assert.equal(await feedAdoptedDog(action, dog.uuid, [75, 35, 121], 4, { inPlace: true }), true);
+  assert.equal(meals, 1);
+});
+
 test('a feeding approach that times out after moving does not backtrack from stale footing', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   let approached = false;
