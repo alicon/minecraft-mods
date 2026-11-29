@@ -3,6 +3,7 @@ import { dryWaypoint } from './expedition-navigation.mjs';
 
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const NEUTRAL_PIGLIN = 'minecraft:zombified_piglin';
+const ZOMBIE = /^minecraft:(?:zombie|husk|zombie_villager)$/;
 const SWORDS = ['minecraft:iron_sword', 'minecraft:stone_sword', 'minecraft:wooden_sword'];
 const distance = (from, to) => Math.hypot(...from.map((axis, index) => axis - to[index]));
 
@@ -23,8 +24,15 @@ export async function defendCompanion(action, player, dogUuid) {
     await retreat(action, player, creeper);
     return true;
   }
-  if (!injured) return false;
-  let attacker = threats.filter(entity => entity.type !== 'minecraft:creeper' && distance(entity.pos, dog.pos) <= 4.5)
+  let attacker = threats.filter(entity => {
+    if (entity.type === 'minecraft:creeper') return false;
+    const gap = distance(entity.pos, dog.pos);
+    if (injured) return gap <= 4.5;
+    // On a quarry return the dog can take the first hit during a single walk.
+    // Intervene while a walking zombie is still closing on the same footing.
+    return ZOMBIE.test(entity.type) && dog.distance <= 12 && gap <= 3
+      && Math.abs(entity.pos[1] - dog.pos[1]) <= 1.25;
+  })
     .sort((a, b) => distance(a.pos, dog.pos) - distance(b.pos, dog.pos))[0];
   if (!attacker) return false;
 
