@@ -23,7 +23,7 @@ import { fillExpeditionBuckets, prepareEndCombatKit } from './expedition-end-kit
 import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom } from './expedition-end-entry.mjs';
 import { earnEnderPearls } from './expedition-pearls.mjs';
 import {
-  campOutboundTrail, companionRegroupTrail, groundedScoutingTrail, navigateToStronghold, restockQuarryWood,
+  campOutboundTrail, companionRegroupTrail, groundedScoutingTrail, navigateToStronghold, observedTimberAnchor, restockQuarryWood,
   returnToCampWithCompanion, scoutByEye,
 } from './expedition-eye-route.mjs';
 import { COMPANION_WEARABLES, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
@@ -868,7 +868,16 @@ async function runExpedition(start, stage) {
     const { x, y, z } = (await action('observe')).position;
     checkpoint.timberSite = [x, y, z].map(Math.floor);
     // Take the bed materials before leaving the timber area for sheep.
-    await ensurePlanks(action, craft, 3, checkpoint.timberSite);
+    if (!await ensurePlanks(action, craft, 3, undefined, { camp: checkpoint.timberSite })) {
+      const grove = observedTimberAnchor(await recentActions(), checkpoint.timberSite);
+      await narrate('Decision', grove
+        ? 'The first tree is spent. Return toward the timber seen while scouting before looking for wool.'
+        : 'The first tree is spent. Find more timber before looking for wool.');
+      await collectStarterLogs(await action('observe'), grove, policy.chooseTimberRoute);
+      await ensurePlanks(action, craft, 3);
+      const { x, y, z } = (await action('observe')).position;
+      checkpoint.timberSite = [x, y, z].map(Math.floor);
+    }
     if (needsIron) {
       const stock = await action('get_inventory');
       const sticks = stock.slots.filter(stack => stack.id === 'minecraft:stick')

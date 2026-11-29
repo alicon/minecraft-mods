@@ -229,6 +229,40 @@ export function groundedScoutingTrail(trace) {
   return trail;
 }
 
+export function observedTimberAnchor(trace, origin) {
+  const columns = new Map();
+  for (const { action, args, observation } of completeActionRows(trace)) {
+    if (action === 'scan_blocks') {
+      for (const { name, positions } of observation?.matches ?? []) {
+        if (!name.endsWith('_log')) continue;
+        for (const [x, y, z] of positions) {
+          const key = `${x},${z}`;
+          if (!columns.has(key)) columns.set(key, new Set());
+          columns.get(key).add(y);
+        }
+      }
+    } else if (action === 'break_block' && observation?.broken && args?.pos) {
+      const [x, y, z] = args.pos;
+      columns.get(`${x},${z}`)?.delete(y);
+    }
+  }
+  let nearest;
+  let shortest = Infinity;
+  for (const [key, heights] of columns) {
+    const [x, z] = key.split(',').map(Number);
+    const horizontal = Math.hypot(x - origin[0], z - origin[2]);
+    if (horizontal <= 12 || horizontal > 96) continue;
+    for (const y of heights) {
+      if (!heights.has(y + 1) || !heights.has(y + 2)) continue;
+      const distance = Math.hypot(horizontal, y - origin[1]);
+      if (distance >= shortest) continue;
+      nearest = [x, y, z];
+      shortest = distance;
+    }
+  }
+  return nearest;
+}
+
 export function campOutboundTrail(trace, bed, { beforeIron = false, through } = {}) {
   const trail = [];
   for (const { action, observation } of completeActionRows(trace)) {

@@ -89,6 +89,21 @@ test('End entry requires all nine vanilla portal blocks when deciding if it can 
   assert.equal(findEndRing([...frame, ...dryFloor, ...portal], player).lit, true);
 });
 
+test('starter timber recovery remembers a surviving grove after the first tree is spent', async () => {
+  const { observedTimberAnchor } = await import('./expedition-eye-route.mjs');
+  const observed = positions => ({ action: 'scan_blocks', observation: {
+    matches: [{ name: 'minecraft:oak_log', positions }],
+  } });
+  const cut = pos => ({ action: 'break_block', args: { pos }, observation: { broken: true } });
+  const solitary = [[24, 69, 66], [24, 70, 66], [24, 71, 66], [24, 72, 66]];
+  const grove = [[42, 79, 10], [42, 80, 10], [42, 81, 10]];
+  const missing = [[30, 70, 49], [30, 71, 49], [30, 72, 49]];
+  const trace = [observed([...grove, ...missing]), cut(missing[1]), observed(solitary), ...solitary.map(cut)]
+    .map(row => JSON.stringify(row)).join('\n') + '\n{';
+  assert.deepEqual(observedTimberAnchor(trace, [24, 69, 64]), grove[0]);
+  assert.equal(observedTimberAnchor(trace, [0, 69, 180]), undefined);
+});
+
 test('the ore return trail contains grounded outbound observations and ends at the first ore pickup', async () => {
   const { campOutboundTrail } = await import('./expedition-eye-route.mjs');
   const home = [0, 64, 0];
