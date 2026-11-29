@@ -1439,7 +1439,8 @@ export async function breakVisible(action, pos, aim = { at: pos }, { allowHandRo
 
 export async function recoverPlacedFurnace(action, furnace) {
   const before = count(await action('get_inventory'), FURNACE);
-  let removal = await breakVisible(action, furnace);
+  const clearLeaves = { clearNearbyLeaves: true };
+  let removal = await breakVisible(action, furnace, undefined, clearLeaves);
   if (!removal?.broken) {
     let player = await action('observe');
     const hit = player?.crosshair;
@@ -1455,13 +1456,13 @@ export async function recoverPlacedFurnace(action, furnace) {
         const exactTargets = stances.filter(pos => !visited.some(tile => String(tile) === String(pos)));
         if (!exactTargets.length || !await stepOut(action, player, visited, furnace, 'elevation',
           rejected, undefined, undefined, 45, { exactTargets })) return false;
-        removal = await breakVisible(action, furnace);
+        removal = await breakVisible(action, furnace, undefined, clearLeaves);
         if (removal?.broken) break;
         player = await action('observe');
       }
     } else if (hit?.pos && /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block ?? '')
         && (await breakVisible(action, hit.pos))?.broken) {
-      removal = await breakVisible(action, furnace);
+      removal = await breakVisible(action, furnace, undefined, clearLeaves);
     }
   }
   if (!removal?.broken) return false;
