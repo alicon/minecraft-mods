@@ -341,6 +341,30 @@ test('the wool scout verifies an emergency meal before taking the next scouting 
   assert.ok(used);
 });
 
+test('a wool scout looks for overnight cover in late daylight while hostiles are still clear', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 18, dimension: 'minecraft:overworld',
+    timeOfDay: 11_000, gameTime: 11_000, position: { x: 0.5, y: 64, z: 0.5 } };
+  const examiningGround = new Error('Checking the local dugout terrain');
+  const continuingWoolSearch = new Error('Continuing the wool search');
+  for (const hostiles of [[], [{ id: 1, type: 'minecraft:zombie', hostile: true, distance: 17 }]]) {
+    const action = async (name, args) => {
+      if (name === 'get_inventory') return { slots: [{ id: 'minecraft:oak_planks', count: 4, slot: 1 }] };
+      if (name === 'observe') return player;
+      if (name === 'get_entities' && args.type === 'sheep') throw continuingWoolSearch;
+      if (name === 'get_entities') {
+        assert.ok(args.radius >= 24);
+        return { entities: hostiles };
+      }
+      assert.equal(name, 'get_blocks');
+      assert.deepEqual(args, { center: [0, 64, 0], size: [9, 11, 9], format: 'json' });
+      throw examiningGround;
+    };
+    const expected = hostiles.length ? continuingWoolSearch : examiningGround;
+    await assert.rejects(gatherWool(action, () => assert.fail('Already on dry ground')), error => error === expected);
+  }
+});
+
 test('a wool scout without a flock leaves a high ridge on a supported slope', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const ridge = Array.from({ length: 12 }, (_, x) => cell(x, 95, 0, 'grass_block'));
@@ -747,6 +771,7 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
   let aim;
   let centered = false;
   let covered = false;
+  let coveredPolls = 0;
   let combatInterrupt = true;
   let selectedSlot = 0;
   const slots = [{ slot: 0, id: 'minecraft:stone_pickaxe', count: 1, maxDamage: 131 },
@@ -765,13 +790,17 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
       case 'look': aim = args.at; return {};
       case 'observe': {
         const hit = String(aim) === '0,63,0' && terrain.has('0,64,0') ? [0, 64, 0] : aim;
-        return { ...player, position, timeOfDay: covered ? 1_000 : 18_000,
+        const timeOfDay = covered ? [11_050, 13_000, 1_000][Math.min(coveredPolls++, 2)] : 11_000;
+        return { ...player, position, timeOfDay,
           crosshair: hit && { pos: hit, block: terrain.get(String(hit))?.b } };
       }
       case 'break_block':
         if (combatInterrupt && String(args.pos) === '0,63,0') {
           combatInterrupt = false;
           return { broken: false, reason: 'interrupted: defending against minecraft:zombie' };
+        }
+        if (covered && String(args.pos) === '0,63,0') {
+          assert.ok(coveredPolls >= 3, 'Keep the roof closed until the first daylight sample after sunset');
         }
         assert.ok(centered && terrain.delete(String(args.pos)));
         if (args.pos[0] === 0 && args.pos[2] === 0 && args.pos[1] === position.y - 1) {
@@ -787,6 +816,7 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
         return { blockAtPos: 'minecraft:cobblestone' };
       case 'go_to':
         assert.ok(covered && args.stopDistance >= 0.3);
+        assert.ok(coveredPolls >= 3, 'Stay covered through sunset and resume at the next daylight');
         assert.equal(terrain.has('0,63,0'), false);
         ascents.push(args.pos[1]);
         position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
@@ -796,7 +826,7 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
   };
   assert.equal(await shelterUnderRangedFire(action, player), false);
   assert.ok(!covered && terrain.has('0,63,0') && !terrain.has('0,64,0'));
-  assert.equal(await shelterUnderRangedFire(action, player), true);
+  assert.equal(await shelterUnderRangedFire(action, player, { waitThroughNight: true }), true);
   assert.deepEqual(ascents, [62, 63, 64]);
 });
 

@@ -493,6 +493,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
   let shelterSteps = 0;
   let stalls = 0;
   let walksWithoutTarget = 0;
+  let nextDugoutSurvey = 0;
   // The first flock can come into range after several minutes of safe scouting.
   for (let round = 0; round < 400; round++) {
     const inventory = await action('get_inventory');
@@ -564,6 +565,19 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       }
       blockedShelters.add(String(shelter.bed));
       shelter = undefined;
+    }
+    // Leave time to finish and close the dugout before mobs arrive at night.
+    if (player.dimension === 'minecraft:overworld' && player.onGround
+        && player.timeOfDay >= 10_500 && player.timeOfDay < 12_000 && player.gameTime >= nextDugoutSurvey) {
+      nextDugoutSurvey = player.gameTime + 200;
+      const nearby = await action('get_entities', { radius: 24, max: 96 });
+      if (nearby?.entities && !nearby.entities.some(entity => entity.hostile)
+          && await shelterUnderRangedFire(action, player, { report: reportScouting, waitThroughNight: true })) {
+        await reportScouting?.('Reached daylight in the shelter. Resuming the wool search.');
+        detour = undefined;
+        stalls = 0;
+        continue;
+      }
     }
     const canPursue = (entity, maxHeightDifference) => {
       if ((triedAnimals.get(entity.id) ?? -10) >= round - 3
@@ -1927,7 +1941,7 @@ export async function waitForDaylightRecovery(action, bed, report, { protectComp
   throw new Error('Could not reach daylight safely before the reunion');
 }
 
-export async function shelterUnderRangedFire(action, player) {
+export async function shelterUnderRangedFire(action, player, { report, waitThroughNight = false } = {}) {
   if (!player.onGround || player.inWater) return false;
   const here = feet(player);
   const volume = await action('get_blocks', { center: here, size: [9, 11, 9], format: 'json' });
@@ -1963,12 +1977,15 @@ export async function shelterUnderRangedFire(action, player) {
   await hold(action, material);
   assert.equal((await action('place_block', { pos: plan.cap }))?.blockAtPos, material,
     'Could not close the top of the emergency dugout');
+  await report?.('Closed the roof of the dugout. Waiting inside for daylight.');
   let safeToLeave = false;
+  let sawNight = !waitThroughNight;
   for (let check = 0; check < 600; check++) {
     const hidden = await action('observe');
     assert.ok(hidden?.inWorld && !hidden.dead && hidden.health >= player.health
       && String(feet(hidden)) === String(plan.floor), 'The dugout did not keep the player safe');
-    if (hidden.timeOfDay < 12_000 && !hidden.threats?.some(threat => threat.distance <= 16)) {
+    if (hidden.timeOfDay >= 12_000) sawNight = true;
+    if (sawNight && hidden.timeOfDay < 12_000 && !hidden.threats?.some(threat => threat.distance <= 16)) {
       safeToLeave = true;
       break;
     }
