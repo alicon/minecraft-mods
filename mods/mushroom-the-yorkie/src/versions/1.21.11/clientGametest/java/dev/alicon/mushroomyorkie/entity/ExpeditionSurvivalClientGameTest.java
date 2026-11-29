@@ -157,7 +157,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 					return;
 				}
 				if (recovery != null) {
-					recovery.verifyAndWriteCheckpoint(world, ownerId, status);
+					recovery.verifyAndWriteCheckpoint(context, world, ownerId, status);
 					originalDog.set(recovery.dog());
 					System.out.printf("Expedition restored at %s: dog=%s owner=%s%n",
 							recovery.campaign() != null ? recovery.campaign().get("phase").getAsString()

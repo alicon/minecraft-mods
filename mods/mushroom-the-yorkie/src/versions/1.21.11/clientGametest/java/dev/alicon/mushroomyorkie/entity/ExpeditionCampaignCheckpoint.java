@@ -86,6 +86,11 @@ final class ExpeditionCampaignCheckpoint {
 				manifest.addProperty("seed", Long.toString(owner.level().getSeed()));
 				manifest.addProperty("owner", ownerId.toString());
 				manifest.addProperty("dog", dogId.toString());
+				var dogPosition = new JsonArray();
+				dogPosition.add(dog.getBlockX());
+				dogPosition.add(dog.getBlockY());
+				dogPosition.add(dog.getBlockZ());
+				manifest.add("dogPosition", dogPosition);
 				campaign.remove("bridgeFingerprint");
 				campaign.addProperty("gameTime", owner.level().getGameTime());
 				manifest.add("campaign", campaign);
