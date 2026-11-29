@@ -432,6 +432,12 @@ export function scoutingDetour(trail, { minRise = -12 } = {}) {
   return { origin, anchor, steps: 0, best: Infinity, stalled: 0, walked: [], rejectedClimbs: new Set() };
 }
 
+export function timberScoutingRecovery(trail, target, walksWithoutTimber) {
+  if (!target && walksWithoutTimber < 12) return null;
+  const detour = scoutingDetour(trail, { minRise: 2 });
+  return detour?.anchor ? detour : null;
+}
+
 export async function cutScoutingFoothold(action, player, detour) {
   if (!player.onGround || player.inWater || player.health < 12 || player.threats?.some(threat => threat.distance <= 8)) return false;
   const here = feet(player);

@@ -8,8 +8,8 @@ import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry,
   ensurePlanks, hold, packRecoveryMeal, placeBeside, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
-  reachQuarryLanding, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob, scoutingDetour,
-  settleOnDryStep, sleepNearby, stepOut, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
+  reachQuarryLanding, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
+  settleOnDryStep, sleepNearby, stepOut, timberScoutingRecovery, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { canopyLanding, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import { CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue } from './expedition-checkpoint.mjs';
@@ -1638,6 +1638,7 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
   let ascent;
   let chopped = false;
   let walksWithoutTimber = 0;
+  let lookElsewhereUntil = 0;
   const visited = [];
   const rejected = new Set();
   const rejectedTrunks = new Set();
@@ -1660,12 +1661,15 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
     const scan = await action('scan_blocks', scanArgs);
     trunk = nearbyTrunk(scan.matches, positionAtStart.position, rejectedTrunks);
     const { x, y, z } = positionAtStart.position;
-    if (ascent && (trunk || y >= ascent.anchor[1] - (ascent.returning ? 0 : 3))
+    if (ascent && (trunk?.distance <= 6 || y >= ascent.anchor[1] - (ascent.returning ? 0 : 3))
         && (await underRock(x, y, z)) === false) {
       const here = [x, y, z].map(Math.floor);
       const terrace = await action('get_blocks', { center: [here[0], here[1] + 2, here[2]], size: [5, 9, 5], format: 'json' });
       if (trunk?.distance <= 6 || (terrace && !terrace.stats?.unloadedChunks && hasOpenTerrace(terrace.cells, here))) {
-        if (ascent.returning) walksWithoutTimber = 0;
+        if (ascent.returning) {
+          walksWithoutTimber = 0;
+          if (ascent.abandonTarget) lookElsewhereUntil = step + 8;
+        }
         ascent = undefined;
       }
     }
@@ -1690,8 +1694,9 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
     if (step === 0) await narrate('Decision', 'Scout dry ground for a tree before crafting.');
     if (!await retreatFromNearbyMob(action, positionAtStart, visited, rejected)) {
       visited.push([x, y, z].map(Math.floor));
-      let target = trunk?.logs[0] ?? toward;
-      if (!target) {
+      const lookElsewhere = step < lookElsewhereUntil;
+      let target = lookElsewhere ? undefined : trunk?.logs[0] ?? toward;
+      if (!target && !lookElsewhere) {
         const wider = await action('scan_blocks', { ...scanArgs, radius: 32, max: 192 });
         const matches = wider?.matches ?? [];
         target = nearbyTrunk(matches, positionAtStart.position, rejectedTrunks)?.logs[0];
@@ -1702,14 +1707,14 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
         }
       }
       const recent = visited.slice(-8);
-      const higherTrail = !ascent && !companion && !target && walksWithoutTimber >= 12
-        ? scoutingDetour(visited, { minRise: 2 })?.anchor : undefined;
+      const higherTrail = !ascent && !companion
+        ? timberScoutingRecovery(visited, target, walksWithoutTimber)?.anchor : undefined;
       if (!ascent && !companion && recent.length === 8
           && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 8)
           && y <= Math.min(...recent.map(tile => tile[1])) + 1
           && (higherTrail || target && ((!trunk && target[1] >= y + 4) || await underRock(x, y, z)))) {
-        ascent = { anchor: target ?? higherTrail, returning: Boolean(higherTrail), allowCeiling: true, allowHandRock: true,
-          height: y, stalled: 0, rejectedClimbs: new Set() };
+        ascent = { anchor: higherTrail ?? target, returning: Boolean(higherTrail), allowCeiling: true, allowHandRock: true,
+          abandonTarget: Boolean(higherTrail && target), height: y, stalled: 0, rejectedClimbs: new Set() };
         await narrate('Decision', higherTrail ? 'The timber scout keeps returning to the same low ground. Retrace the higher route.'
           : 'The trees are above this shelf. Find a way uphill before scouting for more wood.');
       }
@@ -1726,7 +1731,9 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
           await narrate('Decision', 'No timber in sight. Look for a dry way downhill toward new terrain.');
         }
         const terrain = !target && (y >= 96 || sustainedSearch) ? 'downhill' : 'surface';
-        const chooseRoute = sustainedSearch && walksWithoutTimber % 12 === 0 ? chooseTimberRoute : undefined;
+        const chooseAnotherRoute = (lookElsewhere && walksWithoutTimber === 0)
+          || (sustainedSearch && walksWithoutTimber % 12 === 0);
+        const chooseRoute = chooseAnotherRoute ? chooseTimberRoute : undefined;
         await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, undefined, 90,
           { allowTwoBlockDrop: sustainedSearch, avoidOverheadCover: !target });
         walksWithoutTimber = target ? 0 : walksWithoutTimber + 1;

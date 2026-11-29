@@ -4688,6 +4688,19 @@ test('an uphill timber backtrack chooses the observed higher ground beyond the l
   assert.deepEqual(scoutingDetour(trail, { minRise: 2 }).anchor, upperTrail);
 });
 
+test('a visible stand of trees can stall the scout on a lower shelf', async () => {
+  const { timberScoutingRecovery } = await import('./expedition-home.mjs');
+  const upperTrail = [-38, 80, -18];
+  const lowerShelf = [-33, 75, -29];
+  const adjacent = [-32, 74, -29];
+  const trail = [upperTrail, lowerShelf, adjacent, lowerShelf, adjacent,
+    lowerShelf, adjacent, lowerShelf, adjacent];
+  const visibleTimber = [-23, 61, -47];
+  assert.equal(timberScoutingRecovery(trail.slice(0, 4), visibleTimber, 0), null);
+  assert.equal(timberScoutingRecovery(trail, undefined, 11), null);
+  assert.deepEqual(timberScoutingRecovery(trail, visibleTimber, 0)?.anchor, upperTrail);
+});
+
 test('an open stretch can run ten blocks while a trunk interrupts the segment', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const ground = Array.from({ length: 13 }, (_, x) => cell(x, 0, 0));
