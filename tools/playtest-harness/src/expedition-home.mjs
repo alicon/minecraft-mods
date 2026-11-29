@@ -1439,11 +1439,32 @@ export async function breakVisible(action, pos, aim = { at: pos }, { allowHandRo
 
 export async function recoverPlacedFurnace(action, furnace) {
   const before = count(await action('get_inventory'), FURNACE);
-  if (!(await breakVisible(action, furnace))?.broken) {
-    const hit = (await action('observe'))?.crosshair;
-    if (!hit?.pos || !/^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block ?? '')
-        || !(await breakVisible(action, hit.pos))?.broken || !(await breakVisible(action, furnace))?.broken) return false;
+  let removal = await breakVisible(action, furnace);
+  if (!removal?.broken) {
+    let player = await action('observe');
+    const hit = player?.crosshair;
+    if (hit?.entity === DOG) {
+      const [x, y, z] = furnace;
+      const stances = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]];
+      const visited = [];
+      const rejected = new Set();
+      for (let attempt = 0; attempt < stances.length; attempt++) {
+        if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.health < 14
+            || player.threats?.some(threat => threat.distance <= 6)) return false;
+        visited.push(feet(player));
+        const exactTargets = stances.filter(pos => !visited.some(tile => String(tile) === String(pos)));
+        if (!exactTargets.length || !await stepOut(action, player, visited, furnace, 'elevation',
+          rejected, undefined, undefined, 45, { exactTargets })) return false;
+        removal = await breakVisible(action, furnace);
+        if (removal?.broken) break;
+        player = await action('observe');
+      }
+    } else if (hit?.pos && /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block ?? '')
+        && (await breakVisible(action, hit.pos))?.broken) {
+      removal = await breakVisible(action, furnace);
+    }
   }
+  if (!removal?.broken) return false;
   await action('go_to', { pos: furnace, stopDistance: 0.3, maxTicks: 55 });
   await setTimeout(350);
   return count(await action('get_inventory'), FURNACE) > before;

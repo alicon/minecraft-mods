@@ -1903,6 +1903,46 @@ test('the player clears tall grass from the crosshair before packing the camp fu
   assert.ok(pickedUp);
 });
 
+test('the player steps onto dry ground beside Mushroom before packing the camp furnace', async () => {
+  const { recoverPlacedFurnace } = await import('./expedition-home.mjs');
+  const furnace = [252, 83, 149];
+  const side = [251, 83, 149];
+  const pickaxe = { id: 'minecraft:stone_pickaxe', slot: 0, maxDamage: 131 };
+  const cells = [cell(251, 82, 150), cell(251, 82, 149), cell(252, 83, 149, 'furnace')];
+  let position = [251.38, 83, 150.46];
+  let moved = false;
+  let broken = false;
+  let pickedUp = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': return {};
+      case 'observe': {
+        const [x, y, z] = position;
+        return { inWorld: true, onGround: true, health: 20, position: { x, y, z },
+          crosshair: moved ? { pos: furnace, block: 'minecraft:furnace' }
+            : { type: 'entity', id: 3340, entity: 'mushroom_yorkie:mushroom_yorkie' } };
+      }
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: pickedUp ? [pickaxe, { id: 'minecraft:furnace', count: 1 }] : [pickaxe],
+        mainHand: pickaxe };
+      case 'go_to':
+        assert.deepEqual(args.pos, broken ? furnace : side);
+        if (broken) pickedUp = true;
+        else moved = true;
+        position = args.pos;
+        return { arrived: true, position };
+      case 'break_block':
+        assert.ok(moved);
+        assert.deepEqual(args.pos, furnace);
+        broken = true;
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await recoverPlacedFurnace(action, furnace), true);
+  assert.ok(pickedUp);
+});
+
 test('a recovery forage keeps the chicken collected through ordinary play', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const chicken = { id: 11, type: 'minecraft:chicken', distance: 2, pos: [2, 64, 0] };
