@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
@@ -100,10 +101,10 @@ const interruptibleWork = new Set(['go_to', 'move', 'break_block', 'interact_blo
 const lastReport = new Map();
 
 async function narrate(kind, message, interval = 0) {
-  const now = Date.now();
+  const now = performance.now();
   if (now - (lastReport.get(kind) ?? -Infinity) < interval) return;
   lastReport.set(kind, now);
-  await appendFile(playtestLog, `[${new Date(now).toISOString()}] ${kind} | ${message.replace(/\s+/g, ' ')}\n`);
+  await appendFile(playtestLog, `[${new Date().toISOString()}] ${kind} | ${message.replace(/\s+/g, ' ')}\n`);
 }
 
 const milestoneObjectives = {
@@ -807,7 +808,7 @@ async function runExpedition(start, stage) {
     checkpoint = { ...saved, bridgeFingerprint };
     companion = checkpoint.dog;
     savedCampaignMilestone = campaignMilestone(saved);
-    campaignSavedAt = Date.now();
+    campaignSavedAt = performance.now();
     await writeCheckpoint(checkpoint);
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'controller_restored_save', assisted: true,
       dog: checkpoint.dog, phase: checkpoint.phase }));
@@ -1558,13 +1559,13 @@ async function maybeSaveCampaign(player) {
   if (practicingCampRecall || !milestone || !player?.inWorld || player.screen || !player.onGround
       || player.dimension !== OVERWORLD || player.inWater || player.health < 14
       || player.threats?.some(threat => threat.distance <= 12)) return;
-  const now = Date.now();
+  const now = performance.now();
   // The native game services save requests only after recovery reports ready.
   if (!campaignSaveDue(milestone, savedCampaignMilestone, now - campaignSavedAt, CAMPAIGN_SAVE_INTERVAL, nativeStatus)) return;
   if (milestone === attemptedCampaignMilestone && now < retryCampaignSaveAt) return;
   attemptedCampaignMilestone = milestone;
   retryCampaignSaveAt = now + Math.min(10_000, CAMPAIGN_SAVE_INTERVAL);
-  const id = `${now}-${process.pid}`;
+  const id = `${Date.now()}-${process.pid}`;
   await replaceFile(campaignSaveRequest, JSON.stringify({ id, checkpoint: campaignCheckpoint }));
   const result = join(dirname(statusFile), `campaign-save-result-${id}`);
   for (let attempt = 0; attempt < 150; attempt++) {
@@ -1575,7 +1576,7 @@ async function maybeSaveCampaign(player) {
     if (outcome === 'unsafe') return;
     if (outcome === 'saved') {
       savedCampaignMilestone = milestone;
-      campaignSavedAt = Date.now();
+      campaignSavedAt = performance.now();
       const location = milestone === 'iron-home' ? 'after bringing the first iron home'
         : milestone === 'nether' ? 'before the Nether trip' : `during the ${milestone} phase`;
       await narrate('Checkpoint', `Saved the Survival world and its controller progress ${location}.`);
