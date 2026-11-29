@@ -1836,6 +1836,42 @@ test('regrouping on a known trail takes short steps before a distant creeper can
   assert.equal(together.distance, 6);
 });
 
+test('repeated nighttime retreats use a reachable bed before resuming the reunion', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 12, pos: [15.5, 64, 0.5] };
+  let x = 0.5;
+  let retreats = 0;
+  let slept = false;
+  let time = 40_000;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20,
+        timeOfDay: slept ? 50 : 21_600, gameTime: time += 10, position: { x, y: 64, z: 0.5 },
+        threats: retreats < 3 ? [{ id: 20, type: 'minecraft:zombie', distance: 4 }] : [] };
+      case 'get_entities': return { entities: args.type === 'mushroom_yorkie:mushroom_yorkie'
+        ? [{ ...dog, distance: Math.abs(dog.pos[0] - x) }]
+        : [{ id: 20, hostile: true, distance: 4, pos: [x + 4, 64, 0.5] }] };
+      case 'get_blocks': {
+        const floor = Array.from({ length: 49 }, (_, index) => cell(index - 30, 63, 0));
+        return { cells: retreats >= 3 && !slept ? [...floor, cell(Math.floor(x), 64, 1, 'red_bed')] : floor };
+      }
+      case 'go_to':
+        assert.ok(slept || retreats < 3, 'The owner should try a bed before another approach');
+        if (!slept) retreats++;
+        x = args.pos[0] + 0.5;
+        return { arrived: true, position: [x, 64, 0.5] };
+      case 'interact_block':
+        assert.deepEqual(args.pos, [Math.floor(x), 64, 1]);
+        slept = true;
+        return { screenOpened: 'InBedChatScreen' };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).uuid, dog.uuid);
+  assert.equal(retreats, 3);
+  assert.ok(slept);
+});
+
 test('the wounded owner eats and heals under existing cover before approaching Mushroom', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', id: 16, health: 11, pos: [9.5, 64, 0.5] };

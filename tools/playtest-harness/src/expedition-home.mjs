@@ -1859,7 +1859,7 @@ async function sleepInField(action, player, bed) {
   return Boolean(landing && await sleepNearby(action, await action('observe')));
 }
 
-export async function waitForDaylightRecovery(action, bed, report, protectCompanion) {
+export async function waitForDaylightRecovery(action, bed, report, { protectCompanion, resumeEarly } = {}) {
   const visited = [];
   const rejected = new Set();
   let nextShelter = 0;
@@ -1870,11 +1870,11 @@ export async function waitForDaylightRecovery(action, bed, report, protectCompan
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead, 'The player did not survive the night before the reunion');
     if (await protectCompanion?.(player)) continue;
-    if (player.timeOfDay < 12_000) return;
+    if (player.timeOfDay < 12_000 || await resumeEarly?.(player)) return;
     if (player.gameTime >= nextSleep) {
       nextSleep = player.gameTime + 70;
       if (await sleepNearby(action, player) || await sleepInField(action, player, bed)) {
-        await report('Slept until daylight before looking for Mushroom.');
+        await report?.('Slept until daylight before looking for Mushroom.');
         return;
       }
     }
@@ -1883,7 +1883,7 @@ export async function waitForDaylightRecovery(action, bed, report, protectCompan
       const nearby = await action('get_entities', { radius: 12, max: 64 });
       const hazards = nearby?.entities.filter(entity => entity.hostile).map(entity => entity.pos) ?? [];
       if (await takeCover(action, hazards)) {
-        await report('Found cover while waiting for a daylight route to Mushroom.');
+        await report?.('Found cover while waiting for a daylight route to Mushroom.');
         continue;
       }
     }
@@ -1953,6 +1953,8 @@ export async function shelterUnderRangedFire(action, player) {
 
 export async function regroupExpeditionCompanion(action, uuid, lastPosition, trail = []) {
   const distanceFrom = (first, second) => Math.hypot(...first.map((value, axis) => value - second[axis]));
+  const findDog = async () => (await action('get_entities', { type: DOG, radius: 128 }))?.entities
+    .find(entity => entity.uuid === uuid && entity.health > 0);
   const visited = [];
   const rejected = new Set();
   const rejectedClimbs = new Set();
@@ -1960,11 +1962,12 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let blocked = 0;
   let heldShieldTicks = 0;
   let triedRest = false;
+  let nightRetreats = 0;
+  let waitedForDaylight = false;
   for (let approach = 0; approach < 36;) {
     let player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health > 0, 'The player did not survive regrouping');
-    const dogs = await action('get_entities', { type: DOG, radius: 128 });
-    const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
+    const dog = await findDog();
     if (dog?.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3) return dog;
     if (!triedRest && player.health < 8 && player.onGround
         && !player.threats?.some(threat => threat.distance <= 18)) {
@@ -2012,7 +2015,26 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       && player.threats?.some(entity => entity.type === 'minecraft:creeper' && entity.distance <= 16);
     const retreatRange = player.health < 8 ? 18 : 7;
     if (await retreatFromNearbyMob(action, player, visited, rejected, retreatRange,
-      Math.max(retreatRange, pacedApproach ? 8 : 16))) continue;
+      Math.max(retreatRange, pacedApproach ? 8 : 16))) {
+      if (isBedtime(player) && dog?.health >= 9 && !dog.recentlyHurt && !waitedForDaylight && ++nightRetreats >= 3) {
+        waitedForDaylight = true;
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'regroup_wait_for_daylight',
+          dog: uuid, position: dog.pos, health: dog.health }));
+        await waitForDaylightRecovery(action, dog.pos.map(Math.floor), undefined, {
+          resumeEarly: async current => {
+            const seen = await findDog();
+            return !seen || seen.health < 9 || seen.recentlyHurt
+              || (seen.distance <= 6 && Math.abs(seen.pos[1] - current.position.y) <= 3);
+          },
+        });
+        approach = 0;
+        visited.length = 0;
+        rejected.clear();
+        waypointIndex = undefined;
+      }
+      continue;
+    }
+    nightRetreats = 0;
     assert.ok(player.health >= 8 || !player.threats?.some(threat => threat.distance <= retreatRange),
       'The player became unsafe during regrouping');
     const target = trail[waypointIndex] ?? lastPosition;

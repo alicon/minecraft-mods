@@ -307,7 +307,7 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
   let start = await withCompanion(action, OVERWORLD, uuid);
   if (report && careReturnNeedsCover(start, bed)) {
     await report('It is getting dark before a long walk. Wait for daylight before travelling with Mushroom.');
-    await waitForDaylightRecovery(action, bed, report, protectCompanion);
+    await waitForDaylightRecovery(action, bed, report, { protectCompanion });
     start = await withCompanion(action, OVERWORLD, uuid);
   }
   const camp = { x: bed[0] + 0.5, y: bed[1], z: bed[2] + 0.5 };

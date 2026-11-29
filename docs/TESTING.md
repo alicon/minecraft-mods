@@ -262,7 +262,10 @@ survives a handoff and takes priority over mining until both the player and
 the original living dog reach the bed. For a long return near nightfall, the
 player looks for shelter and can sleep until daylight in a carried bed. If the
 pair gets separated, the player checks for the original dog at longer range and
-regroups before continuing to wait or travel. A wounded player first checks
+regroups before continuing to wait or travel. If mobs repeatedly interrupt the
+approach at night while Mushroom is visible and healthy, the player seeks a
+bed or cover and resumes at daylight. The wait ends early if the dog catches
+up, is injured, or goes out of sight. A wounded player first checks
 for a supported retreat away from nearby melee pursuers. An injured player under fire
 faces the archer and uses a carried shield before attempting another exposed
 step toward the dog. At critical health, it can dig and cap a shallow shelter
