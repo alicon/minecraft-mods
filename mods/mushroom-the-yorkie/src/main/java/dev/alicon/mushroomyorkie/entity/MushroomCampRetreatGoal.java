@@ -12,6 +12,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -26,6 +27,8 @@ final class MushroomCampRetreatGoal extends Goal {
 	private static final int REPLAN_TICKS = 12;
 	private static final double HOSTILE_CLEARANCE_SQR = 25;
 	private static final double HOSTILE_DESTINATION_CLEARANCE_SQR = 36;
+	private static final double WOUNDED_THREAT_RANGE = 8;
+	private static final double WOUNDED_THREAT_RANGE_SQR = WOUNDED_THREAT_RANGE * WOUNDED_THREAT_RANGE;
 
 	private final MushroomYorkieEntity dog;
 	private BlockPos destination;
@@ -49,8 +52,10 @@ final class MushroomCampRetreatGoal extends Goal {
 		boolean onMagma = this.dog.onGround() && level.getBlockState(this.dog.getOnPos()).is(Blocks.MAGMA_BLOCK);
 		var attacker = this.hostileAttacker(level);
 		boolean attackerNearby = attacker != null && this.dog.distanceToSqr(attacker) < HOSTILE_CLEARANCE_SQR;
+		boolean woundedThreat = MushroomYorkieStateQueries.badlyHurt(this.dog) && attacker != null
+				&& this.dog.distanceToSqr(attacker) <= WOUNDED_THREAT_RANGE_SQR;
 		boolean danger = onMagma || (this.dog.hurtTime > 0 && (camp.anchor() != null || attackerNearby))
-				|| inBreath(this.breathAt(level), this.dog.position());
+				|| woundedThreat || inBreath(this.breathAt(level), this.dog.position());
 		if (!camp.holding()) {
 			return danger;
 		}
@@ -189,8 +194,22 @@ final class MushroomCampRetreatGoal extends Goal {
 		} else if (!this.dog.expeditionCamp.holding()) {
 			this.retreatAttacker = null;
 		}
-		return this.retreatAttacker != null && this.retreatAttacker.isAlive() && this.retreatAttacker.level() == level
-				? this.retreatAttacker : null;
+		if (this.retreatAttacker != null && (!this.retreatAttacker.isAlive() || this.retreatAttacker.level() != level)) {
+			this.retreatAttacker = null;
+		}
+		if (MushroomYorkieStateQueries.badlyHurt(this.dog)) {
+			AABB range = this.dog.getBoundingBox().inflate(WOUNDED_THREAT_RANGE, 3, WOUNDED_THREAT_RANGE);
+			var nearbyThreat = level.getEntitiesOfClass(Monster.class, range, monster ->
+					this.dog.distanceToSqr(monster) <= WOUNDED_THREAT_RANGE_SQR
+					&& MushroomYorkieStateQueries.isHostileThreat(this.dog, monster)
+					&& this.dog.getSensing().hasLineOfSight(monster)).stream()
+					.min(Comparator.comparingDouble(monster -> this.dog.distanceToSqr(monster))).orElse(null);
+			if (nearbyThreat != null && (this.retreatAttacker == null
+					|| this.dog.distanceToSqr(nearbyThreat) < this.dog.distanceToSqr(this.retreatAttacker))) {
+				this.retreatAttacker = nearbyThreat;
+			}
+		}
+		return this.retreatAttacker;
 	}
 
 	private boolean isSafe(ServerLevel level, BlockPos pos, List<AreaEffectCloud> breath, LivingEntity attacker) {

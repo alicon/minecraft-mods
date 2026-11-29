@@ -4,7 +4,6 @@ import java.util.EnumSet;
 import java.util.List;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.NeutralMob;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.player.Player;
@@ -96,6 +95,7 @@ final class HesitantHostileMobGoal extends Goal {
 
 	private boolean canFight(ServerLevel level) {
 		return this.yorkie.isTame()
+				&& !MushroomYorkieStateQueries.badlyHurt(this.yorkie)
 				&& !this.yorkie.isOrderedToSit()
 				&& !this.yorkie.isMushroomSleeping()
 				&& !this.yorkie.isNoGravity()
@@ -126,14 +126,7 @@ final class HesitantHostileMobGoal extends Goal {
 	}
 
 	private boolean isThreat(Monster monster) {
-		if (!monster.isAlive() || !this.yorkie.canAttack(monster)) {
-			return false;
-		}
-		if (!(monster instanceof NeutralMob)) {
-			return true;
-		}
-		var target = monster.getTarget();
-		return target != null && (target == this.yorkie || target == this.yorkie.getOwner());
+		return MushroomYorkieStateQueries.isHostileThreat(this.yorkie, monster);
 	}
 
 	private void moveBehindPlayer(Player player) {

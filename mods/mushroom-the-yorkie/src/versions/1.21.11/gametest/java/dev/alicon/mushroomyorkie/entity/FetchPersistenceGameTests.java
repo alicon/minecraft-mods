@@ -113,6 +113,11 @@ public final class FetchPersistenceGameTests {
 		ExpeditionCampScenarios.retreatsFromHostileWithoutMat(helper, (dog, damage) -> helper.hurt(dog, damage, 3.0F));
 	}
 
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 160)
+	public void expeditionWoundedDogRetreatsBeforeDamage(GameTestHelper helper) {
+		ExpeditionWoundedCampScenario.run(helper);
+	}
+
 	/** A following dog pauses when both sides of a narrow bridge drop away. */
 	@GameTest(maxTicks = 180)
 	public void expeditionCrossesAfterWideningBridge(GameTestHelper helper) {

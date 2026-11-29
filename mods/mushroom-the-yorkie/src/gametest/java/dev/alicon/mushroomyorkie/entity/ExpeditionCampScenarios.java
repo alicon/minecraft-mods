@@ -67,11 +67,7 @@ final class ExpeditionCampScenarios {
 	}
 
 	static void retreatsFromHostileWithoutMat(GameTestHelper helper, BiConsumer<MushroomYorkieEntity, DamageSource> hurt) {
-		for (int x = 1; x <= 14; x++) {
-			for (int z = 1; z <= 7; z++) {
-				helper.setBlock(x, 0, z, Blocks.STONE);
-			}
-		}
+		buildHostileArena(helper);
 		var level = helper.getLevel();
 		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
 		owner.setPos(helper.absoluteVec(new Vec3(12.5, 1, 4.5)));
@@ -103,6 +99,14 @@ final class ExpeditionCampScenarios {
 					level.getServer().getPlayerList().remove(owner);
 					helper.succeed();
 				});
+	}
+
+	static void buildHostileArena(GameTestHelper helper) {
+		for (int x = 1; x <= 14; x++) {
+			for (int z = 1; z <= 7; z++) {
+				helper.setBlock(x, 0, z, Blocks.STONE);
+			}
+		}
 	}
 
 	static void narrowCrossing(GameTestHelper helper) {
