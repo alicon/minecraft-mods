@@ -675,6 +675,9 @@ With the duel flag and `MUSHROOM_EXPEDITION_REFUGE_ONLY=1`, the fixture
 starts an Enderman attack after the controller is ready. The controller
 uses a carried bucket to make a refuge. The server verifies the hit,
 water placement, and the original dog unharmed at camp.
+On leaving a refuge, the controller reserves any carried full bucket on
+the hotbar and selects another slot before resuming the fight. It refills
+from the refuge only when there is no full bucket left.
 In the full duel replay, the server verifies the dragon
 died, the sword shows use, and the original dog remains at shelter.
 The duel keeps a separate checkpoint with the marked mat, original dog,

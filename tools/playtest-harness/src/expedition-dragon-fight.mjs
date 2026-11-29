@@ -193,7 +193,15 @@ export function perchApproach(player, head, fountain, clouds) {
 
 export async function keepLandingBucketOnHotbar(action, stock) {
   const buckets = stock.slots.filter(stack => stack.id === WATER_BUCKET);
-  if (!buckets.length || buckets.some(stack => stack.slot < 9)) return;
+  if (!buckets.length) return;
+  if (buckets.some(stack => stack.slot < 9)) {
+    if (buckets.some(stack => stack.slot === stock.selectedSlot)) {
+      const next = Array.from({ length: 8 }, (_, offset) => (stock.selectedSlot + 1 + offset) % 9)
+        .find(slot => !buckets.some(bucket => bucket.slot === slot));
+      if (next !== undefined) await action('select_slot', { slot: next });
+    }
+    return;
+  }
   const hotbar = Array.from({ length: 9 }, (_, slot) => stock.slots.find(stack => stack.slot === slot));
   const free = hotbar.findIndex(stack => !stack);
   const replacement = free >= 0 ? free : hotbar.findIndex(stack =>
@@ -206,6 +214,10 @@ export async function keepLandingBucketOnHotbar(action, stock) {
 }
 
 export async function refillEndBucket(action, inventory, water) {
+  if (inventory.slots.some(stack => stack.id === WATER_BUCKET)) {
+    await keepLandingBucketOnHotbar(action, inventory);
+    return false;
+  }
   if (!inventory.slots.some(stack => stack.id === BUCKET)) return false;
   await hold(action, BUCKET);
   await action('look', water ? { at: water } : { pitch: 90 });
@@ -402,7 +414,10 @@ export async function fightEndDragon(action, report, progress = {},
     if (nativeWaterLanding && player.onGround && player.health >= 14 && !player.threats?.some(threat => threat.distance < 6)
         && (waterTarget || player.gameTime >= nextWaterSearch)) {
       const inventory = await action('get_inventory');
-      if (!waterTarget && !inventory.slots.some(stack => stack.id === WATER_BUCKET)) {
+      if (inventory.slots.some(stack => stack.id === WATER_BUCKET)) {
+        await keepLandingBucketOnHotbar(action, inventory);
+        waterTarget = undefined;
+      } else if (!waterTarget) {
         const water = await action('scan_blocks', { blocks: ['water'], radius: 28, max: 256, waterSourcesOnly: true });
         waterTarget = chooseEndWater(water, player, fountain, triedWater);
         waterSteps = 0;

@@ -225,6 +225,16 @@ test('End water search prioritizes reachable sources and skips rejected position
   assert.deepEqual(chooseEndWater({ ...scan, waterSourcesOnly: undefined }, player, fountain, new Set()), farther);
 });
 
+test('leaving an Enderman refuge keeps the full bucket out of the working slot', async () => {
+  const { refillEndBucket } = await import('./expedition-dragon-fight.mjs');
+  const full = { id: 'minecraft:water_bucket', slot: 1 };
+  const empty = { id: 'minecraft:bucket', slot: 9 };
+  const inventory = { selectedSlot: full.slot, slots: [full, empty] };
+  const actions = [];
+  assert.equal(await refillEndBucket(async (name, args) => { actions.push([name, args]); }, inventory), false);
+  assert.deepEqual(actions, [['select_slot', { slot: 2 }]]);
+});
+
 test('a blocked perch approach lets the player stage on a safe flank', async () => {
   const { breathBlocksWalk, perchApproach } = await import('./expedition-dragon-fight.mjs');
   const player = { position: { x: 22.557, y: 58, z: -7.5 } };
