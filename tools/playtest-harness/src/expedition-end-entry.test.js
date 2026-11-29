@@ -134,6 +134,26 @@ test('the camp return drops quarry excursions when the player revisits the same 
   assert.deepEqual(campOutboundTrail(rows.join('\n') + '\n', bed), [bed, [-66, 73, -73], surface, last]);
 });
 
+test('the care return preserves the dry trail from the quarry exit to the meal', async () => {
+  const { campOutboundTrail } = await import('./expedition-eye-route.mjs');
+  const bed = [0, 64, 0];
+  const approach = [6, 64, 0];
+  const entrance = [12, 64, 0];
+  const mine = [12, 56, 0];
+  const surface = [12, 64, 8];
+  const meal = [18, 66, 8];
+  const rows = [bed, approach, entrance, mine, entrance, surface, meal, bed, [0, 70, 9]].map(([x, y, z]) => JSON.stringify({
+    action: 'observe',
+    observation: { onGround: true, dimension: 'minecraft:overworld', position: { x, y, z } },
+  }));
+  const trace = rows.slice(0, 7).join('\n') + '\n';
+  assert.deepEqual(campOutboundTrail(trace, bed, { through: entrance }), [bed, approach, entrance]);
+  assert.deepEqual(campOutboundTrail(trace, bed, { through: entrance, continuePast: true }),
+    [bed, approach, entrance, surface, meal]);
+  assert.deepEqual(campOutboundTrail(rows.join('\n') + '\n', bed, { through: entrance, continuePast: true }),
+    [bed, approach, entrance], 'A later outing from camp cannot be joined to the original quarry route');
+});
+
 test('a regroup trail starts from the last same-level contact with the original dog', async () => {
   const { companionRegroupTrail } = await import('./expedition-eye-route.mjs');
   const point = (x, y, z = 0.5) => ({ action: 'observe', observation: {

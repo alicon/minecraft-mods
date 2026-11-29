@@ -1328,6 +1328,25 @@ export async function forageExpeditionMeal(action, {
   return dogMealCount(await action('get_inventory')) >= minimum;
 }
 
+export async function joinCompanionOnForagingFooting(action, player, dog) {
+  if (!player?.onGround || player.dead || player.inWater || player.health < 14 || !(dog?.distance <= 6)
+      || !(dog.health > 0) || player.threats?.some(threat => threat.distance <= 12)) return false;
+  const here = feet(player);
+  const [x, height, z] = dog.pos.map(Math.floor);
+  if (here[1] - height !== 2) return false;
+
+  const volume = await action('get_blocks', { center: here, size: [9, 9, 9], format: 'json' });
+  if (!volume || volume.stats?.unloadedChunks) return false;
+  const landings = volume.cells.filter(block => block.y === height - 1
+    && Math.hypot(block.x - x, block.z - z) <= 2 && hasDrySupport(block.b))
+    .map(block => [block.x, height, block.z]);
+  if (!landings.length) return false;
+  const landing = dryWaypoint(volume.cells, here, [], undefined, 'elevation', new Set(), undefined, landings,
+    { allowTwoBlockDrop: true });
+  if (landing?.[1] !== height || Math.abs(landing[0] - here[0]) + Math.abs(landing[2] - here[2]) !== 1) return false;
+  return reachQuarryLanding(action, landing, 2);
+}
+
 export async function waitForForagingCompanion(action, player, dog, targetDistance = 8) {
   const safeToWait = owner => owner?.inWorld && !owner.dead && owner.onGround && !owner.inWater
     && owner.health >= 14 && !owner.threats?.some(threat => threat.distance <= 12);

@@ -3093,6 +3093,59 @@ test('a disappearing food drop is checked in inventory before a second nearby hu
   assert.equal(portions, 2);
 });
 
+test('foraging can rejoin Mushroom on a dry shelf two blocks below the player', async () => {
+  const { joinCompanionOnForagingFooting } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: -25.14, y: 87, z: -0.51 } };
+  const dog = { distance: 2.4, health: 12, pos: [-25.79, 85, -1.64] };
+  for (const support of ['grass_block', 'water']) {
+    const allowed = support === 'grass_block';
+    const moves = [];
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells: [
+        cell(-26, 86, -1), cell(-27, 87, -1), cell(-25, 84, -1, support),
+        cell(-26, 84, -2), cell(-26, 87, -2, 'dirt'), cell(-26, 85, -1, 'dirt'),
+      ] };
+      if (name === 'observe') return { ...player, position: { x: -24.5, y: 85, z: -0.5 } };
+      assert.equal(name, 'go_to');
+      moves.push(args.pos);
+      assert.ok(allowed, 'Do not descend to water or an unsupported drop');
+      return { arrived: true, position: [-24.5, 85, -0.5] };
+    };
+    assert.equal(await joinCompanionOnForagingFooting(action, player, dog), allowed);
+    assert.deepEqual(moves, allowed ? [[-25, 85, -1]] : []);
+  }
+});
+
+test('a forage shelf stop at the next drop uses the verified landing', async () => {
+  const { joinCompanionOnForagingFooting } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: -25.14, y: 87, z: -0.51 } };
+  const dog = { distance: 2.4, health: 12, pos: [-25.79, 85, -1.64] };
+  const landing = [-25, 85, -1];
+  const ground = [cell(-26, 86, -1), cell(-25, 84, -1), cell(-26, 84, -2), cell(-26, 87, -2, 'dirt')];
+  let moved = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells: ground };
+      case 'go_to':
+        assert.deepEqual(args.pos, landing);
+        return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped',
+          position: [-24.89, 87, -0.51] };
+      case 'observe':
+        return { ...player, position: { x: moved ? -24.65 : -24.81, y: moved ? 85 : 87, z: -0.5 } };
+      case 'move':
+        assert.equal(args.ticks, 1);
+        assert.equal(args.forward, true);
+        moved = true;
+        return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await joinCompanionOnForagingFooting(action, player, dog));
+  assert.ok(moved);
+});
+
 test('companion forage checks again after regrouping before looking for food', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const player = { inWorld: true, health: 20, position: { x: 912, y: 72, z: 205 } };

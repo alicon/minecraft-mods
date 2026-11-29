@@ -7,7 +7,7 @@ import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry,
-  ensurePlanks, hold, packRecoveryMeal, placeBeside, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
+  ensurePlanks, hold, joinCompanionOnForagingFooting, packRecoveryMeal, placeBeside, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOut, timberScoutingRecovery, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
@@ -1051,6 +1051,10 @@ async function runExpedition(start, stage) {
       const nearby = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 32 });
       const dog = nearby?.entities.find(entity => entity.uuid === checkpoint.dog && entity.health > 0);
       if (dog) lastCompanionPosition = dog.pos;
+      if (await joinCompanionOnForagingFooting(action, player, dog)) {
+        await narrate('Decision', 'Step down to Mushroom’s dry footing before searching for food.', 10_000);
+        return true;
+      }
       if (dog?.distance <= 10 && Math.abs(dog.pos[1] - player.position.y) <= 4) return false;
       if (await waitForForagingCompanion(action, player, dog)) {
         await narrate('Decision', 'Mushroom caught up while the player waited on dry ground.', 15_000);
@@ -1090,7 +1094,9 @@ async function runExpedition(start, stage) {
       if (returnToCamp) {
         checkpoint.returningAfterCare = true;
         if (quarryEntrance) {
-          const trail = campOutboundTrail(await recentActions(), checkpoint.camp.bed, { through: quarryEntrance });
+          const trail = campOutboundTrail(await recentActions(), checkpoint.camp.bed, {
+            through: quarryEntrance, continuePast: !inQuarry,
+          });
           if (trail.length && campTrail(trail)) checkpoint.careReturnTrail = trail;
         }
       }

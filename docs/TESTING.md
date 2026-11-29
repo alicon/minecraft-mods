@@ -376,7 +376,11 @@ the care return before looking for ore. During the iron hunt,
 the controller pauses to regroup with the dog when care is due and checks
 that they stay together while looking for food nearby. If the dog gets
 separated by terrain, it can retrace dry footing from their last same-level
-contact. The surface retreat check looks for intervening solid rock when a
+contact. When the original dog is just below a safe shelf, the controller
+checks the landing and can step down to the dog's level before foraging.
+After a surface meal away from the quarry, the return trail can include the
+observed walk from the quarry exit to the meal. The surface retreat check
+looks for intervening solid rock when a
 creeper is well below the player. When a bed is within
 reach at night, the controller attempts sleep before sending the player to
 search for food in the dark.

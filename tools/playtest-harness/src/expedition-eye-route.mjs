@@ -264,14 +264,18 @@ export function observedTimberAnchor(trace, origin) {
   return nearest;
 }
 
-export function campOutboundTrail(trace, bed, { beforeIron = false, through } = {}) {
+export function campOutboundTrail(trace, bed, { beforeIron = false, through, continuePast = false } = {}) {
   const trail = [];
+  let approach;
   for (const { action, observation } of completeActionRows(trace)) {
     if (beforeIron && action === 'get_inventory' && observation?.slots?.some(stack => stack.id === 'minecraft:raw_iron')) break;
     if (action !== 'observe') continue;
     const point = groundedOverworldPoint(observation);
     if (!point) continue;
-    if (through && String(point) === String(through) && trail.length) return [...trail, point];
+    if (through && String(point) === String(through) && trail.length) {
+      if (!continuePast) return [...trail, point];
+      approach ??= [...trail, point];
+    }
     if (Math.hypot(...point.map((value, index) => value - bed[index])) <= 4) {
       trail.splice(0, trail.length, point);
       continue;
@@ -284,7 +288,11 @@ export function campOutboundTrail(trace, bed, { beforeIron = false, through } = 
     if (previous >= 0) trail.splice(previous + 1);
     else if (Math.hypot(...point.map((value, index) => value - trail.at(-1)[index])) >= 5) trail.push(point);
   }
-  return through ? [] : trail;
+  if (!through) return trail;
+  if (!approach) return [];
+  // Surface travel to the next meal can extend the outbound route. Only keep
+  // it when loop removal still leaves the original approach to the quarry.
+  return approach.every((point, index) => String(point) === String(trail[index])) ? trail : approach;
 }
 
 export function companionRegroupTrail(trace, uuid) {
