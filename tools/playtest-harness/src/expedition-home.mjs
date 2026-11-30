@@ -51,15 +51,17 @@ const BACKUP_MEAT = {
   'minecraft:pig': 'minecraft:porkchop',
 };
 const POLAR_BEAR = 'minecraft:polar_bear';
+const POLAR_BEAR_CLEARANCE = 18;
+const GOLDEN_CARROT = 'minecraft:golden_carrot';
 const RAW_FISH = ['minecraft:cod', 'minecraft:salmon'];
 const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, 'minecraft:apple'];
 const COOKED_FOOD = [
   'minecraft:cooked_mutton', 'minecraft:cooked_beef', 'minecraft:cooked_porkchop', 'minecraft:cooked_chicken',
   'minecraft:cooked_cod', 'minecraft:cooked_salmon',
 ];
-const PLAYER_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH];
+const PLAYER_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH, GOLDEN_CARROT];
 const DOG_FOOD = [...PLAYER_FOOD, 'minecraft:rotten_flesh'];
-const RECALL_FOOD = PLAYER_FOOD.filter(item => item !== 'minecraft:apple');
+const RECALL_FOOD = PLAYER_FOOD.filter(item => item !== 'minecraft:apple' && item !== GOLDEN_CARROT);
 const FEEDING_SEARCH_RADIUS = 24;
 const FEEDING_OBSTRUCTION = /^minecraft:(?:stone|andesite|diorite|granite|dirt|grass_block)$/;
 const WOOL_DYES = {
@@ -90,7 +92,7 @@ export function dogMealCount(inventory) {
 
 export function spareExpeditionMeal(inventory) {
   if (dogMealCount(inventory) <= 1) return;
-  return [...COOKED_FOOD, ...BACKUP_FOOD, MUTTON].find(item => count(inventory, item));
+  return [...COOKED_FOOD, ...BACKUP_FOOD, MUTTON, GOLDEN_CARROT].find(item => count(inventory, item));
 }
 
 export async function packRecoveryMeal(action) {
@@ -742,9 +744,13 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     let target = sheep;
     if (!meal && player.food <= 15) {
       const { entities } = await action('get_entities', { radius: 24, max: 64 });
-      // The cold-shore trace showed pursuing bears missing from the hostile list.
-      const bear = entities.find(entity => entity.type === POLAR_BEAR && entity.distance <= 12);
-      if (bear && await retreatFromNearbyMob(action, { ...player, threats: [bear] }, visited, rejectedSteps, 12)) continue;
+      // A single scouting walk turned a sighting from fourteen blocks away into a pursuit.
+      const bear = entities.find(entity => entity.type === POLAR_BEAR && entity.distance <= POLAR_BEAR_CLEARANCE);
+      if (bear && await retreatFromNearbyMob(action, { ...player, threats: [bear] }, visited, rejectedSteps,
+        POLAR_BEAR_CLEARANCE)) {
+        await reportScouting?.('Giving the polar bears space before resuming the wool search.');
+        continue;
+      }
       // An empty food reserve makes a nearby hillside worth scouting. Movement
       // still needs a supported route through the locally observed blocks.
       const food = entities.find(entity => BACKUP_MEAT[entity.type] && canPursue(entity, 20));
@@ -1286,7 +1292,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
     }
     // Holding meat can interrupt barking at a peaceful mob. Let the dog
     // return on his own while the offer is fresh or he is coming closer.
-    const returning = dog && offered !== 'minecraft:apple'
+    const returning = dog && offered !== 'minecraft:apple' && offered !== GOLDEN_CARROT
       && (attempt < 6 || dog.distance < previousDistance - 0.25);
     previousDistance = dog?.distance ?? Infinity;
     if (player && !returning && attempt % 2 === 1) {

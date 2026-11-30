@@ -740,6 +740,34 @@ test('a hungry wool scout retreats from observed polar bears even when the threa
   assert.deepEqual(reflexChanges, [false, true]);
 });
 
+test('a wool scout gives a stationary polar bear a wide berth before crossing the ice', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 14,
+    position: { x: -155.5, y: 63, z: 108.5 }, threats: [] };
+  const bear = { id: 9, type: 'minecraft:polar_bear', distance: 14.22, pos: [-169.55, 63, 108] };
+  const ice = Array.from({ length: 23 }, (_, index) => cell(-166 + index, 62, 108, 'ice'));
+  let checkedGroup = false;
+  let avoided = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: avoided ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe': return player;
+      case 'get_entities':
+        if (args.type === 'sheep') return { entities: [] };
+        if (args.radius === 19) checkedGroup = true;
+        return { entities: [bear] };
+      case 'get_blocks': return { cells: ice };
+      case 'go_to':
+        assert.ok(checkedGroup, 'Confirm the danger before taking another scouting step');
+        assert.ok(args.pos[0] > player.position.x);
+        avoided = true;
+        return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, () => assert.fail('The ice is traversable')), 'white');
+});
+
 test('a wool scout can take supported steps toward food uphill before becoming desperate', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, food: 14, position: { x: 0.5, y: 87, z: 0.5 } };
@@ -4416,6 +4444,35 @@ test('caught fish can feed Mushroom and supply a spare player ration', async () 
   assert.equal(spareExpeditionMeal(stock), fish.id);
   assert.equal(await feedAdoptedDog(action, dog.uuid, [0, 64, 0], 1), true);
   assert.equal(dogMealCount(stock), 1);
+});
+
+test('golden carrots from a Nether expedition can feed the original Mushroom', async () => {
+  const { dogMealCount, feedAdoptedDog, spareExpeditionMeal } = await import('./expedition-home.mjs');
+  const carrot = { id: 'minecraft:golden_carrot', count: 2, slot: 4 };
+  const stock = { mainHand: carrot, slots: [carrot] };
+  const dog = { id: 22, uuid: 'original', distance: 1, pos: [1.5, 64, 0.5], health: 11 };
+  let offers = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return stock;
+      case 'observe': return { onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 },
+        crosshair: { id: dog.id } };
+      case 'get_entities': return { entities: [dog] };
+      case 'look': return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        carrot.count--;
+        offers++;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(dogMealCount(stock), 2);
+  assert.equal(spareExpeditionMeal(stock), carrot.id);
+  assert.equal(await feedAdoptedDog(action, dog.uuid, [0, 64, 0], 4, { inPlace: true }), true);
+  assert.equal(offers, 1);
+  assert.equal(dogMealCount(stock), 1);
+  assert.equal(spareExpeditionMeal(stock), undefined);
 });
 
 test('a missed first meal can regroup beyond the bed radius before retrying Use', async () => {
