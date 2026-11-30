@@ -12,9 +12,11 @@ from pathlib import Path
 import re
 import select
 import subprocess
+import sys
 import time
 import urllib.request
 
+from switch_checkpoint import publish
 from switch_rig import Capture, Controller, rig_lock
 
 
@@ -372,6 +374,7 @@ def main():
     report = {
         "platform": "Nintendo Switch", "route": "Realms", "input": "ESP32 Wi-Fi to dock USB",
         "realm": args.realm, "world": args.world, "account": args.account,
+        "disposable": args.disposable,
         "expected_guide_text": args.guide_text, "steps": [], "started": time.monotonic(),
         "status": "running",
     }
@@ -405,7 +408,12 @@ def main():
         report["reason"] = str(error)
     finally:
         report.pop("started")
-        (args.report_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        report_path = args.report_dir / "report.json"
+        report_path.write_text(json.dumps(report, indent=2) + "\n")
+        try:
+            publish(report_path)
+        except (OSError, ValueError) as error:
+            print(f"Could not publish hourly Switch checkpoint: {error}", file=sys.stderr)
     print(f"{report['status']}: {args.report_dir / 'report.json'}")
     if "reason" in report:
         print(report["reason"])

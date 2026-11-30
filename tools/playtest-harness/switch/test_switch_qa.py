@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import struct
 import tempfile
@@ -10,6 +11,7 @@ from realm_smoke import (
     Blocked, Smoke, contains, has_quit, has_realm_play, has_tabs, matches_smoke_world,
     matches_world, player_died,
 )
+from switch_checkpoint import publish
 from switch_rig import packet
 
 
@@ -66,6 +68,28 @@ class RealmTargets(unittest.TestCase):
             with self.assertRaises(Blocked):
                 smoke.enter("Worlds\nRealms\nServers", 1)
         self.assertEqual([call.args for call in control.press.call_args_list], [("left",), ("left",), ("right",), ("a",)])
+
+
+class HourlyEvidence(unittest.TestCase):
+    def test_staged_report_keeps_observations_and_excludes_profile_and_ocr(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            report = Path(scratch) / "report.json"
+            report.write_text(json.dumps({
+                "platform": "Nintendo Switch", "route": "Realms", "input": "controller",
+                "world": "Disposable Guide", "account": "local-profile",
+                "observed_client_version": "26.62", "status": "passed",
+                "disposable": True, "expected_guide_text": "Paws earned",
+                "steps": [{"name": "field-guide-opened-1", "screen": "local-profile"}],
+            }))
+            checkpoint = Path(scratch) / "switch-checkpoint.json"
+            publish(report, checkpoint)
+            text = checkpoint.read_text()
+            result = json.loads(text)
+            self.assertEqual(result["scenario"], "staged Field Guide")
+            self.assertEqual(result["client_version"], "26.62")
+            self.assertEqual(result["observations"], ["field-guide-opened-1"])
+            self.assertIsNone(result["campaign_progress"])
+            self.assertNotIn("local-profile", text)
 
 
 if __name__ == "__main__":

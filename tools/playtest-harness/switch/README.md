@@ -36,6 +36,11 @@ client build, route, verified world, and observed checks. A timeout with a
 loading or unreadable screen is a blocked run. The rendered client decides
 what can be observed. A version in the Realm's world label identifies the
 selected world and does not on its own verify a pack checksum.
+On the QA Mac, completed runs publish a short Switch checkpoint in
+`~/Library/Application Support/MushroomQA/hourly-review/switch-checkpoint.json`
+for Astra. It includes the exact route, client version when observed and the
+steps reached. Keep full reports and screenshots local. A staged check has no
+fresh-Survival campaign milestone.
 
 The smoke mode accepts explicitly reviewed OCR variants with `--world-ocr`
 and `--account-ocr`. Record the corresponding screenshot when adding a variant.
