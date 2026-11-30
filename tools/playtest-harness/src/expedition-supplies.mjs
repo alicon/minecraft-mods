@@ -9,7 +9,8 @@ import {
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
   ensurePlanks, hold, joinCompanionOnForagingFooting, packRecoveryMeal, placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
-  settleOnDryStep, sleepNearby, stepOffStarterCanopy, stepOut, timberScoutingRecovery, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
+  settleOnDryStep, sleepNearby, stepOffStarterCanopy, stepOut, stockQuarryProvisions, timberScoutingRecovery,
+  waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { canopyLanding, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import { CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, ExpeditionStall } from './expedition-checkpoint.mjs';
@@ -1366,7 +1367,8 @@ async function runExpedition(start, stage) {
           + Number(companionStatus === 'care');
         if (dogMealCount(await action('get_inventory')) < minimum) {
           await narrate('Objective', 'Gather food for the quarry and reserve a portion for Mushroom.');
-          assert.ok(await forageExpeditionMeal(action, { ...companionForage, toward: checkpoint.camp.bed, minimum }),
+          assert.ok(await stockQuarryProvisions(action, { ...companionForage, toward: checkpoint.camp.bed, minimum },
+            message => narrate('Decision', message)),
             'Could not stock provisions before mining');
         }
         const stoneKit = await action('get_inventory');

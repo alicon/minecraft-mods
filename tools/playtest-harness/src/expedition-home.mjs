@@ -1483,6 +1483,26 @@ export async function forageExpeditionMeal(action, {
   return dogMealCount(await action('get_inventory')) >= minimum;
 }
 
+export async function stockQuarryProvisions(action, options, report) {
+  const start = await action('observe');
+  if (await forageExpeditionMeal(action, options)) return true;
+
+  const player = await action('observe');
+  if (player?.dimension !== 'minecraft:overworld' || !player.inWorld || player.dead || !player.onGround
+      || player.inWater || player.onFire || player.health < 14 || player.food < 8 || player.timeOfDay >= 10_500
+      || player.threats?.some(threat => threat.distance <= 12) || !start?.position
+      || Math.hypot(player.position.x - start.position.x, player.position.z - start.position.z) < 8) return false;
+  const dogs = await action('get_entities', { type: DOG, radius: 6 });
+  const original = dogs?.entities.find(dog => dog.uuid === options.companionUuid);
+  if (!original || original.health < 12 || original.recentlyHurt || original.distance > 6
+      || Math.abs(original.pos[1] - player.position.y) > 3) return false;
+
+  // The pair reached new ground. Replan once from here with fresh sightings
+  // instead of ending the run and reopening the world in this same position.
+  await report?.('Mushroom is nearby and it is still daylight. Trying a fresh route for provisions.');
+  return forageExpeditionMeal(action, options);
+}
+
 export async function prepareQuarryCareMeal(action, companionForage, alreadyFed) {
   if (await forageExpeditionMeal(action, companionForage)) return;
   if (alreadyFed) {

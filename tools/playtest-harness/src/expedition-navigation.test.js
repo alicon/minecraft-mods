@@ -3170,6 +3170,45 @@ test('foraging keeps the meal picked up on the final search attempt', async () =
   assert.equal(stocked, true);
 });
 
+test('quarry provisions get another daylight search when the original Mushroom is safely nearby', async () => {
+  const { stockQuarryProvisions } = await import('./expedition-home.mjs');
+  const drop = { id: 12, item: { id: 'minecraft:beef' }, distance: 2, pos: [12, 64, 0] };
+  const ground = Array.from({ length: 19 }, (_, x) => cell(x, 63, 0));
+  for (const safe of [true, false]) {
+    let x = 0.5;
+    let scans = 0;
+    let collected = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
+          health: 16, food: 11, timeOfDay: 1_113, position: { x, y: 64, z: 0.5 } };
+        case 'get_inventory': return { slots: collected ? [{ id: drop.item.id, count: 2 }] : [] };
+        case 'get_entities':
+          if (args.type) {
+            return { entities: [{ uuid: 'original', health: 12, distance: 1, pos: [x, 64, 1.5], recentlyHurt: !safe }] };
+          }
+          if (args.radius === 32 && ++scans > 48) return { entities: [drop] };
+          return { entities: [] };
+        case 'get_blocks': return { cells: ground };
+        case 'go_to': {
+          if (args.entityId === drop.id) {
+            collected = true;
+            return { arrived: true };
+          }
+          x = Math.max(x, Math.min(10.5, args.pos[0] + 0.5));
+          return { arrived: true, position: [x, 64, 0.5] };
+        }
+        default: assert.fail(`Unexpected action: ${name}`);
+      }
+    };
+    assert.equal(await stockQuarryProvisions(action, {
+      toward: [26, 64, 0], companionUuid: 'original', regroup: async () => false, minimum: 2,
+    }), safe);
+    assert.equal(collected, safe);
+    assert.equal(scans, safe ? 49 : 48);
+  }
+});
+
 test('foraging from a ridge follows dry steps toward livestock in the valley', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const sheep = { id: 11, type: 'minecraft:sheep', distance: 14, pos: [7, 112, 0] };
