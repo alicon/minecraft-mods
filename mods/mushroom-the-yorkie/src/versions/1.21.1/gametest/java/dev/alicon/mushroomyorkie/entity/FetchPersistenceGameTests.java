@@ -149,27 +149,27 @@ public final class FetchPersistenceGameTests {
 
 	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 260)
 	public void expeditionFollowsCliffBend(GameTestHelper helper) {
-		ExpeditionCampScenarios.followsCliffBend(helper);
+		ExpeditionFootingScenarios.followsCliffBend(helper);
 	}
 
 	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 250)
 	public void expeditionRejoinsFromQuarryShelf(GameTestHelper helper) {
-		ExpeditionCampScenarios.rejoinsFromQuarryShelf(helper);
+		ExpeditionFootingScenarios.rejoinsFromQuarryShelf(helper);
 	}
 
 	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 180)
 	public void expeditionBrakesAtCliffBend(GameTestHelper helper) {
-		ExpeditionCampScenarios.cliffMomentumStopsOnFooting(helper);
+		ExpeditionFootingScenarios.cliffMomentumStopsOnFooting(helper);
 	}
 
 	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 180)
 	public void expeditionChecksLandingBelowOverhang(GameTestHelper helper) {
-		ExpeditionCampScenarios.airborneStrideBelowOverhang(helper);
+		ExpeditionFootingScenarios.airborneStrideBelowOverhang(helper);
 	}
 
 	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 120)
 	public void expeditionChecksSnowCollisionAtDrop(GameTestHelper helper) {
-		ExpeditionCampScenarios.snowShelfDoesNotCatchAFall(helper);
+		ExpeditionFootingScenarios.snowShelfDoesNotCatchAFall(helper);
 	}
 
 	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 180)

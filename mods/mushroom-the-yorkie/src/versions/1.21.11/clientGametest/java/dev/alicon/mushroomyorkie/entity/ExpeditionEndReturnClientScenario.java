@@ -79,7 +79,7 @@ final class ExpeditionEndReturnClientScenario {
 					String result = Files.readString(status);
 					if ("failed".equals(result)) break;
 					if (live) {
-						handoff = ExpeditionSurvivalClientGameTest.updateHandoff(server, ownerId, handoffState, handoff,
+						handoff = ExpeditionLiveHandoff.update(server, ownerId, handoffState, handoff,
 								"held".equals(result));
 					}
 					if ("victory".equals(result) && !victory) {
