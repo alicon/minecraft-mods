@@ -64,6 +64,25 @@ bridge. The fixture checks for one action-bar warning and one bark while the
 original dog waits on the bank. It widens the bridge and verifies that the
 same living dog follows. The fixture captures the warning and the reunion.
 
+### Single-player expedition across editions
+
+Keep a fresh Survival save progressing from adoption to the Ender Dragon and
+back home with the same living Mushroom. Use ordinary play to cover building,
+foraging, farming, care, safe travel, combat, and saving and reopening along
+the way. When a campaign exposes a bug, save the evidence, add a focused
+regression, and carry the behavior fix across Java and Bedrock where it
+applies. Continue the original campaign from a verified save where possible.
+Record the platform, exact client version, add-on or mod build, input, save
+identity, and next earned milestone. Record staged replays and official
+server checks alongside native campaigns with their own scope.
+
+Run the Java GameTest matrix on both supported targets. Exercise native
+Bedrock on the Switch and the other available clients with disposable worlds.
+The Switch instructions live in `tools/playtest-harness/switch/README.md` when
+the hardware harness is checked out. Post native Bedrock progress and
+blockers in #148 and link them from the expedition issue #158 so the hourly
+Astra review can see both editions.
+
 For Bedrock, build the add-on and run the expedition fixtures with the official
 Bedrock Dedicated Server archive.
 
@@ -88,7 +107,9 @@ closing creeper, and the rendered Java travel fixture uses the native Use
 binding to send the same dog to camp and recall him.
 
 A staged zombie hit checks retreat before a mat is marked
-and again when that attacker approaches. A lingering potion thrown in the End
+and again when that attacker approaches. The creeper check requires the same
+dog to stay calm behind a wall, retreat before taking a hit when the wall is
+removed, and rejoin his owner when the creeper is gone. A lingering potion thrown in the End
 exercises a native cloud and keeps Mushroom clear while the owner is inside it.
 A restart checks the same dog's mark and safety hold. The trail fixture
 checks a one-wide bridge for an owner and for a guest holding the lead. It also
