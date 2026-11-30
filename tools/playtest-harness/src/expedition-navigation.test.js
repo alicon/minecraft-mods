@@ -1829,6 +1829,7 @@ test('the respawn route picks up the original dropped guide before the remaining
         { id: 12, item: { id: 'minecraft:coal' }, pos: [11, 61, 11] },
       ] };
       case 'go_to':
+        assert.equal(args.stopDistance, 0.3, 'The native bridge requires at least 0.3 blocks');
         picked.push(args.entityId);
         return { arrived: true };
       case 'get_inventory': return { slots: picked.includes(11) ? [{ id: guide, count: 1 }] : [] };

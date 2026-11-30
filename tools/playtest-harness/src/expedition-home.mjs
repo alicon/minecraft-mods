@@ -2691,7 +2691,7 @@ export async function recoverDroppedLoadout(action, destination,
       const guide = entities.find(entity => entity.item?.id === FIELD_GUIDE);
       for (const drop of [guide, ...entities.filter(entity => entity !== guide)].filter(Boolean)) {
         if (Math.abs(drop.pos[1] - player.position.y) > 1.5) continue;
-        await action('go_to', { entityId: drop.id, stopDistance: 0.25, maxTicks: 40 });
+        await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 40 });
       }
       const stock = await action('get_inventory');
       if (direct && count(stock, SHIELD)) {
