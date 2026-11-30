@@ -210,6 +210,42 @@ async function exerciseRetreatBeforeCamp(dimension, dog, owner) {
   console.warn("MUSHROOM_EXPEDITION_CAMP_STARTER_RETREAT " + dog.id);
 }
 
+async function exerciseVisibleCreeper(dimension, dog, owner) {
+  const start = campAt(7.5, 8.5);
+  owner.teleport(campAt(8.5, 9.5));
+  dog.teleport(start);
+  const health = dog.getComponent("minecraft:health");
+  health.setCurrentValue(health.effectiveMax);
+  const before = health.currentValue;
+  const wall = new BlockVolume(campAt(5, 7), campAt(5, 9, 232));
+  dimension.fillBlocks(wall, "minecraft:stone");
+  const creeper = dimension.spawnEntity("minecraft:creeper", campAt(3.5, 8.5));
+  creeper.addEffect("slowness", 240, { amplifier: 255 });
+  try {
+    await system.waitTicks(15);
+    if (dog.getProperty(HOME) === "camp" || health.currentValue !== before) {
+      throw new Error("The hidden creeper triggered a retreat or injured Mushroom");
+    }
+    dimension.fillBlocks(wall, "minecraft:air");
+    await waitFor(() => dog.getProperty(HOME) === "camp",
+      "The visible creeper did not trigger a pre-hit retreat", 30);
+    // The retreat controller stops within 0.28 blocks of the six-block refuge.
+    await waitFor(() => distance(dog.location, creeper.location) >= 5.7,
+      () => "Mushroom did not move to safe ground away from the visible creeper: "
+        + JSON.stringify({ dog: dog.location, creeper: creeper.location }), 120);
+    if (health.currentValue !== before || dog.getDynamicProperty(CAMP)
+        || dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId !== owner.id) {
+      throw new Error("Pre-hit creeper retreat changed Mushroom's health, mat, or owner");
+    }
+  } finally {
+    if (creeper.isValid) creeper.remove();
+    dimension.fillBlocks(wall, "minecraft:air");
+  }
+  owner.teleport({ ...dog.location, z: dog.location.z + 1.25 });
+  await waitFor(() => dog.getProperty(HOME) === "idle", "Mushroom did not rejoin after the creeper left");
+  console.warn("MUSHROOM_EXPEDITION_CAMP_VISIBLE_CREEPER " + dog.id);
+}
+
 async function exerciseCloudRetreat() {
   const dimension = world.getDimension("the_end");
   const origin = { x: 104.5, y: 211, z: 88.5 };
@@ -274,6 +310,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     if (!dog.getComponent("minecraft:tameable").tame(owner)) throw new Error("The fixture dog could not be tamed");
     await exerciseMagmaWithoutMat(dimension, dog, owner);
     await exerciseRetreatBeforeCamp(dimension, dog, owner);
+    await exerciseVisibleCreeper(dimension, dog, owner);
     dog.teleport(campAt(7.5, 8.5));
     const health = dog.getComponent("minecraft:health");
     health.setCurrentValue(health.effectiveMax);

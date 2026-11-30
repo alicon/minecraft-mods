@@ -8,6 +8,7 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
+/** Checks whether Mushroom can safely walk across terrain or land after dimension travel. */
 public final class MushroomExpeditionFooting {
 	private static final double SAFE_DROP = 3.0D;
 	private static final double COLLISION_EPSILON = 1.0E-4D;

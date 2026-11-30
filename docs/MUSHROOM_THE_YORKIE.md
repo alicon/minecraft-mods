@@ -35,6 +35,7 @@ When he retreats, he looks for a safe path to the marked mat. If the mat has
 been moved or the path is unsafe, he tries to stop on safe ground. He waits for
 you to come back. A following Mushroom also tries to step off magma
 and wait on safe ground before you have marked a mat. Magma can still hurt him.
+A nearby creeper he can see can make him retreat before the first hit.
 In Java Survival, Mushroom checks where his next stride would land as he
 walks. At a cliff bend, he can stop and bark before momentum carries him off
 the ledge, even as he changes direction or stops following. Give him supported
