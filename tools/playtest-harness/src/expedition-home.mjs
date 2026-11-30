@@ -2872,7 +2872,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     madeBackup = true;
     return true;
   };
-  const reopenQuarry = async (route, landing) => {
+  const reopenQuarry = async (route, landing, surfacePlayer) => {
     const stock = await action('get_inventory');
     const needsPickaxe = !stock.slots.some(stack => [IRON_PICKAXE, STONE_PICKAXE].includes(stack.id) && durability(stack) > 8);
     if (needsPickaxe && !triedPickaxeReturn && policy.returnForIronPickaxe && count(stock, SHIELD)
@@ -2880,6 +2880,10 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       triedPickaxeReturn = true;
       await policy.saveQuarry?.([]);
       await policy.returnForIronPickaxe(route[0]);
+      return;
+    }
+    if (surfacePlayer && needsFood(surfacePlayer, mealForWork(stock, surfacePlayer))) {
+      pausedForProvisions = { stairs: route, landing };
       return;
     }
     if (needsPickaxe && count(stock, COBBLESTONE) >= 3) {
@@ -2914,14 +2918,9 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
         knownQuarrySteps.add(`${x},${y},${z}`);
       }
     } else if (policy.reenterQuarry && landing) {
-      const stock = await action('get_inventory');
       const here = player?.onGround && !player.inWater ? String(feet(player)) : undefined;
       const lowerStair = policy.resumeQuarry.slice(1).some(pos => String(pos) === here);
-      if (here && !lowerStair && needsFood(player, mealForWork(stock, player))) {
-        pausedForProvisions = { stairs: policy.resumeQuarry, landing };
-      } else {
-        await reopenQuarry(policy.resumeQuarry, landing);
-      }
+      await reopenQuarry(policy.resumeQuarry, landing, here && !lowerStair ? player : undefined);
     } else {
       const route = policy.resumeQuarry;
       const here = player?.onGround && !player.inWater ? String(feet(player)) : undefined;
