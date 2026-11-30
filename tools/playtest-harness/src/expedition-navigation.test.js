@@ -3427,6 +3427,35 @@ test('a regroup that finally reaches the quarry stairs can finish the descent', 
   }
 });
 
+test('a safe regroup keeps closing on the original dog after the first walking budget', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', pos: [76.5, 64, 0.5], health: 9 };
+  for (const advancing of [true, false]) {
+    let x = 0;
+    let motions = 0;
+    const action = async (name, args) => {
+      if (name === 'observe') return { inWorld: true, onGround: true, health: 20,
+        timeOfDay: 6000, position: { x: x + 0.5, y: 64, z: 0.5 }, threats: [] };
+      if (name === 'get_entities') return { entities: [{ ...dog, distance: 76 - x }] };
+      if (name === 'get_blocks') return { cells: [cell(x, 63, 0), cell(x + 1, 63, 0)] };
+      if (name === 'go_to') {
+        assert.deepEqual(args.pos, [x + 1, 64, 0]);
+        if (advancing) x++;
+        motions++;
+        return { arrived: true, position: [x + 0.5, 64, 0.5] };
+      }
+      assert.fail(name);
+    };
+    if (advancing) {
+      assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).uuid, dog.uuid);
+      assert.equal(motions, 70);
+    } else {
+      await assert.rejects(regroupExpeditionCompanion(action, dog.uuid, dog.pos), /Could not reach/);
+      assert.equal(motions, 36);
+    }
+  }
+});
+
 test('the owner leaves a dead-end dry ledge by swimming to a verified bank toward Mushroom', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', health: 12, pos: [72.5, 63, 114.5] };

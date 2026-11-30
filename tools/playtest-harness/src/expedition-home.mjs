@@ -2508,7 +2508,10 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let nightRetreats = 0;
   let waitedForDaylight = false;
   const normalApproachLimit = 36;
+  const maximumApproachLimit = 96;
   let approachLimit = normalApproachLimit;
+  let rangeAtBudgetCheck;
+  let extendedNearby = false;
   let previousRange;
   let wideSurvey;
   const surveyedSteps = new Set();
@@ -2528,6 +2531,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     visited.length = 0;
     rejected.clear();
     waypointIndex = undefined;
+    rangeAtBudgetCheck = undefined;
   };
   for (let approach = 0; approach <= approachLimit;) {
     let player = await action('observe');
@@ -2539,12 +2543,22 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       continue;
     }
     if (dog?.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3) return dog;
+    rangeAtBudgetCheck ??= dog?.distance;
     if (approach === approachLimit) {
-      // A delayed safe descent should get a few more steps. A stalled or
-      // injured pair still stops at the normal limit.
-      if (approachLimit !== normalApproachLimit || !player.onGround || player.health < 14
-          || !dog || dog.health < 9 || dog.distance > 9 || !(previousRange - dog.distance >= 0.5)) break;
-      approachLimit += 8;
+      if (!player.onGround || player.health < 14 || !dog || dog.health < 9) break;
+      // An injured dog can flee much farther than a single route segment.
+      // Keep walking only while observations confirm substantial safe progress.
+      if (approachLimit < maximumApproachLimit && rangeAtBudgetCheck >= 24 && dog.distance > 9
+          && rangeAtBudgetCheck - dog.distance >= 6 && !dog.recentlyHurt
+          && !player.threats?.some(threat => threat.distance <= 12)) {
+        rangeAtBudgetCheck = dog.distance;
+        approachLimit = Math.min(maximumApproachLimit, approachLimit + 24);
+      } else if (!extendedNearby && dog.distance <= 9 && previousRange - dog.distance >= 0.5) {
+        extendedNearby = true;
+        approachLimit += 8;
+      } else {
+        break;
+      }
     }
     previousRange = dog?.distance;
     if (!triedRest && player.health < 8 && player.onGround
