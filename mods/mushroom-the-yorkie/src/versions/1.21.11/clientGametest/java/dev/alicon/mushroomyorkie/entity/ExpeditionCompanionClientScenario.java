@@ -71,7 +71,8 @@ final class ExpeditionCompanionClientScenario {
 						.setValue(DoublePlantBlock.HALF, DoubleBlockHalf.UPPER));
 			}
 			owner.teleportTo(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
-			owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.STONE_SWORD));
+			owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(early ? Items.STONE_PICKAXE : Items.STONE_SWORD));
+			if (early) owner.getInventory().setItem(12, new ItemStack(Items.STONE_SWORD));
 			var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
 			dog.claimFor(owner);
 			double dogX = early ? 8.5 : distant || critical ? 12.5 : creeperApproach ? 10.5 : cover ? 3.1 : blockedStrike ? 4.6 : 5.6;
@@ -112,7 +113,8 @@ final class ExpeditionCompanionClientScenario {
 			});
 		}
 		context.waitFor(client -> client.player.blockPosition().equals(fixture.origin())
-				&& client.player.getMainHandItem().is(Items.STONE_SWORD)
+				&& client.player.getMainHandItem().is(early ? Items.STONE_PICKAXE : Items.STONE_SWORD)
+				&& (!early || client.player.getInventory().getItem(12).is(Items.STONE_SWORD))
 				&& client.level.getEntity(fixture.dog().getId()) instanceof MushroomYorkieEntity
 				&& client.level.getEntity(fixture.attacker().getId()) instanceof Monster
 				&& (fixture.creeper() == null || client.level.getEntity(fixture.creeper().getId()) instanceof Creeper)
@@ -142,6 +144,9 @@ final class ExpeditionCompanionClientScenario {
 							: fixture.vegetation() == null
 							? owner.blockPosition().getX() > fixture.origin().getX()
 							: minecraft.overworld().isEmptyBlock(fixture.vegetation());
+					if (early && (!owner.getMainHandItem().is(Items.STONE_SWORD) || owner.getMainHandItem().getDamageValue() == 0)) {
+						throw new AssertionError("Expected the owner to use the sword carried in the backpack");
+					}
 					if (fixture.attacker().isAlive() || fixture.attacker().getKillCredit() != owner
 								|| !fixture.dog().isAlive() || !fixture.dog().isOwnedBy(owner) || fixture.dog().getHealth() != dogHealth
 							|| !approachSucceeded) {

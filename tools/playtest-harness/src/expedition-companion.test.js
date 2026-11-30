@@ -62,6 +62,37 @@ test('the player strikes the close hostile that physically blocks the attack on 
   assert.deepEqual(strikes, [blocker.id]);
 });
 
+test('an earned sword in the backpack is equipped before striking the original dog’s attacker', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const zombie = { ...spider, type: 'minecraft:zombie', distance: 2.9 };
+  const sword = { slot: 12, id: 'minecraft:wooden_sword', damage: 12, maxDamage: 59 };
+  const pick = { slot: 5, id: 'minecraft:stone_pickaxe' };
+  let slots = [pick, sword];
+  const strikes = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [dog, zombie] };
+      case 'get_inventory': return { slots, selectedSlot: 5 };
+      case 'get_container': return { slots: [{ section: 'player', invSlot: 12, slot: 16 }] };
+      case 'click_slot':
+        assert.deepEqual(args, { slot: 16, action: 'swap', hotbar: 5 });
+        slots = [{ ...sword, slot: 5 }, { ...pick, slot: 12 }];
+        return {};
+      case 'select_slot': return { mainHand: slots.find(stack => stack.slot === args.slot) };
+      case 'stop': return {};
+      case 'look': return {};
+      case 'observe': return { ...player, crosshair: { type: 'entity', id: zombie.id } };
+      case 'attack_entity':
+        assert.equal(slots.find(stack => stack.slot === 5)?.id, sword.id);
+        strikes.push(args.entityId);
+        return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await defendCompanion(action, player, dog.uuid), true);
+  assert.deepEqual(strikes, [zombie.id]);
+});
+
 test('companion defense clears the grass in the strike sightline before resuming the same attack', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const zombie = { ...spider, type: 'minecraft:zombie', pos: [3, 65, 0], distance: 3 };

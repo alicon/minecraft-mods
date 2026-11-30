@@ -1,4 +1,5 @@
 import { setTimeout } from 'node:timers/promises';
+import { hold } from './expedition-home.mjs';
 import { dryWaypoint } from './expedition-navigation.mjs';
 
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -74,7 +75,12 @@ export async function defendCompanion(action, player, dogUuid) {
   }
   const inventory = await action('get_inventory');
   const sword = SWORDS.map(id => inventory?.slots.find(stack => stack.id === id && stack.slot < 9)).find(Boolean);
-  if (sword && sword.slot !== inventory.selectedSlot) await action('select_slot', { slot: sword.slot });
+  if (sword) {
+    if (sword.slot !== inventory.selectedSlot) await action('select_slot', { slot: sword.slot });
+  } else {
+    const packedSword = SWORDS.find(id => inventory?.slots.some(stack => stack.id === id));
+    if (packedSword) await hold(action, packedSword);
+  }
   let aimed = await aimAtAttacker(action, attacker.id);
   const obstruction = aimed?.crosshair;
   if (obstruction?.pos && /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(obstruction.block ?? '')
