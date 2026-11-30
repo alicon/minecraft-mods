@@ -58,13 +58,17 @@ async function interact(actor, pet, item, count = 1, raycast = false) {
         // A guest's own dog can follow them into the lane. Move off the
         // blocked sightline before issuing any native interaction.
         const from = actor.location;
-        const dx = target.x - from.x;
-        const dz = target.z - from.z;
+        const blocker = firstHit.location;
+        const dx = blocker.x - target.x;
+        const dz = blocker.z - target.z;
         const length = Math.hypot(dx, dz);
-        if (length > 0.25) {
-          const offset = sideSteps++ === 1 ? -2 : 1.4;
-          actor.moveToLocation({ x: from.x - dz * offset / length, y: from.y, z: from.z + dx * offset / length });
-          await pause(12);
+        if (length > 0.05) {
+          // A perpendicular view separates the two collars without walking
+          // outside the interaction radius, even if the dog is very close.
+          const nearerSide = -dz * (from.x - target.x) + dx * (from.z - target.z) >= 0 ? 1 : -1;
+          const radius = (sideSteps++ === 1 ? -nearerSide : nearerSide) * 2.15;
+          actor.moveToLocation({ x: target.x - dz * radius / length, y: from.y, z: target.z + dx * radius / length });
+          await pause(24);
           actor.stopMoving();
         }
       }
