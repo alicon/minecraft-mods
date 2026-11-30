@@ -4423,6 +4423,8 @@ test('daylight forage leads the injured original dog toward a visible meal above
   for (let z = -1; z >= -10; z--) ground.push(cell(0, 63 - Math.floor(-z / 2), z));
   let position = [0, 64, 0];
   let collected = false;
+  let pickupWalks = 0;
+  let checkedCompanion = false;
   const action = async (name, args) => {
     const [x, y, z] = position;
     switch (name) {
@@ -4430,13 +4432,25 @@ test('daylight forage leads the injured original dog toward a visible meal above
         timeOfDay: 2_000, position: { x: x + 0.5, y, z: z + 0.5 } };
       case 'get_inventory': return { slots: collected ? [{ id: drop.item.id, count: 1 }] : [] };
       case 'get_entities':
-        if (args.type) return { entities: [{ uuid: 'original', health: 7, distance: 1.5, pos: [x, y, z] }] };
+        if (args.type) {
+          checkedCompanion = true;
+          return { entities: [{ uuid: 'original', health: 7, distance: 1.5, pos: [x, y, z] }] };
+        }
         return { entities: [cow, { ...drop, distance: Math.hypot(17 - x, 67 - y, z) }] };
       case 'get_blocks': return { cells: ground };
       case 'go_to':
         assert.ok(args.maxTicks <= 22, 'Check on Mushroom between each movement');
-        if (args.entityId === drop.id) collected = true;
-        else {
+        assert.ok(checkedCompanion, 'Recheck Mushroom before another movement');
+        checkedCompanion = false;
+        if (args.entityId === drop.id) {
+          pickupWalks++;
+          if (17 - x > 4) {
+            position = [x + 4, 64 + Math.floor((x + 4) / 5), 0];
+            return { arrived: false, reason: 'timed out before pickup',
+              position: [position[0] + 0.5, position[1], 0.5] };
+          }
+          collected = true;
+        } else {
           assert.ok(args.pos[0] > x && args.pos[2] === 0, 'Follow the dry path toward the dropped meal');
           position = args.pos;
         }
@@ -4445,6 +4459,7 @@ test('daylight forage leads the injured original dog toward a visible meal above
     }
   };
   assert.equal(await forageExpeditionMeal(action, { companionUuid: 'original' }), true);
+  assert.ok(pickupWalks > 1);
 });
 
 test('daylight forage crosses toward an observed animal after circling a small shore', async () => {

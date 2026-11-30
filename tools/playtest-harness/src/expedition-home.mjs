@@ -1382,16 +1382,19 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
   const heightGap = entity => entity.pos[1] - player.position.y;
   const drop = mealDrops?.find(entity => entity.distance < (stayNearby ? 6 : 12) && Math.abs(heightGap(entity)) < 3);
   if (drop) {
-    attempts.drops.add(drop.id);
     const walk = await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: keepCompanion ? 22 : 50 });
-    // A pickup can remove the target entity before movement reports arrival.
-    if (stayNearby || walk?.arrived) return;
+    const closer = walk?.position
+      && Math.hypot(...walk.position.map((axis, index) => axis - drop.pos[index])) + 0.6 < drop.distance;
+    if (stayNearby || walk?.arrived || !closer) attempts.drops.add(drop.id);
+    // Inspect inventory and footing again after the walk. The item can be
+    // picked up before arrival is reported, and Mushroom may have fallen behind.
+    return;
   }
   const hostiles = (nearby?.entities ?? []).filter(entity => entity.hostile);
   const safeAround = position => !hostiles.some(threat => Math.hypot(...threat.pos.map((axis, index) =>
     axis - position[index])) < 8);
   const looseMeal = !stayNearby && player.timeOfDay < 10_500 && mealDrops?.find(entity =>
-    !attempts.drops.has(entity.id) && entity.distance <= 24 && Math.abs(heightGap(entity)) <= 8 && safeAround(entity.pos));
+    entity.distance <= 24 && Math.abs(heightGap(entity)) <= 8 && safeAround(entity.pos));
   const reachableAnimal = entities => entities?.filter(entity =>
     (BACKUP_MEAT[entity.type] || entity.type === 'minecraft:sheep') && heightGap(entity) >= -22 && heightGap(entity) <= 9
     && (!stayNearby || (entity.distance <= 6 && Math.abs(heightGap(entity)) < 3))
