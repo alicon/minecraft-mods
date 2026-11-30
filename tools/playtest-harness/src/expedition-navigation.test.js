@@ -5294,6 +5294,26 @@ test('a resumed quarry job uses the earned iron before looking for another stone
   assert.deepEqual(saved, [[]]);
 });
 
+test('a protected camp can use two carried planks to smelt a pickaxe worth of iron', async () => {
+  const { craftCampIronPickaxe } = await import('./expedition-home.mjs');
+  const camp = { bed: [0, 1, 0], table: [2, 1, 0] };
+  const player = { position: { x: 0.5, y: 1, z: 0.5 }, onGround: true, health: 20, food: 17 };
+  const inventory = { slots: [
+    { id: 'minecraft:raw_iron', count: 3 },
+    { id: 'minecraft:oak_planks', count: 2 },
+    { id: 'minecraft:stick', count: 5 },
+    { id: 'minecraft:furnace', count: 1 },
+    { id: 'minecraft:shield', count: 1 },
+  ] };
+  const checkedWorkbench = new Error('Checked the camp workbench before starting the furnace');
+  await assert.rejects(craftCampIronPickaxe(async (name, args) => {
+    assert.equal(name, 'get_blocks');
+    assert.deepEqual(args.center, camp.table);
+    throw checkedWorkbench;
+  }, async () => assert.fail('The workbench has not been checked'), camp, player, inventory, async () => true),
+  error => error === checkedWorkbench);
+});
+
 test('the miner crafts earned iron at camp before leaving again to forage', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const pick = 'minecraft:iron_pickaxe';

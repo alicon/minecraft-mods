@@ -7,7 +7,7 @@ import {
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
   uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
-import { cookExpeditionMutton, makeExpeditionCharcoal, smeltExpeditionIron } from './expedition-furnace.mjs';
+import { cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { enterShelter, findShelteredBed, leaveShelter } from './expedition-shelter.mjs';
 
 export const WOOD_LOGS = ['oak', 'birch', 'spruce', 'acacia', 'dark_oak', 'jungle', 'cherry', 'pale_oak', 'mangrove']
@@ -3316,6 +3316,16 @@ function readyIronPickaxe(inventory, recipes) {
     && (ingots >= cost || count(inventory, FURNACE)));
 }
 
+function carriedIronFuel(inventory, ore, reservedPlanks = 0) {
+  const coalNeeded = Math.ceil(ore / 8);
+  if (count(inventory, COAL) >= coalNeeded) return COAL;
+  if (count(inventory, CHARCOAL) >= coalNeeded) return CHARCOAL;
+  const planks = inventory.slots.filter(stack => stack.id.endsWith('_planks'));
+  const fuelNeeded = planksForIron(ore);
+  if (planks.reduce((total, stack) => total + stack.count, 0) < reservedPlanks + fuelNeeded) return;
+  return planks.find(stack => stack.count >= fuelNeeded)?.id;
+}
+
 export async function craftCampIronPickaxe(action, craft, { bed, table }, player, inventory, companionCanWait, visited = []) {
   if (!table || !player?.onGround || player.inWater || !(player.health >= 14 && player.food >= 12)
       || player.threats?.some(threat => threat.distance <= 8)
@@ -3323,7 +3333,7 @@ export async function craftCampIronPickaxe(action, craft, { bed, table }, player
       || !count(inventory, SHIELD) || count(inventory, IRON_PICKAXE) || count(inventory, 'minecraft:stick') < 2) return false;
   const ore = Math.max(0, 3 - count(inventory, IRON_INGOT));
   if (ore && (count(inventory, RAW_IRON) < ore || !count(inventory, FURNACE)
-      || !(count(inventory, COAL) || count(inventory, CHARCOAL)))) return false;
+      || !carriedIronFuel(inventory, ore))) return false;
   if (!await companionCanWait(player)) return false;
   const workbench = await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' });
   if (!workbench?.cells?.some(block => block.b === 'minecraft:crafting_table')) return false;
@@ -3349,21 +3359,20 @@ function ironKitPlan(inventory, { reserveIgnitionIron, makeIronSword, endBuckets
 }
 
 async function craftIronKit(action, craft, recipes, ore, inventory, visited, packFurnace, workbench, packFieldWorkbench) {
-  const fuel = count(inventory, COAL) ? COAL : CHARCOAL;
-  const needsFuel = ore > 0 && !count(inventory, fuel);
-  const burnsPlank = needsFuel && ore === 1;
-  const needsCharcoal = needsFuel && !burnsPlank;
   const hasShieldRecipe = recipes.some(([item]) => item === SHIELD);
   const carriedWorkbench = count(inventory, 'minecraft:crafting_table') > 0;
   const placeWorkbench = recipes.length && !workbench;
-  const planks = 6 * Number(hasShieldRecipe) + 4 * Number(placeWorkbench && !carriedWorkbench) + Number(needsFuel);
-  await ensurePlanks(action, craft, planks);
   const sticks = recipes.reduce((total, [item]) => total + (
     item === IRON_PICKAXE ? 2 : item === 'minecraft:iron_sword' ? 1 : 0), 0);
-  if (sticks && count(await action('get_inventory'), 'minecraft:stick') < sticks) {
-    await ensurePlanks(action, craft, planks + 2);
-    await craft('minecraft:stick', 4);
-  }
+  const needsSticks = count(inventory, 'minecraft:stick') < sticks;
+  const recipePlanks = 6 * Number(hasShieldRecipe) + 4 * Number(placeWorkbench && !carriedWorkbench);
+  const reservedPlanks = recipePlanks + 2 * Number(needsSticks);
+  const fuelAtStart = ore ? carriedIronFuel(inventory, ore, reservedPlanks) : undefined;
+  await ensurePlanks(action, craft, reservedPlanks + Number(ore > 0 && !fuelAtStart));
+  if (needsSticks) await craft('minecraft:stick', 4);
+  const preparedInventory = ore ? await action('get_inventory') : inventory;
+  const fuel = ore ? carriedIronFuel(preparedInventory, ore, recipePlanks) : undefined;
+  const needsCharcoal = ore > 0 && !fuel;
   if (needsCharcoal && !(await action('get_inventory')).slots.some(stack => stack.id.endsWith('_log'))) {
     assert.ok(await harvestReachableLog(action), 'Could not collect a reachable log for charcoal');
   }
@@ -3372,9 +3381,7 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
     furnace = await placeBeside(action, FURNACE);
     await action('interact_block', { pos: furnace });
     if (needsCharcoal) await makeExpeditionCharcoal(action);
-    const plank = burnsPlank && (await action('get_inventory')).slots.find(stack => stack.id.endsWith('_planks'));
-    if (burnsPlank) assert.ok(plank, 'Need a plank to smelt the first raw iron');
-    await smeltExpeditionIron(action, ore, plank ? plank.id : fuel);
+    await smeltExpeditionIron(action, ore, fuel ?? CHARCOAL);
     await action('stop', { closeScreen: true });
     if (packFurnace && hasShieldRecipe) {
       assert.ok(await recoverPlacedFurnace(action, furnace), 'Could not pack the furnace after smelting the first iron');

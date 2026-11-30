@@ -70,10 +70,10 @@ test('a stale output or failed transfer cannot count as earned iron', async () =
   }, 7), /did not take the smelted ingots/);
 });
 
-test('the first ore can smelt directly on a single plank', async () => {
+test('three raw iron can smelt directly on two carried planks', async () => {
   const { smeltExpeditionIron } = await import('./expedition-furnace.mjs');
-  const plank = { id: 'minecraft:oak_planks', section: 'player', slot: 10, count: 11 };
-  const ingot = { id: 'minecraft:iron_ingot', section: 'result', count: 1 };
+  const plank = { id: 'minecraft:oak_planks', section: 'player', slot: 10, count: 2 };
+  const ingot = { id: 'minecraft:iron_ingot', section: 'result', count: 3 };
   const clicks = [];
   let reads = 0;
   let taken = false;
@@ -89,9 +89,10 @@ test('the first ore can smelt directly on a single plank', async () => {
       case 'click_slot': clicks.push(args); return {};
       default: assert.fail(`Unexpected action: ${name}`);
     }
-  }, 1, plank.id);
+  }, 3, plank.id);
   assert.deepEqual(clicks, [
     { slot: 10, action: 'left' },
+    { slot: 1, action: 'right' },
     { slot: 1, action: 'right' },
     { slot: 10, action: 'left' },
   ]);
