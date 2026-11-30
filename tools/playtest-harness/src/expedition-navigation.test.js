@@ -4254,6 +4254,27 @@ test('foraging can rejoin Mushroom on a dry shelf two blocks below the player', 
   }
 });
 
+test('a wounded owner takes the dry bank above the swimming original dog', async () => {
+  const { joinCompanionOnForagingFooting } = await import('./expedition-home.mjs');
+  const owner = { inWorld: true, onGround: true, health: 10.3,
+    position: { x: -141.44, y: 66, z: -460.42 } };
+  const dog = { distance: 3.02, health: 9, pos: [-142.1, 63.73, -458.54] };
+  const bank = [-142, 64, -460];
+  const arrived = { ...owner, position: { x: -141.5, y: 64, z: -459.5 } };
+  const walks = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: [
+      cell(-142, 65, -461, 'grass_block'), cell(-142, 63, -460, 'sand'), cell(-143, 63, -459, 'water'),
+    ] };
+    if (name === 'observe') return arrived;
+    assert.equal(name, 'go_to');
+    walks.push(args.pos);
+    return { arrived: true, position: [arrived.position.x, 64, arrived.position.z] };
+  };
+  assert.equal(await joinCompanionOnForagingFooting(action, owner, dog), true);
+  assert.deepEqual(walks, [bank]);
+});
+
 test('a forage shelf stop at the next drop uses the verified landing', async () => {
   const { joinCompanionOnForagingFooting } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20,
@@ -4556,6 +4577,7 @@ test('the reserved recovery meal moves out of reach of automatic hotbar eating',
 test('rotten flesh is available to Mushroom without becoming a player ration', async () => {
   const { dogMealCount, feedAdoptedDog, spareExpeditionMeal } = await import('./expedition-home.mjs');
   const emergencyFood = { id: 'minecraft:rotten_flesh', count: 2, slot: 1 };
+  const chicken = { id: 'minecraft:chicken', count: 1, slot: 2 };
   const stock = { mainHand: emergencyFood, slots: [emergencyFood] };
   const dog = { id: 22, uuid: 'original', distance: 2.2, pos: [2, 64, 0], health: 12 };
   const action = async (name, args) => {
@@ -4564,17 +4586,26 @@ test('rotten flesh is available to Mushroom without becoming a player ration', a
       crosshair: { id: dog.id } };
     if (name === 'get_entities') return { entities: [dog] };
     if (name === 'look') return {};
+    if (name === 'select_slot') {
+      stock.mainHand = stock.slots.find(stack => stack.slot === args.slot);
+      return { mainHand: stock.mainHand };
+    }
     if (name === 'interact_entity') {
       assert.equal(args.entityId, dog.id);
-      emergencyFood.count--;
+      assert.equal(stock.mainHand.id, emergencyFood.id, 'Keep the player ration for the owner');
+      stock.mainHand.count--;
       return { success: true };
     }
     assert.fail(name);
   };
   assert.equal(dogMealCount(stock), 2);
   assert.equal(spareExpeditionMeal(stock), undefined);
+  stock.slots.push(chicken);
+  assert.equal(spareExpeditionMeal(stock), chicken.id);
   assert.equal(await feedAdoptedDog(action, dog.uuid, [0, 64, 0], 1), true);
-  assert.equal(dogMealCount(stock), 1);
+  assert.equal(dogMealCount(stock), 2);
+  assert.equal(chicken.count, 1);
+  assert.equal(spareExpeditionMeal(stock), chicken.id);
 });
 
 test('caught fish can feed Mushroom and supply a spare player ration', async () => {

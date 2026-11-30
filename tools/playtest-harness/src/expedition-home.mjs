@@ -60,7 +60,8 @@ const COOKED_FOOD = [
   'minecraft:cooked_cod', 'minecraft:cooked_salmon',
 ];
 const PLAYER_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH, GOLDEN_CARROT];
-const DOG_FOOD = [...PLAYER_FOOD, 'minecraft:rotten_flesh'];
+// Feed Mushroom the portion the player does not use for their own recovery first.
+const DOG_FOOD = ['minecraft:rotten_flesh', ...PLAYER_FOOD];
 const RECALL_FOOD = PLAYER_FOOD.filter(item => item !== 'minecraft:apple' && item !== GOLDEN_CARROT);
 const FEEDING_SEARCH_RADIUS = 24;
 const FEEDING_OBSTRUCTION = /^minecraft:(?:stone|andesite|diorite|granite|dirt|grass_block)$/;
@@ -1575,21 +1576,24 @@ export async function prepareQuarryCareMeal(action, companionForage, alreadyFed)
 }
 
 export async function joinCompanionOnForagingFooting(action, player, dog) {
-  if (!player?.onGround || player.dead || player.inWater || player.health < 14 || !(dog?.distance <= 6)
+  if (!player?.onGround || player.dead || player.inWater || player.onFire || !(player.health >= 10) || !(dog?.distance <= 6)
       || !(dog.health > 0) || player.threats?.some(threat => threat.distance <= 12)) return false;
   const here = feet(player);
   const [x, height, z] = dog.pos.map(Math.floor);
-  if (here[1] - height !== 2) return false;
+  // A dog wading at the foot of the bank can climb to the adjacent shelf.
+  // The player can descend to that shelf without following into the water.
+  const landingHeight = here[1] - 2;
+  if (height > landingHeight || height < landingHeight - 1) return false;
 
   const volume = await action('get_blocks', { center: here, size: [9, 9, 9], format: 'json' });
   if (!volume || volume.stats?.unloadedChunks) return false;
-  const landings = volume.cells.filter(block => block.y === height - 1
+  const landings = volume.cells.filter(block => block.y === landingHeight - 1
     && Math.hypot(block.x - x, block.z - z) <= 2 && hasDrySupport(block.b))
-    .map(block => [block.x, height, block.z]);
+    .map(block => [block.x, landingHeight, block.z]);
   if (!landings.length) return false;
   const landing = dryWaypoint(volume.cells, here, [], undefined, 'elevation', new Set(), undefined, landings,
     { allowTwoBlockDrop: true });
-  if (landing?.[1] !== height || Math.abs(landing[0] - here[0]) + Math.abs(landing[2] - here[2]) !== 1) return false;
+  if (landing?.[1] !== landingHeight || Math.abs(landing[0] - here[0]) + Math.abs(landing[2] - here[2]) !== 1) return false;
   return reachQuarryLanding(action, landing, 2);
 }
 
