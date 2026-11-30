@@ -3527,6 +3527,28 @@ test('a disappearing food drop is checked in inventory before a second nearby hu
   assert.equal(portions, 2);
 });
 
+test('a failed quarry meal search retries for the healthy original dog and stays urgent for an injured dog', async () => {
+  const { prepareQuarryCareMeal } = await import('./expedition-home.mjs');
+  const original = { uuid: 'original', health: 12, distance: 1.9, pos: [-90.4, 80, 216.63] };
+  const owner = { inWorld: true, onGround: true, health: 19, food: 13, gameTime: 44_000, position: { x: -92, y: 80, z: 216 } };
+  let dog = original;
+  let portions = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return owner;
+    if (name === 'get_inventory') return { slots: portions ? [{ id: 'minecraft:mutton', count: portions }] : [] };
+    if (name === 'get_entities') return { entities: args.type ? [dog] : [] };
+    if (name === 'get_blocks') return { cells: [] };
+    assert.fail(`Unexpected action during the meal search: ${name}`);
+  };
+  const tryMeal = (alreadyFed = true) => prepareQuarryCareMeal(action, { companionUuid: original.uuid }, alreadyFed);
+  assert.equal(await tryMeal(), 44_600);
+  await assert.rejects(tryMeal(false), /Could not gather a meal near the original dog/);
+  dog = { ...original, health: 8 };
+  await assert.rejects(tryMeal(), /Could not gather a meal near the original dog/);
+  portions = 1;
+  assert.equal(await tryMeal(), undefined);
+});
+
 test('foraging can rejoin Mushroom on a dry shelf two blocks below the player', async () => {
   const { joinCompanionOnForagingFooting } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20,
@@ -4433,7 +4455,7 @@ test('companion meals do not erase the iron search history', async () => {
   assert.ok(meals >= 2);
 });
 
-test('daylight feeding reuses the quarry while a care trip home takes priority', async () => {
+test('quarry care reuses the stairs after feeding and keeps a hungry player on the surface', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const entry = [0, 64, 0];
   const landing = [1, 63, 0];
@@ -4442,9 +4464,11 @@ test('daylight feeding reuses the quarry while a care trip home takes priority',
     { returnHome: false, carePosition: entry, expectedWalks: [entry, landing] },
     { returnHome: true, carePosition: entry, expectedWalks: [entry] },
     { returnHome: true, carePosition: landing, expectedWalks: [entry, entry] },
+    { returnHome: 'deferred', carePosition: entry, expectedWalks: [entry] },
   ];
   for (const { returnHome, carePosition, expectedWalks } of cases) {
     const endpoint = new Error('Reached the next care decision');
+    const deferred = returnHome === 'deferred';
     const walks = [];
     const saves = [];
     let position = landing;
@@ -4453,11 +4477,15 @@ test('daylight feeding reuses the quarry while a care trip home takes priority',
     const action = async (name, args) => {
       if (name === 'observe') {
         const [x, y, z] = position;
-        return { inWorld: true, onGround: true, health: 20, food: 20, gameTime: gameTime += 50,
+        return { inWorld: true, onGround: true, health: 20, food: deferred && cared ? 13 : 20, gameTime: gameTime += 50,
           position: { x: x + 0.5, y, z: z + 0.5 } };
       }
       if (name === 'get_inventory') return { slots: [pickaxe], mainHand: pickaxe };
       if (name === 'get_blocks') return { cells: [cell(0, 63, 0, 'stone'), cell(1, 62, 0, 'granite')] };
+      if (name === 'get_entities' && deferred && cared) {
+        assert.deepEqual(position, entry, 'Search for food before reentering the old stairs');
+        throw endpoint;
+      }
       if (name === 'go_to') {
         position = args.pos;
         walks.push(position);
@@ -4469,7 +4497,10 @@ test('daylight feeding reuses the quarry while a care trip home takes priority',
       resumeQuarry: [entry],
       resumeQuarryLanding: landing,
       checkCompanion: async () => {
-        if (cared) throw endpoint;
+        if (cared) {
+          if (deferred) return null;
+          throw endpoint;
+        }
         return 'care';
       },
       tendCompanion: async ({ quarryEntrance } = {}) => {
@@ -4480,15 +4511,16 @@ test('daylight feeding reuses the quarry while a care trip home takes priority',
         return returnHome;
       },
       returnAfterCare: async () => {
-        assert.ok(returnHome);
+        assert.equal(returnHome, true);
         assert.deepEqual(position, entry, 'Use the known stairs if feeding took the player back below the quarry entrance');
         throw endpoint;
       },
       saveQuarry: async (stairs, at, reenter) => saves.push([[...stairs], at, Boolean(reenter)]),
     }), error => error === endpoint);
     assert.deepEqual(walks, expectedWalks);
-    assert.deepEqual(saves, returnHome ? [[[entry, landing], undefined, false], [[], undefined, false]]
-      : [[[entry, landing], undefined, false], [[entry], landing, true], [[entry], landing, false]]);
+    const savesAfterCare = returnHome === true ? [[[], undefined, false]] : [[[entry], landing, true]];
+    if (returnHome === false) savesAfterCare.push([[entry], landing, false]);
+    assert.deepEqual(saves, [[[entry, landing], undefined, false], ...savesAfterCare]);
   }
 });
 

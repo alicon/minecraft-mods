@@ -328,6 +328,9 @@ After a meal when it is safe to keep mining, the player checks and retraces the
 existing quarry stairs before extending them. A return to camp takes priority
 when Mushroom or the player needs more care. The player waits briefly on a
 safe landing when Mushroom is nearby and can still walk into feeding reach.
+If a routine search finds no food after Mushroom has already eaten, the player
+can retry after 600 ticks while the same full-health dog is close on dry ground.
+The controller keeps the quarry route while the player gathers more food.
 The care checkpoint keeps the walked route from camp through the quarry entrance.
 After climbing out, the
 player can follow those surface waypoints home without retracing the later

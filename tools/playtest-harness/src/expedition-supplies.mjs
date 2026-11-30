@@ -7,7 +7,7 @@ import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
-  ensurePlanks, hold, joinCompanionOnForagingFooting, packRecoveryMeal, placeBeside, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
+  ensurePlanks, hold, joinCompanionOnForagingFooting, packRecoveryMeal, placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOut, timberScoutingRecovery, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
@@ -1085,6 +1085,7 @@ async function runExpedition(start, stage) {
       await packNearbyMeals();
     };
     let lastCompanionPosition;
+    let retryDogMealAt = 0;
     const regroup = async () => {
       const trail = companionRegroupTrail(await recentActions(), checkpoint.dog);
       const together = await regroupExpeditionCompanion(action, checkpoint.dog, lastCompanionPosition, trail);
@@ -1111,8 +1112,9 @@ async function runExpedition(start, stage) {
         await regroup();
         return 'regrouped';
       }
-      if (dog?.health > 0 && (dog.health <= 8
-        || player.gameTime - (checkpoint.lastDogMealAt ?? checkpoint.gameTime) >= DOG_MEAL_INTERVAL)) return 'care';
+      const mealDue = player.gameTime - (checkpoint.lastDogMealAt ?? checkpoint.gameTime) >= DOG_MEAL_INTERVAL;
+      const canRetryMeal = dog?.health < 12 || player.gameTime >= retryDogMealAt;
+      if (dog?.health > 0 && (dog.health <= 8 || (mealDue && canRetryMeal))) return 'care';
       return null;
     };
     policy.campCompanionCanWait = async player => {
@@ -1151,8 +1153,13 @@ async function runExpedition(start, stage) {
       } else {
         await narrate('Objective', 'Pause the iron search and feed the original Mushroom.');
         await regroupForCare(await action('observe'));
-        assert.ok(await forageExpeditionMeal(action, companionForage),
-          'Could not gather a meal near the original dog');
+        const retryAt = await prepareQuarryCareMeal(action, companionForage, checkpoint.fedDog);
+        if (retryAt !== undefined) {
+          retryDogMealAt = retryAt;
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'quarry_dog_meal_deferred', dog: checkpoint.dog, retryAt }));
+          await narrate('Decision', 'No food turned up nearby. Mushroom is safe, so I’ll try again after we move on.');
+          return 'deferred';
+        }
       }
       const player = await action('observe');
       const fed = await feedMushroom(checkpoint.dog,
@@ -1162,6 +1169,7 @@ async function runExpedition(start, stage) {
       checkpoint.fedDog = true;
       const afterMeal = await action('observe');
       checkpoint.lastDogMealAt = afterMeal.gameTime;
+      retryDogMealAt = 0;
       const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 24 });
       const dog = dogs?.entities.find(entity => entity.uuid === checkpoint.dog);
       const returnToCamp = afterMeal.timeOfDay >= 10_500 || afterMeal.health < 14 || !(dog?.health >= 9);
@@ -1309,7 +1317,7 @@ async function runExpedition(start, stage) {
       if (!checkpoint.returningAfterCare && !checkpoint.quarry?.length) {
         let companionStatus = await policy.checkCompanion(await action('observe'), true);
         if (companionStatus === 'care' && dogMealCount(await action('get_inventory')) >= 2) {
-          if (await policy.tendCompanion()) await policy.returnAfterCare();
+          if (await policy.tendCompanion() === true) await policy.returnAfterCare();
           companionStatus = null;
         }
         if (await craftCampIronPickaxe(action, craft, checkpoint.camp, await action('observe'),

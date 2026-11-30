@@ -1448,6 +1448,24 @@ export async function forageExpeditionMeal(action, {
   return dogMealCount(await action('get_inventory')) >= minimum;
 }
 
+export async function prepareQuarryCareMeal(action, companionForage, alreadyFed) {
+  if (await forageExpeditionMeal(action, companionForage)) return;
+  if (alreadyFed) {
+    const player = await action('observe');
+    const dogs = await action('get_entities', { type: DOG, radius: 6 });
+    const original = dogs?.entities.find(dog => dog.uuid === companionForage.companionUuid);
+    // Return the next search time after a missed routine meal. An injury
+    // or an unverified companion still needs immediate attention.
+    if (player?.inWorld && !player.dead && player.onGround && !player.inWater && player.health >= 14
+        && !player.threats?.some(threat => threat.distance <= 8)
+        && Number.isInteger(player.gameTime) && original?.health >= 12 && !original.recentlyHurt
+        && original.distance <= 6 && Math.abs(original.pos[1] - player.position.y) <= 3) {
+      return player.gameTime + 600;
+    }
+  }
+  assert.fail('Could not gather a meal near the original dog');
+}
+
 export async function joinCompanionOnForagingFooting(action, player, dog) {
   if (!player?.onGround || player.dead || player.inWater || player.health < 14 || !(dog?.distance <= 6)
       || !(dog.health > 0) || player.threats?.some(threat => threat.distance <= 12)) return false;
@@ -2820,8 +2838,15 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   const knownQuarrySteps = new Set();
   const visited = [];
   let quarryLanding;
+  let pausedForProvisions;
   let madeBackup = false;
   let triedPickaxeReturn = false;
+  const mealForWork = (inventory, player) => {
+    if (policy.reserveCompanionMeal) return spareExpeditionMeal(inventory);
+    return [...COOKED_FOOD, ...BACKUP_FOOD].find(item => count(inventory, item))
+      ?? (count(inventory, MUTTON) > (player.health < 14 || player.food <= 12 ? 0 : 1) ? MUTTON : undefined);
+  };
+  const needsFood = (player, meal) => !meal && (player.food <= 16 || (player.food < 18 && player.health < 14));
   const makePickaxe = async (avoidColumns = [], required = true) => {
     let toolTable;
     if (required && table && policy.returnForTools) {
@@ -2889,7 +2914,14 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
         knownQuarrySteps.add(`${x},${y},${z}`);
       }
     } else if (policy.reenterQuarry && landing) {
-      await reopenQuarry(policy.resumeQuarry, landing);
+      const stock = await action('get_inventory');
+      const here = player?.onGround && !player.inWater ? String(feet(player)) : undefined;
+      const lowerStair = policy.resumeQuarry.slice(1).some(pos => String(pos) === here);
+      if (here && !lowerStair && needsFood(player, mealForWork(stock, player))) {
+        pausedForProvisions = { stairs: policy.resumeQuarry, landing };
+      } else {
+        await reopenQuarry(policy.resumeQuarry, landing);
+      }
     } else {
       const route = policy.resumeQuarry;
       const here = player?.onGround && !player.inWater ? String(feet(player)) : undefined;
@@ -2998,7 +3030,8 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
           // route until care finishes, with no mining landing to resume from.
           await policy.saveQuarry?.(paused ? [...paused.stairs, paused.landing] : []);
         }
-        if (localReturn ?? await policy.tendCompanion({ quarryEntrance })) {
+        const careOutcome = localReturn ?? await policy.tendCompanion({ quarryEntrance });
+        if (careOutcome === true) {
           if (paused) {
             const afterCare = await action('observe');
             if (afterCare?.inWorld && !afterCare.dead && afterCare.onGround && !afterCare.inWater) {
@@ -3013,9 +3046,13 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
           }
           await policy.returnAfterCare();
         } else if (paused) {
-          await policy.reportScouting?.('Mushroom ate and it is safe to continue. Returning to the known quarry stairs.');
           await policy.saveQuarry?.(paused.stairs, paused.landing, true);
-          await reopenQuarry(paused.stairs, paused.landing);
+          if (careOutcome === 'deferred') {
+            pausedForProvisions = paused;
+          } else {
+            await policy.reportScouting?.('Mushroom ate and it is safe to continue. Returning to the known quarry stairs.');
+            await reopenQuarry(paused.stairs, paused.landing);
+          }
         }
         continue;
       }
@@ -3032,18 +3069,12 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
         continue;
       }
     }
-    let meal;
-    if (policy.reserveCompanionMeal) {
-      meal = spareExpeditionMeal(inventory);
-    } else {
-      meal = [...COOKED_FOOD, ...BACKUP_FOOD].find(item => count(inventory, item));
-      if (!meal && count(inventory, MUTTON) > (player.health < 14 || player.food <= 12 ? 0 : 1)) meal = MUTTON;
-    }
+    const meal = mealForWork(inventory, player);
     if (player.food < 20 && (player.food <= 16 || player.health < 14) && meal && player.gameTime >= nextMealAttempt) {
       if (await eatExpeditionMeal(action, player, meal)) continue;
       nextMealAttempt = player.gameTime + 100;
     }
-    const needsForage = !meal && (player.food <= 16 || (player.food < 18 && player.health < 14));
+    const needsForage = needsFood(player, meal);
     const ingots = count(inventory, IRON_INGOT);
     const rawIron = count(inventory, RAW_IRON);
     const shield = ingots + rawIron > 0 && plan.recipes.find(([item]) => item === SHIELD);
@@ -3087,6 +3118,12 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
         continue;
       }
       foodSighting = await seekExpeditionFood(action, player, visited, rejectedSteps, foodAttempts, undefined, foodSighting);
+      continue;
+    }
+    if (pausedForProvisions) {
+      const route = pausedForProvisions;
+      pausedForProvisions = undefined;
+      await reopenQuarry(route.stairs, route.landing);
       continue;
     }
     if (productiveQuarry && policy.approachProductiveQuarry && !stairs.length
