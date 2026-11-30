@@ -47,6 +47,17 @@ class RealmTargets(unittest.TestCase):
         self.assertTrue(player_died("YOU DIED!\nPlayer was blown up by Creeper\nRESPAWN"))
         self.assertFalse(player_died("Set Respawn Point"))
 
+    def test_switch_overlay_is_cancelled_before_returning_the_game_prompt(self):
+        underlying = "Game controller required\nEach player requires a Pro Controller\nOK"
+        overlay = underlying + "\nSleep Mode\nAirplane Mode\nBack"
+        with tempfile.TemporaryDirectory() as scratch:
+            control, capture = Mock(), Mock()
+            recognize = Mock(side_effect=[overlay, underlying])
+            smoke = Smoke(SimpleNamespace(), control, capture, Path(scratch), recognize, {})
+            self.assertEqual(smoke.screen(), underlying)
+            control.press.assert_called_once_with("b")
+            self.assertEqual(capture.frame.call_count, 2)
+
     def test_mutating_fixture_needs_exact_world_identity(self):
         expected = "Mushroom Switch Test 0.1.13"
         for screen in ("Mushroom Switch Test 0.1.15", "Mushroom Switch Test 8.1.13",

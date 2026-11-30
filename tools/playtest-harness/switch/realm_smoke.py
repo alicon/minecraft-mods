@@ -147,8 +147,15 @@ class Smoke:
         self.report_path = directory / "report.json"
 
     def screen(self):
-        self.capture.frame(self.current)
-        return self.ocr(self.current)
+        for attempt in range(2):
+            self.capture.frame(self.current)
+            response = self.ocr(self.current)
+            if not all(contains(response, label) for label in ("Sleep Mode", "Airplane Mode")):
+                return response
+            # The quick menu overlays Minecraft text. A would select Sleep Mode.
+            if attempt == 0:
+                self.control.press("b")
+        raise Blocked("Nintendo Switch quick menu stayed open after Back")
 
     def gameplay_screen(self):
         response = self.screen()
