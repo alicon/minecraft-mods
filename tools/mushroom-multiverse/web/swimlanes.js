@@ -11,7 +11,7 @@ const format = (formatter,stamp) => formatter.format(new Date(stamp*1000));
 export function createSwimlanes({el,api,openRecord,photo,focused:initialFocus=""}) {
   let focused=initialFocus, live=true, data=null, oldest=0, pending=null, disposed=false;
   let left=Math.floor(Date.now()/1000)-HISTORY, right=left+HISTORY, focus=right, label=165;
-  let programScroll=null, request=0, lastRequest="";
+  let programScroll=null, request=0, lastRequest="", layoutWidth=0;
   const viewport=el("div",{class:"swim-scroll",tabindex:"0","aria-label":"Timeline, scroll left for earlier activity"});
   const board=el("div",{class:"swim-board"});
   const status=el("span",{class:"swim-mode","aria-live":"polite"},"Connecting to QA");
@@ -31,7 +31,8 @@ export function createSwimlanes({el,api,openRecord,photo,focused:initialFocus=""
   const x = point=>Math.round((point-left)*SCALE);
   const range = ()=>Math.min(360,Math.max(15,Math.ceil((viewport.clientWidth-label)/SCALE/60)+3));
   function setBoard() {
-    label=viewport.clientWidth<600?118:165;
+    layoutWidth=viewport.clientWidth;
+    label=layoutWidth<600?118:165;
     board.style.setProperty("--lane-label",label+"px");
     board.style.width=Math.max(viewport.clientWidth,label+x(right)+12)+"px";
   }
@@ -180,6 +181,10 @@ export function createSwimlanes({el,api,openRecord,photo,focused:initialFocus=""
     }
   }
   viewport.addEventListener("scroll",()=>{
+    if(viewport.clientWidth!==layoutWidth) {
+      reveal(focus);
+      return;
+    }
     if (programScroll!==null && Math.abs(viewport.scrollLeft-programScroll)<2) {
       programScroll=null;
       return;
