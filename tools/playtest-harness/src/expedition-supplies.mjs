@@ -1146,7 +1146,9 @@ async function runExpedition(start, stage) {
       regroup: regroupForCare,
       restUntilDaylight: async () => {
         await narrate('Decision', 'It is night and Mushroom keeps falling behind. Seeking cover until daylight.');
-        await waitForDaylightRecovery(action, checkpoint.camp.bed, message => narrate('Decision', message));
+        await waitForDaylightRecovery(action, checkpoint.camp.bed, message => narrate('Decision', message), {
+          foragingCompanion: checkpoint.dog,
+        });
       },
     };
     policy.tendCompanion = async ({ inQuarry = false, quarryEntrance } = {}) => {

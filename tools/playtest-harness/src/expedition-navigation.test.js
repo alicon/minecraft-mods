@@ -1115,6 +1115,26 @@ test('a pair waiting for daylight descends a verified quarry stair to nearby cov
   assert.ok(waitedAtShelter);
 });
 
+test('foraging stops waiting through the night if the original dog is starving or a meal is carried', async () => {
+  const { waitForDaylightRecovery } = await import('./expedition-home.mjs');
+  const camp = [226, 73, 1];
+  for (const { health, carried } of [{ health: 8, carried: 0 }, { health: 12, carried: 2 }]) {
+    const dog = { uuid: 'original', health, distance: 7, pos: [227, 69, -6] };
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
+          gameTime: 68_719, timeOfDay: 18_609, health: 20, position: { x: 223.5, y: 66, z: -11.8 } };
+        case 'get_inventory': return { slots: carried ? [{ id: 'minecraft:rotten_flesh', count: carried }] : [] };
+        case 'get_entities':
+          assert.equal(args.type, 'mushroom_yorkie:mushroom_yorkie', 'Check the dog before looking for cover');
+          return { entities: [{ ...dog, uuid: 'other', health: 20 }, dog] };
+        default: assert.fail(`The foraging wait delayed care by attempting ${name}`);
+      }
+    };
+    await waitForDaylightRecovery(action, camp, undefined, { foragingCompanion: dog.uuid });
+  }
+});
+
 test('at dawn the owner climbs out of water before finishing the wait or reunion', async () => {
   const { regroupExpeditionCompanion, waitForDaylightRecovery } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', distance: 4, health: 12, pos: [89.5, 64, 116.5] };

@@ -2310,7 +2310,9 @@ async function sleepInField(action, player, bed) {
   return Boolean(landing && await sleepNearby(action, await action('observe')));
 }
 
-export async function waitForDaylightRecovery(action, bed, report, { protectCompanion, resumeEarly } = {}) {
+export async function waitForDaylightRecovery(action, bed, report, {
+  protectCompanion, resumeEarly, foragingCompanion,
+} = {}) {
   const visited = [];
   const rejected = new Set();
   let nextShelter = 0;
@@ -2326,6 +2328,11 @@ export async function waitForDaylightRecovery(action, bed, report, { protectComp
     }
     if (await protectCompanion?.(player)) continue;
     if (player.timeOfDay < 12_000 || await resumeEarly?.(player)) return;
+    if (foragingCompanion) {
+      const nearby = await action('get_entities', { type: DOG, radius: 32 });
+      const dog = nearby?.entities.find(entity => entity.uuid === foragingCompanion);
+      if (!dog || dog.health <= 8 || dog.recentlyHurt || dogMealCount(await action('get_inventory')) > 0) return;
+    }
     if (player.gameTime >= nextSleep) {
       nextSleep = player.gameTime + 70;
       if (await sleepNearby(action, player) || await sleepInField(action, player, bed)) {
