@@ -111,6 +111,51 @@ test('portal scouting waits for the original dog before surveying an available f
   assert.deepEqual(result.frame.landing, [0, 0, 3]);
 });
 
+test('portal scouting takes a different leg after doubling back for Mushroom', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const area = [
+    ...Array.from({ length: 8 }, (_, x) => ({ x, y: -1, z: 0, b: 'minecraft:grass_block' })),
+    ...[1, 2, 3].map(z => ({ x: 0, y: -1, z, b: 'minecraft:grass_block' })),
+  ];
+  const start = { x: 0.5, y: 0, z: 0.5 };
+  let position = start;
+  let separated = false;
+  let regrouped = false;
+  let foundFrame = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, dimension: OVERWORLD, position };
+      case 'get_entities':
+        return { entities: [{ uuid: 'original', health: 12, distance: separated ? 30 : 1,
+          pos: separated ? [-24, 0, 0.5] : [position.x, 0, position.z] }] };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:flint_and_steel', count: 1 }] };
+      case 'get_blocks': return { cells: foundFrame ? portalCells('x') : area };
+      case 'scan_blocks': return { matches: [] };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        if (separated) {
+          assert.deepEqual(args.pos, [0, 0, 0]);
+          separated = false;
+          regrouped = true;
+        } else if (!regrouped) {
+          assert.ok(x > 0 && z === 0);
+          separated = true;
+        } else {
+          assert.ok(x === 0 && z > 0, 'The pair should avoid the leg they just had to abandon');
+          foundFrame = true;
+        }
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: [position.x, y, position.z] };
+      }
+      default: assert.fail(name);
+    }
+  };
+  const result = await prepareNetherPortal(action, () => assert.fail('Already carrying flint and steel'),
+    undefined, { companionUuid: 'original' });
+  assert.equal(result.lighter, 'minecraft:flint_and_steel');
+});
+
 test('Nether travel verifies the landing before crossing when the walker overshoots it', async () => {
   const { netherRoundTrip, OVERWORLD } = await import('./expedition-nether.mjs');
   const landing = [3, 63, 28];

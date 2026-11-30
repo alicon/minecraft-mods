@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { hasDrySupport } from './expedition-navigation.mjs';
+import { dryStepKey, hasDrySupport } from './expedition-navigation.mjs';
 import { companionWaterAtFeet, feedAdoptedDog, mineVisible, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOut, waitForForagingCompanion } from './expedition-home.mjs';
 
@@ -90,16 +90,20 @@ export async function collectPortalLoot(action, pos) {
 export async function prepareNetherPortal(action, craft, camp, { companionUuid } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
+  const retreatSteps = new Set();
   const looted = new Set();
   const mined = new Set();
   const skippedRuins = [];
   let nextSleepCheck = 0;
   let lastCompanion;
+  let scoutStart;
   for (let attempt = 0; attempt < 150; attempt++) {
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'Ruined portal scouting became unsafe');
     const here = feet(player);
-    if (await retreatFromNearbyMob(action, player, visited, rejectedSteps)) continue;
+    const lastScoutStart = scoutStart;
+    scoutStart = undefined;
+    if (await retreatFromNearbyMob(action, player, visited, retreatSteps)) continue;
     if (player.gameTime >= nextSleepCheck) {
       nextSleepCheck = player.gameTime + 300;
       if (await sleepNearby(action, player)) continue;
@@ -113,6 +117,13 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid }
         if (!await waitForForagingCompanion(action, player, dog, 8, { arrivalHeight: 3 })) {
           const together = await regroupExpeditionCompanion(action, companionUuid, lastCompanion);
           lastCompanion = together.pos;
+          if (lastScoutStart && (lastScoutStart[0] === here[0]) !== (lastScoutStart[2] === here[2])) {
+            // The dry segment worked for the player, but scouting it cost a regroup.
+            rejectedSteps.add(dryStepKey(lastScoutStart, here));
+            visited.push(here);
+            console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_change_heading',
+              dog: companionUuid, from: lastScoutStart, separatedAt: here }));
+          }
         }
         continue;
       }
@@ -171,10 +182,13 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid }
       // Keep room to follow on land until there is an observed ruin to approach.
       preferInland: !destination,
     } : undefined;
-    if (!await stepOut(action, player, visited, destination, undefined, rejectedSteps,
-      undefined, undefined, dog ? 24 : undefined, options) && destination) {
+    const moved = await stepOut(action, player, visited, destination, undefined, rejectedSteps,
+      undefined, undefined, dog ? 24 : undefined, options);
+    if (!moved && destination) {
       if (chest) looted.add(String(chest));
       else skippedRuins.push(destination);
+    } else if (dog && moved && !destination) {
+      scoutStart = here;
     }
   }
   throw new Error('No repairable portal, reachable chest and ignition were earned during the Overworld search');
