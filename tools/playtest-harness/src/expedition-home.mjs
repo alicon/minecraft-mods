@@ -19,7 +19,7 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const PICKAXE = 'minecraft:wooden_pickaxe';
 const STONE_PICKAXE = 'minecraft:stone_pickaxe';
 const DIGGABLE = /^minecraft:(?:grass_block|dirt|coarse_dirt|rooted_dirt|dirt_path|podzol|mycelium|sand|red_sand|gravel|clay|soul_sand|snow_block)$/;
-const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|iron)_ore|iron_door|iron_bars|spawner|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/;
+const MINEABLE = /^minecraft:(?:stone|cobblestone|end_stone|furnace|deepslate|andesite|diorite|granite|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron)_ore|iron_door|iron_bars|spawner|(?:cracked_|mossy_|chiseled_)?stone_bricks)$/;
 const CHOPPABLE = /^minecraft:(?:crafting_table|\w+_(?:log|wood|planks))$/;
 const WOODEN_FENCE = /^minecraft:(?!nether_brick_)\w+_fence$/;
 const TOOL_TIERS = ['netherite', 'diamond', 'iron', 'stone', 'wooden'];
@@ -1885,10 +1885,17 @@ async function nudgeOntoDryQuarryTile(action, player, landing, heightDifference,
 }
 
 export async function descendQuarry(action, player, bed, stairs, protectedGround, route) {
+  // Collecting a nearby ore drop can leave the native player in a jump.
+  // Survey the landing they actually settle on before abandoning the shaft.
+  for (let attempt = 0; attempt < 8 && player?.inWorld && !player.dead && !player.inWater && !player.onGround; attempt++) {
+    await setTimeout(125);
+    player = await action('observe');
+  }
+  if (!player?.onGround || player.dead || player.inWater || player.health < 8) return 'unavailable';
   const start = feet(player);
   const { cells } = await action('get_blocks', { center: start, size: [7, route?.masonry ? 9 : 7, 7], format: 'json' });
-  if (!player.onGround || (!route?.masonry && !cells.some(({ x, y, z, b }) =>
-    x === start[0] && y === start[1] - 1 && z === start[2] && hasDrySupport(b)))) return 'unavailable';
+  if (!route?.masonry && !cells.some(({ x, y, z, b }) =>
+    x === start[0] && y === start[1] - 1 && z === start[2] && hasDrySupport(b))) return 'unavailable';
   const step = quarryStep(cells, start, bed, stairs, route);
   if (!step) return 'unavailable';
   route?.rejected?.add(String(step.landing));

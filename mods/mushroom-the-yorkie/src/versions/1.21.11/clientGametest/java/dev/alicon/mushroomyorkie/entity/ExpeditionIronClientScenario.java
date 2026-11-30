@@ -158,6 +158,7 @@ final class ExpeditionIronClientScenario {
 	}
 
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
+		boolean copperStair = "1".equals(System.getenv("MUSHROOM_EXPEDITION_QUARRY_COPPER"));
 		var fixture = server.computeOnServer(minecraft -> {
 			var level = minecraft.overworld();
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
@@ -179,6 +180,8 @@ final class ExpeditionIronClientScenario {
 					level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
 				}
 			}
+			var copper = copperStair ? List.of(start.east(), start.east().below()) : List.<BlockPos>of();
+			for (BlockPos pos : copper) level.setBlockAndUpdate(pos, Blocks.COPPER_ORE.defaultBlockState());
 			var ores = List.of(start.offset(1, -1, 2), start.offset(1, 0, 2), start.offset(1, 1, 2),
 					start.offset(2, -1, 2), start.offset(2, 0, 2), start.offset(3, -1, 1), start.offset(3, 0, 1));
 			for (BlockPos ore : ores) level.setBlockAndUpdate(ore, Blocks.IRON_ORE.defaultBlockState());
@@ -194,7 +197,7 @@ final class ExpeditionIronClientScenario {
 			dog.setPos(Vec3.atBottomCenterOf(start.west(3)));
 			dog.setMushroomOrderedToSit(true);
 			level.addFreshEntity(dog);
-			return new Fixture(start, ores, dog.getUUID(), dog.getId());
+			return new Fixture(start, ores, copper, dog.getUUID(), dog.getId());
 		});
 		context.waitFor(client -> client.player.blockPosition().equals(fixture.start())
 				&& client.player.getInventory().contains(stack -> stack.is(Items.STONE_PICKAXE))
@@ -219,6 +222,7 @@ final class ExpeditionIronClientScenario {
 							|| !inventory.contains(stack -> stack.is(Items.BUCKET))
 							|| !owner.getOffhandItem().is(Items.SHIELD)
 							|| !fixture.ores().stream().allMatch(pos -> level.getBlockState(pos).isAir())
+							|| !fixture.copper().stream().allMatch(pos -> level.getBlockState(pos).isAir())
 							|| dog == null || !dog.isAlive() || !dog.isOwnedBy(owner)
 							|| !dog.isOrderedToSit() || !dog.blockPosition().equals(fixture.start().west(3))) {
 						throw new AssertionError("Expected all iron earned and the owner and original dog safe at camp");
@@ -234,7 +238,7 @@ final class ExpeditionIronClientScenario {
 		throw new AssertionError("The controller did not complete the native quarry iron replay");
 	}
 
-	private record Fixture(BlockPos start, List<BlockPos> ores, UUID dogId, int runtimeId) {
+	private record Fixture(BlockPos start, List<BlockPos> ores, List<BlockPos> copper, UUID dogId, int runtimeId) {
 	}
 
 	private record WakeFixture(BlockPos entrance, BlockPos landing, UUID dog, int runtimeId) {

@@ -544,6 +544,8 @@ the player can use its first iron for a shield and pack the furnace before
 scouting again for the rest of the kit. With enough earned iron for a
 pickaxe, it can climb the existing stairs and return to camp with Mushroom
 in daylight, smelt the ore, and use the camp workbench before mining again.
+Set `MUSHROOM_EXPEDITION_QUARRY_COPPER=1` to put a copper seam across the
+opening stair and exercise cutting it with the stone pickaxe.
 If a resumed quarry trip needs a replacement pickaxe, the player can use
 the earned iron at camp before reopening the staircase.
 When the player is safely beside the workbench with the materials on hand

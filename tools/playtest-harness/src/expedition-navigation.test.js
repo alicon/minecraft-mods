@@ -316,6 +316,66 @@ test('a grounded granite quarry landing can continue to the next dry stair', asy
   assert.equal(await descendQuarry(action, at(here), [0, 64, 0], [], new Set()), 'unavailable');
 });
 
+test('the quarry waits for the coal pickup jump to settle before surveying the next stair', async () => {
+  const { descendQuarry } = await import('./expedition-home.mjs');
+  const here = [151, 57, -18];
+  const landing = [152, 56, -18];
+  const volume = [cell(151, 56, -18, 'stone'), cell(152, 55, -18, 'stone')];
+  const at = ([x, y, z]) => ({ inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y, z: z + 0.5 } });
+  let moved = false;
+  let grounded = false;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      grounded = true;
+      return at(moved ? landing : here);
+    }
+    if (name === 'get_blocks') {
+      assert.ok(grounded);
+      assert.deepEqual(args.center, here);
+      return { cells: volume };
+    }
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, landing);
+    moved = true;
+    return { arrived: true };
+  };
+  const stairs = [[150, 58, -18]];
+  const airborne = { ...at([151, 58, -18]), onGround: false };
+  assert.deepEqual(await descendQuarry(action, airborne, [-40, 71, -61], stairs, new Set()), landing);
+  assert.deepEqual(stairs, [[150, 58, -18], here]);
+});
+
+test('a copper seam is a mineable quarry turn beside the cavern drop', async () => {
+  const { descendQuarry } = await import('./expedition-home.mjs');
+  const here = [196, 42, -50];
+  const landing = [196, 41, -49];
+  const volume = [cell(196, 41, -50, 'stone'), cell(196, 40, -49, 'stone'),
+    cell(196, 41, -49, 'copper_ore'), cell(196, 42, -49, 'copper_ore'), cell(196, 43, -49, 'stone')];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 3, count: 1, maxDamage: 131, damage: 50 };
+  const at = ([x, y, z]) => ({ inWorld: true, onGround: true, health: 20, position: { x: x + 0.5, y, z: z + 0.5 } });
+  let player = at(here);
+  let aim;
+  let held;
+  const mined = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells: volume };
+      case 'get_inventory': return { slots: [pick], mainHand: held };
+      case 'select_slot': assert.equal(args.slot, pick.slot); held = pick; return { mainHand: pick };
+      case 'look': aim = args.at; return {};
+      case 'observe': return { ...player, crosshair: aim && { pos: aim, block: volume.find(c => String([c.x, c.y, c.z]) === String(aim))?.b } };
+      case 'break_block': assert.equal(held, pick); mined.push(args.pos); return { broken: true };
+      case 'go_to': assert.deepEqual(args.pos, landing); player = at(landing); return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  const stairs = [[195, 43, -50]];
+  const protectedGround = new Set();
+  assert.deepEqual(await descendQuarry(action, player, [-40, 71, -61], stairs, protectedGround), landing);
+  assert.deepEqual(mined, [[196, 43, -49], [196, 42, -49], landing]);
+  assert.ok(protectedGround.has('196,40,-49'));
+});
+
 test('a one-way scouting ledge can be cut into a dry one-block step', async () => {
   const { uphillScoutingStep } = await import('./expedition-navigation.mjs');
   const here = [-168, 65, -32];
