@@ -38,7 +38,10 @@ async function runCases(cases, { reportFile, metadata = {}, capture = async () =
     } finally {
       if (scenario.cleanup) {
         try { await scenario.cleanup(result); }
-        catch (error) { result.cleanupError = error.message; result.status = 'cleanup_failed'; }
+        catch (error) {
+          result.cleanupError = error.message;
+          if (result.status === 'passed') result.status = 'cleanup_failed';
+        }
       }
       save();
     }
