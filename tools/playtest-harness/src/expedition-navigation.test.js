@@ -2854,6 +2854,46 @@ test('the player steps onto dry ground beside Mushroom before packing the camp f
   assert.ok(pickedUp);
 });
 
+test('the player walks around the camp bed to pack an out-of-reach furnace', async () => {
+  const { recoverPlacedFurnace } = await import('./expedition-home.mjs');
+  const furnace = [0, 1, 0];
+  const bed = [0, 1, 3];
+  const side = [1, 1, 0];
+  const pickaxe = { id: 'minecraft:iron_pickaxe', slot: 0, maxDamage: 250 };
+  const floor = Array.from({ length: 8 }, (_, z) => cell(1, 0, z));
+  const cells = [...floor, cell(...furnace, 'furnace'), cell(...bed, 'white_bed')];
+  let position = [1.5, 1, 7.5];
+  let reached = false;
+  let broken = false;
+  let packed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': return {};
+      case 'observe': {
+        const [x, y, z] = position;
+        return { inWorld: true, onGround: true, health: 20, position: { x, y, z },
+          crosshair: reached ? { pos: furnace, block: 'minecraft:furnace' } : { pos: bed, block: 'minecraft:white_bed' } };
+      }
+      case 'get_blocks': return { cells };
+      case 'get_inventory':
+        return { slots: packed ? [pickaxe, { id: 'minecraft:furnace', count: 1 }] : [pickaxe], mainHand: pickaxe };
+      case 'go_to':
+        assert.deepEqual(args.pos, broken ? furnace : side);
+        position = args.pos;
+        reached = true;
+        packed = broken;
+        return { arrived: true, position };
+      case 'break_block':
+        assert.ok(reached);
+        assert.deepEqual(args.pos, furnace);
+        broken = true;
+        return { broken: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await recoverPlacedFurnace(action, furnace), true);
+});
+
 test('a dropped furnace on a shelf is collected by taking the dry route around an obstructed climb', async () => {
   const { collectCampFurnace } = await import('./expedition-home.mjs');
   const furnace = { id: 3419, item: { id: 'minecraft:furnace', count: 1 }, pos: [2.2, 65, 0.35] };
