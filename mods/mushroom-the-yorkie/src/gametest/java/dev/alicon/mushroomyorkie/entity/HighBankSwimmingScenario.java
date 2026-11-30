@@ -80,4 +80,36 @@ final class HighBankSwimmingScenario {
 			throw failure;
 		}
 	}
+
+	static void reachOwnerAcrossOpenWater(GameTestHelper helper) {
+		for (int x = 0; x < 16; x++) {
+			for (int z = 0; z < 16; z++) {
+				boolean bank = x == 0 || x == 15 || z == 0 || z >= 12;
+				int floor = bank ? 5 : Math.max(1, z - 7);
+				for (int y = 1; y <= 5; y++) {
+					helper.setBlock(x, y, z, y <= floor ? Blocks.STONE : Blocks.WATER);
+				}
+			}
+		}
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(7.5D, 6.0D, 13.5D)));
+		owner.setOnGround(true);
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 7, 5, 3);
+		long seed = GameTestSeeds.apply(dog, "surface-wide-flat-bank");
+		dog.setPos(helper.absoluteVec(new Vec3(7.25D, 5.6D, 3.5D)));
+		dog.claimFor(owner);
+		Runnable cleanup = () -> {
+			dog.discard();
+			helper.getLevel().getServer().getPlayerList().remove(owner);
+			owner.discard();
+		};
+		try {
+			helper.assertTrue(helper.getLevel().getFluidState(dog.blockPosition()).is(FluidTags.WATER),
+					"Mushroom must begin in open water");
+			new BoatBankRecoveryProbe(helper, dog, owner, false, false, seed, cleanup).start();
+		} catch (RuntimeException | Error failure) {
+			cleanup.run();
+			throw failure;
+		}
+	}
 }

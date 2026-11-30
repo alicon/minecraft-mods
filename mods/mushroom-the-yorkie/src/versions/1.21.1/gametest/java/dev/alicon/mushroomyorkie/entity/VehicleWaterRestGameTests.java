@@ -65,6 +65,12 @@ public final class VehicleWaterRestGameTests {
 		HighBankSwimmingScenario.reachOwnerByPier(helper);
 	}
 
+	/** The original Mushroom swims across open water to a dry Survival owner without teleporting. */
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 450)
+	public void wideWaterSwimmerReachesFlatBank(GameTestHelper helper) {
+		HighBankSwimmingScenario.reachOwnerAcrossOpenWater(helper);
+	}
+
 	/** Dry floating boat passengers retain their explicit sit order. */
 	@GameTest(template = "fabric-gametest-api-v1:empty", timeoutTicks = 40)
 	public void floatingBoatKeepsSit(GameTestHelper helper) {

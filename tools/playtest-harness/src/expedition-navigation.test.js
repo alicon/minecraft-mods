@@ -4602,6 +4602,38 @@ test('the player stays on safe footing when Mushroom is still climbing closer', 
   assert.equal(samples, distances.length);
 });
 
+test('the owner holds the lake bank while Mushroom swims across', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const owner = { inWorld: true, onGround: true, health: 20, threats: [],
+    position: { x: 7.5, y: 63, z: 99.5 }, dimension: 'minecraft:overworld' };
+  const dog = { uuid: 'original', health: 12, distance: 10.06, pos: [7.78, 62.68, 89.23],
+    sitting: false, sleeping: false };
+  let waited = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return owner;
+      case 'get_entities':
+        return { entities: [waited >= 13
+          ? { ...dog, distance: 1, pos: [7.8, 63, 98.5] } : dog] };
+      case 'get_inventory': return { slots: [] };
+      case 'get_blocks':
+        if (waited >= 13) {
+          assert.deepEqual(args.center, [7, 63, 98], 'Verify Mushroom has reached dry ground');
+          return { cells: [cell(7, 62, 98)] };
+        }
+        assert.deepEqual(args.center, [7, 62, 89], 'Check the known swimmer before planning a walk');
+        return { cells: [cell(7, 62, 89, 'water')] };
+      default: assert.fail(`The owner should stay on the dry bank, got ${name}`);
+    }
+  };
+  action.reportStationary = activity => {
+    assert.equal(activity, 'companion');
+    waited++;
+  };
+  assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).uuid, dog.uuid);
+  assert.equal(waited, 13);
+});
+
 test('the reserved recovery meal moves out of reach of automatic hotbar eating', async () => {
   const { packRecoveryMeal } = await import('./expedition-home.mjs');
   const actions = [];

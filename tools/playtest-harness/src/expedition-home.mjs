@@ -1610,20 +1610,31 @@ function safeCompanionWait(owner) {
     && owner.health >= 14 && !owner.threats?.some(threat => threat.distance <= 12);
 }
 
+async function companionWaterAtFeet(action, position) {
+  const center = position.map(Math.floor);
+  const view = await action('get_blocks', { center, size: [1, 3, 1], format: 'json' });
+  if (!view?.cells || view.stats?.unloadedChunks) return;
+  const footing = view.cells.filter(cell => cell.x === center[0] && cell.z === center[2] && cell.y <= center[1]);
+  if (footing.some(cell => isWaterColumnBlock(cell.b))) return true;
+  if (footing.some(cell => cell.y === center[1] - 1 && hasDrySupport(cell.b))) return false;
+}
+
 export async function waitForForagingCompanion(action, player, dog, targetDistance = 8,
-    { startingHeight = 4, arrivalHeight = 4 } = {}) {
+    { startingHeight = 4, arrivalHeight = 4, waitForBank = false } = {}) {
   if (!dog || dog.health < 9 || dog.distance > 18 || !safeCompanionWait(player)
       || Math.abs(dog.pos[1] - player.position.y) > startingHeight) return false;
   const stance = String(feet(player));
-  let lastCheck = 6;
+  // A ten-block swim can take nine seconds even with a clear path.
+  let lastCheck = waitForBank ? 18 : 6;
   for (let check = 0; check <= lastCheck; check++) {
     const owner = await action('observe');
     if (!safeCompanionWait(owner) || owner.dimension !== player.dimension || String(feet(owner)) !== stance) return false;
     const nearby = await action('get_entities', { type: DOG, radius: 24 });
     const original = nearby?.entities.find(entity => entity.uuid === dog.uuid);
     if (!original || original.health < 9 || original.distance > 18) return false;
-    if (original.distance <= targetDistance && Math.abs(original.pos[1] - owner.position.y) <= arrivalHeight) return true;
-    if (check === 6 && original.distance <= dog.distance - 1.5) lastCheck = 12;
+    if (original.distance <= targetDistance && Math.abs(original.pos[1] - owner.position.y) <= arrivalHeight
+        && (!waitForBank || await companionWaterAtFeet(action, original.pos) === false)) return true;
+    if (!waitForBank && check === 6 && original.distance <= dog.distance - 1.5) lastCheck = 12;
     if (check < lastCheck) {
       action.reportStationary?.('companion');
       await setTimeout(650);
@@ -2633,6 +2644,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let heldShieldTicks = 0;
   let triedRest = false;
   let triedRecallFood = false;
+  let checkedCompanionForWater = false;
   let nightRetreats = 0;
   let waitedForDaylight = false;
   const normalApproachLimit = 36;
@@ -2683,6 +2695,16 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
           await waitForForagingCompanion(action, player, dog, 6, { arrivalHeight: 3 });
         }
         // The dog or nearby threats may have moved during the offer.
+        continue;
+      }
+    }
+    if (!checkedCompanionForWater && player.dimension === 'minecraft:overworld' && safeCompanionWait(player)
+        && dog?.sitting === false && dog.sleeping === false && dog.health >= 9 && !dog.recentlyHurt
+        && dog.distance <= 14 && Math.abs(dog.pos[1] - player.position.y) <= 4) {
+      checkedCompanionForWater = true;
+      if (await companionWaterAtFeet(action, dog.pos)) {
+        // Changing shore positions can keep redirecting the swimmer down the bank.
+        await waitForForagingCompanion(action, player, dog, 6, { arrivalHeight: 3, waitForBank: true });
         continue;
       }
     }
