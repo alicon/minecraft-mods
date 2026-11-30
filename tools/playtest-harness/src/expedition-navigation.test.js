@@ -5901,6 +5901,55 @@ test('an expedition with its portal kit already earned can craft a stone sword w
   assert.deepEqual(crafted, [['minecraft:stone_sword', 1]]);
 });
 
+test('a visible field workbench avoids a timber trip when the portal kit only needs a sword', async () => {
+  const { earnIronKit } = await import('./expedition-home.mjs');
+  const table = [10, 76, 166];
+  const stock = { slots: [
+    { id: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250 },
+    { id: 'minecraft:shield', count: 1 },
+    { id: 'minecraft:water_bucket', count: 1 },
+    { id: 'minecraft:flint_and_steel', count: 1 },
+    { id: 'minecraft:cobblestone', count: 51 },
+    { id: 'minecraft:birch_planks', count: 1 },
+    { id: 'minecraft:stick', count: 6 },
+    { id: 'minecraft:wooden_sword', count: 1, damage: 25, maxDamage: 59 },
+  ] };
+  let aimedAt;
+  let open = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return stock;
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: { x: 10.59, y: 76, z: 164.29 }, crosshair: { pos: aimedAt } };
+      case 'get_blocks': return { cells: [cell(...table, 'crafting_table')] };
+      case 'look':
+        aimedAt = args.at;
+        return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, table);
+        open = true;
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop':
+        assert.equal(args.closeScreen, true);
+        open = false;
+        return {};
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const crafted = [];
+  await earnIronKit(action, async (id, amount) => {
+    assert.ok(open);
+    crafted.push([id, amount]);
+  }, { bed: [-7, 78, 156], table: [-6, 78, 155] }, {
+    reserveIgnitionIron: true,
+    makeExpeditionSword: true,
+    restockIronWood: async () => assert.fail('Left a usable workbench to collect wood'),
+    packFieldWorkbench: async () => assert.fail('Packed an existing workbench'),
+  });
+  assert.deepEqual(crafted, [['minecraft:stone_sword', 1]]);
+  assert.equal(open, false);
+});
+
 test('the iron kit brings carried ore home before smelting it', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const home = new Error('Recorded raw iron at camp');

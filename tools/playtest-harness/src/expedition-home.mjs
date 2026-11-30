@@ -2287,6 +2287,17 @@ async function reenterQuarry(action, stairs, landing) {
   return retraced;
 }
 
+export async function openNearbyExpeditionTable(action) {
+  const player = await action('observe');
+  const area = await action('get_blocks', { center: feet(player), size: [7, 5, 7], format: 'json' });
+  for (const cell of area?.cells.filter(cell => cell.b === 'minecraft:crafting_table') ?? []) {
+    const pos = [cell.x, cell.y, cell.z];
+    if (!await action('look', { at: pos })) continue;
+    if (String((await action('observe'))?.crosshair?.pos) === String(pos)
+        && (await action('interact_block', { pos }))?.screenOpened === 'CraftingScreen') return pos;
+  }
+}
+
 async function openCampTable(action, table, visited) {
   const rejectedSteps = new Set();
   for (let attempt = 0; attempt < 24; attempt++) {
@@ -3584,15 +3595,22 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   { packFieldWorkbench, restockIronWood } = {}) {
   const hasShieldRecipe = recipes.some(([item]) => item === SHIELD);
   const carriedWorkbench = count(inventory, 'minecraft:crafting_table') > 0;
-  const placeWorkbench = recipes.length && !workbench;
   const sticks = recipes.reduce((total, [item]) => total + (
     item === IRON_PICKAXE ? 2 : Number(item === IRON_SWORD || item === STONE_SWORD)), 0);
   const needsSticks = count(inventory, 'minecraft:stick') < sticks;
-  const recipePlanks = 6 * Number(hasShieldRecipe) + 4 * Number(placeWorkbench && !carriedWorkbench);
-  const reservedPlanks = recipePlanks + 2 * Number(needsSticks);
+  const shieldPlanks = hasShieldRecipe ? 6 : 0;
+  const stickPlanks = needsSticks ? 2 : 0;
+  const { wood } = quarryCraftingSupplies(inventory);
+  if (restockIronWood && recipes.length && !workbench && !carriedWorkbench && wood < shieldPlanks + stickPlanks + 4) {
+    workbench = await openNearbyExpeditionTable(action);
+    if (workbench) await action('stop', { closeScreen: true });
+  }
+  const placeWorkbench = recipes.length && !workbench;
+  const recipePlanks = shieldPlanks + 4 * Number(placeWorkbench && !carriedWorkbench);
+  const reservedPlanks = recipePlanks + stickPlanks;
   const fuelAtStart = ore ? carriedIronFuel(inventory, ore, reservedPlanks) : undefined;
   const planksNeeded = reservedPlanks + Number(ore > 0 && !fuelAtStart);
-  if (restockIronWood && quarryCraftingSupplies(inventory).wood < planksNeeded) {
+  if (restockIronWood && wood < planksNeeded) {
     await restockIronWood(planksNeeded);
   }
   await ensurePlanks(action, craft, planksNeeded);

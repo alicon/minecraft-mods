@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { ensurePlanks, hold, hunt, matchWoolWithDye, placeBeside, retreatFromNearbyMob, stepOut,
+import { ensurePlanks, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside, retreatFromNearbyMob, stepOut,
   visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 
@@ -71,14 +71,7 @@ async function gatherGearSupplies(action, equipped) {
 }
 
 export async function openExpeditionTable(action, craft, { allowPlacement = true } = {}) {
-  const player = await action('observe');
-  const area = await action('get_blocks', { center: feet(player), size: [7, 5, 7], format: 'json' });
-  for (const cell of area?.cells.filter(cell => cell.b === TABLE) ?? []) {
-    const pos = [cell.x, cell.y, cell.z];
-    if (!await action('look', { at: pos })) continue;
-    if (String((await action('observe'))?.crosshair?.pos) === String(pos)
-        && (await action('interact_block', { pos }))?.screenOpened === 'CraftingScreen') return true;
-  }
+  if (await openNearbyExpeditionTable(action)) return true;
   if (!allowPlacement) return false;
   if (!count(await action('get_inventory'), TABLE)) {
     await ensurePlanks(action, craft, 4);
