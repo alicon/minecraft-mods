@@ -188,27 +188,27 @@ public final class FetchPersistenceGameTests {
 
 	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 260)
 	public void expeditionFollowsCliffBend(GameTestHelper helper) {
-		ExpeditionCampScenarios.followsCliffBend(helper);
+		ExpeditionFootingScenarios.followsCliffBend(helper);
 	}
 
 	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 250)
 	public void expeditionRejoinsFromQuarryShelf(GameTestHelper helper) {
-		ExpeditionCampScenarios.rejoinsFromQuarryShelf(helper);
+		ExpeditionFootingScenarios.rejoinsFromQuarryShelf(helper);
 	}
 
 	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 180)
 	public void expeditionBrakesAtCliffBend(GameTestHelper helper) {
-		ExpeditionCampScenarios.cliffMomentumStopsOnFooting(helper);
+		ExpeditionFootingScenarios.cliffMomentumStopsOnFooting(helper);
 	}
 
 	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 180)
 	public void expeditionChecksLandingBelowOverhang(GameTestHelper helper) {
-		ExpeditionCampScenarios.airborneStrideBelowOverhang(helper);
+		ExpeditionFootingScenarios.airborneStrideBelowOverhang(helper);
 	}
 
 	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 120)
 	public void expeditionChecksSnowCollisionAtDrop(GameTestHelper helper) {
-		ExpeditionCampScenarios.snowShelfDoesNotCatchAFall(helper);
+		ExpeditionFootingScenarios.snowShelfDoesNotCatchAFall(helper);
 	}
 
 	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 180)

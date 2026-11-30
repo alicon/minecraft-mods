@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.alicon.mushroomyorkie.item.ModItems;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
@@ -21,6 +22,35 @@ import net.minecraft.world.level.block.Blocks;
 record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, JsonObject camp,
 		JsonObject ironProgress, JsonObject reunion, JsonObject provision, JsonObject campaign, JsonObject inventory,
 		ChunkPos dogChunk) {
+	static ExpeditionSaveRecovery fromManifest(Path status, String stage) {
+		String manifest = System.getenv("MUSHROOM_EXPEDITION_RESTORE_MANIFEST");
+		if (manifest == null) return null;
+		if (!"adoption".equals(stage) && !"stone".equals(stage) && !"iron".equals(stage) && !"nether".equals(stage) && !"nether-powder".equals(stage)
+				&& !"stronghold".equals(stage) && !"expedition".equals(stage) && !"end-return".equals(stage) && !"reunion".equals(stage)) {
+			throw new AssertionError("The selected stage does not accept an archived save");
+		}
+		try {
+			var recovery = ExpeditionSaveRecovery.read(Path.of(manifest), status);
+			if (recovery.campaign() != null && !stage.equals(recovery.campaign().get("stage").getAsString())
+					|| recovery.provision() != null && ("end-return".equals(stage) || "reunion".equals(stage))
+					|| recovery.campaign() == null && recovery.provision() == null
+						&& ("adoption".equals(stage) || "stone".equals(stage))) {
+				throw new AssertionError("The expedition archive phase is incompatible with the selected stage");
+			}
+			return recovery;
+		} catch (IOException failure) {
+			throw new UncheckedIOException(failure);
+		}
+	}
+
+	static TestSingleplayerContext openWorld(TestWorldBuilder builder, ExpeditionSaveRecovery recovery) {
+		try {
+			return recovery == null ? builder.create() : recovery.openCopy(builder);
+		} catch (IOException failure) {
+			throw new UncheckedIOException(failure);
+		}
+	}
+
 	static ExpeditionSaveRecovery read(Path manifest, Path status) throws IOException {
 		var json = JsonParser.parseString(Files.readString(manifest)).getAsJsonObject();
 		var source = Path.of(json.get("source").getAsString()).toRealPath();

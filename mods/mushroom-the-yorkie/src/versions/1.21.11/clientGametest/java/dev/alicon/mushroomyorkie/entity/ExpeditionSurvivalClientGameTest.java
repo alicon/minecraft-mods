@@ -12,9 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
-import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
-import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldBuilder;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.minecraft.client.InactivityFpsLimit;
@@ -75,7 +73,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		boolean endReturn = "end-return".equals(stage);
 		boolean reunion = "reunion".equals(stage);
 		boolean visitsNether = "nether".equals(stage) || powderTrip || strongholdTrip || full;
-		var recovery = recoveryFromManifest(status, stage);
+		var recovery = ExpeditionSaveRecovery.fromManifest(status, stage);
 		int windowTicks = switch (stage) {
 			case "adoption" -> ADOPTION_WINDOW_TICKS;
 			case "stone" -> STONE_WINDOW_TICKS;
@@ -138,7 +136,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			}
 			return;
 		}
-		try (var world = openWorld(builder, recovery)) {
+		try (var world = ExpeditionSaveRecovery.openWorld(builder, recovery)) {
 			world.getClientWorld().waitForChunksRender();
 			save = world.getWorldSave();
 			ownerId = context.computeOnClient(client -> client.player.getUUID());
@@ -163,7 +161,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			});
 			try {
 				if ("handoff-safety".equals(stage)) {
-					verifyHandoffSafety(context, server, ownerId, status);
+					ExpeditionLiveHandoff.verifySafety(context, server, ownerId, status);
 					return;
 				}
 				if (recovery != null) {
@@ -287,7 +285,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						continue;
 					}
 					if (live) {
-						handoff = updateHandoff(server, ownerId, handoffState, handoff, "held".equals(result));
+						handoff = ExpeditionLiveHandoff.update(server, ownerId, handoffState, handoff, "held".equals(result));
 					}
 					if (full && !verifiedEndVictory && "victory".equals(result)) {
 						verifyExpeditionVictory(server, ownerId, originalDog.get(), originalDragon.get());
@@ -442,96 +440,6 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				context.takeScreenshot("expedition-survival-reopen-failure");
 				throw failure;
 			}
-		}
-	}
-
-	static String updateHandoff(TestServerContext server, UUID ownerId, Path path, String previous, boolean hold)
-			throws IOException {
-		if (!hold && "running".equals(previous)) return previous;
-		String state = server.computeOnServer(minecraft -> {
-			var owner = minecraft.getPlayerList().getPlayer(ownerId);
-			// Vanilla tick freeze keeps ticking the active player, including air and fire.
-			boolean safe = hold && owner != null && owner.isAlive() && owner.onGround() && !owner.isPassenger()
-					&& !owner.isInWater() && !owner.isInLava() && !owner.isOnFire()
-					&& owner.getAirSupply() >= owner.getMaxAirSupply();
-			boolean wasFrozen = "frozen".equals(previous);
-			if (wasFrozen != safe) minecraft.tickRateManager().setFrozen(safe);
-			return safe ? "frozen" : hold ? "unsafe" : "running";
-		});
-		if (!state.equals(previous)) Files.writeString(path, state);
-		return state;
-	}
-
-	private static void verifyHandoffSafety(ClientGameTestContext context, TestServerContext server, UUID ownerId,
-			Path status) throws IOException {
-		Path handoff = status.resolveSibling("live-handoff-safety");
-		var dry = server.computeOnServer(minecraft -> {
-			var owner = minecraft.getPlayerList().getPlayer(ownerId);
-			var pool = owner.blockPosition().above(7);
-			var landing = pool.east(7);
-			for (BlockPos pos : BlockPos.betweenClosed(pool.offset(-1, -1, -1), pool.offset(1, 2, 1))) {
-				owner.level().setBlockAndUpdate(pos, (pos.getY() < pool.getY() ? Blocks.STONE : Blocks.WATER).defaultBlockState());
-			}
-			owner.level().setBlockAndUpdate(landing.below(), Blocks.STONE.defaultBlockState());
-			owner.level().setBlockAndUpdate(landing, Blocks.AIR.defaultBlockState());
-			owner.level().setBlockAndUpdate(landing.above(), Blocks.AIR.defaultBlockState());
-			owner.teleportTo(pool.getX() + 0.5, pool.getY(), pool.getZ() + 0.5);
-			return landing;
-		});
-		context.waitTicks(12);
-		if (!server.computeOnServer(minecraft -> {
-			var owner = minecraft.getPlayerList().getPlayer(ownerId);
-			return owner.isInWater() && owner.getAirSupply() < owner.getMaxAirSupply();
-		})) {
-			throw new AssertionError("Expected ordinary Survival air loss before requesting the handoff");
-		}
-		String state = updateHandoff(server, ownerId, handoff, "running", true);
-		if (!"unsafe".equals(state) || !"unsafe".equals(Files.readString(handoff))) {
-			throw new AssertionError("The live handoff accepted a submerged owner");
-		}
-		server.runOnServer(minecraft -> minecraft.getPlayerList().getPlayer(ownerId)
-				.teleportTo(dry.getX() + 0.5, dry.getY(), dry.getZ() + 0.5));
-		context.waitTicks(30);
-		state = updateHandoff(server, ownerId, handoff, state, true);
-		if (!"frozen".equals(state) || !"frozen".equals(Files.readString(handoff))) {
-			throw new AssertionError("The live handoff did not accept the safe shore");
-		}
-		long clock = server.computeOnServer(minecraft -> minecraft.overworld().getGameTime());
-		context.waitTicks(10);
-		if (server.computeOnServer(minecraft -> minecraft.overworld().getGameTime()) != clock) {
-			throw new AssertionError("The safe handoff did not hold the world clock");
-		}
-		updateHandoff(server, ownerId, handoff, state, false);
-		Files.writeString(status, "finished");
-		System.out.println("Expedition handoff refused a submerged player and held the same player on dry ground");
-	}
-
-	private static ExpeditionSaveRecovery recoveryFromManifest(Path status, String stage) {
-		String manifest = System.getenv("MUSHROOM_EXPEDITION_RESTORE_MANIFEST");
-		if (manifest == null) return null;
-		if (!"adoption".equals(stage) && !"stone".equals(stage) && !"iron".equals(stage) && !"nether".equals(stage) && !"nether-powder".equals(stage)
-				&& !"stronghold".equals(stage) && !"expedition".equals(stage) && !"end-return".equals(stage) && !"reunion".equals(stage)) {
-			throw new AssertionError("The selected stage does not accept an archived save");
-		}
-		try {
-			var recovery = ExpeditionSaveRecovery.read(Path.of(manifest), status);
-			if (recovery.campaign() != null && !stage.equals(recovery.campaign().get("stage").getAsString())
-					|| recovery.provision() != null && ("end-return".equals(stage) || "reunion".equals(stage))
-					|| recovery.campaign() == null && recovery.provision() == null
-						&& ("adoption".equals(stage) || "stone".equals(stage))) {
-				throw new AssertionError("The expedition archive phase is incompatible with the selected stage");
-			}
-			return recovery;
-		} catch (IOException failure) {
-			throw new UncheckedIOException(failure);
-		}
-	}
-
-	private static TestSingleplayerContext openWorld(TestWorldBuilder builder, ExpeditionSaveRecovery recovery) {
-		try {
-			return recovery == null ? builder.create() : recovery.openCopy(builder);
-		} catch (IOException failure) {
-			throw new UncheckedIOException(failure);
 		}
 	}
 
