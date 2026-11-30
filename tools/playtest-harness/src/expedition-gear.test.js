@@ -129,11 +129,11 @@ test('the owner changes footing when a grass block hides a dog already within re
 test('camp recall chooses the departure from where the original dog actually sits', async t => {
   const { practiceCampRecall } = await import('./expedition-gear.mjs');
   const layouts = [
-    { name: 'dog moves before sitting', size: [6, 1], dogX: 0.7, seatedX: 1.9, walk: [[4, 64, 0]] },
-    { name: 'camp reload waits for the original dog to catch up', size: [6, 1], dogX: 0.7, seatedX: 1.9,
-      walk: [[4, 64, 0]], waitForDog: true },
-    { name: 'walks to a stationary dog near camp before practicing recall', size: [14, 1], dogX: 9.8, seatedX: 9.8,
-      bed: [3, 64, 0], approach: [[7, 64, 0]], walk: [[12, 64, 0]] },
+    { name: 'dog moves before sitting', size: [6, 1], ownerX: 3, dogX: 2.9, seatedX: 4.11, walk: [[1, 64, 0]] },
+    { name: 'camp reload waits for the original dog to catch up', size: [6, 1], ownerX: 3, dogX: 2.9, seatedX: 4.11,
+      walk: [[1, 64, 0]], waitForDog: true },
+    { name: 'walks to a stationary dog near camp before practicing recall', size: [14, 3], dogX: 9.8, seatedX: 9.8,
+      bed: [3, 64, 0], approach: [[7, 64, 0]], walk: [[8, 64, 0], [8, 64, 1], [11, 64, 1], [11, 64, 2]] },
     { name: 'recall stance requires a turn', size: [3, 3], dogX: 0.5, seatedX: 0.5,
       walk: [[2, 64, 0], [2, 64, 2]] },
     { name: 'waits for the native recall walk to finish landing', size: [3, 3], dogX: 0.5, seatedX: 0.5,
@@ -149,7 +149,7 @@ test('camp recall chooses the departure from where the original dog actually sit
       ({ x: Math.floor(i / depth) + (layout.originX ?? 0), y: 63, z: i % depth, b: 'minecraft:grass_block' }));
     if (layout.visibleObstruction) floor.push({ x: -1, y: 64, z: 1, b: 'minecraft:stone' });
     const dog = { id: 17, uuid: 'original', health: 12, pos: [layout.dogX, 64, 0.5] };
-    let x = 0;
+    let x = layout.ownerX ?? 0;
     let z = 0;
     let sitting = false;
     let sawDog = false;
@@ -209,6 +209,47 @@ test('camp recall chooses the departure from where the original dog actually sit
     assert.deepEqual(events, [...(layout.approach ?? []).map(() => 'approach'), 'ready', 'stay input', 'seated', ...layout.walk.map(() => 'walk'),
       'waiting-at-distance', 'recall input', 'followed']);
   });
+});
+
+test('camp recall walks around the seated dog before calling him back', async () => {
+  const { practiceCampRecall } = await import('./expedition-gear.mjs');
+  const dog = { id: 17, uuid: 'original', health: 12, pos: [1.65, 64, 0.5] };
+  const floor = Array.from({ length: 10 }, (_, i) => ({
+    x: Math.floor(i / 2), y: 63, z: i % 2, b: 'minecraft:grass_block',
+  }));
+  let x = 0;
+  let z = 0;
+  let sitting = false;
+  const steps = [];
+  const proofs = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: { x: x + 0.5, y: 64, z: z + 0.5 }, crosshair: { id: dog.id } };
+      case 'get_entities': return { entities: [{ ...dog, distance: Math.hypot(x + 0.5 - dog.pos[0], z) }] };
+      case 'get_blocks': return { cells: floor };
+      case 'get_inventory': return stock();
+      case 'look':
+      case 'select_slot': return {};
+      case 'go_to': {
+        const [nextX, , nextZ] = args.pos;
+        const passesDog = z === 0 && nextZ === 0 && Math.min(x, nextX) <= 1 && Math.max(x, nextX) >= 1;
+        assert.ok(!(sitting && passesDog), 'The walking segment crosses the seated dog');
+        [x, z] = [nextX, nextZ];
+        steps.push(args.pos);
+        return { arrived: true };
+      }
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        sitting = !sitting;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await practiceCampRecall(action, dog.uuid, [0, 64, 0], async state => proofs.push(state)), true);
+  assert.ok(steps.some(([, , stepZ]) => stepZ === 1));
+  assert.deepEqual(proofs, ['ready', 'seated', 'waiting-at-distance', 'followed']);
+  assert.equal(sitting, false);
 });
 
 test('a camp recall interrupted by a hostile releases the dog from the reachable stance', async () => {

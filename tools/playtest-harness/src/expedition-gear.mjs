@@ -316,6 +316,18 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
   }
   if (!supportedDog(dog.pos) || dog.distance > 3.6) return false;
   const here = feet(player);
+  const walkingArea = ([x, y, z]) => {
+    // A standing player's route must not push a seated dog across a block edge.
+    const occupied = new Map();
+    for (const px of [Math.floor(x - 0.24), Math.floor(x + 0.24)]) {
+      for (const pz of [Math.floor(z - 0.24), Math.floor(z + 0.24)]) {
+        for (const py of [Math.floor(y), Math.floor(y) + 1]) {
+          occupied.set(`${px},${py},${pz}`, { x: px, y: py, z: pz, b: 'minecraft:barrier' });
+        }
+      }
+    }
+    return { ...area, cells: [...area.cells, ...occupied.values()] };
+  };
   const openRecallSightline = ([x, y, z], [dx, dy, dz]) => {
     const eye = [x + 0.5, y + 1.62, z + 0.5];
     const target = [dx, dy + 0.23, dz];
@@ -328,13 +340,14 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
     return true;
   };
   const recallStances = ([dx, dy, dz]) => {
+    const walkable = walkingArea([dx, dy, dz]).cells;
     const targets = area.cells.filter(({ x, y, z, b }) => {
       const fromOwner = Math.hypot(x - here[0], z - here[2]);
       const fromDog = Math.hypot(x + 0.5 - dx, y + 1 - dy, z + 0.5 - dz);
       return hasDrySupport(b) && Math.abs(y + 1 - here[1]) <= 2
         && fromDog >= 2.35 && fromDog <= 2.9 && fromOwner >= 2 && fromOwner <= 5;
     }).map(({ x, y, z }) => [x, y + 1, z]);
-    return targets.filter(target => dryWaypoint(area.cells, here, [], target, 'surface',
+    return targets.filter(target => dryWaypoint(walkable, here, [], target, 'surface',
       undefined, undefined, [target]))
       .map(target => ({
         target,
@@ -348,6 +361,7 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
   const walkStance = async (target, seatedPosition) => {
     const walked = [];
     const rejected = new Set();
+    const volume = seatedPosition ? walkingArea(seatedPosition) : area;
     for (let attempt = 0; attempt < 5; attempt++) {
       let current = await action('observe');
       // The native walker can finish its input while still descending a step.
@@ -363,7 +377,7 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
       walked.push(at);
       const stayNear = seatedPosition && { pos: seatedPosition, distance: 5 };
       if (!await stepOut(action, current, walked, target, 'surface', rejected,
-        undefined, undefined, 45, { volume: area, exactTargets: [target], stayNear })) return false;
+        undefined, undefined, 45, { volume, exactTargets: [target], stayNear })) return false;
     }
     return false;
   };
@@ -398,7 +412,7 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
       const seated = await findDog();
       const canReleaseHere = seated?.distance <= 3 && safeInteractionFooting(await action('observe'))
         && await visible(action, seated.id);
-      assert.ok(canReleaseHere || await walkStance(here), 'Could not find a safe stance to release Mushroom from stay');
+      assert.ok(canReleaseHere || await walkStance(here, seated?.pos), 'Could not find a safe stance to release Mushroom from stay');
     }
     await useEmptyHandOnCompanion(action, uuid);
   }
