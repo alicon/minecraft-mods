@@ -38,6 +38,12 @@ world.afterEvents.worldLoad.subscribe(async () => {
     }
     await waitFor(() => pet.getComponent("minecraft:is_tamed")?.tamedToPlayerId === owner.id,
       "Pet did not acquire its Creative owner");
+    // Adoption can put the Field Guide in the first hotbar slot. Sit and
+    // stand use an empty hand, so leave the awarded guide in the inventory.
+    owner.selectedSlotIndex = 1;
+    if (owner.getComponent("minecraft:inventory").container.getItem(owner.selectedSlotIndex)) {
+      throw new Error("The flight fixture requires an empty hand for sit and stand");
+    }
     owner.interactWithEntity(pet);
     await waitFor(() => pet.getProperty(SIT) === true, "Pet did not sit before takeoff");
     owner.fly();
