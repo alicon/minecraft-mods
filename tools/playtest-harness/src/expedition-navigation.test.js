@@ -4676,6 +4676,41 @@ test('the owner holds the lake bank while Mushroom swims across', async () => {
   assert.equal(waited, 13);
 });
 
+test('a dog that enters the lake during regrouping gets time to swim to the owner', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 12, distance: 9, pos: [7.8, 63, 90.5],
+    sitting: false, sleeping: false };
+  let walked = false;
+  let returned = false;
+  const footingChecks = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, threats: [], dimension: 'minecraft:overworld',
+          position: { x: 7.5, y: 63, z: walked ? 98.5 : 99.5 } };
+      case 'get_entities':
+        if (args.radius === 24) returned = true;
+        return { entities: [returned ? { ...dog, distance: 1, pos: [7.8, 63, 97.5] }
+          : walked ? { ...dog, pos: [7.8, 62.7, 89.5] } : dog] };
+      case 'get_inventory':
+        return { slots: [] };
+      case 'get_blocks':
+        if (args.size[0] !== 1) return { cells: [cell(7, 62, 98), cell(7, 62, 99)] };
+        footingChecks.push(args.center);
+        return { cells: [walked && !returned ? cell(7, 62, 89, 'water') : cell(7, 62, args.center[2])] };
+      case 'go_to':
+        assert.equal(walked, false, 'The owner should stop walking once Mushroom enters the lake');
+        assert.deepEqual(args.pos, [7, 63, 98]);
+        walked = true;
+        return { arrived: true, position: [7.5, 63, 98.5] };
+      default: assert.fail(name);
+    }
+  };
+  const together = await regroupExpeditionCompanion(action, dog.uuid, dog.pos);
+  assert.equal(together.uuid, dog.uuid);
+  assert.deepEqual(footingChecks, [[7, 63, 90], [7, 62, 89], [7, 63, 97]]);
+});
+
 test('the reserved recovery meal moves out of reach of automatic hotbar eating', async () => {
   const { packRecoveryMeal } = await import('./expedition-home.mjs');
   const actions = [];

@@ -2644,7 +2644,8 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let heldShieldTicks = 0;
   let triedRest = false;
   let triedRecallFood = false;
-  let checkedCompanionForWater = false;
+  let lastCompanionFooting;
+  let waitedForCompanionOnShore = false;
   let nightRetreats = 0;
   let waitedForDaylight = false;
   const normalApproachLimit = 36;
@@ -2698,14 +2699,21 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
         continue;
       }
     }
-    if (!checkedCompanionForWater && player.dimension === 'minecraft:overworld' && safeCompanionWait(player)
+    if (!waitedForCompanionOnShore && player.dimension === 'minecraft:overworld' && safeCompanionWait(player)
         && dog?.sitting === false && dog.sleeping === false && dog.health >= 9 && !dog.recentlyHurt
         && dog.distance <= 14 && Math.abs(dog.pos[1] - player.position.y) <= 4) {
-      checkedCompanionForWater = true;
-      if (await companionWaterAtFeet(action, dog.pos)) {
-        // Changing shore positions can keep redirecting the swimmer down the bank.
-        await waitForForagingCompanion(action, player, dog, 6, { arrivalHeight: 3, waitForBank: true });
-        continue;
+      const footing = dog.pos.map(Math.floor).join(',');
+      if (footing !== lastCompanionFooting) {
+        const swimming = await companionWaterAtFeet(action, dog.pos);
+        if (swimming !== undefined) lastCompanionFooting = footing;
+        if (swimming) {
+          waitedForCompanionOnShore = true;
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'regroup_wait_for_bank',
+            dog: uuid, position: dog.pos, health: dog.health }));
+          // Moving along the bank can keep redirecting the swimmer.
+          await waitForForagingCompanion(action, player, dog, 6, { arrivalHeight: 3, waitForBank: true });
+          continue;
+        }
       }
     }
     rangeAtBudgetCheck ??= dog?.distance;
