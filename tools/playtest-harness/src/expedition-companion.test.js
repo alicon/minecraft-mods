@@ -113,6 +113,30 @@ test('reaching a spider attacking the dog converts the same interrupt into a swo
   assert.deepEqual(strikes, [spider.id]);
 });
 
+test('a spider following a lightly wounded Mushroom interrupts work before the next hit', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  // The first surface spider hit left Mushroom at 10 HP. The recorded pair
+  // looked like this before the controller let the gap grow beyond 24 blocks.
+  const original = { ...dog, pos: [14.64, 79, -64.18], distance: 10.48, health: 10, recentlyHurt: false };
+  const pursuingSpider = { ...spider, id: 7826, pos: [16.94, 80, -59.38], distance: 11.12, health: 14 };
+  const owner = { ...player, position: { x: 24, y: 80, z: -69 } };
+  for (const [companion, threat, expected] of [
+    [original, pursuingSpider, true],
+    [{ ...original, health: 12 }, pursuingSpider, false],
+    [original, { ...pursuingSpider, pos: [16.94, 82, -59.38] }, false],
+  ]) {
+    const interrupts = [];
+    const action = async (name, args) => {
+      if (name === 'get_entities') return { entities: [companion, threat] };
+      interrupts.push([name, args]);
+      return {};
+    };
+    assert.equal(await defendCompanion(action, owner, original.uuid), expected);
+    assert.deepEqual(interrupts.map(([name]) => name), expected ? ['stop', 'go_to'] : []);
+    if (expected) assert.equal(interrupts[1][1].entityId, pursuingSpider.id);
+  }
+});
+
 test('defense closes distance while a zombie is still far from the player but beside the injured dog', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const injuredDog = { ...dog, pos: [12, 64, 0], distance: 12, health: 7 };

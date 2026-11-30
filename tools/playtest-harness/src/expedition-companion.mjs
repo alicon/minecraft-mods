@@ -4,6 +4,7 @@ import { dryWaypoint } from './expedition-navigation.mjs';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const NEUTRAL_PIGLIN = 'minecraft:zombified_piglin';
 const ZOMBIE = /^minecraft:(?:zombie|husk|zombie_villager)$/;
+const SPIDER = /^minecraft:(?:spider|cave_spider)$/;
 const SWORDS = ['minecraft:iron_sword', 'minecraft:stone_sword', 'minecraft:wooden_sword'];
 const distance = (from, to) => Math.hypot(...from.map((axis, index) => axis - to[index]));
 const CREEPER_APPROACH_RADIUS = 8;
@@ -15,8 +16,11 @@ function shouldIntercept(entity, dog, engaging = false) {
   if (entity.type === 'minecraft:creeper') return false;
   const gap = distance(entity.pos, dog.pos);
   if (gap <= 4.5 && (engaging || dog.recentlyHurt || dog.health <= 9)) return true;
-  if (!ZOMBIE.test(entity.type)) return false;
   const heightGap = Math.abs(entity.pos[1] - dog.pos[1]);
+  // One spider hit leaves the dog at ten. Intercept during the pursuit instead
+  // of waiting until it lands a second hit or pins the dog at an obstacle.
+  if (SPIDER.test(entity.type)) return dog.health <= 10 && gap <= 6.5 && heightGap <= 2;
+  if (!ZOMBIE.test(entity.type)) return false;
   // Start sooner if a pursuing zombie can finish the dog in one or two hits.
   if (dog.health <= 6) return gap <= 6.5 && heightGap <= 2;
   return dog.distance <= 12 && gap <= 3 && heightGap <= 1.25;
