@@ -2529,6 +2529,24 @@ test('a quarry exits away from a cliff when the checked stair ends above water',
   assert.deepEqual(quarryStep([...terrain, cell(151, 63, -88, 'stone')], start, undefined, []).landing, east);
 });
 
+test('a quarry goes around the support for a surveyed return shelf', async () => {
+  const { quarryStep } = await import('./expedition-navigation.mjs');
+  const here = [0, 54, 0];
+  const belowShelf = [1, 53, 0];
+  const detour = [0, 53, 1];
+  const cells = [
+    cell(1, 52, 0, 'stone'), cell(1, 54, 0, 'stone'),
+    cell(0, 52, 1, 'stone'), cell(0, 53, 1, 'stone'),
+  ];
+  const toward = [6, 53, 0];
+  assert.deepEqual(quarryStep(cells, here, undefined, [], { toward }).landing, belowShelf);
+  const protectedGround = new Set(['1,54,0']);
+  assert.deepEqual(quarryStep(cells, here, undefined, [], { toward, protectedGround }).landing, detour);
+  assert.equal(quarryStep(cells, here, undefined, [], {
+    toward, protectedGround, rejected: new Set([String(detour)]),
+  }), null);
+});
+
 test('a recorded quarry exit can cut a raised dirt path from a backed stair', async () => {
   const { climbQuarry } = await import('./expedition-home.mjs');
   const target = [47, 70, 10];

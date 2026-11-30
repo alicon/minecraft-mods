@@ -244,7 +244,7 @@ function quarryBlock(id, masonry) {
 }
 
 export function quarryStep(cells, [x, y, z], bed, walked,
-  { toward, rejected, masonry = false, level = false, waterBypass = false } = {}) {
+  { toward, rejected, protectedGround, masonry = false, level = false, waterBypass = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = pos => blocks.get(String(pos));
   const candidates = [];
@@ -265,6 +265,7 @@ export function quarryStep(cells, [x, y, z], bed, walked,
       const height = Array.from({ length: drop + 2 }, (_, index) => y + 1 - index);
       const clear = height.map(by => [tx, by, tz]).filter(pos =>
         at(pos) && (!gap(at(pos)) || !masonry && pos[1] !== y + 1));
+      if (clear.some(pos => protectedGround?.has(String(pos)))) continue;
       if (!clear.every(pos => gap(at(pos)) || quarryBlock(at(pos), masonry))) continue;
       const exposed = [[tx, y + 2, tz], ...CARDINAL.flatMap(([sx, sz]) =>
         height.map(by => [tx + sx, by, tz + sz]))];
@@ -285,11 +286,11 @@ export function quarryStep(cells, [x, y, z], bed, walked,
   const skipped = new Set(rejected);
   const inland = [2 * x - water.x, y, 2 * z - water.z];
   for (let turn = 0; turn < CARDINAL.length; turn++) {
-    const side = quarryStep(cells, start, bed, walked, { toward: inland, rejected: skipped, level: true });
+    const side = quarryStep(cells, start, bed, walked, { toward: inland, rejected: skipped, protectedGround, level: true });
     if (!side) break;
     const opened = new Set(side.clear.map(String));
     const afterCut = cells.filter(cell => !opened.has(`${cell.x},${cell.y},${cell.z}`));
-    if (quarryStep(afterCut, side.landing, bed, [...walked, start], { rejected })) return side;
+    if (quarryStep(afterCut, side.landing, bed, [...walked, start], { rejected, protectedGround })) return side;
     skipped.add(String(side.landing));
   }
   return null;

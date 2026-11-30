@@ -1937,7 +1937,7 @@ export async function descendQuarry(action, player, bed, stairs, protectedGround
   const { cells } = await action('get_blocks', { center: start, size: [7, route?.masonry ? 9 : 7, 7], format: 'json' });
   if (!route?.masonry && !cells.some(({ x, y, z, b }) =>
     x === start[0] && y === start[1] - 1 && z === start[2] && hasDrySupport(b))) return 'unavailable';
-  const step = quarryStep(cells, start, bed, stairs, route);
+  const step = quarryStep(cells, start, bed, stairs, { ...route, protectedGround });
   if (!step) return 'unavailable';
   route?.rejected?.add(String(step.landing));
   const [tx, ty, tz] = step.landing;
@@ -3318,7 +3318,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
         const { wood, planksNeeded } = quarryCraftingSupplies(inventory);
         if (wood >= planksNeeded) {
           const area = await action('get_blocks', { center: here, size: [7, 7, 7], format: 'json' });
-          const firstStair = area && quarryStep(area.cells, here, bed, stairs);
+          const firstStair = area && quarryStep(area.cells, here, bed, stairs, { protectedGround });
           if (firstStair && await makePickaxe([here, firstStair.landing], false)) {
             await policy.reportScouting?.('Made a spare stone pickaxe before starting the deep quarry.');
             continue;
