@@ -183,11 +183,15 @@ async function leashWalk(pair, walker, guest, blocker) {
     blocker.teleport({ ...besideWalker, x: besideWalker.x + 1 });
     await interact(walker, blocker);
     await until(() => prop(blocker, "ordered_sit"), "the bystander dog could not sit for the overlap setup");
+    // The leash walk is already verified. Place its participants on level
+    // ground for the next assertion, away from the arrival's jump and momentum.
+    const target = { x: origin.x + 1.5, y: origin.y, z: origin.z + 6 };
+    walker.teleport({ ...target, z: target.z + 2.6 });
+    pet.teleport(target);
     pet.clearVelocity();
-    const target = pet.location;
-    blocker.teleport({ x: target.x, y: origin.y, z: target.z + 0.48 });
+    blocker.teleport({ ...target, z: target.z + 0.48 });
     blocker.clearVelocity();
-    walker.teleport({ x: target.x, y: origin.y, z: target.z + 2.6 });
+    check(holderOf(pet) === walker.id, "fixture: repositioning changed the existing leash holder");
     let hits = [];
     for (let tick = 0; tick < 8; tick++) {
       const current = pet.location;
@@ -197,7 +201,7 @@ async function leashWalk(pair, walker, guest, blocker) {
       if (hits[0]?.entity.id === blocker.id && hits.some(hit => hit.entity.id === pet.id)) break;
     }
     check(hits[0]?.entity.id === blocker.id && hits.some(hit => hit.entity.id === pet.id),
-      "the bystander was outside the staged sightline " + JSON.stringify({
+      "fixture: the bystander was outside the staged sightline " + JSON.stringify({
         dog: pet.location, blocker: blocker.location, eye: walker.getHeadLocation(),
         view: walker.getViewDirection(), hits: hits.map(hit => hit.entity.id),
       }));
@@ -349,7 +353,7 @@ export function startAutoplay(seconds, seed, onlyCase) {
       }));
     } catch (error) {
       const message = error?.message ?? String(error);
-      const phase = message.startsWith("input:") ? "input" : active.phase;
+      const phase = message.startsWith("input:") ? "input" : message.startsWith("fixture:") ? "fixture" : active.phase;
       console.error("MUSHROOM_TEST_FAIL " + JSON.stringify({ seed, ...active, phase, error: message }));
     }
   });
