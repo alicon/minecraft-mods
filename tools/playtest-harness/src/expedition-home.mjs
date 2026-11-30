@@ -2051,20 +2051,24 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
 }
 
 export async function leaveQuarry(action, stairs, { chooseEscape, waitForCoaching, prepareQuarryCompanion } = {}) {
-  await prepareQuarryCompanion?.();
+  let companionWoke = Boolean(await prepareQuarryCompanion?.());
   const entry = stairs[0];
   const reachedSurface = async () => {
     const player = await action('observe');
     return player?.onGround && !player.inWater && player.position.y >= entry[1];
   };
   for (const pos of [...stairs].reverse()) {
-    if (await climbQuarry(action, pos, chooseEscape, entry[1])) continue;
-    if (await reachedSurface()) return;
-    if (await waitForCoaching?.({ reason: 'Quarry exit blocked', target: pos })) {
-      if (await climbQuarry(action, pos, chooseEscape, entry[1])) continue;
-      if (await reachedSurface()) return;
+    let landed = await climbQuarry(action, pos, chooseEscape, entry[1]);
+    let surfaced = !landed && await reachedSurface();
+    if (!landed && !surfaced && await waitForCoaching?.({ reason: 'Quarry exit blocked', target: pos })) {
+      landed = await climbQuarry(action, pos, chooseEscape, entry[1]);
+      surfaced = !landed && await reachedSurface();
     }
-    throw new ExpeditionStall('Could not find a safe way back up the quarry stairs');
+    if (!landed && !surfaced) throw new ExpeditionStall('Could not find a safe way back up the quarry stairs');
+    // Mushroom may be asleep well above the bottom. Check from each settled
+    // stair without letting the wake attempt step away from the known route.
+    if (!companionWoke) companionWoke = Boolean(await prepareQuarryCompanion?.({ stayOnLanding: true }));
+    if (surfaced) return;
   }
 }
 

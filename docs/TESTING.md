@@ -518,6 +518,9 @@ The fixture supplies a sheltered staircase and the original, already adopted
 dog. It waits for natural night sleep. The native server checks that the same
 living dog received the wake cue, remains in follow mode, and climbed to the
 entrance with the player.
+Set `MUSHROOM_EXPEDITION_QUARRY_WAKE_MID_ASCENT=1` for a longer staircase with
+Mushroom initially out of reach. The controller must wake him from a stair
+and lead him onto the surface.
 The controller packs spare sticks at the timber site if it can keep enough
 planks for the bed. A verified camp workbench and spare sticks cover a tool
 repair when there is too little carried wood for a portable table. When camp

@@ -6,6 +6,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
@@ -90,16 +92,20 @@ final class ExpeditionIronClientScenario {
 	}
 
 	static void runWakeReturn(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
+		boolean midAscent = "1".equals(System.getenv("MUSHROOM_EXPEDITION_QUARRY_WAKE_MID_ASCENT"));
+		int depth = midAscent ? 10 : 3;
 		var fixture = server.computeOnServer(minecraft -> {
 			var level = minecraft.overworld();
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
 			var entrance = owner.blockPosition().above(16);
-			var landing = entrance.east(3).below(3);
-			for (BlockPos pos : BlockPos.betweenClosed(entrance.offset(-6, -4, -4), entrance.offset(8, 4, 4))) {
+			var landing = entrance.east(depth).below(depth);
+			int shelterStart = midAscent ? 4 : 3;
+			int eastWall = depth + 5;
+			for (BlockPos pos : BlockPos.betweenClosed(entrance.offset(-6, -depth - 1, -4), entrance.offset(eastWall, 4, 4))) {
 				int east = pos.getX() - entrance.getX();
-				int ground = entrance.getY() - 1 - Math.clamp(east, 0, 3);
-				boolean shelter = east >= 3 && (east == 8 || Math.abs(pos.getZ() - entrance.getZ()) == 4
-						|| pos.getY() == landing.getY() + 3);
+				int ground = entrance.getY() - 1 - Math.clamp(east, 0, depth);
+				boolean shelter = east >= shelterStart && (east == eastWall || Math.abs(pos.getZ() - entrance.getZ()) == 4
+						|| pos.getY() == ground + 4);
 				level.setBlockAndUpdate(pos, (pos.getY() <= ground || shelter ? Blocks.STONE : Blocks.AIR).defaultBlockState());
 			}
 			level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
@@ -108,16 +114,25 @@ final class ExpeditionIronClientScenario {
 			owner.teleportTo(playerPos.x, playerPos.y, playerPos.z);
 			var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
 			dog.claimFor(owner);
-			dog.setPos(Vec3.atBottomCenterOf(landing.east(2)));
+			var dogStart = midAscent ? entrance.east(4).below(4).south() : landing.east(2);
+			dog.setPos(Vec3.atBottomCenterOf(dogStart));
 			level.addFreshEntity(dog);
 			return new WakeFixture(entrance, landing, dog.getUUID(), dog.getId());
 		});
 		context.waitFor(client -> client.player.onGround() && client.player.blockPosition().equals(fixture.landing())
 				&& client.level.getEntity(fixture.runtimeId()) instanceof MushroomYorkieEntity dog && dog.isCurledUpSleeping());
 		var entrance = fixture.entrance();
+		String stairs = IntStream.range(0, depth)
+				.mapToObj(i -> "[" + entrance.east(i).below(i).toShortString() + "]").collect(Collectors.joining(","));
+		if (midAscent && !server.computeOnServer(minecraft -> {
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			var dog = (MushroomYorkieEntity) minecraft.overworld().getEntity(fixture.dog());
+			return dog != null && dog.distanceTo(owner) > 8 && dog.isCurledUpSleeping();
+		})) {
+			throw new AssertionError("The mid-ascent dog must start asleep outside the wake search at the bottom");
+		}
 		Files.writeString(status.resolveSibling("quarry-wake-fixture"),
-				"{\"dog\":\"%s\",\"stairs\":[[%s],[%s],[%s]]}".formatted(fixture.dog(), entrance.toShortString(),
-						entrance.east().below().toShortString(), entrance.east(2).below(2).toShortString()));
+				"{\"dog\":\"%s\",\"stairs\":[%s]}".formatted(fixture.dog(), stairs));
 		Files.writeString(status, "ready");
 		for (int tick = 0; tick < 600; tick += 2) {
 			String result = Files.readString(status);

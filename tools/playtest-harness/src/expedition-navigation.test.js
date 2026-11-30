@@ -2147,6 +2147,51 @@ test('a verified flat quarry exit can finish a short move after a false drop war
   assert.ok(nudged);
 });
 
+test('the quarry exit wakes the original dog when a settled stair brings him into reach', async () => {
+  const { leaveQuarry } = await import('./expedition-home.mjs');
+  const { wakeQuarryCompanion } = await import('./expedition-gear.mjs');
+  const dog = { id: 42, uuid: 'original', health: 12, pos: [-118.71, 61, 177.79], sleeping: true };
+  const route = [[-115, 64, 177], [-116, 63, 177], [-117, 62, 177],
+    [-118, 61, 177], [-119, 60, 177], [-120, 59, 177], [-121, 58, 177]];
+  let position = { x: -133.5, y: 46, z: 176.5 };
+  let crosshair;
+  const climbed = [];
+  const pokes = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position, crosshair };
+      case 'go_to': {
+        const next = route[route.length - 1 - climbed.length];
+        assert.deepEqual(args.pos, next, 'Every walk has to stay on the recorded stairs');
+        climbed.push(next);
+        position = { x: next[0] + 0.5, y: next[1], z: next[2] + 0.5 };
+        return { arrived: true };
+      }
+      case 'get_entities': {
+        const distance = Math.hypot(dog.pos[0] - position.x, dog.pos[1] - position.y, dog.pos[2] - position.z);
+        return { entities: distance <= args.radius ? [{ ...dog, distance }] : [] };
+      }
+      case 'look':
+        assert.equal(args.entityId, dog.id);
+        crosshair = { id: dog.id };
+        return {};
+      case 'get_inventory': return { selectedSlot: 0, slots: [] };
+      case 'select_slot': assert.equal(args.slot, 0); return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        assert.ok(dog.sleeping, 'An extra Use would issue a sit order');
+        pokes.push(position.y);
+        if (pokes.length === 2) dog.sleeping = false;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  await leaveQuarry(action, route, { prepareQuarryCompanion: options => wakeQuarryCompanion(action, dog.uuid, options) });
+  assert.deepEqual(pokes, [59, 59], 'Wake Mushroom on the first stair within safe Use range');
+  assert.equal(dog.sleeping, false);
+  assert.deepEqual(climbed, [...route].reverse());
+});
+
 test('quarry exit follows the full dry detour around a blocked stair face', async () => {
   const { climbQuarry } = await import('./expedition-home.mjs');
   const shelf = [-60, 65, 58];

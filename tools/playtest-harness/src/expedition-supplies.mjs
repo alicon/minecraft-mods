@@ -518,13 +518,26 @@ try {
     assert.ok(await climbQuarry(action, stairs[0]), 'Could not return to camp with the earned iron kit');
   } else if (stage === 'quarry-wake') {
     const { dog, stairs } = JSON.parse(await readFile(join(dirname(statusFile), 'quarry-wake-fixture'), 'utf8'));
-    assert.ok(/^[\da-f-]{36}$/i.test(dog) && stairs.length === 3 && stairs.every(blockPosition));
+    assert.ok(/^[\da-f-]{36}$/i.test(dog) && stairs.length >= 3 && stairs.every(blockPosition));
     companion = dog;
+    let woken;
     await leaveQuarry(action, stairs, {
-      prepareQuarryCompanion: async () => {
-        assert.ok(await wakeQuarryCompanion(action, dog), 'The original dog did not wake after the quarry Use inputs');
+      prepareQuarryCompanion: async options => {
+        const awake = await wakeQuarryCompanion(action, dog, options);
+        if (!awake) return false;
+        woken = awake;
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'quarry_fixture_woke', dog: awake.uuid,
+          position: awake.pos, health: awake.health, duringAscent: Boolean(options?.stayOnLanding) }));
+        return true;
       },
     });
+    assert.ok(woken, 'The original dog did not wake after the quarry Use inputs');
+    if (process.env.MUSHROOM_EXPEDITION_QUARRY_WAKE_MID_ASCENT === '1') {
+      const [x, y, z] = stairs[0];
+      assert.ok(woken.pos[1] < y, 'The original dog must wake before the surface landing');
+      // Leave room for the dog to finish climbing before it reaches its follow distance.
+      assert.ok(await climbQuarry(action, [x - 4, y, z]), 'The player could not walk onto the surface');
+    }
     for (let check = 0; check < 20; check++) {
       const view = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 8 });
       if (view?.entities.some(entity => entity.uuid === dog && entity.pos[1] >= stairs[0][1] && entity.health > 0)) break;
@@ -1080,13 +1093,14 @@ async function runExpedition(start, stage) {
         dog: together.uuid, position: together.pos, health: together.health, distance: together.distance }));
       await narrate('Result', 'The original Mushroom is nearby on reachable footing.');
     };
-    policy.prepareQuarryCompanion = async () => {
-      const dog = await wakeQuarryCompanion(action, checkpoint.dog);
-      if (!dog) return;
+    policy.prepareQuarryCompanion = async options => {
+      const dog = await wakeQuarryCompanion(action, checkpoint.dog, options);
+      if (!dog) return false;
       lastCompanionPosition = dog.pos;
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'quarry_companion_woke',
         dog: dog.uuid, position: dog.pos, health: dog.health }));
-      await narrate('Result', 'Woke the original Mushroom before climbing out of the quarry.');
+      await narrate('Result', 'Woke the original Mushroom on the way out of the quarry.');
+      return true;
     };
     policy.checkCompanion = async (player, canRegroup) => {
       const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 32 });

@@ -132,15 +132,17 @@ export async function packFieldBed(action, craft, camp, uuid) {
 const safeWakeFooting = player => player?.inWorld && !player.dead && player.onGround && !player.inWater
   && player.health >= 14 && !player.threats?.some(threat => threat.distance <= 8);
 
-async function aimAtDog(action, uuid, { sleeping = false } = {}) {
+async function aimAtDog(action, uuid, { sleeping = false, stayOnLanding = false } = {}) {
   const triedStances = new Set();
   const rejectedSteps = new Set();
   const useRange = sleeping ? 3 : 4.2;
+  const searchRadius = stayOnLanding ? useRange : sleeping ? 8 : 24;
   for (let attempt = 0; attempt < (sleeping ? 4 : 16); attempt++) {
-    const view = await action('get_entities', { type: DOG, radius: sleeping ? 8 : 24 });
+    const view = await action('get_entities', { type: DOG, radius: searchRadius });
     const dog = view?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     if (sleeping && (dog?.sleeping !== true || !safeWakeFooting(await action('observe')))) return;
     if (dog?.distance <= useRange && await visible(action, dog.id)) return dog.id;
+    if (stayOnLanding) return;
     if (dog?.distance <= (sleeping ? 8 : useRange)) {
       const player = await action('observe');
       if (player?.onGround && !player.inWater && player.health >= 12
@@ -407,8 +409,8 @@ export async function useEmptyHandOnCompanion(action, uuid) {
     'Mushroom did not accept the stay or recall interaction');
 }
 
-export async function wakeQuarryCompanion(action, uuid) {
-  const entityId = await aimAtDog(action, uuid, { sleeping: true });
+export async function wakeQuarryCompanion(action, uuid, { stayOnLanding = false } = {}) {
+  const entityId = await aimAtDog(action, uuid, { sleeping: true, stayOnLanding });
   if (entityId === undefined || !await selectEmptyHand(action, { optional: true })) return;
   const observeDog = async () => (await action('get_entities', { type: DOG, radius: 4 }))?.entities
     .find(dog => dog.uuid === uuid && dog.id === entityId && dog.health > 0);
