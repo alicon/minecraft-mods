@@ -1378,9 +1378,9 @@ async function openForageFence(action, player, animal, reason, attempts) {
 async function seekExpeditionFood(action, player, visited, rejectedSteps, attempts, toward, sighting,
   { stayNearby, keepCompanion } = {}) {
   const nearby = await action('get_entities', { radius: 32, max: 96 });
-  const drop = nearby?.entities.find(entity => entity.item?.id && DOG_FOOD.includes(entity.item.id)
-    && !attempts.drops.has(entity.id) && entity.distance < (stayNearby ? 6 : 12)
-    && Math.abs(entity.pos[1] - player.position.y) < 3);
+  const mealDrops = nearby?.entities.filter(entity => DOG_FOOD.includes(entity.item?.id) && !attempts.drops.has(entity.id));
+  const heightGap = entity => entity.pos[1] - player.position.y;
+  const drop = mealDrops?.find(entity => entity.distance < (stayNearby ? 6 : 12) && Math.abs(heightGap(entity)) < 3);
   if (drop) {
     attempts.drops.add(drop.id);
     const walk = await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: keepCompanion ? 22 : 50 });
@@ -1390,7 +1390,8 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
   const hostiles = (nearby?.entities ?? []).filter(entity => entity.hostile);
   const safeAround = position => !hostiles.some(threat => Math.hypot(...threat.pos.map((axis, index) =>
     axis - position[index])) < 8);
-  const heightGap = animal => animal.pos[1] - player.position.y;
+  const looseMeal = !stayNearby && player.timeOfDay < 10_500 && mealDrops?.find(entity =>
+    !attempts.drops.has(entity.id) && entity.distance <= 24 && Math.abs(heightGap(entity)) <= 8 && safeAround(entity.pos));
   const reachableAnimal = entities => entities?.filter(entity =>
     (BACKUP_MEAT[entity.type] || entity.type === 'minecraft:sheep') && heightGap(entity) >= -22 && heightGap(entity) <= 9
     && (!stayNearby || (entity.distance <= 6 && Math.abs(heightGap(entity)) < 3))
@@ -1398,7 +1399,7 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
       Math.hypot(...position.map((axis, index) => axis - entity.pos[index])) < 5))
     .sort((a, b) => a.distance - b.distance + 2 * (Math.abs(heightGap(a)) - Math.abs(heightGap(b))))[0];
   let animal = reachableAnimal(nearby?.entities);
-  if (!stayNearby && !animal && (sighting || visited.length % 4 === 0)) {
+  if (!stayNearby && !looseMeal && !animal && (sighting || visited.length % 4 === 0)) {
     const scouting = await action('get_entities', { radius: 64, max: 128 });
     animal = reachableAnimal(scouting?.entities);
   }
@@ -1415,7 +1416,8 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     // Keep steering toward a distant observation between scans. A stale sighting can
     // guide movement but cannot authorize an attack.
     const remembered = sighting?.stepsLeft > 0 && safeAround(sighting.pos) ? sighting : undefined;
-    const destination = animal?.pos ?? remembered?.pos ?? toward;
+    const visibleFood = looseMeal || animal;
+    const destination = visibleFood?.pos ?? remembered?.pos ?? toward;
     const here = feet(player);
     visited.push(here);
     if (destination && player.onGround && player.health >= 14 && !isBedtime(player)
@@ -1433,9 +1435,9 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     // Check the dog again before a long bank walk takes the player up several levels.
     if (await stepOut(action, player, visited, destination, ground, rejectedSteps,
       undefined, undefined, keepCompanion ? 22 : 90)) {
-      if (animal) return { pos: animal.pos, stepsLeft: 5 };
+      if (visibleFood) return { pos: visibleFood.pos, stepsLeft: 5 };
       if (remembered?.stepsLeft > 1) return { ...remembered, stepsLeft: remembered.stepsLeft - 1 };
-    }
+    } else if (looseMeal) attempts.drops.add(looseMeal.id);
   }
 }
 

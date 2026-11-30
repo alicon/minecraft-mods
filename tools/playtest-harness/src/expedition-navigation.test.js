@@ -4415,6 +4415,38 @@ test('daylight forage tries a different trail after a walk separates Mushroom', 
   assert.deepEqual(steps, [1, -1]);
 });
 
+test('daylight forage leads the injured original dog toward a visible meal above the bank', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const drop = { id: 12, item: { id: 'minecraft:rotten_flesh' }, pos: [17.5, 67, 0.5] };
+  const cow = { id: 13, type: 'minecraft:cow', pos: [0.5, 60, -9.5], distance: 11 };
+  const ground = Array.from({ length: 18 }, (_, x) => cell(x, 63 + Math.floor(x / 5), 0));
+  for (let z = -1; z >= -10; z--) ground.push(cell(0, 63 - Math.floor(-z / 2), z));
+  let position = [0, 64, 0];
+  let collected = false;
+  const action = async (name, args) => {
+    const [x, y, z] = position;
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 10.3,
+        timeOfDay: 2_000, position: { x: x + 0.5, y, z: z + 0.5 } };
+      case 'get_inventory': return { slots: collected ? [{ id: drop.item.id, count: 1 }] : [] };
+      case 'get_entities':
+        if (args.type) return { entities: [{ uuid: 'original', health: 7, distance: 1.5, pos: [x, y, z] }] };
+        return { entities: [cow, { ...drop, distance: Math.hypot(17 - x, 67 - y, z) }] };
+      case 'get_blocks': return { cells: ground };
+      case 'go_to':
+        assert.ok(args.maxTicks <= 22, 'Check on Mushroom between each movement');
+        if (args.entityId === drop.id) collected = true;
+        else {
+          assert.ok(args.pos[0] > x && args.pos[2] === 0, 'Follow the dry path toward the dropped meal');
+          position = args.pos;
+        }
+        return { arrived: true, position };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  assert.equal(await forageExpeditionMeal(action, { companionUuid: 'original' }), true);
+});
+
 test('daylight forage crosses toward an observed animal after circling a small shore', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const cow = { id: 8, type: 'minecraft:cow', pos: [9.5, 64, 0.5] };
