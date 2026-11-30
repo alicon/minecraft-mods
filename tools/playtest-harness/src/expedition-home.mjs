@@ -2947,10 +2947,19 @@ async function equipExpeditionShield(action) {
     'The shield did not move to the offhand');
 }
 
+export function usableQuarryPickaxe(inventory) {
+  return [IRON_PICKAXE, STONE_PICKAXE]
+    .map(id => inventory.slots.find(stack => stack.id === id && durability(stack) > 8))
+    .find(Boolean);
+}
+
 export async function earnStoneKit(action, craft, { table, bed },
-    { beforeNight = false, surfaceOnly = false, returnPoint = bed, chooseWork, chooseEscape, waitForCoaching } = {}) {
+    { beforeNight = false, surfaceOnly = false, returnPoint = bed, chooseWork, chooseEscape, waitForCoaching,
+      forIron = false } = {}) {
+  const needsPickaxe = inventory => forIron ? !usableQuarryPickaxe(inventory) : !count(inventory, STONE_PICKAXE);
+  const cobblestoneNeeded = inventory => (needsPickaxe(inventory) ? 3 : 0) + (count(inventory, FURNACE) ? 0 : 8);
   const initial = await action('get_inventory');
-  if (count(initial, STONE_PICKAXE) && count(initial, FURNACE)) return;
+  if (forIron ? !cobblestoneNeeded(initial) : count(initial, STONE_PICKAXE) && count(initial, FURNACE)) return;
   const visited = [];
   const rejectedSteps = new Set();
   const mined = new Set();
@@ -2963,7 +2972,7 @@ export async function earnStoneKit(action, craft, { table, bed },
   let nextSleepCheck = 0;
   for (let attempt = 0; attempt < 70; attempt++) {
     const inventory = await action('get_inventory');
-    const needed = count(inventory, FURNACE) ? 3 : 11;
+    const needed = forIron ? cobblestoneNeeded(inventory) : count(inventory, FURNACE) ? 3 : 11;
     if (count(inventory, COBBLESTONE) >= needed) break;
     const player = await action('observe');
     if (beforeNight && (player.timeOfDay >= 11_000 || player.health < 14)) break;
@@ -2972,7 +2981,9 @@ export async function earnStoneKit(action, craft, { table, bed },
       nextSleepCheck = player.gameTime + 300;
       if (await sleepNearby(action, player)) continue;
     }
-    if (!inventory.slots.some(stack => stack.id === PICKAXE && durability(stack) > 5)) {
+    const miningPick = (forIron && usableQuarryPickaxe(inventory))
+      || inventory.slots.find(stack => stack.id === PICKAXE && durability(stack) > 5);
+    if (!miningPick) {
       const needsSticks = count(inventory, 'minecraft:stick') < 2;
       await ensurePlanks(action, craft, needsSticks ? 9 : 7);
       if (needsSticks) await craft('minecraft:stick', 4);
@@ -2984,7 +2995,9 @@ export async function earnStoneKit(action, craft, { table, bed },
       await hold(action, PICKAXE);
       continue;
     }
-    if (inventory.mainHand?.id !== PICKAXE || durability(inventory.mainHand) <= 5) await hold(action, PICKAXE);
+    if (inventory.mainHand?.id !== miningPick.id || durability(inventory.mainHand) <= (miningPick.id === PICKAXE ? 5 : 8)) {
+      await hold(action, miningPick.id);
+    }
     if (await mineVisible(action, bed, mined, ore, drops, protectedGround)) {
       missedStone = 0;
       continue;
@@ -3017,7 +3030,7 @@ export async function earnStoneKit(action, craft, { table, bed },
   await leaveQuarry(action, stairs, { chooseEscape, waitForCoaching });
   const materials = await action('get_inventory');
   const furnace = count(materials, FURNACE);
-  if (count(materials, COBBLESTONE) < (furnace ? 3 : 11)) {
+  if (count(materials, COBBLESTONE) < (forIron ? cobblestoneNeeded(materials) : furnace ? 3 : 11)) {
     if (!beforeNight) throw new Error('Could not earn enough cobblestone for a pickaxe and furnace');
     const campSteps = [];
     const campRejections = new Set();
@@ -3030,12 +3043,13 @@ export async function earnStoneKit(action, craft, { table, bed },
     }
     return;
   }
-  if (count(await action('get_inventory'), 'minecraft:stick') < 2) {
+  const makePickaxe = !forIron || needsPickaxe(materials);
+  if (makePickaxe && count(materials, 'minecraft:stick') < 2) {
     await ensurePlanks(action, craft, 2);
     await craft('minecraft:stick', 4);
   }
   await openCampTable(action, table, visited);
-  await craft(STONE_PICKAXE, 1);
+  if (makePickaxe) await craft(STONE_PICKAXE, 1);
   if (!furnace) await craft(FURNACE, 1);
   await action('stop', { closeScreen: true });
   if (beforeNight) await action('go_to', { pos: returnPoint, stopDistance: 1.6, maxTicks: 55 });
@@ -3211,8 +3225,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     if (wanted.size && !count(inventory, COAL) && !count(inventory, CHARCOAL)) wanted.add('minecraft:coal_ore');
     if (!wanted.size) break;
     const picks = inventory.slots.filter(stack => [IRON_PICKAXE, STONE_PICKAXE].includes(stack.id));
-    const usablePicks = picks.filter(pick => durability(pick) > 8);
-    const preferredPick = usablePicks.find(pick => pick.id === IRON_PICKAXE) ?? usablePicks[0];
+    const preferredPick = usableQuarryPickaxe(inventory);
     const usable = Boolean(preferredPick);
     if (usable && (inventory.mainHand?.id !== preferredPick.id || durability(inventory.mainHand) <= 8)) {
       await hold(action, preferredPick.id);

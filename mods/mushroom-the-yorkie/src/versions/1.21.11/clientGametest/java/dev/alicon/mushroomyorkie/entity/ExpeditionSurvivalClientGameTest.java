@@ -54,10 +54,11 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			throw new AssertionError("Set MUSHROOM_EXPEDITION_STATUS to a new absolute run status path");
 		}
 		Path status = Path.of(statusPath);
+		int framerate = Integer.parseInt(System.getenv().getOrDefault("MUSHROOM_EXPEDITION_CLIENT_FPS", "30"));
 		context.runOnClient(client -> {
 			// The test's integrated server tick follows the client frame loop.
 			client.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
-			client.options.framerateLimit().set(30);
+			client.options.framerateLimit().set(framerate);
 		});
 		boolean live = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE"));
 		boolean checkpoints = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CHECKPOINTS"));

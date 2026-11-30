@@ -10,7 +10,7 @@ import {
   ensurePlanks, hold, joinCompanionOnForagingFooting, packRecoveryMeal, placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOffStarterCanopy, stepOut, stockQuarryProvisions, timberScoutingRecovery,
-  waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
+  usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { canopyLanding, configureExploration, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import {
@@ -1409,13 +1409,20 @@ async function runExpedition(start, stage) {
           }
         }
         const stoneKit = await action('get_inventory');
-        if (!['minecraft:stone_pickaxe', 'minecraft:furnace']
-          .every(item => stoneKit.slots.some(stack => stack.id === item))) {
-          await narrate('Objective', 'Rebuild the missing stone pickaxe or furnace before looking for iron.');
-          await gatherStarterTools(await action('observe'));
-          const table = await placeBeside(action, 'minecraft:crafting_table');
-          await earnStoneKit(action, craft, { table, bed: checkpoint.camp.bed });
-          await narrate('Result', 'Rebuilt the quarry kit with ordinary Survival materials.');
+        if (!usableQuarryPickaxe(stoneKit) || !stoneKit.slots.some(stack => stack.id === 'minecraft:furnace')) {
+          await narrate('Objective', 'Replace missing quarry equipment before looking for iron.');
+          const campTable = checkpoint.camp.table;
+          const workbench = campTable && await action('get_blocks', { center: campTable, size: [1, 1, 1], format: 'json' });
+          let table = workbench?.cells?.some(block => block.b === 'minecraft:crafting_table') ? campTable : undefined;
+          if (!table) {
+            if (!stoneKit.slots.some(stack => stack.id === 'minecraft:crafting_table')) {
+              await ensurePlanks(action, craft, 4);
+              await craft('minecraft:crafting_table', 1);
+            }
+            table = await placeBeside(action, 'minecraft:crafting_table');
+          }
+          await earnStoneKit(action, craft, { table, bed: checkpoint.camp.bed }, { forIron: true });
+          await narrate('Result', 'Replaced the missing quarry equipment with Survival materials.');
         }
       }
       if (!checkpoint.quarry?.length && checkpoint.fedDog === false) await policy.tendCompanion();

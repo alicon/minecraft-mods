@@ -6432,3 +6432,18 @@ test('an exhausted highland scout prefers a supported descent to open plateau gr
   cells.push({ x: 0, y: 93, z: 1, b: 'minecraft:stone' });
   assert.deepEqual(dryWaypoint(cells, [0, 99, 0], [], undefined, 'downhill'), [-6, 93, 0]);
 });
+test('a restored iron pickaxe needs only a furnace for the iron phase', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const pickaxe = { id: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250, damage: 10 };
+  const slots = [pickaxe, { id: 'minecraft:cobblestone', count: 8 }];
+  const crafts = [];
+  const table = [0, 64, 0];
+  await earnStoneKit(async (name) => {
+    if (name === 'get_inventory') return { slots, mainHand: pickaxe };
+    if (name === 'observe') return { position: { x: 1, y: 64, z: 1 } };
+    if (name === 'interact_block') return { screenOpened: 'CraftingScreen' };
+    if (name === 'stop') return {};
+    assert.fail(`Unexpected ${name} when the player already has a pickaxe and furnace materials`);
+  }, async item => crafts.push(item), { table, bed: table }, { forIron: true });
+  assert.deepEqual(crafts, ['minecraft:furnace']);
+});
