@@ -17,6 +17,7 @@ def publish(report_path, checkpoint=CHECKPOINT):
         "passed", "failed", "blocked",
     }:
         raise ValueError("Expected a finished Nintendo Switch report")
+    scenario = "staged Field Guide" if report.get("expected_guide_text") else f'{report["route"]} smoke'
     snapshot = {
         "observed_at_utc": datetime.fromtimestamp(
             report_path.stat().st_mtime, timezone.utc,
@@ -26,7 +27,7 @@ def publish(report_path, checkpoint=CHECKPOINT):
         "route": report["route"],
         "input": report["input"],
         "world": report["world"],
-        "scenario": "staged Field Guide" if report.get("expected_guide_text") else "Realm smoke",
+        "scenario": report.get("scenario", scenario),
         "disposable": report.get("disposable", False),
         "campaign_progress": None,
         "status": report["status"],
