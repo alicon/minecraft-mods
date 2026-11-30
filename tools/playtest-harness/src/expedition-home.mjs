@@ -1485,11 +1485,12 @@ export async function joinCompanionOnForagingFooting(action, player, dog) {
   return reachQuarryLanding(action, landing, 2);
 }
 
-export async function waitForForagingCompanion(action, player, dog, targetDistance = 8) {
+export async function waitForForagingCompanion(action, player, dog, targetDistance = 8,
+    { startingHeight = 4, arrivalHeight = 4 } = {}) {
   const safeToWait = owner => owner?.inWorld && !owner.dead && owner.onGround && !owner.inWater
     && owner.health >= 14 && !owner.threats?.some(threat => threat.distance <= 12);
   if (!dog || dog.health < 9 || dog.distance > 18 || !safeToWait(player)
-      || Math.abs(dog.pos[1] - player.position.y) > 4) return false;
+      || Math.abs(dog.pos[1] - player.position.y) > startingHeight) return false;
   const stance = String(feet(player));
   let lastCheck = 6;
   for (let check = 0; check <= lastCheck; check++) {
@@ -1498,7 +1499,7 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
     const nearby = await action('get_entities', { type: DOG, radius: 24 });
     const original = nearby?.entities.find(entity => entity.uuid === dog.uuid);
     if (!original || original.health < 9 || original.distance > 18) return false;
-    if (original.distance <= targetDistance && Math.abs(original.pos[1] - owner.position.y) <= 4) return true;
+    if (original.distance <= targetDistance && Math.abs(original.pos[1] - owner.position.y) <= arrivalHeight) return true;
     if (check === 6 && original.distance <= dog.distance - 1.5) lastCheck = 12;
     if (check < lastCheck) await setTimeout(650);
   }
@@ -2446,6 +2447,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   const rejectedClimbs = new Set();
   const triedShoreCrossings = new Set();
   const triedShieldCover = new Set();
+  const triedCatchUp = new Set();
   let waypointIndex;
   let blocked = 0;
   let heldShieldTicks = 0;
@@ -2482,11 +2484,12 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       continue;
     }
     if (dog?.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3) return dog;
+    const closingDistance = dog && previousRange !== undefined ? previousRange - dog.distance : 0;
     if (approach === approachLimit) {
       // A delayed safe descent should get a few more steps. A stalled or
       // injured pair still stops at the normal limit.
       if (approachLimit !== normalApproachLimit || !player.onGround || player.health < 14
-          || !dog || dog.health < 9 || dog.distance > 9 || !(previousRange - dog.distance >= 0.5)) break;
+          || !dog || dog.health < 9 || dog.distance > 9 || closingDistance < 0.5) break;
       approachLimit += 8;
     }
     previousRange = dog?.distance;
@@ -2550,6 +2553,14 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     nightRetreats = 0;
     assert.ok(player.health >= 8 || !player.threats?.some(threat => threat.distance <= retreatRange),
       'The player became unsafe during regrouping');
+    if (blocked >= 2 && closingDistance >= 0.35 && !dog.recentlyHurt && !triedCatchUp.has(String(here))) {
+      // A dog already descending may arrive before we find a walkable route back up.
+      triedCatchUp.add(String(here));
+      if (await waitForForagingCompanion(action, player, dog, 6, { startingHeight: 6, arrivalHeight: 3 })) {
+        blocked = 0;
+        continue;
+      }
+    }
     if (quarryTrail.length && player.onGround && player.health >= 14) {
       const stair = quarryTrail.findIndex(point => String(point) === String(here));
       const dogStair = quarryTrail.findIndex(point => String(point) === String(lastPosition.map(Math.floor)));
