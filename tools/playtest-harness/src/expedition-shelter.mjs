@@ -1,5 +1,5 @@
 import { setTimeout } from 'node:timers/promises';
-import { hasDrySupport, hasPlacedBed } from './expedition-navigation.mjs';
+import { dryWaypoint, hasDrySupport, hasPlacedBed } from './expedition-navigation.mjs';
 
 const BEDS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray',
   'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'].map(color => `minecraft:${color}_bed`);
@@ -36,7 +36,21 @@ export async function findShelteredBed(action, player, excluded) {
   for (const bed of beds.sort((a, b) => distance(a, here) - distance(b, here)).slice(0, 4)) {
     const area = await action('get_blocks', { center: bed, size: [11, 13, 11], format: 'json' });
     const site = area && shelteredBed(area.cells, bed);
-    if (site) return site;
+    if (site) {
+      const entrance = site.entrance;
+      if (Math.abs(entrance[1] - here[1]) <= 8) return site;
+      // A village bed across a cliff can appear close without a walkable entrance.
+      const center = here.map((value, axis) => Math.floor((value + entrance[axis]) / 2));
+      const size = here.map((value, axis) => Math.abs(value - entrance[axis]) + (axis === 1 ? 13 : 17));
+      const survey = await action('get_blocks', { center, size, format: 'json' });
+      if (survey?.cells && !survey.stats?.unloadedChunks
+          && dryWaypoint(survey.cells, here, [], entrance, 'surface', undefined, undefined,
+            [entrance], { longDryRoute: true })) {
+        return { ...site, approach: survey };
+      }
+      // From a different hillside the same bed might be reachable.
+      continue;
+    }
     excluded.add(String(bed));
   }
 }

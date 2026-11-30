@@ -695,9 +695,13 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       const here = feet(player);
       if (here.join(',') === shelter.entrance.join(',')) {
         if (await enterShelter(action, shelter)) return shelter;
-      } else if (shelterSteps++ < 20) {
+      } else if (shelterSteps++ < (shelter.approach ? 96 : 20)) {
         visited.push(here);
-        if (await stepOut(action, player, visited, shelter.entrance, undefined, rejectedSteps)) continue;
+        const approach = shelter.approach && {
+          volume: shelter.approach, exactTargets: [shelter.entrance], longDryRoute: true,
+        };
+        if (await stepOut(action, player, visited, shelter.entrance, approach && 'surface', rejectedSteps,
+          undefined, undefined, 90, approach)) continue;
       }
       blockedShelters.add(String(shelter.bed));
       shelter = undefined;
