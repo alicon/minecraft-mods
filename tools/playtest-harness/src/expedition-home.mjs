@@ -3225,7 +3225,8 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     if (wanted.size && !count(inventory, COAL) && !count(inventory, CHARCOAL)) wanted.add('minecraft:coal_ore');
     if (!wanted.size) break;
     const picks = inventory.slots.filter(stack => [IRON_PICKAXE, STONE_PICKAXE].includes(stack.id));
-    const preferredPick = usableQuarryPickaxe(inventory);
+    const usablePicks = picks.filter(pick => durability(pick) > 8);
+    const preferredPick = usablePicks.find(pick => pick.id === IRON_PICKAXE) ?? usablePicks[0];
     const usable = Boolean(preferredPick);
     if (usable && (inventory.mainHand?.id !== preferredPick.id || durability(inventory.mainHand) <= 8)) {
       await hold(action, preferredPick.id);
