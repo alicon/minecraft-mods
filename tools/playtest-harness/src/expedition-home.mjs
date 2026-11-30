@@ -162,21 +162,25 @@ async function collectFlower(action, player, flower) {
   return true;
 }
 
-export async function hold(action, item) {
+export async function hold(action, item, { allowConsumed = false } = {}) {
   const inventory = await action('get_inventory');
   const stack = inventory.slots.filter(entry => entry.id === item)
     .sort((first, second) => durability(second) - durability(first))[0];
+  if (!stack && allowConsumed) return false;
   assert.ok(stack, `Missing ${item}`);
   let slot = stack.slot;
   if (slot >= 9) {
     const menu = await action('get_container');
     const carried = menu?.slots.find(entry => entry.section === 'player' && entry.invSlot === slot);
+    if (!carried && allowConsumed && !count(await action('get_inventory'), item)) return false;
     assert.ok(carried, `Cannot move ${item} to the hotbar`);
     slot = inventory.selectedSlot;
     await action('click_slot', { slot: carried.slot, action: 'swap', hotbar: slot });
   }
   const selected = await action('select_slot', { slot });
+  if (selected?.mainHand?.id !== item && allowConsumed && !count(await action('get_inventory'), item)) return false;
   assert.equal(selected?.mainHand?.id, item);
+  return true;
 }
 
 function durability(stack) {
@@ -191,7 +195,10 @@ export async function eatExpeditionMeal(action, player, meal, pitch = -75) {
   if (player.screen) await action('stop', { closeScreen: true });
   // Use can reopen the table or activate the bed if the crosshair stays on it.
   await action('look', { pitch });
-  await hold(action, meal);
+  // Auto-eat can finish the last portion while the controller selects it.
+  if (!await hold(action, meal, { allowConsumed: true })) {
+    return ((await action('observe'))?.food ?? 0) > player.food;
+  }
   const result = await action('use_item', { ticks: 36 });
   if (!result?.completed) return false;
   return (result.food ?? 0) > player.food || ((await action('observe'))?.food ?? 0) > player.food;

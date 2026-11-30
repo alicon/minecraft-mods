@@ -50,6 +50,28 @@ test('eating at camp closes the crafting screen and checks that the food was act
   }
 });
 
+test('wool scouting continues when vanilla input finishes the last meal during hotbar selection', async () => {
+  const { eatExpeditionMeal } = await import('./expedition-home.mjs');
+  const meal = 'minecraft:chicken';
+  const player = { food: 12, mainHand: { id: meal, count: 1 }, agent: { useTicksLeft: 27 } };
+  for (const when of ['before inventory check', 'during selection']) {
+    let consumed = when === 'before inventory check';
+    const action = async (name, args) => {
+      switch (name) {
+        case 'look': return {};
+        case 'get_inventory': return { slots: consumed ? [] : [{ id: meal, count: 1, slot: 3 }] };
+        case 'select_slot':
+          assert.deepEqual(args, { slot: 3 });
+          consumed = true;
+          return { selectedSlot: 3 };
+        case 'observe': return { ...player, food: 14, mainHand: null };
+        default: assert.fail(`Already consumed the portion before ${name}`);
+      }
+    };
+    assert.equal(await eatExpeditionMeal(action, player, meal), true, when);
+  }
+});
+
 test('camp placement and foot travel accept solid End terrain but reject the void', async () => {
   const { nearbyBuildingSpots, dryWaypoint } = await import('./expedition-navigation.mjs');
   const rocks = [cell(0, 64, 0, 'end_stone'), cell(1, 64, 0, 'end_stone'), cell(2, 64, 0, 'obsidian')];
