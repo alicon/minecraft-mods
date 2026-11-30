@@ -141,6 +141,21 @@ if needed, then dismiss the credits. Check `EXPEDITION RETURN VERIFIED` in
 chat, then save and reopen the same world and check `EXPEDITION REOPEN VERIFIED`.
 Both assertions require a living dog with the recorded ID and original owner.
 
+Export the hidden and visible creeper check for a single retail client:
+
+```shell
+python3 scripts/smoke-mushroom-bedrock.py SERVER.zip ADDON.mcaddon \
+  --export-expedition-client-creeper build/playtest-reports/Mushroom-Retail-Creeper-QA.mcworld
+```
+
+Import the disposable world, walk onto the gold block, and follow Mushroom
+after he has reached safety. The fixture supplies the original dog and
+changes the creeper's line of sight by removing a wall. It reports
+`MUSHROOM_CLIENT_CREEPER_HIDDEN_PASS`, `MUSHROOM_CLIENT_CREEPER_VISIBLE_PASS`
+and `MUSHROOM_CLIENT_CREEPER_RECALL_PASS`. Save and reopen the same world
+for `MUSHROOM_CLIENT_CREEPER_REOPEN_PASS`. Record the retail version and
+input method. Exporting the world only verifies script startup.
+
 For the two-client lead handoff, export a separate disposable world:
 
 ```shell

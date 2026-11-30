@@ -15,17 +15,17 @@ from bedrock_smoke import SmokeWorld, expect_line, install_addon, install_compan
 
 
 class BedrockClientExportTests(unittest.TestCase):
-    def test_lead_client_multiplayer_intent_matches_invited_player_lan_settings(self):
+    def test_client_export_configures_invited_player_lan_or_solo_settings(self):
         from bedrock_smoke import with_client_lan_settings
 
         def field(name, tag, value):
             key = name.encode()
             return struct.pack("<BH", tag, len(key)) + key + struct.pack({1: "<b", 3: "<i"}[tag], value)
 
-        def level(multiplayer_intent, lan_intent, xbox_access):
+        def level(multiplayer_intent, lan_intent, xbox_access, *, active=0):
             payload = b"\x0a\0\0" + b"".join((
-                field("MultiplayerGame", 1, 0),
-                field("LANBroadcast", 1, 0),
+                field("MultiplayerGame", 1, active),
+                field("LANBroadcast", 1, active),
                 field("MultiplayerGameIntent", 1, multiplayer_intent),
                 field("LANBroadcastIntent", 1, lan_intent),
                 field("XBLBroadcastIntent", 3, xbox_access),
@@ -35,6 +35,7 @@ class BedrockClientExportTests(unittest.TestCase):
 
         self.assertEqual(with_client_lan_settings(level(0, 0, 0)), level(1, 1, 1))
         self.assertEqual(with_client_lan_settings(level(1, 1, 1)), level(1, 1, 1))
+        self.assertEqual(with_client_lan_settings(level(1, 1, 1, active=1), enabled=False), level(0, 0, 0))
 
 
 def write_addon(path, behavior_id, resource_id, version):
