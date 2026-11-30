@@ -329,7 +329,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const center = feet(player);
   if (preferredGround === 'stronghold' && player.onGround) center[1] = Math.ceil(player.position.y);
   const width = preferredGround || chooseRoute ? 23 : 17;
-  const height = ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill'].includes(preferredGround) ? 15 : 9;
+  const height = ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
   const volume = observed ?? await action('get_blocks', { center, size: [width, height, width], format: 'json' });
   if (!volume) return false;
   const [x, y, z] = center;
@@ -374,7 +374,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
     result?.position?.[2] - player.position.z);
   // Downhill momentum can carry an overland walker past the exact tile.
   // Replan from the grounded observation instead of banning a usable exit.
-  if (wrongHeight && ['surface', 'downhill'].includes(preferredGround) && displacement >= 0.6) return true;
+  if (wrongHeight && ['surface', 'downhill', 'timber'].includes(preferredGround) && displacement >= 0.6) return true;
   const moved = result?.arrived || displacement >= 0.6;
   if (wrongHeight || (!moved && result?.reason)) rejectedSteps.add(dryStepKey(center, pos));
   return !wrongHeight && moved;

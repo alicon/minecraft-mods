@@ -1842,9 +1842,10 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
       } else {
         const sustainedSearch = !target && walksWithoutTimber >= 12;
         if (sustainedSearch && walksWithoutTimber === 12) {
-          await narrate('Decision', 'No timber in sight. Look for a dry way downhill toward new terrain.');
+          await narrate('Decision', y >= 96 ? 'No timber in sight. Leave the high ground by a dry route.'
+            : 'No timber in sight. Look for fresh ground and a rise to scout from.');
         }
-        const terrain = !target && (y >= 96 || sustainedSearch) ? 'downhill' : 'surface';
+        const terrain = !target && y >= 96 ? 'downhill' : sustainedSearch ? 'timber' : 'surface';
         const chooseAnotherRoute = (lookElsewhere && walksWithoutTimber === 0)
           || (sustainedSearch && walksWithoutTimber % 12 === 0);
         const chooseRoute = chooseAnotherRoute ? chooseTimberRoute : undefined;

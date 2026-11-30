@@ -6105,6 +6105,20 @@ test('a timber scout passes the covered downhill route for verified open footing
   assert.deepEqual(route([...ground, { ...roof, b: 'minecraft:spruce_leaves' }]), [-2, 61, 0]);
 });
 
+test('a timber scout leaves the low shore for an unexplored rise', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 65, 0];
+  const shore = Array.from({ length: 10 }, (_, index) => cell(index + 1, index ? 62 : 63, 0, 'sand'));
+  const rise = [cell(0, 65, 1), cell(0, 66, 2), cell(0, 67, 3), cell(0, 67, 4), cell(0, 67, 5)];
+  const terrain = [cell(0, 64, 0), ...shore, ...rise];
+  const options = { avoidOverheadCover: true, allowTwoBlockDrop: true };
+  const route = (ground, visited = [start]) => dryWaypoint(terrain, start, visited, undefined, ground,
+    new Set(), undefined, undefined, options);
+  assert.deepEqual(route('downhill'), [10, 63, 0]);
+  assert.deepEqual(route('timber'), [0, 68, 5]);
+  assert.deepEqual(route('timber', [start, ...rise.map(({ x, y, z }) => [x, y + 1, z])]), [10, 63, 0]);
+});
+
 test('an uphill timber backtrack chooses the observed higher ground beyond the loop', async () => {
   const { scoutingDetour } = await import('./expedition-home.mjs');
   const upperTrail = [-58, 63, 34];

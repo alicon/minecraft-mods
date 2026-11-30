@@ -438,7 +438,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
               || distance([tx + 0.5, ty, tz + 0.5], stayNear.pos) > stayNear.distance))
             || (preferredGround === 'uphill' && ty < y)
             || (avoidOverheadCover && hasOverheadCover(tx, ty, tz))
-            || (['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill'].includes(preferredGround) && /_(?:leaves|log)$/.test(support))
+            || (['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround)
+              && /_(?:leaves|log)$/.test(support))
             || (hazards.length && clearance(step) <= clearance(pos))
             || (!gap(feet) && feet !== 'minecraft:snow') || !gap(block(tx, ty + 1, tz))
             || (ty > y && !gap(block(x, ty + 1, z)))
@@ -482,6 +483,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           : fresh + 0.3 * distance(start, step) - route.length * 0.12 + pasture * 0.65
             + exposedRock * 0.9 + cave * 1.8 + masonry * 1.4
             + (preferredGround === 'downhill' ? (start[1] - ty) * 2.4 : 0)
+            + (preferredGround === 'timber' ? 2 * Math.min(4, Math.max(0, ty - start[1])) : 0)
             + (hasVisibleIron(ores, block, step) ? 35 : 0)) - routeRepeatCost * 1.5;
         if (score > bestScore) {
           best = route;
