@@ -1158,13 +1158,29 @@ async function runExpedition(start, stage) {
         });
       },
     };
+    const beginCareReturn = async (quarryEntrance, inQuarry) => {
+      checkpoint.returningAfterCare = true;
+      if (quarryEntrance) {
+        const trail = campOutboundTrail(await recentActions(), checkpoint.camp.bed, {
+          through: quarryEntrance, continuePast: !inQuarry,
+        });
+        if (trail.length && campTrail(trail)) checkpoint.careReturnTrail = trail;
+      }
+    };
     policy.tendCompanion = async ({ inQuarry = false, quarryEntrance } = {}) => {
       if (inQuarry) {
         await narrate('Objective', 'Offer Mushroom a carried meal at the quarry landing.');
       } else {
         await narrate('Objective', 'Pause the iron search and feed the original Mushroom.');
         await regroupForCare(await action('observe'));
-        const retryAt = await prepareQuarryCareMeal(action, companionForage, checkpoint.fedDog);
+        const mealOutcome = await prepareQuarryCareMeal(action, companionForage, checkpoint.fedDog);
+        if (mealOutcome === 'camp') {
+          await beginCareReturn(quarryEntrance, false);
+          if (saveProgress) await writeCheckpoint(checkpoint);
+          await narrate('Decision', 'Mushroom is healthy and the player is hurt. Return to the camp bed before foraging.');
+          return true;
+        }
+        const retryAt = mealOutcome;
         if (retryAt !== undefined) {
           retryDogMealAt = retryAt;
           console.log(JSON.stringify({ at: new Date().toISOString(), action: 'quarry_dog_meal_deferred', dog: checkpoint.dog, retryAt }));
@@ -1184,15 +1200,7 @@ async function runExpedition(start, stage) {
       const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 24 });
       const dog = dogs?.entities.find(entity => entity.uuid === checkpoint.dog);
       const returnToCamp = afterMeal.timeOfDay >= 10_500 || afterMeal.health < 14 || !(dog?.health >= 9);
-      if (returnToCamp) {
-        checkpoint.returningAfterCare = true;
-        if (quarryEntrance) {
-          const trail = campOutboundTrail(await recentActions(), checkpoint.camp.bed, {
-            through: quarryEntrance, continuePast: !inQuarry,
-          });
-          if (trail.length && campTrail(trail)) checkpoint.careReturnTrail = trail;
-        }
-      }
+      if (returnToCamp) await beginCareReturn(quarryEntrance, inQuarry);
       if (saveProgress) await writeCheckpoint(checkpoint);
       await narrate('Result', 'The original Mushroom ate one portion.'
         + (returnToCamp ? ' Returning to camp.' : ' Continuing from here.'));
@@ -1215,6 +1223,9 @@ async function runExpedition(start, stage) {
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_care_return',
         dog: dog.uuid, dogHealth: dog.health, dogPosition: dog.pos, player: owner.position, camp: bed }));
       await narrate('Result', 'The player and the original living Mushroom reached the camp bed.');
+      if (owner.health < 14 && await sleepNearby(action, owner)) {
+        await narrate('Result', 'Slept at camp before going back out for provisions.');
+      }
       await prepareCampKit();
     };
     const restockWood = planks => restockQuarryWood(action, craft, {

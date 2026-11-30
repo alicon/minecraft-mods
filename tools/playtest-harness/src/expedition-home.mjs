@@ -1544,20 +1544,27 @@ export async function stockQuarryProvisions(action, options, report) {
   return forageExpeditionMeal(action, options);
 }
 
+async function safeRoutineMealDelay(action, player, companionUuid) {
+  if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire
+      || player.threats?.some(threat => threat.distance <= 8)) return false;
+  const dogs = await action('get_entities', { type: DOG, radius: 6 });
+  return Boolean(dogs?.entities.some(dog => dog.uuid === companionUuid && dog.health >= 12 && !dog.recentlyHurt
+    && dog.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3));
+}
+
 export async function prepareQuarryCareMeal(action, companionForage, alreadyFed) {
+  if (dogMealCount(await action('get_inventory')) > 0) return;
+  const { companionUuid } = companionForage;
+  if (alreadyFed) {
+    const player = await action('observe');
+    if (player?.health >= 8 && player.health < 14 && isBedtime(player)
+        && await safeRoutineMealDelay(action, player, companionUuid)) return 'camp';
+  }
   if (await forageExpeditionMeal(action, companionForage)) return;
   if (alreadyFed) {
     const player = await action('observe');
-    const dogs = await action('get_entities', { type: DOG, radius: 6 });
-    const original = dogs?.entities.find(dog => dog.uuid === companionForage.companionUuid);
-    // Return the next search time after a missed routine meal. An injury
-    // or an unverified companion still needs immediate attention.
-    if (player?.inWorld && !player.dead && player.onGround && !player.inWater && player.health >= 14
-        && !player.threats?.some(threat => threat.distance <= 8)
-        && Number.isInteger(player.gameTime) && original?.health >= 12 && !original.recentlyHurt
-        && original.distance <= 6 && Math.abs(original.pos[1] - player.position.y) <= 3) {
-      return player.gameTime + 600;
-    }
+    if (player?.health >= 14 && Number.isInteger(player.gameTime)
+        && await safeRoutineMealDelay(action, player, companionUuid)) return player.gameTime + 600;
   }
   assert.fail('Could not gather a meal near the original dog');
 }

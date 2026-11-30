@@ -4214,6 +4214,22 @@ test('a failed quarry meal search retries for the healthy original dog and stays
   assert.equal(await tryMeal(), undefined);
 });
 
+test('an injured owner brings the healthy original dog back to camp instead of foraging at night', async () => {
+  const { prepareQuarryCareMeal } = await import('./expedition-home.mjs');
+  const owner = { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
+    health: 10.3, food: 17, timeOfDay: 18_337,
+    position: { x: -105.47, y: 61, z: -481.54 } };
+  const action = async (name, args) => {
+    if (name === 'observe') return owner;
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities' && args.type) return { entities: [
+      { uuid: 'original', health: 12, distance: 3.22, pos: [-106.53, 61, -478.5] },
+    ] };
+    assert.fail(`Shelter should come before searching for a routine meal: ${name}`);
+  };
+  assert.equal(await prepareQuarryCareMeal(action, { companionUuid: 'original' }, true), 'camp');
+});
+
 test('foraging can rejoin Mushroom on a dry shelf two blocks below the player', async () => {
   const { joinCompanionOnForagingFooting } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20,
