@@ -527,6 +527,7 @@ test('arriving at the bed checks for a dog that stalled during the last walk', a
     switch (name) {
       case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
         position, health: 20, food: 19, timeOfDay: 2_000, gameTime: 2_000 };
+      case 'get_inventory': return { slots: [] };
       case 'get_entities': {
         const dogX = separatedAtBed && !helpedDog ? 15.5 : position.x + 1;
         return { entities: [{ uuid: 'original', pos: [dogX, 64, 0.5], health: 12,

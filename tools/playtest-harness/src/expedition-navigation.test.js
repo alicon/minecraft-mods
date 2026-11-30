@@ -3338,6 +3338,32 @@ test('foraging retries a wounded sheep after it leaves the blocked hillside', as
   assert.ok(collected);
 });
 
+test('regrouping holds raw meat on safe footing before walking after the original Mushroom', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
+    timeOfDay: 10_893, position: { x: 6.5, y: 76, z: 162.42 }, threats: [] };
+  const dog = { uuid: 'original', health: 12, distance: 8.84, pos: [6.24, 77, 153.64] };
+  const other = { uuid: 'other', health: 12, distance: 1, pos: [6.5, 76, 161.42] };
+  let selected;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [{ id: 'minecraft:apple', count: 1, slot: 1 },
+        { id: 'minecraft:beef', count: 1, slot: 4 }] };
+      case 'select_slot':
+        assert.equal(args.slot, 4);
+        selected = args.slot;
+        return { mainHand: { id: 'minecraft:beef' } };
+      case 'get_entities':
+        return { entities: [other, selected ? { ...dog, distance: 1.22, pos: [6.11, 76, 161.27] } : dog] };
+      default: assert.fail(`Unexpected action before recalling the original Mushroom: ${name}`);
+    }
+  };
+  const reunited = await regroupExpeditionCompanion(action, dog.uuid, dog.pos);
+  assert.equal(reunited.uuid, dog.uuid);
+  assert.equal(reunited.distance, 1.22);
+});
+
 test('regrouping gives Mushroom time to start descending when the owner has no safe step', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
@@ -3552,6 +3578,7 @@ test('the owner leaves a dead-end dry ledge by swimming to a verified bank towar
       case 'observe': return { inWorld: true, onGround: pulses !== 1, inWater: pulses === 1, air: 300,
         dimension: 'minecraft:overworld', health: 17, timeOfDay: 20, position: { x, y: pulses === 1 ? 62.8 : 63, z: 114.5 } };
       case 'get_entities': return { entities: [{ ...dog, distance: Math.abs(dog.pos[0] - x) }] };
+      case 'get_inventory': return { slots: [] };
       case 'get_blocks':
         if (args.size[0] === 23) drySurveys++;
         return { cells: river };
@@ -3584,6 +3611,7 @@ test('repeated nighttime retreats use a reachable bed before resuming the reunio
       case 'get_entities': return { entities: args.type === 'mushroom_yorkie:mushroom_yorkie'
         ? [{ ...dog, distance: Math.abs(dog.pos[0] - x) }]
         : [{ id: 20, hostile: true, distance: 4, pos: [x + 4, 64, 0.5] }] };
+      case 'get_inventory': return { slots: [] };
       case 'get_blocks': {
         const floor = Array.from({ length: 49 }, (_, index) => cell(index - 30, 63, 0));
         return { cells: retreats >= 3 && !slept ? [...floor, cell(Math.floor(x), 64, 1, 'red_bed')] : floor };

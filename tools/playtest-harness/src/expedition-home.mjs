@@ -58,6 +58,7 @@ const COOKED_FOOD = [
 ];
 const PLAYER_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH];
 const DOG_FOOD = [...PLAYER_FOOD, 'minecraft:rotten_flesh'];
+const RECALL_FOOD = PLAYER_FOOD.filter(item => item !== 'minecraft:apple');
 const FEEDING_SEARCH_RADIUS = 24;
 const FEEDING_OBSTRUCTION = /^minecraft:(?:stone|andesite|diorite|granite|dirt|grass_block)$/;
 const WOOL_DYES = {
@@ -1568,17 +1569,20 @@ export async function joinCompanionOnForagingFooting(action, player, dog) {
   return reachQuarryLanding(action, landing, 2);
 }
 
+function safeCompanionWait(owner) {
+  return owner?.inWorld && !owner.dead && owner.onGround && !owner.inWater && !owner.onFire
+    && owner.health >= 14 && !owner.threats?.some(threat => threat.distance <= 12);
+}
+
 export async function waitForForagingCompanion(action, player, dog, targetDistance = 8,
     { startingHeight = 4, arrivalHeight = 4 } = {}) {
-  const safeToWait = owner => owner?.inWorld && !owner.dead && owner.onGround && !owner.inWater
-    && owner.health >= 14 && !owner.threats?.some(threat => threat.distance <= 12);
-  if (!dog || dog.health < 9 || dog.distance > 18 || !safeToWait(player)
+  if (!dog || dog.health < 9 || dog.distance > 18 || !safeCompanionWait(player)
       || Math.abs(dog.pos[1] - player.position.y) > startingHeight) return false;
   const stance = String(feet(player));
   let lastCheck = 6;
   for (let check = 0; check <= lastCheck; check++) {
     const owner = await action('observe');
-    if (!safeToWait(owner) || owner.dimension !== player.dimension || String(feet(owner)) !== stance) return false;
+    if (!safeCompanionWait(owner) || owner.dimension !== player.dimension || String(feet(owner)) !== stance) return false;
     const nearby = await action('get_entities', { type: DOG, radius: 24 });
     const original = nearby?.entities.find(entity => entity.uuid === dog.uuid);
     if (!original || original.health < 9 || original.distance > 18) return false;
@@ -2553,6 +2557,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let blocked = 0;
   let heldShieldTicks = 0;
   let triedRest = false;
+  let triedRecallFood = false;
   let nightRetreats = 0;
   let waitedForDaylight = false;
   const normalApproachLimit = 36;
@@ -2591,6 +2596,21 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       continue;
     }
     if (dog?.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3) return dog;
+    if (!triedRecallFood && player.dimension === 'minecraft:overworld' && safeCompanionWait(player)
+        && dog?.health >= 9 && !dog.recentlyHurt && dog.distance <= 14
+        && Math.abs(dog.pos[1] - player.position.y) <= 4) {
+      triedRecallFood = true;
+      // Holding meat or fish can interrupt a chase without spending the meal.
+      const inventory = await action('get_inventory');
+      const item = RECALL_FOOD.find(food => count(inventory, food));
+      if (item) {
+        if (inventory.mainHand?.id === item || await hold(action, item, { allowConsumed: true })) {
+          await waitForForagingCompanion(action, player, dog, 6, { arrivalHeight: 3 });
+        }
+        // The dog or nearby threats may have moved during the offer.
+        continue;
+      }
+    }
     rangeAtBudgetCheck ??= dog?.distance;
     if (approach === approachLimit) {
       if (!player.onGround || player.health < 14 || !dog || dog.health < 9) break;
