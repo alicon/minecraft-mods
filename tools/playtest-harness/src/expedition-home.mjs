@@ -50,6 +50,7 @@ const BACKUP_MEAT = {
   'minecraft:cow': 'minecraft:beef',
   'minecraft:pig': 'minecraft:porkchop',
 };
+const POLAR_BEAR = 'minecraft:polar_bear';
 const RAW_FISH = ['minecraft:cod', 'minecraft:salmon'];
 const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, 'minecraft:apple'];
 const COOKED_FOOD = [
@@ -396,11 +397,12 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     const surveyGroup = pursuit || warning > 7;
     const nearby = await action('get_entities', surveyGroup
       ? { radius: warning + 1, max: 96 } : { type: threat.type, radius: 18, max: 16 });
-    const candidate = nearby?.entities.find(entity => entity.id === threat.id && entity.hostile);
+    const isHazard = entity => entity.hostile || (threat.type === POLAR_BEAR && entity.type === POLAR_BEAR);
+    const candidate = nearby?.entities.find(entity => entity.id === threat.id && isHazard(entity));
     if (!candidate || (creeper && await separatedByRock(action, player, candidate))) continue;
     danger = { ...candidate, type: threat.type };
     hazards = surveyGroup
-      ? nearby.entities.filter(entity => entity.hostile && entity.distance <= warning).map(entity => entity.pos)
+      ? nearby.entities.filter(entity => isHazard(entity) && entity.distance <= warning).map(entity => entity.pos)
       : danger.pos;
     break;
   }
@@ -740,6 +742,9 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     let target = sheep;
     if (!meal && player.food <= 15) {
       const { entities } = await action('get_entities', { radius: 24, max: 64 });
+      // The cold-shore trace showed pursuing bears missing from the hostile list.
+      const bear = entities.find(entity => entity.type === POLAR_BEAR && entity.distance <= 12);
+      if (bear && await retreatFromNearbyMob(action, { ...player, threats: [bear] }, visited, rejectedSteps, 12)) continue;
       // An empty food reserve makes a nearby hillside worth scouting. Movement
       // still needs a supported route through the locally observed blocks.
       const food = entities.find(entity => BACKUP_MEAT[entity.type] && canPursue(entity, 20));

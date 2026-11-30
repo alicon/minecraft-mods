@@ -708,6 +708,38 @@ test('an empty early-game food reserve can reroute the search toward a distant p
   assert.ok(moved);
 });
 
+test('a hungry wool scout retreats from observed polar bears even when the threat list is empty', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 14, food: 6,
+    position: { x: -89.5, y: 63, z: 55.5 }, threats: [] };
+  const bears = [
+    { id: 1, type: 'minecraft:polar_bear', distance: 3.7, pos: [-93.16, 63, 55.5] },
+    { id: 2, type: 'minecraft:polar_bear', distance: 6.6, pos: [-96.1, 63, 55.5] },
+  ];
+  const shore = Array.from({ length: 15 }, (_, index) => cell(-97 + index, 62, 55, 'stone'));
+  const reflexChanges = [];
+  let retreated = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: retreated ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe': return player;
+      case 'get_entities': return { entities: args.type === 'sheep' ? [] : bears };
+      case 'get_blocks': return { cells: shore };
+      case 'set_reflexes':
+        if (args) reflexChanges.push(args.interruptOnDamage);
+        return { interruptOnDamage: true };
+      case 'go_to':
+        assert.equal(args.maxTicks, 40, 'Do not take a normal scouting walk with a bear in pursuit');
+        assert.ok(args.pos[0] > player.position.x);
+        retreated = true;
+        return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, () => assert.fail('The shore is dry')), 'white');
+  assert.deepEqual(reflexChanges, [false, true]);
+});
+
 test('a wool scout can take supported steps toward food uphill before becoming desperate', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, food: 14, position: { x: 0.5, y: 87, z: 0.5 } };
