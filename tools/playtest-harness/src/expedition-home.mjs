@@ -310,7 +310,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
 
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
-    volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear,
+    volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
   } = {}) {
   const center = feet(player);
   if (preferredGround === 'stronghold' && player.onGround) center[1] = Math.ceil(player.position.y);
@@ -321,7 +321,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const [x, y, z] = center;
   if (leaveCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
       && cell.y === y - 1 && /_(?:leaves|log)$/.test(cell.b)) && await leaveCanopy(player)) return true;
-  const footing = { allowTwoBlockDrop, avoidOverheadCover, stayNear };
+  const footing = { allowTwoBlockDrop, avoidOverheadCover, stayNear, longDryRoute };
   let pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
   if ((avoid || exactTargets || stayNear) && !pos) return false;
   const repeated = visited.filter(tile => tile.every((coordinate, axis) => coordinate === center[axis])).length > 2;
@@ -2457,6 +2457,8 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   const normalApproachLimit = 36;
   let approachLimit = normalApproachLimit;
   let previousRange;
+  let wideSurvey;
+  const surveyedSteps = new Set();
   const canWait = dog => dog?.health >= 9 && !dog.recentlyHurt && !waitedForDaylight;
   const waitForSafeLight = async dog => {
     waitedForDaylight = true;
@@ -2582,6 +2584,31 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     const target = trail[waypointIndex] ?? lastPosition;
     const lateral = Math.hypot(here[0] - target[0], here[2] - target[2]);
     const rise = target[1] - here[1];
+    if (waypointIndex < 0 && dog?.health >= 9 && !dog.recentlyHurt && player.onGround && player.health >= 14
+        && !player.threats?.some(threat => threat.distance <= 12)) {
+      const dogTile = dog.pos.map(Math.floor);
+      if (wideSurvey === undefined && lateral >= 16 && lateral <= 40 && rise >= 6 && rise <= 22) {
+        const center = here.map((coordinate, axis) => Math.floor((coordinate + dogTile[axis]) / 2));
+        const size = here.map((coordinate, axis) => Math.min(axis === 1 ? 35 : 63,
+          Math.abs(coordinate - dogTile[axis]) + (axis === 1 ? 13 : 37)));
+        const observed = await action('get_blocks', { center, size, format: 'json' });
+        wideSurvey = observed?.cells?.length && !observed.stats?.unloadedChunks ? observed : false;
+      }
+      if (wideSurvey && surveyedSteps.size < 96 && !surveyedSteps.has(String(here))) {
+        surveyedSteps.add(String(here));
+        // A ravine ascent can start by walking away from the dog. Use a
+        // connected route to the dog's observed level before the local search.
+        if (await stepOut(action, player, visited, dog.pos, 'surface', rejected, undefined, undefined, 52,
+          { volume: wideSurvey, exactTargets: [dogTile], longDryRoute: true })) {
+          blocked = 0;
+          approach--;
+          continue;
+        }
+        // The native move can stop partway. Observe again before the fallback.
+        wideSurvey = false;
+        continue;
+      }
+    }
     const nearby = lateral <= 8;
     // A quarry exit can still be well below the dog. Look for a nearby
     // ascent before following the cave back downhill to close the gap.

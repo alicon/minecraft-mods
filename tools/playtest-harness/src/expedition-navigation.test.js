@@ -3442,6 +3442,49 @@ test('a regroup climb can cut dry headroom instead of taking the same staircase 
   assert.deepEqual(broken, [[0, 63, 0], [1, 63, 0], [1, 62, 0]]);
 });
 
+test('regrouping can take a long dry ascent that initially leads away from Mushroom', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 12, pos: [18.5, 65, 0.5] };
+  const route = [
+    ...Array.from({ length: 7 }, (_, x) => [-x, 57, 0]),
+    ...Array.from({ length: 13 }, (_, z) => [-6, Math.min(65, 58 + z), -z - 1]),
+    ...Array.from({ length: 24 }, (_, x) => [x - 5, 65, -13]),
+    ...Array.from({ length: 13 }, (_, z) => [18, 65, z - 12]),
+  ];
+  // The near bank leads directly toward Mushroom, but there is no climb at its end.
+  const shelves = Array.from({ length: 8 }, (_, x) => [x + 1, 57, 0]);
+  const cells = [...route, ...shelves].map(([x, y, z]) => cell(x, y - 1, z, 'stone'));
+  let position = [0.5, 57, 0.5];
+  let wideSurveys = 0;
+  const walked = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, timeOfDay: 2000,
+          position: { x: position[0], y: position[1], z: position[2] } };
+      case 'get_entities':
+        return { entities: [{ ...dog, distance: Math.hypot(...dog.pos.map((value, axis) => value - position[axis])) }] };
+      case 'get_blocks':
+        if (args.size[0] > 23) wideSurveys++;
+        return { cells: cells.filter(c => ['x', 'y', 'z'].every((axis, i) =>
+          Math.abs(c[axis] - args.center[i]) <= Math.floor(args.size[i] / 2))), stats: { unloadedChunks: 0 } };
+      case 'go_to':
+        assert.ok(route.some(tile => String(tile) === String(args.pos)), 'The near bank cannot reach Mushroom');
+        if (position[1] !== args.pos[1]) {
+          assert.equal(Math.abs(args.pos[0] - Math.floor(position[0])) + Math.abs(args.pos[2] - Math.floor(position[2])), 1);
+        }
+        walked.push(args.pos);
+        position = [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5];
+        return { arrived: true, position };
+      default:
+        assert.fail(name);
+    }
+  };
+  assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).uuid, dog.uuid);
+  assert.ok(walked[0][0] < 0);
+  assert.equal(wideSurveys, 1);
+});
+
 test('regrouping steps down through a tree to solid ground near Mushroom', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', health: 8, pos: [4.5, 65, 0.5] };

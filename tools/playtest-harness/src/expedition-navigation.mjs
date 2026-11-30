@@ -395,7 +395,7 @@ function hasVisibleIron(ores, block, [x, y, z]) {
 // Each edge fits a standing player through two adjacent columns, including the lift for a step up.
 // Use the native movement controller for the resulting straight segment.
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
-    { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear } = {}) {
+    { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
   const hazards = Array.isArray(avoid?.[0]) ? avoid : avoid ? [avoid] : [];
@@ -419,7 +419,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   let best = [];
   let bestScore = -Infinity;
   search: for (const { pos, path, repeatCost } of queue) {
-    if (path.length >= (targets ? 48 : 12)) continue;
+    if (path.length >= (targets ? (longDryRoute ? 96 : 48) : 12)) continue;
     const [x, y, z] = pos;
     for (const [dx, dz] of CARDINAL) {
       const tx = x + dx;
@@ -493,8 +493,10 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   if (!first) return null;
   const dx = first[0] - start[0];
   const dz = first[2] - start[2];
+  if (longDryRoute && first[1] !== start[1]) return first;
   const straight = best.findIndex((step, index) =>
-    step[0] !== start[0] + (index + 1) * dx || step[2] !== start[2] + (index + 1) * dz);
+    step[0] !== start[0] + (index + 1) * dx || step[2] !== start[2] + (index + 1) * dz
+    || (longDryRoute && step[1] !== start[1]));
   const length = straight < 0 ? best.length : straight;
   return best[Math.min(MAX_WALK_SEGMENT, length) - 1];
 }
