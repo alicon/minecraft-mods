@@ -94,6 +94,11 @@ def has_quit(screen):
     ))
 
 
+def has_realm_play(screen):
+    # The Play heading renders before the Realm's Play button is ready.
+    return sum(plain(line) == "play" for line in screen.splitlines()) >= 2
+
+
 def has_hud(screen):
     return contains(screen, "Inventory") and (
         contains(screen, "Position") or contains(screen, "Crafting")
@@ -222,6 +227,7 @@ class Smoke:
                        matches_smoke_world(s, self.args.world) or
                        any(matches_world(s, label) for label in self.args.world_ocr))
             and contains(s, "Hub")
+            and has_realm_play(s)
             and (matches_world(s, self.args.realm) if self.args.disposable
                  else contains(s, self.args.realm)),
             60, f"the exact Realm and world {self.args.realm} / {self.args.world}",

@@ -6,7 +6,9 @@ import unittest
 from unittest.mock import Mock
 import zlib
 
-from realm_smoke import Blocked, Smoke, contains, has_tabs, matches_smoke_world, matches_world
+from realm_smoke import (
+    Blocked, Smoke, contains, has_quit, has_realm_play, has_tabs, matches_smoke_world, matches_world,
+)
 from switch_rig import packet
 
 
@@ -33,9 +35,12 @@ class ControllerReports(unittest.TestCase):
 class RealmTargets(unittest.TestCase):
     def test_navigation_labels_tolerate_single_glyphs(self):
         self.assertTrue(has_tabs("Norlds (14)\nReains\nServers"))
-        self.assertTrue(contains("Save 4 Duif", "Save 4 Quit") is False)
-        self.assertTrue(contains("Save 4 Quif", "Save 4 Quit"))
+        self.assertTrue(has_quit("Save 4 Quif"))
+        self.assertTrue(has_quit("Save & Dult"))
+        self.assertFalse(contains("Save 4 Duif", "Save 4 Quit"))
         self.assertFalse(has_tabs("Worlds\nRealms\nAccount"))
+        self.assertFalse(has_realm_play("PLAY\nRealm Hub"))
+        self.assertTrue(has_realm_play("PLAY\nRealm Hub\nPLAY"))
 
     def test_mutating_fixture_needs_exact_world_identity(self):
         expected = "Mushroom Switch Test 0.1.13"
