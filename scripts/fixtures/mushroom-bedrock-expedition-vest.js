@@ -34,12 +34,22 @@ async function aim(player, dog, item) {
   inventory(player).setItem(0, typeof item === "string" ? new ItemStack(item) : item);
   await system.waitTicks(3);
   for (let attempt = 0; attempt < 8; attempt++) {
+    if (attempt === 4) {
+      // Another actor can cross the first sightline while the dog is moving.
+      const current = dog.location;
+      player.teleport({ ...current, x: current.x + offset });
+      await system.waitTicks(1);
+    }
     lookAtDog(player, dog);
     await system.waitTicks(1);
-    if (seesDog(player, dog)) return;
+    if (seesDog(player, dog)) {
+      if (attempt >= 4) console.warn("MUSHROOM_EXPEDITION_VEST_ALTERNATE_ANGLE " + player.name);
+      return;
+    }
   }
   throw new Error("The player's crosshair missed the dog: " + JSON.stringify({
     actor: player.location, dog: dog.location,
+    viewHits: player.getEntitiesFromViewDirection({ maxDistance: 3 }).map(({ entity }) => entity.typeId),
   }));
 }
 

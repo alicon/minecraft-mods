@@ -26,6 +26,11 @@ your shelter with Mushroom nearby. In Java, use the placed mat with an empty
 hand. In Bedrock, placing the mat marks the camp. He remembers one camp at a
 time, even when you quit or travel.
 
+To practice, stand a few blocks away from the marked mat with Mushroom.
+Hold his Field Guide and Use it on him while he is awake and standing.
+He walks to the mat and waits for you to come back. Try the same cue early
+when you see danger. Hold the guide and look away from Mushroom to read it.
+
 When he retreats, he looks for a safe path to the marked mat. If the mat has
 been moved or the path is unsafe, he tries to stop on safe ground. He waits for
 you to come back. A following Mushroom also tries to step off magma
@@ -42,7 +47,11 @@ He barks at crossings with a drop on both sides. Widen the bridge or take a
 safer route. He can warn the player holding his lead as well.
 
 In Java, Mushroom leaves neutral mobs such as zombified piglins alone until
-they target him or his owner.
+they target him or his owner. In the Nether and the End, he stays with his
+owner and only approaches a visible nearby mob targeting either of them.
+At one-third health or less, he stops charging hostile mobs and seeks safe
+footing when he sees one within eight blocks. He can do this before taking
+another hit, even without a marked mat.
 
 Hold meat, fish, or a Yorkie Treat to pause a scent trail and give Mushroom
 a chance to come close for feeding.

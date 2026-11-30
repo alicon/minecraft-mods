@@ -36,11 +36,56 @@ public final class ExpeditionTravelClientGameTest implements FabricClientGameTes
 		try {
 			if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_SLEEP_OWNERSHIP_ONLY"))) {
 				sleepWithUnloadedCompanion(context);
+			} else if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_UNATTENDED_PORTAL_ONLY"))) {
+				unattendedNetherPortal(context);
+			} else if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_TRAIL_WARNING_ONLY"))) {
+				trailWarning(context);
 			} else {
 				travelAndReopen(context);
 			}
 		} finally {
 			context.runOnClient(client -> client.options.pauseOnLostFocus = pauseOnLostFocus);
+		}
+	}
+
+	private static void trailWarning(ClientGameTestContext context) {
+		try (var world = context.worldBuilder().create()) {
+			world.getClientWorld().waitForChunksRender();
+			var server = world.getServer();
+			var ownerId = context.computeOnClient(client -> client.player.getUUID());
+			var dogId = adoptAfterSleep(context, server, ownerId);
+			ExpeditionTrailWarningClientScenario.crossAndWiden(context, server, ownerId, dogId);
+		}
+	}
+
+	private static void unattendedNetherPortal(ClientGameTestContext context) {
+		try (var world = context.worldBuilder().create()) {
+			world.getClientWorld().waitForChunksRender();
+			var server = world.getServer();
+			var ownerId = context.computeOnClient(client -> client.player.getUUID());
+			var dogId = adoptAfterSleep(context, server, ownerId);
+			var staging = new BlockPos(16, 90, 16);
+			var opening = staging.south(3);
+			server.runOnServer(minecraft -> {
+				var level = minecraft.overworld();
+				ExpeditionPortalClientScenario.preparePortal(level, opening, true);
+				var dog = (MushroomYorkieEntity) level.getEntity(dogId);
+				dog.setNoAi(true);
+				dog.teleportTo(opening.getX() + 0.5, opening.getY(), opening.getZ() + 0.5);
+				if (!level.getBlockState(dog.blockPosition()).is(Blocks.NETHER_PORTAL)
+						|| dog.isOrderedToSit() || dog.getLeashHolder() != null) {
+					throw new AssertionError("Expected the following dog to be standing unled in a lit portal");
+				}
+			});
+			context.waitTicks(60);
+			try {
+				assertDog(server, ownerId, dogId, Level.OVERWORLD, Level.OVERWORLD, false);
+			} catch (AssertionError failure) {
+				throw new AssertionError("Mushroom crossed a Nether portal while his owner stayed in the Overworld", failure);
+			}
+			server.runOnServer(minecraft -> ((MushroomYorkieEntity) minecraft.overworld().getEntity(dogId)).setNoAi(false));
+			walkThroughPortal(context, world, ownerId, dogId, Level.NETHER, staging, false);
+			System.out.printf("Expedition unattended portal passed: original dog=%s waited for his owner%n", dogId);
 		}
 	}
 
@@ -59,6 +104,7 @@ public final class ExpeditionTravelClientGameTest implements FabricClientGameTes
 				ExpeditionGuideClientScenario.practice(context, server, ownerId, dogId);
 				ExpeditionVestClientScenario.equipAndInspect(context, server, ownerId, dogId);
 				ExpeditionCampClientScenario.placeAndMark(context, server, ownerId, dogId);
+				ExpeditionCampClientScenario.practiceMatCue(context, server, ownerId, dogId);
 				walkThroughPortal(context, world, ownerId, dogId, Level.NETHER, new BlockPos(16, 90, 16), false);
 				walkThroughPortal(context, world, ownerId, dogId, Level.OVERWORLD, new BlockPos(24, 95, 24), false);
 				walkThroughPortal(context, world, ownerId, dogId, Level.END, new BlockPos(48, 90, 48), false);

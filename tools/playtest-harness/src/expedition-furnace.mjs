@@ -6,6 +6,10 @@ const RAW_IRON = 'minecraft:raw_iron';
 const COAL = 'minecraft:coal';
 const CHARCOAL = 'minecraft:charcoal';
 
+export function planksForIron(ore) {
+  return Math.ceil(ore * 2 / 3);
+}
+
 async function putInSlot(action, stack, slot, amount) {
   await action('click_slot', { slot: stack.slot, action: 'left' });
   for (let placed = 0; placed < amount; placed++) await action('click_slot', { slot, action: 'right' });
@@ -83,14 +87,15 @@ export async function smeltExpeditionIron(action, needed, fuel = COAL) {
   assert.ok(furnace.slots.every(slot => slot.section === 'player'), 'Expected the expedition furnace to be empty');
   const initial = await action('get_inventory');
   const before = initial.slots.filter(stack => stack.id === INGOT).reduce((sum, stack) => sum + stack.count, 0);
-  const plank = fuel.endsWith('_planks')
-    ? furnace.slots.find(stack => stack.section === 'player' && stack.id === fuel)
+  const burnsPlanks = fuel.endsWith('_planks');
+  const plank = burnsPlanks
+    ? furnace.slots.find(stack => stack.section === 'player' && stack.id === fuel && stack.count >= planksForIron(needed))
     : null;
-  if (fuel.endsWith('_planks')) assert.ok(plank && needed === 1, 'Direct plank fuel requires a plank and one raw iron');
+  if (burnsPlanks) assert.ok(plank, 'The iron batch needs enough matching planks for fuel');
   const ore = await action('transfer_items', { to: 'container', item: RAW_IRON, count: needed });
   assert.ok(ore?.moved >= needed, 'Raw iron did not move into the native furnace');
   if (plank) {
-    await putInSlot(action, plank, 1, 1);
+    await putInSlot(action, plank, 1, planksForIron(needed));
   } else {
     const fuelCount = Math.ceil(needed / 8);
     const addedFuel = await action('transfer_items', { to: 'container', item: fuel, count: fuelCount });

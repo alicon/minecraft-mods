@@ -1,5 +1,7 @@
 import { GameMode, InvalidEntityError, system, world } from "@minecraft/server";
-import { CAMP_MAT, canStepTo, dryCampFooting, findRetreat, outsideClouds } from "./expedition-footing.js";
+import {
+  CAMP_MAT, canStepTo, dryCampFooting, findRetreat, isRetreatRefuge, outsideAttackerRange, outsideClouds,
+} from "./expedition-footing.js";
 import { nudgeToward } from "./fetch-ground.js";
 import { blockAt, centerOf, distanceSquared } from "./home-blocks.js";
 import { recordedPetOf } from "./ownership.js";
@@ -7,6 +9,8 @@ import { FLIGHT_MODE, WALKING_AFTER_STAY, YORKIE, storage } from "./yorkie.js";
 
 const ASSIGNED_CAMP = storage("expedition_camp");
 const HOME_GOAL = storage("home_goal");
+const FIELD_GUIDE = storage("field_guide");
+const MAT_CUE = storage("camp_cue");
 const ASSIGN_RADIUS = 12;
 const CAMP_RANGE = 24;
 const RECALL_RANGE = 2;
@@ -75,6 +79,49 @@ function canRetreat(dog, owner) {
     && !dog.getComponent("minecraft:riding") && !dog.isInWater;
 }
 
+function activeAttackerLocation(dog, state) {
+  const attacker = state?.attacker;
+  return attacker?.isValid && attacker.dimension.id === dog.dimension.id
+    && attacker.getComponent("minecraft:health")?.currentValue > 0 ? attacker.location : undefined;
+}
+
+function campRefuge(dog, clouds, attacker) {
+  const marked = savedCamp(dog);
+  return marked && blockAt(dog.dimension, marked)?.typeId === CAMP_MAT
+    && isRetreatRefuge(dog.dimension, clouds, attacker, marked) ? marked : undefined;
+}
+
+function sendToMat(dog) {
+  const owner = dog.getComponent("minecraft:is_tamed")?.tamedToPlayer;
+  if (!owner?.isValid || owner.dimension.id !== dog.dimension.id) return;
+  const item = owner.getComponent("minecraft:inventory")?.container?.getItem(owner.selectedSlotIndex);
+  if (item?.typeId !== FIELD_GUIDE) return;
+  if (!canRetreat(dog, owner) || !dog.isOnGround || dog.getProperty(HOME_GOAL) === "sleep") {
+    owner.onScreenDisplay.setActionBar({ translate: "mushroom.camp.cue_unavailable" });
+    return;
+  }
+  const retreat = retreats.get(dog.id) ?? { nextPlan: 0, route: [] };
+  const clouds = dragonClouds(dog);
+  const attacker = activeAttackerLocation(dog, retreat);
+  const mat = campRefuge(dog, clouds, attacker);
+  if (!mat) {
+    owner.onScreenDisplay.setActionBar({ translate: "mushroom.camp.cue_no_mat" });
+    return;
+  }
+  const route = findRetreat(dog.dimension, dog.location, mat, clouds, attacker);
+  if (distanceSquared(route.at(-1) ?? dog.location, mat) >= 0.6 ** 2) {
+    owner.onScreenDisplay.setActionBar({ translate: "mushroom.camp.cue_blocked" });
+    return;
+  }
+  // The owner is still nearby when giving the cue. Seed the route before
+  // entering camp mode so the next tick does not mistake this for a recall.
+  retreat.route = route;
+  retreat.nextPlan = system.currentTick + REPLAN_TICKS;
+  retreats.set(dog.id, retreat);
+  dog.triggerEvent(storage("home_camp"));
+  owner.onScreenDisplay.setActionBar({ translate: "mushroom.camp.cue" });
+}
+
 function holdPosition(dog) {
   if (!dog.isOnGround) return;
   const { x, z } = dog.getVelocity();
@@ -98,8 +145,13 @@ function updateRetreat(dog, tick) {
     return;
   }
   const clouds = dragonClouds(dog);
-  const threatened = onMagma(dog) || !outsideClouds(clouds, dog.location) || tick < (state?.hurtUntil ?? 0);
-  if (!holding && !threatened) return;
+  const attackerLocation = activeAttackerLocation(dog, state);
+  const threatened = onMagma(dog) || !outsideClouds(clouds, dog.location) || !outsideAttackerRange(attackerLocation, dog.location)
+    || tick < (state?.hurtUntil ?? 0);
+  if (!holding && !threatened) {
+    if (state) retreats.delete(dog.id);
+    return;
+  }
   const retreat = state ?? { nextPlan: 0, route: [] };
   retreats.set(dog.id, retreat);
   if (!holding) {
@@ -110,13 +162,13 @@ function updateRetreat(dog, tick) {
     }
     return;
   }
-  const marked = savedCamp(dog);
-  const camp = marked && validMat(dog.dimension, marked) && outsideClouds(clouds, marked) ? marked : undefined;
+  const camp = campRefuge(dog, clouds, attackerLocation);
   const arrived = camp && distanceSquared(dog.location, camp) < 0.6 ** 2;
   if (!threatened && (!camp || arrived || !retreat.route.length) && owner?.dimension.id === dog.dimension.id
       && owner.getComponent("minecraft:health")?.currentValue > 0
       && !onMagma(owner)
       && outsideClouds(clouds, owner.location)
+      && outsideAttackerRange(attackerLocation, owner.location)
       && distanceSquared(owner.location, dog.location) <= RECALL_RANGE ** 2) {
     dog.triggerEvent(storage("home_idle"));
     retreats.delete(dog.id);
@@ -128,19 +180,21 @@ function updateRetreat(dog, tick) {
     return;
   }
   if (tick >= retreat.nextPlan) {
-    retreat.route = findRetreat(dog.dimension, dog.location, camp, clouds);
+    retreat.route = findRetreat(dog.dimension, dog.location, camp, clouds, attackerLocation);
     retreat.nextPlan = tick + REPLAN_TICKS;
   }
   const step = retreat.route[0];
   if (step && distanceSquared(dog.location, step) < 0.28 ** 2) retreat.route.shift();
   const next = retreat.route[0];
-  const canStep = (from, to) => canStepTo(dog.dimension, clouds, from, to);
+  const canStep = (from, to) => canStepTo(dog.dimension, clouds, from, to, attackerLocation);
   if (!next || !canStep(dog.location, next) || !nudgeToward(dog, next, false, canStep)) {
     holdPosition(dog);
   }
 }
 
 export function installExpeditionCamp() {
+  world.afterEvents.dataDrivenEntityTrigger.subscribe(({ entity: dog }) => sendToMat(dog),
+    { entityTypes: [YORKIE], eventTypes: [MAT_CUE] });
   world.afterEvents.playerPlaceBlock.subscribe(({ player, block }) => {
     if (block.typeId !== CAMP_MAT) return;
     const { dimension, location } = block;
@@ -152,9 +206,18 @@ export function installExpeditionCamp() {
       if (placed?.typeId === CAMP_MAT) markCamp(player, placed);
     });
   });
-  world.afterEvents.entityHurt.subscribe(({ hurtEntity: dog, damage }) => {
-    if (damage <= 0 || !savedCamp(dog)) return;
+  world.afterEvents.entityHurt.subscribe(({ hurtEntity: dog, damage, damageSource }) => {
+    if (damage <= 0) return;
+    const attacker = damageSource.damagingEntity;
+    const hostile = attacker?.isValid && attacker.dimension.id === dog.dimension.id
+      && attacker.getComponent("minecraft:type_family")?.hasTypeFamily("monster");
+    const nearbyHostile = hostile && !outsideAttackerRange(attacker.location, dog.location);
+    if (!nearbyHostile && !savedCamp(dog)) return;
     const state = retreats.get(dog.id) ?? { nextPlan: 0, route: [] };
+    if (hostile && state.attacker?.id !== attacker.id) {
+      state.attacker = attacker;
+      state.nextPlan = 0;
+    }
     state.hurtUntil = system.currentTick + DAMAGE_COOLDOWN;
     retreats.set(dog.id, state);
   }, { entityTypes: [YORKIE] });

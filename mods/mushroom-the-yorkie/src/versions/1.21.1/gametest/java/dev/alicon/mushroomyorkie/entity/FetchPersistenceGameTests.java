@@ -106,6 +106,41 @@ public final class FetchPersistenceGameTests {
 		ExpeditionCampScenarios.retreatAndRecall(helper, dog -> roundTrip(helper, dog));
 	}
 
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 300)
+	public void expeditionPracticesMatAndGivesEarlyCue(GameTestHelper helper) {
+		ExpeditionCampCueScenario.run(helper);
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 260)
+	public void expeditionRetreatsFromHostileWithoutMat(GameTestHelper helper) {
+		ExpeditionCampScenarios.retreatsFromHostileWithoutMat(helper, (dog, damage) -> dog.hurt(damage, 3.0F));
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 180)
+	public void expeditionRetreatsOutOfWaterAfterArrow(GameTestHelper helper) {
+		ExpeditionCampScenarios.retreatsOutOfWaterAfterArrow(helper, (dog, damage) -> dog.hurt(damage, 8.0F));
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 150)
+	public void expeditionTakesCloserDryShelfAfterArrow(GameTestHelper helper) {
+		ExpeditionBankRetreatScenario.leavesWaterForCloserDryShelf(helper, (dog, damage) -> dog.hurt(damage, 8.0F));
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 160)
+	public void expeditionWoundedDogRetreatsBeforeDamage(GameTestHelper helper) {
+		ExpeditionWoundedCampScenario.run(helper);
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 80)
+	public void expeditionDogRetreatsBeforeCreeperBlast(GameTestHelper helper) {
+		ExpeditionCampScenarios.retreatsBeforeCreeperBlast(helper);
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 120)
+	public void expeditionRetreatsFromVisibleCreeperOnLowerSlope(GameTestHelper helper) {
+		ExpeditionCreeperSlopeScenario.run(helper);
+	}
+
 	/** A following dog pauses when both sides of a narrow bridge drop away. */
 	@GameTest(template = "fabric-gametest-api-v1:empty", timeoutTicks = 180)
 	public void expeditionCrossesAfterWideningBridge(GameTestHelper helper) {
@@ -130,6 +165,16 @@ public final class FetchPersistenceGameTests {
 	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 180)
 	public void expeditionChecksLandingBelowOverhang(GameTestHelper helper) {
 		ExpeditionCampScenarios.airborneStrideBelowOverhang(helper);
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 120)
+	public void expeditionChecksSnowCollisionAtDrop(GameTestHelper helper) {
+		ExpeditionCampScenarios.snowShelfDoesNotCatchAFall(helper);
+	}
+
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 180)
+	public void expeditionLeavesArmadilloToFollowOwner(GameTestHelper helper) {
+		ExpeditionCampScenarios.leavesArmadilloToFollowOwner(helper);
 	}
 
 	/** Leave hot footing even before the owner has a camp mat. */

@@ -4,14 +4,16 @@ import java.util.EnumSet;
 import java.util.List;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.NeutralMob;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 final class HesitantHostileMobGoal extends Goal {
+	private static final double EXPEDITION_DEFENSE_RANGE_SQUARED = 36.0D;
+
 	private final MushroomYorkieEntity yorkie;
 	private Monster target;
 	private int nextSearchTick;
@@ -96,6 +98,7 @@ final class HesitantHostileMobGoal extends Goal {
 
 	private boolean canFight(ServerLevel level) {
 		return this.yorkie.isTame()
+				&& !MushroomYorkieStateQueries.badlyHurt(this.yorkie)
 				&& !this.yorkie.isOrderedToSit()
 				&& !this.yorkie.isMushroomSleeping()
 				&& !this.yorkie.isNoGravity()
@@ -125,15 +128,21 @@ final class HesitantHostileMobGoal extends Goal {
 		return closest;
 	}
 
-	private boolean isThreat(Monster monster) {
-		if (!monster.isAlive() || !this.yorkie.canAttack(monster)) {
+	boolean isThreat(Monster monster) {
+		if (!MushroomYorkieStateQueries.isHostileThreat(this.yorkie, monster)) {
 			return false;
 		}
-		if (!(monster instanceof NeutralMob)) {
+		var dimension = this.yorkie.level().dimension();
+		if (!dimension.equals(Level.NETHER) && !dimension.equals(Level.END)) {
 			return true;
 		}
+		var owner = this.yorkie.getOwner();
 		var target = monster.getTarget();
-		return target != null && (target == this.yorkie || target == this.yorkie.getOwner());
+		return owner != null && owner.level() == this.yorkie.level()
+				&& this.yorkie.distanceToSqr(owner) <= EXPEDITION_DEFENSE_RANGE_SQUARED
+				&& owner.distanceToSqr(monster) <= EXPEDITION_DEFENSE_RANGE_SQUARED
+				&& (target == owner || target == this.yorkie)
+				&& this.yorkie.getSensing().hasLineOfSight(monster);
 	}
 
 	private void moveBehindPlayer(Player player) {

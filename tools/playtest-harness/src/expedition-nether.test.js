@@ -85,3 +85,83 @@ test('a portal supplies chest is opened only when the player can actually see it
   }, [2, 0, 0]);
   assert.equal(result, false);
 });
+
+test('Nether travel verifies the landing before crossing when the walker overshoots it', async () => {
+  const { netherRoundTrip, OVERWORLD } = await import('./expedition-nether.mjs');
+  const landing = [3, 63, 28];
+  const frame = { axis: 'x', opening: [3, 63, 27], landing, missing: [], lit: true };
+  let walked = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, dimension: OVERWORLD,
+          position: walked ? { x: 3.54, y: 63, z: 29.22 } : { x: 3.5, y: 63, z: 31.5 } };
+      case 'get_entities':
+        return { entities: [{ uuid: 'mushroom', health: 12 }] };
+      case 'go_to':
+        assert.deepEqual(args.pos, landing);
+        walked = true;
+        return { arrived: true, position: [3.41, 64.12, 28.33], player: { onGround: false } };
+      case 'get_blocks':
+        return { cells: [{ x: 3, y: 62, z: 28, b: 'minecraft:netherrack' }], stats: { unloadedChunks: 0 } };
+      case 'move':
+        assert.ok(args.sneak && args.forward);
+        return { completed: true };
+      default:
+        assert.fail('Portal travel was attempted before verifying settled footing');
+    }
+  };
+  await assert.rejects(netherRoundTrip(action, 'mushroom', () => {}, async () => ({ frame })),
+    /settle on the dry Nether portal landing/);
+});
+
+test('Nether travel quiets automatic attacks before either crossing', async () => {
+  const { netherRoundTrip, NETHER, OVERWORLD } = await import('./expedition-nether.mjs');
+  const opening = [0, 0, 0];
+  const landing = [0, 0, 3];
+  const interior = [0, 1].flatMap(x => [0, 1, 2].map(y => ({ x, y, z: 0, b: 'minecraft:nether_portal' })));
+  const frame = { axis: 'x', opening, landing, missing: [], lit: true };
+  for (const interrupted of [false, true]) {
+    const retreat = new Error('Stopped with Mushroom in the Nether');
+    const reflexes = { autoDefend: true, chargeRanged: true };
+    let dimension = OVERWORLD;
+    let gameTime = 0;
+    const settled = { x: 0.5, y: 0, z: 3.5 };
+    let position = settled;
+    let recoveredFromOvershoot = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe':
+          gameTime += 400;
+          return { inWorld: true, onGround: true, health: 20, dimension, gameTime, position };
+        case 'get_entities': return { entities: [{ uuid: 'mushroom', health: 12 }] };
+        case 'move':
+          assert.ok(args.sneak && args.forward);
+          recoveredFromOvershoot = true;
+          position = settled;
+          return { completed: true };
+        case 'get_blocks': return { cells: [...portalCells('x'), ...interior] };
+        case 'set_reflexes': return { ...Object.assign(reflexes, args) };
+        case 'go_to':
+          if (String(args.pos) === String(opening)) {
+            assert.ok(recoveredFromOvershoot);
+            assert.deepEqual(reflexes, { autoDefend: false, chargeRanged: false });
+            dimension = dimension === OVERWORLD ? NETHER : OVERWORLD;
+          } else if (!recoveredFromOvershoot) {
+            position = { x: 0.5, y: 0, z: 4.22 };
+          }
+          return { arrived: true };
+        default: assert.fail(name);
+      }
+    };
+    const trip = netherRoundTrip(action, 'mushroom', () => assert.fail('The portal is lit'), async () => ({ frame }),
+      OVERWORLD, async () => {
+        assert.deepEqual(reflexes, { autoDefend: false, chargeRanged: false });
+        if (interrupted) throw retreat;
+      });
+    if (interrupted) await assert.rejects(trip, error => error === retreat);
+    else await trip;
+    assert.equal(dimension, interrupted ? NETHER : OVERWORLD);
+    assert.deepEqual(reflexes, { autoDefend: !interrupted, chargeRanged: !interrupted });
+  }
+});

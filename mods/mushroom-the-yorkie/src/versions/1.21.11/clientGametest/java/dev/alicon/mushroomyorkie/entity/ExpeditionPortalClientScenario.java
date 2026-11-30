@@ -110,6 +110,7 @@ final class ExpeditionPortalClientScenario {
 		Files.writeString(status.resolveSibling("portal-companion"), fixture.dogId().toString());
 		Files.writeString(status, "ready");
 		boolean togetherInNether = false;
+		boolean enclosedReturn = false;
 		var blazes = new ArrayList<UUID>();
 		for (int tick = 0; tick < (blazeHunt ? 6_000 : 1_600); tick += 5) {
 			if (companionDeath.get() != null) {
@@ -124,6 +125,15 @@ final class ExpeditionPortalClientScenario {
 				return owner.level().dimension().equals(Level.NETHER)
 						&& validDog(owner, owner.level().getEntity(fixture.dogId()));
 			});
+			if (!blazeHunt && togetherInNether && !enclosedReturn) {
+				server.runOnServer(minecraft -> {
+					var home = minecraft.overworld();
+					for (var wall : BlockPos.betweenClosed(fixture.origin().offset(-1, 0, 1), fixture.origin().offset(2, 2, 1))) {
+						home.setBlockAndUpdate(wall, Blocks.STONE.defaultBlockState());
+					}
+				});
+				enclosedReturn = true;
+			}
 			if (blazeHunt && togetherInNether) {
 				server.runOnServer(minecraft -> {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);
@@ -161,8 +171,11 @@ final class ExpeditionPortalClientScenario {
 							|| !chest.getItem(2).is(Items.COBBLESTONE)) {
 						throw new AssertionError("Expected the repaired, lit frame and the same living dog and owner back home");
 					}
+						var dog = (MushroomYorkieEntity) home.getEntity(fixture.dogId());
+						if (!blazeHunt && (dog.isInWall() || dog.getHealth() != dog.getMaxHealth())) {
+							throw new AssertionError("The portal return put Mushroom inside geometry at " + dog.position());
+						}
 						if (blazeHunt) {
-							var dog = (MushroomYorkieEntity) home.getEntity(fixture.dogId());
 							if (blazes.isEmpty() || owner.getStats().getValue(Stats.ENTITY_KILLED.get(EntityType.BLAZE)) == 0
 							|| owner.getStats().getValue(Stats.ITEM_CRAFTED.get(Items.BLAZE_POWDER)) < 2
 							|| owner.getInventory().countItem(Items.BLAZE_POWDER) < 2 || dog.isOrderedToSit()
@@ -232,7 +245,7 @@ final class ExpeditionPortalClientScenario {
 		return animal instanceof MushroomYorkieEntity dog && dog.isAlive() && dog.belongsTo(owner);
 	}
 
-	private static void preparePortal(ServerLevel level, BlockPos opening, boolean lit) {
+	static void preparePortal(ServerLevel level, BlockPos opening, boolean lit) {
 		for (BlockPos pos : BlockPos.betweenClosed(opening.offset(-3, -1, -5), opening.offset(4, -1, 5))) {
 			level.setBlockAndUpdate(pos, Blocks.COBBLESTONE.defaultBlockState());
 		}

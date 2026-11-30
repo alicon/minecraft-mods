@@ -1,0 +1,122 @@
+param(
+    [Parameter(Mandatory)][string] $BridgeJar
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$bridge = (Get-Item -LiteralPath $BridgeJar).FullName
+$node = if ($env:MUSHROOM_EXPEDITION_NODE) { $env:MUSHROOM_EXPEDITION_NODE } else { (Get-Command node.exe).Source }
+$env:MUSHROOM_EXPEDITION_NODE = $node
+$root = Split-Path $PSScriptRoot -Parent
+Set-Location -LiteralPath $root
+
+if (!$env:MUSHROOM_EXPEDITION_STAGE) { $env:MUSHROOM_EXPEDITION_STAGE = 'adoption' }
+if (!$env:MUSHROOM_EXPEDITION_SEED) { $env:MUSHROOM_EXPEDITION_SEED = '1' }
+if (!$env:MUSHROOM_EXPEDITION_SPAWN_RADIUS) { $env:MUSHROOM_EXPEDITION_SPAWN_RADIUS = '0' }
+$checkpoints = $env:MUSHROOM_EXPEDITION_CHECKPOINTS -eq '1'
+if ($checkpoints -and $env:MUSHROOM_EXPEDITION_CHECKPOINT_CHILD -ne '1') {
+    if ($env:MUSHROOM_EXPEDITION_STAGE -notin @('stone','iron','nether','nether-powder','stronghold','expedition')) {
+        throw 'Campaign checkpoints require a stage that continues after adoption.'
+    }
+    & $node 'tools/playtest-harness/src/expedition-recovery.mjs' $bridge
+    exit $LASTEXITCODE
+}
+
+$token = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+$run = Join-Path $root ("build\playtest-reports\expedition-survival.win-{0}-{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $token)
+New-Item -ItemType Directory -Force $run | Out-Null
+Write-Output "Report: $run"
+$start = New-Item -ItemType File (Join-Path $run 'start')
+Set-Content -Encoding ascii (Join-Path $run 'source-build.txt') "Revision $env:MUSHROOM_EXPEDITION_REVISION, $env:COMPUTERNAME, Windows native client"
+$env:MUSHROOM_EXPEDITION_STATUS = Join-Path $run 'status'
+if ($checkpoints) {
+    $mode = if ($env:MUSHROOM_EXPEDITION_RESTORE_MANIFEST) { 'restore' } else { 'fresh' }
+    $drill = if ($env:MUSHROOM_EXPEDITION_RECOVERY_DRILL) { $env:MUSHROOM_EXPEDITION_RECOVERY_DRILL } else { $env:MUSHROOM_EXPEDITION_CHECKPOINT_DRILL }
+    Set-Content -Encoding ascii (Join-Path $run 'campaign-launch') @(
+        "mode=$mode", "stage=$env:MUSHROOM_EXPEDITION_STAGE", "reason=$env:MUSHROOM_EXPEDITION_RECOVERY_REASON", "drill=$drill"
+    )
+}
+
+$client = $null
+$controller = $null
+$key = $env:OPENROUTER_API_KEY
+Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue
+try {
+    $gradle = "gradlew.bat :mushroom-the-yorkie:runClientGameTest -Pclient_game_tests -Pyorkie_expedition_survival `"-Pyorkie_expedition_agent_jar=$bridge`" --no-daemon"
+    $client = Start-Process $env:ComSpec -ArgumentList '/d','/c',$gradle -WorkingDirectory $root `
+        -RedirectStandardOutput (Join-Path $run 'game.log') -RedirectStandardError (Join-Path $run 'game-stderr.log') `
+        -NoNewWindow -PassThru
+    # Keep the process handle open so Windows PowerShell can read the exit code after termination.
+    $null = $client.Handle
+    $deadline = (Get-Date).AddMinutes(12)
+    $status = $env:MUSHROOM_EXPEDITION_STATUS
+    while (!(Test-Path -LiteralPath $status) -and !$client.HasExited -and (Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 1
+    }
+    $controllerExit = 0
+    if (Test-Path -LiteralPath $status) {
+        $owner = "windows-$PID"
+        $ownerFile = Join-Path $run 'controller-owner'
+        $env:MUSHROOM_EXPEDITION_CONTROLLER_OWNER = $owner
+        Set-Content -NoNewline -Encoding ascii $ownerFile $owner
+        $env:OPENROUTER_API_KEY = $key
+        try {
+            $controller = Start-Process $node -ArgumentList 'tools/playtest-harness/src/expedition-supplies.mjs' -WorkingDirectory $root `
+                -RedirectStandardOutput (Join-Path $run 'actions.jsonl') -RedirectStandardError (Join-Path $run 'controller.log') `
+                -NoNewWindow -PassThru
+            $null = $controller.Handle
+        } finally {
+            Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue
+        }
+        $controller.WaitForExit()
+        $controllerExit = $controller.ExitCode
+        if ($null -eq $controllerExit) { $controllerExit = 1 }
+        Set-Content -Encoding ascii (Join-Path $run 'controller-exit-code') $controllerExit
+        if ($controllerExit -ne 0 -and (Get-Content -Raw $status) -eq 'ready' -and (Get-Content -Raw $ownerFile) -eq $owner) {
+            $pending = Join-Path $run 'controller-failed'
+            [IO.File]::WriteAllText($pending, 'failed')
+            [IO.File]::Replace($pending, $status, $null)
+        }
+    } elseif (!$client.HasExited) {
+        throw "The native client did not become ready within twelve minutes. See $run"
+    }
+    $client.WaitForExit()
+    $clientExit = $client.ExitCode
+    if ($null -eq $clientExit) { $clientExit = 1 }
+    Set-Content -Encoding ascii (Join-Path $run 'client-exit-code') $clientExit
+} finally {
+    foreach ($child in @($controller, $client)) {
+        if ($child -and !$child.HasExited) {
+            & taskkill.exe /PID $child.Id /T /F 2>&1 | Out-Null
+        }
+    }
+}
+
+$runtime = Join-Path $root 'mods\mushroom-the-yorkie\build\run\clientGameTest'
+$screens = @(Get-ChildItem -LiteralPath (Join-Path $runtime 'screenshots') -Filter '*expedition-survival-*' -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.LastWriteTimeUtc -gt $start.LastWriteTimeUtc })
+if ($screens.Count) {
+    $destination = (New-Item -ItemType Directory (Join-Path $run 'screenshots')).FullName
+    foreach ($file in $screens) { Copy-Item -LiteralPath $file.FullName -Destination $destination }
+}
+if ($clientExit -ne 0 -or $controllerExit -ne 0) {
+    $save = Join-Path $runtime 'saves\Codex Expedition Survival'
+    $level = Join-Path $save 'level.dat'
+    if ((Test-Path -LiteralPath $status) -and (Test-Path -LiteralPath $level)) {
+        $pending = Join-Path $run 'saved-world.pending'
+        Copy-Item -LiteralPath $save -Destination $pending -Recurse
+        if ((Get-FileHash -LiteralPath $level).Hash -ne (Get-FileHash -LiteralPath (Join-Path $pending 'level.dat')).Hash) {
+            throw "The closed Survival archive did not verify. See $run"
+        }
+        Move-Item -LiteralPath $pending -Destination (Join-Path $run 'saved-world')
+        Add-Content -Encoding UTF8 (Join-Path $run 'playtest.log') "[$([DateTime]::UtcNow.ToString('o'))] Archive | Preserved the closed Survival save in saved-world."
+    }
+    if ($clientExit -ne 0) { exit $clientExit }
+    exit $controllerExit
+}
+if (!(Test-Path -LiteralPath $status) -or (Get-Content -Raw $status) -ne 'finished') {
+    throw "The native client exited before finishing the expedition. See $run"
+}
+Add-Content -Encoding UTF8 (Join-Path $run 'playtest.log') "[$([DateTime]::UtcNow.ToString('o'))] Verification | The native game test passed."
+exit 0

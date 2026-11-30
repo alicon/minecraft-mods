@@ -13,7 +13,7 @@ from pathlib import Path
 
 from bedrock_smoke import (
     FIXTURE_FOLDER, SmokeWorld, enable_beta_test_apis, exercise_world, install_addon, install_companion_addons,
-    install_probe, prepare_server,
+    install_probe, prepare_server, with_client_lan_settings,
 )
 
 WORLD = SmokeWorld(
@@ -101,11 +101,15 @@ def install_probe_in_behavior_pack(server_dir, separate_probe, source):
     fixture.unlink()
 
 
-def export_expedition_client_world(server_dir, world, path):
+def export_expedition_client_world(server_dir, world, path, *, local_multiplayer=False):
     world_dir = server_dir / "worlds" / world.name
+    level_data = (world_dir / "level.dat").read_bytes()
+    if local_multiplayer:
+        level_data = with_client_lan_settings(level_data)
     path.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(path, "x", compression=ZIP_DEFLATED) as archive:
-        for name in ("level.dat", "levelname.txt", "world_behavior_packs.json", "world_resource_packs.json"):
+        archive.writestr("level.dat", level_data)
+        for name in ("levelname.txt", "world_behavior_packs.json", "world_resource_packs.json"):
             archive.write(world_dir / name, name)
         for file in sorted((world_dir / "db").iterdir()):
             if file.is_file() and file.name != "LOCK":
@@ -181,7 +185,7 @@ def main():
             install_addon(args.addon, server_dir, world)
             install_companion_addons(args.with_addon, server_dir, world)
             exercise_world(server_dir, "MUSHROOM_LEAD_CLIENT_WORLD_READY")
-            export_expedition_client_world(server_dir, world, path)
+            export_expedition_client_world(server_dir, world, path, local_multiplayer=True)
         return
     with disposable_run(args.failure_evidence) as server_dir:
         prepare_server(args.server_zip, server_dir, WORLD)

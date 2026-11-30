@@ -71,6 +71,9 @@ public final class MushroomFieldGuide {
 					.append("\n");
 		}
 		pages.add(memories);
+		pages.add(Component.empty()
+				.append(Component.translatable(BOOK + "camp.title").withStyle(ChatFormatting.BOLD))
+				.append("\n\n").append(Component.translatable(BOOK + "camp.steps")));
 		return new FieldGuidePagesPayload(List.copyOf(pages), paws.size());
 	}
 

@@ -33,10 +33,23 @@ world.afterEvents.worldLoad.subscribe(async () => {
     const portal = await prepare(home, 64, 101, 64);
     await prepare(nether, 8, 101, 8);
     const player = spawnSimulatedPlayer({ ...portal, z: portal.z - 3, dimension: home }, "ExpeditionNative", GameMode.Survival);
-    const dog = home.spawnEntity(YORKIE, { ...portal, x: portal.x - 2, z: portal.z - 2 });
+    const dogStart = { ...portal, x: portal.x - 2, z: portal.z - 2 };
+    const dog = home.spawnEntity(YORKIE, dogStart);
     await system.waitTicks(5);
     if (!dog.getComponent("minecraft:tameable")?.tame(player)) throw new Error("Could not tame dog");
     const id = dog.id;
+    dog.teleport(portal);
+    for (let tick = 0; tick < 60; tick++) {
+      const original = world.getEntity(id);
+      if (player.dimension.id !== home.id || original?.dimension.id !== home.id) {
+        throw new Error("Mushroom crossed a Nether portal while his owner stayed in the Overworld: " + id);
+      }
+      if (home.getBlock(original.location)?.typeId !== "minecraft:portal") original.teleport(portal);
+      await system.waitTicks(1);
+    }
+    if (world.getEntity(id)?.dimension.id !== home.id) throw new Error("Mushroom left the Overworld at the end of portal contact");
+    dog.teleport(dogStart);
+    console.warn("MUSHROOM_EXPEDITION_UNATTENDED_NETHER_PASS " + id);
     world.afterEvents.playerDimensionChange.subscribe(event => {
       if (event.player.id === player.id) console.warn("MUSHROOM_NATIVE_PORTAL_EVENT " + JSON.stringify(event.toLocation));
     });

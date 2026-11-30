@@ -18,16 +18,28 @@ expedition_node=${MUSHROOM_EXPEDITION_NODE:-node}
 command -v "$expedition_node" >/dev/null
 export MUSHROOM_EXPEDITION_STAGE="${MUSHROOM_EXPEDITION_STAGE:-adoption}"
 case "$MUSHROOM_EXPEDITION_STAGE" in
-  adoption|stone|iron|nether|nether-powder|stronghold|expedition|reunion|end-kit|defense|feeding|portal|nether-supplies|nether-distant-supplies|ender-supplies|shelter|field-sleep|equipment|end-entry|generated-end-entry|end-camp|end-camp-route|end-crystal|generated-end-crystals|end-return|eye-route|stronghold-approach|quarry-tools|quarry-iron) ;;
+  adoption|stone|iron|nether|nether-powder|stronghold|expedition|reunion|end-kit|defense|feeding|portal|nether-supplies|nether-distant-supplies|ender-supplies|shelter|field-sleep|camp-return|equipment|end-entry|generated-end-entry|end-camp|end-camp-route|end-crystal|generated-end-crystals|end-return|eye-route|stronghold-approach|quarry-tools|quarry-iron|quarry-care|quarry-wake) ;;
   *) echo "Unknown MUSHROOM_EXPEDITION_STAGE: $MUSHROOM_EXPEDITION_STAGE" >&2; exit 2 ;;
 esac
 
 cd "$(dirname "$0")/.."
+if [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" = 1 ] && [ "${MUSHROOM_EXPEDITION_CHECKPOINT_CHILD:-0}" != 1 ]; then
+  case "$MUSHROOM_EXPEDITION_STAGE" in
+    stone|iron|nether|nether-powder|stronghold|expedition) ;;
+    *) echo "Campaign checkpoints require a stage that continues after adoption" >&2; exit 2 ;;
+  esac
+  exec "$expedition_node" tools/playtest-harness/src/expedition-recovery.mjs "$expedition_jar"
+fi
 mkdir -p build/playtest-reports
 expedition_report=$(mktemp -d "$PWD/build/playtest-reports/expedition-survival.XXXXXX")
 echo "$expedition_report"
 touch "$expedition_report/start"
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+expedition_archive_revision='$Format:%H$'
+case "$expedition_archive_revision" in
+  ''|*[!0-9a-f]*) ;; # Git leaves the marker literal in a checkout.
+  *) printf 'Revision %s\n' "$expedition_archive_revision" > "$expedition_report/source-build.txt" ;;
+esac
+if [ ! -f "$expedition_report/source-build.txt" ] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   {
     git log -1 --format='Revision %H'
     git status --short --untracked-files=all -- mods/mushroom-the-yorkie/src mods/mushroom-the-yorkie/build.gradle \
@@ -37,6 +49,13 @@ fi
 export MUSHROOM_EXPEDITION_STATUS="$expedition_report/status"
 export MUSHROOM_EXPEDITION_SEED="${MUSHROOM_EXPEDITION_SEED:-1}"
 export MUSHROOM_EXPEDITION_SPAWN_RADIUS="${MUSHROOM_EXPEDITION_SPAWN_RADIUS:-0}"
+if [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" = 1 ]; then
+  expedition_mode=fresh
+  if [ -n "${MUSHROOM_EXPEDITION_RESTORE_MANIFEST:-}" ]; then expedition_mode=restore; fi
+  printf 'mode=%s\nstage=%s\nreason=%s\ndrill=%s\n' "$expedition_mode" "$MUSHROOM_EXPEDITION_STAGE" \
+    "${MUSHROOM_EXPEDITION_RECOVERY_REASON:-}" "${MUSHROOM_EXPEDITION_RECOVERY_DRILL:-${MUSHROOM_EXPEDITION_CHECKPOINT_DRILL:-}}" \
+    > "$expedition_report/campaign-launch"
+fi
 
 ./gradlew :mushroom-the-yorkie:runClientGameTest -Pclient_game_tests -Pyorkie_expedition_survival \
   "-Pyorkie_expedition_agent_jar=$expedition_jar" > "$expedition_report/game.log" 2>&1 &

@@ -36,7 +36,8 @@ crouch and movement bindings. It opens the adoption guide, calls Mushroom off
 a chase and uses a treat to record the first paw. It also equips the vest,
 attaches scute plates and places the camp mat. In the End, a staged breath cloud
 tests whether Mushroom retreats and keeps shelter while his owner dies and
-returns. Each crossing checks the original dog's UUID, ownership and living
+returns. The owner also dies in the Overworld while Mushroom waits at the
+End camp. Each crossing checks the original dog's UUID, ownership and living
 arrival. The final fight fixture starts with the crystals cleared, the vanilla
 dragon perched at two health, and a nearby sheltered camp. A native sword
 strike kills the dragon. The server verifies that vanilla opens the exit and
@@ -53,6 +54,16 @@ Another native sleep leaves that same dog alive in his distant chunk. After
 a confirmed death, the following sleep creates one replacement in the
 default respawn mode.
 
+Prefix the same command with `MUSHROOM_EXPEDITION_UNATTENDED_PORTAL_ONLY=1`
+to check Nether portal contact while the owner remains nearby. The original
+dog must stay in the Overworld, then cross when the owner walks through.
+
+Prefix it with `MUSHROOM_EXPEDITION_TRAIL_WARNING_ONLY=1` to check the visual
+and audio warning in the Java client. The owner walks across a one-block-wide
+bridge. The fixture checks for one action-bar warning and one bark while the
+original dog waits on the bank. It widens the bridge and verifies that the
+same living dog follows. The fixture captures the warning and the reunion.
+
 For Bedrock, build the add-on and run the expedition fixtures with the official
 Bedrock Dedicated Server archive.
 
@@ -66,11 +77,19 @@ python3 scripts/smoke-mushroom-bedrock.py SERVER.zip ADDON.mcaddon \
 The travel fixture stages safe Nether and End crossings and checks the original
 dog's identity. It also covers an ordered sit, an unsafe landing, a remote End
 arrival and a lead already held by a guest. A second fixture walks a Survival
-simulated player through a native Nether portal. The vest fixture checks same-tick
+simulated player through a native Nether portal after checking that contact
+alone leaves the same dog with the owner. The vest fixture checks same-tick
 owner and guest inputs, damage, repair, plates, removal and saved wear. The camp
 fixture exercises native placement, ownership, a safe route around a wall, recall,
-and a missing mat. It also throws a lingering potion in the End to exercise a
-native cloud and keep Mushroom clear while the owner is still inside it.
+and a missing mat. The camp fixture also uses the Field Guide on the original
+dog with a Survival owner and guest. It verifies calm practice, recall and an
+early owner cue before an encounter with a zombie. The Java fixture checks a
+closing creeper, and the rendered Java travel fixture uses the native Use
+binding to send the same dog to camp and recall him.
+
+A staged zombie hit checks retreat before a mat is marked
+and again when that attacker approaches. A lingering potion thrown in the End
+exercises a native cloud and keeps Mushroom clear while the owner is inside it.
 A restart checks the same dog's mark and safety hold. The trail fixture
 checks a one-wide bridge for an owner and for a guest holding the lead. It also
 checks a deep gap beside a solid shoulder. Mushroom resumes walking when the
@@ -105,14 +124,17 @@ python3 scripts/smoke-mushroom-bedrock.py SERVER.zip ADDON.mcaddon \
   --export-expedition-client-lead build/playtest-reports/Mushroom-Lead-Handoff-QA.mcworld
 ```
 
-Import it in the host client and join as a second, non-operator Survival
-account. The fixture prepares a harnessed dog and gives each player a lead.
+Import it in the host client. The export enables multiplayer and LAN
+visibility for this disposable world, with online access for invited players.
+Join as a second, non-operator Survival account. The fixture prepares a
+harnessed dog and gives each player a lead.
 Use the normal controls to attach and release the owner's lead, then let the
 guest attach a lead, walk Mushroom, and release it. The world reports
 `MUSHROOM_LEAD_HANDOFF_VERIFIED` when the same living dog has completed those
 steps with the original owner. Save and reopen the world, then rejoin with both
 accounts to check `MUSHROOM_LEAD_REOPEN_VERIFIED`. Record both devices, client
-versions, input methods and the join route alongside the result.
+versions and the join route alongside the result. The proof records the guest's
+member role and the input modes reported at the lead actions and guest walk.
 
 ### Mushroom fresh-world Survival adoption
 
@@ -168,7 +190,9 @@ the starting area, including the possible canopy spawn.
 
 The default policy uses local rules. Set `MUSHROOM_EXPEDITION_POLICY=jev` to
 let TypeSafe Jev choose dry scouting routes and how to proceed when the player
-is missing stone or finds a blocked quarry exit. The runner
+is missing stone or finds a blocked quarry exit. The timber and wool scouts
+offer a route choice after twelve dry walks without a target and share one
+request allowance. The runner
 uses `OPENROUTER_API_KEY` or the Mac Keychain entry `mushroom-qa-openrouter`.
 Each run reserves at most 76 requests, including after controller reattachment.
 It logs the choices, latency and reported input cost in `actions.jsonl`.
@@ -178,12 +202,30 @@ For concurrent comparisons, use separate worktrees and set
 `MUSHROOM_EXPEDITION_BRIDGE_PORT` to a different unused loopback port in each
 run. Both clients can use the same bridge JAR. The runner writes each client's
 bridge configuration after Loom clears its disposable run directory.
+Leave the test windows unminimized. The disposable Java client caps rendering
+at 30 FPS and skips Minecraft's long-idle frame cap so unattended runs can
+advance at normal speed. Check observed game ticks before adding more clients.
 
 After a respawn, the controller can take a direct daylight recovery route
 when it can see both the dropped shield and Field Guide near the recorded
 death site. It verifies the recovered shield in the offhand. Before looking
 for iron again, it replaces a missing stone pickaxe or furnace using earned
-materials and a crafting table it places within reach.
+materials and a crafting table it places within reach. Near camp, it can pack
+a portable table and sticks for a spare pickaxe. A player with a usable pick
+keeps scouting if carrying materials for a spare is impractical. When a
+replacement is necessary and the field kit is incomplete, it can return with
+Mushroom and use the established camp table. During daylight foraging, repeated
+walks around a small shore can trigger a swim toward an observed food source
+once the pilot sees a dry bank with a route inland. It checks on Mushroom
+again after crossing and gives him time to catch up when the bank is safe.
+After the first camp meal, the player can practice stay and recall when there
+is dry ground within interaction range. If Mushroom stays out of reach, the
+player can walk a short dry route around camp to approach him. When his paws
+overlap a ledge, the player looks for a nearby place where he can follow onto
+solid footing before asking him to stay. The player checks the real crosshair
+from the recall stance. The native verifier watches the original Mushroom
+settle after the sit order, stay while the owner steps away, and walk back to
+the waiting owner after the second empty-hand interaction.
 
 For Survival routing decisions, use daylight for a sheltered bed, cooked
 food, and a way back to camp. Put a solid barrier between the player and
@@ -230,6 +272,11 @@ A player with the earned starter
 tools can resume searching for food and wool before a camp has been built.
 An interrupted iron quarry retains its grounded steps. The resumed controller
 can continue from the verified landing or use the recorded route to climb out.
+If water blocks the next stair, the controller can cut one level turn when
+the observed floor also permits a dry descent beyond it. The turn becomes
+part of the return route. It checks for water beyond a downhill landing and
+swims to verified dry footing after a fall. If the recorded stairs are
+disconnected, it looks for a dry route to open ground at the entrance height.
 When an old exit has missing support, the player can place carried blocks from
 an observed dry ledge. If Mushroom occupies the build space, the player can
 choose a neighboring foothold. A quarry that ends
@@ -240,11 +287,24 @@ if his first meal is still pending. A decision to return after a meal
 survives a handoff and takes priority over mining until both the player and
 the original living dog reach the bed. For a long return near nightfall, the
 player looks for shelter and can sleep until daylight in a carried bed. If the
-pair gets separated, the player checks for the original dog at longer range and
-regroups before continuing to wait or travel. A wounded player first checks
-for a supported retreat away from nearby melee pursuers. An injured player under fire
-faces the archer and uses a carried shield before attempting another exposed
-step toward the dog. At critical health, it can dig and cap a shallow shelter
+terrain shows a covered quarry landing a few steps lower, the player can
+follow a verified dry staircase down to it. If the pair gets separated, the
+player checks for the original dog at longer range and
+regroups before continuing to wait or travel. When the quarry opens into a
+cavern below the visible dog, the controller checks for an ascent before
+walking farther downhill. If the owner's route leaves Mushroom on the same
+footing, the return planner keeps its next route within reach until Mushroom
+moves. If mobs repeatedly interrupt the
+approach at night while Mushroom is visible and healthy, the player seeks a
+bed or cover and resumes at daylight. The wait ends early if the dog catches
+up, is injured, or goes out of sight. A player in water swims to a verified dry
+bank before waiting or attempting the overland reunion. When the dry route
+ends on a ledge in daylight, the player can swim toward Mushroom if the local
+survey shows a bank with a walking route and no nearby mobs are threatening the
+player. A wounded player first checks for a supported retreat away from nearby
+melee pursuers. Against an archer, it can keep an equipped shield facing
+the shot while stepping sideways or backward into verified adjacent cover.
+At critical health, it can dig and cap a shallow shelter
 when the observed terrain has solid walls, a floor and a climbable exit. The
 controller checks the landing at each level and waits for daylight and a clear
 approach before reopening the exit.
@@ -252,9 +312,36 @@ The first mined iron goes back to the camp bed before smelting. Both trips
 can retrace grounded positions recorded on the outbound path. The iron trip
 uses positions from before the first ore pickup. The trace records the
 original dog, the player's position at the bed, and any raw iron brought back.
+If that ore came from a quarry, the controller remembers the observed
+approach and its supported stairs. With an equipped shield and a meal
+reserved for Mushroom, it tries that route before opening a new quarry.
+It verifies the route on foot and resumes scouting if the entrance or
+stairs can no longer be reached.
+When a nearby raw iron drop is blocked by stone, the controller checks for a
+supported, dry opening before making room to collect it. A successful pickup
+requires an increase in the player's raw iron inventory.
+If a stair support blocks the view of ore directly below it, the player aims
+at the exposed side and checks the crosshair before swinging. If the crosshair
+lands on a different reachable ore block, the player can mine that block when
+the local survey confirms it is clear of hazards and does not support the stairs.
 After a meal when it is safe to keep mining, the player checks and retraces the
 existing quarry stairs before extending them. A return to camp takes priority
-when Mushroom or the player needs more care.
+when Mushroom or the player needs more care. The player waits briefly on a
+safe landing when Mushroom is nearby and can still walk into feeding reach.
+If a routine search finds no food after Mushroom has already eaten, the player
+can retry after 600 ticks while the same full-health dog is close on dry ground.
+The controller keeps the quarry route while the player gathers more food.
+The care checkpoint keeps the walked route from camp through the quarry entrance.
+After climbing out, the
+player can follow those surface waypoints home without retracing the later
+underground detour. If Mushroom is nearby, has six health or less, and
+there is no food to give him, the pair can leave the overnight stop early.
+The player checks dry footing, their own health, and nearby hostiles before
+continuing toward camp and food.
+If the pair separates near camp, the return checks Mushroom's position after
+short steps through the rest of the approach, including after he catches up.
+On safe dry ground the player waits longer if Mushroom is visibly getting
+closer, so small climbs do not send the pair back down to regroup.
 
 ```shell
 MUSHROOM_EXPEDITION_STATUS="$RUN_DIRECTORY/status" MUSHROOM_EXPEDITION_RESUME=1 \
@@ -262,12 +349,37 @@ MUSHROOM_EXPEDITION_STATUS="$RUN_DIRECTORY/status" MUSHROOM_EXPEDITION_RESUME=1 
   node tools/playtest-harness/src/expedition-supplies.mjs >> "$RUN_DIRECTORY/actions.jsonl"
 ```
 
+Set `MUSHROOM_EXPEDITION_CHECKPOINTS=1` on the Java launcher to capture
+recoverable Overworld checkpoints. The controller requests one at entry and
+roughly every 15 minutes during the stone and iron phases. It requests a new
+checkpoint after bringing the first ore to camp, after obtaining the iron
+pickaxe, and before departing for the Nether with Mushroom equipped and the
+camp mat packed. The integrated server saves only when the owner and the
+original Mushroom are together and safe. On companion loss, a terminal
+player death, or a recognized gameplay stall, the launcher archives the
+failed attempt and reopens a copy of the newest usable checkpoint. Live
+campaigns can still recover player deaths through normal respawn in the same
+world. The native
+check verifies the same owner, living dog, inventory, and phase before play
+continues. After two losses from the same point, the runner can use an older
+checkpoint. On repeated player deaths or stalls the runner stops at the latest
+checkpoint and reports the failure for review. The trace marks restored
+attempts as assisted.
+The Java client also captures the current view at select milestones in the
+run's `progress-screenshots` directory.
+
+On Windows, start the same campaign with
+`powershell.exe -ExecutionPolicy RemoteSigned -File scripts/run-mushroom-java-survival.ps1 -BridgeJar PATH_TO_MC_AGENT_JAR`.
+Set the same checkpoint, stage, seed, and optional restore-manifest environment
+variables. Both launchers use the same recovery supervisor. Each Windows
+attempt keeps its native exit codes and closed failed save in its own report.
+
 A closed test world can be continued at the iron phase with
 `MUSHROOM_EXPEDITION_RESTORE_MANIFEST`. When the native client exits after a
 failure, the launcher preserves the generated world in the report's
 `saved-world` directory if it exists. Keep the closed save under
 `build/playtest-reports`. Make a JSON manifest containing the absolute
-`source` directory, the `seed`, the `owner` and `dog` UUIDs, and a `camp`
+`source` directory, the `seed` as a decimal string, the `owner` and `dog` UUIDs, and a `camp`
 object with the `bed` and `table` block coordinates. Start the ordinary
 runner with the manifest path and the `iron`, `nether`, `nether-powder`,
 `stronghold`, or `expedition` stage. The client opens a copy and verifies
@@ -286,7 +398,15 @@ the care return before looking for ore. During the iron hunt,
 the controller pauses to regroup with the dog when care is due and checks
 that they stay together while looking for food nearby. If the dog gets
 separated by terrain, it can retrace dry footing from their last same-level
-contact. The surface retreat check looks for intervening solid rock when a
+contact. When the original dog is just below a safe shelf, the controller
+checks the landing and can step down to the dog's level before foraging.
+The player pursues food in short movements and checks the original dog's
+distance and height before continuing an approach or striking.
+When livestock is below the player, the controller follows surveyed dry
+footing down the slope before it attempts a direct chase.
+After a surface meal away from the quarry, the return trail can include the
+observed walk from the quarry exit to the meal. The surface retreat check
+looks for intervening solid rock when a
 creeper is well below the player. When a bed is within
 reach at night, the controller attempts sleep before sending the player to
 search for food in the dark.
@@ -297,6 +417,16 @@ object with the last observed block position as `lastSeen` and the dog's
 previous `health`. The controller seeks daylight, earns a meal, and uses
 the old sighting to look for Mushroom. The native verifier checks that
 the same living dog has recovered health beside the original owner.
+
+To replay a closed save from the wool search, provide its `source`,
+`seed`, and `owner` with a `provision` object containing the original
+`timberSite` block coordinates. The runner checks the original owner and their
+earned tools, then resumes provisioning with the copied world's inventory.
+Use the adoption stage for a short replay or the expedition stage to continue.
+If the archived player already prepared camp, include a `camp` object with
+the placed `bed` and `table` coordinates. The verifier checks both blocks and
+the earned stone pickaxe. The controller resumes at bedtime.
+This replay also records the save recovery as assisted.
 The run report's `source-build.txt` records the Git revision and working
 changes to the mod and controller sources used to launch the native client.
 
@@ -347,6 +477,7 @@ also apply the camera patch.
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-companion.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-smooth-camera.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-dragon-combat.patch"
+git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-companion-sleep.patch"
 ```
 
 With the dragon patch, a targeted entity query reports the dragon's current
@@ -367,8 +498,39 @@ plank for the first piece of iron or make charcoal for a larger batch when
 coal is scarce. Before the first quarry trip
 the controller stocks food and reserves a portion for Mushroom. It returns
 to feed the original dog when he is injured or due for a meal, and records the
-last verified feeding so the schedule survives reattachment. The server checks
-the earned iron pickaxe, bucket, shield, and original dog.
+last verified feeding so the schedule survives reattachment. With Mushroom
+nearby in daylight, it also packs one spare bed if it can make one at camp
+from carried timber and wool or a few nearby sheep. Before leaving camp or
+bringing the first ore home, it can collect two nearby field meals on safe
+footing so the player can eat while keeping one for Mushroom. On a Nether
+expedition, the player fits any harness or padded vest it can make from
+carried materials at camp, then gathers any missing gear before the portal
+trip. The server checks the earned iron pickaxe, bucket, shield, and original dog.
+
+The sleep-pose patch reads the same client flag that renders Mushroom curled
+up. Before a quarry climb, the controller can approach on checked dry blocks
+and use the normal empty-hand wake cue when the original dog is within reach.
+Run the focused nighttime check with the updated bridge JAR.
+
+```shell
+MUSHROOM_EXPEDITION_STAGE=quarry-wake \
+  sh scripts/run-mushroom-java-survival.sh /path/to/mc-agent-mcp-0.2.1-dev.jar
+```
+
+The fixture supplies a sheltered staircase and the original, already adopted
+dog. It waits for natural night sleep. The native server checks that the same
+living dog received the wake cue, remains in follow mode, and climbed to the
+entrance with the player.
+Set `MUSHROOM_EXPEDITION_QUARRY_WAKE_MID_ASCENT=1` for a longer staircase with
+Mushroom initially out of reach. The controller must wake him from a stair
+and lead him onto the surface.
+The controller packs spare sticks at the timber site if it can keep enough
+planks for the bed. A verified camp workbench and spare sticks cover a tool
+repair when there is too little carried wood for a portable table. When camp
+has no reachable wood for the quarry kit, the controller can
+revisit the timber site it found during ordinary play and bring the wood back
+with Mushroom. The checkpoint keeps the walked route to help the pair retrace
+it after a restore.
 
 Set `MUSHROOM_EXPEDITION_STAGE=quarry-iron` to replay the iron portion in a
 disposable native client. The fixture supplies the stone kit, fuel, timber
@@ -379,7 +541,28 @@ shield in the offhand, and returns to the same seated Mushroom. The server
 checks the mined ore, the player's return above the stair, the equipped
 shield, and the original dog's owner and sit order. In a longer expedition,
 the player can use its first iron for a shield and pack the furnace before
-scouting again for the rest of the kit.
+scouting again for the rest of the kit. With enough earned iron for a
+pickaxe, it can climb the existing stairs and return to camp with Mushroom
+in daylight, smelt the ore, and use the camp workbench before mining again.
+Set `MUSHROOM_EXPEDITION_QUARRY_COPPER=1` to put a copper seam across the
+opening stair and exercise cutting it with the stone pickaxe.
+If a resumed quarry trip needs a replacement pickaxe, the player can use
+the earned iron at camp before reopening the staircase.
+When the player is safely beside the workbench with the materials on hand
+and the original Mushroom is nearby and healthy, the player finishes the
+pickaxe before leaving camp again to look for food.
+Before leaving for the quarry, the player feeds Mushroom from carried food
+when a meal is due and there is a second portion to spare. The pilot can
+use rotten flesh for Mushroom and keeps it out of the player's meal choices.
+Collecting ore, crafting an upgrade, or reaching a new dry
+quarry stair renews the search's stall budget. Retracing known stairs and
+companion care alone leave that budget unchanged.
+
+Set `MUSHROOM_EXPEDITION_STAGE=quarry-care` to verify the case where regrouping
+takes a player below the entrance again. The controller climbs out, goes back
+down to feed the injured Mushroom, retraces the stairs before starting the
+camp route, and brings the same dog back to the bed. The integrated server
+checks that his meal was consumed and that he recovered health.
 
 Set `MUSHROOM_EXPEDITION_STAGE=defense` with the same runner for the focused
 native companion protection scenario. The disposable world stages an injured
@@ -395,10 +578,21 @@ that the player abandons the errand and walks away before trying melee, with
 the original dog, owner, and both mobs still at their starting health. The
 fixture stages the danger and checks the native retreat. Use a Survival run
 to verify encounters with mobile creepers and actual blasts.
+Set `MUSHROOM_EXPEDITION_DEFENSE_VISIBILITY=1` with the same stage and the
+patched bridge to test a skeleton inside melee reach behind a solid wall.
+Mining must succeed with the wall in place. Once the fixture removes the
+wall, the same skeleton must interrupt mining.
 Set `MUSHROOM_EXPEDITION_DEFENSE_DISTANT=1` to stage a stationary zombie
-fourteen blocks from the player and within striking distance of injured
-Mushroom. The first interrupt must move toward the zombie. The native
+fourteen blocks from the player and near Mushroom, who starts at nine
+health without a recent hit. The first interrupt must move toward the zombie. The native
 verifier checks kill credit and the original dog's health and ownership.
+Set `MUSHROOM_EXPEDITION_DEFENSE_EARLY=1` with this stage to stage a stationary
+zombie within three blocks of a full-health Mushroom. The player starts outside
+melee reach. The verifier requires the player to interrupt an unrelated errand,
+kill the zombie, and keep the original dog at full health.
+Set `MUSHROOM_EXPEDITION_DEFENSE_CRITICAL=1` to stage a three-health Mushroom
+and a stationary zombie about six blocks away from him. The owner must
+interrupt the errand before the zombie is within the usual defense range.
 Set `MUSHROOM_EXPEDITION_DEFENSE_BLOCKER=1` to put a second skeleton in
 the line of sight. The verifier checks that the player strikes the blocking
 skeleton first, then kills the attacker while the original dog stays alive
@@ -460,11 +654,13 @@ for the portal, a bow, 96 arrows, two filled water buckets, and the original
 living dog with the same owner at the portal room after reopening.
 
 Set `MUSHROOM_EXPEDITION_STAGE=end-kit` to replay combat preparation separately.
-The Normal Survival fixture starts with an iron sword, raw ingredients and
-nearby chickens and water. The controller hunts for the missing feather,
-crafts a bow and twelve arrows, cooks rations in a furnace, and fills a spare
-bucket. The native verifier checks the kill, crafting statistics, carried food
-and water, and the original living dog with the same owner.
+The Normal Survival fixture starts with one filled bucket, an iron sword, raw
+ingredients, and nearby chickens and water. The Nether leg needs one filled
+bucket to begin scouting. The End controller crafts a furnace, smelts iron for
+the second bucket, hunts for the missing feather, crafts a bow and twelve arrows,
+cooks rations, and fills the new bucket. The native verifier checks the kill,
+furnace and bucket crafting, iron smelting, carried food and water, and the
+original living dog with the same owner.
 
 Set `MUSHROOM_EXPEDITION_STAGE=ender-supplies` to replay the transition from
 blaze powder to an Eye of Ender. The flat Normal Survival fixture supplies an
@@ -588,6 +784,9 @@ With the duel flag and `MUSHROOM_EXPEDITION_REFUGE_ONLY=1`, the fixture
 starts an Enderman attack after the controller is ready. The controller
 uses a carried bucket to make a refuge. The server verifies the hit,
 water placement, and the original dog unharmed at camp.
+On leaving a refuge, the controller reserves any carried full bucket on
+the hotbar and selects another slot before resuming the fight. It refills
+from the refuge only when there is no full bucket left.
 In the full duel replay, the server verifies the dragon
 died, the sword shows use, and the original dog remains at shelter.
 The duel keeps a separate checkpoint with the marked mat, original dog,
@@ -606,11 +805,22 @@ the original dragon died and Mushroom is still at shelter before the
 pilot recalls him and enters the exit. The server checks both identities
 in the Overworld and again after reopening. This continuation starts
 with the equipment and world state from the crystal fixture.
-The pilot waits farther from the fountain while the dragon is healthy and
-shoots during flight. It updates its aim during the draw from observed
+In live mode, a controller hold also freezes the archived fight. The
+`live-handoff-safety` file confirms when the paused world can be handed over.
+The pilot shoots from outside the fountain during flight. While healthy,
+well fed, and on dry footing, it approaches a clear perch before breath
+spreads, even when arrows remain, and readies its melee weapon while it walks in.
+It updates its aim during the draw from observed
 movement, prefers an exposed head at close range, and records a hit
 only after the native health reading drops. An Enderman attack interrupts
-the dragon fight so the player can take cover and recover.
+the dragon fight so the player can take cover and recover. The player looks
+down and continues toward water past neutral Endermen while refilling.
+Between perches, it can refill from clear water already within reach near the
+fountain when there is no equally reachable source outside it.
+After spending its last landing bucket, the pilot interrupts its attacks.
+It looks for known water and backs away from the fountain when a source
+is unavailable. The Overworld gear check verifies both buckets are filled,
+including when a refill from stacked empties puts the full bucket elsewhere.
 
 Set `MUSHROOM_EXPEDITION_STAGE=eye-route` to replay using an Eye of Ender
 to choose a route. The disposable fixture supplies one eye, Mushroom, and
@@ -645,9 +855,18 @@ player slept inside with the door closed and woke to a living owned Mushroom
 and a Field Guide.
 
 Set `MUSHROOM_EXPEDITION_STAGE=field-sleep` to check the spare-bed route.
-The Normal Survival fixture starts after dusk with the original dog, one
-carried bed, and no nearby bed or hostile mobs. The verifier observes the
-player sleeping in the placed bed, the resulting dawn, and the same living dog.
+The Normal Survival fixture starts in daylight with the original dog, wool,
+planks, a crafting table, and two portions of food outside the player's pickup
+range. The verifier checks native food pickup and bed crafting, advances the
+clock to dusk, and checks sleep in the placed bed, the resulting dawn, and the
+same living dog.
+
+Set `MUSHROOM_EXPEDITION_STAGE=camp-return` to replay the last walk to camp.
+The native fixture holds Mushroom behind the player until the player goes
+back for him. The server verifies the initial separation beside the bed,
+the player's return to Mushroom, and both back at the bed with the same dog.
+If Mushroom lags on a return trip, the controller takes shorter walks until
+he is close again.
 
 ### Playtest bridge and server GameTests
 
@@ -757,6 +976,10 @@ brakes on the bank, and check that the same living dog rejoins once there is
 a supported route. A second quarry case starts him on the recorded isolated
 shelf. He stays there until the uphill route is lowered into supported steps,
 then walks back to the owner with his health and identity intact.
+A separate native case ignites a nearby Creeper beside a healthy Mushroom
+and verifies that he reaches safe ground without taking damage from the blast.
+The Survival walker allows ordinary snow layers over solid ground and keeps
+powder snow out of the route.
 
 Flight and airborne-reload fetch tests declare a 16×16 horizontal arena. Their
 toys at relative x8 and cliff floor through x10 extend past Fabric's default

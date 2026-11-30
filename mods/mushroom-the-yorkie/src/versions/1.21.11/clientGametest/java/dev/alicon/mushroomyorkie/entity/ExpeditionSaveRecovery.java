@@ -7,17 +7,20 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldBuilder;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 
 record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, JsonObject camp,
-		JsonObject ironProgress, JsonObject reunion) {
+		JsonObject ironProgress, JsonObject reunion, JsonObject provision, JsonObject campaign, JsonObject inventory,
+		ChunkPos dogChunk) {
 	static ExpeditionSaveRecovery read(Path manifest, Path status) throws IOException {
 		var json = JsonParser.parseString(Files.readString(manifest)).getAsJsonObject();
 		var source = Path.of(json.get("source").getAsString()).toRealPath();
@@ -25,9 +28,16 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 		if (!source.startsWith(reports) || !Files.isRegularFile(source.resolve("level.dat"))) {
 			throw new IOException("Expected an archived expedition world under " + reports);
 		}
+		var provision = json.getAsJsonObject("provision");
+		var dogPosition = json.getAsJsonArray("dogPosition");
+		if (dogPosition != null && dogPosition.size() != 3) throw new IOException("Invalid archived dog position");
+		ChunkPos dogChunk = dogPosition == null ? null : new ChunkPos(new BlockPos(
+				dogPosition.get(0).getAsInt(), dogPosition.get(1).getAsInt(), dogPosition.get(2).getAsInt()));
 		return new ExpeditionSaveRecovery(source, json.get("seed").getAsLong(),
-				UUID.fromString(json.get("owner").getAsString()), UUID.fromString(json.get("dog").getAsString()),
-				json.getAsJsonObject("camp"), json.getAsJsonObject("ironProgress"), json.getAsJsonObject("reunion"));
+				UUID.fromString(json.get("owner").getAsString()),
+				provision == null ? UUID.fromString(json.get("dog").getAsString()) : null,
+				json.getAsJsonObject("camp"), json.getAsJsonObject("ironProgress"), json.getAsJsonObject("reunion"), provision,
+				json.getAsJsonObject("campaign"), json.getAsJsonObject("inventory"), dogChunk);
 	}
 
 	TestSingleplayerContext openCopy(TestWorldBuilder builder) throws IOException {
@@ -37,6 +47,11 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 		}
 		var target = destination.getSaveDirectory();
 		Files.move(target, target.resolveSibling(target.getFileName() + "-empty"));
+		copyWorld(source, target);
+		return destination.open();
+	}
+
+	static void copyWorld(Path source, Path target) throws IOException {
 		try (var entries = Files.walk(source)) {
 			for (Path entry : entries.toList()) {
 				if (Files.isSymbolicLink(entry)) throw new IOException("Symbolic link in expedition archive: " + entry);
@@ -47,17 +62,78 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 				else Files.copy(entry, copied);
 			}
 		}
-		return destination.open();
 	}
 
-	void verifyAndWriteCheckpoint(TestSingleplayerContext world, UUID loadedOwner, Path status) throws IOException {
+	void verifyAndWriteCheckpoint(ClientGameTestContext context, TestSingleplayerContext world, UUID loadedOwner, Path status)
+			throws IOException {
+		var server = world.getServer();
+		boolean forced = dogChunk != null && dog != null && server.computeOnServer(minecraft -> {
+			var level = minecraft.overworld();
+			return level.getEntity(dog) == null && level.setChunkForced(dogChunk.x, dogChunk.z, true);
+		});
+		try {
+			if (dogChunk != null && dog != null) {
+				for (int attempt = 0; attempt < 20
+						&& !server.computeOnServer(minecraft -> minecraft.overworld().getEntity(dog) != null); attempt++) {
+					context.waitTicks(3);
+				}
+			}
+			verifyOpenedWorld(world, loadedOwner);
+		} finally {
+			if (forced) {
+				server.runOnServer(minecraft -> minecraft.overworld().setChunkForced(dogChunk.x, dogChunk.z, false));
+			}
+		}
+		var checkpoint = new JsonObject();
+		if (campaign != null) {
+			checkpoint.add("campaign", campaign);
+		} else if (provision != null) {
+			checkpoint.add("provision", provision);
+			if (camp != null) checkpoint.add("camp", camp);
+		} else {
+			checkpoint.addProperty("dog", dog.toString());
+			checkpoint.add("camp", camp);
+			if (ironProgress != null) checkpoint.add("ironProgress", ironProgress);
+		}
+		Files.writeString(status.resolveSibling("restored-checkpoint.json"), checkpoint.toString());
+	}
+
+	private void verifyOpenedWorld(TestSingleplayerContext world, UUID loadedOwner) {
 		world.getServer().runOnServer(server -> {
 			var player = server.getPlayerList().getPlayer(loadedOwner);
 			var level = server.overworld();
 			if (!owner.equals(loadedOwner) || player == null || !player.isAlive()
 					|| player.level().dimension() != Level.OVERWORLD || level.getSeed() != seed
-					|| !server.getWorldData().getLevelName().equals("Codex Expedition Survival")
-					|| player.getInventory().countItem(Items.STONE_PICKAXE) == 0
+					|| !server.getWorldData().getLevelName().equals("Codex Expedition Survival")) {
+				throw new AssertionError("The expedition archive reopened with an unexpected world or owner");
+			}
+			if (campaign != null) {
+				String phase = campaign.get("phase").getAsString();
+				if (!ExpeditionCampaignCheckpoint.PHASES.contains(phase)
+						|| !dog.toString().equals(campaign.get("dog").getAsString())
+						|| !player.getGameProfile().name().equals(campaign.get("owner").getAsString())
+						|| level.getGameTime() < campaign.get("gameTime").getAsLong()
+						|| !(level.getEntity(dog) instanceof MushroomYorkieEntity mushroom)
+						|| !mushroom.isAlive() || !mushroom.isTame() || !mushroom.isOwnedBy(player)
+						|| "nether".equals(phase) && !ExpeditionCampaignCheckpoint.readyForNether(player, mushroom)
+						|| !ExpeditionCampaignCheckpoint.inventory(player).equals(inventory)) {
+					throw new AssertionError("Expected the campaign phase, original living Mushroom, and exact saved inventory");
+				}
+				return;
+			}
+			if (provision != null) {
+				var inventory = player.getInventory();
+				boolean starterKit = camp == null && inventory.countItem(Items.WOODEN_PICKAXE) > 0
+						&& inventory.countItem(Items.WOODEN_SWORD) > 0 && inventory.countItem(Items.CRAFTING_TABLE) > 0;
+				boolean preparedCamp = camp != null && inventory.countItem(Items.STONE_PICKAXE) > 0
+						&& level.getBlockState(position("bed")).is(BlockTags.BEDS)
+						&& level.getBlockState(position("table")).is(Blocks.CRAFTING_TABLE);
+				if (!(starterKit || preparedCamp) || inventory.countItem(ModItems.FIELD_GUIDE) != 0) {
+					throw new AssertionError("Expected an archived starter kit before adopting Mushroom");
+				}
+				return;
+			}
+			if (player.getInventory().countItem(Items.STONE_PICKAXE) == 0
 					|| player.getInventory().countItem(Items.FURNACE) == 0
 					|| player.getInventory().countItem(ModItems.FIELD_GUIDE) == 0
 					|| !level.getBlockState(position("bed")).is(BlockTags.BEDS)
@@ -67,11 +143,6 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 				throw new AssertionError("The archived Survival save did not reopen with its original owner, camp, stone kit, and living Mushroom");
 			}
 		});
-		var checkpoint = new JsonObject();
-		checkpoint.addProperty("dog", dog.toString());
-		checkpoint.add("camp", camp);
-		if (ironProgress != null) checkpoint.add("ironProgress", ironProgress);
-		Files.writeString(status.resolveSibling("restored-checkpoint.json"), checkpoint.toString());
 	}
 
 	private BlockPos position(String key) {

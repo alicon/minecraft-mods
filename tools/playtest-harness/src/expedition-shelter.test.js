@@ -70,3 +70,53 @@ test('a nearby house gives the Survival run a bed before it starts hunting for w
   assert.deepEqual(await prepareAdoptionCamp(action, () => assert.fail('No bed crafting needed'),
     () => assert.fail('No animal scouting needed')), { bed, door, entrance });
 });
+
+test('an open door that blocks the walker at its hinge can be crossed on centered footing', async () => {
+  const { enterShelter } = await import('./expedition-shelter.mjs');
+  const player = { onGround: true, position: { x: 0.7, y: 64, z: 0.29 }, crosshair: { pos: door } };
+  let open = true;
+  const moves = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'go_to': return { arrived: false, reason: 'blocked by minecraft:oak_door at 1,64,0 (feet)' };
+      case 'observe': return player;
+      case 'move':
+        moves.push(args.yaw);
+        if (args.yaw === 0) player.position.z = 0.5;
+        else if (args.yaw === -90 && player.position.z === 0.5) player.position.x = 2.5;
+        return {};
+      case 'look': return {};
+      case 'interact_block':
+        assert.ok(player.position.x > 2, 'Do not close the open door while still outside');
+        open = !open;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await enterShelter(action, { door, entrance, inside }), true);
+  assert.deepEqual(moves, [0, -90]);
+  assert.equal(open, false);
+});
+
+test('a player halfway through a doorway settles before retrying a timed-out walk', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  let observations = 0;
+  let exited = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'go_to': return { arrived: false, reason: 'timed out 0.99 blocks away' };
+      case 'observe':
+        observations++;
+        return { onGround: observations > 1,
+          position: { x: exited ? 0.5 : 1.49, y: observations === 1 ? 64.97 : 64, z: 0.54 } };
+      case 'move':
+        assert.ok(observations > 1);
+        assert.equal(args.yaw, 90);
+        exited = true;
+        return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await leaveShelter(action, { door, entrance }), true);
+  assert.ok(exited);
+});

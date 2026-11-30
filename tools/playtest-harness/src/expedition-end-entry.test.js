@@ -89,6 +89,21 @@ test('End entry requires all nine vanilla portal blocks when deciding if it can 
   assert.equal(findEndRing([...frame, ...dryFloor, ...portal], player).lit, true);
 });
 
+test('starter timber recovery remembers a surviving grove after the first tree is spent', async () => {
+  const { observedTimberAnchor } = await import('./expedition-eye-route.mjs');
+  const observed = positions => ({ action: 'scan_blocks', observation: {
+    matches: [{ name: 'minecraft:oak_log', positions }],
+  } });
+  const cut = pos => ({ action: 'break_block', args: { pos }, observation: { broken: true } });
+  const solitary = [[24, 69, 66], [24, 70, 66], [24, 71, 66], [24, 72, 66]];
+  const grove = [[42, 79, 10], [42, 80, 10], [42, 81, 10]];
+  const missing = [[30, 70, 49], [30, 71, 49], [30, 72, 49]];
+  const trace = [observed([...grove, ...missing]), cut(missing[1]), observed(solitary), ...solitary.map(cut)]
+    .map(row => JSON.stringify(row)).join('\n') + '\n{';
+  assert.deepEqual(observedTimberAnchor(trace, [24, 69, 64]), grove[0]);
+  assert.equal(observedTimberAnchor(trace, [0, 69, 180]), undefined);
+});
+
 test('the ore return trail contains grounded outbound observations and ends at the first ore pickup', async () => {
   const { campOutboundTrail } = await import('./expedition-eye-route.mjs');
   const home = [0, 64, 0];
@@ -101,6 +116,8 @@ test('the ore return trail contains grounded outbound observations and ends at t
   const waypoints = [[0, 64, 0], [6, 64, 0], [13, 64, 0]];
   assert.deepEqual(campOutboundTrail(trace, home, { beforeIron: true }), waypoints);
   assert.deepEqual(campOutboundTrail(trace, home), [...waypoints, [88, 64, 0]]);
+  assert.deepEqual(campOutboundTrail(trace, home, { beforeIron: true, through: [13, 64, 0] }), waypoints);
+  assert.deepEqual(campOutboundTrail(trace, home, { beforeIron: true, through: [88, 64, 0] }), []);
 });
 
 test('the camp return drops quarry excursions when the player revisits the same ground', async () => {
@@ -115,6 +132,26 @@ test('the camp return drops quarry excursions when the player revisits the same 
     observation: { onGround: true, dimension: 'minecraft:overworld', position: { x, y, z } },
   }));
   assert.deepEqual(campOutboundTrail(rows.join('\n') + '\n', bed), [bed, [-66, 73, -73], surface, last]);
+});
+
+test('the care return preserves the dry trail from the quarry exit to the meal', async () => {
+  const { campOutboundTrail } = await import('./expedition-eye-route.mjs');
+  const bed = [0, 64, 0];
+  const approach = [6, 64, 0];
+  const entrance = [12, 64, 0];
+  const mine = [12, 56, 0];
+  const surface = [12, 64, 8];
+  const meal = [18, 66, 8];
+  const rows = [bed, approach, entrance, mine, entrance, surface, meal, bed, [0, 70, 9]].map(([x, y, z]) => JSON.stringify({
+    action: 'observe',
+    observation: { onGround: true, dimension: 'minecraft:overworld', position: { x, y, z } },
+  }));
+  const trace = rows.slice(0, 7).join('\n') + '\n';
+  assert.deepEqual(campOutboundTrail(trace, bed, { through: entrance }), [bed, approach, entrance]);
+  assert.deepEqual(campOutboundTrail(trace, bed, { through: entrance, continuePast: true }),
+    [bed, approach, entrance, surface, meal]);
+  assert.deepEqual(campOutboundTrail(rows.join('\n') + '\n', bed, { through: entrance, continuePast: true }),
+    [bed, approach, entrance], 'A later outing from camp cannot be joined to the original quarry route');
 });
 
 test('a regroup trail starts from the last same-level contact with the original dog', async () => {
@@ -344,10 +381,272 @@ test('an unfinished care return reaches the bed with an injured dog even without
       returned = await returnToCampWithCompanion(action, 'original', bed, [], { report: () => {} });
     },
   });
-  assert.equal(walkLimit, 40);
+  assert.ok(walkLimit < 40, 'The player should take shorter steps with an injured dog');
   assert.equal(returned.dog.uuid, 'original');
   assert.equal(returned.dog.health, 4);
   assert.ok(Math.abs(returned.owner.position.x - 0.5) <= 4);
+});
+
+test('an iron return lets a healthy nearby Mushroom catch up before walking farther from camp', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const bed = [20, 64, 0];
+  const ground = Array.from({ length: 41 }, (_, x) => cell(x - 20, 63, 0, 'grass_block'));
+  let position = { x: 0.5, y: 64, z: 0.5 };
+  let caughtUp = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20, food: 19,
+        position, timeOfDay: 8_000, gameTime: 8_000 };
+      case 'get_entities': {
+        if (args.radius === 24) caughtUp = true;
+        const dogX = caughtUp ? position.x - 2 : -11.5;
+        return { entities: [{ uuid: 'original', health: 12, distance: position.x - dogX, pos: [dogX, 64, 0.5] }] };
+      }
+      case 'get_blocks': return { cells: ground };
+      case 'go_to':
+        assert.ok(caughtUp && args.pos[0] > position.x, 'The player walked away from camp to chase a nearby dog');
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true, position: args.pos };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const result = await returnToCampWithCompanion(action, 'original', bed, [], { report: async () => {} });
+  assert.equal(result.dog.uuid, 'original');
+  assert.ok(caughtUp);
+});
+
+test('an exhausted dry return with the original dog is eligible for checkpoint recovery', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const { ExpeditionStall } = await import('./expedition-checkpoint.mjs');
+  const dog = { uuid: 'original', pos: [-58.5, 75, 225.5], distance: 1.4, health: 12 };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20, food: 20,
+    timeOfDay: 9600, gameTime: 33600, position: { x: -59.5, y: 75, z: 226.5 } };
+  const action = async name => {
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities: [dog] };
+    if (name === 'get_blocks') return { cells: [cell(-60, 74, 226, 'stone')] };
+    assert.fail(`Unexpected action ${name}`);
+  };
+  const bed = [-103, 78, 183];
+  await assert.rejects(returnToCampWithCompanion(action, dog.uuid, bed),
+    error => error instanceof ExpeditionStall && /dry route back to the expedition bed/.test(error.message));
+  assert.equal(await returnToCampWithCompanion(action, dog.uuid, bed, [], { optionalDestination: true }), null);
+});
+
+test('after Mushroom catches up partway, the next return walk is shorter', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const ground = Array.from({ length: 80 }, (_, x) => cell(x - 40, 63, 0, 'grass_block'));
+  const finish = new Error('First walk after Mushroom caught up');
+  let caughtUp = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+        health: 20, food: 20, timeOfDay: 2_000, gameTime: 2_000, position: { x: 0.5, y: 64, z: 0.5 } };
+      case 'get_entities': {
+        if (args.radius === 24) caughtUp = true;
+        const distance = caughtUp ? 8 : 12;
+        return { entities: [{ uuid: 'original', pos: [0.5 - distance, 64, 0.5], health: 12, distance }] };
+      }
+      case 'get_blocks': return { cells: ground };
+      case 'go_to':
+        assert.ok(caughtUp, 'The player moved before waiting for Mushroom');
+        assert.ok(args.maxTicks < 40, 'The player immediately took another full-length walk');
+        throw finish;
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await assert.rejects(returnToCampWithCompanion(action, 'original', [32, 64, 0], [], { report: async () => {} }),
+    error => error === finish);
+});
+
+test('the final approach stays slow after Mushroom catches up at a camp ledge', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const ground = Array.from({ length: 45 }, (_, i) => cell(i - 20, 63, 0, 'grass_block'));
+  const finish = new Error('First paired step toward camp');
+  let caughtUp = false;
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+      health: 20, food: 20, timeOfDay: 2_000, gameTime: 2_000, position: { x: 0.5, y: 64, z: 0.5 } };
+    if (name === 'get_entities') {
+      if (args.radius === 24) caughtUp = true;
+      const distance = caughtUp ? 3 : 12;
+      return { entities: [{ uuid: 'original', pos: [0.5 - distance, 64, 0.5], health: 12, distance }] };
+    }
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'go_to') {
+      assert.ok(caughtUp);
+      assert.ok(args.pos[0] > 0, 'The return took a step away from camp');
+      assert.ok(args.maxTicks <= 12, `Took another ${args.maxTicks}-tick walk after catching up beside camp`);
+      throw finish;
+    }
+    assert.fail(`Unexpected action ${name}`);
+  };
+  await assert.rejects(returnToCampWithCompanion(action, 'original', [13, 64, 0], [], { report: () => {} }),
+    error => error === finish);
+});
+
+test('arriving at the bed checks for a dog that stalled during the last walk', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const ground = Array.from({ length: 35 }, (_, x) => cell(x - 3, 63, 0, 'grass_block'));
+  let position = { x: 10.5, y: 64, z: 0.5 };
+  let separatedAtBed = false;
+  let helpedDog = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
+        position, health: 20, food: 19, timeOfDay: 2_000, gameTime: 2_000 };
+      case 'get_entities': {
+        const dogX = separatedAtBed && !helpedDog ? 15.5 : position.x + 1;
+        return { entities: [{ uuid: 'original', pos: [dogX, 64, 0.5], health: 12,
+          distance: Math.abs(position.x - dogX) }] };
+      }
+      case 'get_blocks': return { cells: ground };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        if (position.x <= 4.5) separatedAtBed = true;
+        if (separatedAtBed && position.x >= 9.5) helpedDog = true;
+        return { arrived: true, position: args.pos };
+      }
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const returned = await returnToCampWithCompanion(action, 'original', [0, 64, 0], [], { report: async () => {} });
+  assert.ok(helpedDog, 'The player never went back for Mushroom');
+  assert.equal(returned.dog.uuid, 'original');
+  assert.ok(returned.owner.position.x <= 4.5);
+});
+
+test('a hungry injured Mushroom without a meal brings the safe camp walk forward before dawn', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20, food: 18,
+    gameTime: 95_870, timeOfDay: 21_870, position: { x: 43.5, y: 72, z: 228.5 }, threats: [] };
+  const dog = { uuid: 'original', distance: 0.8, health: 5.5, pos: [43.5, 72, 227.7] };
+  const bed = [-7, 78, 156];
+  const leftForFood = new Error('The return resumed before dawn');
+  const keptCover = new Error('An active threat made the route unsafe');
+  const ground = Array.from({ length: 19 }, (_, x) =>
+    Array.from({ length: 19 }, (_, z) => cell(x + 34, 71, z + 219, 'grass_block'))).flat();
+  for (const threats of [[], [{ type: 'minecraft:skeleton', distance: 12, pos: [31, 72, 228] }]]) {
+    let leaving = false;
+    const action = async (name, args) => {
+      if (name === 'observe') return { ...player, threats };
+      if (name === 'get_entities') return { entities: [dog] };
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'get_blocks') {
+        if (threats.length) {
+          assert.equal(leaving, false);
+          throw keptCover;
+        }
+        assert.ok(leaving, 'Still checking places to wait without a meal for Mushroom');
+        return { cells: ground };
+      }
+      if (name === 'go_to') {
+        const [x, , z] = args.pos;
+        assert.ok(Math.hypot(x - bed[0], z - bed[2]) < Math.hypot(43 - bed[0], 228 - bed[2]));
+        throw leftForFood;
+      }
+      assert.fail(`Unexpected ${name}`);
+    };
+    const report = message => { leaving ||= message.includes('before dawn to find food'); };
+    await assert.rejects(returnToCampWithCompanion(action, dog.uuid, bed, [], { report }),
+      error => error === (threats.length ? keptCover : leftForFood));
+  }
+});
+
+test('the replacement kit brings wood and the original Mushroom back from the known timber site', async () => {
+  const { restockQuarryWood } = await import('./expedition-eye-route.mjs');
+  const bed = [0, 64, 0];
+  const timberSite = [-70, 64, 0];
+  const tree = [-71, 64, 0];
+  const ground = Array.from({ length: 82 }, (_, x) => cell(x - 77, 63, 0, 'grass_block'));
+  let position = { x: 0.5, y: 64, z: 0.5 };
+  let aimed;
+  let cut = false;
+  let collected = false;
+  let planks = 1;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
+        position, health: 20, food: 19, timeOfDay: 2_000, gameTime: 2_000,
+        crosshair: aimed ? { pos: aimed, block: 'minecraft:oak_log' } : undefined };
+      case 'get_inventory':
+        return { slots: [{ id: 'minecraft:oak_planks', count: planks, slot: 0 },
+          ...(collected && planks === 1 ? [{ id: 'minecraft:oak_log', count: 1, slot: 1 }] : [])] };
+      case 'get_entities':
+        if (args.type === 'item') return { entities: [{ id: 19, item: { id: 'minecraft:oak_log' }, pos: tree }] };
+        return { entities: [{ uuid: 'original', pos: [position.x + 1, position.y, position.z], health: 12, distance: 1 }] };
+      case 'get_blocks': return { cells: ground };
+      case 'scan_blocks':
+        return { matches: !cut && Math.abs(position.x - tree[0]) <= args.radius
+          ? [{ name: 'minecraft:oak_log', positions: [tree] }] : [] };
+      case 'go_to': {
+        const [, y, z] = args.pos ?? tree;
+        position = { x: (args.pos ?? tree)[0] + 0.5, y, z: z + 0.5 };
+        if (args.entityId === 19) collected = true;
+        return { arrived: true, position: args.pos ?? tree };
+      }
+      case 'look': aimed = args.at; return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, tree);
+        cut = true;
+        return { broken: true };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const craft = async (item, amount) => {
+    assert.equal(item, 'minecraft:oak_planks');
+    assert.ok(collected);
+    planks += amount;
+  };
+  assert.equal(await restockQuarryWood(action, craft, {
+    dog: 'original', bed, timberSite, planks: 2, readTrace: async () => '', report: async () => {},
+  }), true);
+  assert.ok(collected);
+  assert.ok(Math.abs(position.x - 0.5) <= 4, 'The player did not bring the wood back to the workbench');
+});
+
+test('a care return chooses another climb after the first ledge separates Mushroom', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const bed = [26, 67, 0];
+  const ground = [
+    cell(0, 63, 0, 'stone'), cell(1, 64, 0, 'stone'), cell(2, 65, 0, 'stone'), cell(3, 66, 0, 'stone'),
+    cell(4, 66, 0, 'stone'), cell(5, 66, 0, 'stone'),
+    cell(0, 63, 1, 'stone'), cell(0, 63, 2, 'stone'),
+    ...Array.from({ length: 27 }, (_, x) => cell(x, Math.max(63, Math.min(66, x + 49)), -1, 'stone')),
+  ];
+  let position = { x: 0.5, y: 64, z: 0.5 };
+  let highLedgeVisits = 0;
+  let pairedRoute = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+        food: 20, position, timeOfDay: 3_000, gameTime: 3_000 };
+      case 'get_entities': {
+        const pos = pairedRoute ? [position.x - 1, position.y, position.z] : [0.5, 62, 2.5];
+        return { entities: [{ uuid: 'original', health: 12, pos,
+          distance: Math.hypot(position.x - pos[0], position.y - pos[1], position.z - pos[2]) }] };
+      }
+      case 'get_blocks': return { cells: ground };
+      case 'go_to': {
+        const [x, y, z] = args.pos;
+        if (z === 0 && y === 67) {
+          assert.equal(++highLedgeVisits, 1, 'The controller repeated the same climb while Mushroom stayed below');
+        }
+        if (z === -1) {
+          assert.equal(highLedgeVisits, 1, 'The first climb must separate the dog before trying the alternate route');
+          pairedRoute = true;
+        }
+        position = { x: x + 0.5, y, z: z + 0.5 };
+        return { arrived: true, position: [position.x, y, position.z] };
+      }
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const result = await returnToCampWithCompanion(action, 'original', bed, [], { report: async () => {} });
+  assert.ok(pairedRoute);
+  assert.equal(result.dog.uuid, 'original');
+  assert.equal(result.dog.health, 12);
 });
 
 test('a nighttime care return turns back to an injured dog beyond the ordinary survey radius', async () => {

@@ -1,5 +1,6 @@
 package dev.alicon.mushroomyorkie;
 
+import dev.alicon.mushroomyorkie.entity.MushroomExpeditionFooting;
 import dev.alicon.mushroomyorkie.entity.MushroomYorkieEntity;
 import java.util.List;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents;
@@ -17,9 +18,11 @@ final class MushroomOwnerTravelHandler {
 
 	private static void afterPlayerChangeWorld(ServerPlayer player, ServerLevel origin, ServerLevel destination) {
 		for (MushroomYorkieEntity yorkie : followingYorkies(player, origin)) {
+			var landing = MushroomExpeditionFooting.findOwnerTravelLanding(destination, yorkie, player.blockPosition());
+			if (landing == null) continue;
 			// The destination entity inherits this timer and can leave the portal before it can send him back.
 			yorkie.setPortalCooldown();
-			MushroomOwnerTravelPlatform.teleportFollowingYorkie(yorkie, destination, player);
+			MushroomOwnerTravelPlatform.teleportFollowingYorkie(yorkie, destination, player, landing);
 		}
 	}
 

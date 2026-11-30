@@ -17,6 +17,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldBuilder;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.client.gui.screens.WinScreen;
 import net.minecraft.core.BlockPos;
@@ -55,7 +56,15 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			throw new AssertionError("Set MUSHROOM_EXPEDITION_STATUS to a new absolute run status path");
 		}
 		Path status = Path.of(statusPath);
+		context.runOnClient(client -> {
+			// The test's integrated server tick follows the client frame loop.
+			client.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
+			client.options.framerateLimit().set(30);
+		});
 		boolean live = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE"));
+		boolean checkpoints = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CHECKPOINTS"));
+		var campaignCheckpoints = checkpoints ? new ExpeditionCampaignCheckpoint() : null;
+		var campRecall = new ExpeditionCampRecall(status.getParent());
 		String seed = System.getenv("MUSHROOM_EXPEDITION_SEED");
 		String spawnRadius = System.getenv("MUSHROOM_EXPEDITION_SPAWN_RADIUS");
 		String requestedStage = System.getenv("MUSHROOM_EXPEDITION_STAGE");
@@ -76,7 +85,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			case "stronghold" -> STRONGHOLD_WINDOW_TICKS;
 			case "expedition" -> COMPLETE_WINDOW_TICKS;
 			case "end-kit", "defense", "feeding", "portal", "nether-supplies", "nether-distant-supplies", "shelter", "field-sleep", "equipment", "end-entry", "end-camp", "end-camp-route", "end-crystal", "generated-end-crystals",
-					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "end-return", "reunion" -> 0;
+					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "quarry-care", "quarry-wake", "camp-return", "end-return", "reunion", "handoff-safety" -> 0;
 			default -> throw new AssertionError("Unknown expedition stage " + stage);
 		};
 		TestWorldSave save;
@@ -89,8 +98,10 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		var companionDeath = new AtomicReference<String>();
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damage, blocked) -> {
 			if (damage > 0 && !blocked && entity instanceof MushroomYorkieEntity dog && dog.getUUID().equals(originalDog.get())) {
-				System.out.printf("Expedition companion hurt: dog=%s source=%s amount=%.2f health=%.2f dimension=%s pos=%s%n",
-						dog.getUUID(), source.getMsgId(), damage, dog.getHealth(), dog.level().dimension().identifier(), dog.blockPosition());
+				var attacker = source.getEntity();
+				System.out.printf("Expedition companion hurt: dog=%s source=%s amount=%.2f health=%.2f dimension=%s pos=%s attacker=%s%n",
+						dog.getUUID(), source.getMsgId(), damage, dog.getHealth(), dog.level().dimension().identifier(), dog.blockPosition(),
+						attacker == null ? "none" : attacker.getType().builtInRegistryHolder().key().identifier());
 			}
 		});
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
@@ -112,7 +123,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		if (endReturn) {
 			if (recovery == null) throw new AssertionError("The End return requires a closed crystal-stage save");
 			try {
-				ExpeditionEndReturnClientScenario.run(context, builder, recovery, status);
+				ExpeditionEndReturnClientScenario.run(context, builder, recovery, status, live);
 			} catch (IOException failure) {
 				throw new UncheckedIOException(failure);
 			}
@@ -131,6 +142,14 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			world.getClientWorld().waitForChunksRender();
 			save = world.getWorldSave();
 			ownerId = context.computeOnClient(client -> client.player.getUUID());
+			var ownerDeath = new AtomicReference<String>();
+			if (checkpoints && !live) {
+				ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+					if (entity instanceof ServerPlayer player && player.getUUID().equals(ownerId)) {
+						ownerDeath.set(source.getLocalizedDeathMessage(player).getString());
+					}
+				});
+			}
 			var server = world.getServer();
 			server.runOnServer(minecraft -> {
 				var owner = minecraft.getPlayerList().getPlayer(ownerId);
@@ -143,10 +162,16 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						minecraft.overworld().getSeed(), minecraft.getWorldData().getLevelName(), ownerId);
 			});
 			try {
+				if ("handoff-safety".equals(stage)) {
+					verifyHandoffSafety(context, server, ownerId, status);
+					return;
+				}
 				if (recovery != null) {
-					recovery.verifyAndWriteCheckpoint(world, ownerId, status);
+					recovery.verifyAndWriteCheckpoint(context, world, ownerId, status);
 					originalDog.set(recovery.dog());
-					System.out.printf("Expedition restored at iron: dog=%s owner=%s%n", recovery.dog(), ownerId);
+					System.out.printf("Expedition restored at %s: dog=%s owner=%s%n",
+							recovery.campaign() != null ? recovery.campaign().get("phase").getAsString()
+								: recovery.provision() == null ? "iron" : "provision", recovery.dog(), ownerId);
 				}
 				if ("defense".equals(stage)) {
 					ExpeditionCompanionClientScenario.run(context, server, ownerId, status);
@@ -167,6 +192,10 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				}
 				if ("field-sleep".equals(stage)) {
 					ExpeditionShelterClientScenario.runFieldSleep(context, server, ownerId, status);
+					return;
+				}
+				if ("camp-return".equals(stage)) {
+					ExpeditionCampReturnClientScenario.run(context, server, ownerId, status);
 					return;
 				}
 				if ("equipment".equals(stage)) {
@@ -208,18 +237,32 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 					ExpeditionIronClientScenario.run(context, server, ownerId, status);
 					return;
 				}
+				if ("quarry-wake".equals(stage)) {
+					ExpeditionIronClientScenario.runWakeReturn(context, server, ownerId, status);
+					return;
+				}
+				if ("quarry-care".equals(stage)) {
+					ExpeditionIronClientScenario.runCareReturn(context, server, ownerId, status);
+					return;
+				}
 				Files.writeString(status, "ready", StandardOpenOption.CREATE_NEW);
 				boolean passed = false;
 				boolean verifiedEndVictory = false;
-				boolean frozenForHandoff = false;
+				String handoff = "running";
 				Path handoffState = status.resolveSibling("live-handoff-safety");
 				if (live) Files.writeString(handoffState, "running");
-				for (int elapsed = 0; elapsed < windowTicks; elapsed += 10) {
+				for (int elapsed = 0; elapsed < windowTicks; elapsed += "frozen".equals(handoff) ? 0 : 10) {
 					String dogLoss = companionDeath.get();
 					if (dogLoss != null) {
+						if (checkpoints) Files.writeString(status.resolveSibling("companion-loss"), dogLoss);
 						throw new AssertionError("Expedition lost the original companion: " + dogLoss);
 					}
 					String result = Files.readString(status);
+					String playerDeath = ownerDeath.get();
+					if (playerDeath != null) {
+						Files.writeString(status.resolveSibling("owner-death"), playerDeath);
+						throw new AssertionError("The Survival player died: " + playerDeath);
+					}
 					if ("failed".equals(result)) {
 						throw new AssertionError("The Survival controller reported a failure. See its action trace.");
 					}
@@ -243,11 +286,8 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						System.out.println("Expedition Survival owner respawned in the same save");
 						continue;
 					}
-					if (live && frozenForHandoff != "held".equals(result)) {
-						frozenForHandoff = "held".equals(result);
-						boolean freeze = frozenForHandoff;
-						server.runOnServer(minecraft -> minecraft.tickRateManager().setFrozen(freeze));
-						Files.writeString(handoffState, freeze ? "frozen" : "running");
+					if (live) {
+						handoff = updateHandoff(server, ownerId, handoffState, handoff, "held".equals(result));
 					}
 					if (full && !verifiedEndVictory && "victory".equals(result)) {
 						verifyExpeditionVictory(server, ownerId, originalDog.get(), originalDragon.get());
@@ -348,9 +388,18 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						passed = true;
 						break;
 					}
+					if ("ready".equals(result)) campRecall.observe(server, ownerId, originalDog.get());
+					if (campaignCheckpoints != null && "ready".equals(result)) {
+						ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
+						campaignCheckpoints.service(server, ownerId, originalDog.get(), save.getSaveDirectory(),
+								status.getParent(), stage);
+					}
 					context.waitTicks(10);
 				}
 				if (!passed) {
+					if (checkpoints && !live) {
+						Files.writeString(status.resolveSibling("gameplay-stall"), "The Survival stage exhausted its native time window");
+					}
 					throw new AssertionError("The Survival controller did not finish the selected stage within its window");
 				}
 			} catch (AssertionError failure) {
@@ -396,15 +445,83 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		}
 	}
 
+	static String updateHandoff(TestServerContext server, UUID ownerId, Path path, String previous, boolean hold)
+			throws IOException {
+		if (!hold && "running".equals(previous)) return previous;
+		String state = server.computeOnServer(minecraft -> {
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			// Vanilla tick freeze keeps ticking the active player, including air and fire.
+			boolean safe = hold && owner != null && owner.isAlive() && owner.onGround() && !owner.isPassenger()
+					&& !owner.isInWater() && !owner.isInLava() && !owner.isOnFire()
+					&& owner.getAirSupply() >= owner.getMaxAirSupply();
+			boolean wasFrozen = "frozen".equals(previous);
+			if (wasFrozen != safe) minecraft.tickRateManager().setFrozen(safe);
+			return safe ? "frozen" : hold ? "unsafe" : "running";
+		});
+		if (!state.equals(previous)) Files.writeString(path, state);
+		return state;
+	}
+
+	private static void verifyHandoffSafety(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status) throws IOException {
+		Path handoff = status.resolveSibling("live-handoff-safety");
+		var dry = server.computeOnServer(minecraft -> {
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			var pool = owner.blockPosition().above(7);
+			var landing = pool.east(7);
+			for (BlockPos pos : BlockPos.betweenClosed(pool.offset(-1, -1, -1), pool.offset(1, 2, 1))) {
+				owner.level().setBlockAndUpdate(pos, (pos.getY() < pool.getY() ? Blocks.STONE : Blocks.WATER).defaultBlockState());
+			}
+			owner.level().setBlockAndUpdate(landing.below(), Blocks.STONE.defaultBlockState());
+			owner.level().setBlockAndUpdate(landing, Blocks.AIR.defaultBlockState());
+			owner.level().setBlockAndUpdate(landing.above(), Blocks.AIR.defaultBlockState());
+			owner.teleportTo(pool.getX() + 0.5, pool.getY(), pool.getZ() + 0.5);
+			return landing;
+		});
+		context.waitTicks(12);
+		if (!server.computeOnServer(minecraft -> {
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			return owner.isInWater() && owner.getAirSupply() < owner.getMaxAirSupply();
+		})) {
+			throw new AssertionError("Expected ordinary Survival air loss before requesting the handoff");
+		}
+		String state = updateHandoff(server, ownerId, handoff, "running", true);
+		if (!"unsafe".equals(state) || !"unsafe".equals(Files.readString(handoff))) {
+			throw new AssertionError("The live handoff accepted a submerged owner");
+		}
+		server.runOnServer(minecraft -> minecraft.getPlayerList().getPlayer(ownerId)
+				.teleportTo(dry.getX() + 0.5, dry.getY(), dry.getZ() + 0.5));
+		context.waitTicks(30);
+		state = updateHandoff(server, ownerId, handoff, state, true);
+		if (!"frozen".equals(state) || !"frozen".equals(Files.readString(handoff))) {
+			throw new AssertionError("The live handoff did not accept the safe shore");
+		}
+		long clock = server.computeOnServer(minecraft -> minecraft.overworld().getGameTime());
+		context.waitTicks(10);
+		if (server.computeOnServer(minecraft -> minecraft.overworld().getGameTime()) != clock) {
+			throw new AssertionError("The safe handoff did not hold the world clock");
+		}
+		updateHandoff(server, ownerId, handoff, state, false);
+		Files.writeString(status, "finished");
+		System.out.println("Expedition handoff refused a submerged player and held the same player on dry ground");
+	}
+
 	private static ExpeditionSaveRecovery recoveryFromManifest(Path status, String stage) {
 		String manifest = System.getenv("MUSHROOM_EXPEDITION_RESTORE_MANIFEST");
 		if (manifest == null) return null;
-		if (!"iron".equals(stage) && !"nether".equals(stage) && !"nether-powder".equals(stage)
+		if (!"adoption".equals(stage) && !"stone".equals(stage) && !"iron".equals(stage) && !"nether".equals(stage) && !"nether-powder".equals(stage)
 				&& !"stronghold".equals(stage) && !"expedition".equals(stage) && !"end-return".equals(stage) && !"reunion".equals(stage)) {
 			throw new AssertionError("The selected stage does not accept an archived save");
 		}
 		try {
-			return ExpeditionSaveRecovery.read(Path.of(manifest), status);
+			var recovery = ExpeditionSaveRecovery.read(Path.of(manifest), status);
+			if (recovery.campaign() != null && !stage.equals(recovery.campaign().get("stage").getAsString())
+					|| recovery.provision() != null && ("end-return".equals(stage) || "reunion".equals(stage))
+					|| recovery.campaign() == null && recovery.provision() == null
+						&& ("adoption".equals(stage) || "stone".equals(stage))) {
+				throw new AssertionError("The expedition archive phase is incompatible with the selected stage");
+			}
+			return recovery;
 		} catch (IOException failure) {
 			throw new UncheckedIOException(failure);
 		}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { hasDrySupport } from './expedition-navigation.mjs';
-import { mineVisible, retreatFromNearbyMob, sleepNearby, stepOut } from './expedition-home.mjs';
+import { mineVisible, retreatFromNearbyMob, settleOnDryStep, sleepNearby, stepOut } from './expedition-home.mjs';
 
 const OBSIDIAN = 'minecraft:obsidian';
 const PORTAL = 'minecraft:nether_portal';
@@ -174,11 +174,36 @@ async function walk(action, pos) {
   assert.ok(walk?.arrived, `Could not safely walk to ${pos}: ${walk?.reason ?? 'interrupted'}`);
 }
 
+async function walkToPortalLanding(action, pos) {
+  await walk(action, pos);
+  if (await settleOnDryStep(action, pos, setTimeout, true)) return;
+
+  // The walker can report horizontal arrival while the player still has momentum.
+  const [x, y, z] = pos;
+  const terrain = await action('get_blocks', { center: pos, size: [1, 3, 1], format: 'json' });
+  const blockAt = height => terrain?.cells?.find(cell => cell.x === x && cell.y === height && cell.z === z)?.b;
+  const gap = height => !blockAt(height) || AIR.test(blockAt(height));
+  if (terrain?.cells && !terrain.stats?.unloadedChunks && hasDrySupport(blockAt(y - 1)) && gap(y) && gap(y + 1)) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const player = await action('observe');
+      if (!player?.inWorld || !player.onGround || player.dead || player.inWater || player.onFire || player.health < 8) break;
+      const dx = x + 0.5 - player.position.x;
+      const dz = z + 0.5 - player.position.z;
+      const [px, py, pz] = feet(player);
+      if (py !== y || Math.abs(px - x) + Math.abs(pz - z) > 1 || Math.hypot(dx, dz) > 1.25) break;
+      await action('move', { forward: true, sneak: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 7 });
+      if (await settleOnDryStep(action, pos, setTimeout, true)) return;
+    }
+  }
+  throw new Error(`Could not settle on the dry Nether portal landing at ${pos}`);
+}
+
 export async function netherRoundTrip(action, uuid, hold, prepare, startDimension = OVERWORLD, workInNether) {
+  let entrance;
   if (startDimension === OVERWORLD) {
     await withCompanion(action, OVERWORLD, uuid);
     const { frame, lighter } = await prepare();
-    await walk(action, frame.landing);
+    await walkToPortalLanding(action, frame.landing);
     if (frame.missing.length) {
       await hold(action, OBSIDIAN);
       for (const pos of frame.missing) {
@@ -195,19 +220,25 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
         return lit?.cells.some(cell => cell.b === PORTAL);
       }, 'The obsidian frame did not light as a native Nether portal');
     }
-    await walk(action, frame.opening);
+    entrance = frame.opening;
   }
+  // The native bridge classifies even unprovoked zombified piglins as hostile.
+  // Keep automatic attacks quiet until the original dog is home with the player.
+  const { autoDefend, chargeRanged } = await action('set_reflexes');
+  await action('set_reflexes', { autoDefend: false, chargeRanged: false });
+  if (entrance) await walk(action, entrance);
   const arrived = await withCompanion(action, NETHER, uuid);
   const exit = await nearbyFrame(action, arrived);
   assert.ok(exit?.lit, 'Could not find the return portal with a dry landing');
-  await walk(action, exit.landing);
+  await walkToPortalLanding(action, exit.landing);
   const { gameTime } = await action('observe');
   await waitFor(action, player => player.dimension === NETHER && player.gameTime >= gameTime + 320,
     'The Nether portal cooldown did not clear on dry ground');
   if (workInNether) {
     await workInNether(exit);
-    await walk(action, exit.landing);
+    await walkToPortalLanding(action, exit.landing);
   }
   await walk(action, exit.opening);
   await withCompanion(action, OVERWORLD, uuid);
+  await action('set_reflexes', { autoDefend, chargeRanged });
 }

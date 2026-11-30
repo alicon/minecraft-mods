@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
+import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import {
-  careReturnNeedsCover, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, regroupExpeditionCompanion,
-  retreatFromNearbyMob, spareExpeditionMeal, stepOut, waitForDaylightRecovery,
+  careReturnNeedsCover, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, forageExpeditionMeal, hold, regroupExpeditionCompanion,
+  retreatFromNearbyMob, spareExpeditionMeal, stepOut, waitForDaylightRecovery, waitForForagingCompanion,
 } from './expedition-home.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
 
@@ -94,7 +95,10 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health >= 8 && player.dimension === OVERWORLD,
       'Stronghold scouting became unsafe');
-    if (player.onGround && arrived(player.position)) return player.position;
+    if (player.onGround && arrived(player.position)) {
+      if (travel.atCamp?.(player.position) && await travel.protectCompanion?.(player, { distance: 6, regroupOnly: true })) continue;
+      return player.position;
+    }
     if (step === maxSteps) break;
     if (!player.onGround) {
       await setTimeout(150);
@@ -132,6 +136,8 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
         continue;
       }
     }
+    const walkTicks = travel.walkTicks?.() ?? 90;
+    const stayNear = travel.stayNear?.();
     const remaining = horizontalDistance(player.position, target);
     const camp = travel.camp;
     if (camp && horizontalDistance(player.position, camp) <= 24 && Math.abs(player.position.y - camp.y) <= 8) {
@@ -141,7 +147,7 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
       const center = [Math.floor((camp.x + x) / 2), Math.floor((camp.y + y) / 2), Math.floor((camp.z + z) / 2)];
       const volume = await action('get_blocks', { center, size: [35, 15, 35], format: 'json' });
       if (volume && await stepOut(action, player, travel.visited, undefined, 'elevation', travel.rejected,
-        undefined, undefined, travel.careReturn ? 40 : 90, { volume, exactTargets: travel.campTiles })) {
+        undefined, undefined, walkTicks, { volume, exactTargets: travel.campTiles, stayNear })) {
         blockedSteps = 0;
         continue;
       }
@@ -176,7 +182,7 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     const ground = preferUphill ? 'uphill' : approachKnownHeight ? 'elevation' : 'surface';
     const walked = await stepOut(action, player, travel.visited, [
       Math.floor(destination.x), Math.floor(approachKnownHeight ? target.y : player.position.y), Math.floor(destination.z),
-    ], ground, travel.rejected, undefined, undefined, travel.careReturn ? 40 : 90);
+    ], ground, travel.rejected, undefined, undefined, walkTicks, { stayNear });
     if (walked) {
       blockedSteps = 0;
     } else if (travel.returning && ++blockedSteps >= 2 && target.y > player.position.y + 0.5) {
@@ -225,13 +231,52 @@ export function groundedScoutingTrail(trace) {
   return trail;
 }
 
-export function campOutboundTrail(trace, bed, { beforeIron = false } = {}) {
+export function observedTimberAnchor(trace, origin) {
+  const columns = new Map();
+  for (const { action, args, observation } of completeActionRows(trace)) {
+    if (action === 'scan_blocks') {
+      for (const { name, positions } of observation?.matches ?? []) {
+        if (!name.endsWith('_log')) continue;
+        for (const [x, y, z] of positions) {
+          const key = `${x},${z}`;
+          if (!columns.has(key)) columns.set(key, new Set());
+          columns.get(key).add(y);
+        }
+      }
+    } else if (action === 'break_block' && observation?.broken && args?.pos) {
+      const [x, y, z] = args.pos;
+      columns.get(`${x},${z}`)?.delete(y);
+    }
+  }
+  let nearest;
+  let shortest = Infinity;
+  for (const [key, heights] of columns) {
+    const [x, z] = key.split(',').map(Number);
+    const horizontal = Math.hypot(x - origin[0], z - origin[2]);
+    if (horizontal <= 12 || horizontal > 96) continue;
+    for (const y of heights) {
+      if (!heights.has(y + 1) || !heights.has(y + 2)) continue;
+      const distance = Math.hypot(horizontal, y - origin[1]);
+      if (distance >= shortest) continue;
+      nearest = [x, y, z];
+      shortest = distance;
+    }
+  }
+  return nearest;
+}
+
+export function campOutboundTrail(trace, bed, { beforeIron = false, through, continuePast = false } = {}) {
   const trail = [];
+  let approach;
   for (const { action, observation } of completeActionRows(trace)) {
     if (beforeIron && action === 'get_inventory' && observation?.slots?.some(stack => stack.id === 'minecraft:raw_iron')) break;
     if (action !== 'observe') continue;
     const point = groundedOverworldPoint(observation);
     if (!point) continue;
+    if (through && String(point) === String(through) && trail.length) {
+      if (!continuePast) return [...trail, point];
+      approach ??= [...trail, point];
+    }
     if (Math.hypot(...point.map((value, index) => value - bed[index])) <= 4) {
       trail.splice(0, trail.length, point);
       continue;
@@ -244,7 +289,11 @@ export function campOutboundTrail(trace, bed, { beforeIron = false } = {}) {
     if (previous >= 0) trail.splice(previous + 1);
     else if (Math.hypot(...point.map((value, index) => value - trail.at(-1)[index])) >= 5) trail.push(point);
   }
-  return trail;
+  if (!through) return trail;
+  if (!approach) return [];
+  // Surface travel to the next meal can extend the outbound route. Only keep
+  // it when loop removal still leaves the original approach to the quarry.
+  return approach.every((point, index) => String(point) === String(trail[index])) ? trail : approach;
 }
 
 export function companionRegroupTrail(trace, uuid) {
@@ -269,34 +318,89 @@ export function companionRegroupTrail(trace, uuid) {
   return trail;
 }
 
-export async function returnToCampWithCompanion(action, uuid, bed, trail = [], { report, regroupTrail = [] } = {}) {
+export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
+  report, regroupTrail = [], quarryTrail, optionalDestination,
+} = {}) {
+  const camp = { x: bed[0] + 0.5, y: bed[1], z: bed[2] + 0.5 };
   let lastSeen;
-  const protectCompanion = report && (async player => {
+  let lastDog;
+  let shortWalks = false;
+  let pairedApproach = false;
+  let nextNearbyFoodSearch = 0;
+  let lastTogether;
+  let stationaryCompanion;
+  const dogTile = dog => dog?.pos.map(Math.floor).join(',');
+  const protectCompanion = report && (async (player, { distance = pairedApproach ? 6 : 10, regroupOnly = false } = {}) => {
     const dogs = await action('get_entities', { type: DOG, radius: 128 });
     const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
+    lastDog = dog;
     if (dog) lastSeen = dog.pos;
-    if (!dog || dog.distance > 10 || Math.abs(dog.pos[1] - player.position.y) > 4) {
+    const injured = dog?.health <= 8;
+    const followDistance = injured ? Math.min(distance, 6) : distance;
+    const dogFooting = dogTile(dog);
+    const ownerFooting = feet(player).join(',');
+    const previous = lastTogether;
+    lastTogether = undefined;
+    if (stationaryCompanion?.tile !== dogFooting) stationaryCompanion = undefined;
+    if (!dog || dog.distance > followDistance || Math.abs(dog.pos[1] - player.position.y) > 4) {
+      shortWalks = true;
+      if (!pairedApproach && horizontalDistance(player.position, camp) <= 16) {
+        pairedApproach = true;
+        await report('Mushroom lost contact near the camp. Take short steps together for the final approach.');
+      }
+      if (await waitForForagingCompanion(action, player, dog, followDistance)) {
+        await report('Mushroom caught up while the player waited on safe footing.');
+        return true;
+      }
+      if (dog && previous?.dog === dogFooting && previous.owner !== ownerFooting) {
+        // A successful player climb can leave a stationary Mushroom below it.
+        // Keep the next route within reach until he moves from this footing.
+        stationaryCompanion = { tile: dogFooting, distance: followDistance };
+        await report('The route left Mushroom behind. Look for a way that stays within reach.');
+      }
       await report('Lost contact with the original Mushroom. Regroup before continuing the return.');
-      const together = await regroupExpeditionCompanion(action, uuid, lastSeen ?? regroupTrail[0], regroupTrail);
+      const together = await regroupExpeditionCompanion(action, uuid, lastSeen ?? regroupTrail[0], regroupTrail, { quarryTrail });
       lastSeen = together.pos;
       await report('The original Mushroom is back within reach.');
       return true;
     }
-    if (dog.health <= 8 && dogMealCount(await action('get_inventory')) > 0
-        && await feedAdoptedDog(action, uuid, feet(player), 24)) {
-      await report('Fed the original Mushroom during the return.');
-      return true;
+    lastTogether = { dog: dogFooting, owner: ownerFooting };
+    if (injured || dog.distance <= 4) shortWalks = injured;
+    if (injured && !regroupOnly) {
+      if (dogMealCount(await action('get_inventory')) > 0) {
+        if (await feedAdoptedDog(action, uuid, feet(player), 24)) {
+          await report('Fed the original Mushroom during the return.');
+          return true;
+        }
+      } else if (player.gameTime >= nextNearbyFoodSearch && player.timeOfDay < 10_500
+          && player.onGround && !player.inWater && Math.abs(dog.pos[1] - player.position.y) <= 3) {
+        nextNearbyFoodSearch = player.gameTime + 200;
+        if (await forageExpeditionMeal(action, { nearbyCompanion: uuid, minimumCompanionHealth: dog.health })) {
+          const current = await action('observe');
+          if (await feedAdoptedDog(action, uuid, feet(current), 6, { inPlace: true })) {
+            await report('Found a nearby portion and fed the injured Mushroom during the return.');
+          }
+        }
+        return true; // The search may have moved the player.
+      }
     }
     return false;
   });
   if (protectCompanion) await protectCompanion(await action('observe'));
   let start = await withCompanion(action, OVERWORLD, uuid);
   if (report && careReturnNeedsCover(start, bed)) {
-    await report('The route back is long and it is getting dark. Wait for daylight before travelling with Mushroom.');
-    await waitForDaylightRecovery(action, bed, report, protectCompanion);
+    await report('It is getting dark before a long walk. Wait for daylight before travelling with Mushroom.');
+    const resumeEarly = async player => {
+      if (!lastDog || lastDog.health > 6 || lastDog.distance > 6 || Math.abs(lastDog.pos[1] - player.position.y) > 3
+          || !player.onGround || player.inWater || player.health < 16
+          || player.threats?.some(threat => threat.distance < 18)
+          || dogMealCount(await action('get_inventory'))) return false;
+      await report('Mushroom is losing health without a meal. Continue before dawn to find food.');
+      return true;
+    };
+    await waitForDaylightRecovery(action, bed, report, { protectCompanion, resumeEarly });
     start = await withCompanion(action, OVERWORLD, uuid);
   }
-  const camp = { x: bed[0] + 0.5, y: bed[1], z: bed[2] + 0.5 };
   const atCamp = pos => horizontalDistance(pos, camp) <= 4 && Math.abs(pos.y - bed[1]) <= 2;
   const campTiles = [];
   for (let x = bed[0] - 4; x <= bed[0] + 4; x++) {
@@ -307,7 +411,9 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
     }
   }
   const travel = { visited: [], rejected: new Set(), uuid, nextCareCheck: 0, returning: true, nextOwnerMeal: 0,
-    camp, campTiles, careReturn: Boolean(report), protectCompanion, report, rejectedClimbs: new Set() };
+    camp, campTiles, atCamp, careReturn: Boolean(report), protectCompanion, report, rejectedClimbs: new Set(),
+    stayNear: () => stationaryCompanion && { pos: lastDog.pos, distance: stationaryCompanion.distance },
+    walkTicks: report ? () => pairedApproach ? 12 : shortWalks ? 22 : 40 : undefined };
   const nearby = trail.map(([x, y, z], index) => ({ index,
     range: Math.hypot(start.position.x - x - 0.5, start.position.y - y, start.position.z - z - 0.5) }))
     .filter(point => point.range <= 14).sort((a, b) => a.range - b.range)[0];
@@ -324,9 +430,14 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
   }
   const steps = Math.min(180, Math.ceil(horizontalDistance(start.position, camp)) + 35);
   const reached = await travelToward(action, camp, atCamp, steps, travel);
-  assert.ok(reached, 'The player could not find a dry route back to the expedition bed');
+  if (!reached) {
+    if (optionalDestination) return null;
+    throw new ExpeditionStall('The player could not find a dry route back to the expedition bed');
+  }
   for (let check = 0; check < 16; check++) {
     const owner = await action('observe');
+    if (optionalDestination && owner?.inWorld && owner.dimension === OVERWORLD
+        && !owner.dead && !atCamp(owner.position)) return null;
     assert.ok(owner?.inWorld && owner.dimension === OVERWORLD && !owner.dead && atCamp(owner.position),
       'The player moved away from the camp during reunification');
     const dogs = await action('get_entities', { type: DOG, radius: 24 });
@@ -334,7 +445,28 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
     if (dog && Math.hypot(dog.pos[0] - camp.x, dog.pos[1] - bed[1], dog.pos[2] - camp.z) <= 8) return { owner, dog };
     await setTimeout(250);
   }
+  if (optionalDestination) return null;
   throw new Error('The original Mushroom did not arrive beside the expedition bed');
+}
+
+export async function restockQuarryWood(action, craft, { bed, dog, timberSite, timberTrail, planks, readTrace, report }) {
+  if (await ensurePlanks(action, craft, planks, undefined, { camp: bed })) return true;
+  if (!timberSite) return false;
+  const trace = await readTrace();
+  const trailToCamp = timberTrail ?? campOutboundTrail(trace, timberSite);
+  await report('There is no reachable wood around camp. Go back to the timber site with Mushroom.');
+  const reached = await returnToCampWithCompanion(action, dog, timberSite, trailToCamp, {
+    report, regroupTrail: companionRegroupTrail(trace, dog), optionalDestination: true,
+  });
+  const gathered = Boolean(reached && await ensurePlanks(action, craft, planks, undefined, { camp: timberSite }));
+  const homeTrail = await readTrace();
+  const travelled = campOutboundTrail(homeTrail, bed);
+  const trailToTimber = travelled.length > 1 ? travelled : [...trailToCamp].reverse();
+  await returnToCampWithCompanion(action, dog, bed, trailToTimber, {
+    report, regroupTrail: companionRegroupTrail(homeTrail, dog),
+  });
+  if (gathered) await report('Brought the replacement tool wood back to camp with Mushroom.');
+  return gathered;
 }
 
 export async function navigateToStronghold(action, uuid, report = async () => {}) {

@@ -7,6 +7,7 @@
 *.md text eol=lf
 *.properties text eol=lf
 *.sh text eol=lf
+scripts/run-mushroom-java-survival.sh export-subst
 *.yaml text eol=lf
 *.yml text eol=lf
 

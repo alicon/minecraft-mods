@@ -1,4 +1,4 @@
-import { BlockVolume, GameMode, ItemStack, system, world } from "@minecraft/server";
+import { BlockVolume, GameMode, ItemStack, PlayerPermissionLevel, system, world } from "@minecraft/server";
 
 const DOG = "mushroom_yorkie:mushroom_yorkie";
 const STATE = "qa_expedition_lead";
@@ -8,6 +8,14 @@ const readState = () => JSON.parse(world.getDynamicProperty(STATE) ?? "{}");
 const writeState = state => world.setDynamicProperty(STATE, JSON.stringify(state));
 const health = dog => dog.getComponent("minecraft:health")?.currentValue ?? 0;
 
+function inputMode(player) {
+  try {
+    return player.inputInfo.lastInputModeUsed;
+  } catch {
+    return null;
+  }
+}
+
 let running = false;
 let loadedCompletedWorld = false;
 let reopened = false;
@@ -16,6 +24,8 @@ let waitingForDogSince;
 function log(marker, state, dog) {
   const line = marker + " " + JSON.stringify({
     owner: state.owner, guest: state.guest, dog: dog.id, health: health(dog),
+    guestPermission: "member", ownerLeadInput: state.ownerLeadInput ?? null,
+    guestLeadInput: state.guestLeadInput ?? null, guestWalkInput: state.guestWalkInput ?? null,
   });
   console.warn(line);
   world.sendMessage(line);
@@ -72,14 +82,16 @@ async function observePair() {
   const players = world.getAllPlayers();
   if (players.length !== 2 || players.some(player => player.getGameMode() !== GameMode.Survival)) return;
   const state = readState();
+  const owner = players.find(player => player.id === state.owner) ?? (state.phase ? undefined : players[0]);
+  const guest = players.find(player => state.phase ? player.id === state.guest : player.id !== owner?.id);
+  if (!owner || !guest) return;
+  if (guest.playerPermissionLevel !== PlayerPermissionLevel.Member) {
+    throw new Error("The guest must join as a Survival member");
+  }
   if (!state.phase) {
-    const owner = players.find(player => player.id === state.owner) ?? players[0];
-    await prepare(owner, players.find(player => player.id !== owner.id));
+    await prepare(owner, guest);
     return;
   }
-  const owner = players.find(player => player.id === state.owner);
-  const guest = players.find(player => player.id === state.guest);
-  if (!owner || !guest) return;
   const dog = world.getEntity(state.dog);
   if (!dog?.isValid) {
     waitingForDogSince ??= system.currentTick;
@@ -101,13 +113,17 @@ async function observePair() {
   const previousPhase = state.phase;
   switch (state.phase) {
     case "owner_lead":
-      if (holder === owner.id) state.phase = "owner_release";
+      if (holder === owner.id) {
+        state.ownerLeadInput = inputMode(owner);
+        state.phase = "owner_release";
+      }
       break;
     case "owner_release":
       if (!lead.isLeashed) state.phase = "guest_lead";
       break;
     case "guest_lead":
       if (holder === guest.id) {
+        state.guestLeadInput = inputMode(guest);
         state.guestLeadStart = dog.location;
         state.phase = "guest_walk";
       }
@@ -115,6 +131,7 @@ async function observePair() {
     case "guest_walk":
       if (holder !== guest.id) throw new Error("Mushroom lost the guest's lead during the walk");
       if (distance(dog.location, state.guestLeadStart) >= 3) {
+        state.guestWalkInput = inputMode(guest);
         state.phase = "guest_release";
         guest.sendMessage("Mushroom walked with you. Release the lead to finish the handoff.");
       }
