@@ -5901,7 +5901,7 @@ test('an expedition with its portal kit already earned can craft a stone sword w
   assert.deepEqual(crafted, [['minecraft:stone_sword', 1]]);
 });
 
-test('a visible field workbench avoids a timber trip when the portal kit only needs a sword', async () => {
+for (const shelterDoor of [false, true]) test(`a field workbench ${shelterDoor ? 'outside a shelter' : 'in sight'} avoids a timber trip`, async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const table = [10, 76, 166];
   const stock = { slots: [
@@ -5916,19 +5916,39 @@ test('a visible field workbench avoids a timber trip when the portal kit only ne
   ] };
   let aimedAt;
   let open = false;
+  let doorOpen = false;
+  let outside = !shelterDoor;
+  const door = [11, 76, 165];
+  const entrance = [11, 76, 166];
   const action = async (name, args) => {
     switch (name) {
       case 'get_inventory': return stock;
-      case 'observe': return { inWorld: true, onGround: true, health: 20,
-        position: { x: 10.59, y: 76, z: 164.29 }, crosshair: { pos: aimedAt } };
-      case 'get_blocks': return { cells: [cell(...table, 'crafting_table')] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 10200,
+        position: outside ? { x: 11.5, y: 76, z: 166.5 } : { x: 11.7, y: 76, z: 163.72 },
+        crosshair: { pos: !outside && String(aimedAt) === String(table) ? [10, 76, 165] : aimedAt } };
+      case 'get_blocks': return { cells: [cell(...table, 'crafting_table'), ...(shelterDoor ? [
+        cell(...door, 'oak_door'), cell(11, 77, 165, 'oak_door'), cell(11, 75, 165, 'grass_block'),
+        cell(11, 75, 166, 'grass_block'), cell(11, 75, 164, 'grass_block'), cell(11, 78, 163, 'cobblestone'),
+        cell(10, 76, 165, 'cobblestone'),
+      ] : [])] };
       case 'look':
         aimedAt = args.at;
         return {};
       case 'interact_block':
+        if (String(args.pos) === String(door)) {
+          doorOpen = true;
+          return { success: true };
+        }
         assert.deepEqual(args.pos, table);
+        assert.ok(outside);
         open = true;
         return { screenOpened: 'CraftingScreen' };
+      case 'go_to':
+        assert.ok(shelterDoor);
+        assert.deepEqual(args.pos, entrance);
+        if (!doorOpen) return { arrived: false };
+        outside = true;
+        return { arrived: true };
       case 'stop':
         assert.equal(args.closeScreen, true);
         open = false;

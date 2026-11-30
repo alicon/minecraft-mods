@@ -8,7 +8,7 @@ import {
   uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
-import { enterShelter, findShelteredBed, leaveShelter } from './expedition-shelter.mjs';
+import { enterShelter, findShelteredBed, leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
 
 export const WOOD_LOGS = ['oak', 'birch', 'spruce', 'acacia', 'dark_oak', 'jungle', 'cherry', 'pale_oak', 'mangrove']
   .map(wood => `${wood}_log`);
@@ -2287,14 +2287,18 @@ async function reenterQuarry(action, stairs, landing) {
   return retraced;
 }
 
-export async function openNearbyExpeditionTable(action) {
+export async function openNearbyExpeditionTable(action, { tryShelterExit = false } = {}) {
   const player = await action('observe');
   const area = await action('get_blocks', { center: feet(player), size: [7, 5, 7], format: 'json' });
+  const open = async pos => await action('look', { at: pos })
+    && String((await action('observe'))?.crosshair?.pos) === String(pos)
+    && (await action('interact_block', { pos }))?.screenOpened === 'CraftingScreen';
   for (const cell of area?.cells.filter(cell => cell.b === 'minecraft:crafting_table') ?? []) {
     const pos = [cell.x, cell.y, cell.z];
-    if (!await action('look', { at: pos })) continue;
-    if (String((await action('observe'))?.crosshair?.pos) === String(pos)
-        && (await action('interact_block', { pos }))?.screenOpened === 'CraftingScreen') return pos;
+    if (await open(pos)) return pos;
+    if (!tryShelterExit || area.stats?.unloadedChunks || !safeCompanionWait(player) || !(player.timeOfDay < 11_000)) continue;
+    const exit = shelterExitBeside(area.cells, feet(player), pos);
+    if (exit && await leaveShelter(action, exit) && await open(pos)) return pos;
   }
 }
 
@@ -3602,7 +3606,7 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   const stickPlanks = needsSticks ? 2 : 0;
   const { wood } = quarryCraftingSupplies(inventory);
   if (restockIronWood && recipes.length && !workbench && !carriedWorkbench && wood < shieldPlanks + stickPlanks + 4) {
-    workbench = await openNearbyExpeditionTable(action);
+    workbench = await openNearbyExpeditionTable(action, { tryShelterExit: true });
     if (workbench) await action('stop', { closeScreen: true });
   }
   const placeWorkbench = recipes.length && !workbench;

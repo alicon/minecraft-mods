@@ -86,6 +86,23 @@ export async function leaveShelter(action, { door, entrance }) {
   return crossShelterDoor(action, door, entrance, 0.35, 35);
 }
 
+export function shelterExitBeside(cells, [x, y, z], table) {
+  const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
+  const at = ([x, y, z], offset = 0) => blocks.get(`${x},${y + offset},${z}`);
+  if (![2, 3, 4, 5].some(height => ROOF.test(at([x, y, z], height) ?? ''))) return;
+  const standing = pos => hasDrySupport(at(pos, -1)) && !at(pos) && !at(pos, 1);
+  for (const [dx, dz] of CARDINAL) {
+    for (const steps of [1, 2]) {
+      const door = [x + steps * dx, y, z + steps * dz];
+      const entrance = [door[0] + dx, y, door[2] + dz];
+      const block = at(door);
+      if (DOOR.test(block ?? '') && at(door, 1) === block && hasDrySupport(at(door, -1))
+          && (steps === 1 || standing([x + dx, y, z + dz]))
+          && standing(entrance) && distance(entrance, table) === 1) return { door, entrance };
+    }
+  }
+}
+
 async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
   const walk = async () => {
     const result = await action('go_to', { pos, stopDistance, maxTicks });
