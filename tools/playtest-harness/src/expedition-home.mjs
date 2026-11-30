@@ -2320,13 +2320,19 @@ export async function waitForDaylightRecovery(action, bed, report, {
   // The Mac client can advance the integrated server at about ten ticks per
   // second under load. Allow a whole night at that rate when there is no bed.
   for (let check = 0; check < 500; check++) {
-    const player = await action('observe');
+    let player = await action('observe');
     assert.ok(player?.inWorld && !player.dead, 'The player did not survive the night before the reunion');
     if (player.inWater) {
       assert.ok(await swimToDryGround(action, player, false, bed), 'Could not reach a dry bank while waiting for daylight');
       continue;
     }
-    if (await protectCompanion?.(player)) continue;
+    if (await protectCompanion?.(player)) {
+      // A catch-up wait can repeat while Mushroom skirts an uneven ledge.
+      // Check for cover using the current position even when the dog caught up.
+      player = await action('observe');
+      assert.ok(player?.inWorld && !player.dead, 'The player did not survive the night before the reunion');
+      if (player.inWater) continue;
+    }
     if (player.timeOfDay < 12_000 || await resumeEarly?.(player)) return;
     if (foragingCompanion) {
       const nearby = await action('get_entities', { type: DOG, radius: 32 });

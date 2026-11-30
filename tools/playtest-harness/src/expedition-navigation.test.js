@@ -1069,7 +1069,7 @@ test('cover across an impassable gap does not draw the owner away from the dog',
   assert.ok(lookedForRoute);
 });
 
-test('a pair waiting for daylight descends a verified quarry stair to nearby cover', async () => {
+test('a nighttime catch-up wait does not postpone taking cover on a verified quarry stair', async () => {
   const { waitForDaylightRecovery } = await import('./expedition-home.mjs');
   const entrance = [-52, 74, 138];
   const shelter = [-55, 71, 138];
@@ -1083,6 +1083,7 @@ test('a pair waiting for daylight descends a verified quarry stair to nearby cov
   let position = entrance;
   let surveyed = false;
   let waitedAtShelter = false;
+  let exposedCatchUps = 0;
   const action = async (name, args) => {
     if (name === 'observe') {
       const [x, y, z] = position;
@@ -1104,7 +1105,11 @@ test('a pair waiting for daylight descends a verified quarry stair to nearby cov
   };
   await waitForDaylightRecovery(action, [-14, 79, 157], () => {}, {
     protectCompanion: async () => {
-      if (surveyed && !waitedAtShelter) {
+      if (!surveyed) {
+        assert.equal(++exposedCatchUps, 1, 'Check for cover before another exposed catch-up wait');
+        return true;
+      }
+      if (!waitedAtShelter) {
         assert.deepEqual(position, shelter, 'The next wait would leave the player and dog exposed above the covered stair');
         waitedAtShelter = true;
         return true;
