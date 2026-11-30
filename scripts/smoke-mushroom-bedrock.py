@@ -27,6 +27,7 @@ EGG_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-egg-probe.js")
 STAY_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-stay-probe.js")
 EXPEDITION_TRAVEL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-travel.js")
 EXPEDITION_PORTAL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-nether-portal.js")
+EXPEDITION_BANK_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-bank.js")
 EXPEDITION_VEST_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-vest.js")
 EXPEDITION_CAMP_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-camp.js")
 EXPEDITION_TRAIL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-trail.js")
@@ -242,6 +243,8 @@ def main():
                 exercise_world(server_dir, "MUSHROOM_EXPEDITION_TRAVEL_PASS")
                 shutil.copyfile(EXPEDITION_PORTAL_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_EXPEDITION_NATIVE_NETHER_PASS")
+                shutil.copyfile(EXPEDITION_BANK_SOURCE, probe)
+                exercise_world(server_dir, "MUSHROOM_EXPEDITION_BANK_PASS")
             if args.verify_expedition_vest:
                 with install_probe_in_behavior_pack(server_dir, probe, EXPEDITION_VEST_SOURCE):
                     exercise_world(server_dir, "MUSHROOM_EXPEDITION_VEST_PASS")

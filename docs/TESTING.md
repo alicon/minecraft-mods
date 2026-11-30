@@ -97,8 +97,11 @@ The travel fixture stages safe Nether and End crossings and checks the original
 dog's identity. It also covers an ordered sit, an unsafe landing, a remote End
 arrival and a lead already held by a guest. A second fixture walks a Survival
 simulated player through a native Nether portal after checking that contact
-alone leaves the same dog with the owner. The vest fixture checks same-tick
-owner and guest inputs, damage, repair, plates, removal and saved wear. The camp
+alone leaves the same dog with the owner. A shallow-bank fixture verifies that
+the same living dog finishes swimming to his nearby Survival owner. It checks
+a Creative owner and a solid barrier before opening the safe route. The vest
+fixture checks same-tick owner and guest inputs, damage, repair, plates,
+removal and saved wear. The camp
 fixture exercises native placement, ownership, a safe route around a wall, recall,
 and a missing mat. The camp fixture also uses the Field Guide on the original
 dog with a Survival owner and guest. It verifies calm practice, recall and an
