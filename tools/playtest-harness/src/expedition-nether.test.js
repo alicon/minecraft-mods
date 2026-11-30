@@ -86,6 +86,31 @@ test('a portal supplies chest is opened only when the player can actually see it
   assert.equal(result, false);
 });
 
+test('portal scouting waits for the original dog before surveying an available frame', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, dimension: OVERWORLD,
+    position: { x: 0.5, y: 0, z: 4.5 } };
+  const original = { uuid: 'original', health: 12, distance: 9, pos: [0.5, 0, 13.5] };
+  const neighbor = { uuid: 'other-dog', health: 12, distance: 1, pos: [1.5, 0, 4.5] };
+  let observations = 0;
+  const action = async (name) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_entities':
+        observations++;
+        return { entities: [neighbor, observations > 1 ? { ...original, distance: 4, pos: [0.5, 0, 8.5] } : original] };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:flint_and_steel', count: 1 }] };
+      case 'get_blocks':
+        assert.ok(observations >= 2, 'Do not survey the next route before the original dog catches up');
+        return { cells: portalCells('x') };
+      default: assert.fail(name);
+    }
+  };
+  const result = await prepareNetherPortal(action, () => assert.fail('Already carrying flint and steel'), undefined,
+    { companionUuid: original.uuid });
+  assert.deepEqual(result.frame.landing, [0, 0, 3]);
+});
+
 test('Nether travel verifies the landing before crossing when the walker overshoots it', async () => {
   const { netherRoundTrip, OVERWORLD } = await import('./expedition-nether.mjs');
   const landing = [3, 63, 28];
@@ -113,6 +138,30 @@ test('Nether travel verifies the landing before crossing when the walker oversho
   };
   await assert.rejects(netherRoundTrip(action, 'mushroom', () => {}, async () => ({ frame })),
     /settle on the dry Nether portal landing/);
+});
+
+test('the portal site is ready after the same dog reaches dry ground within six blocks', async () => {
+  const { stageNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const landing = [0, 63, 3];
+  const dogPosition = [1.5, 63, 4.5];
+  let verifiedDogFooting = 0;
+  await stageNetherPortal(async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, dimension: OVERWORLD,
+        health: 20, position: { x: 0.5, y: 63, z: 3.5 } };
+      case 'go_to':
+        assert.deepEqual(args.pos, landing);
+        return { arrived: true };
+      case 'get_entities':
+        return { entities: [{ uuid: 'other-dog', health: 12, distance: 1 },
+          { uuid: 'original', pos: dogPosition, health: 12, distance: 1.4, sleeping: false, sitting: false }] };
+      case 'get_blocks':
+        assert.deepEqual(args.center, [1, 63, 4]);
+        return { cells: [{ x: 1, y: 62, z: 4, b: ++verifiedDogFooting === 1 ? 'minecraft:water' : 'minecraft:sand' }] };
+      default: assert.fail(name);
+    }
+  }, 'original', landing);
+  assert.equal(verifiedDogFooting, 2);
 });
 
 test('Nether travel quiets automatic attacks before either crossing', async () => {

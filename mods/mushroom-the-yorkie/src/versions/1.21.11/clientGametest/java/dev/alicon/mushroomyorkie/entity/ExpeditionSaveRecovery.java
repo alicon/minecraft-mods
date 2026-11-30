@@ -186,6 +186,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 						|| level.getGameTime() < campaign.get("gameTime").getAsLong()
 						|| !(level.getEntity(dog) instanceof MushroomYorkieEntity mushroom)
 						|| !mushroom.isAlive() || !mushroom.isTame() || !mushroom.isOwnedBy(player)
+						|| "portal-site".equals(phase) && !ExpeditionCampaignCheckpoint.readyAtPortalSite(player, mushroom, campaign)
 						|| "nether".equals(phase) && !ExpeditionCampaignCheckpoint.readyForNether(player, mushroom)
 						|| !ExpeditionCampaignCheckpoint.inventory(player).equals(inventory)) {
 					throw new AssertionError("Expected the campaign phase, original living Mushroom, and exact saved inventory");

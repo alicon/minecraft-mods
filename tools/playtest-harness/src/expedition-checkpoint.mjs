@@ -1,5 +1,5 @@
 export const CAMPAIGN_SAVE_PHASES = [
-  'stone', 'iron', 'nether', 'nether-returned',
+  'stone', 'iron', 'portal-site', 'nether', 'nether-returned',
   'gather-eyes', 'arm-for-end', 'follow-eyes', 'descend-stronghold', 'cross-end',
   'end-surface', 'end-crystals',
 ];
@@ -11,6 +11,7 @@ const MILESTONE_RANKS = {
   iron: 20,
   'iron-home': 25,
   'iron-pickaxe': 28,
+  'portal-site': 35,
   nether: 40,
   'nether-returned': 50,
   'gather-eyes': 60,

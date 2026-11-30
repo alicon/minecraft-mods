@@ -33,7 +33,7 @@ import {
 import { COMPANION_WEARABLES, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
   prepareCompanionGear, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
-import { NETHER, OVERWORLD, netherRoundTrip, prepareNetherPortal, withCompanion } from './expedition-nether.mjs';
+import { NETHER, OVERWORLD, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
 
 const configFile = new URL(
   '../../../mods/mushroom-the-yorkie/build/run/clientGameTest/config/mcagent.json',
@@ -84,7 +84,7 @@ const CAMPAIGN_SAVE_INTERVAL = process.env.MUSHROOM_EXPEDITION_CHECKPOINT_DRILL 
 const campaignSaveRequest = join(dirname(statusFile), 'campaign-save-request.json');
 const CAMPAIGN_VIEWS = {
   provision: '00-starter-tools', adoption: '01-bed-and-workbench', stone: '02-first-morning-with-mushroom',
-  iron: '03-ready-for-iron', nether: '05-expedition-gear',
+  iron: '03-ready-for-iron', 'portal-site': '04-verified-portal-site', nether: '05-expedition-gear',
   'nether-returned': '06-return-from-the-nether', 'gather-eyes': '06-blaze-powder-ready',
   'arm-for-end': '06-eyes-of-ender-crafted', 'follow-eyes': '06-end-combat-kit-packed',
   'descend-stronghold': '06-stronghold-surface-fix', 'cross-end': '07-stronghold-portal',
@@ -732,6 +732,7 @@ async function runExpedition(start, stage) {
     assert.equal(checkpoint.bridgeFingerprint, bridgeFingerprint, 'The recorded client is no longer listening');
     assert.ok(Number.isFinite(checkpoint.gameTime) && checkpoint.gameTime <= start.gameTime);
     assert.ok(['starter', 'provision', 'camp', 'adoption', 'stone', 'iron', 'nether'].includes(checkpoint.phase)
+      || full && checkpoint.phase === 'portal-site'
       || huntBlazes && checkpoint.phase === 'nether-returned'
       || findStronghold && STRONGHOLD_PHASES.includes(checkpoint.phase)
       || full && END_PHASES.includes(checkpoint.phase));
@@ -811,7 +812,8 @@ async function runExpedition(start, stage) {
     await action('stop', { closeScreen: true });
     const missingGuide = !inventory.slots.some(stack => stack.id === 'mushroom_yorkie:field_guide');
     const newDeath = Number(deathAtStart.trim().split(' ').at(-1)) > checkpoint.gameTime;
-    const equippedPhase = ['iron', 'nether', 'nether-returned', 'gather-eyes', 'arm-for-end', 'follow-eyes', 'descend-stronghold'].includes(checkpoint.phase);
+    const equippedPhase = ['iron', 'portal-site', 'nether', 'nether-returned',
+      'gather-eyes', 'arm-for-end', 'follow-eyes', 'descend-stronghold'].includes(checkpoint.phase);
     const lostQuarryKit = equippedPhase && newDeath
       && !inventory.slots.some(stack => stack.id === 'minecraft:stone_pickaxe')
       && !inventory.slots.some(stack => stack.id === 'minecraft:furnace');
@@ -939,6 +941,10 @@ async function runExpedition(start, stage) {
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
   const productiveQuarry = checkpoint.productiveQuarry;
+  assert.ok(checkpoint.portalSite === undefined || (full && blockPosition(checkpoint.portalSite)),
+    'Invalid recorded portal site');
+  assert.ok(checkpoint.phase !== 'portal-site' || (full && blockPosition(checkpoint.portalSite)),
+    'Invalid archived portal landing');
   assert.ok(checkpoint.timberTrail === undefined || campTrail(checkpoint.timberTrail), 'Invalid recorded timber trail');
   const recordEquipped = async item => {
     checkpoint.equipment ??= [];
@@ -1483,20 +1489,6 @@ async function runExpedition(start, stage) {
   }
   const returnedFromNether = ['nether-returned', ...STRONGHOLD_PHASES, ...END_PHASES].includes(checkpoint.phase);
   if (visitNether && !returnedFromNether) {
-    if (checkpoint.phase !== 'nether') {
-      await narrate('Objective', 'Equip Mushroom and pack the camp mat before travelling.');
-      checkpoint.equipment ??= [];
-      await prepareCompanionGear(action, craft, checkpoint.dog, checkpoint.equipment, recordEquipped);
-    }
-    if (checkpoint.phase !== 'nether' || restored?.campaign?.phase === 'nether') {
-      await practiceStayAndRecall(action, checkpoint.dog);
-    }
-    checkpoint.phase = 'nether';
-    if (saveProgress) await writeCheckpoint(checkpoint);
-    await narrate('Objective', huntBlazes
-      ? 'Find a fortress, shelter Mushroom, and earn blaze rods for the stronghold supply.'
-      : 'Make a dry Nether round trip with Mushroom.');
-    const work = huntBlazes ? exit => bringBlazeRods(checkpoint.dog, exit, powderNeeded) : undefined;
     const preparePortal = async () => {
       const { slots } = await action('get_inventory');
       if (!slots.some(stack => stack.id === 'minecraft:water_bucket')) {
@@ -1507,8 +1499,39 @@ async function runExpedition(start, stage) {
         assert.ok(filled, 'Could not find safe water before scouting for the Nether portal');
         await withCompanion(action, OVERWORLD, checkpoint.dog);
       }
-      return prepareNetherPortal(action, craft, checkpoint.camp);
+      return prepareNetherPortal(action, craft, checkpoint.camp, { companionUuid: checkpoint.dog });
     };
+    if (full && checkpoint.phase === 'iron') {
+      await narrate('Objective', 'Scout a dry Nether portal approach with Mushroom.');
+      const { frame } = await preparePortal();
+      await stageNetherPortal(action, checkpoint.dog, frame.landing);
+      checkpoint.portalSite = frame.landing;
+      checkpoint.phase = 'portal-site';
+      if (saveProgress) await writeCheckpoint(checkpoint);
+      await narrate('Result', 'Reached a dry portal landing together and have the materials to open the frame.');
+    }
+    if (checkpoint.phase !== 'nether') {
+      await narrate('Objective', 'Equip Mushroom and pack the camp mat before crossing.');
+      checkpoint.equipment ??= [];
+      await prepareCompanionGear(action, craft, checkpoint.dog, checkpoint.equipment, recordEquipped);
+      if (checkpoint.portalSite) {
+        const trace = await recentActions();
+        const site = checkpoint.portalSite;
+        await returnToCampWithCompanion(action, checkpoint.dog, site, campOutboundTrail(trace, site), {
+          report: message => narrate('Decision', message, 15_000),
+          regroupTrail: companionRegroupTrail(trace, checkpoint.dog),
+        });
+      }
+    }
+    if (start.dimension === OVERWORLD && (checkpoint.phase !== 'nether' || restored?.campaign?.phase === 'nether')) {
+      await practiceStayAndRecall(action, checkpoint.dog);
+    }
+    checkpoint.phase = 'nether';
+    if (saveProgress) await writeCheckpoint(checkpoint);
+    await narrate('Objective', huntBlazes
+      ? 'Find a fortress, shelter Mushroom, and earn blaze rods for the stronghold supply.'
+      : 'Make a dry Nether round trip with Mushroom.');
+    const work = huntBlazes ? exit => bringBlazeRods(checkpoint.dog, exit, powderNeeded) : undefined;
     await netherRoundTrip(action, checkpoint.dog, hold, preparePortal, start.dimension, work);
     if (huntBlazes) {
       checkpoint.phase = 'nether-returned';
@@ -1778,7 +1801,8 @@ async function maybeSaveCampaign(player) {
       campaignSavedAt = performance.now();
       const location = milestone === 'iron-pickaxe' ? 'after obtaining the iron pickaxe'
         : milestone === 'iron-home' ? 'after bringing the first iron home'
-        : milestone === 'nether' ? 'before the Nether trip' : `during the ${milestone} phase`;
+        : milestone === 'portal-site' ? 'at the verified Nether portal site'
+          : milestone === 'nether' ? 'before the Nether trip' : `during the ${milestone} phase`;
       await narrate('Checkpoint', `Saved the Survival world and its controller progress ${location}.`);
       return;
     }

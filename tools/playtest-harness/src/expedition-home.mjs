@@ -1610,7 +1610,7 @@ function safeCompanionWait(owner) {
     && owner.health >= 14 && !owner.threats?.some(threat => threat.distance <= 12);
 }
 
-async function companionWaterAtFeet(action, position) {
+export async function companionWaterAtFeet(action, position) {
   const center = position.map(Math.floor);
   const view = await action('get_blocks', { center, size: [1, 3, 1], format: 'json' });
   if (!view?.cells || view.stats?.unloadedChunks) return;

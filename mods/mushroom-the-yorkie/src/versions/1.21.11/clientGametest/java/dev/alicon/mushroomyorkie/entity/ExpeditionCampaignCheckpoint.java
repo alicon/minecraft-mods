@@ -16,10 +16,12 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.screenshot.TestScreenshotOptions;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 
 final class ExpeditionCampaignCheckpoint {
@@ -28,7 +30,7 @@ final class ExpeditionCampaignCheckpoint {
 			"nether-returned", "gather-eyes", "arm-for-end", "follow-eyes", "descend-stronghold", "cross-end",
 			"end-surface", "end-crystals");
 	static final Set<String> PHASES = Set.of(
-			"stone", "iron", "nether", "nether-returned",
+			"stone", "iron", "portal-site", "nether", "nether-returned",
 			"gather-eyes", "arm-for-end", "follow-eyes", "descend-stronghold", "cross-end",
 			"end-surface", "end-crystals");
 	private final String drill = System.getenv("MUSHROOM_EXPEDITION_CHECKPOINT_DRILL");
@@ -84,6 +86,7 @@ final class ExpeditionCampaignCheckpoint {
 					|| !(owner.level().getEntity(dogId) instanceof MushroomYorkieEntity dog)
 					|| !dog.isAlive() || !dog.belongsTo(owner) || dog.getHealth() < 9 || dog.isInWater()
 					|| dog.isOnFire() || dog.distanceTo(owner) > maxDogDistance
+					|| "portal-site".equals(phase) && !readyAtPortalSite(owner, dog, campaign)
 					|| "nether".equals(phase) && !readyForNether(owner, dog)
 					|| !owner.level().getEntitiesOfClass(Mob.class, owner.getBoundingBox().inflate(12),
 						mob -> mob instanceof Enemy && mob.isAlive()).isEmpty()) {
@@ -152,6 +155,13 @@ final class ExpeditionCampaignCheckpoint {
 	static boolean readyForNether(ServerPlayer owner, MushroomYorkieEntity dog) {
 		return dog.hasHarness() && dog.hasExpeditionVest() && !dog.isOrderedToSit()
 				&& owner.getInventory().contains(stack -> stack.is(ModItems.CAMP_MAT));
+	}
+
+	static boolean readyAtPortalSite(ServerPlayer owner, MushroomYorkieEntity dog, JsonObject campaign) {
+		var site = campaign.getAsJsonArray("portalSite");
+		return site != null && site.size() == 3 && owner.getInventory().countItem(Items.WATER_BUCKET) > 0
+				&& !dog.isOrderedToSit() && owner.blockPosition().equals(
+						new BlockPos(site.get(0).getAsInt(), site.get(1).getAsInt(), site.get(2).getAsInt()));
 	}
 
 	static JsonObject inventory(ServerPlayer owner) {

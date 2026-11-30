@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { hasDrySupport } from './expedition-navigation.mjs';
-import { mineVisible, retreatFromNearbyMob, settleOnDryStep, sleepNearby, stepOut } from './expedition-home.mjs';
+import { companionWaterAtFeet, feedAdoptedDog, mineVisible, regroupExpeditionCompanion, retreatFromNearbyMob,
+  settleOnDryStep, sleepNearby, stepOut, waitForForagingCompanion } from './expedition-home.mjs';
 
 const OBSIDIAN = 'minecraft:obsidian';
 const PORTAL = 'minecraft:nether_portal';
@@ -9,6 +10,7 @@ const FLINT = 'minecraft:flint';
 const STEEL = 'minecraft:flint_and_steel';
 const FIRE_CHARGE = 'minecraft:fire_charge';
 const INGOT = 'minecraft:iron_ingot';
+const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const AIR = /^(?:minecraft:)?(?:air|cave_air|void_air)$/;
 export const OVERWORLD = 'minecraft:overworld';
 export const NETHER = 'minecraft:the_nether';
@@ -85,13 +87,14 @@ export async function collectPortalLoot(action, pos) {
   return true;
 }
 
-export async function prepareNetherPortal(action, craft, camp) {
+export async function prepareNetherPortal(action, craft, camp, { companionUuid } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
   const looted = new Set();
   const mined = new Set();
   const skippedRuins = [];
   let nextSleepCheck = 0;
+  let lastCompanion;
   for (let attempt = 0; attempt < 150; attempt++) {
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'Ruined portal scouting became unsafe');
@@ -100,6 +103,24 @@ export async function prepareNetherPortal(action, craft, camp) {
     if (player.gameTime >= nextSleepCheck) {
       nextSleepCheck = player.gameTime + 300;
       if (await sleepNearby(action, player)) continue;
+    }
+    let dog;
+    if (companionUuid) {
+      const nearby = await action('get_entities', { type: DOG, radius: 24 });
+      dog = nearby?.entities.find(entity => entity.uuid === companionUuid && entity.health > 0);
+      if (dog) lastCompanion = dog.pos;
+      if (!dog || dog.distance > 8 || Math.abs(dog.pos[1] - player.position.y) > 3) {
+        if (!await waitForForagingCompanion(action, player, dog, 8, { arrivalHeight: 3 })) {
+          const together = await regroupExpeditionCompanion(action, companionUuid, lastCompanion);
+          lastCompanion = together.pos;
+        }
+        continue;
+      }
+      if (dog.health <= 8) {
+        assert.ok(await feedAdoptedDog(action, companionUuid, here, 24),
+          'Mushroom needs a meal before continuing to the Nether portal');
+        continue;
+      }
     }
     const stock = await action('get_inventory');
     const budget = count(stock, OBSIDIAN);
@@ -144,7 +165,9 @@ export async function prepareNetherPortal(action, craft, camp) {
       }
     }
     visited.push(here);
-    if (!await stepOut(action, player, visited, destination, undefined, rejectedSteps) && destination) {
+    const options = dog ? { stayNear: { pos: dog.pos, distance: 10 } } : undefined;
+    if (!await stepOut(action, player, visited, destination, undefined, rejectedSteps,
+      undefined, undefined, dog ? 24 : undefined, options) && destination) {
       if (chest) looted.add(String(chest));
       else skippedRuins.push(destination);
     }
@@ -196,6 +219,19 @@ async function walkToPortalLanding(action, pos) {
     }
   }
   throw new Error(`Could not settle on the dry Nether portal landing at ${pos}`);
+}
+
+export async function stageNetherPortal(action, uuid, landing) {
+  await walkToPortalLanding(action, landing);
+  await waitFor(action, async player => {
+    if (player.dimension !== OVERWORLD || !player.onGround || player.inWater || player.onFire
+        || player.health < 14 || distance(landing, player.position) > 1.25
+        || player.threats?.some(threat => threat.distance <= 12)) return false;
+    const dogs = await action('get_entities', { type: DOG, radius: 6 });
+    const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health >= 9 && entity.distance <= 6
+      && entity.sitting === false && entity.sleeping === false);
+    return dog && await companionWaterAtFeet(action, dog.pos) === false;
+  }, 'The player and original Mushroom could not safely wait at the dry portal site');
 }
 
 export async function netherRoundTrip(action, uuid, hold, prepare, startDimension = OVERWORLD, workInNether) {

@@ -9,19 +9,25 @@ const { promisify } = require('node:util');
 const run = promisify(execFile);
 
 test('the first iron return and Overworld Nether departure each receive a checkpoint', async () => {
-  const { campaignMilestone, campaignSaveDue } = await import('./expedition-checkpoint.mjs');
+  const { campaignMilestone, campaignSaveDue, milestoneRank } = await import('./expedition-checkpoint.mjs');
   const interval = 15 * 60_000;
   const iron = campaignMilestone({ phase: 'iron' });
   const ironHome = campaignMilestone({ phase: 'iron', firstIronHome: true });
   const ironPickaxe = campaignMilestone({ phase: 'iron', firstIronHome: true, earnedIronPickaxe: true });
+  const portalSite = campaignMilestone({ phase: 'portal-site' });
   const nether = campaignMilestone({ phase: 'nether', firstIronHome: true });
   assert.equal(iron, 'iron');
   assert.equal(ironHome, 'iron-home');
   assert.equal(ironPickaxe, 'iron-pickaxe');
+  assert.equal(portalSite, 'portal-site');
+  assert.ok(milestoneRank(portalSite) > milestoneRank(ironPickaxe));
+  assert.ok(milestoneRank(nether) > milestoneRank(portalSite));
   assert.equal(nether, 'nether');
   assert.equal(campaignSaveDue(ironHome, iron, 1, interval, 'ready'), true);
   assert.equal(campaignSaveDue(ironHome, ironHome, interval, interval, 'ready'), true);
   assert.equal(campaignSaveDue(ironPickaxe, ironHome, 1, interval, 'ready'), true);
+  assert.equal(campaignSaveDue(portalSite, ironPickaxe, 1, interval, 'ready'), true);
+  assert.equal(campaignSaveDue(nether, portalSite, 1, interval, 'ready'), true);
   assert.equal(campaignSaveDue(nether, ironHome, 1, interval, 'ready'), true);
   assert.equal(campaignSaveDue(nether, nether, interval, interval, 'ready'), false);
   assert.equal(campaignSaveDue(campaignMilestone({ phase: 'end-dragon' }), nether, interval, interval, 'ready'), false);
