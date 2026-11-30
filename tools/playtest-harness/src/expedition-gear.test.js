@@ -124,6 +124,40 @@ test('gear scavenging releases a saved stay order before leaving with the origin
   assert.equal(uses, 1);
 });
 
+test('a loaded seated dog can be recalled in place before the player walks out of the shelter', async () => {
+  const { recallNearbySeatedCompanion } = await import('./expedition-gear.mjs');
+  const original = { uuid: 'original', id: 41, health: 12, distance: 1.14,
+    pos: [10.76, 76, 163.86], sleeping: false };
+  let sitting = true;
+  let crosshair = { pos: [11, 75, 164] };
+  let targetVisible = false;
+  const interacted = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [{ ...original, sitting }] };
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+        position: { x: 11.70, y: 76, z: 164.49 }, crosshair };
+      case 'look':
+        assert.equal(args.entityId, original.id);
+        if (targetVisible) crosshair = { id: original.id };
+        return {};
+      case 'get_inventory': return stock();
+      case 'select_slot': return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, original.id);
+        interacted.push(args.entityId);
+        sitting = !sitting;
+        return { success: true };
+      default: assert.fail(`Walking or using an unknown action from the loaded shelter: ${name}`);
+    }
+  };
+  assert.equal(await recallNearbySeatedCompanion(action, original.uuid), false);
+  targetVisible = true;
+  assert.equal(await recallNearbySeatedCompanion(action, original.uuid), true);
+  assert.equal(await recallNearbySeatedCompanion(action, original.uuid), false);
+  assert.deepEqual(interacted, [original.id]);
+});
+
 test('the player fits a carried harness before the quarry while vest and mat ingredients are missing', async () => {
   const { COMPANION_WEARABLES: [harness], equipCarriedCompanionGear } = await import('./expedition-gear.mjs');
   const original = { id: 42, uuid: 'original', distance: 2, health: 12 };

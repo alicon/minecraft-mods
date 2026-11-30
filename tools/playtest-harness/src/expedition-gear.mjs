@@ -70,7 +70,7 @@ async function gatherGearSupplies(action, uuid, equipped) {
       continue;
     }
     if (awakeAndSeated(dog)) {
-      assert.ok(await releaseGearStay(action, uuid, findOriginal),
+      assert.ok(await releaseSeatedCompanion(action, uuid, findOriginal),
         'Could not safely release Mushroom from his stay order before gathering gear');
       continue;
     }
@@ -154,9 +154,17 @@ export async function packFieldBed(action, craft, camp, uuid) {
 const safeInteractionFooting = player => player?.inWorld && !player.dead && player.onGround && !player.inWater
   && player.health >= 14 && !player.threats?.some(threat => threat.distance <= 8);
 
-async function releaseGearStay(action, uuid, findOriginal) {
+export async function recallNearbySeatedCompanion(action, uuid) {
+  const findOriginal = async () => (await action('get_entities', { type: DOG, radius: 4 }))?.entities
+    .find(dog => dog.uuid === uuid && dog.health > 0);
+  if (!awakeAndSeated(await findOriginal())) return false;
+  return releaseSeatedCompanion(action, uuid, findOriginal, { inPlace: true });
+}
+
+async function releaseSeatedCompanion(action, uuid, findOriginal, { inPlace = false } = {}) {
   if (!safeInteractionFooting(await action('observe'))) return false;
-  const wanted = await aimAtDog(action, uuid);
+  const wanted = await aimAtDog(action, uuid, { inPlace });
+  if (wanted === undefined) return false;
   if (!await selectEmptyHand(action, { optional: true })) return false;
   const dog = await findOriginal();
   const player = await action('observe');
@@ -172,17 +180,17 @@ async function releaseGearStay(action, uuid, findOriginal) {
   return false;
 }
 
-async function aimAtDog(action, uuid, { sleeping = false, stayOnLanding = false } = {}) {
+async function aimAtDog(action, uuid, { sleeping = false, inPlace = false } = {}) {
   const triedStances = new Set();
   const rejectedSteps = new Set();
   const useRange = sleeping ? 3 : 4.2;
-  const searchRadius = stayOnLanding ? useRange : sleeping ? 8 : 24;
+  const searchRadius = inPlace ? useRange : sleeping ? 8 : 24;
   for (let attempt = 0; attempt < (sleeping ? 4 : 16); attempt++) {
     const view = await action('get_entities', { type: DOG, radius: searchRadius });
     const dog = view?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     if (sleeping && (dog?.sleeping !== true || !safeInteractionFooting(await action('observe')))) return;
     if (dog?.distance <= useRange && await visible(action, dog.id)) return dog.id;
-    if (stayOnLanding) return;
+    if (inPlace) return;
     if (dog?.distance <= (sleeping ? 8 : useRange)) {
       const player = await action('observe');
       if (player?.onGround && !player.inWater && player.health >= 12
@@ -467,7 +475,7 @@ export async function useEmptyHandOnCompanion(action, uuid) {
 }
 
 export async function wakeQuarryCompanion(action, uuid, { stayOnLanding = false } = {}) {
-  const entityId = await aimAtDog(action, uuid, { sleeping: true, stayOnLanding });
+  const entityId = await aimAtDog(action, uuid, { sleeping: true, inPlace: stayOnLanding });
   if (entityId === undefined || !await selectEmptyHand(action, { optional: true })) return;
   const observeDog = async () => (await action('get_entities', { type: DOG, radius: 4 }))?.entities
     .find(dog => dog.uuid === uuid && dog.id === entityId && dog.health > 0);

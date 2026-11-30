@@ -31,7 +31,7 @@ import {
   returnToCampWithCompanion, scoutByEye,
 } from './expedition-eye-route.mjs';
 import { COMPANION_WEARABLES, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
-  prepareCompanionGear, wakeQuarryCompanion } from './expedition-gear.mjs';
+  prepareCompanionGear, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { NETHER, OVERWORLD, netherRoundTrip, prepareNetherPortal, withCompanion } from './expedition-nether.mjs';
 
@@ -1052,6 +1052,10 @@ async function runExpedition(start, stage) {
     if (saveProgress && needsIron) await writeCheckpoint(checkpoint);
   }
   if (needsIron && checkpoint.phase === 'iron') {
+    if ((restored || resume) && !checkpoint.quarry?.length
+        && await recallNearbySeatedCompanion(action, checkpoint.dog)) {
+      await narrate('Result', 'Released the original Mushroom from his saved stay order before leaving camp.');
+    }
     if (checkpoint.fedDog === false && !checkpoint.quarry?.length) {
       let player = await action('observe');
       if (await recoverUnderCover(action, player)) {
