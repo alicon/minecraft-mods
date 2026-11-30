@@ -5,6 +5,19 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('a regroup route can cross harmless flowers without routing through damaging plants', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const floor = [0, 1, 2, 3].map(x => cell(x, 69, 0));
+  const flowers = [cell(1, 70, 0, 'white_tulip'), cell(2, 70, 0, 'rose_bush'), cell(2, 71, 0, 'rose_bush')];
+  const start = [0, 70, 0];
+  const dog = [3, 70, 0];
+  const route = plants => dryWaypoint([...floor, ...plants], start, [], dog, 'surface', new Set(), undefined, [dog]);
+  assert.deepEqual(route(flowers), dog);
+  for (const plant of ['sweet_berry_bush', 'wither_rose']) {
+    assert.equal(route([cell(1, 70, 0, plant)]), null);
+  }
+});
+
 test('starter timber above lava is approached along surveyed dry ground', async () => {
   const { approachStarterTrunk } = await import('./expedition-home.mjs');
   const player = { position: { x: 0.5, y: 74, z: 21.5 }, onGround: true };

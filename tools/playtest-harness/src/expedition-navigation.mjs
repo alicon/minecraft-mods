@@ -36,6 +36,8 @@ function failedZonePenalty([tx, , tz], radius = 28, weight = 14) {
   return penalty;
 }
 const HEADROOM = /:(?:air|cave_air|void_air|short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_button|torch|wall_torch)$/;
+// Flowers have no collision, but wither roses and berry bushes can hurt a traveller.
+const WALKABLE_FLOWERS = /:(?:allium|azure_bluet|blue_orchid|cornflower|lily_of_the_valley|oxeye_daisy|(?:white|red|orange|pink)_tulip|rose_bush|lilac|peony|sunflower|pink_petals|torchflower)$/;
 const SUPPORT = /:(?:grass_block|dirt|dirt_path|coarse_dirt|podzol|stone|granite|andesite|diorite|deepslate|tuff|(?:deepslate_)?(?:coal|iron|copper|gold|redstone|lapis|diamond|emerald)_ore|cobblestone|(?:mossy_|cracked_)?stone_bricks|end_stone|end_stone_bricks|obsidian|bedrock|netherrack|nether_(?:quartz|gold)_ore|blackstone|basalt|smooth_basalt|soul_soil|soul_sand|crimson_nylium|warped_nylium|nether_bricks|sandstone|(?:[a-z_]+_)?terracotta|sand|gravel|snow_block|ice|packed_ice|blue_ice|\w+_leaves|\w+_log|\w+_planks)$/;
 const LEAVES = /_leaves$/;
 const TABLE_COVER = /:(?:short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_leaves)$/;
@@ -50,7 +52,7 @@ const STRONGHOLD_STEPS = /^minecraft:(?:(?:mossy_)?stone_brick_(?:stairs|slab)|s
 const INFESTED_STONE_BRICKS = /^minecraft:infested_(?:(?:mossy_|cracked_|chiseled_)?stone_bricks)$/;
 
 function gap(id) {
-  return id === undefined || HEADROOM.test(id);
+  return id === undefined || HEADROOM.test(id) || WALKABLE_FLOWERS.test(id);
 }
 
 export function hasDrySupport(id) {
