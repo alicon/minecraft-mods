@@ -60,7 +60,12 @@ final class FetchTerrainScenarios {
 		var ownToy = helper.spawnItem(ModItems.YORKIE_BALL, 3, 1, 2);
 		ownToy.setPos(dog.getX() + 1, dog.getY(), dog.getZ());
 		ownToy.setThrower(owner);
+		var staleToy = helper.spawnItem(ModItems.YORKIE_BALL, 2, 1, 3);
+		var neighbor = SurvivalGameTestPlayers.create(helper);
 		try {
+			helper.assertTrue(staleToy.isRemoved(), "Fixture cleanup left an unclaimed toy");
+			helper.assertTrue(!ownToy.isRemoved() && !guestToy.isRemoved(),
+					"Neighboring fixture cleanup discarded a player's toy");
 			var fetch = new FetchBallGoal(dog);
 			helper.assertTrue(fetch.canUse(), "Mushroom did not find his owner's ball");
 			fetch.start();
@@ -70,11 +75,13 @@ final class FetchTerrainScenarios {
 					"Mushroom picked up a guest's toy instead of his owner's ball");
 			helper.succeed();
 		} finally {
+			staleToy.discard();
 			guestToy.discard();
 			ownToy.discard();
 			dog.discard();
 			helper.getLevel().getServer().getPlayerList().remove(guest);
 			helper.getLevel().getServer().getPlayerList().remove(owner);
+			helper.getLevel().getServer().getPlayerList().remove(neighbor);
 		}
 	}
 

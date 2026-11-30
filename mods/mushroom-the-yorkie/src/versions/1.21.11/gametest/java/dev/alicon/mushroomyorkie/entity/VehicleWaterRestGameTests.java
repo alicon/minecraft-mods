@@ -6,6 +6,12 @@ import net.minecraft.world.entity.EntityType;
 
 /** Version-specific registration for water passenger rest controls. */
 public final class VehicleWaterRestGameTests {
+	/** A submerged Mushroom can leave falling water on a safe nearby ledge. */
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 300)
+	public void waterfallSwimmerReachesLedge(GameTestHelper helper) {
+		WaterfallEscapeScenario.leaveFallingWater(helper);
+	}
+
 	/** A breathing idle input stays exempt even beyond the twenty-tick stall gate. */
 	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 200)
 	public void pinnedBreathingIdleDoesNotEscape(GameTestHelper helper) {
