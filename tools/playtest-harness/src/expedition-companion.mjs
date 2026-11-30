@@ -7,6 +7,17 @@ const ZOMBIE = /^minecraft:(?:zombie|husk|zombie_villager)$/;
 const SWORDS = ['minecraft:iron_sword', 'minecraft:stone_sword', 'minecraft:wooden_sword'];
 const distance = (from, to) => Math.hypot(...from.map((axis, index) => axis - to[index]));
 
+function shouldIntercept(entity, dog, engaging = false) {
+  if (entity.type === 'minecraft:creeper') return false;
+  const gap = distance(entity.pos, dog.pos);
+  if (gap <= 4.5 && (engaging || dog.recentlyHurt || dog.health <= 9)) return true;
+  if (!ZOMBIE.test(entity.type)) return false;
+  const heightGap = Math.abs(entity.pos[1] - dog.pos[1]);
+  // Start sooner if a pursuing zombie can finish the dog in one or two hits.
+  if (dog.health <= 6) return gap <= 6.5 && heightGap <= 2;
+  return dog.distance <= 12 && gap <= 3 && heightGap <= 1.25;
+}
+
 export async function defendCompanion(action, player, dogUuid) {
   const snapshot = await action('get_entities', { radius: 24, max: 128 });
   const dog = snapshot?.entities.find(entity => entity.type === DOG && entity.uuid === dogUuid);
@@ -24,15 +35,7 @@ export async function defendCompanion(action, player, dogUuid) {
     await retreat(action, player, creeper);
     return true;
   }
-  let attacker = threats.filter(entity => {
-    if (entity.type === 'minecraft:creeper') return false;
-    const gap = distance(entity.pos, dog.pos);
-    if (injured) return gap <= 4.5;
-    // On a quarry return the dog can take the first hit during a single walk.
-    // Intervene while a walking zombie is still closing on the same footing.
-    return ZOMBIE.test(entity.type) && dog.distance <= 12 && gap <= 3
-      && Math.abs(entity.pos[1] - dog.pos[1]) <= 1.25;
-  })
+  let attacker = threats.filter(entity => shouldIntercept(entity, dog))
     .sort((a, b) => distance(a.pos, dog.pos) - distance(b.pos, dog.pos))[0];
   if (!attacker) return false;
 
@@ -51,7 +54,7 @@ export async function defendCompanion(action, player, dogUuid) {
     if (!nearbyDog) return true;
     threats = view.entities.filter(threatensDog);
     attacker = threats.find(entity => entity.id === attacker.id
-      && entity.distance <= 4.25 && distance(entity.pos, nearbyDog.pos) <= 4.5);
+      && entity.distance <= 4.25 && shouldIntercept(entity, nearbyDog, true));
     if (!attacker) return true;
   }
   const inventory = await action('get_inventory');

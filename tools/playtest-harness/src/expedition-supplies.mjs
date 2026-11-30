@@ -635,7 +635,8 @@ async function runCompanionDrill(start) {
     await narrate('Result', 'Retreated from the creeper before trying to help the original Mushroom.');
     return;
   }
-  if (process.env.MUSHROOM_EXPEDITION_DEFENSE_DISTANT === '1' || process.env.MUSHROOM_EXPEDITION_DEFENSE_EARLY === '1') {
+  if (process.env.MUSHROOM_EXPEDITION_DEFENSE_DISTANT === '1' || process.env.MUSHROOM_EXPEDITION_DEFENSE_EARLY === '1'
+      || process.env.MUSHROOM_EXPEDITION_DEFENSE_CRITICAL === '1') {
     const firstStep = await playerAction('observe');
     assert.ok(firstStep.position.x >= start.position.x + 1,
       'The first interrupt stood still while the zombie was beside Mushroom');

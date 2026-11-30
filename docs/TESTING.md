@@ -590,6 +590,9 @@ Set `MUSHROOM_EXPEDITION_DEFENSE_EARLY=1` with this stage to stage a stationary
 zombie within three blocks of a full-health Mushroom. The player starts outside
 melee reach. The verifier requires the player to interrupt an unrelated errand,
 kill the zombie, and keep the original dog at full health.
+Set `MUSHROOM_EXPEDITION_DEFENSE_CRITICAL=1` to stage a three-health Mushroom
+and a stationary zombie about six blocks away from him. The owner must
+interrupt the errand before the zombie is within the usual defense range.
 Set `MUSHROOM_EXPEDITION_DEFENSE_BLOCKER=1` to put a second skeleton in
 the line of sight. The verifier checks that the player strikes the blocking
 skeleton first, then kills the attacker while the original dog stays alive

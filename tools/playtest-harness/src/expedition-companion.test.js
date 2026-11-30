@@ -152,6 +152,35 @@ test('a zombie closing on a nine-health Mushroom interrupts the return to camp',
   assert.deepEqual(moves, [{ entityId: zombie.id, stopDistance: 2.3, maxTicks: 24 }]);
 });
 
+test('defense intercepts the zombie pursuing a three-health Mushroom before the next hit', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const original = { ...dog, health: 3, recentlyHurt: false, pos: [-70.56, 80, 179.13], distance: 4.37 };
+  const zombie = { ...spider, id: 1538, type: 'minecraft:zombie', pos: [-74.3, 80, 174.68], distance: 8.3 };
+  const owner = { ...player, position: { x: -66.5, y: 80, z: 177.41 } };
+  let approached = false;
+  const hits = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: [original, { ...zombie, distance: approached ? 2.3 : 8.3 }] };
+      case 'stop': return {};
+      case 'go_to': assert.equal(args.entityId, zombie.id); approached = true;
+        return { arrived: true, position: [-72, 80, 174.68] };
+      case 'get_inventory': return { slots: [] };
+      case 'look': return {};
+      case 'observe': return { ...owner, crosshair: { type: 'entity', id: zombie.id } };
+      case 'attack_entity': hits.push(args.entityId); return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await defendCompanion(action, owner, original.uuid), true);
+  assert.ok(approached);
+  assert.deepEqual(hits, [zombie.id]);
+  assert.equal(await defendCompanion(async name => {
+    assert.equal(name, 'get_entities');
+    return { entities: [{ ...original, health: 12 }, zombie] };
+  }, owner, original.uuid), false);
+});
+
 test('a zombie within striking distance of healthy Mushroom interrupts the quarry return', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const healthyDog = { ...dog, health: 12, recentlyHurt: false, pos: [1.14, 71.97, 86.22], distance: 8.17 };
