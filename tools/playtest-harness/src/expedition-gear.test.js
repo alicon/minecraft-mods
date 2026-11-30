@@ -60,6 +60,70 @@ test('reattaching with an equipped harness and a packed vest only needs supplies
   });
 });
 
+test('gear scavenging rejoins the original Mushroom before walking farther from the shelter', async () => {
+  const { prepareCompanionGear } = await import('./expedition-gear.mjs');
+  const dogType = 'mushroom_yorkie:mushroom_yorkie';
+  const original = { uuid: 'original', id: 48, type: dogType, health: 12, pos: [11.07, 76, 163.21] };
+  const nearAnotherDog = { ...original, uuid: 'neighbor', id: 49, distance: 1 };
+  const scouting = new Error('The gear search can continue beside the original dog');
+  let reunited = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return stock(['minecraft:white_wool', 1], ['minecraft:leather', 1]);
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+        health: 20, timeOfDay: 10_900, position: { x: 35.49, y: 74, z: 174.62 } };
+      case 'get_entities':
+        if (args.type === dogType) {
+          if (args.radius === 128) reunited = true;
+          return { entities: reunited ? [nearAnotherDog, { ...original, distance: 4, pos: [33, 74, 174] }]
+            : [nearAnotherDog] };
+        }
+        if (args.radius === 32) {
+          assert.ok(reunited, 'Continued gathering gear after losing the original dog');
+          throw scouting;
+        }
+        return { entities: [] };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await assert.rejects(prepareCompanionGear(action, () => assert.fail('Crafted before gathering supplies'), original.uuid),
+    error => error === scouting);
+});
+
+test('gear scavenging releases a saved stay order before leaving with the original dog', async () => {
+  const { prepareCompanionGear } = await import('./expedition-gear.mjs');
+  const dog = { type: 'mushroom_yorkie:mushroom_yorkie', uuid: 'original', id: 48,
+    health: 12, pos: [11.07, 76, 163.21], distance: 2, sleeping: false };
+  const scouting = new Error('Reached the gear search with Mushroom standing');
+  let crosshair;
+  let sitting = true;
+  let uses = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return stock(['minecraft:white_wool', 1]);
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+        health: 20, timeOfDay: 2_400, position: { x: 11.5, y: 76, z: 165 }, crosshair };
+      case 'get_entities':
+        if (args.type === dog.type) return { entities: [
+          { ...dog, id: 49, uuid: 'neighbor', distance: 1, sitting: true }, { ...dog, sitting },
+        ] };
+        assert.equal(sitting, false, 'Scouted for gear while the original dog was still sitting');
+        throw scouting;
+      case 'select_slot': return {};
+      case 'look': crosshair = { id: args.entityId }; return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        uses++;
+        sitting = !sitting;
+        return { success: true };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await assert.rejects(prepareCompanionGear(action, () => assert.fail('Crafted before gathering supplies'), dog.uuid),
+    error => error === scouting);
+  assert.equal(uses, 1);
+});
+
 test('the player fits a carried harness before the quarry while vest and mat ingredients are missing', async () => {
   const { COMPANION_WEARABLES: [harness], equipCarriedCompanionGear } = await import('./expedition-gear.mjs');
   const original = { id: 42, uuid: 'original', distance: 2, health: 12 };

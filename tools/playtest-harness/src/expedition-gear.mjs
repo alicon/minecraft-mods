@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { ensurePlanks, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside, retreatFromNearbyMob, stepOut,
-  visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
+import { ensurePlanks, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside,
+  regroupExpeditionCompanion, retreatFromNearbyMob, stepOut, visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 
 const HARNESS = 'mushroom_yorkie:yorkie_harness';
@@ -18,6 +18,7 @@ const GEAR = [HARNESS, VEST, MAT];
 export const COMPANION_WEARABLES = [HARNESS, VEST];
 const count = (stock, item) => stock.slots.reduce((total, stack) => total + (stack.id === item ? stack.count : 0), 0);
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
+const awakeAndSeated = dog => dog?.sitting === true && dog.sleeping === false;
 
 export function gearNeeds(stock, equipped = [], gear = GEAR) {
   const missing = gear.filter(item => !equipped.includes(item) && !count(stock, item));
@@ -31,10 +32,19 @@ export function gearNeeds(stock, equipped = [], gear = GEAR) {
     dye: Boolean(harness && !count(stock, DYE)), ink: Boolean(harness && !count(stock, DYE) && !count(stock, INK)) };
 }
 
-async function gatherGearSupplies(action, equipped) {
+async function gatherGearSupplies(action, uuid, equipped) {
   const visited = [];
   const rejectedSteps = new Set();
   const tried = new Map();
+  let lastSeen;
+  const findOriginal = async () => {
+    const view = await action('get_entities', { type: DOG, radius: 24 });
+    const dog = view?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
+    if (dog) lastSeen = dog.pos;
+    return dog;
+  };
+  const nearby = (player, dog) => player?.inWorld && !player.dead && player.health > 9
+    && dog?.distance <= 8 && Math.abs(dog.pos[1] - player.position.y) <= 3;
   for (let round = 0; round < 160; round++) {
     const wanted = gearNeeds(await action('get_inventory'), equipped);
     if (!wanted.leather && !wanted.string && !wanted.wool && !wanted.ink) return wanted;
@@ -52,20 +62,39 @@ async function gatherGearSupplies(action, equipped) {
     } : player;
     if (await retreatFromNearbyMob(action, fleeing, visited, rejectedSteps)) continue;
 
-    const nearby = await action('get_entities', { radius: 32, max: 96 });
-    const loose = nearby?.entities.find(entity => entity.distance <= 6 && entity.item?.id
+    const dog = await findOriginal();
+    if (!nearby(player, dog)) {
+      if (awakeAndSeated(dog) || !await waitForForagingCompanion(action, player, dog, 8, { arrivalHeight: 3 })) {
+        await regroupExpeditionCompanion(action, uuid, lastSeen);
+      }
+      continue;
+    }
+    if (awakeAndSeated(dog)) {
+      assert.ok(await releaseGearStay(action, uuid, findOriginal),
+        'Could not safely release Mushroom from his stay order before gathering gear');
+      continue;
+    }
+    const area = await action('get_entities', { radius: 32, max: 96 });
+    const loose = area?.entities.find(entity => entity.distance <= 6 && entity.item?.id
       && (wanted.leather && entity.item.id === LEATHER || wanted.string && entity.item.id === STRING
         || wanted.wool && WOOL.test(entity.item.id) || wanted.ink && entity.item.id === INK));
-    if (loose && (await action('go_to', { entityId: loose.id, stopDistance: 0.3, maxTicks: 40 }))?.arrived) continue;
-    const animal = nearby?.entities.find(entity => sources[entity.type] && (tried.get(entity.id) ?? -10) < round - 3
+    if (loose && (await action('go_to', { entityId: loose.id, stopDistance: 0.3, maxTicks: 22 }))?.arrived) continue;
+    const animal = area?.entities.find(entity => sources[entity.type] && (tried.get(entity.id) ?? -10) < round - 3
       && Math.abs(entity.pos[1] - player.position.y) <= 2.5
       && (entity.type !== 'minecraft:squid' || entity.distance <= 8));
     if (animal?.distance <= 6) {
       tried.set(animal.id, round);
-      if (await hunt(action, animal, sources[animal.type])) continue;
+      const together = async () => {
+        const owner = await action('observe');
+        const companion = await findOriginal();
+        return nearby(owner, companion) && !awakeAndSeated(companion);
+      };
+      await hunt(action, animal, sources[animal.type], together, undefined, { paired: true });
+      continue;
     }
     visited.push(feet(player));
-    await stepOut(action, player, visited, animal?.pos, animal ? undefined : 'grass', rejectedSteps);
+    await stepOut(action, player, visited, animal?.pos, animal ? undefined : 'grass', rejectedSteps,
+      undefined, undefined, 24, { stayNear: { pos: dog.pos, distance: 10 } });
   }
   throw new Error('Could not gather wool, leather, string and black dye for Mushroom’s expedition gear');
 }
@@ -124,6 +153,24 @@ export async function packFieldBed(action, craft, camp, uuid) {
 
 const safeInteractionFooting = player => player?.inWorld && !player.dead && player.onGround && !player.inWater
   && player.health >= 14 && !player.threats?.some(threat => threat.distance <= 8);
+
+async function releaseGearStay(action, uuid, findOriginal) {
+  if (!safeInteractionFooting(await action('observe'))) return false;
+  const wanted = await aimAtDog(action, uuid);
+  if (!await selectEmptyHand(action, { optional: true })) return false;
+  const dog = await findOriginal();
+  const player = await action('observe');
+  if (dog?.id !== wanted || dog.sleeping !== false) return false;
+  if (dog.sitting === false) return true;
+  if (!awakeAndSeated(dog) || !safeInteractionFooting(player) || player.crosshair?.id !== wanted
+      || !(await action('interact_entity', { entityId: wanted }))?.success) return false;
+  for (let check = 0; check < 6; check++) {
+    await setTimeout(150);
+    const recalled = await findOriginal();
+    if (recalled?.id === wanted && recalled.sitting === false) return true;
+  }
+  return false;
+}
 
 async function aimAtDog(action, uuid, { sleeping = false, stayOnLanding = false } = {}) {
   const triedStances = new Set();
@@ -198,7 +245,7 @@ export async function equipCarriedCompanionGear(action, craft, uuid, equipped, r
 }
 
 export async function prepareCompanionGear(action, craft, uuid, equipped = [], recordEquipped = async () => {}) {
-  const wanted = await gatherGearSupplies(action, equipped);
+  const wanted = await gatherGearSupplies(action, uuid, equipped);
   await craftCompanionGear(action, craft, wanted);
   for (const item of COMPANION_WEARABLES) {
     if (equipped.includes(item)) continue;
