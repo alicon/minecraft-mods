@@ -1668,18 +1668,23 @@ export async function recoverPlacedFurnace(action, furnace) {
   if (!removal?.broken) {
     let player = await action('observe');
     const hit = player?.crosshair;
-    if (hit?.entity === DOG) {
-      const [x, y, z] = furnace;
-      const stances = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]];
+    const [x, y, z] = furnace;
+    const position = player?.position;
+    const outOfReach = position && Math.hypot(x + 0.5 - position.x, y + 0.5 - position.y - 1.62,
+      z + 0.5 - position.z) > 4;
+    if (outOfReach || hit?.entity === DOG || hit?.block?.endsWith('_bed')) {
+      const stances = [y, y - 1, y + 1].flatMap(footY => [
+        [x - 1, footY, z], [x + 1, footY, z], [x, footY, z - 1], [x, footY, z + 1],
+      ]);
       const visited = [];
       const rejected = new Set();
-      for (let attempt = 0; attempt < stances.length; attempt++) {
+      for (let attempt = 0; attempt < 6; attempt++) {
         if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.health < 14
             || player.threats?.some(threat => threat.distance <= 6)) return false;
         visited.push(feet(player));
         const exactTargets = stances.filter(pos => !visited.some(tile => String(tile) === String(pos)));
         if (!exactTargets.length || !await stepOut(action, player, visited, furnace, 'elevation',
-          rejected, undefined, undefined, 45, { exactTargets })) return false;
+          rejected, undefined, undefined, 65, { exactTargets })) return false;
         removal = await breakVisible(action, furnace, undefined, clearLeaves);
         if (removal?.broken) break;
         player = await action('observe');
