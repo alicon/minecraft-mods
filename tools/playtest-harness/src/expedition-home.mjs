@@ -123,8 +123,9 @@ export async function matchWoolWithDye(action, craft, inventory) {
     .sort((a, b) => a.missing - b.missing);
   const recipe = options[0];
   if (!recipe) return;
-  if (recipe.stock < recipe.missing) await craft(recipe.dye, recipe.missing - recipe.stock);
-  await craft(recipe.wool, recipe.missing);
+  // Each native craft call can select a new recipe as ingredients change.
+  for (let made = recipe.stock; made < recipe.missing; made++) await craft(recipe.dye, 1);
+  for (let dyed = 0; dyed < recipe.missing; dyed++) await craft(recipe.wool, 1);
   const after = await action('get_inventory');
   assert.ok(count(after, recipe.wool) >= 3, 'The native dye recipe did not produce three matching blocks');
   return recipe.color;

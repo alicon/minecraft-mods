@@ -3147,6 +3147,40 @@ test('the player steps onto dry ground beside Mushroom before packing the camp f
   assert.ok(pickedUp);
 });
 
+test('matching wool switches recipes for mixed dye ingredients and wool colors', async () => {
+  const { matchWoolWithDye } = await import('./expedition-home.mjs');
+  const stacks = new Map([
+    ['minecraft:white_wool', 1],
+    ['minecraft:black_wool', 1],
+    ['minecraft:light_gray_wool', 1],
+    ['minecraft:azure_bluet', 1],
+    ['minecraft:oxeye_daisy', 1],
+  ]);
+  const inventory = () => ({ slots: Array.from(stacks, ([id, count]) => ({ id, count })) });
+  const dye = 'minecraft:light_gray_dye';
+  const wool = 'minecraft:light_gray_wool';
+  const ingredientByOutput = new Map([
+    [dye, ['minecraft:azure_bluet', 'minecraft:oxeye_daisy']],
+    [wool, ['minecraft:white_wool', 'minecraft:black_wool']],
+  ]);
+  const craft = async (item, quantity) => {
+    const ingredient = ingredientByOutput.get(item).find(id => stacks.get(id));
+    assert.ok(stacks.get(ingredient) >= quantity, 'The selected native recipe uses only one ingredient type');
+    stacks.set(ingredient, stacks.get(ingredient) - quantity);
+    if (item === wool) {
+      assert.ok(stacks.get(dye) >= quantity);
+      stacks.set(dye, stacks.get(dye) - quantity);
+    }
+    stacks.set(item, (stacks.get(item) ?? 0) + quantity);
+  };
+  const action = async name => {
+    assert.equal(name, 'get_inventory');
+    return inventory();
+  };
+  assert.equal(await matchWoolWithDye(action, craft, inventory()), 'light_gray');
+  assert.equal(stacks.get(wool), 3);
+});
+
 test('the player steps around the crafting table blocking the camp furnace', async () => {
   const { recoverPlacedFurnace } = await import('./expedition-home.mjs');
   const furnace = [-139, 75, -513];
