@@ -1450,7 +1450,7 @@ async function runExpedition(start, stage) {
       }
       await earnIronKit(action, craft, checkpoint.camp,
         { ...policy, returningAfterCare: checkpoint.returningAfterCare, reserveIgnitionIron: visitNether,
-          makeIronSword: huntBlazes });
+          makeExpeditionSword: huntBlazes });
       await saveIronPickaxe();
     } finally {
       if (restoreAutoEat) {

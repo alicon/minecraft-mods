@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { hold, retreatFromNearbyMob, stepOut, visible } from './expedition-home.mjs';
+import { durableExpeditionSword, hold, retreatFromNearbyMob, stepOut, visible } from './expedition-home.mjs';
 import { useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { hasDrySupport, nearestCover } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
@@ -8,7 +8,6 @@ import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
 const ENDERMAN = 'minecraft:enderman';
 const PEARL = 'minecraft:ender_pearl';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
-const IRON_SWORD = 'minecraft:iron_sword';
 const ROOF = /^minecraft:(?:cobblestone|stone|stone_bricks|deepslate|andesite|diorite|granite|[\w]+_planks)$/;
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const distance = (a, b) => Math.hypot(...a.map((coordinate, axis) => coordinate - b[axis]));
@@ -94,7 +93,8 @@ export async function earnEnderPearls(action, uuid, wanted, report = async () =>
   const start = await withCompanion(action, OVERWORLD, uuid);
   const stock = await action('get_inventory');
   if (count(stock) >= wanted) return;
-  assert.ok(stock.slots.some(stack => stack.id === IRON_SWORD), 'The pearl hunt requires the earned iron sword');
+  const sword = durableExpeditionSword(stock);
+  assert.ok(sword, 'The pearl hunt requires a durable stone sword or better');
   const home = feet(start);
   const volume = await action('get_blocks', { center: home, size: [23, 9, 23], format: 'json' });
   const camp = volume && nearestCover(volume.cells, home);
@@ -139,7 +139,7 @@ export async function earnEnderPearls(action, uuid, wanted, report = async () =>
         const stance = nearby && lowShelter(nearby.cells, here, target, currentDog);
         tried.set(target.uuid, attempt);
         if (stance && await walkTo(action, stance)) {
-          await hold(action, IRON_SWORD);
+          await hold(action, sword);
           await lureAndStrike(action, stance, target, currentDog, report);
           continue;
         }

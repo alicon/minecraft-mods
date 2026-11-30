@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { breakVisible, earnIronKit, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, hold, hunt, placeBeside,
+import { breakVisible, durableExpeditionSword, earnIronKit, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, hold, hunt, placeBeside,
   retreatFromNearbyMob, sleepNearby, stepOut } from './expedition-home.mjs';
 import { openExpeditionTable } from './expedition-gear.mjs';
 import { refillEndBucket } from './expedition-dragon-fight.mjs';
@@ -19,7 +19,6 @@ const STRING = 'minecraft:string';
 const FEATHER = 'minecraft:feather';
 const FURNACE = 'minecraft:furnace';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
-const IRON_SWORD = 'minecraft:iron_sword';
 const STONE_SWORD = 'minecraft:stone_sword';
 const COBBLESTONE = 'minecraft:cobblestone';
 const RAW_MEAT = ['mutton', 'beef', 'porkchop', 'chicken'].map(item => `minecraft:${item}`);
@@ -36,7 +35,7 @@ const within = (pos, { x, y, z }, height = 0) =>
 
 export function endKitNeeds(inventory, arrows = AMMUNITION, rations = RATIONS) {
   const bow = !inventory.slots.some(stack => stack.id === BOW && strength(stack) >= arrows + 12);
-  const sword = !inventory.slots.some(stack => [IRON_SWORD, STONE_SWORD].includes(stack.id) && strength(stack) >= 40);
+  const sword = !durableExpeditionSword(inventory);
   const batches = Math.max(0, Math.ceil((arrows - count(inventory, ARROW)) / 4));
   const food = FOOD.reduce((sum, id) => sum + count(inventory, id), 0);
   const rawFood = RAW_MEAT.reduce((sum, id) => sum + count(inventory, id), 0);

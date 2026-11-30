@@ -5847,6 +5847,47 @@ test('an open iron quarry can continue past the old height and staircase limits'
   }
 });
 
+test('an expedition with its portal kit already earned can craft a stone sword without another quarry trip', async () => {
+  const { earnIronKit } = await import('./expedition-home.mjs');
+  const table = [2, 75, 164];
+  const slots = [
+    { id: 'minecraft:iron_pickaxe', count: 1, damage: 108, maxDamage: 250 },
+    { id: 'minecraft:shield', count: 1 },
+    { id: 'minecraft:water_bucket', count: 1 },
+    { id: 'minecraft:flint_and_steel', count: 1 },
+    { id: 'minecraft:cobblestone', count: 51 },
+    { id: 'minecraft:oak_planks', count: 4 },
+    { id: 'minecraft:stick', count: 6 },
+    { id: 'minecraft:wooden_sword', count: 1, damage: 25, maxDamage: 59 },
+    { id: 'minecraft:crafting_table', count: 1, slot: 0 },
+  ];
+  const crafted = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots };
+      case 'select_slot': return { mainHand: slots.find(stack => stack.slot === args.slot) };
+      case 'observe': return { position: { x: 0.5, y: 75, z: 164.5 }, onGround: true };
+      case 'get_blocks': return { cells: [cell(2, 74, 164)] };
+      case 'place_block':
+        assert.deepEqual(args.pos, table);
+        return { placed: true, blockAtPos: 'minecraft:crafting_table' };
+      case 'interact_block':
+        assert.deepEqual(args.pos, table);
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop': return {};
+      default: assert.fail(`Unexpected action before launch: ${name}`);
+    }
+  };
+  const craft = async (id, count) => {
+    crafted.push([id, count]);
+    slots.push({ id, count, maxDamage: 131 });
+  };
+  const policy = { reserveIgnitionIron: true, makeExpeditionSword: true };
+  await earnIronKit(action, craft, { bed: [0, 75, 164] }, policy);
+  await earnIronKit(action, craft, { bed: [0, 75, 164] }, policy);
+  assert.deepEqual(crafted, [['minecraft:stone_sword', 1]]);
+});
+
 test('the iron kit brings carried ore home before smelting it', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const home = new Error('Recorded raw iron at camp');

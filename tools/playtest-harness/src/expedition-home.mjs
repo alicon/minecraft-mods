@@ -40,6 +40,9 @@ const IRON_RECIPES = [
   [IRON_PICKAXE, 3], ['minecraft:bucket', 3], [SHIELD, 1],
 ];
 const SWORDS = TOOL_TIERS.map(tier => `minecraft:${tier}_sword`);
+const IRON_SWORD = 'minecraft:iron_sword';
+const STONE_SWORD = 'minecraft:stone_sword';
+const EXPEDITION_SWORD_DURABILITY = 40;
 const ARCHER = /:(?:skeleton|stray|bogged|parched|pillager)$/;
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
 const MAX_WOOL_SCOUT_ROUNDS = 400;
@@ -195,6 +198,11 @@ function durability(stack) {
 
 function feet(player) {
   return [player.position.x, player.position.y, player.position.z].map(Math.floor);
+}
+
+export function durableExpeditionSword(inventory) {
+  return SWORDS.slice(0, -1).find(id => inventory.slots.some(stack =>
+    stack.id === id && durability(stack) >= EXPEDITION_SWORD_DURABILITY));
 }
 
 export async function eatExpeditionMeal(action, player, meal, pitch = -75) {
@@ -3549,7 +3557,7 @@ export async function craftCampIronPickaxe(action, craft, { bed, table }, player
   return true;
 }
 
-function ironKitPlan(inventory, { reserveIgnitionIron, makeIronSword, endBuckets }) {
+function ironKitPlan(inventory, { reserveIgnitionIron, makeExpeditionSword, endBuckets }) {
   const buckets = count(inventory, 'minecraft:bucket') + count(inventory, 'minecraft:water_bucket');
   const missingBuckets = Math.max(0, (endBuckets ? 2 : 1) - buckets);
   const recipes = IRON_RECIPES.flatMap(recipe => {
@@ -3557,12 +3565,18 @@ function ironKitPlan(inventory, { reserveIgnitionIron, makeIronSword, endBuckets
     if (item === 'minecraft:bucket') return Array.from({ length: missingBuckets }, () => recipe);
     return endBuckets || count(inventory, item) ? [] : [recipe];
   });
-  if (makeIronSword && !count(inventory, 'minecraft:iron_sword')) {
-    recipes.push(['minecraft:iron_sword', 2]);
-  }
   const needsIgnitionIngot = reserveIgnitionIron && !count(inventory, 'minecraft:flint_and_steel')
     && !count(inventory, 'minecraft:fire_charge');
-  const ingots = recipes.reduce((amount, [, cost]) => amount + cost, Number(Boolean(needsIgnitionIngot)));
+  let ingots = recipes.reduce((amount, [, cost]) => amount + cost, Number(Boolean(needsIgnitionIngot)));
+  if (makeExpeditionSword && !durableExpeditionSword(inventory)) {
+    const carriedIron = count(inventory, IRON_INGOT) + count(inventory, RAW_IRON);
+    if (carriedIron < ingots + 2 && count(inventory, COBBLESTONE) >= 2) {
+      recipes.push([STONE_SWORD, 0]);
+    } else {
+      recipes.push([IRON_SWORD, 2]);
+      ingots += 2;
+    }
+  }
   return { recipes, requiredOre: Math.max(0, ingots - count(inventory, IRON_INGOT)) };
 }
 
@@ -3572,7 +3586,7 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   const carriedWorkbench = count(inventory, 'minecraft:crafting_table') > 0;
   const placeWorkbench = recipes.length && !workbench;
   const sticks = recipes.reduce((total, [item]) => total + (
-    item === IRON_PICKAXE ? 2 : item === 'minecraft:iron_sword' ? 1 : 0), 0);
+    item === IRON_PICKAXE ? 2 : Number(item === IRON_SWORD || item === STONE_SWORD)), 0);
   const needsSticks = count(inventory, 'minecraft:stick') < sticks;
   const recipePlanks = 6 * Number(hasShieldRecipe) + 4 * Number(placeWorkbench && !carriedWorkbench);
   const reservedPlanks = recipePlanks + 2 * Number(needsSticks);
