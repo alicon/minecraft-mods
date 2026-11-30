@@ -997,6 +997,9 @@ brakes on the bank, and check that the same living dog rejoins once there is
 a supported route. A second quarry case starts him on the recorded isolated
 shelf. He stays there until the uphill route is lowered into supported steps,
 then walks back to the owner with his health and identity intact.
+A native archer case starts a defense against a nearby skeleton, then verifies
+that the original Mushroom breaks off and stays with his owner when the owner
+withdraws beyond six blocks from the archer.
 A separate native case ignites a nearby Creeper beside a healthy Mushroom
 and verifies that he reaches safe ground without taking damage from the blast.
 The Survival walker allows ordinary snow layers over solid ground and keeps

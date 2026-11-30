@@ -141,6 +141,11 @@ public final class FetchPersistenceGameTests {
 		ExpeditionCreeperSlopeScenario.run(helper);
 	}
 
+	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 150)
+	public void expeditionLeavesDistantArcherWhenOwnerWithdraws(GameTestHelper helper) {
+		ExpeditionArcherScenario.returnsToOwnerWhenTheyWithdraw(helper);
+	}
+
 	/** A following dog pauses when both sides of a narrow bridge drop away. */
 	@GameTest(template = "fabric-gametest-api-v1:empty", timeoutTicks = 180)
 	public void expeditionCrossesAfterWideningBridge(GameTestHelper helper) {

@@ -6,13 +6,15 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.entity.monster.RangedAttackMob;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 final class HesitantHostileMobGoal extends Goal {
-	private static final double EXPEDITION_DEFENSE_RANGE_SQUARED = 36.0D;
+	private static final double NEAR_OWNER_DEFENSE_RANGE_SQUARED = 36.0D;
 
 	private final MushroomYorkieEntity yorkie;
 	private Monster target;
@@ -133,14 +135,16 @@ final class HesitantHostileMobGoal extends Goal {
 			return false;
 		}
 		var dimension = this.yorkie.level().dimension();
-		if (!dimension.equals(Level.NETHER) && !dimension.equals(Level.END)) {
+		boolean bowUser = monster instanceof RangedAttackMob && monster.isHolding(Items.BOW);
+		// A bow can keep hitting Mushroom while he chases out of the owner's reach.
+		if (!bowUser && !dimension.equals(Level.NETHER) && !dimension.equals(Level.END)) {
 			return true;
 		}
 		var owner = this.yorkie.getOwner();
 		var target = monster.getTarget();
 		return owner != null && owner.level() == this.yorkie.level()
-				&& this.yorkie.distanceToSqr(owner) <= EXPEDITION_DEFENSE_RANGE_SQUARED
-				&& owner.distanceToSqr(monster) <= EXPEDITION_DEFENSE_RANGE_SQUARED
+				&& this.yorkie.distanceToSqr(owner) <= NEAR_OWNER_DEFENSE_RANGE_SQUARED
+				&& owner.distanceToSqr(monster) <= NEAR_OWNER_DEFENSE_RANGE_SQUARED
 				&& (target == owner || target == this.yorkie)
 				&& this.yorkie.getSensing().hasLineOfSight(monster);
 	}

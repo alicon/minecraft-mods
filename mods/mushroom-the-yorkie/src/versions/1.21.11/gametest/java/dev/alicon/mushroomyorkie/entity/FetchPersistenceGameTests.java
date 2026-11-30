@@ -180,6 +180,11 @@ public final class FetchPersistenceGameTests {
 		helper.succeed();
 	}
 
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 150)
+	public void expeditionLeavesDistantArcherWhenOwnerWithdraws(GameTestHelper helper) {
+		ExpeditionArcherScenario.returnsToOwnerWhenTheyWithdraw(helper);
+	}
+
 	/** A following dog pauses when both sides of a narrow bridge drop away. */
 	@GameTest(maxTicks = 180)
 	public void expeditionCrossesAfterWideningBridge(GameTestHelper helper) {
