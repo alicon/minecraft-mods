@@ -2649,7 +2649,9 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     }
     const archer = player.threats?.find(threat => threat.distance <= 18 && ARCHER.test(threat.type));
     const closePursuer = player.threats?.some(threat => threat.distance < 7 && !ARCHER.test(threat.type));
-    if (player.health <= 5 && archer && !closePursuer) {
+    const woundedAtNight = player.health < 12 && player.onGround && isBedtime(player);
+    if (archer && !closePursuer && (player.health <= 5
+        || (woundedAtNight && !count(await action('get_inventory'), SHIELD)))) {
       if (await shelterUnderRangedFire(action, player)) continue;
       player = await action('observe');
       assert.ok(player?.inWorld && !player.dead && player.health > 0, 'The player did not survive the attempt to take shelter');

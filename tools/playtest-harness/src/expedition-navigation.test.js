@@ -1398,6 +1398,27 @@ test('a wounded owner faces the archer with an offhand shield before taking a st
   assert.ok(reunited);
 });
 
+test('an unshielded owner checks for a dugout before pursuing Mushroom under nighttime arrows', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const archer = { id: 31, type: 'minecraft:skeleton', distance: 13, pos: [47.5, 70, 606.5] };
+  const dog = { uuid: 'original', health: 12, distance: 10, pos: [24.5, 70, 606.5] };
+  const player = { inWorld: true, health: 10, onGround: true, dimension: 'minecraft:overworld',
+    position: { x: 34.5, y: 70, z: 606.5 }, timeOfDay: 17_461, gameTime: 54_183, threats: [archer] };
+  const surveyed = new Error('Surveyed terrain for an emergency dugout');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_entities': return { entities: [dog] };
+      case 'get_inventory': return { slots: [{ slot: 0, id: 'minecraft:stone_pickaxe', count: 1 }] };
+      case 'get_blocks':
+        assert.deepEqual(args.size, [9, 11, 9], 'Survey close cover before looking for a route through the open');
+        throw surveyed;
+      default: assert.fail(`Unexpected action before surveying cover: ${name}`);
+    }
+  };
+  await assert.rejects(regroupExpeditionCompanion(action, dog.uuid, dog.pos), error => error === surveyed);
+});
+
 test('a wounded owner crosses an adjacent quarry step with the shield raised toward the archer', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const waiting = { uuid: 'original', health: 12, pos: [6.0, 54, 216.63] };
