@@ -6,6 +6,7 @@ const YORKIE = NAMESPACE + "mushroom_yorkie";
 export const TREAT = NAMESPACE + "yorkie_treat";
 const HARNESS = NAMESPACE + "yorkie_harness";
 const LEAD = "minecraft:lead";
+const AIM_HEIGHT = 0.12;
 export const FLOOR = 230;
 export const pause = (ticks) => system.waitTicks(ticks);
 export const ownerOf = (pet) => pet.getComponent("minecraft:is_tamed")?.tamedToPlayerId;
@@ -41,15 +42,15 @@ async function interact(actor, pet, item, count = 1, raycast = false) {
     return accepted;
   }
 
-  // SimulatedPlayer.interact() uses the head ray, so aim with the GameTest
-  // head controller at the center of the Yorkie's 0.46-block collider.
+  // Keep the head ray low enough to pass through a dog immediately in front
+  // of the target, even though the player's eye is above both colliders.
   const originalHolder = holderOf(pet);
   let firstHit;
   let missed = 0;
   let sideSteps = 0;
   for (let tick = 0; tick < 40; tick++) {
     const target = pet.location;
-    actor.lookAtLocation({ ...target, y: target.y + 0.23 });
+    actor.lookAtLocation({ ...target, y: target.y + AIM_HEIGHT });
     await pause(1);
     const [hit] = actor.getEntitiesFromViewDirection({ maxDistance: 4 });
     firstHit = hit?.entity;
@@ -182,13 +183,24 @@ async function leashWalk(pair, walker, guest, blocker) {
     blocker.teleport({ ...besideWalker, x: besideWalker.x + 1 });
     await interact(walker, blocker);
     await until(() => prop(blocker, "ordered_sit"), "the bystander dog could not sit for the overlap setup");
+    pet.clearVelocity();
     const target = pet.location;
-    blocker.teleport({ x: target.x, y: origin.y, z: target.z + 0.32 });
+    blocker.teleport({ x: target.x, y: origin.y, z: target.z + 0.48 });
+    blocker.clearVelocity();
     walker.teleport({ x: target.x, y: origin.y, z: target.z + 2.6 });
-    walker.lookAtLocation({ ...target, y: target.y + 0.23 });
-    await pause(2);
-    const [first] = walker.getEntitiesFromViewDirection({ maxDistance: 4 });
-    check(first?.entity.id === blocker.id, "the bystander was outside the staged sightline");
+    let hits = [];
+    for (let tick = 0; tick < 8; tick++) {
+      const current = pet.location;
+      walker.lookAtLocation({ ...current, y: current.y + AIM_HEIGHT });
+      await pause(1);
+      hits = walker.getEntitiesFromViewDirection({ maxDistance: 4 });
+      if (hits[0]?.entity.id === blocker.id && hits.some(hit => hit.entity.id === pet.id)) break;
+    }
+    check(hits[0]?.entity.id === blocker.id && hits.some(hit => hit.entity.id === pet.id),
+      "the bystander was outside the staged sightline " + JSON.stringify({
+        dog: pet.location, blocker: blocker.location, eye: walker.getHeadLocation(),
+        view: walker.getViewDirection(), hits: hits.map(hit => hit.entity.id),
+      }));
     blockerHealth = blocker.getComponent("minecraft:health").currentValue;
     console.warn("MUSHROOM_PLAY_BYSTANDER " + JSON.stringify({ target: pet.id, blocker: blocker.id, tick: system.currentTick }));
   }
