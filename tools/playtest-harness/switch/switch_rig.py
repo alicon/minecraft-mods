@@ -26,8 +26,8 @@ _HEADER = struct.Struct("<IBBHHHIII")
 _STATE = struct.Struct("<IhhhhHHB3xhhhhhhI")
 _CAPTURE_COMMAND = (
     "exec ffmpeg -nostdin -loglevel error -f v4l2 -input_format mjpeg "
-    "-framerate 30 -video_size 720x480 -i /dev/video0 "
-    "-vf fps=4 -an -c:v mjpeg -f image2pipe pipe:1"
+    "-framerate 30 -video_size 1280x720 -i /dev/video0 "
+    "-vf fps=4 -an -c:v mjpeg -q:v 3 -f image2pipe pipe:1"
 )
 
 

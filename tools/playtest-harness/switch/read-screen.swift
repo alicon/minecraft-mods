@@ -14,7 +14,7 @@ func readScreen(_ path: String) throws -> [String] {
           )
     else { throw CocoaError(.fileReadCorruptFile) }
 
-    // Upscale the 480-line capture before asking Vision to recognize Minecraft's pixel font.
+    // Enlarge Minecraft's pixel font before recognition.
     canvas.interpolationQuality = .none
     canvas.draw(image, in: CGRect(x: 0, y: 0, width: canvas.width, height: canvas.height))
     guard let scaled = canvas.makeImage() else { throw CocoaError(.coderInvalidValue) }

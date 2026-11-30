@@ -11,7 +11,7 @@ recognize the English client UI and keeps reviewable screenshots locally.
 Keep the docked Switch awake and launch Minecraft under the intended Nintendo
 profile. Start at Minecraft's title or Play menu, or leave Minecraft selected on
 HOME with the app already launched. Give the Mac SSH access to the HDMI Pi. The
-Pi needs FFmpeg and its UVC capture device at `/dev/video0`. Use the local address
+Pi needs FFmpeg and its UVC capture device at `/dev/video0` in 720p MJPEG mode. Use the local address
 of the controller. This rig uses SwitchNet slot 2. Keep the ESP32's native USB
 connection in the dock.
 

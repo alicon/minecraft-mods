@@ -31,7 +31,7 @@ def near(actual, expected):
         return True
     if len(expected) < 4 or any(character.isdigit() for character in expected):
         return False
-    # A single wrong glyph is common in the 480-line Minecraft capture.
+    # The rendered Minecraft font can produce a single wrong glyph in OCR.
     if len(actual) == len(expected):
         return sum(a != b for a, b in zip(actual, expected)) <= 1
     if abs(len(actual) - len(expected)) != 1:
