@@ -28,6 +28,7 @@ export async function cookExpeditionMutton(action) {
     const current = await action('get_container');
     if (current?.containerId !== menu.containerId) break;
     if (current.slots.some(stack => stack.section === 'result' && stack.id === 'minecraft:cooked_mutton' && stack.count >= 2)) break;
+    action.reportStationary?.('cooking');
     await setTimeout(650);
   }
   await action('transfer_items', { to: 'player', item: 'minecraft:cooked_mutton' });
@@ -54,6 +55,7 @@ export async function cookExpeditionFood(action, meat, count) {
       await action('transfer_items', { to: 'player', item: fuel.id });
       return;
     }
+    action.reportStationary?.('cooking');
     await setTimeout(800);
   }
   throw new Error('The native furnace did not finish the ration batch');
@@ -76,6 +78,7 @@ export async function makeExpeditionCharcoal(action) {
       assert.ok(moved?.moved >= 1, 'The player did not collect the earned charcoal');
       return;
     }
+    action.reportStationary?.('charcoal');
     await setTimeout(650);
   }
   throw new Error('The native furnace did not finish making charcoal');
@@ -114,6 +117,7 @@ export async function smeltExpeditionIron(action, needed, fuel = COAL) {
       assert.ok(after >= before + needed, 'The player did not take the smelted ingots');
       return;
     }
+    action.reportStationary?.('smelting');
     await setTimeout(800);
   }
   throw new Error('The native furnace did not finish smelting the expedition iron');

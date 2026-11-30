@@ -182,6 +182,11 @@ async function action(name, args = {}) {
   return result;
 }
 
+action.reportStationary = (activity, gameTime) => {
+  console.log(JSON.stringify({ at: new Date().toISOString(), action: 'stationary_activity',
+    activity, gameTime, ok: true }));
+};
+
 async function feedMushroom(uuid, position, attempts, options) {
   const fed = await feedAdoptedDog(action, uuid, position, attempts, options);
   if (fed) console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_meal_consumed', dog: uuid }));

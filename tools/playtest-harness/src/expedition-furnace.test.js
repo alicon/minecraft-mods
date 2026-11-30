@@ -33,13 +33,14 @@ test('the iron stage credits ingots taken from the native output slot', async ()
   const calls = [];
   let reads = 0;
   let taken = false;
-  await smeltExpeditionIron(async (name, args) => {
+  const waits = [];
+  const action = async (name, args) => {
     calls.push([name, args]);
     switch (name) {
       case 'get_container':
         return {
           containerId: 7, type: 'minecraft:furnace',
-          slots: reads++ === 0 ? [] : [{ section: 'result', id: ingot, count: 7 }],
+          slots: reads++ < 2 ? [] : [{ section: 'result', id: ingot, count: 7 }],
         };
       case 'get_inventory':
         return { slots: [{ id: ingot, count: taken ? 9 : 2 }] };
@@ -49,7 +50,10 @@ test('the iron stage credits ingots taken from the native output slot', async ()
       default:
         throw new Error(`Unexpected test action ${name}`);
     }
-  }, 7);
+  };
+  action.reportStationary = activity => waits.push(activity);
+  await smeltExpeditionIron(action, 7);
+  assert.deepEqual(waits, ['smelting']);
   assert.deepEqual(calls.filter(([name]) => name === 'transfer_items'), [
     ['transfer_items', { to: 'container', item: raw, count: 7 }],
     ['transfer_items', { to: 'container', item: coal, count: 1 }],

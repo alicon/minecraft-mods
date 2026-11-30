@@ -1624,7 +1624,10 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
     if (!original || original.health < 9 || original.distance > 18) return false;
     if (original.distance <= targetDistance && Math.abs(original.pos[1] - owner.position.y) <= arrivalHeight) return true;
     if (check === 6 && original.distance <= dog.distance - 1.5) lastCheck = 12;
-    if (check < lastCheck) await setTimeout(650);
+    if (check < lastCheck) {
+      action.reportStationary?.('companion');
+      await setTimeout(650);
+    }
   }
   return false;
 }
@@ -2360,7 +2363,10 @@ export async function recoverUnderCover(action, player) {
       return true;
     }
     if (resting.food < 18) return false;
-    if (check < 48) await setTimeout(1_000);
+    if (check < 48) {
+      action.reportStationary?.('healing');
+      await setTimeout(1_000);
+    }
   }
   return false;
 }
@@ -2512,6 +2518,7 @@ export async function waitForDaylightRecovery(action, bed, report, {
       }
     }
     if (await retreatFromNearbyMob(action, player, visited, rejected, 7, 16, 16)) continue;
+    action.reportStationary?.('daylight', player.gameTime);
     await setTimeout(2_500);
   }
   throw new Error('Could not reach daylight safely before the reunion');
@@ -2570,6 +2577,7 @@ export async function shelterUnderRangedFire(action, player, { report, waitThrou
       safeToLeave = true;
       break;
     }
+    action.reportStationary?.('shelter', hidden.gameTime);
     await setTimeout(2_500);
   }
   assert.ok(safeToLeave, 'The emergency dugout exit stayed unsafe through daylight');
