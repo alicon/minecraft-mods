@@ -87,14 +87,14 @@ function stageCue(player, dog, state, pressure) {
   }
   nativeCue = undefined;
   hit = undefined;
-  saveState({ ...state, phase: "cue", pressure });
+  saveState({ ...state, phase: "cue", pressure, cuePosition: dogAt });
   player.sendMessage(pressure
     ? "Mushroom QA: A zombie is behind the glass to your right. Use the Guide on Mushroom before the gate opens."
     : "Mushroom QA: Mat placed. With the Field Guide held, Use it on Mushroom while standing.");
 }
 
 function takeCue(player, dog, state) {
-  if (!nativeCue || dog.getProperty(HOME) !== "camp") return;
+  if (!nativeCue) return;
   if (healthOf(dog) !== state.health || hit) throw new Error("Damage preceded the early Guide cue");
   state.cue = nativeCue;
   if (state.pressure) {
@@ -157,10 +157,21 @@ async function observe(loadedCompletedWorld) {
         stageCue(player, dog, { ...state, mat: placed }, false);
       }
       return;
-    case "cue":
+    case "cue": {
       if (player.dimension.getBlock(state.mat)?.typeId !== MAT) throw new Error("The placed Camp Mat is missing");
-      takeCue(player, dog, state);
+      if (dog.getProperty(HOME) === "camp") {
+        takeCue(player, dog, state);
+        return;
+      }
+      // Stabilize the starting position for ordinary controller and keyboard aim.
+      // Once the player interacts or the product accepts the cue, observe only.
+      if (nativeCue && system.currentTick - nativeCue.tick > 6) nativeCue = undefined;
+      if (state.cuePosition && !nativeCue && distance(dog.location, state.cuePosition) > 0.12) {
+        dog.teleport(state.cuePosition);
+        dog.clearVelocity();
+      }
       return;
+    }
     case "walk_to_mat":
       checkArrival(player, dog, state);
       return;
