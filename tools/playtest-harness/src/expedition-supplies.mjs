@@ -1215,6 +1215,18 @@ async function runExpedition(start, stage) {
       timberTrail: checkpoint.timberTrail,
       readTrace: recentActions, report: message => narrate('Decision', message, 15_000),
     });
+    if (checkpoint.timberSite) {
+      policy.restockIronWood = async planks => {
+        const bed = checkpoint.camp.bed;
+        const trace = await recentActions();
+        await narrate('Objective', 'Bring Mushroom to camp and gather wood for the iron gear.');
+        await returnToCampWithCompanion(action, checkpoint.dog, bed, campOutboundTrail(trace, bed), {
+          report: message => narrate('Decision', message, 15_000),
+          regroupTrail: companionRegroupTrail(trace, checkpoint.dog),
+        });
+        await restockWood(planks);
+      };
+    }
     const [bedX, bedY, bedZ] = checkpoint.camp.bed;
     const timberIsClose = checkpoint.timberSite
       && Math.hypot(...checkpoint.timberSite.map((axis, index) => axis - checkpoint.camp.bed[index])) <= 32;

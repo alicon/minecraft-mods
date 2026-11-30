@@ -3159,7 +3159,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       const ore = shield ? Math.min(requiredOre, rawIron) : Math.max(0, earlyRecipe[1] - ingots);
       const workbench = !shield && table && (await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' }))
         ?.cells?.some(block => block.b === 'minecraft:crafting_table') ? table : undefined;
-      await craftIronKit(action, craft, [earlyRecipe], ore, inventory, visited, true, workbench, policy.packFieldWorkbench);
+      await craftIronKit(action, craft, [earlyRecipe], ore, inventory, visited, true, workbench, policy);
       if (!shield) await policy.reportScouting?.('Crafted an iron pickaxe at camp from the ore we brought back.');
       plan = ironKitPlan(await action('get_inventory'), policy);
       lastProgress = attempt + 1;
@@ -3318,7 +3318,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     throw new ExpeditionStall('Could not earn enough reachable iron ore for the expedition kit');
   }
   await craftIronKit(action, craft, plan.recipes, plan.requiredOre, materials, visited, policy.endBuckets,
-    undefined, policy.packFieldWorkbench);
+    undefined, policy);
 }
 
 function readyIronPickaxe(inventory, recipes) {
@@ -3370,7 +3370,8 @@ function ironKitPlan(inventory, { reserveIgnitionIron, makeIronSword, endBuckets
   return { recipes, requiredOre: Math.max(0, ingots - count(inventory, IRON_INGOT)) };
 }
 
-async function craftIronKit(action, craft, recipes, ore, inventory, visited, packFurnace, workbench, packFieldWorkbench) {
+async function craftIronKit(action, craft, recipes, ore, inventory, visited, packFurnace, workbench,
+  { packFieldWorkbench, restockIronWood } = {}) {
   const hasShieldRecipe = recipes.some(([item]) => item === SHIELD);
   const carriedWorkbench = count(inventory, 'minecraft:crafting_table') > 0;
   const placeWorkbench = recipes.length && !workbench;
@@ -3380,7 +3381,11 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   const recipePlanks = 6 * Number(hasShieldRecipe) + 4 * Number(placeWorkbench && !carriedWorkbench);
   const reservedPlanks = recipePlanks + 2 * Number(needsSticks);
   const fuelAtStart = ore ? carriedIronFuel(inventory, ore, reservedPlanks) : undefined;
-  await ensurePlanks(action, craft, reservedPlanks + Number(ore > 0 && !fuelAtStart));
+  const planksNeeded = reservedPlanks + Number(ore > 0 && !fuelAtStart);
+  if (restockIronWood && quarryCraftingSupplies(inventory).wood < planksNeeded) {
+    await restockIronWood(planksNeeded);
+  }
+  await ensurePlanks(action, craft, planksNeeded);
   if (needsSticks) await craft('minecraft:stick', 4);
   const preparedInventory = ore ? await action('get_inventory') : inventory;
   const fuel = ore ? carriedIronFuel(preparedInventory, ore, recipePlanks) : undefined;

@@ -5333,6 +5333,31 @@ test('the first earned ingot funds a shield before scouting for the rest of the 
   assert.equal(slots.find(stack => stack.id === shield)?.slot, 40);
 });
 
+test('the first shield sends the player to resupply when carrying too little wood', async () => {
+  const { earnIronKit } = await import('./expedition-home.mjs');
+  const restocking = new Error('The timber route was requested');
+  const slots = [
+    { id: 'minecraft:raw_iron', count: 1 },
+    { id: 'minecraft:furnace', count: 1 },
+    { id: 'minecraft:crafting_table', count: 1 },
+    { id: 'minecraft:oak_planks', count: 5 },
+  ];
+  const action = async name => {
+    if (name === 'get_inventory') return { slots };
+    if (name === 'observe') {
+      return { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 100,
+        position: { x: 8.5, y: 64, z: 0.5 } };
+    }
+    assert.fail(`The recorded route should precede local scouting: ${name}`);
+  };
+  await assert.rejects(earnIronKit(action, () => assert.fail('Crafted before resupplying'), { bed: [0, 64, 0] }, {
+    async restockIronWood(planks) {
+      assert.equal(planks, 7, 'Reserve six planks for the shield and one for the single ore');
+      throw restocking;
+    },
+  }), error => error === restocking);
+});
+
 test('enough earned ore sends the protected miner home to upgrade before digging again', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const pick = { id: 'minecraft:stone_pickaxe', maxDamage: 131, count: 1 };
