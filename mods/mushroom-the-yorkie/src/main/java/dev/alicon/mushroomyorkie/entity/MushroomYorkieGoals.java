@@ -27,6 +27,7 @@ final class MushroomYorkieGoals {
 		yorkie.addYorkieGoal(10, new MushroomTrainingWaitGoal(yorkie));
 		yorkie.addYorkieGoal(10, new UntamedStayNearPlayerGoal(yorkie));
 		yorkie.addYorkieGoal(11, new SitWhenOrderedToGoal(yorkie));
+		yorkie.addYorkieGoal(12, new MushroomNearBankGoal(yorkie));
 		yorkie.trailFollowingGoal = new MushroomTrailFollowingGoal(yorkie);
 		yorkie.addYorkieGoal(12, yorkie.trailFollowingGoal);
 		yorkie.addYorkieGoal(13, new CreativeProfileGoal(yorkie));

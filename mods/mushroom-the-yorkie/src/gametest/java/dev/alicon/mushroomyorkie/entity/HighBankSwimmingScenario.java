@@ -44,4 +44,40 @@ final class HighBankSwimmingScenario {
 			}
 		});
 	}
+
+	static void reachOwnerByPier(GameTestHelper helper) {
+		for (int x = 0; x < 16; x++) {
+			for (int z = 0; z < 16; z++) {
+				boolean bank = x >= 15 || x == 0 || z == 0 || z == 15;
+				helper.setBlock(x, 1, z, Blocks.STONE);
+				for (int y = 2; y <= 9; y++) {
+					boolean pier = y == 9 && x >= 11 && z == 8;
+					helper.setBlock(x, y, z, bank || pier ? Blocks.STONE : Blocks.WATER);
+				}
+			}
+		}
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(helper.absoluteVec(new Vec3(11.5D, 10.0D, 8.5D)));
+		owner.setOnGround(true);
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 1, 9, 7);
+		long seed = GameTestSeeds.apply(dog, "surface-deep-water-pier");
+		dog.setPos(helper.absoluteVec(new Vec3(1.65D, 9.6D, 7.35D)));
+		dog.claimFor(owner);
+		Runnable cleanup = () -> {
+			dog.discard();
+			helper.getLevel().getServer().getPlayerList().remove(owner);
+			owner.discard();
+		};
+		try {
+			helper.assertTrue(helper.getLevel().getFluidState(dog.blockPosition()).is(FluidTags.WATER),
+					"The original Mushroom must begin in the water beyond the narrow pier");
+			new BoatBankRecoveryProbe(helper, dog, owner, false, false, seed, cleanup)
+					// Make room on the one-block pier once the dog has reached dry ground.
+					.afterFirstRecovery(() -> owner.setPos(helper.absoluteVec(new Vec3(12.5D, 10.0D, 8.5D))))
+					.start();
+		} catch (RuntimeException | Error failure) {
+			cleanup.run();
+			throw failure;
+		}
+	}
 }

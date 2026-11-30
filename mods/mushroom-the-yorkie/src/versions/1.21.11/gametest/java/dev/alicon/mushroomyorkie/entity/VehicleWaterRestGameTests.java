@@ -53,6 +53,12 @@ public final class VehicleWaterRestGameTests {
 		HighBankSwimmingScenario.reachOwnerOnBank(helper);
 	}
 
+	/** An offset swimmer can use the narrow pier to return to a dry Survival owner. */
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 450)
+	public void openWaterSwimmerReachesPier(GameTestHelper helper) {
+		HighBankSwimmingScenario.reachOwnerByPier(helper);
+	}
+
 	/** Dry floating boat passengers retain their explicit sit order. */
 	@GameTest(maxTicks = 40)
 	public void floatingBoatKeepsSit(GameTestHelper helper) {
