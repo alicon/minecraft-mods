@@ -190,6 +190,11 @@ unexpectedly missing from another fixture remains a failure. World-reset errors
 preserve the original failed report or interruption. Direct CLI calls also honor
 `BRIDGE_REPORT_FILE`; an explicit `--report-file` takes precedence.
 
+The case summary counts each failed case once under its first failure. If fixture
+cleanup also fails, the case keeps its `setup_failed` or `failed` status and
+records the cleanup error in `cleanupError`. A case that passes its assertions
+and then fails cleanup is counted as `cleanup_failed`.
+
 The 144 base cases combine four times (day, dusk, night, dawn), three shelter types
 (open sky, roof only, enclosed room), fed/hungry needs, sit/follow orders,
 and three owner states (survival walking, creative walking, creative flying). Each fresh-pet fixture checks sleep, orders,
