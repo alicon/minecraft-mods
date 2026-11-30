@@ -308,6 +308,36 @@ test('when a creeper is close to the original dog, retreat without swinging', as
   assert.ok(moves[0][0] < 0);
 });
 
+test('companion defense distinguishes a sealed quarry from a route around its rock wall', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const miner = { ...player, onGround: true, position: { x: 0.5, y: 64, z: 0.5 } };
+  const original = { ...dog, health: 12, recentlyHurt: false, pos: [0.5, 65, 0.5], distance: 1 };
+  const creeper = { ...spider, type: 'minecraft:creeper', pos: [6.5, 63, 0.5], distance: 6.1 };
+  for (const scenario of ['sealed', 'opening', 'unloaded']) {
+    const calls = [];
+    const action = async (name, args) => {
+      calls.push(name);
+      if (name === 'get_entities') return { entities: [original, creeper] };
+      if (name === 'stop') return {};
+      if (name !== 'get_blocks') assert.fail(name);
+      if (args.size[0] === 15) return { cells: [] };
+      const origin = args.center.map((value, index) => value - Math.floor(args.size[index] / 2));
+      const cells = [];
+      for (let x = 2; x <= 4; x++) {
+        for (let y = origin[1]; y < origin[1] + args.size[1]; y++) {
+          for (let z = origin[2]; z < origin[2] + args.size[2]; z++) {
+            if (scenario === 'opening' && z >= 3 && z <= 4 && y >= 63 && y <= 65) continue;
+            cells.push({ x, y, z, b: 'minecraft:stone' });
+          }
+        }
+      }
+      return { origin, size: args.size, cells, stats: { unloadedChunks: scenario === 'unloaded' ? 1 : 0 } };
+    };
+    assert.equal(await defendCompanion(action, miner, original.uuid), scenario !== 'sealed', scenario);
+    assert.equal(calls.includes('stop'), scenario !== 'sealed', scenario);
+  }
+});
+
 test('a creeper between the player and injured Mushroom overrides a melee rescue', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const injuredDog = { ...dog, pos: [11, 64, 0], distance: 11 };

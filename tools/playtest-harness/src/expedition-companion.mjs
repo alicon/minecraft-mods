@@ -6,6 +6,10 @@ const NEUTRAL_PIGLIN = 'minecraft:zombified_piglin';
 const ZOMBIE = /^minecraft:(?:zombie|husk|zombie_villager)$/;
 const SWORDS = ['minecraft:iron_sword', 'minecraft:stone_sword', 'minecraft:wooden_sword'];
 const distance = (from, to) => Math.hypot(...from.map((axis, index) => axis - to[index]));
+const CREEPER_APPROACH_RADIUS = 8;
+const SOLID_QUARRY_ROCK = /^minecraft:(?:stone|deepslate|andesite|diorite|granite|tuff|cobblestone|(?:deepslate_)?(?:coal|iron|copper|gold|redstone|lapis|diamond|emerald)_ore)$/;
+const ADJACENT_CELLS = [-1, 0, 1].flatMap(x =>
+  [-1, 0, 1].flatMap(y => [-1, 0, 1].filter(z => x || y || z).map(z => [x, y, z])));
 
 function shouldIntercept(entity, dog, engaging = false) {
   if (entity.type === 'minecraft:creeper') return false;
@@ -27,10 +31,11 @@ export async function defendCompanion(action, player, dogUuid) {
   // The bridge's hostile flag includes unprovoked zombified piglins.
   const threatensDog = entity => entity.hostile && entity.type !== NEUTRAL_PIGLIN;
   let threats = snapshot.entities.filter(threatensDog);
-  const creeper = threats.filter(entity => entity.type === 'minecraft:creeper'
+  const nearbyCreepers = threats.filter(entity => entity.type === 'minecraft:creeper'
     && (distance(entity.pos, dog.pos) <= 5 || (injured || dog.distance <= 6) && entity.distance <= 7))
-    .sort((a, b) => a.distance - b.distance)[0];
-  if (creeper) {
+    .sort((a, b) => a.distance - b.distance);
+  for (const creeper of nearbyCreepers) {
+    if (!injured && await quarryRockBlocksApproach(action, player, dog, creeper)) continue;
     await action('stop', { closeScreen: Boolean(player.screen) });
     await retreat(action, player, creeper);
     return true;
@@ -74,6 +79,39 @@ export async function defendCompanion(action, player, dogUuid) {
     && entity.type !== 'minecraft:creeper');
   if ((target === attacker.id || blocker) && aimed.attackStrength >= 0.88) {
     await action('attack_entity', { entityId: target });
+  }
+  return true;
+}
+
+async function quarryRockBlocksApproach(action, player, dog, creeper) {
+  if (!player.onGround || player.inWater || creeper.distance <= 4.5 || distance(dog.pos, creeper.pos) <= 4.5) return false;
+
+  const center = creeper.pos.map(Math.floor);
+  const width = CREEPER_APPROACH_RADIUS * 2 + 1;
+  const size = [width, width, width];
+  const volume = await action('get_blocks', { center, size, format: 'json' });
+  const origin = center.map(axis => axis - CREEPER_APPROACH_RADIUS);
+  if (!volume?.cells || volume.stats?.unloadedChunks !== 0
+      || String(volume.origin) !== String(origin) || String(volume.size) !== String(size)) return false;
+
+  const targets = [[player.position.x, player.position.y, player.position.z], dog.pos]
+    .map(position => position.map(Math.floor));
+  const rock = new Set(volume.cells.filter(cell => SOLID_QUARRY_ROCK.test(cell.b))
+    .map(cell => [cell.x, cell.y, cell.z].join(',')));
+  const visited = new Set([center.join(',')]);
+  const frontier = [{ pos: center, steps: 0 }];
+  for (const { pos, steps } of frontier) {
+    if (targets.some(target => target.every((axis, index) => Math.abs(axis - pos[index]) <= 2))) return false;
+    if (steps === CREEPER_APPROACH_RADIUS) continue;
+    // Let the search move vertically and squeeze through diagonals. Only
+    // observed solid rock can rule out a short approach for the real mob.
+    for (const offset of ADJACENT_CELLS) {
+      const next = pos.map((axis, index) => axis + offset[index]);
+      const key = next.join(',');
+      if (rock.has(key) || visited.has(key)) continue;
+      visited.add(key);
+      frontier.push({ pos: next, steps: steps + 1 });
+    }
   }
   return true;
 }
