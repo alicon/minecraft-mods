@@ -1264,6 +1264,39 @@ test('a skeleton in shooting range interrupts an exposed daylight wait before it
   assert.ok(escaped);
 });
 
+test('a missed inventory observation at night retries the field bed from safe footing', async () => {
+  const { waitForDaylightRecovery } = await import('./expedition-home.mjs');
+  const stocked = { id: 'minecraft:white_bed', count: 1, slot: 1 };
+  const ground = [cell(0, 63, 0), cell(2, 63, 0), cell(3, 63, 0)];
+  let inventoryReads = 0;
+  let placed;
+  let slept = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
+        timeOfDay: slept ? 20 : 15_000, gameTime: 35_500, position: { x: 0.5, y: 64, z: 0.5 } };
+      case 'get_inventory': return ++inventoryReads === 1 ? null : { slots: [stocked], mainHand: stocked };
+      case 'get_blocks': return { cells: placed ? [cell(...placed, 'white_bed'),
+        cell(placed[0] === 2 ? 3 : 2, 64, 0, 'white_bed')] : ground };
+      case 'select_slot':
+        assert.equal(args.slot, stocked.slot);
+        return { mainHand: stocked };
+      case 'look': return {};
+      case 'place_block':
+        placed = args.pos;
+        return { placed: true, blockAtPos: stocked.id };
+      case 'interact_block':
+        assert.ok(placed);
+        slept = true;
+        return { screenOpened: 'InBedChatScreen' };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await waitForDaylightRecovery(action, [50, 64, 0]);
+  assert.ok(slept);
+  assert.equal(inventoryReads, 3, 'Retry one failed read before selecting the bed');
+});
+
 test('cover across an impassable gap does not draw the owner away from the dog', async () => {
   const { waitForDaylightRecovery } = await import('./expedition-home.mjs');
   const floor = [0, 1, 2, 4].map(x => cell(x, 63, 0, 'stone'));

@@ -2449,11 +2449,13 @@ export async function sleepNearby(action, player) {
 }
 
 async function sleepInField(action, player, bed) {
-  if (!isBedtime(player) || !player.onGround || player.health < 14
-      || player.threats?.some(threat => threat.distance < 11)
-      || !careReturnNeedsCover(player, bed)) return false;
-  const { slots } = await action('get_inventory');
-  const carried = slots.find(stack => /^minecraft:\w+_bed$/.test(stack.id));
+  const canSleep = state => state?.inWorld && !state.dead && state.onGround && !state.inWater
+    && state.health >= 14 && isBedtime(state) && careReturnNeedsCover(state, bed)
+    && !state.threats?.some(threat => threat.distance < 11);
+  if (!canSleep(player)) return false;
+  let stock = await action('get_inventory');
+  if (!stock && canSleep(await action('observe'))) stock = await action('get_inventory');
+  const carried = stock?.slots.find(stack => /^minecraft:\w+_bed$/.test(stack.id));
   if (!carried) return false;
   const landing = await placeBeside(action, carried.id).catch(error => {
     if (error.message.startsWith('No nearby supported position for ')) return null;
