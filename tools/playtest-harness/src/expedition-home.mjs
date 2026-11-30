@@ -2582,15 +2582,29 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       }
     }
     if (quarryTrail.length && player.onGround && player.health >= 14) {
-      const stair = quarryTrail.findIndex(point => String(point) === String(here));
+      let stair = quarryTrail.findIndex(point => String(point) === String(here));
+      // At the lip the player's center can cross into the next column while
+      // their feet are still supported by the higher stair behind them.
+      if (stair < 0) {
+        stair = quarryTrail.findIndex(([x, y, z]) => x === here[0] && z === here[2] && y === here[1] - 1);
+      }
       const dogStair = quarryTrail.findIndex(point => String(point) === String(lastPosition.map(Math.floor)));
-      const next = quarryTrail[stair + 1];
-      if (stair >= 0 && dogStair > stair && next && here[1] - next[1] >= 0 && here[1] - next[1] <= 1
+      const entrance = quarryTrail[0];
+      const climbing = stair > 0 && dog && dog.pos[1] >= here[1] + 2
+        && (dogStair >= 0 ? dogStair < stair : Math.hypot(dog.pos[0] - entrance[0], dog.pos[2] - entrance[2]) <= 12);
+      const next = quarryTrail[stair + (climbing ? -1 : 1)];
+      const heightChange = next && (next[1] - here[1]) * (climbing ? 1 : -1);
+      if (stair >= 0 && (climbing || dogStair > stair) && next
+          && heightChange >= 0 && heightChange <= 1
           && Math.abs(here[0] - next[0]) + Math.abs(here[2] - next[2]) === 1
           && !rejected.has(dryStepKey(here, next))) {
-        const view = await action('get_blocks', { center: next, size: [3, 5, 3], format: 'json' });
-        if (view && !view.stats?.unloadedChunks && quarryLandingIsClear(view.cells, next)
-            && await reachQuarryLanding(action, next, here[1] - next[1])) {
+        const view = await action('get_blocks', { center: climbing ? here : next,
+          size: climbing ? [5, 7, 5] : [3, 5, 3], format: 'json' });
+        const reached = view && !view.stats?.unloadedChunks && (climbing
+          ? dryWaypoint(view.cells, here, [], undefined, 'uphill', new Set(), undefined, [next])
+            && await climbQuarry(action, next, undefined, entrance[1])
+          : quarryLandingIsClear(view.cells, next) && await reachQuarryLanding(action, next, here[1] - next[1]));
+        if (reached) {
           blocked = 0;
           continue;
         }

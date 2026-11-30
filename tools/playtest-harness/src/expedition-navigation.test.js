@@ -3189,6 +3189,41 @@ test('regrouping retraces each recorded stair through a tight downhill quarry tu
   assert.deepEqual(landings, stairs.slice(2, 5));
 });
 
+test('regrouping steps back from a stair lip and climbs the recorded route toward Mushroom', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const stairs = Array.from({ length: 22 }, (_, index) => [35 + index, 66 - index, 148]);
+  const dog = { uuid: 'original', health: 12, pos: [36.45, 65, 148.5] };
+  const cells = [...stairs.map(([x, y, z]) => cell(x, y - 1, z, 'stone')),
+    cell(56, 48, 148, 'diorite')];
+  let index = stairs.length - 1;
+  let player = { x: 56.01, y: 46, z: 148.45 };
+  const landings = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 5983, position: player };
+      case 'get_entities': return { entities: [{ ...dog,
+        distance: Math.hypot(dog.pos[0] - player.x, dog.pos[1] - player.y, dog.pos[2] - player.z) }] };
+      case 'get_blocks': return { cells: cells.filter(({ x, y, z }) => [x, y, z].every((coordinate, axis) =>
+        Math.abs(coordinate - args.center[axis]) <= Math.floor(args.size[axis] / 2))) };
+      case 'go_to': {
+        // The live client timed out when the general planner tried to leave
+        // this ledge in a long movement pulse.
+        if (args.maxTicks > 35 || String(args.pos) !== String(stairs[index - 1])) {
+          return { arrived: false, position: [player.x, player.y, player.z], reason: 'timed out on the stair lip' };
+        }
+        const [x, y, z] = stairs[--index];
+        player = { x: x + 0.5, y, z: z + 0.5 };
+        landings.push(args.pos);
+        return { arrived: true, position: [player.x, player.y, player.z] };
+      }
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const reunited = await regroupExpeditionCompanion(action, dog.uuid, dog.pos, [], { quarryTrail: stairs });
+  assert.equal(reunited.uuid, dog.uuid);
+  assert.deepEqual(landings, stairs.slice(index, -1).reverse());
+});
+
 test('a visible Mushroom high above the quarry exit draws the player uphill before they are eight blocks across', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const player = { position: { x: 80.54, y: 38, z: 189.5 }, health: 20, onGround: true,

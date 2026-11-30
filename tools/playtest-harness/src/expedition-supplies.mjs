@@ -1087,10 +1087,13 @@ async function runExpedition(start, stage) {
       await packNearbyMeals();
     };
     let lastCompanionPosition;
+    let reunionStairs = [...(checkpoint.quarry ?? [])];
+    if (checkpoint.quarryLanding) reunionStairs.push(checkpoint.quarryLanding);
     let retryDogMealAt = 0;
     const regroup = async () => {
       const trail = companionRegroupTrail(await recentActions(), checkpoint.dog);
-      const together = await regroupExpeditionCompanion(action, checkpoint.dog, lastCompanionPosition, trail);
+      const together = await regroupExpeditionCompanion(action, checkpoint.dog, lastCompanionPosition, trail,
+        { quarryTrail: reunionStairs });
       lastCompanionPosition = together.pos;
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_regrouped',
         dog: together.uuid, position: together.pos, health: together.health, distance: together.distance }));
@@ -1272,14 +1275,17 @@ async function runExpedition(start, stage) {
         checkpoint.exhaustedQuarries = attempts;
         await writeCheckpoint(checkpoint);
       };
-      policy.saveQuarry = async (stairs, landing, reenter = false) => {
+    }
+    policy.saveQuarry = async (stairs, landing, reenter = false) => {
+      if (stairs.length) reunionStairs = landing ? [...stairs, landing] : [...stairs];
+      if (saveProgress) {
         checkpoint.quarry = stairs;
         checkpoint.quarryLanding = landing;
         if (reenter) checkpoint.reenterQuarry = true;
         else delete checkpoint.reenterQuarry;
         await writeCheckpoint(checkpoint);
-      };
-    }
+      }
+    };
     policy.productiveQuarry = productiveQuarry;
     policy.approachProductiveQuarry = async route => {
       const entrance = route.stairs[0];
