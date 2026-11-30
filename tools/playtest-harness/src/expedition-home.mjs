@@ -42,6 +42,8 @@ const IRON_RECIPES = [
 const SWORDS = TOOL_TIERS.map(tier => `minecraft:${tier}_sword`);
 const ARCHER = /:(?:skeleton|stray|bogged|parched|pillager)$/;
 const SCOUT_WALKS_BEFORE_ROUTE_CHOICE = 12;
+const MAX_WOOL_SCOUT_ROUNDS = 400;
+const WOOL_SCOUT_ROUNDS_AFTER_SHELTER = 200;
 const CAMP_WORK_END = 11_900;
 const BACKUP_MEAT = {
   'minecraft:chicken': 'minecraft:chicken',
@@ -577,6 +579,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
   let stalls = 0;
   let walksWithoutTarget = 0;
   let nextDugoutSurvey = 0;
+  let roundLimit = MAX_WOOL_SCOUT_ROUNDS;
   const leaveCanopy = async player => {
     if (!await descendFromCanopy(player)) return false;
     detour = undefined;
@@ -584,7 +587,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     return true;
   };
   // The first flock can come into range after several minutes of safe scouting.
-  for (let round = 0; round < 400; round++) {
+  for (let round = 0; round < roundLimit; round++) {
     const inventory = await action('get_inventory');
     const color = woolColor(inventory);
     if (color) return color;
@@ -663,9 +666,14 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       const nearby = await action('get_entities', { radius: 24, max: 96 });
       if (nearby?.entities && !nearby.entities.some(entity => entity.hostile)
           && await shelterUnderRangedFire(action, player, { report: reportScouting, waitThroughNight: true })) {
+        // A safe emergence can earn one extension. Repeated nights cannot renew it.
+        if (roundLimit === MAX_WOOL_SCOUT_ROUNDS) {
+          roundLimit = Math.max(roundLimit, round + 1 + WOOL_SCOUT_ROUNDS_AFTER_SHELTER);
+        }
         await reportScouting?.('Reached daylight in the shelter. Resuming the wool search.');
         detour = undefined;
         sheepSighting = undefined;
+        scoutingTrail.length = 0;
         stalls = 0;
         continue;
       }

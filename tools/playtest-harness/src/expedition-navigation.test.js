@@ -708,6 +708,72 @@ test('a wool scout looks for overnight cover in late daylight while hostiles are
   }
 });
 
+test('a wool scout emerging from a verified overnight shelter gets daylight to finish provisioning', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  let position = { x: 0.5, y: 64, z: 0.5 };
+  let searches = 0;
+  let dawnSearches = 0;
+  let shelter;
+  let cap;
+  let shelteredPolls = 0;
+  let aim;
+  const cleared = new Set();
+  const plank = { id: 'minecraft:oak_planks', count: 4, slot: 0 };
+  const action = async (name, args) => {
+    const dawn = shelter && position.y === 64 && shelteredPolls >= 2;
+    switch (name) {
+      case 'get_inventory':
+        return { slots: dawnSearches >= 8 ? [{ id: 'minecraft:white_wool', count: 3 }] : [plank], mainHand: plank };
+      case 'observe': {
+        const timeOfDay = cap && !cleared.has(String(cap)) ? (shelteredPolls++ === 0 ? 13_000 : 1_000)
+          : dawn ? 1_000 : searches >= 397 ? 11_000 : 9_000;
+        return { inWorld: true, onGround: true, health: 20, food: 20, dimension: 'minecraft:overworld',
+          position, timeOfDay, gameTime: dawn ? 25_000 : timeOfDay, crosshair: aim && { pos: aim, block: 'minecraft:dirt' } };
+      }
+      case 'get_entities':
+        if (args.type === 'sheep') {
+          searches++;
+          if (dawn) dawnSearches++;
+        }
+        return { entities: [] };
+      case 'get_blocks': {
+        const [x, , z] = args.center;
+        const dugoutScan = args.size[0] === 9 && args.size[1] === 11;
+        if (dugoutScan) shelter = args.center;
+        const cells = [];
+        const radius = dugoutScan ? 3 : 12;
+        for (let px = x - radius; px <= x + radius; px++) {
+          for (let pz = z - 3; pz <= z + 3; pz++) {
+            for (let y = dugoutScan ? 60 : 63; y <= 63; y++) {
+              if (!cleared.has(String([px, y, pz]))) cells.push(cell(px, y, pz, 'dirt'));
+            }
+          }
+        }
+        return { cells };
+      }
+      case 'look': aim = args.at; return {};
+      case 'select_slot': return { mainHand: plank };
+      case 'break_block': {
+        const [x, y, z] = args.pos;
+        cleared.add(String(args.pos));
+        if (x === shelter[0] && z === shelter[2] && y === position.y - 1) position = { ...position, y };
+        return { broken: true };
+      }
+      case 'place_block':
+        cap = args.pos;
+        cleared.delete(String(cap));
+        return { blockAtPos: plank.id };
+      case 'go_to':
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true, position: Object.values(position) };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, () => assert.fail('This scout remains on dry ground')), 'white');
+  assert.ok(shelteredPolls >= 2);
+  assert.equal(dawnSearches, 8);
+});
+
 test('a wool scout without a flock leaves a high ridge on a supported slope', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const ridge = Array.from({ length: 12 }, (_, x) => cell(x, 95, 0, 'grass_block'));
