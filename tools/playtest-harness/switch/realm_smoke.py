@@ -181,27 +181,28 @@ class Smoke:
                 ):
                     time.sleep(.5)
                     continue
-                versions = re.findall(r"(?im)^[vo0]?([0-9]+(?:\.[0-9]+)+)\s*$", response)
+                versions = re.findall(r"(?im)^[vo0]?([0-9]+(?:[.,][0-9]+)+)\s*$", response)
                 if versions:
-                    self.report["observed_client_version"] = versions[-1]
+                    self.report["observed_client_version"] = versions[-1].replace(",", ".")
                 self.record("client-title", response)
                 self.control.press("a")
                 return self.wait(has_tabs, 45, "Minecraft Play tabs")
             if contains(response, "Who is using the software"):
                 raise Blocked("Launch Minecraft once under the intended Switch profile")
-            if needs_controller(response):
-                if presses["controller"] < 2:
-                    self.control.press("a")
-                    presses["controller"] += 1
-            elif is_grip_order(response):
-                if presses["grip"] < 2:
-                    self.control.press("l", "r")
-                    self.control.press("a")
-                    presses["grip"] += 1
-            elif has_tabs(response) and presses["tabs"] < 1:
-                self.control.press("b")
-                presses["tabs"] += 1
-            time.sleep(.55)
+            if has_tabs(response):
+                if self.args.from_play_tabs:
+                    return response
+                if presses["tabs"] < 3:
+                    self.control.press("b")
+                    presses["tabs"] += 1
+            elif is_grip_order(response) and presses["grip"] < 4:
+                self.control.press("l", "r")
+                self.control.press("a")
+                presses["grip"] += 1
+            elif needs_controller(response) and presses["controller"] < 4:
+                self.control.press("a")
+                presses["controller"] += 1
+            time.sleep(1.1)
         self.record("title-unavailable", response)
         raise Blocked("Minecraft did not reach the title with the expected account")
 
@@ -252,7 +253,7 @@ class Smoke:
     def verify_inventory(self, iteration):
         self.control.press("x")
         response = self.wait(
-            lambda s: contains(s, "Crafting") and not contains(s, "Position"),
+            lambda s: contains(s, "Crafting") and contains(s, "Recipe Book"),
             9, "the opened inventory",
         )
         self.record(f"inventory-{iteration}", response)
@@ -364,11 +365,8 @@ def main():
                     Controller(args.controller_host, 2) as control, screen_reader(ocr) as recognize:
                 smoke = Smoke(args, control, capture, args.report_dir, recognize, report)
                 wait_for_controller(args.controller_host)
-                if args.from_play_tabs:
-                    tabs = smoke.wait(has_tabs, 25, "the open Play menu")
-                    time.sleep(10)
-                else:
-                    tabs = smoke.open_play()
+                time.sleep(10)
+                tabs = smoke.open_play()
                 for iteration in range(1, args.joins + 1):
                     smoke.enter(tabs, iteration)
                     smoke.verify_inventory(iteration)

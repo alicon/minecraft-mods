@@ -39,6 +39,9 @@ The smoke mode accepts explicitly reviewed OCR variants with `--world-ocr`
 and `--account-ocr`. Record the corresponding screenshot when adding a variant.
 Check the intended numeric build before using a variant. Disposable fixture mode
 requires exact on-screen world and account labels.
+For a read-only check when Minecraft is already open to Play, `--from-play-tabs`
+can skip returning to the title. Use this option without `--account` after
+confirming the profile yourself.
 
 ## Stage a disposable Field Guide check
 
