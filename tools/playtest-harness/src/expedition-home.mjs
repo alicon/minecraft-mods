@@ -458,6 +458,18 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps) {
   return true;
 }
 
+export async function stepOffStarterCanopy(action, player, visited, toward, rejectedSteps) {
+  const center = feet(player);
+  const [x, y, z] = center;
+  const volume = await action('get_blocks', { center, size: [17, 9, 17], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks || !volume.cells.some(cell =>
+    cell.x === x && cell.y === y - 1 && cell.z === z && /_(?:leaves|log)$/.test(cell.b))) return false;
+  // Ordinary surface scouting skips trees as footing. From an isolated branch,
+  // the next supported limb can get us closer to the trunk or a shorter drop.
+  return stepOut(action, player, visited, toward, undefined, rejectedSteps, undefined, undefined, 80,
+    { volume, longDryRoute: true });
+}
+
 async function separatedByRock(action, player, threat) {
   const { x, y, z } = player.position;
   const [tx, ty, tz] = threat.pos;

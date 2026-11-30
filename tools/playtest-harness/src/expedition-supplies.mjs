@@ -9,7 +9,7 @@ import {
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
   ensurePlanks, hold, joinCompanionOnForagingFooting, packRecoveryMeal, placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
-  settleOnDryStep, sleepNearby, stepOut, timberScoutingRecovery, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
+  settleOnDryStep, sleepNearby, stepOffStarterCanopy, stepOut, timberScoutingRecovery, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { canopyLanding, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import { CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, ExpeditionStall } from './expedition-checkpoint.mjs';
@@ -240,7 +240,7 @@ async function craft(item, count) {
   await narrate('Action', `Crafted ${result.crafted} × ${item.split(':').at(-1).replaceAll('_', ' ')}.`);
 }
 
-async function descendFromCanopy(player, { starterRecovery = false } = {}) {
+async function descendFromCanopy(player, { starterRecovery = false, visited, toward, rejected } = {}) {
   if (!player?.inWorld || !player.onGround || player.health < 8 || player.inWater) return null;
   if (starterRecovery && (player.health < 20 || player.timeOfDay >= 11500
       || player.threats?.some(threat => threat.distance <= 12))) return null;
@@ -249,7 +249,10 @@ async function descendFromCanopy(player, { starterRecovery = false } = {}) {
   const column = await action('get_blocks', { center: [x, y - (starterRecovery ? 3 : 2), z],
     size: [1, starterRecovery ? 11 : 7, 1], format: 'json' });
   const landing = canopyLanding(column?.cells ?? [], feet, player.health, { starterRecovery });
-  if (!landing) return null;
+  if (!landing) {
+    return starterRecovery && await stepOffStarterCanopy(action, player, visited, toward, rejected)
+      ? action('observe') : null;
+  }
   // The player is wider than a point. Center over the checked column so
   // the edge of a neighboring leaf does not catch the fall.
   for (let adjustment = 0; adjustment < 4; adjustment++) {
@@ -1846,7 +1849,8 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
         const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, undefined, 90,
           { allowTwoBlockDrop: sustainedSearch, avoidOverheadCover: !target });
         if (!moved && !companion) {
-          const landing = await descendFromCanopy(await action('observe'), { starterRecovery: true });
+          const landing = await descendFromCanopy(await action('observe'),
+            { starterRecovery: true, visited, toward: target, rejected });
           if (landing) {
             positionAtStart = landing;
             continue;

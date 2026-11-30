@@ -498,6 +498,35 @@ test('a stranded full-health starter can drop from the spawn canopy to a verifie
   assert.equal(canopyLanding([leaves, { ...grass, y: 72 }], start, 20, recovery), null);
 });
 
+test('a starter stranded over a long drop walks onto a surveyed branch toward timber', async () => {
+  const { stepOffStarterCanopy } = await import('./expedition-home.mjs');
+  const here = [16, 76, 0];
+  const branch = [16, 75, -1];
+  const timber = [16, 74, -2];
+  const player = { position: { x: 16.5, y: 76, z: 0.5 } };
+  const cells = [
+    cell(16, 75, 0, 'oak_leaves'),
+    cell(16, 65, 0),
+    cell(16, 78, -1, 'oak_leaves'),
+    cell(16, 74, -1, 'oak_leaves'),
+    cell(...timber, 'oak_log'),
+    cell(16, 75, -2, 'oak_leaves'),
+    cell(16, 72, 1),
+  ];
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    assert.equal(name, 'go_to');
+    moves.push(args.pos);
+    return { arrived: true, position: args.pos };
+  };
+  assert.equal(await stepOffStarterCanopy(action, player, [here], timber, new Set()), true);
+  assert.deepEqual(moves, [branch]);
+  cells.shift();
+  assert.equal(await stepOffStarterCanopy(action, player, [here], timber, new Set()), false);
+  assert.deepEqual(moves, [branch]);
+});
+
 test('a full-health starter can leave spruce leaves over a snowy forest floor', async () => {
   const { canopyLanding } = await import('./expedition-navigation.mjs');
   const start = [0, 74, -1];
