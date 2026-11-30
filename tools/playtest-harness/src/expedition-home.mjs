@@ -1770,7 +1770,8 @@ export async function recoverPlacedFurnace(action, furnace) {
     const position = player?.position;
     const outOfReach = position && Math.hypot(x + 0.5 - position.x, y + 0.5 - position.y - 1.62,
       z + 0.5 - position.z) > 4;
-    if (outOfReach || hit?.entity === DOG || hit?.block?.endsWith('_bed')) {
+    const campFurniture = hit?.block === 'minecraft:crafting_table' || hit?.block?.endsWith('_bed');
+    if (outOfReach || hit?.entity === DOG || campFurniture) {
       const stances = [y, y - 1, y + 1].flatMap(footY => [
         [x - 1, footY, z], [x + 1, footY, z], [x, footY, z - 1], [x, footY, z + 1],
       ]);
