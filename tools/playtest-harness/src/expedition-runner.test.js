@@ -287,3 +287,117 @@ test('the Windows launcher preserves child exit codes and the closed failed worl
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('full End-ratchet milestones rank monotonically and classify gameplay failures as rewindable', async () => {
+  const { campaignMilestone, campaignSaveDue, isRewindableFailure, milestoneRank } = await import('./expedition-checkpoint.mjs');
+  const interval = 15 * 60_000;
+  const ladder = [
+    { phase: 'stone' },
+    { phase: 'iron' },
+    { phase: 'iron', firstIronHome: true },
+    { phase: 'iron', firstIronHome: true, earnedIronPickaxe: true },
+    { phase: 'nether' },
+    { phase: 'nether-returned' },
+    { phase: 'gather-eyes' },
+    { phase: 'arm-for-end' },
+    { phase: 'follow-eyes' },
+    { phase: 'descend-stronghold' },
+    { phase: 'cross-end' },
+    { phase: 'end-surface' },
+    { phase: 'end-crystals' },
+  ];
+  let previousRank = 0;
+  let previousMilestone = 'stone';
+  for (const state of ladder) {
+    const m = campaignMilestone(state);
+    assert.ok(m, `Expected milestone for ${JSON.stringify(state)}`);
+    const rank = milestoneRank(state);
+    assert.ok(rank > previousRank, `Expected ${m} (${rank}) > ${previousRank}`);
+    if (m !== previousMilestone) {
+      assert.equal(campaignSaveDue(m, previousMilestone, 1, interval, 'ready'), true);
+    }
+    previousRank = rank;
+    previousMilestone = m;
+  }
+  assert.equal(campaignMilestone({ phase: 'end-dragon' }), undefined);
+  assert.equal(isRewindableFailure(new Error('Could not collect a reachable log for more planks'), { inWorld: true, hasProgress: true }), true);
+  assert.equal(isRewindableFailure(new Error('Expected an empty expedition inventory'), { inWorld: true, hasProgress: true }), false);
+  assert.equal(isRewindableFailure(new Error('Some startup failure'), { inWorld: false, hasProgress: true }), false);
+});
+
+test('exploration backoff rotates open-scouting headings across attempts and repels failed zones', async () => {
+  const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
+  const floor = [];
+  for (let x = -12; x <= 12; x++) {
+    for (let z = -12; z <= 12; z++) {
+      floor.push({ x, y: 63, z, b: 'minecraft:grass_block' });
+    }
+  }
+  try {
+    const headings = new Set();
+    for (let attempt = 0; attempt < 4; attempt++) {
+      configureExploration({ seed: '42', attempt, failedZones: [] });
+      const wp = dryWaypoint(floor, [0, 64, 0], [], undefined, 'surface');
+      assert.ok(wp);
+      headings.add(`${Math.sign(wp[0])},${Math.sign(wp[2])}`);
+    }
+    assert.ok(headings.size >= 3, `Expected diversified compass quadrants across attempts, got ${[...headings]}`);
+
+    configureExploration({ seed: '42', attempt: 0, failedZones: [] });
+    const unrepelled = dryWaypoint(floor, [0, 64, 0], [], undefined, 'surface');
+    configureExploration({ seed: '42', attempt: 0, failedZones: [unrepelled] });
+    const repelled = dryWaypoint(floor, [0, 64, 0], [], undefined, 'surface');
+    assert.notDeepEqual(repelled, unrepelled, 'Expected failedZone penalty to steer away from prior failure');
+  } finally {
+    configureExploration(null);
+  }
+});
+
+test('campaign recovery persists failed zones and increments rewind attempt across retries', {
+  timeout: 15_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-ratchet-mem-'));
+  try {
+    const initial = join(root, 'build/playtest-reports/expedition-survival.seed/campaign-checkpoint-10-2');
+    await mkdir(join(initial, 'world'), { recursive: true });
+    await writeFile(join(initial, 'restore.json'), '{}');
+    await writeFile(join(initial, 'world/level.dat'), '');
+    await mkdir(join(root, 'scripts'));
+    await writeFile(join(root, 'scripts/run-mushroom-java-survival.sh'),
+      '#!/bin/sh\nexec "$MUSHROOM_EXPEDITION_NODE" fixture.cjs\n');
+    await writeFile(join(root, 'scripts/run-mushroom-java-survival.ps1'),
+      "param([string] $BridgeJar)\n& $env:MUSHROOM_EXPEDITION_NODE fixture.cjs\nexit $LASTEXITCODE\n");
+    await writeFile(join(root, 'fixture.cjs'), [
+      "const { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');",
+      "const { join, resolve } = require('node:path');",
+      "const count = existsSync('count') ? Number(readFileSync('count', 'utf8')) + 1 : 1;",
+      "writeFileSync('count', String(count));",
+      "const report = resolve('build', 'playtest-reports', 'expedition-survival.' + count);",
+      "mkdirSync(join(report, 'saved-world'), { recursive: true });",
+      "console.log('Report: ' + report);",
+      "appendFileSync('attempts', (process.env.MUSHROOM_EXPEDITION_REWIND_ATTEMPT || '0') + '\\n');",
+      "writeFileSync(join(report, 'restored-checkpoint.json'), '{}');",
+      "writeFileSync(join(report, 'saved-world', 'level.dat'), '');",
+      "writeFileSync(join(report, 'playtest.log'), `[2026-11-30T00:00:00Z] Status | At ${count * 10}, 64, -20. Health 12/20, food 14/20.\\n`);",
+      "if (count === 3) process.exit(0);",
+      "writeFileSync(join(report, 'gameplay-stall'), 'Could not stock provisions');",
+      "process.exitCode = 1;",
+    ].join('\n'));
+    await run(process.execPath, [resolve(__dirname, 'expedition-recovery.mjs'), 'bridge.jar'], {
+      cwd: root,
+      env: {
+        ...process.env,
+        MUSHROOM_EXPEDITION_NODE: process.execPath,
+        MUSHROOM_EXPEDITION_RESTORE_MANIFEST: join(initial, 'restore.json'),
+        MUSHROOM_EXPEDITION_RATCHET_RETRIES: '4',
+      },
+    });
+    const attempts = (await readFile(join(root, 'attempts'), 'utf8')).trim().split('\n');
+    assert.deepEqual(attempts, ['0', '1', '2']);
+    const mem = JSON.parse(await readFile(join(initial, 'rewind-memory.json'), 'utf8'));
+    assert.equal(mem.attempts, 2);
+    assert.deepEqual(mem.failedZones, [[10, 64, -20], [20, 64, -20]]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

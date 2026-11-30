@@ -23,7 +23,14 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 
 final class ExpeditionCampaignCheckpoint {
-	static final Set<String> PHASES = Set.of("stone", "iron", "nether");
+	static final Set<String> END_PHASES = Set.of("end-surface", "end-crystals");
+	static final Set<String> POST_NETHER_PHASES = Set.of(
+			"nether-returned", "gather-eyes", "arm-for-end", "follow-eyes", "descend-stronghold", "cross-end",
+			"end-surface", "end-crystals");
+	static final Set<String> PHASES = Set.of(
+			"stone", "iron", "nether", "nether-returned",
+			"gather-eyes", "arm-for-end", "follow-eyes", "descend-stronghold", "cross-end",
+			"end-surface", "end-crystals");
 	private final String drill = System.getenv("MUSHROOM_EXPEDITION_CHECKPOINT_DRILL");
 	private int savedCount;
 
@@ -64,16 +71,19 @@ final class ExpeditionCampaignCheckpoint {
 			throw new IOException("Invalid campaign save request");
 		}
 		Path snapshot = report.resolve("campaign-checkpoint-" + requestId);
+		boolean inEnd = END_PHASES.contains(phase);
+		var expectedDim = inEnd ? Level.END : Level.OVERWORLD;
+		double maxDogDistance = inEnd ? 64.0 : 8.0;
 		boolean saved = server.computeOnServer(minecraft -> {
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
 			if (dogId == null || owner == null || !owner.isAlive() || owner.getHealth() < 14
 					|| owner.isSleeping() || !owner.onGround() || owner.isInWater() || owner.isOnFire()
-					|| owner.level().dimension() != Level.OVERWORLD
+					|| owner.level().dimension() != expectedDim
 					|| !owner.getGameProfile().name().equals(campaign.get("owner").getAsString())
 					|| !dogId.toString().equals(campaign.get("dog").getAsString())
 					|| !(owner.level().getEntity(dogId) instanceof MushroomYorkieEntity dog)
 					|| !dog.isAlive() || !dog.belongsTo(owner) || dog.getHealth() < 9 || dog.isInWater()
-					|| dog.isOnFire() || dog.distanceTo(owner) > 8
+					|| dog.isOnFire() || dog.distanceTo(owner) > maxDogDistance
 					|| "nether".equals(phase) && !readyForNether(owner, dog)
 					|| !owner.level().getEntitiesOfClass(Mob.class, owner.getBoundingBox().inflate(12),
 						mob -> mob instanceof Enemy && mob.isAlive()).isEmpty()) {

@@ -1,4 +1,40 @@
 const CARDINAL = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+const GOLDEN_ANGLE = 2.399963229728653;
+let explorationState = null;
+
+function hashUnit(seedStr, a, b, c) {
+  let h = 2166136261;
+  const s = `${seedStr}:${a}:${b}:${c}`;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) / 4294967295) * 2 - 1;
+}
+
+export function configureExploration(config) {
+  if (!config) {
+    explorationState = null;
+    return;
+  }
+  const seed = String(config.seed ?? '1');
+  const attempt = Math.max(0, Number(config.attempt ?? 0));
+  const baseAngle = (hashUnit(seed, attempt, 0, 0) + 1) * Math.PI;
+  const failedZones = Array.isArray(config.failedZones)
+    ? config.failedZones.filter(z => Array.isArray(z) && z.length >= 3 && z.every(Number.isFinite))
+    : [];
+  explorationState = { seed, attempt, baseAngle, failedZones, calls: 0 };
+}
+
+function failedZonePenalty([tx, , tz], radius = 28, weight = 14) {
+  if (!explorationState?.failedZones.length) return 0;
+  let penalty = 0;
+  for (const [fx, , fz] of explorationState.failedZones) {
+    const d = Math.hypot(tx - fx, tz - fz);
+    if (d < radius) penalty += weight * (1 - d / radius);
+  }
+  return penalty;
+}
 const HEADROOM = /:(?:air|cave_air|void_air|short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_button|torch|wall_torch)$/;
 const SUPPORT = /:(?:grass_block|dirt|dirt_path|coarse_dirt|podzol|stone|granite|andesite|diorite|deepslate|tuff|(?:deepslate_)?(?:coal|iron|copper|gold|redstone|lapis|diamond|emerald)_ore|cobblestone|(?:mossy_|cracked_)?stone_bricks|end_stone|end_stone_bricks|obsidian|bedrock|netherrack|nether_(?:quartz|gold)_ore|blackstone|basalt|smooth_basalt|soul_soil|soul_sand|crimson_nylium|warped_nylium|nether_bricks|sandstone|(?:[a-z_]+_)?terracotta|sand|gravel|snow_block|ice|packed_ice|blue_ice|\w+_leaves|\w+_log|\w+_planks)$/;
 const LEAVES = /_leaves$/;
@@ -270,12 +306,19 @@ export function quarryStep(cells, [x, y, z], bed, walked,
       const exposed = [[tx, y + 2, tz], ...CARDINAL.flatMap(([sx, sz]) =>
         height.map(by => [tx + sx, by, tz + sz]))];
       if (exposed.some(pos => QUARRY_HAZARD.test(at(pos) ?? ''))) continue;
+      if (explorationState && !masonry && !level && failedZonePenalty(landing, 14, 1) > 0) continue;
       candidates.push({ landing, clear });
       break;
     }
   }
+  const headingAngle = explorationState ? explorationState.baseAngle + explorationState.attempt * GOLDEN_ANGLE : 0;
   const direct = candidates.sort((a, b) => (toward ? distance(a.landing, toward) - distance(b.landing, toward) : 0)
-    || b.clear.length - a.clear.length || (bed ? distance(b.landing, bed) - distance(a.landing, bed) : 0))[0] ?? null;
+    || b.clear.length - a.clear.length
+    || (explorationState
+      ? ((b.landing[0] - x) * Math.cos(headingAngle) + (b.landing[2] - z) * Math.sin(headingAngle))
+        - ((a.landing[0] - x) * Math.cos(headingAngle) + (a.landing[2] - z) * Math.sin(headingAngle))
+      : 0)
+    || (bed ? distance(b.landing, bed) - distance(a.landing, bed) : 0))[0] ?? null;
   if (direct || !waterBypass || level || walked.some(([, height]) => height === y)) return direct;
   const water = cells.find(cell => cell.b === 'minecraft:water' && cell.y >= y - 1 && cell.y <= y + 1
     && Math.abs(cell.x - x) + Math.abs(cell.z - z) <= 3);
@@ -417,6 +460,11 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const seen = new Set([start.join(',')]);
   const targets = exactTargets && new Set(exactTargets.map(String));
   if (targets?.has(String(start))) return null;
+  const openExplore = Boolean(explorationState && !destination && !targets);
+  const sectorTurn = openExplore ? Math.floor(explorationState.calls++ / 24) * 1.15 : 0;
+  const exploreAngle = openExplore
+    ? explorationState.baseAngle + explorationState.attempt * GOLDEN_ANGLE + sectorTurn
+    : 0;
   let best = [];
   let bestScore = -Infinity;
   search: for (const { pos, path, repeatCost } of queue) {
@@ -475,6 +523,12 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const masonry = preferredGround === 'stronghold' ? CARDINAL.filter(([ox, oz]) =>
           STRONGHOLD_MASONRY.test(block(tx + ox, ty, tz + oz) ?? ''))
           .length + Number(STRONGHOLD_MASONRY.test(support)) : 0;
+        const exploreBonus = openExplore ? (() => {
+          const rDist = Math.max(1, distance(start, step));
+          const align = ((tx - start[0]) * Math.cos(exploreAngle) + (tz - start[2]) * Math.sin(exploreAngle)) / rDist;
+          const jitter = hashUnit(explorationState.seed, explorationState.attempt, tx, tz) * 0.45;
+          return align * 2.2 + jitter - failedZonePenalty(step);
+        })() : 0;
         const score = (destination
           ? -2 * distance(destination, step)
             - (preferredGround === 'surface' ? 0 : (['elevation', 'uphill'].includes(preferredGround) ? 5 : 1.25)
@@ -484,7 +538,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             + exposedRock * 0.9 + cave * 1.8 + masonry * 1.4
             + (preferredGround === 'downhill' ? (start[1] - ty) * 2.4 : 0)
             + (preferredGround === 'timber' ? 2 * Math.min(4, Math.max(0, ty - start[1])) : 0)
-            + (hasVisibleIron(ores, block, step) ? 35 : 0)) - routeRepeatCost * 1.5;
+            + (hasVisibleIron(ores, block, step) ? 35 : 0)
+            + exploreBonus) - routeRepeatCost * 1.5;
         if (score > bestScore) {
           best = route;
           bestScore = score;

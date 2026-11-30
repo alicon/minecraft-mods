@@ -97,21 +97,29 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 	void verifyAndWriteCheckpoint(ClientGameTestContext context, TestSingleplayerContext world, UUID loadedOwner, Path status)
 			throws IOException {
 		var server = world.getServer();
+		boolean endPhase = campaign != null && ExpeditionCampaignCheckpoint.END_PHASES.contains(campaign.get("phase").getAsString());
+		var targetDim = endPhase ? Level.END : Level.OVERWORLD;
 		boolean forced = dogChunk != null && dog != null && server.computeOnServer(minecraft -> {
-			var level = minecraft.overworld();
-			return level.getEntity(dog) == null && level.setChunkForced(dogChunk.x, dogChunk.z, true);
+			var level = minecraft.getLevel(targetDim);
+			return level != null && level.getEntity(dog) == null && level.setChunkForced(dogChunk.x, dogChunk.z, true);
 		});
 		try {
 			if (dogChunk != null && dog != null) {
 				for (int attempt = 0; attempt < 20
-						&& !server.computeOnServer(minecraft -> minecraft.overworld().getEntity(dog) != null); attempt++) {
+						&& !server.computeOnServer(minecraft -> {
+							var level = minecraft.getLevel(targetDim);
+							return level != null && level.getEntity(dog) != null;
+						}); attempt++) {
 					context.waitTicks(3);
 				}
 			}
 			verifyOpenedWorld(world, loadedOwner);
 		} finally {
 			if (forced) {
-				server.runOnServer(minecraft -> minecraft.overworld().setChunkForced(dogChunk.x, dogChunk.z, false));
+				server.runOnServer(minecraft -> {
+					var level = minecraft.getLevel(targetDim);
+					if (level != null) level.setChunkForced(dogChunk.x, dogChunk.z, false);
+				});
 			}
 		}
 		var checkpoint = new JsonObject();
@@ -131,9 +139,12 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 	private void verifyOpenedWorld(TestSingleplayerContext world, UUID loadedOwner) {
 		world.getServer().runOnServer(server -> {
 			var player = server.getPlayerList().getPlayer(loadedOwner);
-			var level = server.overworld();
-			if (!owner.equals(loadedOwner) || player == null || !player.isAlive()
-					|| player.level().dimension() != Level.OVERWORLD || level.getSeed() != seed
+			var overworld = server.overworld();
+			boolean endPhase = campaign != null && ExpeditionCampaignCheckpoint.END_PHASES.contains(campaign.get("phase").getAsString());
+			var expectedDim = endPhase ? Level.END : Level.OVERWORLD;
+			var level = server.getLevel(expectedDim);
+			if (!owner.equals(loadedOwner) || player == null || !player.isAlive() || level == null
+					|| player.level().dimension() != expectedDim || overworld.getSeed() != seed
 					|| !server.getWorldData().getLevelName().equals("Codex Expedition Survival")) {
 				throw new AssertionError("The expedition archive reopened with an unexpected world or owner");
 			}

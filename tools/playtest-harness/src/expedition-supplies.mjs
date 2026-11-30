@@ -12,8 +12,10 @@ import {
   settleOnDryStep, sleepNearby, stepOffStarterCanopy, stepOut, stockQuarryProvisions, timberScoutingRecovery,
   waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
-import { canopyLanding, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
-import { CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, ExpeditionStall } from './expedition-checkpoint.mjs';
+import { canopyLanding, configureExploration, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
+import {
+  CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, END_SAVE_PHASES, ExpeditionStall, isRewindableFailure,
+} from './expedition-checkpoint.mjs';
 import { recoverWorkbench } from './expedition-workbench.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
 import { shelterAtEndArrival } from './expedition-end-camp.mjs';
@@ -83,9 +85,24 @@ const campaignSaveRequest = join(dirname(statusFile), 'campaign-save-request.jso
 const CAMPAIGN_VIEWS = {
   provision: '00-starter-tools', adoption: '01-bed-and-workbench', stone: '02-first-morning-with-mushroom',
   iron: '03-ready-for-iron', nether: '05-expedition-gear',
-  'nether-returned': '06-return-from-the-nether', 'cross-end': '07-stronghold-portal',
-  'end-surface': '08-mushroom-at-the-end-camp',
+  'nether-returned': '06-return-from-the-nether', 'gather-eyes': '06-blaze-powder-ready',
+  'arm-for-end': '06-eyes-of-ender-crafted', 'follow-eyes': '06-end-combat-kit-packed',
+  'descend-stronghold': '06-stronghold-surface-fix', 'cross-end': '07-stronghold-portal',
+  'end-surface': '08-mushroom-at-the-end-camp', 'end-crystals': '09-end-surface-ready',
 };
+
+const rewindAttempt = Math.max(0, Number(process.env.MUSHROOM_EXPEDITION_REWIND_ATTEMPT || 0));
+const rewindMemoryFile = process.env.MUSHROOM_EXPEDITION_REWIND_MEMORY;
+const persistedFailedZones = rewindMemoryFile ? await readFile(rewindMemoryFile, 'utf8')
+  .then(raw => JSON.parse(raw).failedZones ?? [])
+  .catch(() => []) : [];
+if ((process.env.MUSHROOM_EXPEDITION_STAGE ?? 'adoption') === 'expedition' || rewindAttempt > 0 || persistedFailedZones.length > 0) {
+  configureExploration({
+    seed: process.env.MUSHROOM_EXPEDITION_SEED ?? '1',
+    attempt: rewindAttempt,
+    failedZones: persistedFailedZones,
+  });
+}
 
 const url = `http://127.0.0.1:${config.port}/mcp`;
 let session;
@@ -556,8 +573,9 @@ try {
 } catch (error) {
   if (launchOwner && await readFile(ownerFile, 'utf8') !== launchOwner) throw error;
   const reason = error.message.split('\n')[0];
-  const rewind = error instanceof ExpeditionStall && campaignSaves && launchOwner
-    && process.env.MUSHROOM_EXPEDITION_CHECKPOINT_CHILD === '1';
+  const hasProgress = Boolean(savedCampaignMilestone || campaignCheckpoint?.dog || process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST);
+  const rewind = isRewindableFailure(error, { inWorld: Boolean(lastPlayer?.inWorld), hasProgress })
+    && campaignSaves && launchOwner && process.env.MUSHROOM_EXPEDITION_CHECKPOINT_CHILD === '1';
   if (rewind) await replaceFile(join(dirname(statusFile), 'gameplay-stall'), reason);
   const holdWorld = live && !rewind;
   await narrate('Result', `Run ${holdWorld ? 'held' : 'stopped'}. ${reason}`);
@@ -1378,9 +1396,17 @@ async function runExpedition(start, stage) {
           + Number(companionStatus === 'care');
         if (dogMealCount(await action('get_inventory')) < minimum) {
           await narrate('Objective', 'Gather food for the quarry and reserve a portion for Mushroom.');
-          assert.ok(await stockQuarryProvisions(action, { ...companionForage, toward: checkpoint.camp.bed, minimum },
-            message => narrate('Decision', message)),
-            'Could not stock provisions before mining');
+          const stocked = await stockQuarryProvisions(action, { ...companionForage, toward: checkpoint.camp.bed, minimum },
+            message => narrate('Decision', message));
+          if (!stocked) {
+            const afterForage = await action('observe');
+            const carriedMeals = dogMealCount(await action('get_inventory'));
+            if (afterForage?.health >= 10 && afterForage?.food >= 10 && (checkpoint.fedDog || carriedMeals >= 1)) {
+              await narrate('Decision', 'No extra livestock nearby; proceeding carefully to mine iron with current rations.');
+            } else {
+              throw new ExpeditionStall('Could not stock provisions before mining');
+            }
+          }
         }
         const stoneKit = await action('get_inventory');
         if (!['minecraft:stone_pickaxe', 'minecraft:furnace']
@@ -1693,9 +1719,11 @@ async function requestCampaignView(label) {
 
 async function maybeSaveCampaign(player) {
   const milestone = campaignMilestone(campaignCheckpoint);
+  const saveDimension = END_SAVE_PHASES.includes(milestone) ? END : OVERWORLD;
+  const maxDogThreatRange = saveDimension === END ? 16 : 12;
   if (practicingCampRecall || !milestone || !player?.inWorld || player.screen || !player.onGround
-      || player.dimension !== OVERWORLD || player.inWater || player.health < 14
-      || player.threats?.some(threat => threat.distance <= 12)) return;
+      || player.dimension !== saveDimension || player.inWater || player.health < 14
+      || player.threats?.some(threat => threat.distance <= maxDogThreatRange)) return;
   const now = performance.now();
   // The native game services save requests only after recovery reports ready.
   if (!campaignSaveDue(milestone, savedCampaignMilestone, now - campaignSavedAt, CAMPAIGN_SAVE_INTERVAL, nativeStatus)) return;
@@ -1770,7 +1798,7 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
     if (!column || column.stats?.unloadedChunks) return;
     return column.cells.some(({ b }) => hasDrySupport(b) && !/_(?:log|leaves)$/.test(b));
   };
-  for (let step = 0; step < 70; step++) {
+  for (let step = 0; step < 110; step++) {
     // The walker can reach the horizontal target before stepping down lands.
     for (let settle = 0; positionAtStart?.inWorld && !positionAtStart.onGround
       && !positionAtStart.inWater && !positionAtStart.dead && positionAtStart.health >= 8 && settle < 8; settle++) {
@@ -1832,6 +1860,15 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
         }
       }
       const recent = visited.slice(-8);
+      if (target && !ascent && recent.length === 8
+          && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 6)) {
+        rejectedTrunks.add(trunkColumn(target));
+        lookElsewhereUntil = step + 10;
+        walksWithoutTimber = Math.max(walksWithoutTimber, 12);
+        await narrate('Decision', 'Cannot close distance to that distant tree across obstacles. Scouting another direction.');
+        positionAtStart = await action('observe');
+        continue;
+      }
       const higherTrail = !ascent && !companion
         ? timberScoutingRecovery(visited, target, walksWithoutTimber)?.anchor : undefined;
       if (!ascent && !companion && recent.length === 8
