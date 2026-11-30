@@ -97,8 +97,11 @@ The travel fixture stages safe Nether and End crossings and checks the original
 dog's identity. It also covers an ordered sit, an unsafe landing, a remote End
 arrival and a lead already held by a guest. A second fixture walks a Survival
 simulated player through a native Nether portal after checking that contact
-alone leaves the same dog with the owner. The vest fixture checks same-tick
-owner and guest inputs, damage, repair, plates, removal and saved wear. The camp
+alone leaves the same dog with the owner. A shallow-bank fixture verifies that
+the same living dog finishes swimming to his nearby Survival owner. It checks
+a Creative owner and a solid barrier before opening the safe route. The vest
+fixture checks same-tick owner and guest inputs, damage, repair, plates,
+removal and saved wear. The camp
 fixture exercises native placement, ownership, a safe route around a wall, recall,
 and a missing mat. The camp fixture also uses the Field Guide on the original
 dog with a Survival owner and guest. It verifies calm practice, recall and an
@@ -137,6 +140,21 @@ the portal, jumping over the raised rim and stepping around the center pillar
 if needed, then dismiss the credits. Check `EXPEDITION RETURN VERIFIED` in
 chat, then save and reopen the same world and check `EXPEDITION REOPEN VERIFIED`.
 Both assertions require a living dog with the recorded ID and original owner.
+
+Export the hidden and visible creeper check for a single retail client:
+
+```shell
+python3 scripts/smoke-mushroom-bedrock.py SERVER.zip ADDON.mcaddon \
+  --export-expedition-client-creeper build/playtest-reports/Mushroom-Retail-Creeper-QA.mcworld
+```
+
+Import the disposable world, walk onto the gold block, and follow Mushroom
+after he has reached safety. The fixture supplies the original dog and
+changes the creeper's line of sight by removing a wall. It reports
+`MUSHROOM_CLIENT_CREEPER_HIDDEN_PASS`, `MUSHROOM_CLIENT_CREEPER_VISIBLE_PASS`
+and `MUSHROOM_CLIENT_CREEPER_RECALL_PASS`. Save and reopen the same world
+for `MUSHROOM_CLIENT_CREEPER_REOPEN_PASS`. Record the retail version and
+input method. Exporting the world only verifies script startup.
 
 For the two-client lead handoff, export a separate disposable world:
 

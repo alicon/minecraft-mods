@@ -27,6 +27,7 @@ EGG_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-egg-probe.js")
 STAY_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-stay-probe.js")
 EXPEDITION_TRAVEL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-travel.js")
 EXPEDITION_PORTAL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-nether-portal.js")
+EXPEDITION_BANK_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-bank.js")
 EXPEDITION_VEST_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-vest.js")
 EXPEDITION_CAMP_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-camp.js")
 EXPEDITION_TRAIL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-trail.js")
@@ -34,6 +35,7 @@ EXPEDITION_SHOULDER_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition
 EXPEDITION_DRAGON_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-dragon.js")
 EXPEDITION_VICTORY_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-victory.js")
 EXPEDITION_EXIT_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-client-exit.js")
+EXPEDITION_CREEPER_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-client-creeper.js")
 EXPEDITION_LEAD_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-client-lead.js")
 WOODLAND_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-woodland-probe.js")
 FLIGHT_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-flight-probe.js")
@@ -101,11 +103,11 @@ def install_probe_in_behavior_pack(server_dir, separate_probe, source):
     fixture.unlink()
 
 
-def export_expedition_client_world(server_dir, world, path, *, local_multiplayer=False):
+def export_expedition_client_world(server_dir, world, path, *, local_multiplayer=None):
     world_dir = server_dir / "worlds" / world.name
     level_data = (world_dir / "level.dat").read_bytes()
-    if local_multiplayer:
-        level_data = with_client_lan_settings(level_data)
+    if local_multiplayer is not None:
+        level_data = with_client_lan_settings(level_data, enabled=local_multiplayer)
     path.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(path, "x", compression=ZIP_DEFLATED) as archive:
         archive.writestr("level.dat", level_data)
@@ -150,8 +152,11 @@ def main():
                         help="stage the final hit and check the native exit opens with the original dog alive")
     parser.add_argument("--export-expedition-client-exit", type=Path,
                         help="also stage victory and write a disposable .mcworld for the native client exit check")
-    parser.add_argument("--export-expedition-client-lead", type=Path,
-                        help="write a disposable .mcworld that verifies lead handoff and reopen with two real clients")
+    client_export = parser.add_mutually_exclusive_group()
+    client_export.add_argument("--export-expedition-client-lead", type=Path,
+                               help="write a disposable .mcworld for two real clients to verify lead handoff")
+    client_export.add_argument("--export-expedition-client-creeper", type=Path,
+                               help="write a disposable .mcworld for a retail client to verify creeper retreat")
     parser.add_argument("--verify-woodland", action="store_true", help="check squirrel chase, safety and native follow")
     parser.add_argument("--verify-flight", action="store_true", help="run an opt-in simulated-player Creative flight test")
     parser.add_argument("--play-seconds", type=int, help="run seeded simulated-player gameplay for at least this many seconds")
@@ -170,22 +175,32 @@ def main():
         parser.error("--play-seconds must be positive")
     if args.play_case and args.play_seconds is None:
         parser.error("--play-case requires --play-seconds")
-    if args.export_expedition_client_lead:
-        path = args.export_expedition_client_lead
+    local_multiplayer = args.export_expedition_client_lead is not None
+    path = args.export_expedition_client_lead or args.export_expedition_client_creeper
+    if path:
         if path.suffix != ".mcworld" or path.exists():
-            parser.error("--export-expedition-client-lead must name a new .mcworld path")
-        world = replace(
-            WORLD, name="Mushroom Lead Handoff QA",
-            probe_id="5fb1e147-df0b-4c5a-b6fe-d08c24e9ebd8",
-            script_id="cbe13d71-4c82-45cf-9812-7253b8ddccd3",
-        )
+            parser.error("the client export must name a new .mcworld path")
+        if local_multiplayer:
+            world = replace(
+                WORLD, name="Mushroom Lead Handoff QA",
+                probe_id="5fb1e147-df0b-4c5a-b6fe-d08c24e9ebd8",
+                script_id="cbe13d71-4c82-45cf-9812-7253b8ddccd3",
+            )
+            source, marker = EXPEDITION_LEAD_SOURCE, "MUSHROOM_LEAD_CLIENT_WORLD_READY"
+        else:
+            world = replace(
+                WORLD, name="Mushroom Retail Creeper QA",
+                probe_id="4b37c069-9d84-4ca2-817c-c050805301ed",
+                script_id="7521a0e9-bb9f-4835-b89a-60eb9842688f",
+            )
+            source, marker = EXPEDITION_CREEPER_SOURCE, "MUSHROOM_CREEPER_CLIENT_WORLD_READY"
         with disposable_run(args.failure_evidence, world) as server_dir:
             prepare_server(args.server_zip, server_dir, world)
-            install_probe(server_dir, world, EXPEDITION_LEAD_SOURCE)
+            install_probe(server_dir, world, source)
             install_addon(args.addon, server_dir, world)
             install_companion_addons(args.with_addon, server_dir, world)
-            exercise_world(server_dir, "MUSHROOM_LEAD_CLIENT_WORLD_READY")
-            export_expedition_client_world(server_dir, world, path, local_multiplayer=True)
+            exercise_world(server_dir, marker)
+            export_expedition_client_world(server_dir, world, path, local_multiplayer=local_multiplayer)
         return
     with disposable_run(args.failure_evidence) as server_dir:
         prepare_server(args.server_zip, server_dir, WORLD)
@@ -242,6 +257,8 @@ def main():
                 exercise_world(server_dir, "MUSHROOM_EXPEDITION_TRAVEL_PASS")
                 shutil.copyfile(EXPEDITION_PORTAL_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_EXPEDITION_NATIVE_NETHER_PASS")
+                shutil.copyfile(EXPEDITION_BANK_SOURCE, probe)
+                exercise_world(server_dir, "MUSHROOM_EXPEDITION_BANK_PASS")
             if args.verify_expedition_vest:
                 with install_probe_in_behavior_pack(server_dir, probe, EXPEDITION_VEST_SOURCE):
                     exercise_world(server_dir, "MUSHROOM_EXPEDITION_VEST_PASS")

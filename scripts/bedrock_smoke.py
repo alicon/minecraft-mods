@@ -115,18 +115,22 @@ def install_probe(server_dir, world, source):
     (pack_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
 
-def with_client_lan_settings(level_data):
-    # Imported worlds use the saved intent fields. Keep the active flags and
-    # the server's other world settings as generated.
+def with_client_lan_settings(level_data, *, enabled=True):
+    # Imported worlds use the saved intent fields. A solo export also clears
+    # the server's active flags so it stays private before and after import.
     payload = bytearray(level_data[8:])
     if (len(level_data) < 12 or struct.unpack_from("<I", level_data, 4)[0] != len(payload)
             or payload[0] != 10 or payload[-1] != 0):
         raise ValueError("Unexpected Bedrock level.dat header or compound terminator")
-    for name, kind, value in (
-        (b"MultiplayerGameIntent", 1, b"\x01"),
-        (b"LANBroadcastIntent", 1, b"\x01"),
-        (b"XBLBroadcastIntent", 3, struct.pack("<i", 1)),  # Invited players.
-    ):
+    flag = bytes([enabled])
+    settings = [
+        (b"MultiplayerGameIntent", 1, flag),
+        (b"LANBroadcastIntent", 1, flag),
+        (b"XBLBroadcastIntent", 3, struct.pack("<i", enabled)),  # Invited players when enabled.
+    ]
+    if not enabled:
+        settings.extend(((b"MultiplayerGame", 1, flag), (b"LANBroadcast", 1, flag)))
+    for name, kind, value in settings:
         tag = struct.pack("<BH", kind, len(name)) + name
         if payload.count(tag) != 1:
             raise ValueError(f"Expected exactly one {name.decode()} flag in the generated world")
