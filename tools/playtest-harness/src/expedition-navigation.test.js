@@ -5,6 +5,19 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('a portal scout with Mushroom prefers the inland fork before descending toward water', async () => {
+  const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 66, 0];
+  const floor = Array.from({ length: 12 }, (_, index) => cell(index - 4, 65, 0));
+  const water = Array.from({ length: 6 }, (_, index) => cell(index + 3, 62, 1, 'water'));
+  const find = cells => dryWaypoint(cells, start, [start], undefined, 'surface', new Set(), undefined, undefined, {
+    stayNear: { pos: [0.5, 66, 0.5], distance: 10 }, preferInland: true,
+  });
+  configureExploration(null);
+  assert.deepEqual(find(floor), [7, 66, 0], 'An observed dry route can still use the longer fork');
+  assert.deepEqual(find([...floor, ...water]), [-4, 66, 0], 'Avoid the shoulder above the observed shoreline');
+});
+
 test('a regroup route can cross harmless flowers without routing through damaging plants', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const floor = [0, 1, 2, 3].map(x => cell(x, 69, 0));

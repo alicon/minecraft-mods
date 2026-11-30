@@ -441,9 +441,28 @@ function hasVisibleIron(ores, block, [x, y, z]) {
 // Each edge fits a standing player through two adjacent columns, including the lift for a step up.
 // Use the native movement controller for the resulting straight segment.
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
-    { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false } = {}) {
+    { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
+  const surfaceWater = new Map();
+  if (preferInland && !destination && !exactTargets) {
+    for (const { x, y, z, b } of cells) {
+      if (!isWaterColumnBlock(b) || !gap(block(x, y + 1, z))) continue;
+      const key = `${x},${z}`;
+      surfaceWater.set(key, Math.max(y, surfaceWater.get(key) ?? -Infinity));
+    }
+  }
+  const shoreRisk = (x, y, z) => {
+    let risk = 0;
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        const water = surfaceWater.get(`${x + dx},${z + dz}`);
+        if (water === undefined || water < y - 6 || water > y) continue;
+        risk = Math.max(risk, 4 - Math.hypot(dx, dz));
+      }
+    }
+    return risk;
+  };
   const hazards = Array.isArray(avoid?.[0]) ? avoid : avoid ? [avoid] : [];
   const clearance = tile => Math.min(...hazards.map(hazard => distance(hazard, tile)));
   const rock = id => /:(?:stone|andesite|diorite|granite|deepslate|tuff)$/.test(id ?? '');
@@ -458,7 +477,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     const key = `${x},${z}`;
     visits.set(key, (visits.get(key) ?? 0) + 1);
   }
-  const queue = [{ pos: start, path: [], repeatCost: 0 }];
+  const queue = [{ pos: start, path: [], repeatCost: 0, shoreCost: 0 }];
   const seen = new Set([start.join(',')]);
   const targets = exactTargets && new Set(exactTargets.map(String));
   if (targets?.has(String(start))) return null;
@@ -469,7 +488,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     : 0;
   let best = [];
   let bestScore = -Infinity;
-  search: for (const { pos, path, repeatCost } of queue) {
+  search: for (const { pos, path, repeatCost, shoreCost } of queue) {
     if (path.length >= (targets ? (longDryRoute ? 96 : 48) : 12)) continue;
     const [x, y, z] = pos;
     for (const [dx, dz] of CARDINAL) {
@@ -498,7 +517,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         seen.add(key);
         const route = [...path, step];
         const routeRepeatCost = repeatCost + Math.min(12, visits.get(`${tx},${tz}`) ?? 0);
-        queue.push({ pos: step, path: route, repeatCost: routeRepeatCost });
+        const risk = surfaceWater.size ? shoreRisk(tx, ty, tz) : 0;
+        const routeShoreCost = shoreCost + risk;
+        queue.push({ pos: step, path: route, repeatCost: routeRepeatCost, shoreCost: routeShoreCost });
         if (targets) {
           if (targets.has(key)) {
             best = route;
@@ -541,7 +562,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             + (preferredGround === 'downhill' ? (start[1] - ty) * 2.4 : 0)
             + (preferredGround === 'timber' ? 2 * Math.min(4, Math.max(0, ty - start[1])) : 0)
             + (hasVisibleIron(ores, block, step) ? 35 : 0)
-            + exploreBonus) - routeRepeatCost * 1.5;
+            + exploreBonus) - routeRepeatCost * 1.5 - 2 * risk - routeShoreCost;
         if (score > bestScore) {
           best = route;
           bestScore = score;

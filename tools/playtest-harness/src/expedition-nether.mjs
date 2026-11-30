@@ -165,7 +165,12 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid }
       }
     }
     visited.push(here);
-    const options = dog ? { stayNear: { pos: dog.pos, distance: 10 } } : undefined;
+    const options = dog ? {
+      volume: area,
+      stayNear: { pos: dog.pos, distance: 10 },
+      // Keep room to follow on land until there is an observed ruin to approach.
+      preferInland: !destination,
+    } : undefined;
     if (!await stepOut(action, player, visited, destination, undefined, rejectedSteps,
       undefined, undefined, dog ? 24 : undefined, options) && destination) {
       if (chest) looted.add(String(chest));
