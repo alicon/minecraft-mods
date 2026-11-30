@@ -1414,11 +1414,24 @@ async function runExpedition(start, stage) {
           const campTable = checkpoint.camp.table;
           const workbench = campTable && await action('get_blocks', { center: campTable, size: [1, 1, 1], format: 'json' });
           let table = workbench?.cells?.some(block => block.b === 'minecraft:crafting_table') ? campTable : undefined;
-          if (!table) {
-            if (!stoneKit.slots.some(stack => stack.id === 'minecraft:crafting_table')) {
-              await ensurePlanks(action, craft, 4);
-              await craft('minecraft:crafting_table', 1);
+          const carriedTable = stoneKit.slots.some(stack => stack.id === 'minecraft:crafting_table');
+          if (carriedTable) {
+            table = await placeBeside(action, 'minecraft:crafting_table');
+          } else if (table) {
+            const { position } = await action('observe');
+            if (Math.hypot(position.x - table[0], position.y - table[1], position.z - table[2]) > 4) {
+              const bed = checkpoint.camp.bed;
+              const trace = await recentActions();
+              await narrate('Objective', 'Return to camp with Mushroom to use the workbench.');
+              await returnToCampWithCompanion(action, checkpoint.dog, bed, campOutboundTrail(trace, bed), {
+                report: message => narrate('Decision', message, 15_000),
+                regroupTrail: companionRegroupTrail(trace, checkpoint.dog),
+              });
             }
+          }
+          if (!table) {
+            await ensurePlanks(action, craft, 4);
+            await craft('minecraft:crafting_table', 1);
             table = await placeBeside(action, 'minecraft:crafting_table');
           }
           await earnStoneKit(action, craft, { table, bed: checkpoint.camp.bed }, { forIron: true });
