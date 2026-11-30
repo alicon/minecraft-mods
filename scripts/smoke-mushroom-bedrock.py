@@ -30,6 +30,7 @@ EXPEDITION_TRAVEL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-t
 EXPEDITION_PORTAL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-nether-portal.js")
 EXPEDITION_VEST_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-vest.js")
 EXPEDITION_CAMP_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-camp.js")
+CLIENT_CAMP_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-client-camp.js")
 EXPEDITION_TRAIL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-trail.js")
 EXPEDITION_SHOULDER_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-trail-shoulder.js")
 EXPEDITION_DRAGON_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-dragon.js")
@@ -147,6 +148,8 @@ def main():
     parser.add_argument("--verify-expedition-travel", action="store_true", help="check same-dog dimension travel and sitting")
     parser.add_argument("--verify-expedition-vest", action="store_true", help="check vest ownership, protection and saved wear")
     parser.add_argument("--verify-expedition-camp", action="store_true", help="check marking a safe camp and saved ownership")
+    parser.add_argument("--export-client-camp", type=Path,
+                        help="write a local retail-client .mcworld for Camp Mat placement, cue, pressure and recall")
     parser.add_argument("--verify-expedition-trail", action="store_true", help="check narrow crossings and unsupported trails")
     parser.add_argument("--verify-expedition-dragon", action="store_true", help="check escape from a vanilla dragon's breath")
     parser.add_argument("--verify-expedition-victory", action="store_true",
@@ -173,20 +176,25 @@ def main():
         parser.error("--play-seconds must be positive")
     if args.play_case and args.play_seconds is None:
         parser.error("--play-case requires --play-seconds")
-    if args.export_client_adoption:
-        path = args.export_client_adoption
+    client_exports = (
+        (args.export_client_adoption, "--export-client-adoption", "Mushroom Sleep Adoption QA",
+         "73ba10f8-b10a-4914-b77c-f4587cbe3452", "aa77dc94-87dd-4059-b216-d2388eb22513",
+         CLIENT_ADOPTION_SOURCE, "MUSHROOM_CLIENT_ADOPTION_WORLD_READY"),
+        (args.export_client_camp, "--export-client-camp", "Mushroom Camp Mat QA",
+         "80a1ef47-c94c-4a3d-aea1-b22343eef877", "a1d2c644-da09-47b2-87f9-c1b029cff951",
+         CLIENT_CAMP_SOURCE, "MUSHROOM_CLIENT_CAMP_WORLD_READY"),
+    )
+    for path, option, name, probe_id, script_id, source, ready in client_exports:
+        if path is None:
+            continue
         if path.suffix != ".mcworld" or path.exists():
-            parser.error("--export-client-adoption must name a new .mcworld path")
-        world = replace(
-            WORLD, name="Mushroom Sleep Adoption QA",
-            probe_id="73ba10f8-b10a-4914-b77c-f4587cbe3452",
-            script_id="aa77dc94-87dd-4059-b216-d2388eb22513",
-        )
+            parser.error(f"{option} must name a new .mcworld path")
+        world = replace(WORLD, name=name, probe_id=probe_id, script_id=script_id)
         with disposable_run(args.failure_evidence, world) as server_dir:
             prepare_server(args.server_zip, server_dir, world)
-            install_probe(server_dir, world, CLIENT_ADOPTION_SOURCE)
+            install_probe(server_dir, world, source)
             install_addon(args.addon, server_dir, world)
-            exercise_world(server_dir, "MUSHROOM_CLIENT_ADOPTION_WORLD_READY")
+            exercise_world(server_dir, ready)
             export_expedition_client_world(server_dir, world, path)
         return
     if args.export_expedition_client_lead:

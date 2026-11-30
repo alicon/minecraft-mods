@@ -117,6 +117,26 @@ if needed, then dismiss the credits. Check `EXPEDITION RETURN VERIFIED` in
 chat, then save and reopen the same world and check `EXPEDITION REOPEN VERIFIED`.
 Both assertions require a living dog with the recorded ID and original owner.
 
+For the official client's solo Camp Mat and recall check, export a separate
+disposable world:
+
+```shell
+python3 scripts/smoke-mushroom-bedrock.py SERVER.zip ADDON.mcaddon \
+  --export-client-camp build/playtest-reports/Mushroom-Camp-Mat-QA.mcworld
+```
+
+Open the local Survival world in the retail client. The fixture provides a
+fenced practice area, a tamed Mushroom, the mat and the Field Guide. Use the
+held mat on the grass directly in front of you. Once the fixture moves you to
+the practice spot and selects the guide, Use it on Mushroom while standing.
+Wait for the mat message, then walk toward him to recall him. Repeat the cue
+when the fixture places the zombie behind glass. The gate opens after
+Mushroom accepts the cue. A native zombie hit on the player provides pressure
+while the probe verifies that Mushroom reaches the mat unharmed. Walk to him
+again, then save and reopen. The probe checks that the same original dog and the
+mat survived. Start from a fresh import for each run. Record the actual client,
+pack digest, input method and the camp and reopen results.
+
 For the two-client lead handoff, export a separate disposable world:
 
 ```shell
