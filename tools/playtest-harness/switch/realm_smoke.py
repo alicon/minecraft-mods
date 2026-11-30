@@ -105,6 +105,10 @@ def has_hud(screen):
     )
 
 
+def player_died(screen):
+    return contains(screen, "You Died") and contains(screen, "Respawn")
+
+
 @contextmanager
 def screen_reader(executable):
     with subprocess.Popen(executable, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
@@ -144,6 +148,13 @@ class Smoke:
         self.capture.frame(self.current)
         return self.ocr(self.current)
 
+    def gameplay_screen(self):
+        response = self.screen()
+        if player_died(response):
+            self.record("player-died", response)
+            raise Blocked("The test player died. Check the fixture spawn and difficulty.")
+        return response
+
     def record(self, state, response):
         name = f"{len(self.report['steps']) + 1:02}-{state}"
         if self.current.is_file():
@@ -163,7 +174,7 @@ class Smoke:
         deadline = time.monotonic() + seconds
         response = ""
         while time.monotonic() < deadline:
-            response = self.screen()
+            response = self.gameplay_screen()
             if predicate(response):
                 return response
             time.sleep(.35)
@@ -240,7 +251,7 @@ class Smoke:
         downloads = 0
         response = ""
         while time.monotonic() < deadline:
-            response = self.screen()
+            response = self.gameplay_screen()
             if has_hud(response):
                 self.record(f"joined-{iteration}", response)
                 return response
@@ -336,7 +347,7 @@ def main():
     parser.add_argument("--world", required=True)
     parser.add_argument("--account")
     parser.add_argument("--from-play-tabs", action="store_true",
-                        help="Resume a read-only smoke check from the open Play menu")
+                        help="Resume a basic smoke check from the open Play menu")
     parser.add_argument("--world-ocr", action="append", default=[],
                         help="Previously reviewed OCR spelling of the exact world label")
     parser.add_argument("--account-ocr", action="append", default=[],

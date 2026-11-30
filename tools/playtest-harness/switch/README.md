@@ -9,7 +9,9 @@ recognize the English client UI and keeps reviewable screenshots locally.
 ## Start a run
 
 Keep the docked Switch awake and launch Minecraft under the intended Nintendo
-profile. Start at Minecraft's title or Play menu, or leave Minecraft selected on
+profile. Use a disposable QA world with a safe spawn for the test player.
+Joining a Realm starts gameplay immediately, including mob AI and damage.
+Start at Minecraft's title or Play menu, or leave Minecraft selected on
 HOME with the app already launched. Give the Mac SSH access to the HDMI Pi. The
 Pi needs FFmpeg and its UVC capture device at `/dev/video0` in 720p MJPEG mode. Use the local address
 of the controller. This rig uses SwitchNet slot 2. Keep the ESP32's native USB
@@ -39,7 +41,7 @@ The smoke mode accepts explicitly reviewed OCR variants with `--world-ocr`
 and `--account-ocr`. Record the corresponding screenshot when adding a variant.
 Check the intended numeric build before using a variant. Disposable fixture mode
 requires exact on-screen world and account labels.
-For a read-only check when Minecraft is already open to Play, `--from-play-tabs`
+For a smoke check when Minecraft is already open to Play, `--from-play-tabs`
 can skip returning to the title. Use this option without `--account` after
 confirming the profile yourself.
 

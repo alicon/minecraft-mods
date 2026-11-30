@@ -7,7 +7,8 @@ from unittest.mock import Mock
 import zlib
 
 from realm_smoke import (
-    Blocked, Smoke, contains, has_quit, has_realm_play, has_tabs, matches_smoke_world, matches_world,
+    Blocked, Smoke, contains, has_quit, has_realm_play, has_tabs, matches_smoke_world,
+    matches_world, player_died,
 )
 from switch_rig import packet
 
@@ -41,6 +42,8 @@ class RealmTargets(unittest.TestCase):
         self.assertFalse(has_tabs("Worlds\nRealms\nAccount"))
         self.assertFalse(has_realm_play("PLAY\nRealm Hub"))
         self.assertTrue(has_realm_play("PLAY\nRealm Hub\nPLAY"))
+        self.assertTrue(player_died("YOU DIED!\nPlayer was blown up by Creeper\nRESPAWN"))
+        self.assertFalse(player_died("Set Respawn Point"))
 
     def test_mutating_fixture_needs_exact_world_identity(self):
         expected = "Mushroom Switch Test 0.1.13"
