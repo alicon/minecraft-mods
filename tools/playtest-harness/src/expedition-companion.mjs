@@ -5,6 +5,7 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const NEUTRAL_PIGLIN = 'minecraft:zombified_piglin';
 const ZOMBIE = /^minecraft:(?:zombie|husk|zombie_villager)$/;
 const SPIDER = /^minecraft:(?:spider|cave_spider)$/;
+const ARCHER = /^minecraft:(?:skeleton|stray|bogged|parched|pillager)$/;
 const SWORDS = ['minecraft:iron_sword', 'minecraft:stone_sword', 'minecraft:wooden_sword'];
 const distance = (from, to) => Math.hypot(...from.map((axis, index) => axis - to[index]));
 const CREEPER_APPROACH_RADIUS = 8;
@@ -47,6 +48,11 @@ export async function defendCompanion(action, player, dogUuid) {
   let attacker = threats.filter(entity => shouldIntercept(entity, dog))
     .sort((a, b) => distance(a.pos, dog.pos) - distance(b.pos, dog.pos))[0];
   if (!attacker) return false;
+  // The owner's shield or retreat can keep the route to Mushroom open. Let it
+  // finish if a closer archer can punish a chase and the dog can still move away.
+  if (player.health <= 8 && !dog.recentlyHurt && distance(attacker.pos, dog.pos) > 3
+      && threats.some(threat => ARCHER.test(threat.type) && threat.distance <= 12
+        && threat.distance < attacker.distance)) return false;
 
   await action('stop', { closeScreen: Boolean(player.screen) });
   if (player.health < 7) {
