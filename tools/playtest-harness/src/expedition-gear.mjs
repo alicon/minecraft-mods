@@ -129,7 +129,7 @@ export async function packFieldBed(action, craft, camp, uuid) {
   return bed;
 }
 
-const safeWakeFooting = player => player?.inWorld && !player.dead && player.onGround && !player.inWater
+const safeInteractionFooting = player => player?.inWorld && !player.dead && player.onGround && !player.inWater
   && player.health >= 14 && !player.threats?.some(threat => threat.distance <= 8);
 
 async function aimAtDog(action, uuid, { sleeping = false, stayOnLanding = false } = {}) {
@@ -140,7 +140,7 @@ async function aimAtDog(action, uuid, { sleeping = false, stayOnLanding = false 
   for (let attempt = 0; attempt < (sleeping ? 4 : 16); attempt++) {
     const view = await action('get_entities', { type: DOG, radius: searchRadius });
     const dog = view?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
-    if (sleeping && (dog?.sleeping !== true || !safeWakeFooting(await action('observe')))) return;
+    if (sleeping && (dog?.sleeping !== true || !safeInteractionFooting(await action('observe')))) return;
     if (dog?.distance <= useRange && await visible(action, dog.id)) return dog.id;
     if (stayOnLanding) return;
     if (dog?.distance <= (sleeping ? 8 : useRange)) {
@@ -395,7 +395,10 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
     }
   } finally {
     if (triedWalk && !exercisedRecall) {
-      assert.ok(await walkStance(here), 'Could not return to the first stance to release Mushroom from stay');
+      const seated = await findDog();
+      const canReleaseHere = seated?.distance <= 3 && safeInteractionFooting(await action('observe'))
+        && await visible(action, seated.id);
+      assert.ok(canReleaseHere || await walkStance(here), 'Could not find a safe stance to release Mushroom from stay');
     }
     await useEmptyHandOnCompanion(action, uuid);
   }
@@ -415,7 +418,7 @@ export async function wakeQuarryCompanion(action, uuid, { stayOnLanding = false 
   const observeDog = async () => (await action('get_entities', { type: DOG, radius: 4 }))?.entities
     .find(dog => dog.uuid === uuid && dog.id === entityId && dog.health > 0);
   const player = await action('observe');
-  if (!safeWakeFooting(player) || player.crosshair?.id !== entityId || (await observeDog())?.sleeping !== true) return;
+  if (!safeInteractionFooting(player) || player.crosshair?.id !== entityId || (await observeDog())?.sleeping !== true) return;
   if (!(await action('interact_entity', { entityId }))?.success) return;
 
   // Leave time for the first Use to reach the server. If it woke him, another

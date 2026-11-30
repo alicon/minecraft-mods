@@ -211,6 +211,41 @@ test('camp recall chooses the departure from where the original dog actually sit
   });
 });
 
+test('a camp recall interrupted by a hostile releases the dog from the reachable stance', async () => {
+  const { practiceCampRecall } = await import('./expedition-gear.mjs');
+  const dog = { id: 17, uuid: 'original', health: 12, pos: [0.7, 64, 0.5] };
+  const floor = Array.from({ length: 5 }, (_, x) => ({ x, y: 63, z: 0, b: 'minecraft:grass_block' }));
+  let x = 0.5;
+  let sitting = false;
+  const uses = [];
+  const proofs = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: { x, y: 64, z: 0.5 }, crosshair: { id: dog.id },
+        threats: x > 1 ? [{ distance: 11.9 }] : [] };
+      case 'get_entities': return { entities: [{ ...dog, distance: Math.abs(x - dog.pos[0]) }] };
+      case 'get_blocks': return { cells: floor };
+      case 'get_inventory': return stock();
+      case 'look':
+      case 'select_slot': return {};
+      case 'go_to':
+        assert.equal(x, 0.5);
+        x = 1.53;
+        return { arrived: false, position: [x, 64, 0.5] };
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        sitting = !sitting;
+        uses.push({ x, sitting });
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await practiceCampRecall(action, dog.uuid, [0, 64, 0], async state => proofs.push(state)), false);
+  assert.deepEqual(uses, [{ x: 0.5, sitting: true }, { x: 1.53, sitting: false }]);
+  assert.deepEqual(proofs, ['ready', 'seated']);
+});
+
 test('the quarry player wakes only the living original Mushroom with empty-hand Use', async () => {
   const { wakeQuarryCompanion } = await import('./expedition-gear.mjs');
   const owner = { inWorld: true, onGround: true, health: 20, threats: [] };
