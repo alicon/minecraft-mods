@@ -3047,12 +3047,11 @@ test('foraging retries a wounded sheep after it leaves the blocked hillside', as
   assert.ok(collected);
 });
 
-test('regrouping gives an approaching Mushroom time to descend when the owner has no safe step', async () => {
+test('regrouping gives Mushroom time to start descending when the owner has no safe step', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
     timeOfDay: 7_880, position: { x: 93.57, y: 82, z: -0.5 }, threats: [] };
   const dog = { uuid: 'original', health: 12, distance: 11.1, pos: [94.2, 86.9, -10.4] };
-  let sightings = 0;
   let waitSamples = 0;
   const action = async (name, args) => {
     if (name === 'observe') return player;
@@ -3060,8 +3059,7 @@ test('regrouping gives an approaching Mushroom time to descend when the owner ha
     if (name === 'get_inventory') return { slots: [] };
     if (name === 'get_entities' && args.type) {
       if (args.radius === 24) waitSamples++;
-      const position = waitSamples >= 2 ? { distance: 4.5, pos: [94.2, 84, -4.5] }
-        : ++sightings >= 3 ? { distance: 10.3, pos: [94.2, 86.5, -9.7] } : {};
+      const position = waitSamples >= 2 ? { distance: 4.5, pos: [94.2, 84, -4.5] } : {};
       return { entities: [{ ...dog, ...position }] };
     }
     if (name === 'get_entities') return { entities: [] };

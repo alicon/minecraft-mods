@@ -2484,12 +2484,11 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       continue;
     }
     if (dog?.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3) return dog;
-    const closingDistance = dog && previousRange !== undefined ? previousRange - dog.distance : 0;
     if (approach === approachLimit) {
       // A delayed safe descent should get a few more steps. A stalled or
       // injured pair still stops at the normal limit.
       if (approachLimit !== normalApproachLimit || !player.onGround || player.health < 14
-          || !dog || dog.health < 9 || dog.distance > 9 || closingDistance < 0.5) break;
+          || !dog || dog.health < 9 || dog.distance > 9 || !(previousRange - dog.distance >= 0.5)) break;
       approachLimit += 8;
     }
     previousRange = dog?.distance;
@@ -2553,8 +2552,9 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     nightRetreats = 0;
     assert.ok(player.health >= 8 || !player.threats?.some(threat => threat.distance <= retreatRange),
       'The player became unsafe during regrouping');
-    if (blocked >= 2 && closingDistance >= 0.35 && !dog.recentlyHurt && !triedCatchUp.has(String(here))) {
-      // A dog already descending may arrive before we find a walkable route back up.
+    if (blocked >= 2 && dog && dog.pos[1] - player.position.y >= 3
+        && !dog.recentlyHurt && !triedCatchUp.has(String(here))) {
+      // Give the dog time to start down before retrying an uphill route from this tile.
       triedCatchUp.add(String(here));
       if (await waitForForagingCompanion(action, player, dog, 6, { startingHeight: 6, arrivalHeight: 3 })) {
         blocked = 0;
