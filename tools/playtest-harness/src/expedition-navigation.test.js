@@ -6447,3 +6447,29 @@ test('a restored iron pickaxe needs only a furnace for the iron phase', async ()
   }, async item => crafts.push(item), { table, bed: table }, { forIron: true });
   assert.deepEqual(crafts, ['minecraft:furnace']);
 });
+
+test('a restored quarry reclaims its nearby placed furnace before rebuilding tools', async () => {
+  const { recoverNearbyQuarryFurnace } = await import('./expedition-home.mjs');
+  const furnace = [11, 76, 163];
+  const pickaxe = { id: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250, damage: 10 };
+  let pickedUp = false;
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, threats: [],
+      position: { x: 10.5, y: 76, z: 164.2 }, crosshair: { pos: furnace, block: 'minecraft:furnace' } };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:furnace', positions: [[3, 76, 163], furnace] }] };
+    if (name === 'get_inventory') return { mainHand: pickaxe,
+      slots: pickedUp ? [pickaxe, { id: 'minecraft:furnace', count: 1 }] : [pickaxe] };
+    if (name === 'look') return {};
+    if (name === 'break_block') {
+      assert.deepEqual(args.pos, furnace);
+      return { broken: true };
+    }
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, furnace);
+      pickedUp = true;
+      return { arrived: true };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await recoverNearbyQuarryFurnace(action), true);
+});

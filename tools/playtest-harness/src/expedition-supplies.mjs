@@ -8,7 +8,7 @@ import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
   ensurePlanks, hold, joinCompanionOnForagingFooting, packRecoveryMeal, placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
-  reachQuarryLanding, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
+  reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOffStarterCanopy, stepOut, stockQuarryProvisions, timberScoutingRecovery,
   usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
@@ -1408,7 +1408,12 @@ async function runExpedition(start, stage) {
             }
           }
         }
-        const stoneKit = await action('get_inventory');
+        let stoneKit = await action('get_inventory');
+        if (usableQuarryPickaxe(stoneKit) && !stoneKit.slots.some(stack => stack.id === 'minecraft:furnace')
+            && await recoverNearbyQuarryFurnace(action)) {
+          await narrate('Result', 'Packed the existing furnace near the quarry.');
+          stoneKit = await action('get_inventory');
+        }
         if (!usableQuarryPickaxe(stoneKit) || !stoneKit.slots.some(stack => stack.id === 'minecraft:furnace')) {
           await narrate('Objective', 'Replace missing quarry equipment before looking for iron.');
           const campTable = checkpoint.camp.table;

@@ -1817,6 +1817,19 @@ export async function recoverPlacedFurnace(action, furnace) {
   return collectCampFurnace(action, furnace, before);
 }
 
+export async function recoverNearbyQuarryFurnace(action) {
+  const player = await action('observe');
+  if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire
+      || player.health < 14 || player.threats?.some(threat => threat.distance <= 6)) return false;
+  const scan = await action('scan_blocks', { blocks: ['furnace'], radius: 6, max: 16 });
+  const { x, y, z } = player.position;
+  const distance = ([fx, fy, fz]) => Math.hypot(fx + 0.5 - x, fy - y, fz + 0.5 - z);
+  const furnace = scan?.matches?.find(entry => entry.name === FURNACE)?.positions
+    .filter(pos => Math.abs(pos[1] - y) <= 2 && distance(pos) <= 6)
+    .sort((first, second) => distance(first) - distance(second))[0];
+  return Boolean(furnace && await recoverPlacedFurnace(action, furnace));
+}
+
 export async function collectCampFurnace(action, furnace, before) {
   const visited = [];
   const rejected = new Set();
@@ -3499,7 +3512,8 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   if (count(materials, RAW_IRON) < plan.requiredOre) {
     throw new ExpeditionStall('Could not earn enough reachable iron ore for the expedition kit');
   }
-  await craftIronKit(action, craft, plan.recipes, plan.requiredOre, materials, visited, policy.endBuckets,
+  await craftIronKit(action, craft, plan.recipes, plan.requiredOre, materials, visited,
+    policy.endBuckets || policy.reserveIgnitionIron,
     undefined, policy);
 }
 
@@ -3587,18 +3601,19 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
       furnace = undefined;
     }
   }
-  if (!recipes.length) return;
-  if (placeWorkbench) {
-    if (!carriedWorkbench) await craft('minecraft:crafting_table', 1);
-    workbench = await placeBeside(action, 'minecraft:crafting_table');
+  if (recipes.length) {
+    if (placeWorkbench) {
+      if (!carriedWorkbench) await craft('minecraft:crafting_table', 1);
+      workbench = await placeBeside(action, 'minecraft:crafting_table');
+    }
+    await openCampTable(action, workbench, visited);
+    for (const [item] of recipes) {
+      await craft(item, 1);
+    }
+    await action('stop', { closeScreen: true });
+    if (hasShieldRecipe) await equipExpeditionShield(action);
+    if (placeWorkbench) await packFieldWorkbench?.(workbench);
   }
-  await openCampTable(action, workbench, visited);
-  for (const [item] of recipes) {
-    await craft(item, 1);
-  }
-  await action('stop', { closeScreen: true });
-  if (hasShieldRecipe) await equipExpeditionShield(action);
-  if (placeWorkbench) await packFieldWorkbench?.(workbench);
   if (packFurnace && furnace) {
     assert.ok(await recoverPlacedFurnace(action, furnace), 'Could not pack the furnace after crafting with the earned iron');
   }
