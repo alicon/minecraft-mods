@@ -14,6 +14,7 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const ZOMBIFIED_PIGLIN = 'minecraft:zombified_piglin';
 const FORTRESS = ['minecraft:nether_bricks', 'minecraft:nether_brick_fence'];
 const FOOD = ['minecraft:cooked_beef', 'minecraft:cooked_mutton', 'minecraft:cooked_porkchop', 'minecraft:bread'];
+const CARE_HEALTH = 11.5;
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const distance = (a, b) => Math.hypot(...a.map((axis, index) => axis - b[index]));
 const rods = stock => stock.slots.reduce((sum, item) => sum + (item.id === ROD ? item.count : 0), 0);
@@ -194,6 +195,23 @@ async function clearOfPiglins(action, target) {
   return nearby && nearby.entities.every(piglin => distance(piglin.pos, target) >= 3);
 }
 
+export async function careForFortressCompanion(action, uuid, shelter) {
+  const findCompanion = async radius => (await action('get_entities', { type: DOG, radius }))
+    ?.entities?.find(entity => entity.uuid === uuid && entity.health > 0);
+  const observed = await findCompanion(48);
+  if (observed?.health >= CARE_HEALTH) return false;
+
+  await returnToShelter(action, shelter);
+  const dog = await findCompanion(12);
+  assert.ok(dog, 'Could not confirm the original living Mushroom at the fortress shelter');
+  if (dog.health < CARE_HEALTH) {
+    assert.ok(dogMealCount(await action('get_inventory')), 'Returned to the fortress shelter with no meal to feed Mushroom');
+    assert.ok(await feedAdoptedDog(action, uuid, shelter, 12, { inPlace: true }),
+      'Could not feed Mushroom safely at the fortress shelter');
+  }
+  return true;
+}
+
 export async function earnBlazeRods(action, uuid, exit, wanted) {
   if (rods(await action('get_inventory')) >= wanted) return;
   const { shelter, trail } = await scoutNetherFortress(action, uuid, exit);
@@ -211,6 +229,7 @@ export async function earnBlazeRods(action, uuid, exit, wanted) {
       await restAtShelter(action, shelter);
       continue;
     }
+    if (await careForFortressCompanion(action, uuid, shelter)) continue;
     const here = feet(player);
     const food = FOOD.find(item => stock.slots.some(stack => stack.id === item));
     if (food && player.food <= 16 && player.health < 16 && await eatExpeditionMeal(action, player, food)) continue;
@@ -252,6 +271,7 @@ export async function earnBlazeRods(action, uuid, exit, wanted) {
     await stepOut(action, scout, visited, onward, undefined, rejected);
   }
   await returnToShelter(action, shelter);
+  await careForFortressCompanion(action, uuid, shelter);
   await useEmptyHandOnCompanion(action, uuid);
   assert.ok(rods(await action('get_inventory')) >= wanted, 'Could not earn the required blaze rods');
   for (const waypoint of trail) await returnToShelter(action, waypoint, 1, uuid);
