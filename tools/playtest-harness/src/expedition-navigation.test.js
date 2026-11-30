@@ -88,6 +88,17 @@ test('an exposed diamond vein is firm footing for a dry approach', async () => {
   assert.deepEqual(dryWaypoint(floor, [0, 6, 0], [], [2, 6, 0], 'surface'), [2, 6, 0]);
 });
 
+test('a roofed Nether passage can cross solid quartz and gold ore floors', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [4, 63, 21];
+  const target = [6, 63, 21];
+  const floor = [cell(4, 62, 21, 'netherrack'), cell(5, 62, 21, 'nether_quartz_ore'),
+    cell(6, 62, 21, 'nether_gold_ore')];
+  const roof = [4, 5, 6].map(x => cell(x, 65, 21, 'netherrack'));
+  assert.deepEqual(dryWaypoint([...floor, ...roof], start, [], target), target);
+  assert.equal(dryWaypoint([...floor, ...roof, cell(5, 63, 21, 'lava')], start, [], target), null);
+});
+
 test('an icebound spawn can walk toward timber over the frozen river', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const floor = [cell(16, 62, 0, 'ice'), cell(15, 62, 0, 'ice'),
