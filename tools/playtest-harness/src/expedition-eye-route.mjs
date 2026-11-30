@@ -91,6 +91,8 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
   let blockedSteps = 0;
   let detour;
   let side = 1;
+  let surveyedFrom;
+  let campApproach;
   for (let step = 0; step <= maxSteps; step++) {
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health >= 8 && player.dimension === OVERWORLD,
@@ -140,6 +142,28 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     const stayNear = travel.stayNear?.();
     const remaining = horizontalDistance(player.position, target);
     const camp = travel.camp;
+    if (target === camp && travel.careReturn && remaining >= 30 && remaining <= 44
+        && player.health >= 14 && Math.abs(player.position.y - camp.y) <= 12
+        && !player.threats?.some(threat => threat.distance <= 12)
+        && (!surveyedFrom || horizontalDistance(player.position, surveyedFrom) >= 8)) {
+      // A longer route can start by walking away from camp. Look for connected
+      // footing all the way to camp before following a nearby dead end.
+      const [x, y, z] = feet(player);
+      const center = [Math.floor((camp.x + x) / 2), Math.floor((camp.y + y) / 2), Math.floor((camp.z + z) / 2)];
+      const size = [Math.min(63, Math.ceil(Math.abs(camp.x - x)) + 37), 35,
+        Math.min(63, Math.ceil(Math.abs(camp.z - z)) + 37)];
+      surveyedFrom = player.position;
+      const view = await action('get_blocks', { center, size, format: 'json' });
+      campApproach = view?.cells?.length && !view.stats?.unloadedChunks ? view : undefined;
+    }
+    if (campApproach && !player.threats?.some(threat => threat.distance <= 12)) {
+      if (await stepOut(action, player, travel.visited, undefined, 'elevation', travel.rejected,
+        undefined, undefined, walkTicks, { volume: campApproach, exactTargets: travel.campTiles, stayNear, longDryRoute: true })) {
+        blockedSteps = 0;
+        continue;
+      }
+      campApproach = undefined;
+    }
     if (camp && horizontalDistance(player.position, camp) <= 24 && Math.abs(player.position.y - camp.y) <= 8) {
       // A narrow view can point at a disconnected clearing. Use the loaded
       // terrain between the player and the bed to check the whole approach.
