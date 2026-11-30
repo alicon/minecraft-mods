@@ -23,6 +23,7 @@ WORLD = SmokeWorld(
 PROBE_SOURCE = Path(__file__).with_name("fixtures") / "mushroom-bedrock-smoke.js"
 PLAYER_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-player-probe.js")
 ADOPTION_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-adoption-probe.js")
+CLIENT_ADOPTION_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-client-adoption.js")
 EGG_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-egg-probe.js")
 STAY_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-stay-probe.js")
 EXPEDITION_TRAVEL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-travel.js")
@@ -139,6 +140,8 @@ def main():
     parser.add_argument("--verify-parity", action="store_true", help="check grass fetch and ordinary food against Java")
     parser.add_argument("--verify-fetch", action="store_true", help="run an opt-in simulated-player fetch test")
     parser.add_argument("--verify-adoption", action="store_true", help="run an opt-in simulated-player sleep adoption test")
+    parser.add_argument("--export-client-adoption", type=Path,
+                        help="write a disposable .mcworld for local retail-client sleep adoption, feeding and reopen")
     parser.add_argument("--verify-egg-adoption", action="store_true", help="check repeated Creative and Survival egg use")
     parser.add_argument("--verify-stay-walk", action="store_true", help="check open and closed daycare exits and tethering")
     parser.add_argument("--verify-expedition-travel", action="store_true", help="check same-dog dimension travel and sitting")
@@ -170,6 +173,22 @@ def main():
         parser.error("--play-seconds must be positive")
     if args.play_case and args.play_seconds is None:
         parser.error("--play-case requires --play-seconds")
+    if args.export_client_adoption:
+        path = args.export_client_adoption
+        if path.suffix != ".mcworld" or path.exists():
+            parser.error("--export-client-adoption must name a new .mcworld path")
+        world = replace(
+            WORLD, name="Mushroom Sleep Adoption QA",
+            probe_id="73ba10f8-b10a-4914-b77c-f4587cbe3452",
+            script_id="aa77dc94-87dd-4059-b216-d2388eb22513",
+        )
+        with disposable_run(args.failure_evidence, world) as server_dir:
+            prepare_server(args.server_zip, server_dir, world)
+            install_probe(server_dir, world, CLIENT_ADOPTION_SOURCE)
+            install_addon(args.addon, server_dir, world)
+            exercise_world(server_dir, "MUSHROOM_CLIENT_ADOPTION_WORLD_READY")
+            export_expedition_client_world(server_dir, world, path)
+        return
     if args.export_expedition_client_lead:
         path = args.export_expedition_client_lead
         if path.suffix != ".mcworld" or path.exists():
