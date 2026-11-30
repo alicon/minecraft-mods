@@ -184,7 +184,7 @@ async function aimAtDog(action, uuid, { sleeping = false, inPlace = false } = {}
   const triedStances = new Set();
   const rejectedSteps = new Set();
   const useRange = sleeping ? 3 : 4.2;
-  const searchRadius = inPlace ? useRange : sleeping ? 8 : 24;
+  const searchRadius = inPlace ? Math.ceil(useRange) : sleeping ? 8 : 24;
   for (let attempt = 0; attempt < (sleeping ? 4 : 16); attempt++) {
     const view = await action('get_entities', { type: DOG, radius: searchRadius });
     const dog = view?.entities.find(entity => entity.uuid === uuid && entity.health > 0);

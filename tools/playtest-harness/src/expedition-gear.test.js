@@ -134,7 +134,9 @@ test('a loaded seated dog can be recalled in place before the player walks out o
   const interacted = [];
   const action = async (name, args) => {
     switch (name) {
-      case 'get_entities': return { entities: [{ ...original, sitting }] };
+      case 'get_entities':
+        assert.ok(Number.isInteger(args.radius), 'The native bridge only accepts integer search radii');
+        return { entities: [{ ...original, sitting }] };
       case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
         position: { x: 11.70, y: 76, z: 164.49 }, crosshair };
       case 'look':
