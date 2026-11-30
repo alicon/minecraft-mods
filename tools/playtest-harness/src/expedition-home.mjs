@@ -3217,10 +3217,11 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     if (!stairs.length && needsTool && (misses >= 8 || !usable) && count(inventory, COBBLESTONE) >= 3) {
       if (await makePickaxe([], !usable)) continue;
     }
-    const scoutDownhill = !stairs.length && player.position.y >= 88 && highlandSearch < 48
-      && (exhaustedQuarries.length > 0 || policy.scoutNewGround);
+    const here = feet(player);
+    const scoutDownhill = !stairs.length && highlandSearch < 48
+      && here[1] - IRON_PROSPECTING_Y >= MAX_IRON_QUARRY_STEPS;
     if (scoutDownhill && highlandSearch === 0) {
-      await policy.reportScouting?.('Several high quarries ran out of reachable ore. Looking for a dry route downhill.');
+      await policy.reportScouting?.('This hill is too high to reach the iron level and branch safely. Looking for dry ground downhill.');
     }
     const fallback = misses >= 12 ? 'quarry' : 'scout';
     const work = movingToFreshGround || scoutDownhill ? 'scout' : policy.chooseWork && misses >= 8 && !stairs.length
@@ -3228,7 +3229,6 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
         rawIron: count(inventory, RAW_IRON), needed: requiredOre, hasCoal: count(inventory, COAL) > 0 }, fallback)
       : fallback;
     let openedBlockedQuarry = false;
-    const here = feet(player);
     const atIronLevel = here[1] === IRON_PROSPECTING_Y;
     const branchSteps = atIronLevel ? stairs.filter(([, y]) => y === IRON_PROSPECTING_Y).length : 0;
     const branchAtIronLevel = atIronLevel && stairs.length > 0 && branchSteps < MAX_IRON_BRANCH_STEPS;
