@@ -3611,6 +3611,48 @@ test('regrouping on a known trail takes short steps before a distant creeper can
   assert.equal(together.distance, 6);
 });
 
+test('regrouping surveys a connected route around a lower ledge after nearby steps loop', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', pos: [0.5, 68, 8.5], health: 12 };
+  const floor = [
+    ...Array.from({ length: 4 }, (_, z) => cell(0, 69, z)),
+    ...Array.from({ length: 5 }, (_, x) => cell(x + 1, 69, 0)),
+    ...Array.from({ length: 8 }, (_, i) => cell(5, 69 - Math.min(2, i), i + 1)),
+    ...Array.from({ length: 5 }, (_, x) => cell(x, 67, 8)),
+  ];
+  let owner = [0, 70, 0];
+  let retries = 0;
+  const connectedSteps = [];
+  const action = async (name, args) => {
+    const [x, y, z] = owner;
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, timeOfDay: 7000,
+          dimension: 'minecraft:overworld', position: { x: x + 0.5, y, z: z + 0.5 }, threats: [] };
+      case 'get_inventory':
+        return { slots: [] };
+      case 'get_entities':
+        return { entities: [{ ...dog, distance: Math.hypot(x, y - 68, z - 8) }] };
+      case 'get_blocks':
+        return { cells: floor.filter(({ x, y, z }) => [x, y, z].every((value, axis) =>
+          Math.abs(value - args.center[axis]) <= Math.floor(args.size[axis] / 2))) };
+      case 'go_to':
+        if (retries++ < 8) {
+          owner = [0, 70, z === 0 ? 1 : 0];
+          return { arrived: true, position: owner };
+        }
+        assert.equal(args.maxTicks, 52, 'Survey the connected route before moving toward another dead end');
+        owner = args.pos;
+        connectedSteps.push(owner);
+        return { arrived: true, position: owner };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const together = await regroupExpeditionCompanion(action, dog.uuid, dog.pos);
+  assert.ok(together.distance <= 6);
+  assert.ok(connectedSteps[0][0] > 0, 'The way down starts by walking away from Mushroom');
+});
+
 test('regrouping retraces each recorded stair through a tight downhill quarry turn', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const stairs = [[-271, 33, -77], [-270, 32, -77], [-270, 31, -76], [-270, 30, -75],

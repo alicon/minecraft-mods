@@ -2835,7 +2835,11 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     if (waypointIndex < 0 && dog?.health >= 9 && !dog.recentlyHurt && player.onGround && player.health >= 14
         && !player.threats?.some(threat => threat.distance <= 12)) {
       const dogTile = dog.pos.map(Math.floor);
-      if (wideSurvey === undefined && lateral >= 16 && lateral <= 40 && rise >= 6 && rise <= 22) {
+      const ravineAscent = lateral >= 16 && lateral <= 40 && rise >= 6 && rise <= 22;
+      const ledgeDrop = here[1] - dogTile[1];
+      const lowerLedgeDetour = player.dimension === 'minecraft:overworld' && lateral >= 5 && lateral <= 16
+        && ledgeDrop >= 2 && ledgeDrop <= 12 && (blocked >= 2 || scoutingDetour(visited));
+      if (wideSurvey === undefined && (ravineAscent || lowerLedgeDetour)) {
         const center = here.map((coordinate, axis) => Math.floor((coordinate + dogTile[axis]) / 2));
         const size = here.map((coordinate, axis) => Math.min(axis === 1 ? 35 : 63,
           Math.abs(coordinate - dogTile[axis]) + (axis === 1 ? 13 : 37)));
@@ -2844,8 +2848,8 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       }
       if (wideSurvey && surveyedSteps.size < 96 && !surveyedSteps.has(String(here))) {
         surveyedSteps.add(String(here));
-        // A ravine ascent can start by walking away from the dog. Use a
-        // connected route to the dog's observed level before the local search.
+        // A route between ledges can start by walking away from the dog.
+        // Follow connected ground before trying another nearby step.
         if (await stepOut(action, player, visited, dog.pos, 'surface', rejected, undefined, undefined, 52,
           { volume: wideSurvey, exactTargets: [dogTile], longDryRoute: true })) {
           blocked = 0;
