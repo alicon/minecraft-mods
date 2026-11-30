@@ -167,27 +167,11 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				if (recovery != null) {
 					recovery.verifyAndWriteCheckpoint(context, world, ownerId, status);
 					originalDog.set(recovery.dog());
-					if (recovery.campaign() != null) {
-						String restoredPhase = recovery.campaign().get("phase").getAsString();
-						if (ExpeditionCampaignCheckpoint.POST_NETHER_PHASES.contains(restoredPhase)) {
-							server.runOnServer(minecraft -> {
-								var owner = minecraft.getPlayerList().getPlayer(ownerId);
-								if (owner != null && owner.getStats().getValue(Stats.ENTITY_KILLED.get(EntityType.BLAZE)) > 0) {
-									stayedWithGear.set(true);
-									togetherInNether.set(true);
-								}
-								if (ExpeditionCampaignCheckpoint.END_PHASES.contains(restoredPhase) && owner != null
-										&& owner.level().dimension().equals(Level.END)) {
-									togetherInEnd.set(true);
-									var fight = owner.level().getDragonFight();
-									if (fight != null && owner.level().getEntity(fight.getDragonUUID()) instanceof EnderDragon dragon
-											&& dragon.isAlive()) {
-										originalDragon.compareAndSet(null, dragon.getUUID());
-									}
-								}
-							});
-						}
-					}
+					var travel = recovery.readTravelEvidence(server, ownerId);
+					stayedWithGear.set(travel.crossedNether());
+					togetherInNether.set(travel.crossedNether());
+					togetherInEnd.set(travel.crossedEnd());
+					originalDragon.set(travel.dragonId());
 					System.out.printf("Expedition restored at %s: dog=%s owner=%s%n",
 							recovery.campaign() != null ? recovery.campaign().get("phase").getAsString()
 								: recovery.provision() == null ? "iron" : "provision", recovery.dog(), ownerId);

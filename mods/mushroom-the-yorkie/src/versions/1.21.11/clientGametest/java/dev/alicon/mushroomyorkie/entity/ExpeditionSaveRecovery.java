@@ -9,11 +9,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldBuilder;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.minecraft.core.BlockPos;
+import net.minecraft.stats.Stats;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
@@ -134,6 +138,32 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			if (ironProgress != null) checkpoint.add("ironProgress", ironProgress);
 		}
 		Files.writeString(status.resolveSibling("restored-checkpoint.json"), checkpoint.toString());
+	}
+
+	TravelEvidence readTravelEvidence(TestServerContext server, UUID ownerId) {
+		String phase = campaign == null ? "" : campaign.get("phase").getAsString();
+		if (!ExpeditionCampaignCheckpoint.POST_NETHER_PHASES.contains(phase)) {
+			return new TravelEvidence(false, false, null);
+		}
+		return server.computeOnServer(minecraft -> {
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			if (owner == null) {
+				return new TravelEvidence(false, false, null);
+			}
+			boolean crossedNether = owner.getStats().getValue(Stats.ENTITY_KILLED.get(EntityType.BLAZE)) > 0;
+			boolean crossedEnd = ExpeditionCampaignCheckpoint.END_PHASES.contains(phase)
+					&& owner.level().dimension().equals(Level.END);
+			var fight = crossedEnd ? owner.level().getDragonFight() : null;
+			UUID dragonId = null;
+			if (fight != null && owner.level().getEntity(fight.getDragonUUID()) instanceof EnderDragon dragon
+					&& dragon.isAlive()) {
+				dragonId = dragon.getUUID();
+			}
+			return new TravelEvidence(crossedNether, crossedEnd, dragonId);
+		});
+	}
+
+	record TravelEvidence(boolean crossedNether, boolean crossedEnd, UUID dragonId) {
 	}
 
 	private void verifyOpenedWorld(TestSingleplayerContext world, UUID loadedOwner) {
