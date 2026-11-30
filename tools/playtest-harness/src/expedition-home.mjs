@@ -1110,12 +1110,18 @@ async function cookAtCamp(action, craft) {
 
 async function provisionCampBeforeSleep(action, craft, bed) {
   const triedAnimals = new Set();
+  const dogMeals = 5;
+  let stocked = false;
   for (let job = 0; job < 24; job++) {
     const player = await action('observe');
     if (!player?.onGround || player.timeOfDay >= 10_300 || player.health < 14) break;
     const inventory = await action('get_inventory');
     if (count(inventory, FIELD_GUIDE)) return;
-    if (count(inventory, MUTTON) < 5) {
+    const rawMeals = count(inventory, MUTTON);
+    stocked = rawMeals >= dogMeals && count(inventory, 'minecraft:cooked_mutton') >= 2
+      && count(inventory, STONE_PICKAXE) > 0 && count(inventory, FURNACE) > 0;
+    if (stocked) break;
+    if (rawMeals < dogMeals) {
       const { entities } = await action('get_entities', { type: 'sheep', radius: 8, max: 12 });
       const sheep = entities.find(entity => entity.distance <= 6 && !triedAnimals.has(entity.id)
         && Math.hypot(...entity.pos.map((coordinate, axis) => coordinate - bed[axis])) <= 8);
@@ -1132,7 +1138,7 @@ async function provisionCampBeforeSleep(action, craft, bed) {
     }, 0);
     if (timber >= 32 || !await harvestReachableLog(action, bed)) break;
   }
-  await cookAtCamp(action, craft);
+  if (!stocked) await cookAtCamp(action, craft);
   const visited = [];
   const rejectedSteps = new Set();
   for (let step = 0; step < 24; step++) {

@@ -1567,6 +1567,32 @@ test('a sheltered camp uses early daylight to craft supplies outside and closes 
   assert.deepEqual(events, []);
 });
 
+test('a stocked camp stays beside the bed instead of starting another timber trip before adoption', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [-268, 66, -148];
+  const player = { position: { x: -268.3, y: 66.56, z: -148.5 }, inWorld: true,
+    onGround: true, health: 20, timeOfDay: 5550 };
+  const packed = { slots: [
+    { id: 'minecraft:mutton', count: 7 },
+    { id: 'minecraft:cooked_mutton', count: 2 },
+    { id: 'minecraft:stone_pickaxe', count: 1 },
+    { id: 'minecraft:furnace', count: 1 },
+    { id: 'minecraft:spruce_log', count: 1 },
+  ] };
+  let checkingForMushroom = false;
+  const action = async name => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return checkingForMushroom
+        ? { slots: [{ id: 'mushroom_yorkie:field_guide', count: 1 }] } : packed;
+      case 'look': checkingForMushroom = true; return {};
+      case 'get_entities': return { entities: [{ name: 'Mushroom', uuid: 'original' }] };
+      default: assert.fail(`Stocked camp started an extra errand: ${name}`);
+    }
+  };
+  assert.equal(await adoptAtNight(action, { bed }, () => assert.fail('No more crafting needed')), 'original');
+});
+
 test('after adoption the player can sleep in a nearby vanilla bed at night', async () => {
   const { sleepNearby } = await import('./expedition-home.mjs');
   const player = { inWorld: true, dimension: 'minecraft:overworld', timeOfDay: 15_000,
