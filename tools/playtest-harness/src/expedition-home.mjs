@@ -543,9 +543,22 @@ async function standingOverWater(action, [x, y, z]) {
     && isWaterColumnBlock(block.b));
 }
 
+async function surveyOpenWater(action, [x, y, z]) {
+  const cells = new Map();
+  for (const dx of [-27, 27]) {
+    for (const dz of [-27, 27]) {
+      const view = await action('get_blocks', { center: [x + dx, y, z + dz], size: [63, 13, 63], format: 'json' });
+      if (!view?.cells || view.stats?.unloadedChunks) continue;
+      for (const cell of view.cells) cells.set(`${cell.x},${cell.y},${cell.z}`, cell);
+    }
+  }
+  return [...cells.values()];
+}
+
 export async function swimToDryGround(action, player, leaveShelf = false, toward) {
   const shelf = leaveShelf ? String(feet(player)) : undefined;
   let bank;
+  let widerCells;
   for (let pulse = 0; pulse <= 48; pulse++) {
     if (!player?.inWorld || player.dead || player.health <= 0) return false;
     const center = feet(player);
@@ -561,10 +574,21 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
       let route = cells && waterExitWaypoint(cells, center, center[1] + 6,
         { fromShore, requireContinuation: leaveShelf, toward, bank });
       if ((fromShore || overWater) && !route?.waypoint) return false;
-      if (route?.bank) bank = route.bank;
       if (player.inWater && bank && !route?.waypoint && cells) {
         route = waterExitWaypoint(cells, center, center[1] + 6);
       }
+      if (player.inWater && !leaveShelf && player.air >= 270 && route && !route.waypoint
+          && player.position.y >= route.surface - 0.6) {
+        if (cells && toward && !bank) route = waterExitWaypoint(cells, center, center[1] + 6);
+        if (!route?.waypoint) {
+          // From open water the bank can be out of the ordinary walking view.
+          // Chart one wider area while the player has air, then reuse it as we swim.
+          widerCells ??= await surveyOpenWater(action, center);
+          route = waterExitWaypoint(widerCells, center, center[1] + 6, { toward, bank });
+          if (!route?.waypoint) route = waterExitWaypoint(widerCells, center, center[1] + 6);
+        }
+      }
+      if (route?.bank) bank = route.bank;
       const waypoint = route?.waypoint && player.air >= 270 && player.position.y >= route.surface - 0.6
         ? route.waypoint : null;
       if (waypoint) {

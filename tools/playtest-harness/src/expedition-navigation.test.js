@@ -179,6 +179,32 @@ test('a submerged wool scout rises for air before aiming and returning to dry gr
   assert.deepEqual(moves, [{ jump: true, ticks: 18 }, { yaw: -90, forward: true, jump: true, ticks: 14 }]);
 });
 
+test('an emergency swim looks outside the local view for reachable dry ground', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const water = Array.from({ length: 41 }, (_, x) => cell(x, 62, 0, 'water'));
+  const terrain = [...water, cell(41, 62, 0, 'dirt'), cell(42, 62, 0, 'dirt')];
+  let x = 0.5;
+  let largeViews = 0;
+  const observe = () => ({ inWorld: true, health: 16, onGround: x >= 41, inWater: x < 41, air: 300,
+    position: { x, y: x < 41 ? 62.45 : 63, z: 0.5 } });
+  const action = async (name, args) => {
+    if (name === 'observe') return observe();
+    if (name === 'get_blocks') {
+      if (args.size[0] > 35) largeViews++;
+      return { cells: terrain.filter(({ x, y, z }) => [x, y, z].every((axis, index) =>
+        Math.abs(axis - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+    }
+    assert.equal(name, 'move');
+    if (args.forward) {
+      assert.equal(args.yaw, -90);
+      x = Math.min(41.5, x + 3);
+    }
+    return {};
+  };
+  assert.equal(await swimToDryGround(action, observe(), false, [-30, 63, 0]), true);
+  assert.equal(largeViews, 4);
+});
+
 test('standing on a boat over water does not count as reaching a dry bank', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const at = (x, y, inWater) => ({ inWorld: true, health: 16, air: 300, onGround: !inWater, inWater,
