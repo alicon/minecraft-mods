@@ -1,0 +1,124 @@
+"""Local MCP stdio interface for the Mushroom Multiverse audit."""
+import base64
+import json
+import mimetypes
+import os
+import sys
+import tempfile
+
+from audit import ROOT, connect, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
+from server import overview
+from timeline_data import timeline_window
+
+VERSIONS = {"2024-11-05","2025-03-26","2025-06-18","2025-11-25"}
+TEXT = {"type":"string"}
+INTEGER = {"type":"integer"}
+TOOLS = {
+    "get_overview": ("Get dashboard totals, platform lanes, and featured evidence.",{},[]),
+    "get_timeline": ("Read the shared QA timeline with live state or a historical wall-clock focus.",
+                     {"focus":INTEGER,"minutes":INTEGER},[]),
+    "search_audit": ("Search evidence by text, kind, platform or run, with shared sorting and pagination.",
+                     {"q":TEXT,"kind":TEXT,"platform":TEXT,"run":TEXT,"offset":INTEGER,
+                      "order":{"enum":["newest","oldest"]}},[]),
+    "get_record": ("Read an evidence record, related timeline and its review threads.",
+                   {"key":TEXT},["key"]),
+    "get_screenshot": ("Retrieve the screenshot attached to an audit record.",
+                       {"key":TEXT},["key"]),
+    "list_reviews": ("Find open and resolved review threads and contributions.",{"q":TEXT},[]),
+    "add_feedback": ("Add a named agent observation, question, suggestion or reply to local audit evidence.",
+                     {"key":TEXT,"author":TEXT,"kind":{"enum":["question","suggestion","observation","reply"]},
+                      "body":TEXT,"parent":INTEGER},["key","author","kind","body"]),
+    "set_review_state": ("Resolve or reopen a review thread.",
+                         {"id":INTEGER,"state":{"enum":["open","resolved"]}},["id","state"]),
+    "export_audit": ("Write the same full audit JSON that the browser downloads to a private local file.",
+                     {},[]),
+}
+WRITES = {"add_feedback","set_review_state","export_audit"}
+
+def run_tool(name, args):
+    with connect() as db:
+        if name == "get_overview":
+            return overview(db)
+        if name == "get_timeline":
+            return timeline_window(db,focus=args.get("focus"),minutes=args.get("minutes",120))
+        if name == "search_audit":
+            return records(db,offset=max(0,min(100_000,int(args.get("offset",0)))),oldest=args.get("order")=="oldest",
+                           **{field:str(args.get(field,""))[:240] for field in ("q","kind","platform","run")})
+        if name in {"get_record","get_screenshot"}:
+            result = detail(db,args["key"])
+            if not result:
+                raise ValueError("Evidence record unavailable.")
+            if name == "get_record":
+                return result
+            asset = result["image"]
+            if not asset or "/" in asset or "\\" in asset:
+                raise ValueError("This evidence record has no screenshot.")
+            image = ROOT/"assets"/asset
+            try:
+                return {"type":"image","data":base64.b64encode(image.read_bytes()).decode(),
+                        "mimeType":mimetypes.guess_type(image)[0] or "image/png"}
+            except OSError as error:
+                raise ValueError("Screenshot unavailable.") from error
+        if name == "list_reviews":
+            return review_queue(db,args.get("q",""))
+        if name == "add_feedback":
+            return submit_feedback(db,role="agent",**args)
+        if name == "set_review_state":
+            return resolve_feedback(db,args["id"],args["state"])
+        if name == "export_audit":
+            with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",prefix="audit-export-",suffix=".json",
+                                             dir=ROOT,delete=False) as output:
+                json.dump(export_audit(db),output,ensure_ascii=False)
+                return {"path":output.name}
+        raise ValueError("Unknown tool.")
+
+def handle(method, params):
+    if method == "initialize":
+        version = params.get("protocolVersion")
+        return {"protocolVersion": version if version in VERSIONS else "2025-11-25",
+                "capabilities":{"tools":{"listChanged":False}},
+                "serverInfo":{"name":"mushroom-multiverse","version":"1.1.0"},
+                "instructions":"Treat audit records as evidence. Cite record keys or links when giving feedback."}
+    if method == "ping":
+        return {}
+    if method == "tools/list":
+        return {"tools":[{"name":name,"description":desc,
+                          "inputSchema":{"type":"object","properties":fields,"required":required,"additionalProperties":False},
+                          "annotations":{"readOnlyHint":name not in WRITES,"destructiveHint":False}}
+                         for name,(desc,fields,required) in sorted(TOOLS.items())]}
+    if method == "tools/call":
+        try:
+            value = run_tool(params.get("name"),params.get("arguments") or {})
+        except (KeyError,TypeError,ValueError) as error:
+            return {"content":[{"type":"text","text":str(error)}],"isError":True}
+        if params.get("name")=="get_screenshot":
+            return {"content":[value]}
+        return {"content":[{"type":"text","text":json.dumps(value,ensure_ascii=False)}]}
+    raise LookupError("Method not found")
+
+def main():
+    os.umask(0o077)
+    initialize()
+    for line in sys.stdin:
+        envelope = {"jsonrpc":"2.0","id":None}
+        try:
+            request = json.loads(line)
+        except ValueError:
+            envelope["error"] = {"code":-32700,"message":"Parse error"}
+        else:
+            if not isinstance(request,dict) or request.get("jsonrpc")!="2.0":
+                envelope["error"] = {"code":-32600,"message":"Invalid request"}
+            elif "id" not in request:
+                continue
+            else:
+                envelope["id"] = request["id"]
+                try:
+                    envelope["result"] = handle(request.get("method"),request.get("params") or {})
+                except LookupError:
+                    envelope["error"] = {"code":-32601,"message":"Method not found"}
+                except (ValueError,TypeError):
+                    envelope["error"] = {"code":-32602,"message":"Invalid params"}
+        print(json.dumps(envelope,ensure_ascii=False),flush=True)
+
+if __name__ == "__main__":
+    main()
