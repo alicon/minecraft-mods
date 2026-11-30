@@ -89,7 +89,9 @@ def has_tabs(screen):
 
 
 def has_quit(screen):
-    return any(contains(screen, label) for label in ("Save Quit", "Save 4 Quit", "Save Duif"))
+    return any(contains(screen, label) for label in (
+        "Save Quit", "Save 4 Quit", "Save Duif", "Save Dult",
+    ))
 
 
 def has_hud(screen):
