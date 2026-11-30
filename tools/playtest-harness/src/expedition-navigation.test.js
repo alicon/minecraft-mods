@@ -3859,6 +3859,40 @@ test('companion forage checks again after regrouping before looking for food', a
   assert.equal(searched, 1);
 });
 
+test('a forage climb rechecks Mushroom before walking the full length of a rising bank', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const bank = Array.from({ length: 11 }, (_, x) => cell(x, 62 + Math.floor(x / 2), 0, 'grass_block'));
+  const cow = { id: 8, type: 'minecraft:cow', pos: [16.5, 68, 0.5], distance: 16 };
+  const dog = { uuid: 'original', health: 12, pos: [0.5, 63, 0.5] };
+  const meal = { id: 12, item: { id: 'minecraft:beef' }, pos: [5, 65, 0.5], distance: 1 };
+  let position = { x: 0.5, y: 63, z: 0.5 };
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
+        health: 20, timeOfDay: 8_400, position };
+      case 'get_inventory': return { slots: collected ? [{ id: meal.item.id, count: 1 }] : [] };
+      case 'get_entities': return { entities: args.type
+        ? [{ ...dog, distance: Math.hypot(position.x - dog.pos[0], position.y - dog.pos[1]) }]
+        : position.x === 4.5 ? [meal] : [cow] };
+      case 'get_blocks': return { cells: bank };
+      case 'go_to': {
+        if (args.entityId === meal.id) {
+          collected = true;
+          return { arrived: true };
+        }
+        assert.ok(args.pos[0] >= 4, 'The observed dry bank must lead toward the cow');
+        const x = args.maxTicks <= 22 ? 4 : args.pos[0];
+        position = { x: x + 0.5, y: 63 + Math.floor(x / 2), z: 0.5 };
+        return { arrived: x === args.pos[0], position: [position.x, position.y, position.z] };
+      }
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  assert.ok(await forageExpeditionMeal(action, { companionUuid: dog.uuid }));
+  assert.ok(collected);
+});
+
 test('repeated nighttime regrouping pauses forage until daylight', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const drop = { id: 12, item: { id: 'minecraft:mutton' }, pos: [914, 72, 205], distance: 2 };
