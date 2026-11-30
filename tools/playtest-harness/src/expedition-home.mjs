@@ -3202,6 +3202,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
           const firstStair = area && quarryStep(area.cells, here, bed, stairs);
           if (firstStair && await makePickaxe([here, firstStair.landing], false)) {
             await policy.reportScouting?.('Made a spare stone pickaxe before starting the deep quarry.');
+            continue;
           }
         }
       }

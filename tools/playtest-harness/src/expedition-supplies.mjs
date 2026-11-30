@@ -13,6 +13,7 @@ import {
 } from './expedition-home.mjs';
 import { canopyLanding, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import { CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, ExpeditionStall } from './expedition-checkpoint.mjs';
+import { recoverWorkbench } from './expedition-workbench.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
 import { shelterAtEndArrival } from './expedition-end-camp.mjs';
 import { reachEndIslandSurface } from './expedition-end-route.mjs';
@@ -1246,7 +1247,8 @@ async function runExpedition(start, stage) {
         && !(await action('get_inventory')).slots.some(stack => stack.id === 'minecraft:crafting_table');
       await restockWood(planks + (packFieldWood ? 4 : 0));
     };
-    if (visitNether) policy.packFieldWorkbench = packStarterTable;
+    const packFieldWorkbench = pos => packStarterTable(pos, { required: false });
+    if (visitNether) policy.packFieldWorkbench = packFieldWorkbench;
     if (saveProgress) {
       policy.resumeQuarry = checkpoint.quarry;
       policy.resumeQuarryLanding = checkpoint.quarryLanding;
@@ -1329,7 +1331,7 @@ async function runExpedition(start, stage) {
         const quarryKit = await prepareQuarryCraftingAtCamp(action, craft, checkpoint.camp,
           checkpoint.timberSite ? restockWood : undefined,
           { preferPortable: canPackFieldWorkbench(await action('observe')),
-            packWorkbench: visitNether ? packStarterTable : undefined });
+            packWorkbench: visitNether ? packFieldWorkbench : undefined });
         if (quarryKit === 'portable') {
           await narrate('Result', 'The player has a portable table and sticks for a replacement pickaxe.');
         } else if (quarryKit === 'camp') {
@@ -1864,61 +1866,16 @@ async function recoverLooseLogs() {
   }
 }
 
-async function packStarterTable(pos) {
-  let removed = await breakVisible(action, pos);
-  if (!removed?.broken) {
-    const { position } = await action('observe');
-    const [x, y, z] = pos;
-    // An uphill corner can hide the center while the top is visible. A
-    // hanging log can hide the top while leaving the near face reachable.
-    const near = (player, block) => Math.max(block + 0.02, Math.min(player, block + 0.98));
-    const visibleFaces = [[x + 0.5, y + 0.98, z + 0.5],
-      [near(position.x, x), y + 0.55, near(position.z, z)]];
-    for (const [tx, ty, tz] of visibleFaces) {
-      const dx = tx - position.x;
-      const dy = ty - position.y - 1.62;
-      const dz = tz - position.z;
-      removed = await breakVisible(action, pos, {
-        yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
-        pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI,
-      });
-      if (removed?.broken) break;
-    }
+async function packStarterTable(pos, { required = true } = {}) {
+  if (await recoverWorkbench(action, pos)) return true;
+  if (!required) {
+    await narrate('Decision', 'Could not recover the field workbench. Continue with the tools already crafted.');
+    return false;
   }
-  if (!removed?.broken) removed = await breakVisible(action, pos, undefined, { clearNearbyLeaves: true });
-  if (!removed?.broken) {
-    // Mining can finish after the bridge's response deadline. Check the block before abandoning pickup.
-    const view = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
-    assert.ok(view?.stats?.unloadedChunks === 0 && !view.cells.some(cell => cell.b === 'minecraft:crafting_table'),
-      'Could not pack up the crafting table');
-  }
-  await setTimeout(400);
-  const hasTable = stock => stock.slots.some(stack => stack.id === 'minecraft:crafting_table');
-  if (hasTable(await action('get_inventory'))) return;
-  const approach = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 55 });
-  const overhead = [pos[0], pos[1] + 1, pos[2]];
-  if (approach?.reason?.includes(`at ${overhead.join(',')} (head)`)) {
-    const view = await action('get_blocks', { center: overhead, size: [1, 1, 1], format: 'json' });
-    if (WOOD_LOGS.includes(view?.cells[0]?.b.replace(/^minecraft:/, ''))
-        && (await breakVisible(action, overhead))?.broken) {
-      await walk(pos, 0.3);
-    }
-  }
-  await setTimeout(400);
-  if (hasTable(await action('get_inventory'))) return;
-
-  // The dropped table can roll off the tile where it was placed.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const drops = await action('get_entities', { type: 'item', radius: 8 });
-    const table = drops?.entities.find(entity => entity.item?.id === 'minecraft:crafting_table');
-    if (!table) break;
-    await action('go_to', { entityId: table.id, stopDistance: 0.3, maxTicks: 55 });
-    await setTimeout(400);
-    if (hasTable(await action('get_inventory'))) return;
-  }
-  await narrate('Decision', 'The table drop is out of reach. Make a replacement with earned planks.');
+  await narrate('Decision', 'The workbench is out of reach. Make a replacement with earned planks.');
   await ensurePlanks(action, craft, 4);
   await craft('crafting_table', 1);
+  return true;
 }
 
 async function gatherStarterTools(start, { combatOnly = false, timberToward, chooseTimberRoute } = {}) {
@@ -1934,10 +1891,7 @@ async function gatherStarterTools(start, { combatOnly = false, timberToward, cho
     const area = await action('get_blocks', { center, size: [7, 5, 7], format: 'json' });
     const table = area?.cells.find(cell => cell.b === 'minecraft:crafting_table'
       && Math.hypot(cell.x + 0.5 - x, cell.y - y, cell.z + 0.5 - z) <= 2);
-    if (table) {
-      await packStarterTable([table.x, table.y, table.z]);
-      return;
-    }
+    if (table && await recoverWorkbench(action, [table.x, table.y, table.z])) return;
   }
   const sticksNeeded = tools.reduce((total, [, , cost]) => total + cost, 0) - amount('minecraft:stick');
   const stickBatches = Math.max(0, Math.ceil(sticksNeeded / 4));
