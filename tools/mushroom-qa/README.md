@@ -4,9 +4,13 @@ The Mac LaunchAgent checks the Java pool and native device runners every 30 seco
 
 Run `python3 tools/mushroom-qa/install.py` on the Mac. The installed service and its status live in `~/Library/Application Support/MushroomQA/meta-supervisor`. Read `status.json` for available capacity, blockers, dispatch attempts, native observations, and time since the Java frontier advanced. Use `supervisor.py --preview` for a read-only dispatch check. Put a file named `paused` in that directory to suspend top-level dispatch requests. The game-specific runners retain their own pause controls.
 
-## Mac menu bar
+## Mac companion and menu bar
 
-Run `python3 tools/mushroom-qa/install-menu.py` after installing the supervisor. It installs **Mushroom QA.app** in `~/Applications` and loads the menu item at login. The Yorkie’s dot shows the highest-priority status across the fleet and web service. Open the menu to see each runner, open Multiverse, or start and stop its web stack. **Start Multiverse at Login** changes the next-login behavior. Start and Stop apply to the current session and leave the gameplay runners and telemetry collection active. The menu reads the local supervisor status even while the site is stopped.
+Open **Mushroom QA** from Applications or choose **Settings…** from the Yorkie menu. The **Show menu bar icon** switch controls the icon independently of the web app and test runners. The Yorkie’s dot shows the highest-priority status across the fleet and web service. Settings also offers the Multiverse web controls.
+
+Run `python3 tools/mushroom-qa/install-menu.py --dmg ~/Downloads/Mushroom\ QA.dmg` to build the companion’s disk image. Drag the app to Applications and open it. The image includes the companion for Apple silicon and Intel Macs running macOS 13 or later. It uses the local Mushroom QA installation for the runners and Multiverse services. The build is signed for local use and has no Developer ID notarization. For managed Mac installs, run `python3 tools/mushroom-qa/install-menu.py` to update the app and start the menu companion at login through launchd.
+
+**Start Multiverse at login** changes the web app’s next-login behavior. Start and Stop apply to the current session and leave the gameplay runners and telemetry collection active. The companion reads the local supervisor status even while the site is stopped.
 
 The coordinator and the menu app start through per-user LaunchAgents in `~/Library/LaunchAgents`. After a reboot, macOS loads them when this account signs in. The Mac must be awake. The coordinator runs the installed Python program every 30 seconds and wakes a runner when it sees a stale heartbeat or an open worker slot. The Java pool, Switch, and Mac Bedrock jobs own their gameplay and retry schedules. The menu starts and stops the LAN server, Access origin, and tunnel together. Turning off the login option moves those three launch plists to `MushroomQA/menu-bar/web-agent-plists`; the menu can still start them on demand.
 

@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 struct Condition: Decodable, Sendable {
     let platform: String?
@@ -35,26 +36,74 @@ struct MenuFailure: LocalizedError {
 }
 
 @MainActor
-final class MushroomMenu: NSObject, NSApplicationDelegate {
+final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject {
     private let item = NSStatusBar.system.statusItem(withLength: 31)
     private let menu = NSMenu()
     private let dog = Bundle.main.url(forResource: "Mushroom", withExtension: "png").flatMap(NSImage.init(contentsOf:))
-    private let script = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/MushroomQA/meta-supervisor/menu.py")
-    private var snapshot: Fleet?
+    private let script = Bundle.main.url(forResource: "menu", withExtension: "py")
+    private let runtime = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/MushroomQA/meta-supervisor")
+    @Published private(set) var snapshot: Fleet?
+    @Published private(set) var problem: String?
+    @Published private(set) var working = false
+    @Published var showMenuBarIcon = true {
+        didSet {
+            UserDefaults.standard.set(showMenuBarIcon, forKey: "showMenuBarIcon")
+            item.isVisible = showMenuBarIcon
+            render()
+        }
+    }
     private var timer: Timer?
-    private var working = false
-    private var problem: String?
+    private var settingsWindow: NSWindow?
     private var loggedStatus: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        UserDefaults.standard.register(defaults: ["showMenuBarIcon": true])
+        showMenuBarIcon = UserDefaults.standard.bool(forKey: "showMenuBarIcon")
         menu.autoenablesItems = false
         item.menu = menu
+        let mainMenu = NSMenu()
+        let app = NSMenuItem()
+        let commands = NSMenu()
+        let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+        settings.target = self
+        commands.addItem(settings)
+        commands.addItem(.separator())
+        commands.addItem(withTitle: "Quit Mushroom QA", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.submenu = commands
+        mainMenu.addItem(app)
+        NSApp.mainMenu = mainMenu
         render()
         update("snapshot")
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.update("snapshot") }
         }
+        if !CommandLine.arguments.contains("--background") { showSettings() }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showSettings()
+        return false
+    }
+
+    @objc private func showSettings() {
+        if settingsWindow == nil {
+            let content = NSHostingController(rootView: MushroomSettings(model: self))
+            let window = NSWindow(contentViewController: content)
+            window.title = "Mushroom QA Settings"
+            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.center()
+            settingsWindow = window
+        }
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
     }
 
     private func color(_ tone: String) -> NSColor {
@@ -103,10 +152,10 @@ final class MushroomMenu: NSObject, NSApplicationDelegate {
         let summary = "Mushroom QA · Multiverse \(webLabel.lowercased()) · \(faults) need attention"
         item.button?.toolTip = summary
         item.button?.setAccessibilityLabel(summary)
-        if loggedStatus != summary {
-            loggedStatus = summary
-            let line = "\(summary) · Menu item visible: \(item.isVisible)\n"
-            FileHandle.standardOutput.write(Data(line.utf8))
+        let line = "\(summary) · Menu item visible: \(item.isVisible)"
+        if loggedStatus != line {
+            loggedStatus = line
+            FileHandle.standardOutput.write(Data((line + "\n").utf8))
         }
 
         row("Multiverse · \(webLabel)", hint: web?.detail)
@@ -135,26 +184,34 @@ final class MushroomMenu: NSObject, NSApplicationDelegate {
         }
         menu.addItem(.separator())
         row("Refresh Status", command: "snapshot", enabled: !working)
-        row("Quit Menu Bar Icon", command: "quit", enabled: !working)
+        row("Settings…", command: "settings")
     }
 
     @objc private func performCommand(_ sender: NSMenuItem) {
         guard let command = sender.representedObject as? String else { return }
+        run(command)
+    }
+
+    func run(_ command: String) {
         switch command {
         case "open", "control":
             let suffix = command == "control" ? "/#control" : "/"
             if let url = URL(string: "https://mushroommultiverse.com" + suffix) {
                 NSWorkspace.shared.open(url)
             }
-        case "quit": NSApp.terminate(nil)
+        case "settings": showSettings()
         default: update(command)
         }
     }
 
     private func update(_ command: String) {
         guard !working else { return }
+        guard let script, FileManager.default.fileExists(atPath: runtime.appendingPathComponent("status.json").path) else {
+            problem = "The Mushroom QA coordinator hasn’t reported from this Mac."
+            render()
+            return
+        }
         working = true
-        let script = self.script
         Task {
             let response = await Task.detached {
                 do {
@@ -181,7 +238,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate {
         let process = Process()
         let output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        process.arguments = [script.path, command]
+        process.arguments = ["-B", script.path, command]
         process.standardOutput = output
         process.standardError = output
         try process.run()
@@ -191,6 +248,44 @@ final class MushroomMenu: NSObject, NSApplicationDelegate {
             throw MenuFailure(String(decoding: data, as: UTF8.self))
         }
         return data
+    }
+}
+
+struct MushroomSettings: View {
+    @ObservedObject var model: MushroomMenu
+
+    var body: some View {
+        Form {
+            Section("Appearance") {
+                Toggle("Show menu bar icon", isOn: $model.showMenuBarIcon)
+                Text("Reopen Mushroom QA from Applications to change this anytime.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Multiverse") {
+                let web = model.snapshot?.web
+                LabeledContent("Web app", value: web?.statusLabel ?? (model.problem == nil ? "Checking…" : "Unavailable"))
+                Toggle("Start Multiverse at login", isOn: Binding(
+                    get: { web?.atLogin == true },
+                    set: { model.run($0 ? "login-on" : "login-off") }
+                ))
+                .disabled(model.working || web?.available != true)
+                if let problem = model.problem {
+                    Text(problem).font(.caption).foregroundStyle(.secondary)
+                } else if let detail = web?.detail, !detail.isEmpty {
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button("Open Runner Control") { model.run("control") }
+                    Spacer()
+                    Button(web?.running == true ? "Stop Multiverse" : "Start Multiverse") {
+                        model.run(web?.running == true ? "stop" : "start")
+                    }
+                    .disabled(model.working || web?.available != true)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 460, height: 320)
     }
 }
 

@@ -123,7 +123,9 @@ def main():
             error = "QA runner status unavailable"
         print(json.dumps({"web": services.status(), "runners": runners, "runner_error": error}))
         return
-    with (QA_HOME / "menu-bar/services.lock").open("a") as lease:
+    lock = QA_HOME / "menu-bar/services.lock"
+    lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with lock.open("a") as lease:
         fcntl.flock(lease, fcntl.LOCK_EX)
         if args.action == "start":
             services.start()

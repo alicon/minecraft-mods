@@ -18,6 +18,7 @@ from timeline_data import PLATFORMS, timeline_window
 WEB = SOURCE/"web"
 TOKEN = ROOT/"lan-token"
 STATIC = {"": "index.html","app.js":"app.js","style.css":"style.css","swimlanes.js":"swimlanes.js",
+          "favicon.png":"favicon.png",
           "media/treat-truce.jpg":"media/treat-truce.jpg",
           "media/last-walk-home.jpg":"media/last-walk-home.jpg",
           "media/tiny-barrel-roll.jpg":"media/tiny-barrel-roll.jpg"}
