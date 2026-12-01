@@ -4146,6 +4146,34 @@ test('regrouping steps back from a stair lip and climbs the recorded route towar
   assert.deepEqual(landings, stairs.slice(index, -1).reverse());
 });
 
+test('regrouping can descend a verified quarry stair while a distant threat keeps interrupting', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const stairs = [[25, 46, 154], [24, 45, 154], [24, 44, 155], [24, 43, 156], [24, 42, 157]];
+  const dog = { uuid: 'original', health: 12, pos: [24.5, 42, 157.5] };
+  const cells = stairs.map(([x, y, z]) => cell(x, y - 1, z, 'diorite'));
+  let current = 0;
+  const action = async name => {
+    const [x, y, z] = stairs[current];
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 7300,
+        position: { x: x + 0.5, y, z: z + 0.5 }, threats: [{ type: 'minecraft:creeper', distance: 15 }] };
+      case 'get_entities': return { entities: [{ ...dog,
+        distance: Math.hypot(dog.pos[0] - x - 0.5, dog.pos[1] - y, dog.pos[2] - z - 0.5) }] };
+      case 'get_blocks': return { cells };
+      case 'go_to': assert.fail('The companion alert blocks ordinary movement');
+      default: assert.fail(name);
+    }
+  };
+  action.reachCompanionStair = async (landing, drop) => {
+    assert.deepEqual(landing, stairs[current + 1]);
+    assert.equal(drop, 1);
+    current++;
+    return true;
+  };
+  assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos, [], { quarryTrail: stairs })).uuid, dog.uuid);
+  assert.equal(current, 1);
+});
+
 test('a visible Mushroom high above the quarry exit draws the player uphill before they are eight blocks across', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const player = { position: { x: 80.54, y: 38, z: 189.5 }, health: 20, onGround: true,

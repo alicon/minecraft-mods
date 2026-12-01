@@ -3075,10 +3075,19 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
           && !rejected.has(dryStepKey(here, next))) {
         const view = await action('get_blocks', { center: climbing ? here : next,
           size: climbing ? [5, 7, 5] : [3, 5, 3], format: 'json' });
-        const reached = view && !view.stats?.unloadedChunks && (climbing
-          ? dryWaypoint(view.cells, here, [], undefined, 'uphill', new Set(), undefined, [next])
-            && await climbQuarry(action, next, undefined, entrance[1])
-          : quarryLandingIsClear(view.cells, next) && await reachQuarryLanding(action, next, here[1] - next[1]));
+        let reached;
+        if (view && !view.stats?.unloadedChunks) {
+          if (climbing) {
+            reached = dryWaypoint(view.cells, here, [], undefined, 'uphill', new Set(), undefined, [next])
+              && await climbQuarry(action, next, undefined, entrance[1]);
+          } else if (quarryLandingIsClear(view.cells, next)) {
+            // A distant alert can interrupt the very move that would bring the player back to Mushroom.
+            const safeRescueStep = action.reachCompanionStair && player.health >= 16
+              && !player.onFire && !player.inWater && player.threats?.every(threat => threat.distance > 10);
+            reached = safeRescueStep ? await action.reachCompanionStair(next, heightChange)
+              : await reachQuarryLanding(action, next, heightChange);
+          }
+        }
         if (reached) {
           blocked = 0;
           continue;

@@ -207,6 +207,14 @@ action.reportStationary = (activity, gameTime) => {
     activity, gameTime, ok: true }));
 };
 
+action.reachCompanionStair = async (landing, drop) => {
+  if (!companionEmergency) return reachQuarryLanding(action, landing, drop);
+  const reached = await reachQuarryLanding(playerAction, landing, drop);
+  if (reached) console.log(JSON.stringify({ at: new Date().toISOString(),
+    action: 'companion_rejoin_stair', dog: companion, landing }));
+  return reached;
+};
+
 async function feedMushroom(uuid, position, attempts, options) {
   const fed = await feedAdoptedDog(action, uuid, position, attempts, options);
   if (fed) console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_meal_consumed', dog: uuid }));
