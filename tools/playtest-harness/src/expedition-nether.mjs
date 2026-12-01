@@ -4,7 +4,7 @@ import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './exp
 import { companionWaterAtFeet, cutScoutingFoothold, dogMealCount, feedAdoptedDog, forageExpeditionMeal,
   joinCompanionOnForagingFooting, mineVisible, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepOnOverworldRoute, stepOut, waitForForagingCompanion } from './expedition-home.mjs';
-import { MAT, askCompanionToStay, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
+import { askCompanionToStay, prepareShelteredCampMat, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { castPortalOnDryBank, hasPortalCastingSupplies } from './expedition-portal-cast.mjs';
 import { findPortalCastingSite } from './expedition-portal-site.mjs';
 import { enterShelter, leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
@@ -294,11 +294,8 @@ export async function prepareNetherPortal(action, craft, camp, {
           && !player.threats?.some(threat => threat.distance <= 12)) {
         const cover = await action('get_blocks', { center: here, size: [9, 9, 9], format: 'json' });
         const shelter = cover && !cover.stats?.unloadedChunks && shelterExitBeside(cover.cells, here);
-        const mat = shelter && cover.cells.filter(cell => cell.b === MAT)
-          .map(({ x, y, z }) => [x, y, z]).find(pos => Math.abs(pos[1] - here[1]) <= 1
-            && Math.hypot(pos[0] - here[0], pos[2] - here[2]) <= 3
-            && shelterExitBeside(cover.cells, pos)?.door.join() === shelter.door.join());
         const stocked = dogMealCount(await action('get_inventory')) > 0;
+        const mat = stocked && shelter && await prepareShelteredCampMat(action, craft, player, cover.cells, shelter);
         if (stocked && (shelter || parkCompanion) && (await doPark(mat || undefined) || (mat && await doPark()))) {
           parkedScout = { breadcrumbs: [shelter?.entrance ?? here], turnsLeft: 32,
             shelter: shelter && { ...shelter, inside: here } };

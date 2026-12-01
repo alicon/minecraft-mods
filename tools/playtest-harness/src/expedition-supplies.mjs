@@ -34,7 +34,9 @@ import {
   returnToCampWithCompanion, scoutByEye,
 } from './expedition-eye-route.mjs';
 import { COMPANION_WEARABLES, MAT, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
-  askCompanionToStay, prepareCompanionGear, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
+  askCompanionToStay, prepareCompanionGear, prepareShelteredCampMat, recallNearbySeatedCompanion,
+  wakeQuarryCompanion } from './expedition-gear.mjs';
+import { shelterExitBeside } from './expedition-shelter.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { castFixturePortal } from './expedition-portal-cast.mjs';
 import { NETHER, OVERWORLD, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
@@ -1295,9 +1297,14 @@ async function playExpedition(start, stage, continued) {
       if (!dog || dog.sitting || dog.sleeping || dog.recentlyHurt || dog.distance > 4.2
           || Math.abs(dog.pos[1] - entrance[1]) > 2) return false;
       const view = await action('get_blocks', { center: entrance, size: [9, 9, 9], format: 'json' });
-      const mat = !view?.stats?.unloadedChunks && view?.cells.filter(cell => cell.b === MAT)
+      const { x, y, z } = owner.position;
+      const shelter = view?.cells && !view.stats?.unloadedChunks
+        && shelterExitBeside(view.cells, [x, y, z].map(Math.floor));
+      const stocked = dogMealCount(await action('get_inventory')) > 0;
+      const coveredMat = stocked && shelter && await prepareShelteredCampMat(action, craft, owner, view.cells, shelter);
+      const mat = coveredMat || (!view?.stats?.unloadedChunks && view?.cells.filter(cell => cell.b === MAT)
         .map(({ x, y, z }) => [x, y, z]).find(pos =>
-          Math.hypot(pos[0] - dog.pos[0], pos[1] - dog.pos[1], pos[2] - dog.pos[2]) <= 3);
+          Math.hypot(pos[0] - dog.pos[0], pos[1] - dog.pos[1], pos[2] - dog.pos[2]) <= 3));
       if (await askCompanionToStay(action, checkpoint.dog, { mat: mat || undefined })
           || (mat && await askCompanionToStay(action, checkpoint.dog))) {
         stationedAtQuarryEntrance = true;

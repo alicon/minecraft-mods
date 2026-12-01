@@ -3,6 +3,7 @@ import { setTimeout } from 'node:timers/promises';
 import { ensurePlanks, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside,
   regroupExpeditionCompanion, retreatFromNearbyMob, stepOut, visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
+import { shelterExitBeside } from './expedition-shelter.mjs';
 
 const HARNESS = 'mushroom_yorkie:yorkie_harness';
 const VEST = 'mushroom_yorkie:padded_vest';
@@ -292,6 +293,28 @@ export async function markExpeditionCamp(action, target) {
   return pos;
 }
 
+export async function prepareShelteredCampMat(action, craft, player, cells, shelter) {
+  if (!shelter || !safeInteractionFooting(player)) return;
+  const { x, y, z } = player.position;
+  const reachable = pos => Math.hypot(x - pos[0] - 0.5, y - pos[1], z - pos[2] - 0.5) <= 2.5;
+  const indoors = pos => shelterExitBeside(cells, pos)?.door.join() === shelter.door.join();
+  const existing = cells.filter(cell => cell.b === MAT).map(cell => [cell.x, cell.y, cell.z])
+    .find(pos => reachable(pos) && indoors(pos));
+  if (existing) return existing;
+  const blocks = new Map(cells.map(cell => [`${cell.x},${cell.y},${cell.z}`, cell.b]));
+  const here = feet(player);
+  const target = cells.filter(cell => cell.y === here[1] - 1 && hasDrySupport(cell.b))
+    .map(cell => [cell.x, cell.y + 1, cell.z]).find(pos => reachable(pos) && String(pos) !== String(here)
+      && !blocks.has(pos.join()) && !blocks.has([pos[0], pos[1] + 1, pos[2]].join()) && indoors(pos));
+  if (!target) return;
+  const supplies = await action('get_inventory');
+  if (!count(supplies, FIELD_GUIDE)) return;
+  const wanted = gearNeeds(supplies, [], [MAT]);
+  if (wanted.wool || wanted.string || !await craftCompanionGear(action, craft, wanted, false)) return;
+  if (!safeInteractionFooting(await action('observe')) || !await hold(action, MAT, { allowConsumed: true })) return;
+  if ((await action('place_block', { pos: target }))?.blockAtPos === MAT) return target;
+}
+
 export async function practiceStayAndRecall(action, uuid) {
   await useEmptyHandOnCompanion(action, uuid);
   await setTimeout(1_200);
@@ -488,8 +511,8 @@ export async function askCompanionToStay(action, uuid, { mat } = {}) {
     .find(dog => dog.uuid === uuid && dog.health >= 9);
   const dog = await findDog();
   if (dog?.sitting !== false || dog.sleeping !== false || dog.recentlyHurt) return false;
-  const onMat = dog => dog && Math.hypot(dog.pos[0] - mat[0] - 0.5,
-    dog.pos[1] - mat[1], dog.pos[2] - mat[2] - 0.5) <= 0.9;
+  const onMat = (dog, radius = 0.9) => dog && Math.hypot(dog.pos[0] - mat[0] - 0.5,
+    dog.pos[1] - mat[1], dog.pos[2] - mat[2] - 0.5) <= radius;
   if (mat) {
     const owner = await action('observe');
     if (!safeInteractionFooting(owner)) return false;
@@ -522,7 +545,14 @@ export async function askCompanionToStay(action, uuid, { mat } = {}) {
     for (let check = 0; check < (mat ? 1 : 5); check++) {
       await setTimeout(100);
       const stayed = await findDog();
-      if (awakeAndSeated(stayed) && (!mat || onMat(stayed))) return true;
+      if (awakeAndSeated(stayed)) {
+        if (!mat) return true;
+        await setTimeout(350);
+        const settled = await findDog();
+        if (awakeAndSeated(settled) && onMat(settled, 1.25)) return true;
+        await recallNearbySeatedCompanion(action, uuid);
+        return false;
+      }
     }
   }
   return false;

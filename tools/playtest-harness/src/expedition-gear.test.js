@@ -4,6 +4,29 @@ const test = require('node:test');
 const mat = 'mushroom_yorkie:camp_mat';
 const stock = (...items) => ({ slots: items.map(([id, count]) => ({ id, count })) });
 
+test('a carried mat is placed on a supported indoor tile within reach', async () => {
+  const { prepareShelteredCampMat } = await import('./expedition-gear.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 } };
+  const cells = [0, 1, 2, 3].map(x => ({ x, y: 63, z: 0, b: 'minecraft:cobblestone' }));
+  for (const x of [0, 1]) cells.push({ x, y: 66, z: 0, b: 'minecraft:oak_planks' });
+  for (const y of [64, 65]) cells.push({ x: 2, y, z: 0, b: 'minecraft:oak_door' });
+  const placed = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [{ id: mat, count: 1, slot: 0 },
+        { id: 'mushroom_yorkie:field_guide', count: 1, slot: 1 }] };
+      case 'select_slot': return { mainHand: { id: mat } };
+      case 'place_block': placed.push(args.pos); return { blockAtPos: mat };
+      default: assert.fail(name);
+    }
+  };
+  const shelter = { door: [2, 64, 0], entrance: [3, 64, 0] };
+  assert.deepEqual(await prepareShelteredCampMat(action, () => assert.fail('Mat already carried'), player, cells, shelter),
+    [1, 64, 0]);
+  assert.deepEqual(placed, [[1, 64, 0]]);
+});
+
 test('the player packs one bed from earned wool before leaving camp, then keeps it on repeat', async () => {
   const { packFieldBed } = await import('./expedition-gear.mjs');
   const table = [1, 64, 0];
