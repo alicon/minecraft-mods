@@ -661,8 +661,11 @@ the original living dog, one water bucket, and wear on the stone pickaxe from
 clearing the cobblestone mold.
 
 For a fresh full Survival run, `MUSHROOM_EXPEDITION_STAGE=expedition` with
-`MUSHROOM_EXPEDITION_PORTAL_FIRST=1` lets a durable stone pickaxe cover the
-casting route. The controller still prepares a shield, a bucket, and ignition.
+`MUSHROOM_EXPEDITION_PORTAL_FIRST=1` gives the pair a bounded chance to fix and
+light an observed ruined portal with earned supplies before mining iron. The
+server checks the lit opening and the dry landing when saving this route.
+If the scout runs out of leads, the controller prepares its bucket, shield,
+and ignition. A durable stone pickaxe can cover that casting route.
 
 Set `MUSHROOM_EXPEDITION_STAGE=nether-supplies` to replay the crossing,
 then earn a blaze rod and craft powder after bringing Mushroom home. The fixture supplies a bow,

@@ -193,6 +193,82 @@ test('a portal supplies chest is opened only when the player can actually see it
   assert.equal(result, false);
 });
 
+test('a bounded ruin scout returns to the iron route if the ruin cannot be repaired', async () => {
+  const { prepareNetherPortal } = await import('./expedition-nether.mjs');
+  const stock = { slots: [
+    { id: 'minecraft:water_bucket', count: 1 },
+    { id: 'minecraft:flint_and_steel', count: 1 },
+    { id: 'minecraft:cobblestone', count: 64 },
+    { id: 'minecraft:stone_pickaxe', count: 1, maxDamage: 131, damage: 1 },
+  ] };
+  const player = { inWorld: true, onGround: true, health: 20, food: 20,
+    dimension: 'minecraft:overworld', timeOfDay: 100, gameTime: 100, position: { x: 0.5, y: 64, z: 0.5 } };
+  let surveys = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      assert.ok(++surveys <= 48, 'The optional detour must end before the normal iron search');
+      return player;
+    }
+    if (name === 'get_inventory') return stock;
+    if (name === 'get_blocks') return { cells: [{ x: 0, y: 63, z: 0, b: 'minecraft:stone' }] };
+    if (name === 'scan_blocks') {
+      assert.deepEqual(args.blocks, ['minecraft:obsidian'], 'The detour must not hunt for a casting pool');
+      return { matches: [] };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await prepareNetherPortal(action, () => assert.fail('No usable frame'), undefined, { ruinOnly: true }), null);
+  assert.ok(surveys > 1);
+});
+
+test('a ruin scout repairs and lights the opening using only recovered chest supplies', async () => {
+  const { lightNetherPortal, prepareNetherPortal } = await import('./expedition-nether.mjs');
+  const chest = [2, 0, 3];
+  const cells = [...portalCells('x', [-1, 2]), { x: 2, y: 0, z: 3, b: 'minecraft:chest' }];
+  const stock = [];
+  const contents = new Set(['minecraft:obsidian', 'minecraft:fire_charge']);
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 500, gameTime: 500,
+    dimension: 'minecraft:overworld', position: { x: 0.5, y: 0, z: 3.5 },
+    crosshair: { pos: chest, block: 'minecraft:chest' } };
+  let held;
+  let repaired = false;
+  let lit = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: stock };
+      case 'get_blocks': return { cells: lit ? [{ x: 0, y: 0, z: 0, b: 'minecraft:nether_portal' }] : cells };
+      case 'look': assert.deepEqual(args.at, chest); return {};
+      case 'interact_block':
+        if (args.pos.join() === chest.join()) return { screenOpened: 'ContainerScreen' };
+        assert.deepEqual(args.pos, [0, -1, 0]);
+        assert.ok(repaired && held === 'minecraft:fire_charge');
+        lit = true;
+        return { success: true };
+      case 'get_container': return { slots: [...contents].map(id => ({ id, section: 'container' })) };
+      case 'transfer_items':
+        assert.equal(args.to, 'player');
+        assert.ok(contents.delete(args.item));
+        stock.push({ id: args.item, count: 1 });
+        return { moved: 1 };
+      case 'go_to':
+        player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true };
+      case 'place_block':
+        assert.deepEqual(args.pos, [-1, 2, 0]);
+        assert.equal(held, 'minecraft:obsidian');
+        repaired = true;
+        return { blockAtPos: held };
+      case 'stop': return {};
+      default: assert.fail(name);
+    }
+  };
+  const ruin = await prepareNetherPortal(action, () => assert.fail('Used earned loot directly'), undefined, { ruinOnly: true });
+  assert.equal(ruin.lighter, 'minecraft:fire_charge');
+  assert.deepEqual(await lightNetherPortal(action, (_, item) => { held = item; }, ruin), [0, 0, 0]);
+  assert.ok(lit);
+});
+
 test('portal scouting waits for the original dog before surveying an available frame', async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const player = { inWorld: true, onGround: true, health: 20, dimension: OVERWORLD,

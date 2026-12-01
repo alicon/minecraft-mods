@@ -151,7 +151,9 @@ async function feedPortalCompanion(action, { uuid, pos }) {
   }
 }
 
-export async function prepareNetherPortal(action, craft, camp, { companionUuid, chooseRoute, readPortalScent } = {}) {
+export async function prepareNetherPortal(action, craft, camp, {
+  companionUuid, chooseRoute, readPortalScent, ruinOnly = false,
+} = {}) {
   const visited = [];
   const rejectedSteps = new Set();
   const retreatSteps = new Set();
@@ -172,7 +174,8 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
   let sectorStart;
   let mostDistant = 0;
   let stagnant = 0;
-  for (let attempt = 0; attempt < 240; attempt++) {
+  const searchLimit = ruinOnly ? 48 : 240;
+  for (let attempt = 0; attempt < searchLimit; attempt++) {
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'Ruined portal scouting became unsafe');
     const here = feet(player);
@@ -270,7 +273,7 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
         continue;
       }
     }
-    const canCast = (lighter || count(stock, INGOT)) && hasPortalCastingSupplies(stock);
+    const canCast = !ruinOnly && (lighter || count(stock, INGOT)) && hasPortalCastingSupplies(stock);
     let castingGravel;
     if (!chest && !frame && canCast && player.gameTime >= nextCastingSurvey && player.timeOfDay < 5500
         && player.onGround && !player.inWater && player.health >= 16 && player.food >= 14
@@ -410,6 +413,7 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
       scoutStart = here;
     }
   }
+  if (ruinOnly) return null;
   throw new Error('No repairable portal, reachable chest and ignition were earned during the Overworld search');
 }
 
@@ -495,29 +499,32 @@ export async function stageNetherPortal(action, uuid, landing) {
   }, 'The player and original Mushroom could not safely wait at the dry portal site');
 }
 
+export async function lightNetherPortal(action, hold, { frame, lighter }) {
+  await walkToPortalLanding(action, frame.landing);
+  if (frame.missing.length) {
+    await hold(action, OBSIDIAN);
+    for (const pos of frame.missing) {
+      const result = await action('place_block', { pos });
+      assert.equal(result?.blockAtPos, OBSIDIAN, `Could not repair the portal frame at ${pos}`);
+    }
+  }
+  if (!frame.lit) {
+    assert.ok(lighter, 'The expedition has no ignition for the repaired portal');
+    await hold(action, lighter);
+    await action('interact_block', { pos: atOffset(frame.opening, frame.axis, 0, -1), face: 'up' });
+    await waitFor(action, async () => {
+      const lit = await action('get_blocks', { center: frame.opening, size: [1, 1, 1], format: 'json' });
+      return lit?.cells.some(cell => cell.b === PORTAL);
+    }, 'The obsidian frame did not light as a native Nether portal');
+  }
+  return frame.opening;
+}
+
 export async function netherRoundTrip(action, uuid, hold, prepare, startDimension = OVERWORLD, workInNether) {
   let entrance;
   if (startDimension === OVERWORLD) {
     await withCompanion(action, OVERWORLD, uuid);
-    const { frame, lighter } = await prepare();
-    await walkToPortalLanding(action, frame.landing);
-    if (frame.missing.length) {
-      await hold(action, OBSIDIAN);
-      for (const pos of frame.missing) {
-        const result = await action('place_block', { pos });
-        assert.equal(result?.blockAtPos, OBSIDIAN, `Could not repair the portal frame at ${pos}`);
-      }
-    }
-    if (!frame.lit) {
-      assert.ok(lighter, 'The expedition has no ignition for the repaired portal');
-      await hold(action, lighter);
-      await action('interact_block', { pos: atOffset(frame.opening, frame.axis, 0, -1), face: 'up' });
-      await waitFor(action, async () => {
-        const lit = await action('get_blocks', { center: frame.opening, size: [1, 1, 1], format: 'json' });
-        return lit?.cells.some(cell => cell.b === PORTAL);
-      }, 'The obsidian frame did not light as a native Nether portal');
-    }
-    entrance = frame.opening;
+    entrance = await lightNetherPortal(action, hold, await prepare());
   }
   // The native bridge classifies even unprovoked zombified piglins as hostile.
   // Keep automatic attacks quiet until the original dog is home with the player.

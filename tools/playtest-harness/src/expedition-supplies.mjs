@@ -37,7 +37,7 @@ import { COMPANION_WEARABLES, equipCarriedCompanionGear, markExpeditionCamp, pac
   prepareCompanionGear, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { castFixturePortal } from './expedition-portal-cast.mjs';
-import { NETHER, OVERWORLD, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
+import { NETHER, OVERWORLD, lightNetherPortal, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
 
 const configFile = new URL(
   '../../../mods/mushroom-the-yorkie/build/run/clientGameTest/config/mcagent.json',
@@ -1051,6 +1051,9 @@ async function playExpedition(start, stage, continued) {
     'Invalid recorded portal site');
   assert.ok(checkpoint.phase !== 'portal-site' || (full && blockPosition(checkpoint.portalSite)),
     'Invalid archived portal landing');
+  assert.ok(checkpoint.earlyPortalOpening === undefined
+    || (full && blockPosition(checkpoint.portalSite) && blockPosition(checkpoint.earlyPortalOpening)),
+  'Invalid archived ruined portal opening');
   assert.ok(checkpoint.timberTrail === undefined || campTrail(checkpoint.timberTrail), 'Invalid recorded timber trail');
   const recordEquipped = async item => {
     checkpoint.equipment ??= [];
@@ -1590,18 +1593,34 @@ async function playExpedition(start, stage, continued) {
         }
       }
       if (!checkpoint.quarry?.length && checkpoint.fedDog === false) await policy.tendCompanion();
-      if (!checkpoint.returningAfterCare) {
-        if (policy.scoutNewGround) await policy.reportScouting('Leaving the previous quarry area to look for exposed iron.');
-        await narrate('Objective', orePolicy.deferIronPickaxe ? 'Prepare the bucket, shield, and ignition for the Nether.'
-          : 'Mine and smelt iron for a pickaxe, bucket, and shield.');
+      if (orePolicy.deferIronPickaxe && checkpoint.fedDog && !checkpoint.returningAfterCare
+          && !checkpoint.quarry?.length && !ironOreAlreadyEarned(await action('get_inventory'), orePolicy)) {
+        await narrate('Objective', 'Scout for a ruined portal with Mushroom before mining iron.');
+        const ruin = await prepareNetherPortal(action, craft, checkpoint.camp, {
+          companionUuid: checkpoint.dog, chooseRoute: policy.choosePortalScoutRoute, readPortalScent, ruinOnly: true,
+        });
+        if (ruin) {
+          await stageNetherPortal(action, checkpoint.dog, ruin.frame.landing);
+          checkpoint.earlyPortalOpening = await lightNetherPortal(action, hold, ruin);
+          checkpoint.portalSite = ruin.frame.landing;
+          checkpoint.phase = 'portal-site';
+          if (saveProgress) await writeCheckpoint(checkpoint);
+          await narrate('Result', 'Verified the lit ruined portal and Mushroom on dry ground before mining iron.');
+        }
       }
-      // The full campaign prepares its fortress gear after finding the portal.
-      // An optional sword upgrade must not make a ready portal kit retrace camp.
-      await earnIronKit(action, craft, checkpoint.camp,
-        { ...policy, ...orePolicy, returningAfterCare: checkpoint.returningAfterCare,
-          makeExpeditionSword: huntBlazes && !full });
-      await saveIronPickaxe();
-      await saveFilledBucket();
+      if (checkpoint.phase === 'iron') {
+        if (!checkpoint.returningAfterCare) {
+          if (policy.scoutNewGround) await policy.reportScouting('Leaving the previous quarry area to look for exposed iron.');
+          await narrate('Objective', orePolicy.deferIronPickaxe ? 'Prepare the bucket, shield, and ignition for the Nether.'
+            : 'Mine and smelt iron for a pickaxe, bucket, and shield.');
+        }
+        // An optional sword upgrade must not make a ready portal kit retrace camp.
+        await earnIronKit(action, craft, checkpoint.camp,
+          { ...policy, ...orePolicy, returningAfterCare: checkpoint.returningAfterCare,
+            makeExpeditionSword: huntBlazes && !full });
+        await saveIronPickaxe();
+        await saveFilledBucket();
+      }
     } finally {
       if (restoreAutoEat) {
         try {
@@ -1625,6 +1644,16 @@ async function playExpedition(start, stage, continued) {
   const returnedFromNether = ['nether-returned', ...STRONGHOLD_PHASES, ...END_PHASES].includes(checkpoint.phase);
   if (visitNether && !returnedFromNether) {
     const preparePortal = async () => {
+      if (checkpoint.earlyPortalOpening) {
+        const opening = await action('get_blocks', { center: checkpoint.earlyPortalOpening, size: [1, 1, 1], format: 'json' });
+        assert.ok(opening?.cells.some(block => block.b === 'minecraft:nether_portal'),
+          'The recorded ruined portal is no longer lit');
+        const ruin = await prepareNetherPortal(action, craft, checkpoint.camp, {
+          companionUuid: checkpoint.dog, readPortalScent, ruinOnly: true,
+        });
+        assert.ok(ruin?.frame.lit, 'The repaired portal must still be lit before leaving for the fortress');
+        return ruin;
+      }
       let inventoryCheck = await action('get_inventory');
       if (!inventoryCheck?.slots) inventoryCheck = await action('get_inventory');
       const slots = inventoryCheck?.slots ?? [];
