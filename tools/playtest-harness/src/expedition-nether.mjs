@@ -3,6 +3,8 @@ import { setTimeout } from 'node:timers/promises';
 import { dryStepKey, hasDrySupport, SHORE_DEPTH } from './expedition-navigation.mjs';
 import { companionWaterAtFeet, feedAdoptedDog, mineVisible, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepOnOverworldRoute, stepOut, waitForForagingCompanion } from './expedition-home.mjs';
+import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
+import { leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
 
 const OBSIDIAN = 'minecraft:obsidian';
 const PORTAL = 'minecraft:nether_portal';
@@ -93,6 +95,7 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
   const retreatSteps = new Set();
   const looted = new Set();
   const mined = new Set();
+  const triedShelterDoors = new Set();
   const skippedRuins = [];
   let nextSleepCheck = 0;
   let lastCompanion;
@@ -143,6 +146,21 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
       await craft(STEEL, 1);
       assert.ok(count(await action('get_inventory'), STEEL), 'Flint and steel did not arrive in the inventory');
       return { frame, lighter: STEEL };
+    }
+
+    if (player.onGround && !player.inWater && player.health >= 14 && !area.stats?.unloadedChunks
+        && !player.threats?.some(threat => threat.distance <= 12)) {
+      const exit = shelterExitBeside(area.cells, here);
+      if (exit && !triedShelterDoors.has(String(exit.door))) {
+        triedShelterDoors.add(String(exit.door));
+        if (dog?.sleeping) dog = await wakeQuarryCompanion(action, companionUuid, { stayOnLanding: true }) ?? dog;
+        if (dog?.sitting && !dog.sleeping) await recallNearbySeatedCompanion(action, companionUuid);
+        if (await leaveShelter(action, exit)) {
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_exit_shelter',
+            door: exit.door, landing: exit.entrance }));
+          continue;
+        }
+      }
     }
 
     const nearObsidian = area.cells.filter(cell => cell.b === OBSIDIAN).map(({ x, y, z }) => [x, y, z]);

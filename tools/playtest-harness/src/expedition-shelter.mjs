@@ -105,7 +105,8 @@ export function shelterExitBeside(cells, [x, y, z], table) {
       const block = at(door);
       if (DOOR.test(block ?? '') && at(door, 1) === block && hasDrySupport(at(door, -1))
           && (steps === 1 || standing([x + dx, y, z + dz]))
-          && standing(entrance) && distance(entrance, table) === 1) return { door, entrance };
+          && standing(entrance) && (table ? distance(entrance, table) === 1
+            : ![2, 3].some(height => ROOF.test(at(entrance, height) ?? '')))) return { door, entrance };
     }
   }
 }

@@ -179,6 +179,56 @@ test('portal scouting takes a different leg after doubling back for Mushroom', a
   assert.equal(result.lighter, 'minecraft:flint_and_steel');
 });
 
+test('portal scouting opens the observed shelter door and heads out with Mushroom', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const feet = [1, 64, 0];
+  const door = [1, 64, 1];
+  const exit = [1, 64, 2];
+  const block = ([x, y, z], b = 'minecraft:cobblestone') => ({ x, y, z, b });
+  const room = [
+    ...[0, 1, 2, 3].map(z => block([1, 63, z])),
+    block([1, 66, 0]),
+    block(door, 'minecraft:oak_door'), block([1, 65, 1], 'minecraft:oak_door'),
+  ];
+  let opened = false;
+  let outside = false;
+  let aimed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': {
+        const [x, y, z] = outside ? exit : feet;
+        return { inWorld: true, onGround: true, health: 20, dimension: OVERWORLD,
+          timeOfDay: 400, gameTime: 400, position: { x: x + 0.5, y, z: z + 0.5 },
+          crosshair: aimed && { pos: door } };
+      }
+      case 'get_entities':
+        return { entities: [{ uuid: 'original', health: 12, distance: 1.2,
+          pos: outside ? [1.5, 64, 1.3] : [1.5, 64, 0.25], sleeping: false, sitting: false }] };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:flint_and_steel', count: 1 }] };
+      case 'get_blocks': return { cells: outside ? portalCells('x') : room };
+      case 'go_to':
+        assert.deepEqual(args.pos, exit);
+        if (!opened) return { arrived: false, reason: 'closed doorway' };
+        outside = true;
+        return { arrived: true };
+      case 'look':
+        assert.deepEqual(args.at, door);
+        aimed = true;
+        return {};
+      case 'interact_block':
+        assert.ok(aimed);
+        assert.deepEqual(args.pos, door);
+        opened = true;
+        return { success: true };
+      default: assert.fail(`Unexpected ${name}`);
+    }
+  };
+  const result = await prepareNetherPortal(action, () => assert.fail('Already carrying ignition'),
+    undefined, { companionUuid: 'original' });
+  assert.ok(opened && outside);
+  assert.equal(result.lighter, 'minecraft:flint_and_steel');
+});
+
 test('Nether travel verifies the landing before crossing when the walker overshoots it', async () => {
   const { netherRoundTrip, OVERWORLD } = await import('./expedition-nether.mjs');
   const landing = [3, 63, 28];
