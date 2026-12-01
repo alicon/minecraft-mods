@@ -68,8 +68,9 @@ public final class ExpeditionTravelClientGameTest implements FabricClientGameTes
 			var opening = staging.south(3);
 			server.runOnServer(minecraft -> {
 				var level = minecraft.overworld();
-				ExpeditionPortalClientScenario.preparePortal(level, opening, true);
 				var dog = (MushroomYorkieEntity) level.getEntity(dogId);
+				ExpeditionPortalClientScenario.assertStableArrivalFooting(level, dog, staging.above(50));
+				ExpeditionPortalClientScenario.preparePortal(level, opening, true);
 				dog.setNoAi(true);
 				dog.teleportTo(opening.getX() + 0.5, opening.getY(), opening.getZ() + 0.5);
 				if (!level.getBlockState(dog.blockPosition()).is(Blocks.NETHER_PORTAL)

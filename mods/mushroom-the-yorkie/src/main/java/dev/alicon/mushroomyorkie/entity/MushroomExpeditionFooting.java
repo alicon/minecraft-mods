@@ -6,6 +6,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.phys.Vec3;
 
 /** Checks whether Mushroom can safely walk across terrain or land after dimension travel. */
@@ -22,14 +23,27 @@ public final class MushroomExpeditionFooting {
 			if (!pos.equals(owner) && destination.hasChunkAt(pos)
 					&& destination.getWorldBorder().isWithinBounds(pos)
 					&& !destination.getBlockState(pos).is(Blocks.NETHER_PORTAL)
-					&& standable(destination, dog, pos)) {
+					&& travelStandable(destination, dog, pos)) {
 				return Vec3.atBottomCenterOf(pos);
 			}
 		}
 		// A narrow portal room may leave only the owner's tile. Portal cooldown
 		// gives the dog time to walk clear if that tile is itself a portal.
-		return destination.getWorldBorder().isWithinBounds(owner) && standable(destination, dog, owner)
+		return destination.getWorldBorder().isWithinBounds(owner) && travelStandable(destination, dog, owner)
 				? Vec3.atBottomCenterOf(owner) : null;
+	}
+
+	private static boolean travelStandable(ServerLevel level, MushroomYorkieEntity dog, BlockPos pos) {
+		if (!standable(level, dog, pos)) {
+			return false;
+		}
+		// Portal generation can wake floating gravel immediately after the dog arrives.
+		var support = pos.below();
+		while (!level.isOutsideBuildHeight(support) && level.getBlockState(support).getBlock() instanceof FallingBlock) {
+			support = support.below();
+		}
+		return !level.isOutsideBuildHeight(support)
+				&& level.getBlockState(support).isFaceSturdy(level, support, Direction.UP);
 	}
 
 	static boolean standable(ServerLevel level, MushroomYorkieEntity dog, BlockPos pos) {

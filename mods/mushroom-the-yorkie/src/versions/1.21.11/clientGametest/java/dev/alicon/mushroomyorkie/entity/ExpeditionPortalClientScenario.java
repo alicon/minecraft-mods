@@ -33,6 +33,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.NetherPortalBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 final class ExpeditionPortalClientScenario {
 	private static final int DISTANT_FORTRESS_OFFSET = 40;
@@ -243,6 +244,23 @@ final class ExpeditionPortalClientScenario {
 
 	private static boolean validDog(ServerPlayer owner, Entity animal) {
 		return animal instanceof MushroomYorkieEntity dog && dog.isAlive() && dog.belongsTo(owner);
+	}
+
+	static void assertStableArrivalFooting(ServerLevel level, MushroomYorkieEntity dog, BlockPos owner) {
+		var gravelLanding = owner.east();
+		level.setBlockAndUpdate(owner.below(), Blocks.OBSIDIAN.defaultBlockState());
+		level.setBlockAndUpdate(gravelLanding.below(3), Blocks.LAVA.defaultBlockState());
+		level.setBlockAndUpdate(gravelLanding.below(2), Blocks.GRAVEL.defaultBlockState());
+		level.setBlockAndUpdate(gravelLanding.below(), Blocks.GRAVEL.defaultBlockState());
+		var aboveLava = MushroomExpeditionFooting.findOwnerTravelLanding(level, dog, owner);
+		if (!Vec3.atBottomCenterOf(owner).equals(aboveLava)) {
+			throw new AssertionError("Expected the obsidian sill over unsupported gravel, got " + aboveLava);
+		}
+		level.setBlockAndUpdate(gravelLanding.below(3), Blocks.STONE.defaultBlockState());
+		var aboveStone = MushroomExpeditionFooting.findOwnerTravelLanding(level, dog, owner);
+		if (!Vec3.atBottomCenterOf(gravelLanding).equals(aboveStone)) {
+			throw new AssertionError("Expected gravel with solid support to remain a landing, got " + aboveStone);
+		}
 	}
 
 	static void preparePortal(ServerLevel level, BlockPos opening, boolean lit) {
