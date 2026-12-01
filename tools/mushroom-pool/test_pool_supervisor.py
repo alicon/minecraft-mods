@@ -11,6 +11,23 @@ import pool_supervisor as pool
 
 
 class PoolSupervisorTest(unittest.TestCase):
+    def test_mac_runner_requires_a_live_expedition_process_in_the_worker_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "runner.pid").write_text("12345\n", encoding="utf-8")
+            shell = "/bin/sh scripts/run-mushroom-java-survival.sh /tmp/agent.jar"
+            node = "/Users/qa/QA Runtime/bin/node tools/playtest-harness/src/expedition-recovery.mjs /tmp/agent.jar"
+            with patch.object(pool, "is_pid_alive", return_value=True), \
+                    patch.object(pool.subprocess, "check_output") as output:
+                output.return_value = "/usr/libexec/amfid\n"
+                self.assertFalse(pool.mac_runner_is_live(root))
+                output.assert_called_once()
+                for command in (shell, node):
+                    output.side_effect = [command + "\n", f"p12345\nfcwd\nn{root}\n"]
+                    self.assertTrue(pool.mac_runner_is_live(root))
+                output.side_effect = [node + "\n", "p12345\nfcwd\nn/tmp/other-worker\n"]
+                self.assertFalse(pool.mac_runner_is_live(root))
+
     def test_fresh_workers_use_rules_and_distinct_seeds(self):
         revision = "efca917"
         mac = {"avail_gib": 20, "memory_pressure": 1, "latest_revision": revision,

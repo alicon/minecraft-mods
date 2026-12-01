@@ -131,6 +131,28 @@ def is_pid_alive(pid):
         return True
 
 
+def mac_runner_is_live(work):
+    with suppress(OSError, ValueError, subprocess.SubprocessError):
+        pid = int((work / "runner.pid").read_text(encoding="utf-8").strip())
+        if not is_pid_alive(pid):
+            return False
+        command = subprocess.check_output(
+            ["/bin/ps", "-ww", "-p", str(pid), "-o", "command="], text=True, timeout=2,
+        )
+        if not re.match(
+            r"(?:/bin/sh scripts/run-mushroom-java-survival\.sh|"
+            r"/[^\n]*/node tools/playtest-harness/src/expedition-recovery\.mjs)(?:\s|$)",
+            command.strip(),
+        ):
+            return False
+        cwd = subprocess.check_output(
+            ["/usr/sbin/lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], text=True, timeout=2,
+        )
+        return any(line.startswith("n") and Path(line[1:]).resolve() == work.resolve()
+                   for line in cwd.splitlines())
+    return False
+
+
 def is_local_port_listening(port):
     try:
         with socket.create_connection(("127.0.0.1", int(port)), timeout=0.15):
@@ -265,11 +287,8 @@ def inspect_and_reap_mac(cfg):
             continue
 
         resolved_item = item.resolve()
-        runner_alive = False
         pid_file = item / "runner.pid"
-        if pid_file.is_file():
-            with suppress(OSError, ValueError):
-                runner_alive = is_pid_alive(int(pid_file.read_text(encoding="utf-8").strip()))
+        runner_alive = mac_runner_is_live(item)
         listening = is_local_port_listening(port)
         has_java = resolved_item in live_java_roots
         rep_dir = item / "build/playtest-reports"
@@ -737,8 +756,7 @@ def harvest_mac_rewind_memory(ledger, latest_rev=""):
                         if MILESTONE_RANKS.get(oms, 0) > MILESTONE_RANKS.get(ms, 0):
                             advanced = True
                             break
-                    pid_file = client / "runner.pid"
-                    finished = not (pid_file.is_file() and is_pid_alive(int(pid_file.read_text().strip() or "0")))
+                    finished = not mac_runner_is_live(client)
                     record_checkpoint_memory(
                         ledger, f"{dog}:{ms}",
                         failed_zones=zones,
