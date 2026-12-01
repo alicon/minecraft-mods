@@ -6727,16 +6727,22 @@ test('a worn pick is replaced and its workbench packed before returning to the s
     const walked = [];
     const saves = [];
     let packed = false;
+    let placedTable;
     const action = async (name, args) => {
       switch (name) {
         case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, gameTime: at === landing ? 80 : 120,
           position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 } };
         case 'get_inventory': return { slots, mainHand };
-        case 'get_blocks': return { cells: [cell(0, 63, 0, 'stone'), cell(1, 62, 0, 'stone'), cell(0, 63, 2, 'stone')] };
+        case 'get_blocks':
+          if (placedTable && String(args.center) === String(placedTable)) {
+            return { cells: [cell(...placedTable, 'crafting_table')] };
+          }
+          return { cells: [cell(0, 63, 0, 'stone'), cell(1, 62, 0, 'stone'), cell(0, 63, 2, 'stone')] };
         case 'select_slot': mainHand = slots.find(stack => stack.slot === args.slot); return { mainHand };
         case 'place_block':
           assert.deepEqual(args.pos, [0, 64, 2], 'Keep the entrance and staircase clear');
           assert.ok(slots.includes(table));
+          placedTable = args.pos;
           slots.splice(slots.indexOf(table), 1);
           return { placed: true, blockAtPos: table.id };
         case 'interact_block': return { screenOpened: 'CraftingScreen' };
@@ -6764,6 +6770,7 @@ test('a worn pick is replaced and its workbench packed before returning to the s
         assert.deepEqual(pos, [0, 64, 2]);
         assert.equal(at, entrance);
         assert.ok(!slots.includes(table));
+        placedTable = undefined;
         slots.push(table);
         packed = true;
       },
@@ -6870,6 +6877,7 @@ test('a long quarry starts with a spare pick when materials and dry workspace ar
     let at = [0, height, 0];
     let mainHand = pick;
     let firstStair;
+    let placedTable;
     const crafted = [];
     const action = async (name, args) => {
       switch (name) {
@@ -6877,6 +6885,9 @@ test('a long quarry starts with a spare pick when materials and dry workspace ar
           timeOfDay: 100, position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 } };
         case 'get_inventory': return { slots, mainHand };
         case 'get_blocks': {
+          if (placedTable && String(args.center) === String(placedTable)) {
+            return { cells: [cell(...placedTable, 'crafting_table')] };
+          }
           const [x, y, z] = at;
           if (args.size[0] === 7) {
             firstStair = [x + 1, y - 1, z];
@@ -6889,6 +6900,7 @@ test('a long quarry starts with a spare pick when materials and dry workspace ar
         case 'place_block':
           assert.ok(workspace);
           assert.notDeepEqual(args.pos, firstStair);
+          placedTable = args.pos;
           return { placed: true, blockAtPos: table.id };
         case 'interact_block': return { screenOpened: 'CraftingScreen' };
         case 'stop': return {};
@@ -6970,14 +6982,17 @@ test('an expedition with its portal kit already earned can craft a stone sword w
     { id: 'minecraft:crafting_table', count: 1, slot: 0 },
   ];
   const crafted = [];
+  let tablePlaced = false;
   const action = async (name, args) => {
     switch (name) {
       case 'get_inventory': return { slots };
       case 'select_slot': return { mainHand: slots.find(stack => stack.slot === args.slot) };
       case 'observe': return { position: { x: 0.5, y: 75, z: 164.5 }, onGround: true };
-      case 'get_blocks': return { cells: [cell(2, 74, 164)] };
+      case 'get_blocks': return { cells: tablePlaced && String(args.center) === String(table)
+        ? [cell(...table, 'crafting_table')] : [cell(2, 74, 164)] };
       case 'place_block':
         assert.deepEqual(args.pos, table);
+        tablePlaced = true;
         return { placed: true, blockAtPos: 'minecraft:crafting_table' };
       case 'interact_block':
         assert.deepEqual(args.pos, table);
@@ -7154,6 +7169,7 @@ test('the first earned ingot funds a shield before scouting for the rest of the 
   const block = 'minecraft:crafting_table';
   const shield = 'minecraft:shield';
   const crafted = [];
+  let placedTable;
   const nextScoutingPass = new Error('The controller resumed scouting');
   const action = async (name, args) => {
     switch (name) {
@@ -7161,11 +7177,16 @@ test('the first earned ingot funds a shield before scouting for the rest of the 
       case 'observe':
         return { inWorld: true, onGround: true, health: 20, food: 20, position: { x: 0.5, y: 1, z: 0.5 } };
       case 'get_blocks':
+        if (placedTable && String(args.center) === String(placedTable)) {
+          return { cells: [cell(...placedTable, 'crafting_table')] };
+        }
         if (args.size[0] === 11) return { cells: [cell(0, 0, 0), cell(2, 0, 0)] };
         assert.deepEqual(crafted, [block, shield]);
         throw nextScoutingPass;
       case 'select_slot': return { mainHand: slots.find(item => item.slot === args.slot) };
-      case 'place_block': return { placed: true, blockAtPos: block };
+      case 'place_block':
+        placedTable = args.pos;
+        return { placed: true, blockAtPos: block };
       case 'interact_block': return { screenOpened: 'CraftingScreen' };
       case 'get_container':
         return { slots: slots.map(stack => ({ ...stack, section: 'player' })) };
