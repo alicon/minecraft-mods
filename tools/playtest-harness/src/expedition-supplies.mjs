@@ -1206,11 +1206,11 @@ async function runExpedition(start, stage) {
       } else {
         await narrate('Objective', 'Pause the iron search and feed the original Mushroom.');
         await regroupForCare(await action('observe'));
-        const mealOutcome = await prepareQuarryCareMeal(action, companionForage, checkpoint.fedDog);
+        const mealOutcome = await prepareQuarryCareMeal(action, companionForage, checkpoint.fedDog, checkpoint.camp.bed);
         if (mealOutcome === 'camp') {
           await beginCareReturn(quarryEntrance, false);
           if (saveProgress) await writeCheckpoint(checkpoint);
-          await narrate('Decision', 'Mushroom is healthy and the player is hurt. Return to the camp bed before foraging.');
+          await narrate('Decision', 'Return to the camp bed with Mushroom before looking for more food.');
           return true;
         }
         const retryAt = mealOutcome;

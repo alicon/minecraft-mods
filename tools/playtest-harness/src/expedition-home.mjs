@@ -1564,15 +1564,15 @@ export async function stockQuarryProvisions(action, options, report) {
   return forageExpeditionMeal(action, options);
 }
 
-async function safeRoutineMealDelay(action, player, companionUuid) {
+async function safeRoutineMealDelay(action, player, companionUuid, { radius = 6, minimumHealth = 12 } = {}) {
   if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.onFire
       || player.threats?.some(threat => threat.distance <= 8)) return false;
-  const dogs = await action('get_entities', { type: DOG, radius: 6 });
-  return Boolean(dogs?.entities.some(dog => dog.uuid === companionUuid && dog.health >= 12 && !dog.recentlyHurt
-    && dog.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3));
+  const dogs = await action('get_entities', { type: DOG, radius });
+  return Boolean(dogs?.entities.some(dog => dog.uuid === companionUuid && dog.health >= minimumHealth && !dog.recentlyHurt
+    && dog.distance <= radius && Math.abs(dog.pos[1] - player.position.y) <= 3));
 }
 
-export async function prepareQuarryCareMeal(action, companionForage, alreadyFed) {
+export async function prepareQuarryCareMeal(action, companionForage, alreadyFed, campBed) {
   if (dogMealCount(await action('get_inventory')) > 0) return;
   const { companionUuid } = companionForage;
   if (alreadyFed) {
@@ -1585,6 +1585,12 @@ export async function prepareQuarryCareMeal(action, companionForage, alreadyFed)
     const player = await action('observe');
     if (player?.health >= 14 && Number.isInteger(player.gameTime)
         && await safeRoutineMealDelay(action, player, companionUuid)) return player.gameTime + 600;
+    if (campBed && player?.health >= 14 && player.dimension === 'minecraft:overworld'
+        && !player.threats?.some(threat => threat.distance <= 12)) {
+      const distance = Math.hypot(...feet(player).map((coordinate, axis) => coordinate - campBed[axis]));
+      if (distance > 7 && distance <= 32
+          && await safeRoutineMealDelay(action, player, companionUuid, { radius: 10, minimumHealth: 9 })) return 'camp';
+    }
   }
   assert.fail('Could not gather a meal near the original dog');
 }
