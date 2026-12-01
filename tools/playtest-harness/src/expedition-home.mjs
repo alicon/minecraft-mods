@@ -1769,13 +1769,16 @@ export async function joinCompanionOnForagingFooting(action, player, dog, { maxD
 
   const volume = await action('get_blocks', { center: here, size: [9, 9, 9], format: 'json' });
   if (!volume || volume.stats?.unloadedChunks) return false;
-  const dogFooting = [x, height, z];
-  if (maxDrop === 3 && height === here[1] - 3 && player.health >= 14
-      && Math.abs(x - here[0]) + Math.abs(z - here[2]) === 1
-      && quarryLandingIsClear(volume.cells, dogFooting)
-      && !volume.cells.some(cell => cell.x === x && cell.z === z && cell.y >= height + 2
-        && cell.y <= here[1] + 1 && !/:(?:air|cave_air|void_air)$/.test(cell.b))) {
-    return reachQuarryLanding(action, dogFooting, 3);
+  if (maxDrop === 3 && height === here[1] - 3 && player.health >= 14) {
+    const distanceFromDog = ([lx, , lz]) => Math.hypot(lx + 0.5 - dog.pos[0], lz + 0.5 - dog.pos[2]);
+    const ledges = [[-1, 0], [1, 0], [0, -1], [0, 1]]
+      .map(([dx, dz]) => [here[0] + dx, height, here[2] + dz])
+      .filter(landing => distanceFromDog(landing) <= 2.5)
+      .sort((a, b) => distanceFromDog(a) - distanceFromDog(b));
+    const open = ledges.find(landing => quarryLandingIsClear(volume.cells, landing)
+      && !volume.cells.some(cell => cell.x === landing[0] && cell.z === landing[2]
+        && cell.y >= height + 2 && cell.y <= here[1] + 1 && !/:(?:air|cave_air|void_air)$/.test(cell.b)));
+    if (open) return reachQuarryLanding(action, open, 3);
   }
   const landings = volume.cells.filter(block => block.y === landingHeight - 1
     && Math.hypot(block.x - x, block.z - z) <= 2 && hasDrySupport(block.b))
