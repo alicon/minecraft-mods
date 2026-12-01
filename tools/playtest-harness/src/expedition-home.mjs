@@ -59,16 +59,17 @@ const BACKUP_MEAT = {
 const POLAR_BEAR = 'minecraft:polar_bear';
 const POLAR_BEAR_CLEARANCE = 18;
 const GOLDEN_CARROT = 'minecraft:golden_carrot';
+const BREAD = 'minecraft:bread';
 const RAW_FISH = ['minecraft:cod', 'minecraft:salmon'];
 const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, 'minecraft:apple'];
 const COOKED_FOOD = [
   'minecraft:cooked_mutton', 'minecraft:cooked_beef', 'minecraft:cooked_porkchop', 'minecraft:cooked_chicken',
   'minecraft:cooked_cod', 'minecraft:cooked_salmon', 'minecraft:cooked_rabbit',
 ];
-const PLAYER_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH, GOLDEN_CARROT];
+const PLAYER_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH, GOLDEN_CARROT, BREAD];
 // Feed Mushroom the portion the player does not use for their own recovery first.
 const DOG_FOOD = ['minecraft:rotten_flesh', ...PLAYER_FOOD];
-const RECALL_FOOD = PLAYER_FOOD.filter(item => item !== 'minecraft:apple' && item !== GOLDEN_CARROT);
+const RECALL_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, ...RAW_FISH];
 const FEEDING_SEARCH_RADIUS = 24;
 const FEEDING_OBSTRUCTION = /^minecraft:(?:stone|andesite|diorite|granite|dirt|grass_block)$/;
 const WOOL_DYES = {
@@ -113,7 +114,7 @@ export function dogMealCount(inventory) {
 
 export function spareExpeditionMeal(inventory) {
   if (dogMealCount(inventory) <= 1) return;
-  return [...COOKED_FOOD, ...BACKUP_FOOD, MUTTON, GOLDEN_CARROT].find(item => count(inventory, item));
+  return [...COOKED_FOOD, BREAD, ...BACKUP_FOOD, MUTTON, GOLDEN_CARROT].find(item => count(inventory, item));
 }
 
 export async function packRecoveryMeal(action) {
@@ -1406,7 +1407,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
     }
     // Holding meat can interrupt barking at a peaceful mob. Let the dog
     // return on his own while the offer is fresh or he is coming closer.
-    const returning = dog && offered !== 'minecraft:apple' && offered !== GOLDEN_CARROT
+    const returning = dog && (RECALL_FOOD.includes(offered) || offered === 'minecraft:rotten_flesh')
       && (attempt < 6 || dog.distance < previousDistance - 0.25);
     previousDistance = dog?.distance ?? Infinity;
     if (player && !returning && attempt % 2 === 1) {

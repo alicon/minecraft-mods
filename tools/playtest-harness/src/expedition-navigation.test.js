@@ -3821,11 +3821,11 @@ test('quarry provisions get another daylight search when the original Mushroom i
   }
 });
 
-test('quarry provisions can be packed from the visible chest beside the village bed', async () => {
+test('quarry provisions can be packed from a chest with bread and no meat or fruit', async () => {
   const { stockQuarryProvisions } = await import('./expedition-home.mjs');
   const chest = [-23, 65, 58];
-  const apple = { id: 'minecraft:apple', count: 2 };
   const bread = { id: 'minecraft:bread', count: 3 };
+  const nugget = { id: 'minecraft:gold_nugget', count: 1 };
   let packed = false;
   let aimed;
   let closed = false;
@@ -3841,12 +3841,12 @@ test('quarry provisions can be packed from the visible chest beside the village 
         assert.deepEqual(args.pos, chest);
         assert.deepEqual(aimed, chest);
         return { screenOpened: 'ContainerScreen' };
-      case 'get_container': return { slots: [apple, bread].map(stack => ({ ...stack, section: 'container' })) };
+      case 'get_container': return { slots: [bread, nugget].map(stack => ({ ...stack, section: 'container' })) };
       case 'transfer_items':
-        assert.deepEqual(args, { to: 'player', item: apple.id });
+        assert.deepEqual(args, { to: 'player', item: bread.id });
         packed = true;
-        return { moved: 2 };
-      case 'get_inventory': return { slots: packed ? [apple] : [] };
+        return { moved: 3 };
+      case 'get_inventory': return { slots: packed ? [bread] : [] };
       case 'stop': closed = args.closeScreen; return {};
       default: assert.fail(`Use the observed shelter chest before walking for provisions: ${name}`);
     }
