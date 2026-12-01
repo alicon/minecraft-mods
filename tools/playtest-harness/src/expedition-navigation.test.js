@@ -6268,21 +6268,21 @@ test('reentering a quarry can recover from drift across dry footing', async () =
   }
 });
 
-test('the first iron quarry scouts downhill when the plateau is too high for a branch', async () => {
+for (const { height, damage } of [{ height: 85, damage: 0 }, { height: 75, damage: 65 }]) test(
+  `the first iron quarry scouts downhill from Y${height} before committing its pickaxe`, async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
-  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
-  const plateau = [0, 85, 0];
-  const downhill = [-6, 79, 0];
-  const terrain = [cell(0, 84, 0, 'stone')];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131, damage };
+  const downhill = [-6, height - 6, 0];
+  const terrain = [cell(0, height - 1, 0, 'stone')];
   for (let index = 1; index <= 6; index++) {
-    terrain.push(cell(index, 84, 0, 'stone'), cell(-index, 84 - index, 0, 'grass_block'));
+    terrain.push(cell(index, height - 1, 0, 'stone'), cell(-index, height - 1 - index, 0, 'grass_block'));
   }
   const foundLowerGround = new Error('Reached the supported foot of the hill');
   const action = async (name, args) => {
     switch (name) {
       case 'get_inventory': return { slots: [pick], mainHand: pick };
       case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, gameTime: 100,
-        timeOfDay: 100, position: { x: 0.5, y: plateau[1], z: 0.5 } };
+        timeOfDay: 100, position: { x: 0.5, y: height, z: 0.5 } };
       case 'get_blocks': return { cells: terrain };
       case 'go_to':
         assert.deepEqual(args.pos, downhill);
@@ -6290,7 +6290,7 @@ test('the first iron quarry scouts downhill when the plateau is too high for a b
       default: assert.fail(name);
     }
   };
-  await assert.rejects(earnIronKit(action, () => assert.fail('No ore to smelt'), { bed: [-20, 85, 0] }),
+  await assert.rejects(earnIronKit(action, () => assert.fail('No ore to smelt'), { bed: [-20, height, 0] }),
     error => error === foundLowerGround);
 });
 

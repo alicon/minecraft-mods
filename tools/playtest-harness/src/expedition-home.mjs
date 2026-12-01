@@ -29,6 +29,8 @@ const RAW_IRON = 'minecraft:raw_iron';
 const IRON_INGOT = 'minecraft:iron_ingot';
 export const MAX_IRON_QUARRY_STEPS = 64;
 const IRON_PROSPECTING_Y = 16;
+const SHALLOW_PROSPECTING_Y = 48;
+const PICKAXE_EXIT_RESERVE = 8;
 const MAX_IRON_BRANCH_STEPS = 12;
 const MAX_STALLED_IRON_TURNS = 190;
 const MAX_IRON_TURNS = 760;
@@ -3156,7 +3158,7 @@ async function equipExpeditionShield(action) {
 
 export function usableQuarryPickaxe(inventory) {
   return [IRON_PICKAXE, STONE_PICKAXE]
-    .map(id => inventory.slots.find(stack => stack.id === id && durability(stack) > 8))
+    .map(id => inventory.slots.find(stack => stack.id === id && durability(stack) > PICKAXE_EXIT_RESERVE))
     .find(Boolean);
 }
 
@@ -3439,7 +3441,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     if (wanted.size && !count(inventory, COAL) && !count(inventory, CHARCOAL)) wanted.add('minecraft:coal_ore');
     if (!wanted.size) break;
     const picks = inventory.slots.filter(stack => [IRON_PICKAXE, STONE_PICKAXE].includes(stack.id));
-    const usablePicks = picks.filter(pick => durability(pick) > 8);
+    const usablePicks = picks.filter(pick => durability(pick) > PICKAXE_EXIT_RESERVE);
     const preferredPick = usablePicks.find(pick => pick.id === IRON_PICKAXE) ?? usablePicks[0];
     const usable = Boolean(preferredPick);
     if (usable && (inventory.mainHand?.id !== preferredPick.id || durability(inventory.mainHand) <= 8)) {
@@ -3621,10 +3623,20 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       if (await makePickaxe([], !usable)) continue;
     }
     const here = feet(player);
-    const scoutDownhill = !stairs.length && highlandSearch < 48
-      && here[1] - IRON_PROSPECTING_Y >= MAX_IRON_QUARRY_STEPS;
+    let scoutDownhill = false;
+    if (!stairs.length && highlandSearch < 48) {
+      const highland = here[1] - IRON_PROSPECTING_Y >= MAX_IRON_QUARRY_STEPS;
+      // A crest can be short enough for the stair limit but too high for the
+      // carried tools to reach even the upper part of the usual ore range.
+      // Three cuts per step is the solid-rock worst case.
+      const wear = usablePicks.reduce((total, pick) => total + durability(pick) - PICKAXE_EXIT_RESERVE, 0);
+      const shortOnWear = here[1] > 64 && usable && wear < 3 * (here[1] - SHALLOW_PROSPECTING_Y);
+      const supplies = shortOnWear && quarryCraftingSupplies(inventory);
+      const canMakeSpare = supplies && count(inventory, COBBLESTONE) >= 3 && supplies.wood >= supplies.planksNeeded;
+      scoutDownhill = highland || shortOnWear && !canMakeSpare;
+    }
     if (scoutDownhill && highlandSearch === 0) {
-      await policy.reportScouting?.('This hill is too high to reach the iron level and branch safely. Looking for dry ground downhill.');
+      await policy.reportScouting?.('The staircase is too long for the terrain or carried picks. Looking for dry ground downhill.');
     }
     const fallback = misses >= 12 ? 'quarry' : 'scout';
     const work = movingToFreshGround || scoutDownhill ? 'scout' : policy.chooseWork && misses >= 8 && !stairs.length
@@ -3648,7 +3660,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       const stepsToIron = Math.min(MAX_IRON_QUARRY_STEPS, here[1] - IRON_PROSPECTING_Y);
       // A stair through solid rock can require three cuts. Keep the last eight uses for getting out.
       if (opening && player.onGround && !player.inWater && !madeBackup && usablePicks.length === 1
-          && durability(usablePicks[0]) - 8 < 3 * stepsToIron && count(inventory, COBBLESTONE) >= 3) {
+          && durability(usablePicks[0]) - PICKAXE_EXIT_RESERVE < 3 * stepsToIron && count(inventory, COBBLESTONE) >= 3) {
         const { wood, planksNeeded } = quarryCraftingSupplies(inventory);
         if (wood >= planksNeeded) {
           const area = await action('get_blocks', { center: here, size: [7, 7, 7], format: 'json' });
