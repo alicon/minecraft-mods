@@ -570,3 +570,50 @@ test('recovery uses a nearby bed in the same world before trying to return to ca
   assert.equal(slept, true);
   assert.equal(recovered, replacement);
 });
+
+test('replacement recovery follows the camp route from a lower hillside off the quarry stairs', async () => {
+  const { replaceFallenMushroom } = await import('./expedition-companion-recovery.mjs');
+  const bed = [-20, 60, 57];
+  const quarry = [[5, 63, 80]];
+  const quarryLanding = [5, 62, 79];
+  const replacement = { ...dog, uuid: 'replacement', health: 12, tameable: { ownedByPlayer: true } };
+  let here = [12, 60, 80];
+  let slept = false;
+  let moves = 0;
+  const observation = ([x, y, z]) => ({
+    ...player, position: { x: x + 0.5, y, z: z + 0.5 }, inWorld: true,
+    dimension: 'minecraft:overworld', onGround: true, food: 20, timeOfDay: slept ? 0 : moves ? 14_000 : 10_320,
+  });
+  const trace = [bed, [-9, 60, 65], [4, 60, 76], here]
+    .map(pos => JSON.stringify({ action: 'observe', observation: observation(pos) })).join('\n') + '\n';
+  const action = async (name, args) => {
+    switch (name) {
+      case 'stop': case 'look': return {};
+      case 'observe': return observation(here);
+      case 'get_entities': return { entities: slept ? [replacement] : [] };
+      case 'get_blocks': {
+        const [x, , z] = args.center;
+        const [width, , depth] = args.size;
+        return { cells: Array.from({ length: width * depth }, (_, index) => ({
+          x: x - Math.floor(width / 2) + index % width, y: 59,
+          z: z - Math.floor(depth / 2) + Math.floor(index / width), b: 'minecraft:grass_block',
+        })) };
+      }
+      case 'go_to':
+        assert.notDeepEqual(args.pos, quarry[0], 'The ledge is outside the recorded quarry stairs');
+        here = args.pos;
+        moves++;
+        return { arrived: true };
+      case 'interact_block':
+        assert.deepEqual(args.pos, bed);
+        slept = true;
+        return { screenOpened: 'InBedChatScreen' };
+      case 'get_inventory': return { slots: [{ id: 'mushroom_yorkie:field_guide', count: 1 }] };
+      default: assert.fail(name);
+    }
+  };
+  const recovered = await replaceFallenMushroom(action, () => assert.fail('Crafting is unnecessary'),
+    { dog: dog.uuid, camp: { bed }, quarry, quarryLanding }, trace);
+  assert.equal(recovered, replacement);
+  assert.ok(moves > 0 && slept);
+});
