@@ -306,7 +306,9 @@ def import_switch_reports(db):
     platform = "Switch · Bedrock"
     platform_name = "Nintendo Switch"
     source = source_for(platform)
-    for path in SWITCH.glob("*/report.json"):
+    reports = {path.parent.name: path for root in (SWITCH, QA / "switch-evidence")
+               for path in root.glob("*/report.json")}
+    for path in reports.values():
         report = read_json(path)
         if (not isinstance(report,dict) or report.get("platform") != platform_name
                 or not report.get("scenario")):
