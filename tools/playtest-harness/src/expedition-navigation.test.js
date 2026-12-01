@@ -626,6 +626,41 @@ test('a starter without tools can clear checked solid rock for a dry climb', asy
   assert.equal(cut.length, 2);
 });
 
+test('a planned portal stair clears the lower face that hides the higher cut', async () => {
+  const { cutScoutingFoothold } = await import('./expedition-home.mjs');
+  const start = [14, 76, 197];
+  const landing = [13, 77, 197];
+  const upper = [13, 78, 197];
+  const cells = [cell(14, 75, 197), cell(13, 76, 197, 'dirt'),
+    cell(...landing, 'dirt'), cell(...upper, 'dirt')];
+  let at = start;
+  let looked;
+  const cut = [];
+  const state = () => ({
+    inWorld: true, onGround: true, health: 20,
+    position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
+    crosshair: looked && { pos: !cut.length && String(looked) === String(upper) ? landing : looked,
+      block: 'minecraft:dirt' },
+  });
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells };
+      case 'get_inventory': return { slots: [] };
+      case 'look': looked = args.at; return {};
+      case 'observe': return state();
+      case 'break_block': cut.push(args.pos); return { broken: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, landing);
+        assert.deepEqual(cut, [landing, upper]);
+        at = landing;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await cutScoutingFoothold(action, state(), { anchor: landing, landing, allowCeiling: true,
+    rejectedClimbs: new Set(), protectedDog: start }));
+});
+
 test('a cave mouth stays in the ascent plan until it has multiple open exits', async () => {
   const { hasOpenTerrace } = await import('./expedition-navigation.mjs');
   const here = [3, 72, -9];

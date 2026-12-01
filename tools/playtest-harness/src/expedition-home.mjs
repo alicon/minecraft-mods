@@ -629,7 +629,9 @@ export async function cutScoutingFoothold(action, player, detour) {
     const [x, y, z] = detour.protectedDog.map(Math.floor);
     if (step.clear.some(([bx, by, bz]) => bx === x && bz === z && Math.abs(by - y) <= 1)) return false;
   }
-  for (const block of step.clear) {
+  // From below a planned stair, the lower face can hide the block above it.
+  const cuts = detour.landing ? [...step.clear].reverse() : step.clear;
+  for (const block of cuts) {
     if (!(await breakVisible(action, block, undefined, detour))?.broken) return false;
   }
   return climbQuarry(action, step.landing);
