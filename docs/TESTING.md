@@ -180,9 +180,10 @@ player gets one filled bucket, mold material, an iron pickaxe, flint and
 steel, a Camp Mat and the Field Guide. Park Mushroom at the marked campsite
 on the dry bank before using the lava reservoir. The probe records each of
 the ten frame cells after an ordinary bucket interaction while the original
-dog remains parked in full health. Reclaim the water and clear both
-approaches before lighting. Recall Mushroom before entering the portal.
-Record this test separately from the staged-frame crossing.
+dog remains parked in full health. Contain the water in the mold and stop
+using the bucket if the dog leaves camp or takes damage. Reclaim the water
+and clear both approaches before lighting. Recall Mushroom before entering
+the portal. Record this test separately from the staged-frame crossing.
 
 ### Mushroom fresh-world Survival adoption
 
