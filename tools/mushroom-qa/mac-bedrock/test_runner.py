@@ -78,6 +78,27 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(status["status"], "blocked")
             self.assertIn("Accessibility", status["reason"])
 
+    def test_unchanged_or_mismatched_position_cannot_pass(self):
+        fixture = {"worlds": "/example", "profile_directory": "/example", "fixture": "/example/fixture.mcworld"}
+        for reopened, failure in (((1, 2, 3), "did not change"), ((9, 2, 3), "differed"),
+                                  ((5, 2, 3), None)):
+            with self.subTest(reopened=reopened), patch("runner.reset_world"), patch("runner.time.sleep"), \
+                    patch.object(runner.Session, "connect"), patch.object(runner.Session, "frame", return_value=[
+                        {"text": "Worlds (1)", "x": 0.1, "y": 0.2}]), \
+                    patch.object(runner.Session, "attached", return_value=set()), \
+                    patch.object(runner.Session, "ui"), patch.object(runner.Session, "publish"), \
+                    patch.object(runner.Session, "enter", side_effect=[(1, 2, 3), reopened]), \
+                    patch.object(runner.Session, "read_fixture", return_value=[
+                        {"text": "Position: 1, 2, 3" if reopened == (1, 2, 3) else "Position: 5, 2, 3"},
+                        {"text": "Crafting"}]), patch.object(runner.Session, "save") as save:
+                session = runner.Session(Path("/example"), fixture)
+                if failure:
+                    with self.assertRaisesRegex(runner.Blocked, failure):
+                        session.exercise()
+                else:
+                    self.assertEqual(session.exercise()["reopened_position"], (5, 2, 3))
+                    self.assertEqual(save.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
