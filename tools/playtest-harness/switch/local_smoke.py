@@ -20,6 +20,11 @@ from switch_checkpoint import publish
 from switch_rig import Capture, Controller, rig_lock
 
 
+# Down from the toolbar restores the last focused local world. An upward
+# scan from that row visits the recent local copies and the LAN listings.
+WORLD_ROW_SEARCH = ("down",) * 2 + ("up",) * 20 + ("down",) * 3 + ("up",) * 10
+
+
 def focused_world_crop(path, output, *, full_width=False):
     """Find the white outline of the focused Play row in the 720p Worlds screen."""
     with Image.open(path) as frame:
@@ -102,7 +107,7 @@ class LocalSmoke(RigProbe):
             selection = "\n".join(self.read_detail(crop)["lines"])
             return any(matches_world(selection, value) for value in (self.args.world, *self.args.world_ocr))
 
-        for action in ["up"] * 8 + ["down"] * 6:
+        for action in WORLD_ROW_SEARCH:
             check_pause()
             response = self.wait(self.worlds_screen, 9, "the local Worlds screen while moving focus")
             if focused():
