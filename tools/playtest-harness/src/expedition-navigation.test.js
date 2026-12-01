@@ -3855,6 +3855,58 @@ test('quarry provisions can be packed from the visible chest beside the village 
   assert.ok(packed && closed);
 });
 
+test('quarry provisioning re-enters the saved house from outside before opening its chest', async () => {
+  const { stockQuarryProvisions } = await import('./expedition-home.mjs');
+  const camp = { entrance: [0, 64, 0], door: [1, 64, 0], bed: [3, 64, 0] };
+  const interior = [2, 64, 0];
+  const chest = [4, 64, 1];
+  const apple = { id: 'minecraft:apple', count: 2, section: 'container' };
+  const house = [cell(0, 63, 0, 'dirt_path'),
+    ...[1, 2, 3, 4].map(x => cell(x, 63, 0, 'oak_planks')),
+    cell(1, 64, 0, 'oak_door'), cell(1, 65, 0, 'oak_door'),
+    cell(2, 66, 0, 'oak_planks'), cell(3, 66, 0, 'oak_planks'),
+    cell(3, 64, 0, 'red_bed'), cell(4, 64, 0, 'red_bed'), cell(...chest, 'chest')];
+  let at = camp.entrance;
+  let open = false;
+  let packed = false;
+  let aimed;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': {
+        const [x, y, z] = at;
+        return { inWorld: true, onGround: true, health: 20,
+          position: { x: x + 0.5, y: y - (at === camp.entrance ? 0.0625 : 0), z: z + 0.5 },
+          crosshair: aimed === camp.door ? { pos: aimed, block: 'minecraft:oak_door' }
+            : at === interior ? { pos: aimed, block: 'minecraft:chest' } : { type: 'miss' } };
+      }
+      case 'get_blocks': return { cells: house };
+      case 'go_to':
+        assert.ok([interior, camp.entrance].some(tile => String(tile) === String(args.pos)));
+        if (!open) return { arrived: false, reason: 'closed doorway' };
+        at = String(args.pos) === String(interior) ? interior : camp.entrance;
+        return { arrived: true };
+      case 'look':
+        aimed = String(args.at) === String(camp.door) ? camp.door : args.at;
+        return {};
+      case 'interact_block':
+        if (aimed === camp.door) {
+          open = !open;
+          return { success: true };
+        }
+        assert.equal(at, interior);
+        assert.deepEqual(args.pos, chest);
+        return { screenOpened: 'ContainerScreen' };
+      case 'get_container': return { slots: [apple] };
+      case 'transfer_items': packed = true; return { moved: 2 };
+      case 'get_inventory': return { slots: packed ? [apple] : [] };
+      case 'stop': return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await stockQuarryProvisions(action, { shelter: camp, minimum: 2 }));
+  assert.equal(at, camp.entrance);
+});
+
 test('foraging from a ridge follows dry steps toward livestock in the valley', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const sheep = { id: 11, type: 'minecraft:sheep', distance: 14, pos: [7, 112, 0] };

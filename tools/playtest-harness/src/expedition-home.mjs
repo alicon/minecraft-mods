@@ -8,7 +8,7 @@ import {
   uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
-import { enterShelter, findShelteredBed, leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
+import { enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside } from './expedition-shelter.mjs';
 
 export const WOOD_LOGS = ['oak', 'birch', 'spruce', 'acacia', 'dark_oak', 'jungle', 'cherry', 'pale_oak', 'mangrove']
   .map(wood => `${wood}_log`);
@@ -1648,11 +1648,28 @@ export async function packCampChestMeals(action, camp) {
   if (!safeCompanionWait(player) || player.screen) return false;
   const here = feet(player);
   if (Math.hypot(...here.map((axis, i) => axis - camp.bed[i])) > 6) return false;
-  const survey = await action('get_blocks', { center: here, size: [9, 5, 9], format: 'json' });
+  const survey = await action('get_blocks', { center: camp.bed, size: [11, 9, 11], format: 'json' });
   if (!survey?.cells || survey.stats?.unloadedChunks) return false;
-  const chests = survey.cells.filter(cell => cell.b === 'minecraft:chest'
-    && Math.hypot(cell.x + 0.5 - player.position.x, cell.y - player.position.y, cell.z + 0.5 - player.position.z) < 3.8);
+  const chests = survey.cells.filter(cell => cell.b === 'minecraft:chest');
+  if (!chests.length) return false;
+  if (await packVisibleCampChest(action, player, chests)) return true;
+
+  // A post-adoption checkpoint can reopen just outside the furnished house.
+  const site = shelteredBed(survey.cells, camp.bed);
+  if (!site || String(site.door) !== String(camp.door)
+      || Math.hypot(...here.map((axis, i) => axis - site.entrance[i])) > 2
+      || !await enterShelter(action, site)) return false;
+  try {
+    const inside = await action('observe');
+    return safeCompanionWait(inside) && await packVisibleCampChest(action, inside, chests);
+  } finally {
+    await leaveShelter(action, site);
+  }
+}
+
+async function packVisibleCampChest(action, player, chests) {
   for (const { x, y, z } of chests) {
+    if (Math.hypot(x + 0.5 - player.position.x, y - player.position.y, z + 0.5 - player.position.z) >= 3.8) continue;
     const pos = [x, y, z];
     const hit = await aimAtBlock(action, { at: pos });
     if (hit?.block !== 'minecraft:chest' || String(hit.pos) !== String(pos)) continue;
