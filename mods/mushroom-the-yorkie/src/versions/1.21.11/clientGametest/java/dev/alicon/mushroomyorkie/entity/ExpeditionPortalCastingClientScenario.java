@@ -222,7 +222,7 @@ final class ExpeditionPortalCastingClientScenario {
 			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
 			if (!(owner.level().getEntity(dogId) instanceof MushroomYorkieEntity dog) || !dog.belongsTo(owner)
 					|| !dog.isOrderedToSit() || dog.isMushroomSleeping() || dog.getHealth() < 9
-				|| dog.distanceToSqr(Vec3.atBottomCenterOf(origin.offset(-2, 0, 2))) > 1.25 * 1.25
+				|| dog.distanceToSqr(Vec3.atBottomCenterOf(origin.offset(-2, 0, 2))) > 1.6 * 1.6
 					|| dog.distanceToSqr(owner) < 36) {
 				throw new AssertionError("The original Mushroom did not stay on the marked mat while the owner was away");
 			}

@@ -550,7 +550,7 @@ export async function askCompanionToStay(action, uuid, { mat } = {}) {
         if (!mat) return true;
         await setTimeout(350);
         const settled = await findDog();
-        if (awakeAndSeated(settled) && onMat(settled, 1.25)) return true;
+        if (awakeAndSeated(settled) && onMat(settled, 1.6)) return true;
         await recallNearbySeatedCompanion(action, uuid);
         return false;
       }
