@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -30,6 +31,10 @@ final class ExpeditionPortalCastingClientScenario {
 	}
 
 	static void run(ClientGameTestContext ctx, TestServerContext server, UUID ownerId, Path status) throws IOException {
+		if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_OPEN_BANK"))) {
+			runOpenBank(ctx, server, ownerId, status);
+			return;
+		}
 		var base = server.computeOnServer(minecraft -> {
 			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
 			owner.getInventory().add(new ItemStack(Items.WATER_BUCKET));
@@ -123,6 +128,58 @@ final class ExpeditionPortalCastingClientScenario {
 		});
 		ctx.takeScreenshot("expedition-survival-cast-portal-nether");
 		System.out.println("Native ten-block single-bucket frame and paired Nether crossing passed");
+	}
+
+	private static void runOpenBank(ClientGameTestContext ctx, TestServerContext server, UUID ownerId, Path status)
+			throws IOException {
+		var station = server.computeOnServer(minecraft -> {
+			var level = minecraft.overworld();
+			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
+			var origin = owner.blockPosition().above(35).immutable();
+			for (var tile : BlockPos.betweenClosed(origin.offset(-14, -2, -14), origin.offset(14, -1, 14))) {
+				int dx = tile.getX() - origin.getX();
+				int dz = tile.getZ() - origin.getZ();
+				boolean source = tile.getY() == origin.getY() - 1 && dx >= 6 && dx <= 10 && dz >= -3 && dz <= 2;
+				level.setBlockAndUpdate(tile, source ? Blocks.LAVA.defaultBlockState() : Blocks.STONE.defaultBlockState());
+			}
+			for (int i = 0; i < 3; i++) owner.getInventory().add(new ItemStack(Items.DIRT, 64));
+			owner.getInventory().add(new ItemStack(Items.WATER_BUCKET));
+			owner.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
+			owner.getInventory().add(new ItemStack(Items.FLINT));
+			owner.getInventory().add(new ItemStack(Items.IRON_INGOT));
+			level.setDayTime(200);
+			owner.teleportTo(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+			var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
+			dog.claimFor(owner);
+			dog.setPos(origin.getX() + 1.5, origin.getY(), origin.getZ() + 0.5);
+			level.addFreshEntity(dog);
+			return Map.entry(origin, dog.getUUID());
+		});
+		var origin = station.getKey();
+		var dogId = station.getValue();
+		ctx.waitFor(client -> client.player.blockPosition().equals(origin));
+		Files.writeString(status.resolveSibling("casting-companion"), dogId.toString());
+		Files.writeString(status, "ready");
+		await(ctx, status, "finished", 24_000);
+		server.runOnServer(minecraft -> {
+			var level = minecraft.overworld();
+			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
+			int obsidian = 0;
+			int portal = 0;
+			for (var tile : BlockPos.betweenClosed(origin.offset(-14, 0, -14), origin.offset(14, 5, 14))) {
+				if (level.getBlockState(tile).is(Blocks.OBSIDIAN)) obsidian++;
+				if (level.getBlockState(tile).is(Blocks.NETHER_PORTAL)) portal++;
+			}
+			if (obsidian != FRAME.size() || portal != 6 || owner.getInventory().countItem(Items.WATER_BUCKET) != 1
+					|| owner.getHealth() < 14 || owner.isCreative() || !owner.level().dimension().equals(Level.NETHER)
+					|| !(owner.level().getEntity(dogId) instanceof MushroomYorkieEntity dog)
+					|| dog.getHealth() < 9 || !dog.belongsTo(owner)) {
+				throw new AssertionError("Expected the cast portal, conserved water bucket, and original dog in the Nether. "
+						+ "Obsidian blocks: " + obsidian + ", portal blocks: " + portal);
+			}
+			System.out.println("NATIVE_DRY_BANK_PORTAL_PASS");
+		});
+		ctx.takeScreenshot("expedition-survival-dry-bank-cast");
 	}
 
 	private static void addForm(ServerLevel level, BlockPos pos, Set<BlockPos> temporary, Set<BlockPos> cast) {

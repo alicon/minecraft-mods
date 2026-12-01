@@ -395,7 +395,21 @@ try {
     const camp = [start.position.x, start.position.y, start.position.z].map(Math.floor);
     assert.ok(await feedMushroom(companion, camp, 24), 'The original Mushroom was not fed at camp');
   }
-  else if (stage === 'portal-cast') {
+  else if (stage === 'portal-cast' && process.env.MUSHROOM_EXPEDITION_OPEN_BANK === '1') {
+    companion = (await readFile(join(dirname(statusFile), 'casting-companion'), 'utf8')).trim();
+    const { frame, lighter } = await prepareNetherPortal(action, craft, undefined, { companionUuid: companion });
+    assert.equal(frame.missing.length, 0);
+    assert.ok(!frame.lit);
+    await stageNetherPortal(action, companion, frame.landing);
+    await hold(action, lighter);
+    const [x, y, z] = frame.opening;
+    await action('interact_block', { pos: [x, y - 1, z], face: 'up' });
+    await setTimeout(500);
+    const result = await action('get_blocks', { center: frame.opening, size: [1, 1, 1], format: 'json' });
+    assert.equal(result.cells[0]?.b, 'minecraft:nether_portal');
+    await action('go_to', { pos: frame.opening, stopDistance: 0.3, maxTicks: 80 });
+    await withCompanion(action, NETHER, companion);
+  } else if (stage === 'portal-cast') {
     await castFixturePortal(action, dirname(statusFile), reportStatus, (name, evidence) => {
       console.log(JSON.stringify({ at: new Date().toISOString(), action: name, evidence }));
     });

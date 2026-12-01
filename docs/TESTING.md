@@ -650,6 +650,13 @@ provides temporary molds and lava sources. The controller casts all ten obsidian
 reclaims the same water, lights the frame, and walks through. The integrated server
 checks the original living dog and the bucket arrived in the Nether with the player.
 
+Add `MUSHROOM_EXPEDITION_OPEN_BANK=1` to the same stage to start beside an open
+lava pool with no prebuilt mold. Use the bridge build that reports Mushroom’s
+sit pose. The controller chooses a dry site, asks Mushroom to wait clear of
+construction, crafts the lighter, casts and lights the portal, and crosses
+with him. The verifier checks the cast frame, the active portal, the original
+living dog, and the player’s water bucket.
+
 Set `MUSHROOM_EXPEDITION_STAGE=nether-supplies` to replay the crossing,
 then earn a blaze rod and craft powder after bringing Mushroom home. The fixture supplies a bow,
 arrows, a sword, iron armor, food and a camp mat. It stages live blazes one at
