@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image, ImageDraw
 
-from lane_lan import focused_causeway
+from lane_lan import focused_causeway, starting_bank
 from lane_scenarios import coordinates
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
 from local_smoke import LocalSmoke
@@ -117,11 +117,21 @@ class SwitchSupervisor(unittest.TestCase):
             frame.save(runner.current)
             self.assertTrue(LocalSmoke.worlds_screen(runner, screen))
 
+    def test_causeway_validates_start_geometry_for_fresh_and_reopened_worlds(self):
+        state = {"position": {"x": 15.5, "z": 268.5}, "rotation": {"y": -90},
+                 "dog": "-8589934590", "playerDry": True, "dogDry": True}
+        self.assertEqual(starting_bank(state), "west")
+        state["position"]["x"] = 29.53
+        self.assertEqual(starting_bank(state), "east")
+        state["position"]["x"] = 250
+        with self.assertRaisesRegex(Blocked, "outside its known banks"):
+            starting_bank(state)
+
     def test_lan_server_only_accepts_the_scheduler_run_id_shape(self):
         script = Path(__file__).with_name("lane_server.sh")
         with tempfile.TemporaryDirectory() as folder:
             genuine = "supervised-causeway-20261201T214153970833Z"
-            for run, expected in ((genuine, "Missing the reviewed east-bank template"),
+            for run, expected in ((genuine, "Missing the reviewed causeway template"),
                                   (genuine + "/../../", "Expected a generated disposable causeway run ID")):
                 env = {**os.environ, "HOME": folder, "SSH_ORIGINAL_COMMAND": run}
                 result = subprocess.run(["bash", str(script)], capture_output=True, env=env, text=True, timeout=4)

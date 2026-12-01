@@ -2,7 +2,7 @@
 
 The Mac job `com.alicon.mushroom-switch-supervisor` runs one disposable scenario per invocation. Launchd schedules it every 12 seconds when idle. It runs independently of Codex while the Mac is awake and the QA user's session is logged in.
 
-The local scenario opens the named retail Switch QA copy, proves inventory and coordinate-changing movement over HDMI, then confirms Save & Quit. The LAN scenario clones the reviewed east-bank save, joins the companion fixture from the physical Switch and tracks the original dog's route and health through read-only server samples. The Mac retains the screenshots, input outcomes, and LAN service logs. The Linux guest keeps a rolling set of recent scratch world copies.
+The local scenario opens the named retail Switch QA copy, proves inventory and coordinate-changing movement over HDMI, then confirms Save & Quit. The LAN scenario clones the reviewed causeway template, joins it from the physical Switch and tracks the first verified companion's identity, route and health through read-only server samples in both directions. The Mac retains the screenshots, input outcomes, and LAN service logs. The Linux guest keeps a rolling set of recent scratch world copies.
 
 ## Operation
 

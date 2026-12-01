@@ -1,4 +1,4 @@
-"""Resume a verified copy of the causeway on Bedrock Dedicated Server/LAN."""
+"""Exercise a disposable copy of the causeway on Bedrock Dedicated Server/LAN."""
 
 from contextlib import ExitStack, contextmanager, suppress
 import json
@@ -192,6 +192,17 @@ def wait_for_dog(runner, state, side, target_reached, sample):
     )
 
 
+def starting_bank(state):
+    position = state["position"]
+    if (abs(position["z"] - 268.5) > .75 or abs(state["rotation"]["y"] + 90) > 4
+            or not state["dog"] or not state["playerDry"] or not state["dogDry"]):
+        raise Blocked("The LAN fixture did not stage the reviewed dry path and companion")
+    for side, x in (("west", 15.5), ("east", 29.53)):
+        if abs(position["x"] - x) <= .75:
+            return side
+    raise Blocked(f"The LAN fixture started outside its known banks at {position}")
+
+
 def verify_causeway(runner, check_pause):
     runner.report.update(
         movement_checks=[], direction_outcomes=[], server_version=runner.args.lan["server_version"],
@@ -212,23 +223,27 @@ def verify_causeway(runner, check_pause):
                 return companion_state(log, check_pause, after)
 
             state = sample()
-            dog = "-4294967294"
-            position = state["position"]
-            if (abs(position["x"] - 29.53) > .75 or abs(position["z"] - 268.5) > .75
-                    or abs(state["rotation"]["y"] + 90) > 4 or state["dog"] != dog):
-                raise Blocked("The copied east-bank save did not match the reviewed position and original dog")
+            beginning = starting_bank(state)
+            dog = state["dog"]
             assert_safe(state, dog)
+            runner.report.update(starting_bank=beginning, original_dog=dog)
             runner.verify_inventory(1)
-            state = move_toward(runner, state, 23.9, "westbound midspan", sample, check_pause)
-            hold_until = time.monotonic() + 14
-            while time.monotonic() < hold_until:
-                state = assert_safe(sample(state["tick"]), dog)
-                runner.gameplay_screen()
-            runner.record("midspan-hold-same-dog", runner.gameplay_screen())
-            state = move_toward(runner, state, 18.8, "west bank", sample, check_pause)
-            state = wait_for_dog(runner, state, "west", lambda x: x < 20, sample)
-            state = move_toward(runner, state, 29.6, "east bank", sample, check_pause)
-            wait_for_dog(runner, state, "east", lambda x: x >= 25, sample)
+            destinations = {
+                "west": (18.8, lambda x: x < 20),
+                "east": (29.6, lambda x: x >= 25),
+            }
+            other_side = "east" if beginning == "west" else "west"
+            for side in (other_side, beginning):
+                state = move_toward(runner, state, 23.9, f"{side}bound midspan", sample, check_pause)
+                if side == other_side:
+                    hold_until = time.monotonic() + 14
+                    while time.monotonic() < hold_until:
+                        state = assert_safe(sample(state["tick"]), dog)
+                        runner.gameplay_screen()
+                    runner.record("midspan-hold-same-dog", runner.gameplay_screen())
+                target, dog_reached = destinations[side]
+                state = move_toward(runner, state, target, f"{side} bank", sample, check_pause)
+                state = wait_for_dog(runner, state, side, dog_reached, sample)
     if not runner.report["server_stop_verified"]:
         raise Blocked("The disposable Bedrock server did not confirm its clean shutdown. See bds.log.")
-    return "The original 20-HP dog stayed dry midspan and reached both banks. Save & Quit returned to Worlds."
+    return "The original 20-HP dog stayed dry in the midspan samples and reached both banks. Save & Quit returned to Worlds."

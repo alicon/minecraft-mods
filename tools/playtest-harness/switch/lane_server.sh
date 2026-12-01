@@ -8,8 +8,8 @@ if [[ ! $run =~ $run_pattern ]]; then
     exit 2
 fi
 root="$HOME/.local/share/MushroomQA/switch-lane"
-if [[ ! -e "$root/east-bank/worlds" ]]; then
-    echo "Missing the reviewed east-bank template at $root/east-bank." >&2
+if [[ ! -e "$root/causeway-template/worlds" ]]; then
+    echo "Missing the reviewed causeway template at $root/causeway-template." >&2
     exit 2
 fi
 mkdir -p "$root/runs" "$root/reclaim"
@@ -32,7 +32,7 @@ done
 directory="$root/runs/$run"
 mkdir "$directory"
 touch "$directory/.lane-copy"
-cp -a "$root/east-bank/." "$directory/"
+cp -a "$root/causeway-template/." "$directory/"
 cd "$directory"
 exec timeout --signal=TERM --kill-after=12s 275s /usr/bin/qemu-x86_64-static \
     /usr/x86_64-linux-gnu/lib/ld-linux-x86-64.so.2 \
