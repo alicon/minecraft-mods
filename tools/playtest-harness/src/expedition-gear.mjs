@@ -491,8 +491,10 @@ export async function askCompanionToStay(action, uuid, { mat } = {}) {
   const onMat = dog => dog && Math.hypot(dog.pos[0] - mat[0] - 0.5,
     dog.pos[1] - mat[1], dog.pos[2] - mat[2] - 0.5) <= 0.9;
   if (mat) {
-    const { position } = await action('observe');
-    if (Math.hypot(position.x - mat[0] - 0.5, position.y - mat[1], position.z - mat[2] - 0.5) > 2.5) return false;
+    const owner = await action('observe');
+    if (!safeInteractionFooting(owner)) return false;
+    const { x, y, z } = owner.position;
+    if (Math.hypot(x - mat[0] - 0.5, y - mat[1], z - mat[2] - 0.5) > 2.5) return false;
     if (!onMat(dog)) {
       if (!count(await action('get_inventory'), FIELD_GUIDE)
           || !await selectEmptyHand(action, { optional: true })) return false;
@@ -513,8 +515,11 @@ export async function askCompanionToStay(action, uuid, { mat } = {}) {
     const ready = await findDog();
     if (ready?.sleeping !== false || ready.recentlyHurt || (mat && !onMat(ready))) return false;
     if (awakeAndSeated(ready)) return true;
-    if (!await useEmptyHandOnCompanion(action, uuid, { inPlace: true })) return false;
-    for (let check = 0; check < 5; check++) {
+    const used = mat
+      ? ready.distance <= 3 && (await action('interact_entity', { entityId: ready.id }))?.success
+      : await useEmptyHandOnCompanion(action, uuid, { inPlace: true });
+    if (!used) return false;
+    for (let check = 0; check < (mat ? 1 : 5); check++) {
       await setTimeout(100);
       const stayed = await findDog();
       if (awakeAndSeated(stayed) && (!mat || onMat(stayed))) return true;
