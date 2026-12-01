@@ -13,7 +13,7 @@ import time
 
 from realm_smoke import (
     Blocked, Smoke, classify_screen, contains, controller_status, is_title, local_worlds,
-    preflight, screen_reader, switch_home,
+    preflight, screen_reader, switch_home, wait_for_controller,
 )
 from switch_rig import Capture, Controller, rig_lock
 
@@ -114,12 +114,24 @@ class RigProbe(Smoke):
                 raise Blocked("HOME did not restore a recognized Minecraft screen")
         return response
 
-    def prove_input(self, response):
-        if not (is_title(response) or local_worlds(response)):
-            raise Blocked("Input proof requires the Minecraft title or local Worlds menu")
-        self.record("input-proof-before", response)
-        self.control.press("home", duration=.18)
-        response = self.until_visible(switch_home, "HOME with Minecraft selected after a controller press")
+    def prove_input(self):
+        for _ in range(2):
+            wait_for_controller(self.args.controller_host)
+            # A menu frame can predate Minecraft's controller-required dialog.
+            response = self.recover(self.observable_console())
+            if not (is_title(response) or local_worlds(response)):
+                raise Blocked("Input proof requires the Minecraft title or local Worlds menu")
+            self.record("input-proof-before", response)
+            self.control.press("home", duration=.18)
+            response = self.until_visible(
+                lambda screen: switch_home(screen) or classify_screen(screen) == "controller",
+                "HOME with Minecraft selected after a controller press",
+            )
+            if switch_home(response):
+                break
+        else:
+            self.record("input-proof-controller-blocked", response)
+            raise Blocked("Controller assignment returned during both HOME proof attempts")
         self.record("input-proof-home", response)
         response = self.recover(response)
         if not (is_title(response) or local_worlds(response)):
@@ -130,8 +142,9 @@ class RigProbe(Smoke):
     def observe_menu(self):
         response = self.screen()
         if classify_screen(response) in {"controller", "home"} or self.black:
-            response = self.recover(response)
-            self.prove_input(response)
+            self.recover(response)
+            self.prove_input()
+            response = self.screen()
         if not (is_title(response) or local_worlds(response)):
             self.record("unexpected-hdmi", response)
             raise Blocked("Heartbeat did not observe a safe Minecraft menu")
@@ -140,8 +153,8 @@ class RigProbe(Smoke):
     def run(self):
         response = self.observable_console()
         self.record("initial-hdmi", response)
-        response = self.recover(response)
-        self.prove_input(response)
+        self.recover(response)
+        self.prove_input()
         deadline = time.monotonic() + self.args.seconds
         missed_samples = 0
         while True:

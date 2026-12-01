@@ -57,6 +57,23 @@ class DockRecovery(unittest.TestCase):
                 probe.run()
             self.assertEqual(probe.observe_usb.call_count, 3)
 
+    @patch("rig_probe.wait_for_controller")
+    def test_input_proof_retries_when_assignment_lands_after_the_menu_frame(self, handshake):
+        menu = "Play\nWorlds\nCreate new world"
+        controller = "Game controller required\nEach player requires a Pro Controller"
+        home = "Minecraft for Nintendo Switch\nClose Software"
+        with tempfile.TemporaryDirectory() as folder:
+            probe = self.make_probe(folder)
+            probe.args.controller_host = "esp.local"
+            probe.observable_console = Mock(side_effect=[menu, controller])
+            probe.recover = Mock(return_value=menu)
+            probe.until_visible = Mock(side_effect=[controller, home])
+            probe.record = Mock()
+            probe.prove_input()
+            self.assertEqual(handshake.call_count, 2)
+            self.assertEqual(probe.recover.call_args_list[1].args, (controller,))
+            self.assertTrue(probe.proved_input)
+
 
 if __name__ == "__main__":
     unittest.main()
