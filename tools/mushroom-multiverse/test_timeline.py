@@ -339,6 +339,23 @@ class TimelineTest(unittest.TestCase):
         quest = runs["switch-ratchet-iron"][3]
         self.assertEqual((quest["kind"], quest["start"], quest["index"], quest["advanced"]), ("main", 4, 6, 2))
 
+    def test_mac_bedrock_requires_an_open_world_to_show_in_game(self):
+        from telemetry import mac_bedrock_clients
+        with TemporaryDirectory() as folder:
+            world = Path(folder) / "minecraftWorlds" / "qa"
+            (world / "db").mkdir(parents=True)
+            (world / "levelname.txt").write_text("Disposable world")
+            with patch("telemetry.mac_bedrock_processes", return_value=[(123, "S")]), \
+                    patch("telemetry.subprocess.run") as lsof:
+                lsof.return_value.stdout = f"p123\nn{world}/db/LOCK\n"
+                live, complete = mac_bedrock_clients(NOW)
+                self.assertTrue(complete)
+                self.assertEqual(live["mac-bedrock-client-123"][1], "in_game")
+                self.assertIn("Disposable world", live["mac-bedrock-client-123"][2])
+                lsof.return_value.stdout = "p123\n"
+                closed, _ = mac_bedrock_clients(NOW)
+                self.assertEqual(closed["mac-bedrock-client-123"][1], "held")
+
     def test_dashboard_health_reconciles_live_rows_and_detects_stale_imports(self):
         from audit import connect
         from health import dashboard_health

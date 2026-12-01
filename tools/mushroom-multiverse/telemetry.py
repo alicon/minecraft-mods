@@ -296,48 +296,43 @@ def windows_clients(sampled):
         results[row["run"]] = (began,state,reason,worker_quest(row))
     return results, True
 
+def mac_bedrock_processes():
+    output = subprocess.run(["/bin/ps", "-ww", "-axo", "pid=,state=,comm="],
+                            capture_output=True, text=True, timeout=5, check=True).stdout
+    for line in output.splitlines():
+        fields = line.split(None, 2)
+        if len(fields) == 3 and fields[2].casefold().endswith("minecraft.windows.exe"):
+            yield int(fields[0]), fields[1]
+
+
 def mac_bedrock_clients(sampled):
-    output = subprocess.run(["/bin/ps","-ww","-axo","state=,etime=,command="],text=True,
-                            capture_output=True,timeout=5,check=True).stdout
-    running = [line.strip() for line in output.splitlines() if "Minecraft.Windows.exe" in line and "start.exe" not in line]
-    if not running:
-        return {}, True
-    proc_state = running[0].split(None, 2)[0]
-    bedrock_home = Path.home() / "Library/Application Support/BedrockOnMacOS"
-    latest_mtime = 0
-    world_label = "mac-bedrock-client"
-    with suppress(OSError):
-        world_roots = [
-            *bedrock_home.glob("default/shared-content/Minecraft Bedrock/Users/*/games/com.mojang/minecraftWorlds"),
-            *bedrock_home.glob("profiles/*/shared-content/Minecraft Bedrock/Users/*/games/com.mojang/minecraftWorlds"),
-        ]
-        for worlds_dir in world_roots:
-            if not worlds_dir.is_dir():
+    results = {}
+    for pid, proc_state in mac_bedrock_processes():
+        files = subprocess.run(["/usr/sbin/lsof", "-nP", "-p", str(pid), "-Fn"],
+                               capture_output=True, text=True, timeout=5, check=True).stdout
+        worlds = set()
+        for line in files.splitlines():
+            if not line.startswith("n") or "/minecraftWorlds/" not in line:
                 continue
-            for world in worlds_dir.iterdir():
-                if not world.is_dir():
-                    continue
-                mtime = world.stat().st_mtime
-                db_dir = world / "db"
-                if db_dir.is_dir():
-                    for entry in db_dir.iterdir():
-                        with suppress(OSError):
-                            mtime = max(mtime, entry.stat().st_mtime)
-                if mtime >= latest_mtime:
-                    latest_mtime = mtime
-                    name_txt = read(world / "levelname.txt", 80).strip()
-                    if name_txt:
-                        slug = re.sub(r"[^a-z0-9]+", "-", name_txt.lower()).strip("-")[:36]
-                        if slug:
-                            world_label = f"mac-bedrock-{slug}"
-    began = int(latest_mtime) if latest_mtime else sampled
-    quest = {"kind": "side", "objective": "Bedrock client coverage" if world_label == "mac-bedrock-client"
-             else "Bedrock playtest · " + world_label.removeprefix("mac-bedrock-").replace("-", " ")}
-    if proc_state.startswith("T"):
-        return {world_label: (began, "held", "Bedrock client suspended · QA hold", quest)}, True
-    if latest_mtime and sampled - latest_mtime <= PLAY_IDLE:
-        return {world_label: (began, "active", "Bedrock world updated in the last two minutes", quest)}, True
-    return {world_label: (began, "held", "Bedrock client open · paused or at menu", quest)}, True
+            path = Path(line[1:])
+            if path.parent.name == "db":
+                worlds.add(path.parent.parent)
+        run = f"mac-bedrock-client-{pid}"
+        quest = {"kind": "side", "objective": "Bedrock client coverage"}
+        label = ""
+        if len(worlds) == 1:
+            world = next(iter(worlds))
+            label = clean(read(world / "levelname.txt", 80).strip(), 80)
+            if label:
+                quest["objective"] = "Bedrock playtest · " + label
+        if proc_state.startswith("T"):
+            sample = "held", "Bedrock client suspended · QA hold"
+        elif worlds:
+            sample = "in_game", f"Local Bedrock world open{f' · {label}' if label else ''}"
+        else:
+            sample = "held", "Bedrock client open · waiting for local gameplay evidence"
+        results[run] = (sampled, *sample, quest)
+    return results, True
 
 def switch_rig_locked():
     lock_path = QA_HOME / "switch-input.lock"
