@@ -1648,7 +1648,7 @@ export async function packCampChestMeals(action, camp) {
   if (!safeCompanionWait(player) || player.screen) return false;
   const here = feet(player);
   if (Math.hypot(...here.map((axis, i) => axis - camp.bed[i])) > 6) return false;
-  const survey = await action('get_blocks', { center: camp.bed, size: [11, 9, 11], format: 'json' });
+  const survey = await action('get_blocks', { center: camp.bed, size: [11, 13, 11], format: 'json' });
   if (!survey?.cells || survey.stats?.unloadedChunks) return false;
   const chests = survey.cells.filter(cell => cell.b === 'minecraft:chest');
   if (!chests.length) return false;

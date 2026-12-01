@@ -3864,7 +3864,7 @@ test('quarry provisioning re-enters the saved house from outside before opening 
   const house = [cell(0, 63, 0, 'dirt_path'),
     ...[1, 2, 3, 4].map(x => cell(x, 63, 0, 'oak_planks')),
     cell(1, 64, 0, 'oak_door'), cell(1, 65, 0, 'oak_door'),
-    cell(2, 66, 0, 'oak_planks'), cell(3, 66, 0, 'oak_planks'),
+    cell(2, 69, 0, 'oak_planks'), cell(3, 69, 0, 'oak_planks'),
     cell(3, 64, 0, 'red_bed'), cell(4, 64, 0, 'red_bed'), cell(...chest, 'chest')];
   let at = camp.entrance;
   let open = false;
@@ -3879,7 +3879,8 @@ test('quarry provisioning re-enters the saved house from outside before opening 
           crosshair: aimed === camp.door ? { pos: aimed, block: 'minecraft:oak_door' }
             : at === interior ? { pos: aimed, block: 'minecraft:chest' } : { type: 'miss' } };
       }
-      case 'get_blocks': return { cells: house };
+      case 'get_blocks':
+        return { cells: house.filter(({ y }) => Math.abs(y - args.center[1]) <= Math.floor(args.size[1] / 2)) };
       case 'go_to':
         assert.ok([interior, camp.entrance].some(tile => String(tile) === String(args.pos)));
         if (!open) return { arrived: false, reason: 'closed doorway' };
