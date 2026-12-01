@@ -256,7 +256,9 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
       const ledge = String(here);
       if (!surveyedLedges.has(ledge)) {
         surveyedLedges.add(ledge);
-        const exit = scoutingStairExit(area.cells, here, rejectedClimbs, dog.pos);
+        const volume = await action('get_blocks', { center: here, size: [19, 19, 19], format: 'json' });
+        const exit = volume?.cells && !volume.stats?.unloadedChunks
+          && scoutingStairExit(volume.cells, here, rejectedClimbs, dog.pos);
         if (exit && await cutPortalScoutStairs(action, exit, here, dog.uuid, rejectedClimbs)) continue;
       }
     }
@@ -277,7 +279,12 @@ async function cutPortalScoutStairs(action, stairs, start, uuid, rejectedClimbs)
     if (!player?.onGround || player.health < 14 || String(feet(player)) !== String(expected)
         || player.threats?.some(threat => threat.distance <= 12)) break;
     const nearby = await action('get_entities', { type: DOG, radius: 6 });
-    const dog = nearby?.entities.find(entity => entity.uuid === uuid && entity.health >= 9);
+    let dog = nearby?.entities.find(entity => entity.uuid === uuid && entity.health >= 9);
+    if (dog && (dog.distance > 4.5 || Math.abs(dog.pos[1] - player.position.y) > 2)
+        && await waitForForagingCompanion(action, player, dog, 4.5, { arrivalHeight: 2 })) {
+      const together = await action('get_entities', { type: DOG, radius: 6 });
+      dog = together?.entities.find(entity => entity.uuid === uuid && entity.health >= 9);
+    }
     if (!dog || dog.distance > 4.5 || Math.abs(dog.pos[1] - player.position.y) > 2) break;
     if (!await cutScoutingFoothold(action, player, { anchor: landing, landing,
       allowCeiling: true, rejectedClimbs, protectedDog: dog.pos })) break;

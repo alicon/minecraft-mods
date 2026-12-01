@@ -75,6 +75,18 @@ test('a blocked portal scout picks the stair that connects the ledge to open gro
   assert.equal(scoutingStairExit([...ground, cell(1, 67, 0, 'lava')], start, new Set(), start), undefined);
 });
 
+test('a deeper scouting ledge can use a verified five-step route to the surface', async () => {
+  const { scoutingStairExit } = await import('./expedition-navigation.mjs');
+  const start = [0, 64, 0];
+  const floor = [cell(0, 63, 0)];
+  for (let x = 1; x <= 5; x++) {
+    for (let dy = -1; dy <= 1; dy++) floor.push(cell(x, 64 + x + dy, 0, 'stone'));
+  }
+  for (let x = 6; x <= 10; x++) floor.push(cell(x, 68, 0));
+  assert.deepEqual(scoutingStairExit(floor, start, new Set(), start)?.map(step => step.landing),
+    [[1, 65, 0], [2, 66, 0], [3, 67, 0], [4, 68, 0], [5, 69, 0]]);
+});
+
 test('recorded shoreline failure zones repel downhill portal scouting from 65+ blocks away', async () => {
   const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [14, 76, 166];

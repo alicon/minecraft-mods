@@ -387,15 +387,16 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
 
 export function scoutingStairExit(cells, start, rejected, protectedDog) {
   const targets = cells.filter(({ x, y, z, b }) => hasDrySupport(b)
-    && Math.hypot(x - start[0], z - start[2]) >= 6 && Math.abs(y + 1 - start[1]) <= 5)
+    && Math.hypot(x - start[0], z - start[2]) >= 6 && Math.abs(y + 1 - start[1]) <= 7)
     .map(({ x, y, z }) => [x, y + 1, z]);
   if (!targets.length) return;
   const dogTile = protectedDog.map(Math.floor);
   const queue = [{ cells, pos: start, steps: [] }];
-  for (const entry of queue) {
+  for (const [surveyed, entry] of queue.entries()) {
+    if (surveyed >= 128) break;
     if (entry.steps.length && dryWaypoint(entry.cells, entry.pos, [], undefined, 'surface', new Set(),
       undefined, targets, { longDryRoute: true })) return entry.steps;
-    if (entry.steps.length >= 3) continue;
+    if (entry.steps.length >= 5) continue;
     const excluded = new Set(rejected);
     for (let option = 0; option < 4; option++) {
       const step = uphillScoutingStep(entry.cells, entry.pos, start, excluded, { allowCeiling: true });
