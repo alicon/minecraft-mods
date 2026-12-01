@@ -8,6 +8,43 @@ const cells = Array.from({ length: 13 }, (_, index) => ({
   x: index - 4, y: 63, z: 0, b: 'minecraft:nether_bricks',
 }));
 
+test('a blaze behind a fortress wall does not cost an arrow', async () => {
+  const { shootBlaze } = await import('./expedition-blaze-rods.mjs');
+  const player = { position: { x: 219.5, y: 76, z: -160.5 } };
+  const blaze = { uuid: 'blaze', pos: [219.5, 74, -167.5], health: 20 };
+  const blocker = { x: 219, y: 76, z: -163, b: 'minecraft:netherrack' };
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') {
+      assert.ok(Math.abs(blocker.z - args.center[2]) <= Math.floor(args.size[2] / 2));
+      return { cells: [blocker], stats: { unloadedChunks: 0 } };
+    }
+    assert.fail('An occluded shot must not draw the bow: ' + name);
+  };
+  assert.equal(await shootBlaze(action, player, blaze), false);
+});
+
+test('a clear, loaded path lets the player shoot a blaze', async () => {
+  const { shootBlaze } = await import('./expedition-blaze-rods.mjs');
+  const player = { position: { x: 219.5, y: 76, z: -160.5 } };
+  const blaze = { uuid: 'blaze', pos: [219.5, 74, -167.5], health: 20 };
+  const bow = { id: 'minecraft:bow', count: 1, slot: 0 };
+  let draws = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_entities': return { entities: args.type ? [{ ...blaze, health: 15 }] : [] };
+      case 'get_blocks': return { cells: [], stats: { unloadedChunks: 0 } };
+      case 'get_inventory': return { slots: [bow], mainHand: bow };
+      case 'select_slot': return { mainHand: bow };
+      case 'look': return args;
+      case 'use_item': draws++; return { completed: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await shootBlaze(action, player, blaze), true);
+  assert.equal(draws, 1);
+});
+
 function fortressCamp({ health, portions = 1, startingX = 5.5 }) {
   let x = startingX;
   let focused;

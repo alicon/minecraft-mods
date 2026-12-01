@@ -33,16 +33,26 @@ export async function craftBlazePowder(action, craft, wanted) {
   assert.ok(blazePowderCount(await action('get_inventory')) >= wanted, 'Native crafting did not yield the expected blaze powder');
 }
 
-async function shootBlaze(action, player, blaze) {
+export async function shootBlaze(action, player, blaze) {
   const target = [blaze.pos[0], blaze.pos[1] + 0.85, blaze.pos[2]];
   const aim = bowAim(player, target);
   if (!aim) return false;
   const neighborhood = await action('get_entities', { radius: 28, max: 96 });
   if (!neighborhood) return false;
   const bystanders = neighborhood.entities.filter(entity => entity.type === DOG || entity.type === ZOMBIFIED_PIGLIN);
-  if (bystanders.some(entity => distance(entity.pos, target) < 2.5)
-      || !clearBowArc(player, target, ([x, y, z]) => bystanders.some(({ pos }) =>
-        Math.abs(x + 0.5 - pos[0]) <= 1.5 && Math.abs(z + 0.5 - pos[2]) <= 1.5 && Math.abs(y - pos[1]) <= 2))) {
+  if (bystanders.some(entity => distance(entity.pos, target) < 2.5)) return false;
+  const origin = [player.position.x, player.position.y, player.position.z];
+  const low = origin.map((value, axis) => Math.floor(Math.min(value, target[axis])) - 1);
+  const high = origin.map((value, axis) => Math.ceil(Math.max(value, target[axis])) + (axis === 1 ? 16 : 1));
+  const size = high.map((value, axis) => value - low[axis] + 1);
+  if (size.some(length => length > 96)) return false;
+  const center = low.map((value, axis) => value + Math.floor(size[axis] / 2));
+  const terrain = await action('get_blocks', { center, size, format: 'json' });
+  if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
+  const solid = new Set(terrain.cells.filter(({ b }) => !/:(?:air|cave_air|void_air|fire|soul_fire)$/.test(b))
+    .map(({ x, y, z }) => String([x, y, z])));
+  if (!clearBowArc(player, target, ([x, y, z]) => solid.has(String([x, y, z])) || bystanders.some(({ pos }) =>
+    Math.abs(x + 0.5 - pos[0]) <= 1.5 && Math.abs(z + 0.5 - pos[2]) <= 1.5 && Math.abs(y - pos[1]) <= 2), aim)) {
     return false;
   }
   await hold(action, BOW);
