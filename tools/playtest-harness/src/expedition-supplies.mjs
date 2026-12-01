@@ -362,7 +362,7 @@ try {
     assert.equal(await packFieldBed(action, craft, { bed: campsite }, companion), 'minecraft:white_bed');
     await reportStatus('field-bed-crafted');
     await awaitNativeProof('field-bed-clock', 'dusk', 'The spare-bed fixture did not confirm crafting and reach dusk');
-    await waitForDaylightRecovery(action, [Math.floor(x) + 64, Math.floor(y), Math.floor(z)],
+    await waitForDaylightRecovery(action, [Math.floor(x) + 18, Math.floor(y), Math.floor(z)],
       message => narrate('Decision', message));
     await withCompanion(action, OVERWORLD, companion);
   }
@@ -1099,6 +1099,9 @@ async function runExpedition(start, stage) {
       if (after > before) await narrate('Result', `Packed nearby food. Carrying ${after} meal portions for the trip.`);
     };
     const prepareCampKit = async () => {
+      if (await sleepNearby(action, await action('observe'))) {
+        await narrate('Result', 'Slept until daylight before packing for the quarry.');
+      }
       if (visitNether && COMPANION_WEARABLES.some(item => !checkpoint.equipment?.includes(item))) {
         const player = await action('observe');
         const [campX, campY, campZ] = checkpoint.camp.bed;
@@ -1256,9 +1259,6 @@ async function runExpedition(start, stage) {
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_care_return',
         dog: dog.uuid, dogHealth: dog.health, dogPosition: dog.pos, player: owner.position, camp: bed }));
       await narrate('Result', 'The player and the original living Mushroom reached the camp bed.');
-      if (owner.health < 14 && await sleepNearby(action, owner)) {
-        await narrate('Result', 'Slept at camp before going back out for provisions.');
-      }
       await prepareCampKit();
     };
     const restockWood = planks => restockQuarryWood(action, craft, {

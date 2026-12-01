@@ -154,8 +154,9 @@ final class ExpeditionShelterClientScenario {
 								dog -> dog.isAlive() && dog.belongsTo(owner));
 						if (!owner.isAlive() || owner.isSleeping() || owner.level().getDayTime() < 24_000
 								|| owner.getStats().getValue(Stats.ITEM_USED.get(Items.WHITE_BED)) != 1
+								|| owner.getInventory().countItem(Items.WHITE_BED) != 1
 								|| dogs.size() != 1 || !dogs.getFirst().getUUID().equals(fixture.dog())) {
-							throw new AssertionError("Expected dawn with the original living Mushroom and one used spare bed");
+							throw new AssertionError("Expected dawn with the original living Mushroom and the repacked spare bed");
 						}
 					});
 					context.takeScreenshot("expedition-survival-field-sleep");

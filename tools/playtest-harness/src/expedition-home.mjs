@@ -2477,20 +2477,35 @@ export async function sleepNearby(action, player) {
   return false;
 }
 
-async function sleepInField(action, player, bed) {
+async function sleepInField(action, player) {
   const canSleep = state => state?.inWorld && !state.dead && state.onGround && !state.inWater
-    && state.health >= 14 && isBedtime(state) && careReturnNeedsCover(state, bed)
+    && state.health >= 14 && isBedtime(state)
     && !state.threats?.some(threat => threat.distance < 11);
   if (!canSleep(player)) return false;
   let stock = await action('get_inventory');
   if (!stock && canSleep(await action('observe'))) stock = await action('get_inventory');
   const carried = stock?.slots.find(stack => /^minecraft:\w+_bed$/.test(stack.id));
   if (!carried) return false;
-  const landing = await placeBeside(action, carried.id).catch(error => {
-    if (error.message.startsWith('No nearby supported position for ')) return null;
-    throw error;
-  });
-  return Boolean(landing && await sleepNearby(action, await action('observe')));
+  const landing = await placeBeside(action, carried.id, { required: false });
+  if (!landing || !await sleepNearby(action, await action('observe'))) return false;
+
+  const woke = await action('observe');
+  if (woke?.onGround && !woke.inWater && !woke.threats?.some(threat => threat.distance < 11)) {
+    const area = await action('get_blocks', { center: landing, size: [3, 1, 3], format: 'json' });
+    if (area && hasPlacedBed(area.cells, landing, carried.id)
+        && (await action('break_block', { pos: landing, maxTicks: 55 }))?.broken
+        && !count(await action('get_inventory'), carried.id)) {
+      const drops = await action('get_entities', { type: 'item', radius: 6 });
+      const bed = drops?.entities.find(entity => entity.item?.id === carried.id
+        && Math.hypot(...entity.pos.map((value, axis) => value - landing[axis] - 0.5)) <= 2);
+      if (bed) await action('go_to', { entityId: bed.id, stopDistance: 0.3, maxTicks: 45 });
+    }
+  }
+  return true;
+}
+
+export async function sleepOnOverworldRoute(action, player) {
+  return await sleepNearby(action, player) || await sleepInField(action, player);
 }
 
 export async function waitForDaylightRecovery(action, bed, report, {
@@ -2524,7 +2539,7 @@ export async function waitForDaylightRecovery(action, bed, report, {
     }
     if (player.gameTime >= nextSleep) {
       nextSleep = player.gameTime + 70;
-      if (await sleepNearby(action, player) || await sleepInField(action, player, bed)) {
+      if (await sleepOnOverworldRoute(action, player)) {
         await report?.('Slept until daylight before looking for Mushroom.');
         return;
       }
@@ -3350,9 +3365,8 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     if (!stairs.length && await retreatFromNearbyMob(action, player, visited, rejectedSteps)) continue;
     if (!stairs.length && isBedtime(player) && player.gameTime >= nextSleepCheck) {
       nextSleepCheck = player.gameTime + 300;
-      if (await sleepNearby(action, player)) continue;
-      if (await sleepInField(action, player, bed)) {
-        await policy.reportScouting?.('Slept in a carried bed so the player and Mushroom can travel in daylight.');
+      if (await sleepOnOverworldRoute(action, player)) {
+        await policy.reportScouting?.('Slept until daylight before continuing the iron search with Mushroom.');
         continue;
       }
     }

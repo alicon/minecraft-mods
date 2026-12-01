@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { dryStepKey, hasDrySupport } from './expedition-navigation.mjs';
 import { companionWaterAtFeet, feedAdoptedDog, mineVisible, regroupExpeditionCompanion, retreatFromNearbyMob,
-  settleOnDryStep, sleepNearby, stepOut, waitForForagingCompanion } from './expedition-home.mjs';
+  settleOnDryStep, sleepOnOverworldRoute, stepOut, waitForForagingCompanion } from './expedition-home.mjs';
 
 const OBSIDIAN = 'minecraft:obsidian';
 const PORTAL = 'minecraft:nether_portal';
@@ -106,7 +106,7 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid }
     if (await retreatFromNearbyMob(action, player, visited, retreatSteps)) continue;
     if (player.gameTime >= nextSleepCheck) {
       nextSleepCheck = player.gameTime + 300;
-      if (await sleepNearby(action, player)) continue;
+      if (await sleepOnOverworldRoute(action, player)) continue;
     }
     let dog;
     if (companionUuid) {

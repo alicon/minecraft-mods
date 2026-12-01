@@ -1308,18 +1308,20 @@ test('a skeleton in shooting range interrupts an exposed daylight wait before it
   assert.ok(escaped);
 });
 
-test('a missed inventory observation at night retries the field bed from safe footing', async () => {
+test('a night scout retries a missed inventory read, sleeps near camp, and repacks the field bed', async () => {
   const { waitForDaylightRecovery } = await import('./expedition-home.mjs');
   const stocked = { id: 'minecraft:white_bed', count: 1, slot: 1 };
   const ground = [cell(0, 63, 0), cell(2, 63, 0), cell(3, 63, 0)];
   let inventoryReads = 0;
   let placed;
   let slept = false;
+  let packed = false;
   const action = async (name, args) => {
     switch (name) {
       case 'observe': return { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
         timeOfDay: slept ? 20 : 15_000, gameTime: 35_500, position: { x: 0.5, y: 64, z: 0.5 } };
-      case 'get_inventory': return ++inventoryReads === 1 ? null : { slots: [stocked], mainHand: stocked };
+      case 'get_inventory': return ++inventoryReads === 1 ? null
+        : { slots: !slept || packed ? [stocked] : [], mainHand: stocked };
       case 'get_blocks': return { cells: placed ? [cell(...placed, 'white_bed'),
         cell(placed[0] === 2 ? 3 : 2, 64, 0, 'white_bed')] : ground };
       case 'select_slot':
@@ -1333,12 +1335,22 @@ test('a missed inventory observation at night retries the field bed from safe fo
         assert.ok(placed);
         slept = true;
         return { screenOpened: 'InBedChatScreen' };
+      case 'break_block':
+        assert.ok(slept);
+        assert.deepEqual(args.pos, placed);
+        placed = undefined;
+        return { broken: true };
+      case 'get_entities': return { entities: [{ id: 15, item: stocked, distance: 2, pos: [2, 64, 0] }] };
+      case 'go_to':
+        assert.equal(args.entityId, 15);
+        packed = true;
+        return { arrived: true };
       default: assert.fail(`Unexpected action: ${name}`);
     }
   };
-  await waitForDaylightRecovery(action, [50, 64, 0]);
-  assert.ok(slept);
-  assert.equal(inventoryReads, 3, 'Retry one failed read before selecting the bed');
+  await waitForDaylightRecovery(action, [18, 64, 0]);
+  assert.ok(slept && packed, 'The scout must leave with the same field bed after sleeping');
+  assert.equal(inventoryReads, 4, 'Retry one failed read before selecting the bed');
 });
 
 test('cover across an impassable gap does not draw the owner away from the dog', async () => {
