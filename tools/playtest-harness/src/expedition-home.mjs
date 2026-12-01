@@ -2477,7 +2477,10 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
   return (returnedFromWater || followingDryDetour) && await settleOnDryStep(action, pos);
 }
 
-export async function leaveQuarry(action, stairs, { chooseEscape, waitForCoaching, prepareQuarryCompanion } = {}) {
+export async function leaveQuarry(action, stairs, {
+  chooseEscape, waitForCoaching, prepareQuarryCompanion, releaseQuarryCompanion,
+} = {}) {
+  if (!stairs.length) return;
   let companionWoke = Boolean(await prepareQuarryCompanion?.());
   const entry = stairs[0];
   const reachedSurface = async () => {
@@ -2495,8 +2498,12 @@ export async function leaveQuarry(action, stairs, { chooseEscape, waitForCoachin
     // Mushroom may be asleep well above the bottom. Check from each settled
     // stair without letting the wake attempt step away from the known route.
     if (!companionWoke) companionWoke = Boolean(await prepareQuarryCompanion?.({ stayOnLanding: true }));
-    if (surfaced) return;
+    if (surfaced) {
+      await releaseQuarryCompanion?.();
+      return;
+    }
   }
+  await releaseQuarryCompanion?.();
 }
 
 async function reenterQuarry(action, stairs, landing) {
@@ -3574,6 +3581,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       await makePickaxe([...route, landing]);
       await policy.reportScouting?.('Replaced a worn stone pickaxe. Returning to the known quarry stairs.');
     }
+    await policy.stationCompanionAtQuarry?.(route[0]);
     const retraced = await reenterQuarry(action, route, landing);
     const nextLanding = route[retraced.length] ?? landing;
     if (retraced.length && String(feet(await action('observe'))) === String(nextLanding)) {
@@ -3581,6 +3589,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       quarryLanding = nextLanding;
     } else {
       await leaveQuarry(action, retraced, policy);
+      await policy.releaseQuarryCompanion?.();
       quarryLanding = undefined;
     }
     if (quarryLanding) {
@@ -3910,6 +3919,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
           }
         }
       }
+      if (opening) await policy.stationCompanionAtQuarry?.(here);
       const descent = await descendQuarry(action, player, bed, stairs, protectedGround,
         { level: branchAtIronLevel, waterBypass: stairs.length > 0 && !atIronLevel });
       if (Array.isArray(descent)) {
@@ -3930,6 +3940,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
         continue;
       }
       openedBlockedQuarry = descent === 'blocked';
+      if (opening && !stairs.length) await policy.releaseQuarryCompanion?.();
     }
     if (stairs.length || openedBlockedQuarry) {
       const entrance = stairs[0] ?? here;

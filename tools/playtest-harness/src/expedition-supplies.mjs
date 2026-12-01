@@ -33,8 +33,8 @@ import {
   campOutboundTrail, companionRegroupTrail, groundedScoutingTrail, navigateToStronghold, observedTimberAnchor, restockQuarryWood,
   returnToCampWithCompanion, scoutByEye,
 } from './expedition-eye-route.mjs';
-import { COMPANION_WEARABLES, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
-  prepareCompanionGear, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
+import { COMPANION_WEARABLES, MAT, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
+  askCompanionToStay, prepareCompanionGear, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { castFixturePortal } from './expedition-portal-cast.mjs';
 import { NETHER, OVERWORLD, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
@@ -1262,16 +1262,56 @@ async function playExpedition(start, stage, continued) {
       await narrate('Result', 'Woke the original Mushroom on the way out of the quarry.');
       return true;
     };
+    let stationedAtQuarryEntrance = false;
+    policy.stationCompanionAtQuarry = async entrance => {
+      const owner = await action('observe');
+      if (!owner?.inWorld || owner.dead || !owner.onGround || owner.inWater || owner.health < 14
+          || (Number.isFinite(owner.timeOfDay) && owner.timeOfDay >= 10_500)
+          || owner.threats?.some(threat => threat.distance <= 12)) return false;
+      const nearby = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 8 });
+      const dog = nearby?.entities.find(entity => entity.uuid === checkpoint.dog && entity.health >= 9);
+      if (!dog || dog.sitting || dog.sleeping || dog.recentlyHurt || dog.distance > 4.2
+          || Math.abs(dog.pos[1] - entrance[1]) > 2) return false;
+      const view = await action('get_blocks', { center: entrance, size: [9, 9, 9], format: 'json' });
+      const mat = !view?.stats?.unloadedChunks && view?.cells.filter(cell => cell.b === MAT)
+        .map(({ x, y, z }) => [x, y, z]).find(pos =>
+          Math.hypot(pos[0] - dog.pos[0], pos[1] - dog.pos[1], pos[2] - dog.pos[2]) <= 3);
+      if (await askCompanionToStay(action, checkpoint.dog, { mat: mat || undefined })) {
+        stationedAtQuarryEntrance = true;
+        await narrate('Decision', 'Asked Mushroom to wait on dry surface ground at the quarry entrance while mining.', 15_000);
+        return true;
+      }
+      return false;
+    };
+    policy.releaseQuarryCompanion = async () => {
+      if (!stationedAtQuarryEntrance) return false;
+      const recalled = await recallNearbySeatedCompanion(action, checkpoint.dog);
+      if (recalled) {
+        await narrate('Decision', 'Recalled Mushroom at the quarry entrance.', 15_000);
+      }
+      if (recalled) stationedAtQuarryEntrance = false;
+      return recalled;
+    };
     policy.checkCompanion = async (player, canRegroup) => {
       const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 32 });
       const dog = dogs?.entities.find(entity => entity.uuid === checkpoint.dog);
       if (dog?.health > 0) lastCompanionPosition = dog.pos;
+      if (stationedAtQuarryEntrance && !canRegroup) {
+        if (!dog || dog.recentlyHurt || dog.health <= 8) {
+          return 'care';
+        }
+        if (dog.sitting === true) return null;
+      }
+      if (canRegroup && stationedAtQuarryEntrance && dog?.sitting === true && !dog.sleeping && dog.distance <= 4.2) {
+        await policy.releaseQuarryCompanion();
+      }
       if (canRegroup && (!dog || dog.distance > 16 || Math.abs(dog.pos[1] - player.position.y) > 5)) {
         await narrate('Decision', 'Pause mining and regroup with the original Mushroom.');
         await regroup();
         return 'regrouped';
       }
-      const mealDue = player.gameTime - (checkpoint.lastDogMealAt ?? checkpoint.gameTime) >= DOG_MEAL_INTERVAL;
+      const mealInterval = dog?.sitting ? DOG_MEAL_INTERVAL * 2 : DOG_MEAL_INTERVAL;
+      const mealDue = player.gameTime - (checkpoint.lastDogMealAt ?? checkpoint.gameTime) >= mealInterval;
       const canRetryMeal = dog?.health < 12 || player.gameTime >= retryDogMealAt;
       if (dog?.health > 0 && (dog.health <= 8 || (mealDue && canRetryMeal))) return 'care';
       return null;

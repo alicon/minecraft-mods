@@ -463,3 +463,113 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
     assert.deepEqual(reflexes, { autoDefend: !interrupted, chargeRanged: !interrupted });
   }
 });
+
+test('portal scout follows Mushroom when structure scenting leads ten blocks ahead instead of rejecting the heading', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  let here = [0, 64, 0];
+  const floor = [];
+  for (let x = -6; x <= 28; x++) {
+    for (let z = -6; z <= 6; z++) floor.push({ x, y: 63, z, b: 'minecraft:grass_block' });
+  }
+  const frame = portalCells('x').map(({ x, y, z, b }) => ({ x: x + 16, y: y + 64, z: z - 3, b }));
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, food: 20, gameTime: 1000, timeOfDay: 1000,
+          dimension: OVERWORLD, position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 }, threats: [] };
+      case 'get_entities': {
+        const dogX = Math.min(16, here[0] + 10);
+        const dist = Math.hypot(dogX - here[0], 0);
+        return { entities: [{ id: 7, uuid: 'original', type: 'mushroom_yorkie:mushroom_yorkie',
+          pos: [dogX + 0.5, 64, 0.5], distance: dist, health: 12, sitting: false, sleeping: false, recentlyHurt: false }] };
+      }
+      case 'get_inventory':
+        return { slots: [{ id: 'minecraft:flint_and_steel', count: 1, slot: 0 }, { id: 'minecraft:cooked_beef', count: 4, slot: 1 }] };
+      case 'get_blocks':
+        return { cells: here[0] >= 10 ? [...floor, ...frame] : floor, stats: { unloadedChunks: 0 } };
+      case 'scan_blocks':
+        return { matches: [] };
+      case 'go_to':
+        assert.ok(args.pos[0] > here[0], `Expected scout to advance east along Mushroom's scent lead, got ${args.pos} from ${here}`);
+        here = args.pos;
+        return { arrived: true, position: [here[0] + 0.5, here[1], here[2] + 0.5] };
+      default:
+        assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const result = await prepareNetherPortal(action, () => assert.fail('Already carrying ignition'), undefined,
+    { companionUuid: 'original' });
+  assert.ok(here[0] >= 10);
+  assert.equal(result.lighter, 'minecraft:flint_and_steel');
+});
+
+test('portal scout parks Mushroom on dry ground after repeated terrain regroups and recalls him once a site is found', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  let here = [0, 64, 0];
+  let dogPos = [0.5, 59, 0.5];
+  let dogSeated = false;
+  let separatedCount = 1;
+  let parkedCount = 0;
+  let recalledCount = 0;
+  let selectedSlot = 0;
+  const slots = [
+    { id: 'minecraft:flint_and_steel', count: 1, slot: 1 },
+    { id: 'minecraft:cooked_beef', count: 4, slot: 2 },
+  ];
+  const floor = [];
+  for (let x = -6; x <= 32; x++) {
+    for (let z = -6; z <= 6; z++) floor.push({ x, y: 63, z, b: 'minecraft:grass_block' });
+  }
+  const frame = portalCells('x').map(({ x, y, z, b }) => ({ x: x + 22, y: y + 64, z: z - 3, b }));
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, food: 20, gameTime: 1500, timeOfDay: 1500,
+          dimension: OVERWORLD, position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 }, threats: [] };
+      case 'get_entities': {
+        const dist = Math.hypot(dogPos[0] - (here[0] + 0.5), dogPos[2] - (here[2] + 0.5));
+        return { entities: [{ id: 9, uuid: 'original', type: 'mushroom_yorkie:mushroom_yorkie',
+          pos: dogPos, distance: dist, health: 12, sitting: dogSeated, sleeping: false, recentlyHurt: false }] };
+      }
+      case 'get_inventory':
+        return { mainHand: slots.find(s => s.slot === selectedSlot) ?? {}, selectedSlot, slots };
+      case 'get_blocks':
+        return { cells: here[0] >= 18 ? [...floor, ...frame] : floor, stats: { unloadedChunks: 0 } };
+      case 'scan_blocks':
+        return { matches: [] };
+      case 'go_to':
+        if (dogPos[1] < 64) {
+          dogPos = [here[0] + 0.5, 64, here[2] + 0.5];
+          return { arrived: true, position: [here[0] + 0.5, here[1], here[2] + 0.5] };
+        }
+        here = args.pos ?? [Math.floor(dogPos[0]), 64, Math.floor(dogPos[2])];
+        if (!dogSeated) {
+          if (separatedCount < 2) {
+            separatedCount++;
+            dogPos = [here[0] + 0.5, 59, here[2] + 0.5];
+          } else {
+            dogPos = [here[0] + 0.5, 64, here[2] + 0.5];
+          }
+        }
+        return { arrived: true, position: [here[0] + 0.5, here[1], here[2] + 0.5] };
+      case 'select_slot':
+        selectedSlot = args.slot;
+        return { mainHand: slots.find(s => s.slot === selectedSlot) ?? {} };
+      case 'look':
+      case 'stop':
+        return {};
+      default:
+        assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const result = await prepareNetherPortal(action, () => {}, undefined, {
+    companionUuid: 'original',
+    chooseRoute: async (_player, candidates) => candidates.find(c => c.pos[0] > here[0]) ?? candidates[0],
+    parkCompanion: async () => { dogSeated = true; parkedCount++; return true; },
+    recallCompanion: async () => { dogSeated = false; dogPos = [here[0] + 0.5, 64, here[2] + 0.5]; recalledCount++; return true; },
+  });
+  assert.equal(parkedCount, 1);
+  assert.equal(recalledCount, 1);
+  assert.equal(dogSeated, false);
+  assert.equal(result.lighter, 'minecraft:flint_and_steel');
+});

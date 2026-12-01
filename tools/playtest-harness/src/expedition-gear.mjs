@@ -6,7 +6,8 @@ import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 
 const HARNESS = 'mushroom_yorkie:yorkie_harness';
 const VEST = 'mushroom_yorkie:padded_vest';
-const MAT = 'mushroom_yorkie:camp_mat';
+export const MAT = 'mushroom_yorkie:camp_mat';
+const FIELD_GUIDE = 'mushroom_yorkie:field_guide';
 const TABLE = 'minecraft:crafting_table';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const LEATHER = 'minecraft:leather';
@@ -480,6 +481,29 @@ export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false } 
   if (inPlace) return used?.success === true;
   assert.ok(used?.success, 'Mushroom did not accept the stay or recall interaction');
   return true;
+}
+
+export async function askCompanionToStay(action, uuid, { mat } = {}) {
+  const findDog = async () => (await action('get_entities', { type: DOG, radius: 8 }))?.entities
+    .find(dog => dog.uuid === uuid && dog.health >= 9);
+  const dog = await findDog();
+  if (dog?.sitting !== false || dog.sleeping !== false || dog.recentlyHurt) return false;
+  if (mat) {
+    if (!await selectEmptyHand(action, { optional: true })) return false;
+    if (!(await action('interact_block', { pos: mat, face: 'up' }))?.success) return false;
+    await hold(action, FIELD_GUIDE);
+    const id = await aimAtDog(action, uuid, { inPlace: true });
+    if (id === undefined || !(await action('interact_entity', { entityId: id }))?.success) return false;
+  } else if (!await useEmptyHandOnCompanion(action, uuid, { inPlace: true })) {
+    return false;
+  }
+  for (let check = 0; check < (mat ? 16 : 5); check++) {
+    const stayed = await findDog();
+    if (awakeAndSeated(stayed) && (!mat || Math.hypot(...stayed.pos.map((value, axis) =>
+      value - mat[axis] - (axis === 1 ? 0 : 0.5))) <= 1.75)) return true;
+    await setTimeout(mat ? 200 : 100);
+  }
+  return false;
 }
 
 export async function wakeQuarryCompanion(action, uuid, { stayOnLanding = false } = {}) {

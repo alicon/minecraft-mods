@@ -657,6 +657,11 @@ construction, crafts the lighter, casts and lights the portal, and crosses
 with him. The verifier checks the cast frame, the active portal, the original
 living dog, and the player’s water bucket.
 
+During a full Survival run, the portal scout can follow a lead from the
+original dog's movement. When Mushroom is waiting at a sheltered camp, the
+scout checks dry landings on the return, recalls him, and checks that he
+follows back over the same landings.
+
 Set `MUSHROOM_EXPEDITION_STAGE=nether-supplies` to replay the crossing,
 then earn a blaze rod and craft powder after bringing Mushroom home. The fixture supplies a bow,
 arrows, a sword, iron armor, food and a camp mat. It stages live blazes one at

@@ -4,10 +4,10 @@ import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './exp
 import { companionWaterAtFeet, cutScoutingFoothold, dogMealCount, feedAdoptedDog, forageExpeditionMeal,
   joinCompanionOnForagingFooting, mineVisible, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepOnOverworldRoute, stepOut, waitForForagingCompanion } from './expedition-home.mjs';
-import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
-import { leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
+import { MAT, askCompanionToStay, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { castPortalOnDryBank, hasPortalCastingSupplies } from './expedition-portal-cast.mjs';
 import { findPortalCastingSite } from './expedition-portal-site.mjs';
+import { enterShelter, leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
 
 const OBSIDIAN = 'minecraft:obsidian';
 const PORTAL = 'minecraft:nether_portal';
@@ -151,7 +151,29 @@ async function feedPortalCompanion(action, { uuid, pos }) {
   }
 }
 
-export async function prepareNetherPortal(action, craft, camp, { companionUuid, chooseRoute } = {}) {
+export function detectCompanionScentLead(player, dog, visited = []) {
+  if (!dog || dog.sitting !== false || dog.sleeping !== false || dog.recentlyHurt || !(dog.health > 8)) return undefined;
+  if (!player?.position || !Array.isArray(dog.pos) || Math.abs(dog.pos[1] - player.position.y) > 3) return undefined;
+  if (player.threats?.some(threat => threat.distance <= 14)) return undefined;
+  const dx = dog.pos[0] - player.position.x;
+  const dz = dog.pos[2] - player.position.z;
+  const horiz = Math.hypot(dx, dz);
+  if (horiz < 5.5 || horiz > 15.5) return undefined;
+  const recentTrail = visited.slice(-6);
+  if (recentTrail.some(([vx, , vz]) => Math.hypot(vx + 0.5 - dog.pos[0], vz + 0.5 - dog.pos[2]) <= 2.8)) {
+    return undefined;
+  }
+  const reach = Math.min(14, horiz + 4);
+  return [
+    Math.floor(player.position.x + (dx / horiz) * reach),
+    Math.floor(dog.pos[1]),
+    Math.floor(player.position.z + (dz / horiz) * reach),
+  ];
+}
+
+export async function prepareNetherPortal(action, craft, camp, {
+  companionUuid, chooseRoute, parkCompanion, recallCompanion,
+} = {}) {
   const visited = [];
   const rejectedSteps = new Set();
   const retreatSteps = new Set();
@@ -172,6 +194,50 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
   let sectorStart;
   let mostDistant = 0;
   let stagnant = 0;
+  let terrainRegroups = 0;
+  let parkedScout = null;
+  let escortedPortalTarget;
+  const doPark = parkCompanion ?? (mat => askCompanionToStay(action, companionUuid, { mat }));
+  const doRecall = recallCompanion ?? (() => recallNearbySeatedCompanion(action, companionUuid));
+
+  const walkBreadcrumb = async step => {
+    const now = await action('observe');
+    assert.ok(now?.inWorld && !now.dead && !now.inWater && now.health >= 8,
+      'Portal scout lost safe footing on the camp trail');
+    if (String(feet(now)) === String(step) && now.onGround) return;
+    const move = await action('go_to', { pos: step, stopDistance: 0.3, maxTicks: 55 });
+    assert.ok(move?.arrived && await settleOnDryStep(action, step), 'Portal scout could not verify the camp trail');
+  };
+  const retraceToParkedCompanion = async foundTarget => {
+    const { breadcrumbs, shelter } = parkedScout;
+    for (const step of [...breadcrumbs].reverse()) await walkBreadcrumb(step);
+    if (shelter) {
+      assert.ok(await enterShelter(action, shelter), 'Portal scout could not reopen Mushroom’s shelter');
+    }
+    assert.ok(await doRecall(), 'Portal scout could not verify that the original Mushroom left his stay');
+    parkedScout = null;
+    terrainRegroups = 0;
+    console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_returned',
+      dog: companionUuid, trail: breadcrumbs, site: foundTarget }));
+    if (!foundTarget) return;
+    if (shelter) {
+      assert.ok(await leaveShelter(action, shelter), 'Portal scout could not walk out of Mushroom’s shelter');
+    }
+    for (const step of breadcrumbs) {
+      await walkBreadcrumb(step);
+      const owner = await action('observe');
+      const nearby = await action('get_entities', { type: DOG, radius: 24 });
+      const dog = nearby?.entities.find(entity => entity.uuid === companionUuid && entity.health > 0);
+      if (!dog || dog.distance > 8 || Math.abs(dog.pos[1] - owner.position.y) > 3) {
+        assert.ok(await waitForForagingCompanion(action, owner, dog, 8, { arrivalHeight: 3 }),
+          'The original Mushroom could not follow the verified camp trail');
+      }
+    }
+    escortedPortalTarget = foundTarget;
+    console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_escort',
+      dog: companionUuid, trail: breadcrumbs, site: foundTarget }));
+  };
+
   for (let attempt = 0; attempt < 240; attempt++) {
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'Ruined portal scouting became unsafe');
@@ -181,17 +247,31 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
     if (await retreatFromNearbyMob(action, player, visited, retreatSteps)) continue;
     if (player.gameTime >= nextSleepCheck) {
       nextSleepCheck = player.gameTime + 300;
-      if (await sleepOnOverworldRoute(action, player)) continue;
+      if (parkedScout && Number.isFinite(player.timeOfDay) && player.timeOfDay >= 10_500) {
+        await retraceToParkedCompanion(undefined);
+        continue;
+      }
+      if (!parkedScout && await sleepOnOverworldRoute(action, player)) continue;
     }
     let dog;
-    if (companionUuid) {
+    let scentDestination;
+    if (companionUuid && !parkedScout) {
       const nearby = await action('get_entities', { type: DOG, radius: 24 });
       dog = nearby?.entities.find(entity => entity.uuid === companionUuid && entity.health > 0);
       if (dog) lastCompanion = dog.pos;
       if (!dog || dog.distance > 8 || Math.abs(dog.pos[1] - player.position.y) > 3) {
-        if (!await waitForForagingCompanion(action, player, dog, 8, { arrivalHeight: 3 })) {
+        if (await waitForForagingCompanion(action, player, dog, 8, { arrivalHeight: 3 })) continue;
+        const refreshed = await action('get_entities', { type: DOG, radius: 24 });
+        const latestDog = refreshed?.entities.find(entity => entity.uuid === companionUuid && entity.health > 0) ?? dog;
+        if (latestDog) {
+          dog = latestDog;
+          lastCompanion = latestDog.pos;
+        }
+        scentDestination = detectCompanionScentLead(player, dog, visited);
+        if (!scentDestination) {
           const together = await regroupExpeditionCompanion(action, companionUuid, lastCompanion);
           lastCompanion = together.pos;
+          terrainRegroups++;
           if (lastScoutStart && (lastScoutStart[0] === here[0]) !== (lastScoutStart[2] === here[2])) {
             // The dry segment worked for the player, but scouting it cost a regroup.
             rejectedSteps.add(dryStepKey(lastScoutStart, here));
@@ -199,16 +279,49 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
             console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_change_heading',
               dog: companionUuid, from: lastScoutStart, separatedAt: here }));
           }
+          continue;
         }
-        continue;
+      } else {
+        scentDestination = detectCompanionScentLead(player, dog, visited);
       }
       if (dog.health <= 8) {
         await feedPortalCompanion(action, dog);
         continue;
       }
+      if (terrainRegroups >= 2 && !escortedPortalTarget && !scentDestination && !dog.sitting && !dog.sleeping
+          && dog.health >= 10 && dog.distance <= 3.6 && player.onGround && !player.inWater
+          && (!Number.isFinite(player.timeOfDay) || player.timeOfDay < 9_500)
+          && !player.threats?.some(threat => threat.distance <= 12)) {
+        const cover = await action('get_blocks', { center: here, size: [9, 9, 9], format: 'json' });
+        const shelter = cover && !cover.stats?.unloadedChunks && shelterExitBeside(cover.cells, here);
+        const mat = shelter && cover.cells.filter(cell => cell.b === MAT)
+          .map(({ x, y, z }) => [x, y, z]).find(pos => Math.abs(pos[1] - here[1]) <= 1
+            && Math.hypot(pos[0] - here[0], pos[2] - here[2]) <= 3
+            && shelterExitBeside(cover.cells, pos)?.door.join() === shelter.door.join());
+        const stocked = dogMealCount(await action('get_inventory')) > 0;
+        if (stocked && (shelter || parkCompanion) && await doPark(mat || undefined)) {
+          parkedScout = { breadcrumbs: [shelter?.entrance ?? here], turnsLeft: 32,
+            shelter: shelter && { ...shelter, inside: here } };
+          if (shelter && !await leaveShelter(action, shelter)) {
+            assert.ok(await doRecall(), 'Portal scout could neither leave camp nor recall Mushroom');
+            parkedScout = null;
+          }
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_park_companion',
+            dog: companionUuid, anchor: here }));
+          continue;
+        }
+      }
+    } else if (parkedScout) {
+      if (player.onGround && !player.inWater && String(parkedScout.breadcrumbs.at(-1)) !== String(here)) {
+        parkedScout.breadcrumbs.push(here);
+      }
+      if (--parkedScout.turnsLeft <= 0) {
+        await retraceToParkedCompanion(undefined);
+        continue;
+      }
     }
     const stock = await action('get_inventory');
-    if (dog && !dogMealCount(stock) && player.food <= 16 && player.gameTime >= nextProvisionsCheck
+    if (dog && !parkedScout && !dogMealCount(stock) && player.food <= 16 && player.gameTime >= nextProvisionsCheck
         && player.onGround && !player.inWater && player.timeOfDay < 10_500 && player.health >= 14
         && !player.threats?.some(threat => threat.distance <= 12)) {
       nextProvisionsCheck = player.gameTime + 600;
@@ -222,8 +335,12 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
     const area = await action('get_blocks', { center: here, size: [19, 13, 19], format: 'json' });
     const frame = findPortalFrame(area.cells, player.position, budget);
     let lighter = ignition(stock);
-    if (frame && (frame.lit || lighter)) return { frame, lighter };
-    if (frame && count(stock, FLINT) && count(stock, INGOT)) {
+    if (frame && (frame.lit || lighter || (count(stock, FLINT) && count(stock, INGOT)))) {
+      if (parkedScout) {
+        await retraceToParkedCompanion(frame.landing);
+        continue;
+      }
+      if (frame.lit || lighter) return { frame, lighter };
       await craft(STEEL, 1);
       assert.ok(count(await action('get_inventory'), STEEL), 'Flint and steel did not arrive in the inventory');
       return { frame, lighter: STEEL };
@@ -265,6 +382,11 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
       const survey = await action('get_blocks', { center: [here[0], here[1] + 3, here[2]], size: [29, 11, 29], format: 'json' });
       const site = findPortalCastingSite(survey, player);
       if (site) {
+        if (parkedScout) {
+          await retraceToParkedCompanion(site.path.at(-1));
+          nextCastingSurvey = 0;
+          continue;
+        }
         const report = (actionName, evidence) => console.log(JSON.stringify({
           at: new Date().toISOString(), action: actionName, evidence,
         }));
@@ -292,8 +414,11 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
         }
       }
     }
-    let destination = chest ?? castingGravel;
-    if (!chest && frame && !lighter && count(stock, INGOT)) {
+    if (escortedPortalTarget && distance(escortedPortalTarget, player.position) < 3) {
+      escortedPortalTarget = undefined;
+    }
+    let destination = chest ?? castingGravel ?? escortedPortalTarget ?? scentDestination;
+    if (!destination && frame && !lighter && count(stock, INGOT)) {
       if (await mineVisible(action, camp?.bed ?? here, mined, new Set([GRAVEL]), new Set([FLINT]))) continue;
       const gravel = await action('scan_blocks', { blocks: ['gravel'], radius: 16, max: 24 });
       destination = gravel?.matches.flatMap(match => match.positions)
@@ -354,19 +479,19 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
           from: here, explorationSector }));
       }
     }
-    const options = dog ? {
+    const options = dog && !parkedScout ? {
       volume: area,
-      stayNear: { pos: dog.pos, distance: 10, avoidWaterShortcut: true },
+      stayNear: { pos: dog.pos, distance: scentDestination ? 16 : 10, avoidWaterShortcut: true },
       // Keep room to follow on land until there is an observed ruin to approach.
       preferInland: !destination,
       waterHorizon,
       explorationSector,
-    } : { explorationSector };
+    } : { volume: area, explorationSector };
     const ground = destination?.[1] > here[1] + 5 ? 'uphill'
       : destination?.[1] < here[1] - 5 ? 'elevation' : undefined;
     const moved = await stepOut(action, player, visited, destination, ground, rejectedSteps,
-      !destination ? chooseRoute : undefined, undefined, dog ? 24 : undefined, options);
-    if (!moved && dog && here[1] - Math.floor(dog.pos[1]) >= 2) {
+      !destination ? chooseRoute : undefined, undefined, dog && !parkedScout ? 24 : undefined, options);
+    if (!moved && dog && !parkedScout && here[1] - Math.floor(dog.pos[1]) >= 2) {
       const bankKey = `${here}:${dog.pos.map(Math.floor)}`;
       if (!triedCompanionLedges.has(bankKey)) {
         triedCompanionLedges.add(bankKey);
@@ -377,7 +502,7 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
         }
       }
     }
-    if (!moved && dog?.distance <= 4.5 && Math.abs(dog.pos[1] - player.position.y) <= 1
+    if (!moved && dog?.distance <= 4.5 && !parkedScout && Math.abs(dog.pos[1] - player.position.y) <= 1
         && player.health >= 14 && !area.stats?.unloadedChunks && !player.threats?.some(threat => threat.distance <= 12)) {
       const ledge = String(here);
       if (!surveyedLedges.has(ledge)) {
@@ -389,12 +514,14 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
       }
     }
     if (!moved && destination) {
+      if (destination === escortedPortalTarget) escortedPortalTarget = undefined;
       if (chest) looted.add(String(chest));
-      else skippedRuins.push(destination);
-    } else if (dog && moved && !destination) {
+      else if (destination !== scentDestination) skippedRuins.push(destination);
+    } else if (dog && !parkedScout && moved && !destination) {
       scoutStart = here;
     }
   }
+  if (parkedScout) await retraceToParkedCompanion(undefined).catch(() => {});
   throw new Error('No repairable portal, reachable chest and ignition were earned during the Overworld search');
 }
 

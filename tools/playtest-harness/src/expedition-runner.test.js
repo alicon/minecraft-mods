@@ -529,3 +529,32 @@ test('campaign recovery persists failed zones and increments rewind attempt acro
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('leaveQuarry releases a companion stationed at the surface quarry entrance upon surfacing', async () => {
+  const { leaveQuarry } = await import('./expedition-home.mjs');
+  let pos = [0, 62, 0];
+  let released = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      return { inWorld: true, onGround: true, inWater: false, dead: false, health: 20,
+        position: { x: pos[0] + 0.5, y: pos[1], z: pos[2] + 0.5 } };
+    }
+    if (name === 'go_to') {
+      pos = args.pos;
+      return { arrived: true, position: [pos[0] + 0.5, pos[1], pos[2] + 0.5] };
+    }
+    if (name === 'get_blocks') {
+      return { cells: [
+        { x: 0, y: 61, z: 0, b: 'minecraft:stone' },
+        { x: 0, y: 62, z: 1, b: 'minecraft:stone' },
+        { x: 0, y: 63, z: 2, b: 'minecraft:stone' },
+      ], stats: { unloadedChunks: 0 } };
+    }
+    return {};
+  };
+  await leaveQuarry(action, [[0, 64, 2], [0, 63, 1]], {
+    releaseQuarryCompanion: async () => { released++; },
+  });
+  assert.equal(released, 1);
+  assert.deepEqual(pos, [0, 64, 2]);
+});
