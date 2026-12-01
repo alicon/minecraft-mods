@@ -100,7 +100,11 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
   let nextSleepCheck = 0;
   let lastCompanion;
   let scoutStart;
-  for (let attempt = 0; attempt < 150; attempt++) {
+  let explorationSector = 0;
+  let sectorStart;
+  let mostDistant = 0;
+  let stagnant = 0;
+  for (let attempt = 0; attempt < 240; attempt++) {
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'Ruined portal scouting became unsafe');
     const here = feet(player);
@@ -207,13 +211,29 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
       }
     }
     visited.push(here);
+    if (!destination) {
+      sectorStart ??= here;
+      const distanceFromStart = Math.hypot(here[0] - sectorStart[0], here[2] - sectorStart[2]);
+      if (distanceFromStart >= mostDistant + 4) {
+        mostDistant = distanceFromStart;
+        stagnant = 0;
+      } else if (++stagnant >= 14) {
+        explorationSector++;
+        sectorStart = here;
+        mostDistant = 0;
+        stagnant = 0;
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_turn',
+          from: here, explorationSector }));
+      }
+    }
     const options = dog ? {
       volume: area,
       stayNear: { pos: dog.pos, distance: 10, avoidWaterShortcut: true },
       // Keep room to follow on land until there is an observed ruin to approach.
       preferInland: !destination,
       waterHorizon,
-    } : undefined;
+      explorationSector,
+    } : { explorationSector };
     const moved = await stepOut(action, player, visited, destination, undefined, rejectedSteps,
       !destination ? chooseRoute : undefined, undefined, dog ? 24 : undefined, options);
     if (!moved && destination) {

@@ -40,6 +40,25 @@ test('deep aquifer samples do not turn a dry portal route inland', async () => {
   assert.deepEqual(route(ahead.map(([x, , z]) => [x, 34, z])), [6, 64, 0]);
 });
 
+test('an outward portal survey holds its sector across repeated path calculations', async () => {
+  const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 64, 0];
+  const floor = [];
+  for (let offset = -10; offset <= 10; offset++) {
+    floor.push(cell(offset, 63, 0), cell(0, 63, offset));
+  }
+  const route = explorationSector => dryWaypoint(floor, start, [start], undefined, 'surface',
+    new Set(), undefined, undefined, { explorationSector });
+  try {
+    configureExploration({ seed: '2797461263257254930' });
+    const initial = route(0);
+    for (let call = 0; call < 75; call++) assert.deepEqual(route(0), initial);
+    assert.notDeepEqual(route(1), initial, 'The next sector should steer toward fresh ground after a stall');
+  } finally {
+    configureExploration(null);
+  }
+});
+
 test('recorded shoreline failure zones repel downhill portal scouting from 65+ blocks away', async () => {
   const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [14, 76, 166];

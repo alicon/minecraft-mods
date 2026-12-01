@@ -444,7 +444,7 @@ function hasVisibleIron(ores, block, [x, y, z]) {
 // Use the native movement controller for the resulting straight segment.
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
     { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false,
-      waterHorizon } = {}) {
+      waterHorizon, explorationSector } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
   const scoreShoreRisk = Boolean(preferInland && !exactTargets);
@@ -522,7 +522,8 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const targets = exactTargets && new Set(exactTargets.map(String));
   if (targets?.has(String(start))) return null;
   const openExplore = Boolean(explorationState && !destination && !targets);
-  const sectorTurn = openExplore ? Math.floor(explorationState.calls++ / 24) * 1.15 : 0;
+  const sectorTurn = openExplore ? (explorationSector === undefined
+    ? Math.floor(explorationState.calls++ / 24) * 1.15 : explorationSector * GOLDEN_ANGLE) : 0;
   const exploreAngle = openExplore
     ? explorationState.baseAngle + explorationState.attempt * GOLDEN_ANGLE + sectorTurn
     : 0;
