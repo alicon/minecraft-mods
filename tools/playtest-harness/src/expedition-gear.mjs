@@ -496,9 +496,12 @@ export async function askCompanionToStay(action, uuid, { mat } = {}) {
           || !await selectEmptyHand(action, { optional: true })) return false;
       if (!(await action('interact_block', { pos: mat, face: 'up' }))?.success) return false;
       await hold(action, FIELD_GUIDE);
-      const id = await aimAtDog(action, uuid, { inPlace: true });
-      if (id === undefined || !(await action('interact_entity', { entityId: id }))?.success) return false;
-      for (let check = 0; check < 16 && !onMat(await findDog()); check++) await setTimeout(200);
+      for (let attempt = 0; attempt < 4 && !onMat(await findDog()); attempt++) {
+        const id = await aimAtDog(action, uuid, { inPlace: true });
+        if (id === undefined || !(await action('interact_entity', { entityId: id }))?.success) continue;
+        for (let check = 0; check < 16 && !onMat(await findDog()); check++) await setTimeout(200);
+        break;
+      }
     }
   }
   if (!await selectEmptyHand(action, { optional: true })) return false;
