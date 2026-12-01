@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
-import { companionWaterAtFeet, cutScoutingFoothold, feedAdoptedDog, joinCompanionOnForagingFooting, mineVisible,
-  regroupExpeditionCompanion, retreatFromNearbyMob,
+import { companionWaterAtFeet, cutScoutingFoothold, dogMealCount, feedAdoptedDog, forageExpeditionMeal,
+  joinCompanionOnForagingFooting, mineVisible, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepOnOverworldRoute, stepOut, waitForForagingCompanion } from './expedition-home.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
@@ -90,6 +90,24 @@ export async function collectPortalLoot(action, pos) {
   return true;
 }
 
+async function feedPortalCompanion(action, uuid) {
+  const restoreAutoEat = (await action('set_reflexes'))?.autoEat;
+  try {
+    if (restoreAutoEat) await action('set_reflexes', { autoEat: false });
+    if (!dogMealCount(await action('get_inventory'))) {
+      assert.ok(await forageExpeditionMeal(action, { companionUuid: uuid }),
+        'Could not forage a meal for Mushroom on the portal route');
+    }
+    const player = await action('observe');
+    assert.ok(player?.inWorld && !player.dead && await feedAdoptedDog(action, uuid, feet(player), 24),
+      'Mushroom needs a meal before continuing to the Nether portal');
+    console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_fed_companion',
+      dog: uuid, from: feet(player) }));
+  } finally {
+    if (restoreAutoEat) await action('set_reflexes', { autoEat: true });
+  }
+}
+
 export async function prepareNetherPortal(action, craft, camp, { companionUuid, chooseRoute } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
@@ -102,6 +120,7 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
   const surveyedLedges = new Set();
   const skippedRuins = [];
   let nextSleepCheck = 0;
+  let nextProvisionsCheck = 0;
   let lastCompanion;
   let scoutStart;
   let explorationSector = 0;
@@ -139,12 +158,21 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
         continue;
       }
       if (dog.health <= 8) {
-        assert.ok(await feedAdoptedDog(action, companionUuid, here, 24),
-          'Mushroom needs a meal before continuing to the Nether portal');
+        await feedPortalCompanion(action, companionUuid);
         continue;
       }
     }
     const stock = await action('get_inventory');
+    if (dog && !dogMealCount(stock) && player.food <= 16 && player.gameTime >= nextProvisionsCheck
+        && player.onGround && !player.inWater && player.timeOfDay < 10_500 && player.health >= 14
+        && !player.threats?.some(threat => threat.distance <= 12)) {
+      nextProvisionsCheck = player.gameTime + 600;
+      if (await forageExpeditionMeal(action, { nearbyCompanion: companionUuid })) {
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_packed_meal',
+          dog: companionUuid, from: here }));
+      }
+      continue;
+    }
     const budget = count(stock, OBSIDIAN);
     const area = await action('get_blocks', { center: here, size: [19, 13, 19], format: 'json' });
     const frame = findPortalFrame(area.cells, player.position, budget);

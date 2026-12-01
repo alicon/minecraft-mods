@@ -134,6 +134,53 @@ test('portal scouting waits for the original dog before surveying an available f
   assert.deepEqual(result.frame.landing, [0, 0, 3]);
 });
 
+test('an injured Mushroom gets food from the trail before portal scouting resumes', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, dimension: OVERWORLD,
+    position: { x: 0.5, y: 0, z: 4.5 }, threats: [] };
+  const dog = { id: 19, uuid: 'original', health: 8, distance: 2, pos: [1.5, 0, 4.5] };
+  const meal = { id: 'minecraft:mutton', count: 1 };
+  const drop = { id: 28, item: meal, distance: 3, pos: [3.5, 0, 4.5] };
+  const lighter = { id: 'minecraft:flint_and_steel', count: 1 };
+  let carryingFood = false;
+  let aimed = false;
+  let autoEat = true;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { ...player, crosshair: aimed ? { id: dog.id } : undefined };
+      case 'get_inventory': return carryingFood ? { mainHand: meal, slots: [lighter, meal] } : { slots: [lighter] };
+      case 'get_entities': return { entities: args.type ? [dog] : [drop] };
+      case 'set_reflexes':
+        autoEat = args?.autoEat ?? autoEat;
+        return { autoEat };
+      case 'go_to':
+        assert.equal(args.entityId, drop.id);
+        assert.ok(args.maxTicks <= 22);
+        assert.equal(autoEat, false);
+        carryingFood = true;
+        return { arrived: true };
+      case 'look':
+        assert.equal(args.entityId, dog.id);
+        aimed = true;
+        return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        assert.ok(carryingFood);
+        carryingFood = false;
+        dog.health = 12;
+        return { success: true };
+      case 'get_blocks':
+        assert.equal(dog.health, 12);
+        return { cells: portalCells('x') };
+      default: assert.fail(name);
+    }
+  };
+  const result = await prepareNetherPortal(action, () => assert.fail('Already carrying ignition'),
+    undefined, { companionUuid: dog.uuid });
+  assert.equal(result.lighter, lighter.id);
+  assert.equal(autoEat, true);
+});
+
 test('portal scouting takes a different leg after doubling back for Mushroom', async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const area = [
