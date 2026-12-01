@@ -817,8 +817,9 @@ async function playExpedition(start, stage, continued) {
   let checkpoint;
   const saveFilledBucket = async () => {
     if (!campaignSaves || checkpoint.hasWaterBucket) return;
-    if (!(await action('get_inventory'))?.slots?.some(stack => stack.id === 'minecraft:water_bucket')) return;
-    checkpoint.earnedIronPickaxe = true;
+    const slots = (await action('get_inventory'))?.slots;
+    if (!slots?.some(stack => stack.id === 'minecraft:water_bucket')) return;
+    if (slots.some(stack => stack.id === 'minecraft:iron_pickaxe')) checkpoint.earnedIronPickaxe = true;
     checkpoint.hasWaterBucket = true;
     await action('observe');
     await writeCheckpoint(checkpoint);
@@ -1594,9 +1595,11 @@ async function playExpedition(start, stage, continued) {
         await narrate('Objective', orePolicy.deferIronPickaxe ? 'Prepare the bucket, shield, and ignition for the Nether.'
           : 'Mine and smelt iron for a pickaxe, bucket, and shield.');
       }
+      // The full campaign prepares its fortress gear after finding the portal.
+      // An optional sword upgrade must not make a ready portal kit retrace camp.
       await earnIronKit(action, craft, checkpoint.camp,
         { ...policy, ...orePolicy, returningAfterCare: checkpoint.returningAfterCare,
-          makeExpeditionSword: huntBlazes });
+          makeExpeditionSword: huntBlazes && !full });
       await saveIronPickaxe();
       await saveFilledBucket();
     } finally {
