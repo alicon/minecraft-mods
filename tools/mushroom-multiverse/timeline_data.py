@@ -1,0 +1,133 @@
+"""Shared wall-clock timeline projection used by HTTP and MCP."""
+from collections import defaultdict
+from datetime import datetime, timezone
+import json
+import time
+
+from audit import bug_counts, decode, identity
+from quests import MILESTONES
+
+PLATFORMS = ("Mac · Java", "Windows · Java", "Mac · Bedrock", "Switch · Bedrock")
+OBSERVED = {"active", "stationary", "no_progress", "attention", "blocked", "held", "starting",
+            "assisted", "in_game", "rig_in_use"}
+SAMPLE_TTL = 150
+
+
+def epoch(value):
+    if isinstance(value, (int, float)):
+        return int(value)
+    try:
+        return int(datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp())
+    except (ValueError, OverflowError):
+        return 0
+
+
+def stamp(value):
+    return datetime.fromtimestamp(value, timezone.utc).isoformat(timespec="seconds")
+
+
+def compact(row):
+    return {key: row[key] for key in ("id", "title", "kind", "at", "run_id", "image")}
+
+
+def timeline_window(db, *, focus=None, minutes=120):
+    current = int(time.time())
+    end = current if focus is None else min(current, max(0, int(focus)))
+    start = max(0, end - max(15, min(360, int(minutes))) * 60)
+    live = focus is None
+    samples = defaultdict(list)
+    for row in db.execute("""SELECT * FROM activity WHERE seen BETWEEN ? AND ?
+                             ORDER BY platform,run_id,seen""", (start - SAMPLE_TTL, end)):
+        entry = dict(row)
+        if entry["state"] == "stalled":
+            entry["state"] = "blocked" if entry["reason"].startswith(("Switch blocked", "Switch failed")) else "no_progress"
+        if row["platform"] == "Switch · Bedrock" and entry["state"] == "starting" and entry["reason"] in {
+            "Controller session detected · gameplay unverified", "Switch test session detected · checking gameplay",
+        }:
+            entry["state"] = "rig_in_use"
+        samples[(row["platform"], row["run_id"])].append(entry)
+    evidence = defaultdict(list)
+    for row in db.execute("""SELECT id,title,kind,at,platform,run_id,image FROM records
+                            WHERE kind IN ('screenshot','event','failure','rewind','evidence','bugfix')
+                              AND at BETWEEN ? AND ? ORDER BY at""", (stamp(start), stamp(end))):
+        if row["platform"] in PLATFORMS:
+            evidence[row["platform"]].append(compact(row))
+
+    grouped = defaultdict(list)
+    quests = {(row["platform"], row["run_id"]): json.loads(row["quest"]) for row in db.execute(
+        """SELECT q.platform,q.run_id,q.quest FROM quest_observations q WHERE q.seen=(
+             SELECT max(p.seen) FROM quest_observations p WHERE p.platform=q.platform
+               AND p.run_id=q.run_id AND p.seen<=?)""", (end,),
+    )}
+    indexed = {}
+    for row in db.execute("SELECT * FROM records WHERE kind='run'"):
+        run = decode(row)
+        if run["platform"] not in PLATFORMS or run["meta"].get("snapshot"):
+            continue
+        indexed[(run["platform"], run["run_id"])] = run
+
+    for platform, run_id in indexed.keys() | samples.keys():
+        run = indexed.get((platform, run_id))
+        stream = samples.get((platform, run_id), [])
+        latest = stream[-1] if stream else None
+        current_run = latest and latest["state"] in OBSERVED and end - latest["seen"] <= SAMPLE_TTL
+        if live and not current_run:
+            continue
+        if latest:
+            observed = [entry for entry in stream if entry["state"] in OBSERVED]
+            if not observed:
+                continue
+            first = observed[0]
+            began = latest["started"] or first["seen"]
+            finished = latest["seen"] if latest["state"] == "ended" else min(end, latest["seen"] + SAMPLE_TTL)
+            if finished < start:
+                continue
+            spans = []
+            for i, item in enumerate(stream):
+                if item["state"] not in OBSERVED:
+                    continue
+                next_seen = stream[i+1]["seen"] if i+1 < len(stream) else end
+                span_start = max(start, item["seen"])
+                span_end = min(end, next_seen, item["seen"] + SAMPLE_TTL)
+                if span_end < span_start:
+                    continue
+                span_reason = item["reason"] if item["state"] == "stationary" else None
+                if spans and spans[-1]["state"] == item["state"] and spans[-1]["end"] == span_start and spans[-1].get("reason") == span_reason:
+                    spans[-1]["end"] = span_end
+                else:
+                    span = {"start": span_start, "end": span_end, "state": item["state"]}
+                    if span_reason:
+                        span["reason"] = span_reason
+                    spans.append(span)
+            status = latest["state"] if current_run else "recorded"
+            reason = latest["reason"] if current_run else "Historical activity"
+        else:
+            finished = epoch(run["at"])
+            began = min(finished, epoch(run["meta"].get("started")) or finished)
+            if finished < start or began > end:
+                continue
+            status, reason = "recorded", "Historical run report"
+            spans = [{"start":max(start,began),"end":min(end,finished),"state":"recorded"}]
+        key = run["id"] if run else identity("run", run_id)
+        quest = quests.get((platform, run_id)) or {"kind":"unknown","objective":""}
+        events = [item for item in evidence[platform] if item["run_id"] == run_id]
+        grouped[platform].append({"id":key,"run_id":run_id,"title":run["title"] if run else run_id,
+             "state":status,"reason":reason,"started":began,"end":min(end,finished),"spans":spans,
+             "policy":(run or {}).get("meta",{}).get("policy"),"events":events,"quest":quest})
+
+    health = {row["key"].split(":", 1)[1]: int(row["value"]) for row in
+              db.execute("SELECT key,value FROM metadata WHERE key LIKE 'telemetry:%'")}
+    lanes = []
+    for platform in PLATFORMS:
+        runs = sorted(grouped[platform], key=lambda row: (row["started"],row["run_id"]))
+        relevant = {row["run_id"] for row in runs}
+        lane_events = [item for item in evidence[platform] if item["kind"] in {"screenshot","failure","rewind","evidence","bugfix"}
+                       and (not live or item["kind"]=="bugfix" or platform.endswith("Bedrock")
+                            or not item["run_id"] or item["run_id"] in relevant)]
+        shots = [item for item in lane_events if item["image"]]
+        lanes.append({"platform":platform,"single":platform=="Switch · Bedrock","observed":health.get(platform),
+                      "runs":runs,"events":lane_events[-70:],"captures":shots[-24:]})
+    oldest = db.execute("""SELECT min(at) FROM records WHERE platform IN (?,?,?,?)
+        AND kind IN ('run','screenshot','failure','rewind','evidence','bugfix')""", PLATFORMS).fetchone()[0]
+    return {"now":current,"start":start,"end":end,"live":live,"oldest":epoch(oldest),"lanes":lanes,
+            "milestones":[label for _, label in MILESTONES],"bugs":bug_counts(db)}

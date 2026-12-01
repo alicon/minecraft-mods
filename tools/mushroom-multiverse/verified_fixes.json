@@ -1,0 +1,356 @@
+[
+  {
+    "key": "java-rabbit-foraging",
+    "at": "2026-12-01T01:10:57+00:00",
+    "title": "Expedition tester can forage and cook rabbit",
+    "body": "The tester ran out of feeding options while rabbits were visible. The focused regression failed before 2116ec8 and passed after adding rabbit to foraging and identifying cooked rabbit. Exact native save replay was still queued.",
+    "area": "Test harness",
+    "verification": "Automated regression",
+    "platforms": [
+      "Project"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7297187313"
+  },
+  {
+    "key": "switch-camp-mat-text",
+    "at": "2026-12-01T00:52:56+00:00",
+    "title": "Camp Mat prompts display correctly on Switch",
+    "body": "Downloaded the normal resource pack version bump on the docked Switch. Both English prompts displayed, and the same dog and mat survived reopening.",
+    "area": "Game and pack",
+    "platforms": [
+      "Switch · Bedrock"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7296846955"
+  },
+  {
+    "key": "switch-controller-reassignment",
+    "at": "2026-11-30T23:42:07+00:00",
+    "title": "ESP32 input recovers after Minecraft controller reassignment",
+    "body": "The docked Switch regained the player assignment in three of three disconnects. Native inventory open and close were observed via HDMI each time.",
+    "area": "Test harness",
+    "platforms": [
+      "Switch · Bedrock"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/148"
+  },
+  {
+    "key": "java-water-follow-safety",
+    "at": "2026-11-30T23:07:13+00:00",
+    "title": "Java tester stops before following Mushroom into water",
+    "body": "The Mac replay verified the tester rechecks Mushroom’s footing as he moves and stays on dry ground when he enters the lake.",
+    "area": "Test harness",
+    "platforms": [
+      "Mac · Java"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7294732875"
+  },
+  {
+    "key": "java-recall-integer-radius",
+    "at": "2026-11-30T22:05:14+00:00",
+    "title": "Java camp recall sends a valid search radius",
+    "body": "The native bridge rejected a fractional search radius. The regression passed with 59bafb4 and the same Windows save changed the original Mushroom from seated to standing through normal Use at full health.",
+    "area": "Test harness",
+    "verification": "Saved-world replay",
+    "platforms": [
+      "Windows · Java"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7293326989"
+  },
+  {
+    "key": "bedrock-visible-creeper-retreat",
+    "at": "2026-11-30T19:54:29+00:00",
+    "title": "Mushroom retreats from a visible creeper before taking damage",
+    "body": "The previous Bedrock pack failed the retreat fixture. Dedicated Server and the retail Mac-hosted client verified that an exposed creeper triggers retreat, a wall blocks it, and the original dog can rejoin. Tested in the 0.1.17 candidate.",
+    "area": "Game and pack",
+    "verification": "Staged game test",
+    "platforms": [
+      "Bedrock server",
+      "Mac · Bedrock"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/pull/169",
+    "evidence": {
+      "Mac · Bedrock": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7290116266"
+    }
+  },
+  {
+    "key": "harness-keep-original-verdict",
+    "at": "2026-11-30T17:22:02+00:00",
+    "title": "Playtest cleanup errors preserve the original verdict",
+    "body": "The old harness replaced setup and assertion failures with cleanup errors. The focused regression now verifies distinct setup, assertion, and cleanup verdicts while keeping the cleanup error for diagnosis.",
+    "area": "Test harness",
+    "verification": "Automated regression",
+    "platforms": [
+      "Project"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/pull/174"
+  },
+  {
+    "key": "java-toy-fixture-isolation",
+    "at": "2026-11-30T13:32:13+00:00",
+    "title": "Starting a neighboring Java test preserves both players’ toys",
+    "body": "Native fixtures reproduced cleanup discarding toys that belonged to both players. Cleanup now removes unowned toys. Both native Java suites passed on 4813c5b.",
+    "area": "Test harness",
+    "verification": "Staged game test",
+    "platforms": [
+      "Mac · Java"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7279986416"
+  },
+  {
+    "key": "bedrock-swim-close-bank",
+    "at": "2026-11-30T10:55:21+00:00",
+    "title": "Mushroom swims onto a nearby dry Bedrock bank",
+    "body": "The baseline kept the original dog wet near a grounded owner. The candidate reached dry footing and the same dog retained full health after a retail save and reopen. The server fixture also verified the wall and Creative controls.",
+    "area": "Game and pack",
+    "verification": "Staged game test",
+    "platforms": [
+      "Bedrock server",
+      "Mac · Bedrock"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/pull/172"
+  },
+  {
+    "key": "java-quarry-protect-return-footing",
+    "at": "2026-11-30T10:55:21+00:00",
+    "title": "Quarry excavation preserves previously marked return footing",
+    "body": "The captured return-route regression failed on the prior controller. The focused test passed on 25ff0ae with protected footing left intact, including the water detour.",
+    "area": "Test harness",
+    "verification": "Automated regression",
+    "platforms": [
+      "Project"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7276270873"
+  },
+  {
+    "key": "java-swim-close-bank",
+    "at": "2026-11-30T07:38:21+00:00",
+    "title": "Mushroom clears the lip of a nearby Java river bank",
+    "body": "On the baseline, Mushroom stopped at the end of a one-block pier and alternated wet and dry contact. The same dog reached and held dry support at full health on both supported Java versions after c631ce8. Replay of the original river geometry was still open.",
+    "area": "Game and pack",
+    "verification": "Staged game test",
+    "platforms": [
+      "Mac · Java"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7271955825"
+  },
+  {
+    "key": "java-shelter-after-regroup",
+    "at": "2026-11-30T06:28:32+00:00",
+    "title": "The Java tester checks for shelter after Mushroom catches up",
+    "body": "Repeated catch-up reports left the tester exposed while darkness and hostile mobs advanced. The regression failed on the old ordering and passed when a30c3a6 refreshed the player state and checked shelter.",
+    "area": "Test harness",
+    "verification": "Automated regression",
+    "platforms": [
+      "Project"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7270687227"
+  },
+  {
+    "key": "java-quarry-stair-reunion",
+    "at": "2026-11-30T06:28:32+00:00",
+    "title": "Quarry regrouping follows the recorded stairs",
+    "body": "The controller lost its return route when the player was still resting on a lower stair. A supported route reunited the pair in the save, and the controller regression failed before b7f0ea2 and passed after it.",
+    "area": "Test harness",
+    "verification": "Automated regression",
+    "platforms": [
+      "Project"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7270687227"
+  },
+  {
+    "key": "java-urgent-nighttime-care",
+    "at": "2026-11-30T04:18:20+00:00",
+    "title": "Nighttime waiting yields when Mushroom needs urgent care",
+    "body": "The live dog lost health while the tester waited for dawn. The focused regression failed when the tester looked for a bed first and passed on 85aa8f8 when it prioritized care. Patched native replay was still open.",
+    "area": "Test harness",
+    "verification": "Automated regression",
+    "platforms": [
+      "Project"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7268653658"
+  },
+  {
+    "key": "java-campaign-recovery",
+    "at": "2026-11-29T22:48:13+00:00",
+    "title": "Java campaign recovery restores the original dog and inventory",
+    "body": "Native death drills on Mac and Windows reopened an earned iron save and resumed with the original Mushroom and exact inventory.",
+    "area": "Test harness",
+    "platforms": [
+      "Mac · Java",
+      "Windows · Java"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/pull/167"
+  },
+  {
+    "key": "java-dry-portal-landing",
+    "at": "2026-11-29T22:32:50+00:00",
+    "title": "Portal entry waits for settled footing",
+    "body": "The old controller drifted beyond the portal ledge after movement reported arrival. The focused regression and rendered Mac portal fixture passed with f1679e2, including crossing and returning with the original fixture dog.",
+    "area": "Test harness",
+    "verification": "Staged game test",
+    "platforms": [
+      "Mac · Java"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7263758889"
+  },
+  {
+    "key": "java-keep-dry-detour",
+    "at": "2026-11-29T20:45:51+00:00",
+    "title": "The Java tester continues a valid dry detour past a stair",
+    "body": "The old route kept returning to the same obstruction before adoption. The captured-terrain regression passed with 91dfe79 when the controller stayed on the connected dry detour. Patched native traversal was pending.",
+    "area": "Test harness",
+    "verification": "Automated regression",
+    "platforms": [
+      "Project"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7262338686"
+  },
+  {
+    "key": "java-camp-recall-footing",
+    "at": "2026-11-29T19:30:39+00:00",
+    "title": "The Java tester recalls Mushroom from supported footing",
+    "body": "The old controller failed the saved stone-phase replay. The patched native Mac client found a lower stance with line of sight, recalled the original dog at 2.55 blocks with normal Use, and saved the iron checkpoint.",
+    "area": "Test harness",
+    "verification": "Saved-world replay",
+    "platforms": [
+      "Mac · Java"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7261336229"
+  },
+  {
+    "key": "java-wounded-dog-river-escape",
+    "at": "2026-11-29T17:39:20+00:00",
+    "title": "An injured Mushroom can retreat to a dry Java river bank",
+    "body": "The stationary-archer fixture reproduced the failed retreat on the old mod. Patched Java preserved the wounded dog’s identity and ownership while he reached the dry bank. Both supported Java suites passed.",
+    "area": "Game and pack",
+    "verification": "Staged game test",
+    "platforms": [
+      "Mac · Java"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7259860639"
+  },
+  {
+    "key": "java-melee-through-wall",
+    "at": "2026-11-29T17:25:24+00:00",
+    "title": "A skeleton behind a wall no longer interrupts mining",
+    "body": "The native Mac bridge previously aborted mining after one tick with the skeleton occluded. The patched bridge let the player finish behind the wall and still interrupted mining once the skeleton became visible.",
+    "area": "Test harness",
+    "verification": "Staged game test",
+    "platforms": [
+      "Mac · Java"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7259678729"
+  },
+  {
+    "key": "java-boat-false-landing",
+    "at": "2026-11-29T16:43:27+00:00",
+    "title": "The Java tester verifies dry support after leaving a boat",
+    "body": "The old controller accepted a point that had water underneath. The focused regression and native Mac overlay moved the same player from the false landing to verified dry netherrack without damage.",
+    "area": "Test harness",
+    "verification": "Saved-world replay",
+    "platforms": [
+      "Mac · Java"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7259127367"
+  },
+  {
+    "key": "java-furnace-blocked-by-leaves",
+    "at": "2026-11-29T08:00:37+00:00",
+    "title": "The Java tester clears a blocked furnace before packing it",
+    "body": "The old aim hit the spruce leaves above the furnace. The exact Windows save replay cleared the leaves, mined the furnace normally, and verified it arrived in the player inventory.",
+    "area": "Test harness",
+    "verification": "Saved-world replay",
+    "platforms": [
+      "Windows · Java"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7252826723"
+  },
+  {
+    "key": "java-feed-and-exit-quarry",
+    "at": "2026-11-29T00:20:21+00:00",
+    "title": "The Java tester climbs back out after feeding Mushroom in the quarry",
+    "body": "The old native Mac fixture fed the dog but started for camp below the quarry entrance. The patched fixture consumed the meal, raised the original dog’s health, climbed both recorded stairs, and verified both at camp.",
+    "area": "Test harness",
+    "verification": "Staged game test",
+    "platforms": [
+      "Mac · Java"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7248042937"
+  },
+  {
+    "key": "harness-persist-failure-first",
+    "at": "2026-11-28T22:06:04+00:00",
+    "title": "Playtest reports preserve failures before cleanup or capture",
+    "body": "The previous on-disk report stayed running if evidence or cleanup was interrupted. The focused regression checks that the original failure is written before either step.",
+    "area": "Test harness",
+    "verification": "Automated regression",
+    "platforms": [
+      "Project"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/pull/165"
+  },
+  {
+    "key": "java-reconsider-stationary-sheep",
+    "at": "2026-11-28T20:39:59+00:00",
+    "title": "The Java tester can reconsider a stationary sheep after getting closer",
+    "body": "The focused test reproduced sheep being permanently deferred even after the player approached by another route. It passed on bd4641a. A native reapproach still needed verification.",
+    "area": "Test harness",
+    "verification": "Automated regression",
+    "platforms": [
+      "Project"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7245451538"
+  },
+  {
+    "key": "bedrock-precamp-retreat",
+    "at": "2026-11-28T20:28:08+00:00",
+    "title": "An injured Mushroom retreats before he owns a Camp Mat",
+    "body": "Baseline Bedrock failed to leave the staged zombie after a hit. The official server on 4338adb verified retreat before camp ownership, a second threat response, and ordinary behavior after the owner returned.",
+    "area": "Game and pack",
+    "verification": "Staged game test",
+    "platforms": [
+      "Bedrock server"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7245307768"
+  },
+  {
+    "key": "java-zombie-rescue-deadlock",
+    "at": "2026-11-28T14:22:04+00:00",
+    "title": "The Java tester closes distance to rescue Mushroom from a zombie",
+    "body": "The old native Mac controller stalled on the first interrupt. The patched fixture made a bounded approach, credited the kill to the player, and kept the same injured dog alive with the same owner.",
+    "area": "Test harness",
+    "verification": "Staged game test",
+    "platforms": [
+      "Mac · Java"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7240615377"
+  },
+  {
+    "key": "java-drop-and-overhang-footing",
+    "at": "2026-11-28T14:22:04+00:00",
+    "title": "Mushroom brakes at unsupported Java ledges",
+    "body": "Native fixtures reproduced a cliff stride and a nearby overhang being mistaken for support. The corrected path brakes, preserves health and identity, and lets the same dog rejoin after the safe route is widened.",
+    "area": "Game and pack",
+    "verification": "Staged game test",
+    "platforms": [
+      "Mac · Java"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7240615377"
+  },
+  {
+    "key": "bedrock-native-end-exit-dog",
+    "at": "2026-11-27T20:21:29+00:00",
+    "title": "Mushroom remains available after the Bedrock End exit",
+    "body": "The original dog’s entity became unavailable after a successful exit on the failing seed. Warming the destination made the same staged seed pass. The official Windows VM client separately verified the owned dog after the End exit and local reopen.",
+    "area": "Game and pack",
+    "verification": "Staged game test",
+    "platforms": [
+      "Bedrock server",
+      "Windows · Bedrock"
+    ],
+    "source": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7227423588",
+    "evidence": {
+      "Windows · Bedrock": "https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7228847982"
+    }
+  }
+]

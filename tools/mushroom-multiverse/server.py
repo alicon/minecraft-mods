@@ -1,0 +1,189 @@
+import argparse
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+from urllib.parse import parse_qs, urlsplit
+
+from access_origin import Access
+from audit import ROOT, SOURCE, bug_counts, connect, decode, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
+from timeline_data import PLATFORMS, timeline_window
+
+WEB = SOURCE/"web"
+TOKEN = ROOT/"lan-token"
+STATIC = {"": "index.html","app.js":"app.js","style.css":"style.css","swimlanes.js":"swimlanes.js",
+          "media/treat-truce.jpg":"media/treat-truce.jpg",
+          "media/last-walk-home.jpg":"media/last-walk-home.jpg",
+          "media/tiny-barrel-roll.jpg":"media/tiny-barrel-roll.jpg"}
+
+def overview(db):
+    meta = dict(db.execute("SELECT key,value FROM metadata").fetchall())
+    count = dict(db.execute("SELECT kind,count(*) FROM records GROUP BY kind").fetchall())
+    queue = db.execute("SELECT count(*) FROM feedback WHERE parent IS NULL AND state='open'").fetchone()[0]
+    lanes = []
+    for platform in PLATFORMS:
+        runs = records(db,kind="run",platform=platform,limit=7)["items"]
+        latest = [decode(row) for row in db.execute(
+            """SELECT * FROM records WHERE platform=? AND kind IN ('evidence','screenshot')
+               ORDER BY at DESC LIMIT 4""",(platform,))]
+        lanes.append({"name":platform,"runs":runs,"latest":latest})
+    featured = []
+    for title in ("East nether covered frontier","Protected bastion barter","Windows jev native failure","Look right"):
+        row = db.execute("SELECT * FROM records WHERE kind='screenshot' AND title=? ORDER BY at DESC LIMIT 1",(title,)).fetchone()
+        if row:
+            featured.append(decode(row))
+    return {"counts":count,"last_sync":meta.get("last_sync"),"warnings":json.loads(meta.get("warnings","[]")),
+            "lanes":lanes,"open_questions":queue,"featured":featured,"bugs":bug_counts(db)}
+
+class AuditHTTP(BaseHTTPRequestHandler):
+    server_version = "MushroomMultiverse"
+    sys_version = ""
+
+    def log_message(self, fmt, *args):
+        # Access link is a bearer secret. Do not log the requested URL.
+        return
+
+    def response(self, code, mime, length, *, download=None):
+        self.send_response(code)
+        self.send_header("Content-Type",mime)
+        self.send_header("Content-Length",str(length))
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("X-Frame-Options","DENY")
+        self.send_header("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+        if download:
+            self.send_header("Content-Disposition",f'attachment; filename="{download}"')
+        self.end_headers()
+
+    def json(self, value, code=200, download=None):
+        output = json.dumps(value,ensure_ascii=False).encode()
+        self.response(code,"application/json; charset=utf-8",len(output),download=download)
+        self.wfile.write(output)
+
+    def file(self, path):
+        if not path.is_file():
+            self.json({"error":"File unavailable"},404)
+            return
+        mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        self.response(200,mime,path.stat().st_size)
+        with path.open("rb") as stream:
+            shutil.copyfileobj(stream,self.wfile)
+
+    def route(self):
+        parsed = urlsplit(self.path)
+        if self.server.cloudflare:
+            if not self.server.cloudflare.allows(self.headers.get("Host"),self.headers.get("Cf-Access-Jwt-Assertion")):
+                self.json({"error":"Cloudflare Access authentication required."},403)
+                return None,{}
+            return parsed.path.lstrip("/"),parse_qs(parsed.query,keep_blank_values=True)
+        candidate, trailing, route = parsed.path.lstrip("/").partition("/")
+        if not hmac.compare_digest(candidate.encode(),self.server.access.encode()):
+            self.json({"error":"Open your private Mushroom Multiverse link."},404)
+            return None,{}
+        if not trailing and self.command == "GET":
+            self.send_response(302)
+            self.send_header("Location","/"+candidate+"/")
+            self.send_header("Cache-Control","no-store")
+            self.send_header("Referrer-Policy","no-referrer")
+            self.end_headers()
+            return None,{}
+        return route,parse_qs(parsed.query,keep_blank_values=True)
+
+    def do_GET(self):
+        route,query = self.route()
+        if route is None:
+            return
+        if route in STATIC:
+            self.file(WEB/STATIC[route])
+            return
+        if re.fullmatch(r"assets/[a-f0-9]{32}\.(png|jpe?g|webp)",route):
+            self.file(ROOT/route)
+            return
+        if not route.startswith("api/"):
+            self.json({"error":"Route unavailable"},404)
+            return
+        fields = {key:values[0] for key,values in query.items()}
+        with connect() as db:
+            if route == "api/overview":
+                result = overview(db)
+            elif route == "api/timeline":
+                try:
+                    result = timeline_window(db,focus=int(fields["focus"]) if fields.get("focus") else None,
+                                             minutes=int(fields.get("minutes",120)))
+                except (ValueError, OverflowError):
+                    self.json({"error":"Invalid timeline window."},400)
+                    return
+            elif route == "api/records":
+                filters = {name:fields.get(name,"")[:240] for name in ("q","kind","platform","run")}
+                try:
+                    offset = max(0,min(100_000,int(fields.get("offset","0"))))
+                except ValueError:
+                    offset = 0
+                result = records(db,**filters,offset=offset,oldest=fields.get("order")=="oldest")
+            elif route.startswith("api/record/"):
+                result = detail(db,route.rsplit("/",1)[-1])
+                if result is None:
+                    self.json({"error":"Record unavailable"},404)
+                    return
+            elif route == "api/feedback":
+                result = review_queue(db,fields.get("q",""))
+            elif route == "api/export":
+                result = export_audit(db)
+                self.json(result,download="mushroom-multiverse-audit.json")
+                return
+            else:
+                self.json({"error":"Route unavailable"},404)
+                return
+        self.json(result)
+
+    def do_POST(self):
+        route,_ = self.route()
+        if route not in {"api/feedback","api/feedback/resolve"}:
+            if route is not None:
+                self.json({"error":"Route unavailable"},404)
+            return
+        if self.headers.get_content_type() != "application/json" or self.headers.get("X-Multiverse") != "review":
+            self.json({"error":"Invalid review request"},400)
+            return
+        try:
+            size = int(self.headers.get("Content-Length","0"))
+            if not 0<size<=20000:
+                raise ValueError("Feedback exceeds the request limit.")
+            data = json.loads(self.rfile.read(size))
+            with connect() as db:
+                if route.endswith("resolve"):
+                    result = resolve_feedback(db,data["id"],data["state"])
+                else:
+                    result = submit_feedback(db,key=data["key"],kind=data["kind"],body=data["body"],
+                                             author=data.get("author","Abel"),role="human",parent=data.get("parent"))
+        except (TypeError,ValueError,KeyError) as error:
+            self.json({"error":str(error)},400)
+            return
+        self.json(result,201)
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--bind",default="127.0.0.1")
+    parser.add_argument("--port",type=int,default=8764)
+    parser.add_argument("--cloudflare",nargs=4,metavar=("HOST","TEAM","AUD","EMAIL"))
+    args = parser.parse_args()
+    if args.cloudflare and args.bind != "127.0.0.1":
+        parser.error("The Cloudflare origin must bind to loopback.")
+    initialize()
+    if not TOKEN.exists():
+        TOKEN.write_text(secrets.token_urlsafe(24)+"\n")
+    with ThreadingHTTPServer((args.bind,args.port),AuditHTTP) as server:
+        server.access = TOKEN.read_text().strip()
+        server.cloudflare = Access(*args.cloudflare) if args.cloudflare else None
+        print(f"Mushroom Multiverse listening on {args.bind}:{args.port}",flush=True)
+        server.serve_forever()
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,95 @@
+# Mushroom Multiverse
+
+A Mac-hosted audit and review hub for the Mushroom expedition. The site reads a SQLite database and serves a curated copy of captured gameplay images. No installer or frontend package manager is required.
+
+## Data and coverage
+
+- The timeline marks verified expedition attempts as Main quests. The percent is
+  the position on the ordered campaign milestones. Hover or focus a run to see
+  its starting checkpoint, deepest verified checkpoint, and advancement in that
+  attempt. A recovery drill or focused test is a Side quest with its objective.
+- The bug list counts distinct fixes and links to each platform’s verification.
+  Evidence can come from a saved-world replay, a staged game test, or a focused
+  automated regression. Use `Project` for harness-only checks and
+  `Bedrock server` for dedicated-server checks. A passing platform-specific
+  replay can add platform coverage to an existing fix.
+- For new fixes, a checkpoint comment by the repository owner on an imported
+  issue can include a fenced `multiverse-fix` JSON object with `key`, `title`,
+  `body`, `area` (`Game and pack` or `Test harness`), `verification`, and
+  `platforms`. Keep the same key for subsequent platform checks. The comment
+  should describe the failing case, tested change, and passing result. The
+  importer links the fix directly to that comment. Historical checks can also
+  be registered in `verified_fixes.json`.
+
+- The importer checks available Mac playtest reports, the exported Mac, Windows and Switch checkpoints, the expedition branch history, and issues #147, #148, #158 and #166 every five minutes.
+- The first import includes the local harness history from July. When the macOS background job cannot access the Documents checkout, it refreshes recent commits from the published expedition branch and keeps imported records.
+- The audit keeps previously imported records when a temporary run directory disappears. A run record may represent an archived report. Reopen counts are restore markers and repeated-message counts show identical narration inside the sampled log tail. Related attempts use the original dog identity in available save and restore manifests. These indicators are evidence for review and can be incomplete.
+- The lessons records cite their underlying evidence. Add review questions, observations and suggestions to an evidence record. Replies and resolution state share the same database. Export searchable records and reviews as JSON from the site footer. Back up the SQLite database with the SQLite backup command and copy the assets directory to retain the screenshot files.
+- The dashboard displays worker checkpoint times. A reported ready state records what the worker saw at that time.
+
+## Local service
+
+The LaunchAgents are `com.alicon.mushroom-multiverse-web` and `com.alicon.mushroom-multiverse-import`. The web service listens on port 8764. The access path is stored in `lan-token`. Keep that link private. The Mac must be awake and logged in. Use the Mac's Tailscale address on the same tailnet or its LAN address on the same Wi-Fi. This version uses a private access link and display names for feedback.
+
+## MCP
+
+Connect a local stdio MCP client with command `/usr/bin/python3` and one argument containing the full path to `mcp.py` in this directory. The server supports `search_audit`, `get_record`, `list_reviews`, and `add_feedback`. Agent contributions are labeled and stored in the same review queue as browser submissions. The web server exposes the dashboard, and local agent clients launch the stdio integration directly.
+
+Example client configuration:
+
+```json
+{
+  "mcpServers": {
+    "mushroom-multiverse": {
+      "command": "/usr/bin/python3",
+      "args": ["/Users/abellicon/Library/Application Support/MushroomQA/multiverse/mcp.py"]
+    }
+  }
+}
+```
+
+## Private HTTPS
+
+`https://mushroommultiverse.com` uses Cloudflare Access and the `mushroom-multiverse-mac` tunnel. Access allows only the configured owner email. The tunnel points at port 8765 on the Mac loopback address and validates the app-specific Access JWT. The origin independently checks the JWT signature, audience, issuer, expiration, hostname, and email. The tunnel credential is in the login Keychain under `com.alicon.mushroom-multiverse-tunnel`.
+
+The Cloudflare-facing jobs are `com.alicon.mushroom-multiverse-origin` and `com.alicon.mushroom-multiverse-tunnel`. To disconnect the domain, remove the published application route for this tunnel in Cloudflare. The port 8764 local access link continues to work independently.
+
+## Timeline and deployment
+
+The timeline opens at the current time. Expand any combination of test types.
+Hover or focus a row for the full run ID, objective, and milestone details.
+Switch stays expanded. Scroll left or use Earlier to inspect previous runs,
+then use Live to follow new samples again. Captures and failures open their
+evidence and review thread.
+
+The Mac and Windows Java sampler records observations about every 45 seconds.
+Active play comes from recent movement or a successful gameplay action. An
+explicit QA hold takes precedence. A running client with no recent gameplay is
+reported as stalled after the two-minute observation window. Live status expires
+after 150 seconds without a sample. Mac Bedrock and Switch use imported evidence
+and live sampling. The Switch harness publishes the latest observed console
+state under `MushroomQA/switch-session.json` as it saves its evidence. The
+sampler accepts it while the matching process holds the rig lock. Observations
+expire after two minutes. A lock or controller connection alone displays
+**Rig in use**. **Starting** requires a recent connecting or loading screen.
+An assisted Mac Java run can publish `MushroomQA/assisted-java-session.json` with
+its exact Minecraft `profile` path, `run` ID, `observed_at` time, verified
+campaign phase as `verified_phase`, and a short `observation` and `objective`.
+The live row stays visible while that profile’s Java client is running.
+
+The HTTP API and stdio MCP share timeline, audit search, record, screenshot,
+feedback and export operations. Timeline accepts an optional Unix timestamp
+`focus` and a window in `minutes`. Use `get_timeline` through MCP for the same
+window, `get_overview` for totals, `get_screenshot` for image content,
+`set_review_state` to resolve or reopen a thread, and `export_audit` to write
+the audit JSON to a private temporary file.
+
+The QA harness source lives here. On the Mac, copy the Python modules,
+`lessons.json` and `web/` into
+`~/Library/Application Support/MushroomQA/multiverse`. That runtime copy lets
+the LaunchAgents read the code without requiring Documents folder access.
+Keep the audit database, captures and local access configuration in the
+runtime directory. `MUSHROOM_MULTIVERSE_STATE` selects a different state
+directory for local tests. On upgrade, restart the web and origin jobs.
+Schedule `telemetry.py` as `com.alicon.mushroom-multiverse-telemetry` with
+`StartInterval` of 45 seconds and the same runtime copy as the web job.
