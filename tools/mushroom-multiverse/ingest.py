@@ -74,17 +74,23 @@ def marked(db, source, stamp):
     db.execute("INSERT OR REPLACE INTO imports VALUES (?,?)",(source,stamp))
     return False
 
-def reports():
+def qa_workspaces(tmp_root):
+    for pattern in ("mushroom-*", "issue158-*"):
+        for base in Path(tmp_root).glob(pattern):
+            if not base.is_dir() or base.is_symlink():
+                continue
+            yield base
+            with suppress(OSError):
+                yield from (sub for sub in base.iterdir() if sub.is_dir() and not sub.is_symlink())
+
+def reports(tmp_root=Path("/private/tmp")):
     locations = {
         REPO/"build/playtest-reports",
         PROJECT/"minecraft-mods-git/build/playtest-reports",
         PROJECT/"minecraft-mods-bedrock-realm-expedition/build/playtest-reports",
     }
-    for base in Path("/private/tmp").glob("mushroom-*"):
-        if base.is_dir():
-            locations.update(parent/"build/playtest-reports" for parent in (base,base/"native",base/"worktree"))
-    for entry in (Path("/private/tmp")/"mushroom-158-shelf-analysis").glob("mac-*"):
-        locations.add(entry/"build/playtest-reports")
+    for base in qa_workspaces(tmp_root):
+        locations.update(parent/"build/playtest-reports" for parent in (base, base/"checkout", base/"native", base/"worktree"))
     for location in sorted(locations):
         with suppress(OSError):
             for path in location.iterdir():
@@ -447,6 +453,37 @@ def import_fix_receipts(db, comment):
                 write_verified_fix(db, dict(item, platforms=[platform],
                     at=timestamp(comment["createdAt"],now()), source=comment["url"]))
 
+def import_gamedir_workspaces(db, tmp_root=Path("/private/tmp")):
+    for workspace in qa_workspaces(tmp_root):
+        profile = workspace / "profile"
+        if not (profile / "saves").is_dir() or profile.is_symlink():
+            continue
+        run = workspace.name
+        traces = sorted(workspace.glob("*.jsonl"))
+        snaps = sorted(profile.glob("screenshots/*.png")) + sorted(profile.glob("saves/*/icon.png"))
+        markers = [workspace / "game.log", workspace / "reopen-verified.json", *traces, *snaps]
+        stamp = "ws1:" + modified(markers)
+        if marked(db, f"workspace:{workspace}", stamp):
+            continue
+        at = file_time(traces[-1]) if traces else file_time(profile)
+        source = GITHUB + "/issues/158"
+        cover = ""
+        for snap in snaps[:6]:
+            cover = add_image(db, snap, "Mac · Java", run, source) or cover
+        highlights = []
+        for trace in traces[-4:]:
+            for line in tail(trace, 24000).splitlines()[-6:]:
+                with suppress(ValueError):
+                    row = json.loads(line)
+                    if isinstance(row, dict) and row.get("action"):
+                        observation = row.get("observation")
+                        pos = row.get("pos") or (observation.get("position") if isinstance(observation, dict) else None)
+                        highlights.append(clean(f"{row.get('action')} {pos or ''}".strip(), 200))
+        body = "\n".join(highlights[-8:]) or "Native Mac runClient session."
+        existing = db.execute("SELECT meta FROM records WHERE id=?", (identity("run", run),)).fetchone()
+        meta = json.loads(existing[0]) if existing and existing[0] else {"mode": "Assisted", "stage": "expedition"}
+        put(db, identity("run", run), "run", at, "Mac · Java", run, body, run, source, cover, meta)
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
@@ -462,6 +499,7 @@ def main():
                 errors.append(str(error))
         db.execute("""UPDATE records SET kind='event' WHERE kind='rewind'
                     AND title NOT IN ('Checkpoint reopened','Worker verified a checkpoint reopen')""")
+        import_gamedir_workspaces(db)
         import_workers(db)
         import_switch_reports(db)
         import_lessons(db)

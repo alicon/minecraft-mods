@@ -119,7 +119,7 @@ class PoolSupervisorTest(unittest.TestCase):
             self.assertIsNone(pool.launch_priority_checkpoint(
                 requested, "2116ec8", [newer], ledger, 29501, host="mac"))
             self.assertEqual(pool.launch_priority_checkpoint(
-                requested, "2116ec8", [old, newer], ledger, 29502, host="mac"), launch)
+                requested, "2116ec8", [old, newer], ledger, 29502, host="mac"), {**launch, "milestone": "iron-pickaxe"})
             self.assertIsNone(pool.launch_priority_checkpoint(
                 requested, "2116ec8", [old, newer], pool.load_ledger(), 29503, host="mac"))
             spawn.assert_called_once_with("2116ec8", "rules", 29502, "11",
@@ -208,6 +208,61 @@ class PoolSupervisorTest(unittest.TestCase):
                 sent_script = ssh_run.call_args.kwargs["input"]
                 self.assertIn("$worker = & {", sent_script)
                 self.assertIn("# windows-quest-marker", sent_script)
+
+    def test_steady_state_turnover_refills_frontier_when_all_live_ratchets_are_mid_tier(self):
+        revision = "e2170e8"
+        frontier_cp = {"name": "cp-fb", "seed": "101", "dog": "fb-dog", "phase": "iron",
+                       "earnedIronPickaxe": True, "hasWaterBucket": True, "dir": "fb-save", "mtime": 10}
+        mid_cp = {"name": "cp-ih", "seed": "202", "dog": "ih-dog", "phase": "iron",
+                  "firstIronHome": True, "dir": "ih-save", "mtime": 20}
+        windows = {"free_gib": 16, "commit_headroom_gib": 20, "latest_revision": revision,
+                   "active_count": 4, "starting_count": 0, "ratchet_live": 4, "frontier_live": 0,
+                   "next_port": 28820, "checkpoints": [frontier_cp, mid_cp]}
+        mac = {"avail_gib": 0, "memory_pressure": 4}
+        config = {"windows_target_active": 6, "ratchet_slots": 5, "windows_max_launches_per_tick": 1}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(pool, BEAST_DIR=root, LOCK_PATH=root / "lock", STATE_PATH=root / "state",
+                                HISTORY_PATH=root / "ledger"), \
+                    patch.object(pool, "inspect_and_reap_mac", return_value=mac), \
+                    patch.object(pool, "inspect_and_reap_windows", return_value=windows), \
+                    patch.object(pool, "load_config", return_value=config), \
+                    patch.object(pool, "spawn_windows_client", return_value={"port": 28820}) as spawn, \
+                    patch.object(pool, "refresh_windows_checkpoint"), redirect_stdout(io.StringIO()):
+                pool.main()
+            spawn.assert_called_once()
+            self.assertEqual(spawn.call_args.kwargs["promoted_cp"]["dir"], "fb-save")
+
+    def test_harvest_rewind_memory_counts_non_advancing_runs_without_failed_zones_across_hosts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            mac_pool = Path(directory)
+            worker = mac_pool / "mushroom-pool-e2170e8-client-29550"
+            cp_dir = worker / "build/playtest-reports/promoted-seed/campaign-checkpoint-1"
+            cp_dir.mkdir(parents=True)
+            (cp_dir / "restore.json").write_text(json.dumps({
+                "dog": "mac-dog", "seed": "55",
+                "campaign": {"stage": "expedition", "phase": "iron", "earnedIronPickaxe": True},
+                "inventory": {"slots": [{"id": "minecraft:water_bucket", "count": 1}]},
+            }))
+            (cp_dir / "rewind-memory.json").write_text(json.dumps({"attempts": 2, "failedZones": []}))
+            ledger = {}
+            with patch.object(pool, "MAC_POOL_ROOT", mac_pool), \
+                    patch.object(pool, "mac_runner_is_live", return_value=False):
+                pool.harvest_mac_rewind_memory(ledger, "e2170e8")
+            self.assertEqual(ledger["checkpoint_memory"]["mac-dog:filled-bucket"]["non_advancing_runs"], 1)
+
+            win_outcomes = [{
+                "worker_id": "expedition-e2170e8-client-28801",
+                "dog": "win-dog",
+                "milestone": "filled-bucket",
+                "failed_zones": [[12, 64, -30]],
+                "advanced": False,
+                "finished": True,
+            }]
+            pool.harvest_windows_rewind_memory(ledger, win_outcomes)
+            pool.harvest_windows_rewind_memory(ledger, win_outcomes)
+            self.assertEqual(ledger["checkpoint_memory"]["win-dog:filled-bucket"]["non_advancing_runs"], 1)
+            self.assertEqual(pool.shared_failed_zones(ledger, "win-dog:filled-bucket"), [[12, 64, -30]])
 
 
 if __name__ == "__main__":

@@ -339,6 +339,71 @@ class TimelineTest(unittest.TestCase):
         quest = runs["switch-ratchet-iron"][3]
         self.assertEqual((quest["kind"], quest["start"], quest["index"], quest["advanced"]), ("main", 4, 6, 2))
 
+    def test_dashboard_health_reconciles_live_rows_and_detects_stale_imports(self):
+        from audit import connect
+        from health import dashboard_health
+        from timeline_data import PLATFORMS, SAMPLE_TTL
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "qa.sqlite3"
+            with connect(str(path)) as db:
+                db.executescript(SCHEMA)
+                db.executemany("INSERT INTO metadata VALUES (?,?)",
+                               [(f"telemetry:{platform}", str(NOW)) for platform in PLATFORMS])
+                db.execute("INSERT INTO metadata VALUES ('last_sync',?)", (stamp(NOW - 720),))
+                db.executemany("INSERT INTO activity VALUES (?,?,?,?,?,?)", [
+                    ("Mac · Java", "live", NOW, NOW, "held", ""),
+                    ("Mac · Java", "old", NOW - SAMPLE_TTL - 1, NOW - 720, "active", ""),
+                    ("Mac · Java", "ended", NOW - 5, NOW - 720, "active", ""),
+                    ("Mac · Java", "ended", NOW, NOW - 720, "ended", ""),
+                ])
+            result = dashboard_health(path, NOW, expected_mac_java=2)
+        self.assertEqual(result["live_by_platform"], {"Mac · Java": {"held": 1}})
+        self.assertEqual(result["alerts"], ["multiverse_import_stale", "multiverse_mac_java_mismatch"])
+
+    def test_classify_treats_freshly_booted_client_within_grace_window_as_starting(self):
+        self.assertEqual(classify("ready", 0, NOW, began=NOW - 45)[0], "starting")
+        self.assertEqual(classify("ready", 0, NOW, began=NOW - 130)[0], "no_progress")
+
+    def test_mac_clients_discovers_unregistered_gamedir_runclient_and_custom_jsonl_movement(self):
+        from telemetry import mac_clients
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            active_ws = root / "issue158-ranged-loot-restore.wKj9PIoh"
+            (active_ws / "profile" / "saves" / "Codex Expedition Survival").mkdir(parents=True)
+            (active_ws / "reopen-verified.json").write_text(json.dumps({"dimension": "minecraft:the_nether"}))
+            trace_file = active_ws / "bastion-home-for-bow.jsonl"
+            trace_file.write_text(
+                json.dumps({"at": stamp(NOW - 10), "action": "return_to_portal", "pos": [15, 60, 0], "tick": 100}) + "\n" +
+                json.dumps({"at": stamp(NOW - 5), "action": "return_to_portal", "pos": [14, 61, 0], "tick": 120}) + "\n"
+            )
+            os.utime(trace_file, (NOW - 5, NOW - 5))
+            paused_ws = root / "native-portal-lava-reproduction"
+            (paused_ws / "profile" / "saves" / "Codex Expedition Survival").mkdir(parents=True)
+            ps_out = (
+                f"S /opt/jdk/bin/java -Dfabric.dli.main=net.fabricmc.loader.impl.launch.knot.KnotClient --gameDir {active_ws / 'profile'} --quickPlaySingleplayer Codex\n"
+                f"T /opt/jdk/bin/java -Dfabric.dli.main=net.fabricmc.loader.impl.launch.knot.KnotClient --gameDir {paused_ws / 'profile'} --quickPlaySingleplayer Codex\n"
+            )
+            with patch("telemetry.subprocess.run") as ps_mock, \
+                    patch("telemetry.QA_HOME", root / "empty-qa"):
+                ps_mock.return_value.stdout = ps_out
+                runs, complete = mac_clients(NOW)
+            self.assertTrue(complete)
+            self.assertIn("issue158-ranged-loot-restore.wKj9PIoh", runs)
+            self.assertEqual(runs["issue158-ranged-loot-restore.wKj9PIoh"][1], "active")
+            self.assertEqual(runs["issue158-ranged-loot-restore.wKj9PIoh"][3]["index"], 7)
+            self.assertEqual(runs["native-portal-lava-reproduction"][1], "held")
+
+    def test_reports_discovers_issue158_and_nested_checkout_playtest_reports(self):
+        from ingest import reports
+        with TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            r1 = tmp / "issue158-ranged.abc" / "checkout" / "build" / "playtest-reports" / "expedition-survival.one"
+            r2 = tmp / "mushroom-28799.xyz" / "sub" / "checkout" / "build" / "playtest-reports" / "expedition-survival.two"
+            r1.mkdir(parents=True)
+            r2.mkdir(parents=True)
+            found = {p.name for p in reports(tmp_root=tmp)}
+            self.assertTrue({"expedition-survival.one", "expedition-survival.two"}.issubset(found))
+
 
 if __name__ == "__main__":
     unittest.main()

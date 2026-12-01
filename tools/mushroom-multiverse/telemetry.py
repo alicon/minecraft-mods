@@ -50,7 +50,9 @@ def lines(path):
     for line in tail(path, 180_000).splitlines():
         if line.startswith("{"):
             with suppress(ValueError):
-                yield json.loads(line)
+                row = json.loads(line)
+                if isinstance(row, dict):
+                    yield row
 
 def last_gameplay(log, actions=()):
     seen = 0
@@ -66,8 +68,16 @@ def last_gameplay(log, actions=()):
                     seen = max(seen, epoch(at))
                 position = current
     position = None
+    trace_position = None
     for row in actions:
         result = row.get("observation") or {}
+        if isinstance(row.get("pos"), list) and len(row["pos"]) == 3:
+            axes = row["pos"]
+            if all(isinstance(axis, (int, float)) and math.isfinite(axis) for axis in axes):
+                current = tuple(math.floor(axis) for axis in axes)
+                if trace_position is not None and current != trace_position:
+                    seen = max(seen, epoch(row.get("at")))
+                trace_position = current
         if not isinstance(result,dict) or not row.get("ok"):
             continue
         action = row.get("action")
@@ -119,15 +129,17 @@ def stationary_activity(actions, sampled):
             current = at, "Sleeping in a bed"
     return current
 
-def classify(status, play, sampled, trace_age=None, stationary=None):
+def classify(status, play, sampled, trace_age=None, stationary=None, began=0):
     if status == "held":
         return "held", "Client running · QA hold"
     if status in {"starting","resuming"}:
         return "starting", "Client online · waiting for gameplay"
     if stationary and stationary[0] >= play:
         return "stationary", stationary[1]
-    if play and sampled - play <= PLAY_IDLE:
+    if play and 0 <= sampled - play <= PLAY_IDLE:
         return "active", "Gameplay observed in the last two minutes"
+    if not play and began and 0 <= sampled - began < PLAY_IDLE:
+        return "starting", "Client online · beginning first actions"
     if isinstance(trace_age,(int,float)) and trace_age >= CONTROLLER_SILENT:
         return "attention", "Controller trace silent for five minutes or more · check the worker"
     return "no_progress", "Client running · no movement or successful gameplay action observed in two minutes"
@@ -137,30 +149,88 @@ def first_stamp(log):
         return epoch(match[1])
     return 0
 
+GAMEDIR_JAVA = re.compile(
+    r"^\s*([A-Z])[^ ]*\s+/.+?/bin/java(?=\s).*?\bKnotClient\b.*?\s--gameDir\s+(.+?)(?=\s+--[a-zA-Z]|\s*$)"
+)
+
+def infer_workspace_phase(workspace, recent_log=""):
+    blob = workspace.name.lower() + "\n" + recent_log[:6000].lower()
+    for candidate in ("reopen-verified.json", "disk-companion.json"):
+        data = read_json(workspace / candidate)
+        if isinstance(data, dict):
+            dim = str(data.get("dimension") or "")
+            if "the_end" in dim:
+                return "end-surface"
+            if "the_nether" in dim:
+                return "nether"
+    if any(token in blob for token in ("the_nether", "bastion", "fortress", "nether-resume", "wither")):
+        return "nether"
+    if "portal" in blob:
+        return "portal-site"
+    return "iron"
+
 def assisted_java_client(processes, sampled):
+    results = {}
+    matched_profiles = set()
     session = read_json(QA_HOME/"assisted-java-session.json")
-    if not isinstance(session, dict):
-        return {}
-    profile, run = session.get("profile"), session.get("run")
-    if not isinstance(profile,str) or not profile or not isinstance(run,str) or not run:
-        return {}
-    command = re.compile(r"^\s*([A-Z])[^ ]*\s+/.+?/bin/java(?=\s).*?\s--gameDir\s+"
-                         + re.escape(profile) + r"(?=\s|$)")
-    process = next((match for line in processes if (match := command.search(line))),None)
-    if not process:
-        return {}
-    observed = epoch(session.get("observed_at"))
-    if not 0 < observed <= sampled:
-        return {}
-    quest = describe({"stage":"expedition"}, saved=[
-        {"stage":"expedition", "phase":session.get("verified_phase")},
-    ])
-    quest.update(mode="assisted", objective=clean(session.get("objective") or quest["objective"],180))
-    if process[1] == "T":
-        reason = clean(session.get("paused_observation") or "Assisted client paused",130)
-        return {run: (observed,"held",reason,quest)}
-    reason = clean(session.get("observation") or "Assisted session open",130)
-    return {run: (observed,"assisted",reason,quest)}
+    if isinstance(session, dict):
+        profile, run = session.get("profile"), session.get("run")
+        if isinstance(profile, str) and profile and isinstance(run, str) and run:
+            command = re.compile(r"^\s*([A-Z])[^ ]*\s+/.+?/bin/java(?=\s).*?\s--gameDir\s+"
+                                 + re.escape(profile) + r"(?=\s|$)")
+            process = next((match for line in processes if (match := command.search(line))), None)
+            observed = epoch(session.get("observed_at"))
+            if process and 0 < observed <= sampled:
+                matched_profiles.add(profile)
+                quest = describe({"stage": "expedition"}, saved=[
+                    {"stage": "expedition", "phase": session.get("verified_phase")},
+                ])
+                quest.update(mode="assisted", objective=clean(session.get("objective") or quest["objective"], 180))
+                if process[1] == "T":
+                    reason = clean(session.get("paused_observation") or "Assisted client paused", 130)
+                    results[run] = (observed, "held", reason, quest)
+                else:
+                    reason = clean(session.get("observation") or "Assisted session open", 130)
+                    results[run] = (observed, "assisted", reason, quest)
+
+    for line in processes:
+        if "-Dmushroom.expedition.survivalTest=true" in line:
+            continue
+        match = GAMEDIR_JAVA.search(line)
+        if not match:
+            continue
+        proc_state, profile_raw = match.group(1), match.group(2).strip()
+        if profile_raw in matched_profiles:
+            continue
+        profile = Path(profile_raw)
+        if not profile.is_absolute() or not (profile / "saves").is_dir():
+            continue
+        workspace = profile.parent
+        run = workspace.name if workspace.name not in {"", "tmp"} else profile.name
+        trace_times = []
+        for trace in workspace.glob("*.jsonl"):
+            with suppress(OSError):
+                trace_times.append((trace, int(trace.stat().st_mtime)))
+        actions = sorted((row for trace, mtime in trace_times
+                          if 0 <= sampled - mtime <= PLAY_IDLE + 60 for row in lines(trace)),
+                         key=lambda row: str(row.get("at", "")))
+        game_log = workspace / "game.log"
+        native_log = profile / "logs/latest.log"
+        recent_log = tail(game_log, 16000) + "\n" + tail(native_log, 16000)
+        play = last_gameplay(recent_log.splitlines(), actions)
+        mtimes = [mtime for _, mtime in trace_times]
+        for log in (game_log, native_log):
+            with suppress(OSError):
+                mtimes.append(int(log.stat().st_mtime))
+        began = first_stamp(read(game_log, 350)) or min(mtimes, default=0)
+        phase = infer_workspace_phase(workspace, recent_log)
+        quest = describe({"stage": "expedition"}, saved=[{"stage": "expedition", "phase": phase}])
+        quest.update(mode="assisted")
+        status = "held" if proc_state == "T" else "ready"
+        trace_age = sampled - max(mtime for _, mtime in trace_times) if trace_times else None
+        state, reason = classify(status, play, sampled, trace_age, stationary_activity(actions, sampled), began)
+        results[run] = (began or sampled, state, reason, quest)
+    return results
 
 def mac_clients(sampled):
     output = subprocess.run(["/bin/ps","-ww","-axo","state=,command="],text=True,
@@ -182,6 +252,8 @@ def mac_clients(sampled):
             report = max(reports,key=lambda item: (item/"status").stat().st_mtime_ns)
         except (OSError, ValueError):
             complete = False
+            state = "held" if states == {"T"} else "starting"
+            results[root.name] = (sampled, state, "Java client detected · awaiting its Survival report")
             continue
         log = report/"playtest.log"
         status = read(report/"status",100).strip().lower()
@@ -198,7 +270,7 @@ def mac_clients(sampled):
         play = last_gameplay(recent_log.splitlines(), actions)
         began = first_stamp(first_line) or int(report.stat().st_mtime)
         state, reason = classify(status,play,sampled,min((age for _, age in traces), default=None),
-                                 stationary_activity(actions,sampled))
+                                 stationary_activity(actions,sampled), began=began)
         results[report.name] = (began,state,reason,local_quest(report, first_line + "\n" + recent_log, status))
     return results, complete
 
@@ -220,7 +292,7 @@ def windows_clients(sampled):
         age = row.get("report_age_seconds")
         age = min(720,max(0,int(age))) if isinstance(age,(int,float)) else 0
         began = first_stamp(row.get("controller") or "") or play or (sampled - age)
-        state, reason = classify(status,play,sampled,row.get("action_age_seconds"),stationary_activity(actions,sampled))
+        state, reason = classify(status,play,sampled,row.get("action_age_seconds"),stationary_activity(actions,sampled), began=began)
         results[row["run"]] = (began,state,reason,worker_quest(row))
     return results, True
 
