@@ -2672,6 +2672,39 @@ test('a recorded quarry exit with no footing can be restored from a dry adjacent
   assert.equal(missingQuarryExitSupport(floor.slice(1), target), null);
 });
 
+test('a dry two-block quarry stair can be climbed by building one block under the player', async () => {
+  const { climbQuarry } = await import('./expedition-home.mjs');
+  const lower = [439, -14, -281];
+  const middle = [439, -13, -281];
+  const upper = [439, -12, -280];
+  const blocks = [cell(439, -15, -281, 'deepslate'), cell(439, -13, -280, 'deepslate')];
+  const material = { id: 'minecraft:cobblestone', slot: 2, count: 8 };
+  let standing = lower;
+  let placement = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20, threats: [],
+        position: { x: standing[0] + .5, y: standing[1], z: standing[2] + .5 } };
+      case 'get_blocks': return { cells: blocks, stats: { unloadedChunks: 0 } };
+      case 'get_inventory': return { slots: [material], mainHand: material };
+      case 'select_slot': assert.equal(args.slot, material.slot); return { mainHand: material };
+      case 'place_block':
+        assert.deepEqual(args.pos, lower);
+        placement++;
+        standing = middle;
+        return { placed: true, blockAtPos: material.id };
+      case 'go_to':
+        if (standing === lower) return { arrived: false, reason: 'two-block rise' };
+        assert.deepEqual(args.pos, upper);
+        standing = upper;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await climbQuarry(action, upper), true);
+  assert.equal(placement, 1);
+});
+
 test('a verified flat quarry exit can finish a short move after a false drop warning', async () => {
   const { climbQuarry } = await import('./expedition-home.mjs');
   const target = [915, 68, 206];

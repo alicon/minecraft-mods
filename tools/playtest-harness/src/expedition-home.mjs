@@ -2188,6 +2188,31 @@ async function rebuildQuarryExit(action, player, pos) {
   return false;
 }
 
+async function raiseQuarryStance(action, player, landing) {
+  const here = feet(player);
+  const [x, y, z] = here;
+  const [targetX, targetY, targetZ] = landing;
+  if (!player.onGround || player.onFire || player.health < 14
+      || player.threats?.some(threat => threat.distance <= 6)
+      || targetY !== y + 2 || Math.abs(x - targetX) + Math.abs(z - targetZ) !== 1) return false;
+  const volume = await action('get_blocks', { center: here, size: [5, 7, 5], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const at = (bx, by, bz) => volume.cells.find(cell => cell.x === bx && cell.y === by && cell.z === bz)?.b;
+  const empty = block => block === undefined || /^minecraft:(?:air|cave_air|void_air)$/.test(block);
+  if (!hasDrySupport(at(x, y - 1, z)) || !hasDrySupport(at(targetX, targetY - 1, targetZ))
+      || ![y, y + 1, y + 2].every(height => empty(at(x, height, z)))
+      || ![targetY, targetY + 1].every(height => empty(at(targetX, height, targetZ)))) return false;
+  const stock = await action('get_inventory');
+  const material = [COBBLESTONE, 'minecraft:cobbled_deepslate', 'minecraft:dirt'].find(id => count(stock, id) > 0);
+  if (!material) return false;
+  await hold(action, material);
+  const placed = await action('place_block', { pos: here });
+  if (placed?.blockAtPos !== material) return false;
+  assert.ok(await settleOnDryStep(action, [x, y + 1, z], setTimeout, true, 14),
+    'The player did not settle on the supported quarry step');
+  return true;
+}
+
 export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
   const visited = [];
   const rejectedSteps = new Set();
@@ -2236,6 +2261,7 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
     const player = await action('observe');
     if (!player?.inWorld || player.dead || player.health < 8) return false;
     if (player.inWater || player.onGround === false) continue;
+    if (attempt < 2 && await raiseQuarryStance(action, player, pos)) continue;
     if (attempt < 2 && result?.arrived && player.position.y < pos[1]
         && await rebuildQuarryExit(action, player, pos)) return true;
     if (result?.reason?.includes('drop of more than 3 blocks')
