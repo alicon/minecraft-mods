@@ -73,7 +73,7 @@ export async function verifyCastingCampStay(action, uuid, [x, y, z]) {
   const view = await action('get_entities', { type: DOG, radius: 32 });
   const dog = view?.entities?.find(entity => entity.uuid === uuid);
   assert.ok(dog?.health >= 9 && dog.sitting === true && dog.sleeping === false
-    && Math.floor(dog.pos[1]) === y && Math.hypot(dog.pos[0] - x - 0.5, dog.pos[2] - z - 0.5) <= 1.5,
+    && Math.floor(dog.pos[1]) === Math.floor(y) && Math.hypot(dog.pos[0] - x, dog.pos[2] - z) <= 1.5,
     'The original Mushroom left his safe casting stay');
   const floor = dog.pos.map(Math.floor);
   floor[1]--;
@@ -209,7 +209,8 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
   const at = (column, height, row = 0) => portalSiteBlock(site, column, height, row);
   const departure = at(-7, 0, 1);
   const parking = [at(-7, 0, 2), at(-7, 0, 3), at(-7, 0, 4)];
-  const verifyCampStay = () => companionUuid && verifyCastingCampStay(action, companionUuid, parking.at(-1));
+  let stayAt;
+  const verifyCampStay = () => companionUuid && verifyCastingCampStay(action, companionUuid, stayAt);
   const form = new Map();
   let placed = 0;
 
@@ -270,7 +271,9 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
       return null;
     }
     await setTimeout(250);
-    await verifyCampStay();
+    // Record the real seated pose after verifying that the planned bank is safe.
+    const seated = await verifyCastingCampStay(action, companionUuid, [x + 0.5, y, z + 0.5]);
+    stayAt = seated.pos;
     await route([...parking].reverse().concat([departure]));
   }
   for (const [layer, columns] of FRAME_ROWS.entries()) {

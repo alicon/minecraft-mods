@@ -13,23 +13,31 @@ test('a durable stone pickaxe can clear a one-bucket portal mold', async () => {
 
 test('casting stops if the original companion leaves the dry stay', async () => {
   const { verifyCastingCampStay } = await import('./expedition-portal-cast.mjs');
-  const parking = [153, 113, 156];
-  const original = { uuid: 'original', health: 12, sitting: true, sleeping: false,
-    pos: [153.4, 113, 156.6] };
+  const stayAt = [163.25, 113, 167.25];
+  const original = { uuid: 'original', health: 12, sitting: true, sleeping: false, pos: stayAt };
   let dogs = [original];
   let floor = 'minecraft:stone';
+  let expectedFloor = [163, 112, 167];
   const action = async (name, args) => {
     if (name === 'get_entities') return { entities: dogs };
     assert.equal(name, 'get_blocks');
-    assert.deepEqual(args.center, [153, 112, 156]);
+    assert.deepEqual(args.center, expectedFloor);
     return { cells: [{ b: floor }] };
   };
-  assert.equal((await verifyCastingCampStay(action, 'original', parking)).uuid, 'original');
+  assert.equal((await verifyCastingCampStay(action, 'original', stayAt)).uuid, 'original');
+  // The native dog slid a fraction of a block after sitting on the dry bank.
+  dogs = [{ ...original, pos: [162.89, 113, 166.98] }];
+  expectedFloor = [162, 112, 166];
+  assert.equal((await verifyCastingCampStay(action, 'original', stayAt)).uuid, 'original');
+  dogs = [{ ...original, pos: [165.05, 113, 167.25] }];
+  expectedFloor = [165, 112, 167];
+  await assert.rejects(verifyCastingCampStay(action, 'original', stayAt), /original Mushroom left/);
   dogs = [{ ...original, sitting: false }, { ...original, uuid: 'replacement' }];
-  await assert.rejects(verifyCastingCampStay(action, 'original', parking), /original Mushroom left/);
+  await assert.rejects(verifyCastingCampStay(action, 'original', stayAt), /original Mushroom left/);
   dogs = [original];
+  expectedFloor = [163, 112, 167];
   floor = 'minecraft:lava';
-  await assert.rejects(verifyCastingCampStay(action, 'original', parking), /dry footing/);
+  await assert.rejects(verifyCastingCampStay(action, 'original', stayAt), /dry footing/);
 });
 
 for (const z of [163.898, 164.1]) {
