@@ -62,9 +62,14 @@ try {
         Set-Content -NoNewline -Encoding ascii $ownerFile $owner
         $env:OPENROUTER_API_KEY = $key
         try {
-            $controller = Start-Process $node -ArgumentList 'tools/playtest-harness/src/expedition-supplies.mjs' -WorkingDirectory $root `
-                -RedirectStandardOutput (Join-Path $run 'actions.jsonl') -RedirectStandardError (Join-Path $run 'controller.log') `
-                -NoNewWindow -PassThru
+            if ($env:MUSHROOM_EXPEDITION_LIVE -eq '1') {
+                $controller = Start-Process $node -ArgumentList 'tools/playtest-harness/src/expedition-live-controller.mjs' `
+                    -WorkingDirectory $root -NoNewWindow -PassThru
+            } else {
+                $controller = Start-Process $node -ArgumentList 'tools/playtest-harness/src/expedition-supplies.mjs' -WorkingDirectory $root `
+                    -RedirectStandardOutput (Join-Path $run 'actions.jsonl') -RedirectStandardError (Join-Path $run 'controller.log') `
+                    -NoNewWindow -PassThru
+            }
             $null = $controller.Handle
         } finally {
             Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue

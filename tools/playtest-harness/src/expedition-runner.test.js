@@ -300,8 +300,56 @@ test('the Windows launcher preserves child exit codes and the closed failed worl
   }
 });
 
+test('the Windows live controller waits for a new respawn and keeps the same report', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-live-respawn-'));
+  try {
+    const harness = join(root, 'tools/playtest-harness/src');
+    const status = join(root, 'status');
+    await mkdir(harness, { recursive: true });
+    await writeFile(status, 'ready');
+    await writeFile(join(root, 'controller-owner'), 'original-owner');
+    await writeFile(join(root, 'controller-checkpoint.json'), 'persisted progress');
+    await writeFile(join(root, 'last-owner-death'), 'an earlier death');
+    await writeFile(join(harness, 'expedition-supplies.mjs'), [
+      "import { readFile, writeFile } from 'node:fs/promises';",
+      "const status = process.env.MUSHROOM_EXPEDITION_STATUS;",
+      "if (process.env.MUSHROOM_EXPEDITION_RESUME === '1') {",
+      "  console.log('resumed ' + await readFile('controller-checkpoint.json', 'utf8'));",
+      "  console.error('second controller stderr');",
+      "  await writeFile(status, 'finished');",
+      "} else {",
+      "  console.log('survival before respawn');",
+      "  console.error('first controller stderr');",
+      "  await writeFile(status, 'held');",
+      "  await writeFile('last-owner-death', 'new native respawn in the same world');",
+      "  process.exitCode = 7;",
+      "}",
+    ].join('\n'));
+    const launcher = resolve(__dirname, 'expedition-live-controller.mjs');
+    const env = { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+      MUSHROOM_EXPEDITION_CONTROLLER_OWNER: 'original-owner', MUSHROOM_EXPEDITION_LIVE: '1' };
+    await run(process.execPath, [launcher], { cwd: root, env, timeout: 6_000 });
+    const originalTrace = 'survival before respawn\nresumed persisted progress\n';
+    assert.equal(await readFile(join(root, 'actions.jsonl'), 'utf8'), originalTrace);
+    assert.equal(await readFile(join(root, 'controller.log'), 'utf8'), 'first controller stderr\nsecond controller stderr\n');
+    assert.equal(await readFile(status, 'utf8'), 'finished');
+
+    await writeFile(join(harness, 'expedition-supplies.mjs'), [
+      "import { writeFile } from 'node:fs/promises';",
+      "await writeFile(process.env.MUSHROOM_EXPEDITION_STATUS, 'held');",
+      "await writeFile('controller-owner', 'new-owner');",
+      "await writeFile('last-owner-death', 'later native respawn');",
+      "process.exitCode = 9;",
+    ].join('\n'));
+    await assert.rejects(run(process.execPath, [launcher], { cwd: root, env, timeout: 6_000 }), { code: 9 });
+    assert.equal(await readFile(join(root, 'actions.jsonl'), 'utf8'), originalTrace);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('a native death marker takes precedence over the disconnected controller', async () => {
-  const { readExpeditionDeath } = await import('./expedition-checkpoint.mjs');
+  const { ExpeditionOwnerDeath, isRewindableFailure, readExpeditionDeath } = await import('./expedition-checkpoint.mjs');
   const messages = new Map([
     ['owner-death', 'Player0 was slain by Enderman\n'],
   ]);
@@ -316,6 +364,9 @@ test('a native death marker takes precedence over the disconnected controller', 
   messages.clear();
   messages.set('owner-death', '  ');
   assert.equal(await readExpeditionDeath(read), undefined);
+  assert.equal(isRewindableFailure(new ExpeditionOwnerDeath('Waiting for native Respawn'), {
+    inWorld: true, hasProgress: true,
+  }), false);
 });
 
 test('full End-ratchet milestones rank monotonically and classify gameplay failures as rewindable', async () => {

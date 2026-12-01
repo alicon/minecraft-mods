@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { open, readFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
+
+const status = process.env.MUSHROOM_EXPEDITION_STATUS;
+const owner = process.env.MUSHROOM_EXPEDITION_CONTROLLER_OWNER;
+assert.ok(status && isAbsolute(status) && owner && process.env.MUSHROOM_EXPEDITION_LIVE === '1');
+const directory = dirname(status);
+
+async function marker(name) {
+  return readFile(join(directory, name), 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  });
+}
+
+async function canResume() {
+  return await readFile(status, 'utf8') === 'held'
+    && await marker('controller-owner') === owner
+    && Boolean(await marker('controller-checkpoint.json'));
+}
+
+async function waitForRespawn(previous) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (!await canResume()) return;
+    const death = await marker('last-owner-death');
+    // The client writes this marker only after pressing Respawn and rejoining.
+    if (death && death !== previous) return death;
+    await setTimeout(1_000);
+  }
+}
+
+const trace = await open(join(directory, 'actions.jsonl'), 'a');
+try {
+  const errors = await open(join(directory, 'controller.log'), 'a');
+  try {
+    let death = await marker('last-owner-death');
+    let resume = false;
+    for (;;) {
+      const env = { ...process.env };
+      if (resume) env.MUSHROOM_EXPEDITION_RESUME = '1';
+      else delete env.MUSHROOM_EXPEDITION_RESUME;
+      const child = spawn(process.execPath, ['tools/playtest-harness/src/expedition-supplies.mjs'], {
+        env, stdio: ['ignore', trace.fd, errors.fd], windowsHide: true,
+      });
+      const code = await new Promise((resolve, reject) => {
+        child.once('error', reject);
+        child.once('close', code => resolve(code ?? 1));
+      });
+      process.exitCode = code;
+      if (!code) break;
+      const respawn = await waitForRespawn(death);
+      if (!respawn || !await canResume()) break;
+      death = respawn;
+      resume = true;
+    }
+  } finally {
+    await errors.close();
+  }
+} finally {
+  await trace.close();
+}

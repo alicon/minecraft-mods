@@ -25,6 +25,7 @@ const MILESTONE_RANKS = {
 };
 
 export class ExpeditionStall extends Error {}
+export class ExpeditionOwnerDeath extends Error {}
 
 export const EXPEDITION_DEATH_MARKERS = new Map([
   ['companion-loss', 'Companion loss'],
@@ -61,7 +62,7 @@ export function campaignSaveDue(milestone, lastSaved, elapsed, interval, nativeS
 const NON_REWINDABLE = /(?:Invalid saved|Invalid recorded|Invalid archived|not in the expected state|no longer owns this expedition|Expected an empty expedition inventory|Unknown expedition|Local controller returned HTTP 40[13]|campaign save did not acknowledge)/i;
 
 export function isRewindableFailure(error, { inWorld = false, hasProgress = false } = {}) {
-  if (!error) return false;
+  if (!error || error instanceof ExpeditionOwnerDeath) return false;
   if (error instanceof ExpeditionStall) return true;
   const message = String(error.message ?? error);
   if (NON_REWINDABLE.test(message)) return false;

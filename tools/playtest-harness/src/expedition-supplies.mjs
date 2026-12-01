@@ -14,7 +14,7 @@ import {
 } from './expedition-home.mjs';
 import { canopyLanding, configureExploration, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import {
-  CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, END_SAVE_PHASES, ExpeditionStall,
+  CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, END_SAVE_PHASES, ExpeditionOwnerDeath, ExpeditionStall,
   isRewindableFailure, readExpeditionDeath,
 } from './expedition-checkpoint.mjs';
 import { recoverWorkbench } from './expedition-workbench.mjs';
@@ -224,7 +224,7 @@ async function playerAction(name, args = {}) {
   if (name === 'observe' && !result.isError) {
     lastPlayer = observation;
     if (observation?.dead || (live && await readFile(deathFile, 'utf8').catch(() => '') !== deathAtStart)) {
-      throw new Error('The Survival player died and needs to recover before continuing');
+      throw new ExpeditionOwnerDeath('The Survival player died and needs to recover before continuing');
     }
     if (observation?.inWorld) {
       const { x, y, z } = observation.position;

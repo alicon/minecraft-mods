@@ -853,6 +853,11 @@ def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt
         ])
     else:
         seed_val = str(seed)
+        prep_lines.extend([
+            "if (Test-Path -LiteralPath (Join-Path $work 'tools\\playtest-harness\\src\\expedition-live-controller.mjs')) {",
+            "    $env:MUSHROOM_EXPEDITION_LIVE = '1'",
+            "}",
+        ])
 
     prep_lines.extend([
         "$p = Join-Path $qa 'run-native-qa.ps1'",
