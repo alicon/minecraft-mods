@@ -240,11 +240,16 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
       if (scanWater) {
         waterHorizon = matches.filter(match => match.name === 'minecraft:water').flatMap(match => match.positions);
       }
-      destination = matches.filter(match => !match.name || match.name === OBSIDIAN)
-        .flatMap(match => match.positions)
-        .filter(pos => Math.abs(pos[1] - here[1]) <= 5
-          && !skippedRuins.some(skip => Math.hypot(skip[0] - pos[0], skip[2] - pos[2]) < 8))
-        .sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
+      const obsidian = matches.filter(match => !match.name || match.name === OBSIDIAN).flatMap(match => match.positions);
+      destination = obsidian.filter(pos => {
+        const rise = pos[1] - here[1];
+        // Upright obsidian above the scout is a useful landmark even on a high terrace.
+        // A flat patch of obsidian at that height could just be the edge of a lava pool.
+        const upright = rise > 5 && rise <= 24 && obsidian.some(([x, y, z]) =>
+          x === pos[0] && z === pos[2] && y !== pos[1] && Math.abs(y - pos[1]) <= 4);
+        return (Math.abs(rise) <= 5 || upright)
+          && !skippedRuins.some(skip => Math.hypot(skip[0] - pos[0], skip[2] - pos[2]) < 8);
+      }).sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
       if (destination && distance(destination, player.position) < 5) {
         skippedRuins.push(destination);
         destination = undefined;
@@ -274,7 +279,8 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
       waterHorizon,
       explorationSector,
     } : { explorationSector };
-    const moved = await stepOut(action, player, visited, destination, undefined, rejectedSteps,
+    const ground = destination?.[1] > here[1] + 5 ? 'uphill' : undefined;
+    const moved = await stepOut(action, player, visited, destination, ground, rejectedSteps,
       !destination ? chooseRoute : undefined, undefined, dog ? 24 : undefined, options);
     if (!moved && dog && here[1] - Math.floor(dog.pos[1]) >= 2) {
       const bankKey = `${here}:${dog.pos.map(Math.floor)}`;

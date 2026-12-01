@@ -59,6 +59,36 @@ test('portal search rejects crying obsidian and refuses a landing across lava or
   assert.equal(findPortalFrame(blocked, player), undefined);
 });
 
+test('the portal scout climbs toward the observed upright frame above its current elevation', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const ramp = Array.from({ length: 8 }, (_, x) => ({ x, y: 63 + x, z: 0, b: 'minecraft:stone' }));
+  const frame = portalCells('x').map(({ x, y, z, b }) => ({ x: x + 7, y: y + 71, z: z - 3, b }));
+  const raisedFrame = [[6, 72, -3], [6, 73, -3]];
+  const lavaCap = [[-3, 70, 0], [-4, 70, 0]];
+  let here = [0, 64, 0];
+  let climbed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, food: 20, dimension: OVERWORLD,
+          position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 } };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:flint_and_steel', count: 1 }] };
+      case 'get_blocks': return { cells: here[1] >= 67 ? frame : ramp };
+      case 'scan_blocks': return { matches: [{ name: 'minecraft:obsidian', positions: [...lavaCap, ...raisedFrame] }] };
+      case 'go_to':
+        assert.ok(args.pos[0] > here[0] && args.pos[1] > here[1], 'Follow supported rising ground to the frame');
+        here = args.pos;
+        climbed = true;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  const result = await prepareNetherPortal(action, () => assert.fail('Already carrying ignition'), undefined,
+    { chooseRoute: () => assert.fail('A high observed portal should give the scout an objective') });
+  assert.ok(climbed);
+  assert.deepEqual(result.frame.landing, [7, 71, 0]);
+});
+
 test('the Survival route loots obsidian and flint and crafts its own ignition', async () => {
   const { prepareNetherPortal } = await import('./expedition-nether.mjs');
   const chest = [2, 0, 3];
