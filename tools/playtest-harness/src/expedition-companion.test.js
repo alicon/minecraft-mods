@@ -577,7 +577,7 @@ test('replacement recovery follows the camp route from a lower hillside off the 
   const quarry = [[5, 63, 80]];
   const quarryLanding = [5, 62, 79];
   const replacement = { ...dog, uuid: 'replacement', health: 12, tameable: { ownedByPlayer: true } };
-  let here = [12, 60, 80];
+  let here = [6, 60, 82];
   let slept = false;
   let moves = 0;
   const observation = ([x, y, z]) => ({

@@ -34,8 +34,7 @@ export async function replaceFallenMushroom(action, craft, checkpoint, trace, { 
     const route = checkpoint.quarryLanding ? [...checkpoint.quarry, checkpoint.quarryLanding] : checkpoint.quarry;
     const position = departure.position;
     // A fight can lead the player onto a lower hillside even near the quarry entrance.
-    if (route.some(([x, y, z]) => Math.hypot(position.x - x - 0.5, position.z - z - 0.5) <= 3
-        && Math.abs(position.y - y) <= 3)) {
+    if (route.some(([x, y, z]) => Math.hypot(position.x - x - 0.5, position.y - y, position.z - z - 0.5) <= 3)) {
       await leaveQuarry(action, checkpoint.quarry);
     }
   }
