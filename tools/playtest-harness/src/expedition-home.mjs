@@ -2655,6 +2655,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let waypointIndex;
   let blocked = 0;
   let heldShieldTicks = 0;
+  let nextShieldAttempt = -Infinity;
   let triedRest = false;
   let triedRecallFood = false;
   let lastCompanionFooting;
@@ -2779,13 +2780,20 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
         player = await action('observe');
       }
     }
-    if (player.health < 12 && archer && player.threats?.some(threat => threat.id === archer.id && threat.distance <= 18)
+    if (player.health < 12 && archer && (player.gameTime ?? 0) >= nextShieldAttempt
+        && player.threats?.some(threat => threat.id === archer.id && threat.distance <= 18)
         && !player.threats.some(threat => threat.distance < 6)) {
       const shieldPulse = 96;
       assert.ok(heldShieldTicks + shieldPulse <= 6_000, 'The archer kept the regroup route under fire');
       if (await selectShieldUseSlot(action)) {
         assert.ok(await action('look', { entityId: archer.id }), 'Could not face the archer before raising the shield');
         const blockedShot = await action('use_item', { ticks: shieldPulse });
+        if (blockedShot === null) {
+          // The companion guard ran before the input reached the client. Observe again and
+          // let the next turn use cover or retreat before trying another shield pulse.
+          nextShieldAttempt = (player.gameTime ?? 0) + 40;
+          continue;
+        }
         assert.ok(blockedShot?.completed && blockedShot.health >= player.health, 'The shield did not keep the player safe during regrouping');
         heldShieldTicks += shieldPulse;
         continue;

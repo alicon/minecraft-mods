@@ -1488,6 +1488,42 @@ test('a wounded owner faces the archer with an offhand shield before taking a st
   assert.ok(reunited);
 });
 
+test('companion protection can interrupt a shield input without ending a living reunion', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const archer = { id: 69, type: 'minecraft:skeleton', distance: 13 };
+  const dog = { uuid: 'original', pos: [5.5, 64, .5], distance: 10, health: 9 };
+  let interrupted = false;
+  let lastObserved = false;
+  let arrived = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        if (interrupted) lastObserved = true;
+        return { inWorld: true, health: 6, onGround: true, gameTime: interrupted ? 1_005 : 1_000,
+          timeOfDay: 3000, position: { x: arrived ? 2.5 : -4.5, y: 64, z: .5 },
+          threats: interrupted ? [] : [archer] };
+      case 'get_entities': return { entities: [arrived ? { ...dog, distance: 3 } : dog] };
+      case 'get_inventory': return { selectedSlot: 0, slots: [{ slot: 0, id: 'minecraft:stone_pickaxe' },
+        { slot: 40, id: 'minecraft:shield', maxDamage: 336, damage: 1 }] };
+      case 'look':
+        assert.equal(args.entityId, archer.id);
+        return {};
+      case 'use_item':
+        assert.equal(interrupted, false, 'The guard has already interrupted the shield input');
+        interrupted = true;
+        return null;
+      case 'get_blocks': return { cells: Array.from({ length: 13 }, (_, x) => cell(x - 5, 63, 0)) };
+      case 'go_to':
+        assert.ok(lastObserved, 'Regrouping must observe the outcome of the companion intervention first');
+        arrived = true;
+        return { arrived: true, position: [2.5, 64, .5] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal((await regroupExpeditionCompanion(action, dog.uuid, dog.pos)).uuid, dog.uuid);
+  assert.ok(interrupted && arrived);
+});
+
 test('an unshielded owner checks for a dugout before pursuing Mushroom under nighttime arrows', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const archer = { id: 31, type: 'minecraft:skeleton', distance: 13, pos: [47.5, 70, 606.5] };
