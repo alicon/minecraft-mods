@@ -244,19 +244,21 @@ def mac_clients(sampled):
             if root.is_absolute():
                 roots[root].add(line.split()[0][0])
     results = assisted_java_client(output.splitlines(), sampled)
-    complete = True
     for root, states in roots.items():
         try:
-            reports = [item for item in (root/"build/playtest-reports").iterdir()
-                       if item.name.startswith("expedition-survival.") and (item/"status").is_file()]
-            report = max(reports,key=lambda item: (item/"status").stat().st_mtime_ns)
+            reports = []
+            for item in (root / "build/playtest-reports").glob("expedition-survival.*"):
+                for marker in (item / "start", item / "status"):
+                    with suppress(OSError):
+                        reports.append((marker.stat().st_mtime_ns, item))
+                        break
+            report = max(reports, key=lambda entry: entry[0])[1]
         except (OSError, ValueError):
-            complete = False
             state = "held" if states == {"T"} else "starting"
             results[root.name] = (sampled, state, "Java client detected · awaiting its Survival report")
             continue
         log = report/"playtest.log"
-        status = read(report/"status",100).strip().lower()
+        status = read(report/"status",100).strip().lower() or "starting"
         if status in {"failed","finished","stopped","error","launch_failed"}:
             continue
         if states == {"T"}:
@@ -272,7 +274,7 @@ def mac_clients(sampled):
         state, reason = classify(status,play,sampled,min((age for _, age in traces), default=None),
                                  stationary_activity(actions,sampled), began=began)
         results[report.name] = (began,state,reason,local_quest(report, first_line + "\n" + recent_log, status))
-    return results, complete
+    return results, True
 
 def windows_clients(sampled):
     reporter = (QA_HOME/"dads-beast/worker-report.ps1").read_text(encoding="utf-8")

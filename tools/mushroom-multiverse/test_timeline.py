@@ -410,6 +410,28 @@ class TimelineTest(unittest.TestCase):
             self.assertEqual(runs["issue158-ranged-loot-restore.wKj9PIoh"][3]["index"], 7)
             self.assertEqual(runs["native-portal-lava-reproduction"][1], "held")
 
+    def test_mac_sampler_reports_starting_client_while_the_survival_report_boots(self):
+        from telemetry import mac_clients
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            older = root / "build/playtest-reports/expedition-survival.older"
+            newer = older.with_name("expedition-survival.newer")
+            older.mkdir(parents=True)
+            newer.mkdir()
+            (older / "status").write_text("finished")
+            (newer / "start").touch()
+            os.utime(older / "status", (NOW - 10, NOW - 10))
+            os.utime(newer / "start", (NOW, NOW))
+            with patch("telemetry.subprocess.run") as ps_mock, patch("telemetry.QA_HOME", root):
+                ps_mock.return_value.stdout = (
+                    f"S /opt/jdk/bin/java -Dmushroom.expedition.survivalTest=true "
+                    f"-Dfabric.dli.config={root}/.gradle/loom-cache/launch.cfg KnotClient\n"
+                )
+                runs, complete = mac_clients(NOW)
+        self.assertTrue(complete)
+        self.assertEqual(list(runs), [newer.name])
+        self.assertEqual(runs[newer.name][1], "starting")
+
     def test_reports_discovers_issue158_and_nested_checkout_playtest_reports(self):
         from ingest import reports
         with TemporaryDirectory() as directory:
