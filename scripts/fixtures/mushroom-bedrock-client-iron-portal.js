@@ -149,13 +149,17 @@ world.afterEvents.worldLoad.subscribe(() => {
 });
 
 world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
-  if (initialSpawn && readState().owner === player.id && readState().phase === "nether") rejoin = true;
+  if (!initialSpawn) return;
+  const state = readState();
+  if (state.owner === player.id && state.phase === "nether") rejoin = true;
 });
 
 world.afterEvents.playerInteractWithBlock.subscribe(({ block, player, beforeItemStack }) => {
   if (!CASTING || beforeItemStack?.typeId !== "minecraft:lava_bucket") return;
   const state = readState();
-  if (state.owner === player.id && dryFooting(player) && inventoryEvidence(player).singleBucket) {
+  const dog = state.dog && world.getEntity(state.dog);
+  if (state.owner === player.id && dryFooting(player) && inventoryEvidence(player).singleBucket
+      && castingCamp(dog, state, world.getDimension("overworld"))) {
     castItemUsed = { tick: system.currentTick, block: block.location };
   }
 });
@@ -168,7 +172,7 @@ world.afterEvents.entityDie.subscribe(({ deadEntity }) => {
 
 function castingCamp(dog, state, home) {
   const site = state.campSite;
-  return CASTING && site && dog.dimension.id === home.id && dryFooting(dog)
+  return CASTING && site && dog?.isValid && dog.dimension.id === home.id && dryFooting(dog)
     && dog.getComponent("minecraft:health")?.currentValue === state.baselineHealth
     && dog.getProperty(HOME_GOAL) === "camp" && blockAt(home, site)?.typeId === CAMP_MAT
     && Math.hypot(dog.location.x - site.x - 0.5, dog.location.z - site.z - 0.5) < 1.5;
@@ -237,11 +241,11 @@ system.runInterval(() => {
   const inventory = inventoryEvidence(player);
   const home = world.getDimension("overworld");
   const nether = world.getDimension("nether");
+  const campVerified = castingCamp(dog, state, home);
   const { x, y, z } = state.portal;
   const portalLit = blockAt(home, { x, y: y + 1, z })?.typeId === "minecraft:portal";
   if (player.dimension.id === home.id) {
     if (dog.dimension.id === home.id) observeDryCauseway(player, dog, state);
-    const campVerified = castingCamp(dog, state, home);
     if (campVerified && !state.parkConfirmed) {
       state.parkConfirmed = true;
       saveState(state);
@@ -265,7 +269,8 @@ system.runInterval(() => {
     tick: system.currentTick, dog: dog.id, position: player.location, rotation: player.getRotation(),
     dimension: player.dimension.id, dogDimension: dog.dimension.id, dogPosition: dog.location,
     playerDry: dryFooting(player), dogDry: dryFooting(dog), playerInWater: player.isInWater, dogInWater: dog.isInWater,
-    dogHealth: health.currentValue, inventory, portalLit: portalLit || state.ignited === true,
+    dogHealth: health.currentValue, castCampReady: Boolean(campVerified), inventory,
+    portalLit: portalLit || state.ignited === true,
     aimedAt: view ? { block: view.typeId, location: view.location } : null,
   }));
   const reached = player.dimension.id === nether.id && dog.dimension.id === nether.id
