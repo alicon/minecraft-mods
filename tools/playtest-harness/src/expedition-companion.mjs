@@ -30,7 +30,7 @@ function shouldIntercept(entity, dog, engaging = false) {
 
 export async function defendCompanion(action, player, dogUuid) {
   const snapshot = await action('get_entities', { radius: 24, max: 128 });
-  const dog = snapshot?.entities.find(entity => entity.type === DOG && entity.uuid === dogUuid);
+  let dog = snapshot?.entities.find(entity => entity.type === DOG && entity.uuid === dogUuid);
   if (!dog) return false;
   // One zombie hit can leave a full-health Mushroom at nine until the next hit.
   const injured = dog.recentlyHurt || dog.health <= 9;
@@ -68,6 +68,7 @@ export async function defendCompanion(action, player, dogUuid) {
     const view = await action('get_entities', { radius: 24, max: 128 });
     const nearbyDog = view?.entities.find(entity => entity.uuid === dogUuid && entity.health > 0);
     if (!nearbyDog) return true;
+    dog = nearbyDog;
     threats = view.entities.filter(threatensDog);
     attacker = threats.find(entity => entity.id === attacker.id
       && entity.distance <= 4.25 && shouldIntercept(entity, nearbyDog, true));
@@ -93,7 +94,10 @@ export async function defendCompanion(action, player, dogUuid) {
   // In a narrow passage a second hostile can block the swing at the dog's attacker.
   const blocker = threats.find(entity => entity.id === target && entity.distance <= 3
     && entity.type !== 'minecraft:creeper');
-  if ((target === attacker.id || blocker) && aimed.attackStrength >= 0.88) {
+  // At three health the next zombie hit can be fatal. Take a solid swing
+  // while the actual pursuer is in reach and the crosshair is clear.
+  const urgentStrike = target === attacker.id && dog.health <= 3 && ZOMBIE.test(attacker.type);
+  if ((target === attacker.id || blocker) && aimed.attackStrength >= (urgentStrike ? 0.75 : 0.88)) {
     await action('attack_entity', { entityId: target });
   }
   return true;

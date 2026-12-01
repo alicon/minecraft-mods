@@ -41,6 +41,34 @@ test('an injured original dog interrupts normal work and the player hits only th
   }
 });
 
+test('a critically wounded Mushroom gets an early swing at the pursuer under the crosshair', async () => {
+  const { defendCompanion } = await import('./expedition-companion.mjs');
+  const zombie = { ...spider, type: 'minecraft:zombie', distance: 2.14, pos: [-87.24, 69.21, -78.65] };
+  const owner = { ...player, position: { x: -85.64, y: 69, z: -77.49 } };
+  for (const scenario of [
+    { health: 3, charge: .76, target: zombie.id, expected: [zombie.id] },
+    { health: 3, charge: .2, target: zombie.id, expected: [] },
+    { health: 6, charge: .76, target: zombie.id, expected: [] },
+    { health: 3, charge: .76, target: dog.id, expected: [] },
+  ]) {
+    const original = { ...dog, health: scenario.health, distance: 4.39, pos: [-81.15, 69, -77.94] };
+    const strikes = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [original, zombie] };
+        case 'get_inventory': return { slots: [{ slot: 0, id: 'minecraft:wooden_sword' }], selectedSlot: 0 };
+        case 'stop':
+        case 'look': return {};
+        case 'observe': return { ...owner, attackStrength: scenario.charge, crosshair: { type: 'entity', id: scenario.target } };
+        case 'attack_entity': strikes.push(args.entityId); return {};
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await defendCompanion(action, owner, original.uuid), true);
+    assert.deepEqual(strikes, scenario.expected, JSON.stringify(scenario));
+  }
+});
+
 test('the player strikes the close hostile that physically blocks the attack on Mushroom’s archer', async () => {
   const { defendCompanion } = await import('./expedition-companion.mjs');
   const hurtDog = { ...dog, pos: [4.2, 64, 0], distance: 4.2, health: 7 };
