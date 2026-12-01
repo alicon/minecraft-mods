@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { EXPEDITION_DEATH_MARKERS } from './expedition-checkpoint.mjs';
 
 const jar = process.argv[2];
 const nativeLauncher = process.platform === 'win32'
@@ -133,8 +134,7 @@ async function chooseRestore(allowOlder) {
 }
 
 const recoveryMarkers = new Map([
-  ['companion-loss', 'Companion loss'],
-  ['owner-death', 'Player death'],
+  ...EXPEDITION_DEATH_MARKERS,
   ['gameplay-stall', 'Gameplay stall'],
 ]);
 

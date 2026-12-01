@@ -80,6 +80,16 @@ function isBedtime(player) {
   return player?.dimension === 'minecraft:overworld' && player.timeOfDay >= 12_542 && player.timeOfDay < 23_460;
 }
 
+export async function lookAlongWalk(action, player) {
+  const visibleEnderman = player?.threats?.some(threat =>
+    threat.type === 'minecraft:enderman' && threat.distance <= 18);
+  const checkForEndermen = isBedtime(player) || player?.dimension === 'minecraft:the_end';
+  const endermen = !visibleEnderman && checkForEndermen
+    ? await action('get_entities', { type: 'enderman', radius: 18, max: 8 })
+    : null;
+  await action('look', { pitch: visibleEnderman || endermen?.entities?.length ? 26 : 4 });
+}
+
 function isDistantDaylightSpider(player, threat) {
   return threat.type === 'minecraft:spider' && !isBedtime(player) && threat.distance > 3;
 }

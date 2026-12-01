@@ -14,6 +14,8 @@ REOPENED = re.compile(r"Expedition Survival ([\w-]+) reopened: dog=(\S+) owner=(
 SEED = re.compile(r"Expedition Survival ready: seed=(-?\d+)")
 START = re.compile(r"Run \| Started the Survival controller\. Stage ([\w-]+), policy (\w+)\.")
 CLIENT_TASK_FAILED = re.compile(r"^> Task :mushroom-the-yorkie:runClientGameTest FAILED$", re.MULTILINE)
+COMPANION_DEATH = re.compile(r"Expedition lost the original companion: ([^\r\n]+)")
+PLAYER_DEATH = re.compile(r"The Survival player died: ([^\r\n]+)")
 BEDROCK_LINE = re.compile(
     r"^\[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}):(\d{3}) (?:WARN|ERROR)] "
     r"\[Scripting] MUSHROOM_(PLAY_\w+|TEST_FAIL) (\{.*\})"
@@ -148,6 +150,13 @@ def summarize(path):
     same_dog_after_reopen = bool(passed and reopened and passed.groups() == reopened.groups())
     native_finished = "BUILD SUCCESSFUL" in game_log
     native_failed = "BUILD FAILED" in game_log or bool(CLIENT_TASK_FAILED.search(game_log))
+    lost_dog = COMPANION_DEATH.search(game_log)
+    lost_player = PLAYER_DEATH.search(game_log)
+    native_death = None
+    if lost_dog:
+        native_death = {"kind": "companion", "message": lost_dog[1].strip()}
+    elif lost_player:
+        native_death = {"kind": "player", "message": lost_player[1].strip()}
     verified_expedition = (same_dog_after_reopen and passed.group(1) == "expedition"
                            and (path / "native-end-victory").is_file())
     return {
@@ -159,6 +168,7 @@ def summarize(path):
         "policy": started.group(2) if started else None,
         "status": status,
         "nativeClientFailed": native_failed,
+        "nativeDeath": native_death,
         "terminal": native_finished or native_failed or failure_reason is not None,
         "archivedControllerFailure": failure_reason,
         "retiredForBuild": retired or None,
@@ -183,7 +193,7 @@ def summarize(path):
         "nativeNetherSupplies": "Expedition native Nether supplies passed:" in game_log,
         "nativeShelteredAdoption": "Expedition sheltered adoption passed:" in game_log,
         "sameDogAndOwnerAfterReopen": same_dog_after_reopen,
-        "originalDogLost": "Expedition lost the original companion:" in game_log,
+        "originalDogLost": bool(lost_dog),
         "assisted": assisted,
         "movementCalls": actions["go_to"] + actions["move"],
         "controllerReattachments": reattachments,
@@ -232,6 +242,7 @@ def compare_policies(runs):
                 "reportedCostPerWinUsd": round(spent / wins, 12) if wins and not missing_cost else None,
                 "requestsWithUnknownCost": missing_cost,
                 "originalDogDeaths": sum(r["originalDogLost"] for r in finished),
+                "playerDeaths": sum((r["nativeDeath"] or {}).get("kind") == "player" for r in finished),
                 "playerRespawns": sum(r["nativeRespawns"] for r in finished),
                 "controllerHolds": sum(r["controllerHolds"] for r in finished),
                 "controllerStops": sum(r["controllerStops"] for r in finished),

@@ -1294,6 +1294,26 @@ test('an unarmored scout runs away from a close skeleton along native dry waypoi
   assert.ok(stepped);
 });
 
+test('a scout lowers the movement camera for an observed Enderman in daylight', async () => {
+  const { lookAlongWalk } = await import('./expedition-home.mjs');
+  const player = { dimension: 'minecraft:overworld', timeOfDay: 3361,
+    threats: [{ type: 'minecraft:enderman', distance: 10.5 }] };
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push([name, args]);
+    if (name === 'get_entities') return { entities: [{ type: 'minecraft:enderman' }] };
+  };
+  await lookAlongWalk(action, player);
+  assert.deepEqual(calls.splice(0), [['look', { pitch: 26 }]]);
+  await lookAlongWalk(action, { ...player, threats: [] });
+  assert.deepEqual(calls.splice(0), [['look', { pitch: 4 }]]);
+  await lookAlongWalk(action, { ...player, timeOfDay: 16_000, threats: [] });
+  assert.deepEqual(calls, [
+    ['get_entities', { type: 'enderman', radius: 18, max: 8 }],
+    ['look', { pitch: 26 }],
+  ]);
+});
+
 test('an Overworld scout routes away from an Enderman before the melee reflex can engage', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const enderman = { id: 4655, type: 'minecraft:enderman', distance: 11, health: 40,

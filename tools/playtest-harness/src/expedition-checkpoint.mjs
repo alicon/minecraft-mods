@@ -26,6 +26,18 @@ const MILESTONE_RANKS = {
 
 export class ExpeditionStall extends Error {}
 
+export const EXPEDITION_DEATH_MARKERS = new Map([
+  ['companion-loss', 'Companion loss'],
+  ['owner-death', 'Player death'],
+]);
+
+export async function readExpeditionDeath(readMarker) {
+  for (const [reason, label] of EXPEDITION_DEATH_MARKERS) {
+    const detail = (await readMarker(reason))?.trim();
+    if (detail) return { reason, message: `${label}: ${detail}` };
+  }
+}
+
 export function campaignMilestone({ phase, firstIronHome, earnedIronPickaxe, hasWaterBucket } = {}) {
   if (phase === 'iron' && (earnedIronPickaxe === true || hasWaterBucket === true)) {
     return hasWaterBucket === true ? 'filled-bucket' : 'iron-pickaxe';

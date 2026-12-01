@@ -81,6 +81,18 @@ class ExpeditionComparisonTests(unittest.TestCase):
         self.assertEqual(result["reportedCostOnTerminalAttemptsUsd"], 0.02)
         self.assertIsNone(result["reportedCostPerWinUsd"])
 
+    def test_native_deaths_are_reported_when_the_controller_only_saw_a_disconnect(self):
+        rules = self.make_run("rules", "java.lang.AssertionError: The Survival player died: Player0 was slain by Enderman\nBUILD FAILED\n",
+                              stopped_reason="fetch failed")
+        jev = self.make_run("jev", "java.lang.AssertionError: Expedition lost the original companion: Mushroom was slain by Zombie\nBUILD FAILED\n",
+                            stopped_reason="fetch failed")
+        self.assertEqual(rules["nativeDeath"], {"kind": "player", "message": "Player0 was slain by Enderman"})
+        self.assertEqual(jev["nativeDeath"], {"kind": "companion", "message": "Mushroom was slain by Zombie"})
+        self.assertIsNone(self.make_run("rules", stopped_reason="fetch failed")["nativeDeath"])
+        pair = API["compare_policies"]([rules, jev])["pairedByRevision"]["verified-build"]
+        self.assertEqual(pair["rules"]["playerDeaths"], 1)
+        self.assertEqual(pair["jev"]["originalDogDeaths"], 1)
+
     def test_a_failed_attempt_can_verify_meals_and_report_a_controller_stop(self):
         meal = {"action": "companion_meal_consumed", "dog": "original"}
         rules = self.make_run("rules", "BUILD FAILED\n", [meal], stopped_reason="Ran out of provisions")

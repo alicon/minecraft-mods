@@ -300,6 +300,24 @@ test('the Windows launcher preserves child exit codes and the closed failed worl
   }
 });
 
+test('a native death marker takes precedence over the disconnected controller', async () => {
+  const { readExpeditionDeath } = await import('./expedition-checkpoint.mjs');
+  const messages = new Map([
+    ['owner-death', 'Player0 was slain by Enderman\n'],
+  ]);
+  const read = async marker => messages.get(marker);
+  assert.deepEqual(await readExpeditionDeath(read), {
+    reason: 'owner-death', message: 'Player death: Player0 was slain by Enderman',
+  });
+  messages.set('companion-loss', 'Mushroom was slain by Zombie');
+  assert.deepEqual(await readExpeditionDeath(read), {
+    reason: 'companion-loss', message: 'Companion loss: Mushroom was slain by Zombie',
+  });
+  messages.clear();
+  messages.set('owner-death', '  ');
+  assert.equal(await readExpeditionDeath(read), undefined);
+});
+
 test('full End-ratchet milestones rank monotonically and classify gameplay failures as rewindable', async () => {
   const { campaignMilestone, campaignSaveDue, isRewindableFailure, milestoneRank } = await import('./expedition-checkpoint.mjs');
   const interval = 15 * 60_000;

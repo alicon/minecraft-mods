@@ -7,14 +7,15 @@ import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
-  ensurePlanks, hold, ironOreAlreadyEarned, joinCompanionOnForagingFooting, packRecoveryMeal, placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
+  ensurePlanks, hold, ironOreAlreadyEarned, joinCompanionOnForagingFooting, lookAlongWalk, packRecoveryMeal, placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOffStarterCanopy, stepOut, stockQuarryProvisions, timberScoutingRecovery,
   usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { canopyLanding, configureExploration, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import {
-  CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, END_SAVE_PHASES, ExpeditionStall, isRewindableFailure,
+  CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, END_SAVE_PHASES, ExpeditionStall,
+  isRewindableFailure, readExpeditionDeath,
 } from './expedition-checkpoint.mjs';
 import { recoverWorkbench } from './expedition-workbench.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
@@ -207,13 +208,7 @@ async function checkCompanion(player) {
 
 async function playerAction(name, args = {}) {
   // Native walking adjusts yaw and preserves pitch from the previous input.
-  if (name === 'go_to') {
-    const night = lastPlayer?.timeOfDay >= 12_542 && lastPlayer.timeOfDay < 23_460;
-    const endermen = night || lastPlayer?.dimension === 'minecraft:the_end'
-      ? await playerAction('get_entities', { type: 'enderman', radius: 18, max: 8 })
-      : null;
-    await playerAction('look', { pitch: endermen?.entities?.length ? 26 : 4 });
-  }
+  if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
   let result;
   let observation;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -577,12 +572,15 @@ try {
   await reportStatus('finished');
 } catch (error) {
   if (launchOwner && await readFile(ownerFile, 'utf8') !== launchOwner) throw error;
-  const reason = error.message.split('\n')[0];
+  // The native test records a death before it closes the loopback bridge.
+  const nativeDeath = await readExpeditionDeath(marker =>
+    readFile(join(dirname(statusFile), marker), 'utf8').catch(() => undefined));
+  const reason = nativeDeath?.message ?? error.message.split('\n')[0];
   const hasProgress = Boolean(savedCampaignMilestone || campaignCheckpoint?.dog || process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST);
-  const rewind = isRewindableFailure(error, { inWorld: Boolean(lastPlayer?.inWorld), hasProgress })
+  const rewind = !nativeDeath && isRewindableFailure(error, { inWorld: Boolean(lastPlayer?.inWorld), hasProgress })
     && campaignSaves && launchOwner && process.env.MUSHROOM_EXPEDITION_CHECKPOINT_CHILD === '1';
   if (rewind) await replaceFile(join(dirname(statusFile), 'gameplay-stall'), reason);
-  const holdWorld = live && !rewind;
+  const holdWorld = live && !rewind && !nativeDeath;
   await narrate('Result', `Run ${holdWorld ? 'held' : 'stopped'}. ${reason}`);
   await reportStatus(holdWorld ? 'held' : 'failed');
   throw error;
