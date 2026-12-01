@@ -143,8 +143,9 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     const stayNear = travel.stayNear?.();
     const remaining = horizontalDistance(player.position, target);
     const camp = travel.camp;
-    if (target === camp && travel.careReturn && remaining >= 30 && remaining <= 44
-        && player.health >= 14 && Math.abs(player.position.y - camp.y) <= 12
+    const campElevation = camp && Math.abs(player.position.y - camp.y);
+    if (target === camp && travel.careReturn && remaining <= 44 && campElevation <= 18
+        && (remaining > 24 || campElevation > 8) && player.health >= 14
         && !player.threats?.some(threat => threat.distance <= 12)
         && (!surveyedFrom || horizontalDistance(player.position, surveyedFrom) >= 8)) {
       // A longer route can start by walking away from camp. Look for connected
@@ -165,7 +166,7 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
       }
       campApproach = undefined;
     }
-    if (camp && horizontalDistance(player.position, camp) <= 24 && Math.abs(player.position.y - camp.y) <= 8) {
+    if (camp && horizontalDistance(player.position, camp) <= 24 && campElevation <= 8) {
       // A narrow view can point at a disconnected clearing. Use the loaded
       // terrain between the player and the bed to check the whole approach.
       const [x, y, z] = feet(player);
