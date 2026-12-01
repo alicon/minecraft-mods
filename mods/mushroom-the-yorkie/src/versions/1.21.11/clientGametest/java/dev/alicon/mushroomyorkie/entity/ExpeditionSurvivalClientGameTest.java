@@ -83,7 +83,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			case "nether-powder" -> NETHER_POWDER_WINDOW_TICKS;
 			case "stronghold" -> STRONGHOLD_WINDOW_TICKS;
 			case "expedition" -> COMPLETE_WINDOW_TICKS;
-			case "end-kit", "defense", "feeding", "portal", "nether-supplies", "nether-distant-supplies", "shelter", "field-sleep", "equipment", "end-entry", "end-camp", "end-camp-route", "end-crystal", "generated-end-crystals",
+			case "end-kit", "defense", "feeding", "portal", "portal-cast", "nether-supplies", "nether-distant-supplies", "shelter", "field-sleep", "equipment", "end-entry", "end-camp", "end-camp-route", "end-crystal", "generated-end-crystals",
 					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "quarry-care", "quarry-wake", "camp-return", "end-return", "reunion", "handoff-safety" -> 0;
 			default -> throw new AssertionError("Unknown expedition stage " + stage);
 		};
@@ -183,6 +183,10 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				}
 				if ("feeding".equals(stage)) {
 					ExpeditionFeedingClientScenario.run(context, server, ownerId, status);
+					return;
+				}
+				if ("portal-cast".equals(stage)) {
+					ExpeditionPortalCastingClientScenario.run(context, server, ownerId, status);
 					return;
 				}
 				if ("portal".equals(stage) || "nether-supplies".equals(stage) || "nether-distant-supplies".equals(stage)) {

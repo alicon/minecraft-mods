@@ -34,6 +34,7 @@ import {
 import { COMPANION_WEARABLES, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
   prepareCompanionGear, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
+import { castFixturePortal } from './expedition-portal-cast.mjs';
 import { NETHER, OVERWORLD, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
 
 const configFile = new URL(
@@ -134,6 +135,7 @@ const milestoneObjectives = {
   feeding: 'Call Mushroom back from the sheep and give him a meal at camp.',
   reunion: 'Get through the night, earn a meal, and find the original injured Mushroom.',
   portal: 'Find supplies, repair the Nether portal, and come home with Mushroom.',
+  'portal-cast': 'Cast and light a Nether portal with one bucket, then cross with Mushroom.',
   'nether-supplies': 'Shelter Mushroom in the Nether, earn a blaze rod, and return together.',
   'nether-distant-supplies': 'Scout for a distant Nether fortress with Mushroom and bring home a blaze rod.',
   'ender-supplies': 'Shelter Mushroom, earn an Ender pearl, and craft an Eye of Ender.',
@@ -366,6 +368,11 @@ try {
     assert.ok(/^[\da-f-]{36}$/i.test(companion));
     const camp = [start.position.x, start.position.y, start.position.z].map(Math.floor);
     assert.ok(await feedMushroom(companion, camp, 24), 'The original Mushroom was not fed at camp');
+  }
+  else if (stage === 'portal-cast') {
+    await castFixturePortal(action, dirname(statusFile), reportStatus, (name, evidence) => {
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: name, evidence }));
+    });
   }
   else if (['portal', 'nether-supplies', 'nether-distant-supplies'].includes(stage)) {
     companion = (await readFile(join(dirname(statusFile), 'portal-companion'), 'utf8')).trim();

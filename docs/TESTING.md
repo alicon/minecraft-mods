@@ -635,6 +635,11 @@ waits out the portal cooldown, and returns with the same dog. The integrated
 server verifies the repaired frame and the living original dog with its owner
 in both dimensions.
 
+Set `MUSHROOM_EXPEDITION_STAGE=portal-cast` to test the single-bucket route. The fixture
+provides temporary molds and lava sources. The controller casts all ten obsidian blocks,
+reclaims the same water, lights the frame, and walks through. The integrated server
+checks the original living dog and the bucket arrived in the Nether with the player.
+
 Set `MUSHROOM_EXPEDITION_STAGE=nether-supplies` to replay the crossing,
 then earn a blaze rod and craft powder after bringing Mushroom home. The fixture supplies a bow,
 arrows, a sword, iron armor, food and a camp mat. It stages live blazes one at
