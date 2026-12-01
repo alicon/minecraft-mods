@@ -723,6 +723,14 @@ async function runExpedition(start, stage) {
   const restored = !resume && process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST
     ? JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8')) : null;
   let checkpoint;
+  const saveFilledBucket = async () => {
+    if (!campaignSaves || checkpoint.hasWaterBucket) return;
+    if (!(await action('get_inventory'))?.slots?.some(stack => stack.id === 'minecraft:water_bucket')) return;
+    checkpoint.earnedIronPickaxe = true;
+    checkpoint.hasWaterBucket = true;
+    await action('observe');
+    await writeCheckpoint(checkpoint);
+  };
   if (resume) {
     checkpoint = JSON.parse(await readFile(checkpointFile, 'utf8'));
     assert.equal(checkpoint.stage, stage);
@@ -1085,14 +1093,6 @@ async function runExpedition(start, stage) {
       if (!campaignSaves || checkpoint.earnedIronPickaxe) return;
       if (!(await action('get_inventory'))?.slots?.some(stack => stack.id === 'minecraft:iron_pickaxe')) return;
       checkpoint.earnedIronPickaxe = true;
-      await action('observe');
-      await writeCheckpoint(checkpoint);
-    };
-    const saveFilledBucket = async () => {
-      if (!campaignSaves || checkpoint.hasWaterBucket) return;
-      if (!(await action('get_inventory'))?.slots?.some(stack => stack.id === 'minecraft:water_bucket')) return;
-      checkpoint.earnedIronPickaxe = true;
-      checkpoint.hasWaterBucket = true;
       await action('observe');
       await writeCheckpoint(checkpoint);
     };
