@@ -122,7 +122,7 @@ async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
 
 async function walkCenteredDoorway(action, [doorX, height, doorZ], [targetX, , targetZ]) {
   const acrossX = targetX !== doorX;
-  for (let attempt = 0; attempt < 7; attempt++) {
+  for (let attempt = 0; attempt < 15; attempt++) {
     const player = await action('observe');
     if (!player?.position || player.inWater) return false;
     const { x, y, z } = player.position;
@@ -133,15 +133,15 @@ async function walkCenteredDoorway(action, [doorX, height, doorZ], [targetX, , t
     }
     if (Math.abs(y - height) > 1.1) return false;
     if (Math.floor(x) === targetX && Math.floor(z) === targetZ) return true;
-    const across = acrossX ? doorZ + 0.5 - z : doorX + 0.5 - x;
-    // An open door can still block the player near its hinge. Center before moving through.
-    if (Math.abs(across) > 0.12) {
-      const yaw = acrossX ? (across > 0 ? 0 : 180) : (across > 0 ? -90 : 90);
-      await action('move', { forward: true, yaw, ticks: Math.abs(across) > 0.22 ? 3 : 2 });
-    } else {
-      const yaw = acrossX ? (targetX > doorX ? -90 : 90) : (targetZ > doorZ ? 0 : 180);
-      await action('move', { forward: true, yaw, ticks: 6, jump: y < height });
-    }
+    // An open hinge can catch the player a fraction off center. Steer across
+    // and forward in the same pulse, then try either side of the centerline.
+    const offset = attempt < 5 ? 0 : attempt < 10 ? 0.1 : -0.1;
+    const dx = acrossX ? Math.sign(targetX - doorX) * 0.42 : doorX + 0.5 + offset - x;
+    const dz = acrossX ? doorZ + 0.5 + offset - z : Math.sign(targetZ - doorZ) * 0.42;
+    const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
+    // Backward pulses avoid the bridge auto-jumping on a level threshold.
+    if (y < height) await action('move', { forward: true, yaw, ticks: 6, jump: true });
+    else await action('move', { back: true, yaw: (yaw + 180) % 360, ticks: 4 });
   }
   return false;
 }

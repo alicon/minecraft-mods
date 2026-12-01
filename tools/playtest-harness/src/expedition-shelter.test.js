@@ -133,8 +133,11 @@ test('an open door that blocks the walker at its hinge can be crossed on centere
       case 'observe': return player;
       case 'move':
         moves.push(args.yaw);
-        if (args.yaw === 0) player.position.z = 0.5;
-        else if (args.yaw === -90 && player.position.z === 0.5) player.position.x = 2.5;
+        assert.equal(args.back, true);
+        if (player.position.z < 0.5 && args.yaw > 90) {
+          player.position.z = 0.5;
+          player.position.x = 1.1;
+        } else if (args.yaw === 90 && player.position.z === 0.5) player.position.x = 2.5;
         return {};
       case 'look': return {};
       case 'interact_block':
@@ -145,8 +148,26 @@ test('an open door that blocks the walker at its hinge can be crossed on centere
     }
   };
   assert.equal(await enterShelter(action, { door, entrance, inside }), true);
-  assert.deepEqual(moves, [0, -90]);
+  assert.equal(moves.length, 2);
+  assert.ok(moves[0] > 90);
+  assert.equal(moves[1], 90);
   assert.equal(open, false);
+});
+
+test('the savanna door exit clears an open hinge when the player is barely off center', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  const door = [-1, 107, 35];
+  const player = { onGround: true, position: { x: -0.5158, y: 107, z: 34.7 } };
+  const action = async (name, args) => {
+    if (name === 'go_to') return { arrived: false, reason: 'blocked by minecraft:acacia_door at -1,107,35 (feet)' };
+    if (name === 'observe') return player;
+    assert.equal(name, 'move', 'Do not toggle an already open door');
+    assert.equal(args.back, true, 'Forward pulses can auto-jump against the open hinge');
+    if (args.yaw < 180) player.position.x = -0.5;
+    if (args.yaw === 180 && player.position.x === -0.5) player.position.z = 36.3;
+    return {};
+  };
+  assert.equal(await leaveShelter(action, { door, entrance: [-1, 107, 36] }), true);
 });
 
 test('a player halfway through a doorway settles before retrying a timed-out walk', async () => {
@@ -162,7 +183,8 @@ test('a player halfway through a doorway settles before retrying a timed-out wal
           position: { x: exited ? 0.5 : 1.49, y: observations === 1 ? 64.97 : 64, z: 0.54 } };
       case 'move':
         assert.ok(observations > 1);
-        assert.equal(args.yaw, 90);
+        assert.equal(args.back, true);
+        assert.ok(args.yaw > 270 && args.yaw < 290);
         exited = true;
         return {};
       default: assert.fail(name);
