@@ -1544,6 +1544,34 @@ test('a daylight wait measures an uneventful night in game ticks instead of comp
   assert.ok(startOfNight + elapsed >= 24_000);
 });
 
+test('a stalled native pause menu is closed before waiting for dawn', async () => {
+  const { waitForDaylightRecovery } = await import('./expedition-home.mjs');
+  let paused = true;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
+        timeOfDay: paused ? 23_999 : 0, gameTime: paused ? 47_999 : 48_000,
+        screen: paused ? 'PauseScreen' : undefined, position: { x: 0.5, y: 64, z: 0.5 } };
+      case 'get_inventory': return { slots: [] };
+      case 'get_blocks': return { cells: [] };
+      case 'get_entities': return { entities: [] };
+      case 'stop':
+        assert.deepEqual(args, { closeScreen: true });
+        paused = false;
+        return {};
+      default: assert.fail(name);
+    }
+  };
+  const stationary = [];
+  action.reportStationary = (phase, tick) => {
+    stationary.push({ phase, tick });
+    assert.equal(stationary.length, 1, 'The runner left the QA client paused');
+  };
+  await waitForDaylightRecovery(action, [50, 64, 0]);
+  assert.equal(paused, false);
+  assert.deepEqual(stationary, [{ phase: 'daylight', tick: 47_999 }]);
+});
+
 test('a night scout retries a missed inventory read, sleeps near camp, and repacks the field bed', async () => {
   const { waitForDaylightRecovery } = await import('./expedition-home.mjs');
   const stocked = { id: 'minecraft:white_bed', count: 1, slot: 1 };

@@ -2756,6 +2756,11 @@ export async function waitForDaylightRecovery(action, bed, report, {
   for (;;) {
     let player = await action('observe');
     assert.ok(player?.inWorld && !player.dead, 'The player did not survive the night before the reunion');
+    if (player.screen === 'PauseScreen' && player.gameTime === lastTick) {
+      await action('stop', { closeScreen: true });
+      player = await action('observe');
+      assert.ok(player?.inWorld && !player.dead, 'The player did not survive the night before the reunion');
+    }
     if (player.inWater) {
       assert.ok(await swimToDryGround(action, player, false, bed), 'Could not reach a dry bank while waiting for daylight');
       continue;
