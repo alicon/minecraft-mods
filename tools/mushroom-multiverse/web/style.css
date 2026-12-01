@@ -58,9 +58,26 @@ section + section { margin-top:1.8rem; }
 .lane-item,.record-button { background:var(--panel-deep); color:var(--text); text-align:left; width:100%; min-width:0; }
 .lane-item { padding:.5rem .55rem; font-weight:600; font-size:.88rem; overflow-wrap:anywhere; }
 .lane-item small { display:block; color:var(--muted); font-weight:400; margin-top:.22rem; }
-.control-lane { padding:.5rem .2rem; }
+.control-runners { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch; }
+.control-runners .lane { display:flex; flex-direction:column; gap:.4rem; padding:1rem; }
+.control-runners .lane h3 { margin:0 0 .15rem; }
+.control-runners .actions { margin-top:auto; padding-top:.45rem; }
+.control-lanes.paired { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.9rem; }
+.control-lane { min-width:0; overflow-wrap:anywhere; }
+.control-lane>strong { display:block; font-size:.93rem; margin-bottom:.28rem; }
 .control-lane small,.control-history li span { display:block; color:var(--muted); }
-.control-lane p,.control-history li p { margin:.3rem 0; }
+.control-history li p { margin:.3rem 0; }
+.runner-status { display:inline-flex; align-items:center; gap:.38rem; padding:.17rem .48rem; border:1px solid currentColor; border-radius:99px; font-weight:750; font-size:.77rem; line-height:1.35; margin-bottom:.35rem; }
+.runner-status::before { content:""; width:.43rem; height:.43rem; border-radius:50%; background:currentColor; }
+.runner-status.healthy { color:#b9dba4; background:#283326; }
+.runner-status.waiting { color:#f6ca8f; background:#38291e; }
+.runner-status.attention { color:#ffb3a8; background:#3d2724; }
+.runner-status.idle { color:#b6d0ec; background:#25313a; }
+.runner-details { display:grid; gap:.12rem; margin:.55rem 0 .15rem; }
+.runner-details dt { color:var(--muted); font-size:.75rem; font-weight:700; }
+.runner-details dd { margin:0 0 .35rem; font-size:.9rem; line-height:1.35; }
+@media(max-width:760px) { .control-runners.lanes { grid-template-columns:1fr; } }
+@media(max-width:395px) { .control-lanes.paired { grid-template-columns:1fr; } }
 .control-message { display:block; margin:.75rem 0; }
 .control-history ol { padding-left:1.45rem; }
 .control-history li { margin:.7rem 0; }

@@ -147,14 +147,22 @@ function controlView(snapshot) {
         }
       }},labels[action]));
   }
-  const cards=el("div",{class:"lanes control-runners"},snapshot.runners.map(runner=>el("article",{class:"lane"},
-    el("h3",{},runner.name),
-    runner.lanes.length ? runner.lanes.map(lane=>el("div",{class:"control-lane"},
-      el("strong",{},lane.platform),el("small",{},lane.target!=null ? `${lane.active} active · ${lane.starting} starting · target ${lane.target}` : pretty(lane.state||"awaiting observation")),
+  function condition(lane) {
+    const tone=["healthy","waiting","attention","idle"].includes(lane.tone)?lane.tone:"idle";
+    return [el("span",{class:`runner-status ${tone}`},lane.status_label||"Awaiting observation"),
+      lane.target!=null&&el("small",{},`${lane.active} active · ${lane.starting} starting · target ${lane.target}`),
       lane.next_revision&&el("small",{},`Next worker build ${lane.next_revision}`),
       lane.scenario&&el("small",{},lane.scenario),
-      lane.reason&&el("p",{},lane.reason))) :
-      el("p",{},snapshot.observed_at?`Last checked ${date(snapshot.observed_at)}.`:"Waiting for the first coordinator check."),
+      lane.retry_at&&el("small",{},`Next retry ${date(lane.retry_at*1000)}${lane.retry_scenario ? ` · ${lane.retry_scenario}` : ""}`),
+      el("dl",{class:"runner-details"},el("dt",{},"What’s wrong"),el("dd",{},lane.problem||"Waiting for a runner report."),
+        el("dt",{},"What you can do"),el("dd",{},lane.next_action||"Refresh to check again."))];
+  }
+  const cards=el("div",{class:"lanes control-runners"},snapshot.runners.map(runner=>el("article",{class:"lane"},
+    el("h3",{},runner.name),
+    runner.lanes.length ? el("div",{class:`control-lanes${runner.lanes.length>1?" paired":""}`},
+      runner.lanes.map(lane=>el("div",{class:"control-lane"},runner.name!==lane.platform&&el("strong",{},lane.platform),condition(lane)))) :
+      el("div",{class:"control-lane"},condition(runner.health||{}),
+        snapshot.observed_at&&el("small",{},`Last checked ${date(snapshot.observed_at)}.`)),
     el("div",{class:"actions"},actions(runner)),
     pending.has(runner.id)&&el("small",{class:"muted"},"Action pending"))));
   const history=el("section",{class:"control-history"},el("h3",{},"Recent actions"),

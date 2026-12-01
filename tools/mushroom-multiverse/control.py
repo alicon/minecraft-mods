@@ -21,6 +21,7 @@ RUNNER_ID = re.compile(r'[a-z][a-z0-9-]{0,39}')
 SERVICE_LABEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9.-]{1,119}')
 PENDING = ('queued', 'draining')
 COMMAND_DEADLINE = 300
+COORDINATOR_STALE_SECONDS = 120
 SCHEMA = '''CREATE TABLE IF NOT EXISTS commands (
     id TEXT PRIMARY KEY, target TEXT NOT NULL, action TEXT NOT NULL, source TEXT NOT NULL,
     state TEXT NOT NULL, detail TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL
@@ -93,6 +94,54 @@ def public_command(row):
     return dict(result, created_at=timestamp(row['created']), updated_at=timestamp(row['updated']))
 
 
+def describe_lane(runner, lane):
+    state = lane.get('state', 'awaiting_observation')
+    reason = lane.get('reason') or ''
+    label = state.replace('_', ' ').capitalize()
+    if state in ('at_capacity', 'playing', 'passed', 'active'):
+        return dict(status_label=label, tone='healthy', problem='No issue reported.', next_action='No action needed.')
+    if state == 'paused':
+        return dict(status_label='Paused', tone='idle', problem=reason or 'Automatic dispatch is paused.',
+                    next_action='Choose Resume when the runner can take new tests.')
+    if state in ('cooldown', 'waiting_for_idle', 'capacity_limited', 'starting', 'refilling', 'running', 'ready'):
+        action = {
+            'cooldown': 'Wait for the scheduled retry.',
+            'waiting_for_idle': 'Leave the Mac idle for 90 seconds to let the test start.',
+            'capacity_limited': 'Close unused memory-heavy apps if you want to free a worker slot.',
+        }.get(state, 'Let the runner finish starting or checking the test.')
+        if runner == 'switch' and 'did not show minecraft' in lane.get('last_problem', reason).casefold():
+            action = 'Check the Switch is awake and Minecraft is at its title screen or Worlds. It will retry automatically.'
+        return dict(status_label=label, tone='waiting', problem=lane.get('last_problem') or reason or 'Waiting on the runner.', next_action=action)
+    if runner == 'mac-bedrock' and 'accessibility' in reason.casefold():
+        action = 'On the Mac, open System Settings → Privacy & Security. Enable both permissions for Mushroom Mac QA, then leave the Mac idle.'
+    elif state == 'unmanaged':
+        action = 'Register a test runner on the Mac to enable automatic dispatch.'
+    elif state == 'stale' or state.startswith('awaiting_'):
+        action = 'Choose Restart safely if the runner does not report on its next check.'
+    elif runner == 'switch':
+        action = 'Check the Switch screen and controller. The runner will retry automatically.'
+    elif lane.get('retry_at'):
+        action = 'Check the reported blocker and let the runner retry.'
+    else:
+        action = 'Check the reported blocker, then choose Restart safely if it persists.'
+    return dict(status_label=label, tone='attention', problem=reason or 'The runner has not reported a state.', next_action=action)
+
+
+def coordinator_health(snapshot, paused):
+    if paused:
+        return dict(status_label='Paused', tone='idle', problem='Automatic coordinator dispatch is paused.',
+                    next_action='Remove the coordinator pause marker on the Mac to resume dispatch.')
+    observed = snapshot.get('observed_at')
+    try:
+        age = time.time() - datetime.fromisoformat(observed).timestamp()
+    except (TypeError, ValueError):
+        age = float('inf')
+    if age > COORDINATOR_STALE_SECONDS:
+        return dict(status_label='Stale', tone='attention', problem='The coordinator has not reported in the last two minutes.',
+                    next_action='Check the Mushroom QA LaunchAgent on the Mac.')
+    return dict(status_label='Running', tone='healthy', problem='No issue reported.', next_action='Use Check now for an immediate refresh.')
+
+
 def status(home, can_manage=False):
     snapshot = read_state(home / 'meta-supervisor/status.json')
     lanes = snapshot.get('lanes') or {}
@@ -100,10 +149,18 @@ def status(home, can_manage=False):
     if database_path(home).is_file():
         with database(home) as db:
             commands = [public_command(row) for row in db.execute('SELECT * FROM commands ORDER BY created DESC, rowid DESC LIMIT 20')]
-    runners = [dict(id=target, name=name, paused=bool(pause and (home / pause).exists()),
-                    lanes=[dict(lanes.get(platform, {}), platform=platform) for platform in platforms],
-                    actions=list(actions) if can_manage else [])
-               for target, (name, _, pause, platforms, actions) in registry(home).items()]
+    runners = []
+    for target, (name, _, pause, platforms, actions) in registry(home).items():
+        is_paused = bool(pause and (home / pause).exists())
+        entries = []
+        for platform in platforms:
+            lane = lanes.get(platform, {})
+            entries.append(dict(lane, platform=platform, **describe_lane(target, lane)))
+        runner = dict(id=target, name=name, paused=is_paused, lanes=entries,
+                      actions=list(actions) if can_manage else [])
+        if target == 'coordinator':
+            runner['health'] = coordinator_health(snapshot, is_paused)
+        runners.append(runner)
     return {'version': 1, 'observed_at': snapshot.get('observed_at'), 'can_manage': can_manage,
             'runners': runners, 'commands': commands, 'java_frontier': snapshot.get('java_frontier'),
             'providers': read_state(home / 'meta-supervisor/providers.json')}

@@ -54,6 +54,8 @@ Example client configuration:
 
 `get_harness_status` reads the same inventory through MCP. Set `MUSHROOM_MULTIVERSE_CONTROL=1` only on an operator's local MCP connection to enable `request_harness_action`. Keep gameplay and model-review connections read-only for these controls.
 
+The API supplies each runner’s display state, problem, and operator action. Runner Control shows the scheduled retry time when the runner publishes one. The Mac menu bar reads the same local status contract and can manage the Multiverse web services while the site is stopped.
+
 Pause stops new automatic dispatch. Java clients already in progress retain their saves and continue normally. The Switch uses its driver's existing save and release path. Restart waits for the managed dispatcher to finish and requests a new service run. A registered Mac Bedrock runner tests a disposable local save when the desktop is idle and reports permission or launch blockers on its control card.
 
 ## Private HTTPS

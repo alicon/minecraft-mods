@@ -17,6 +17,18 @@ def command(target, action, name='request-1'):
 
 
 class ControlTest(unittest.TestCase):
+    def test_runner_status_separates_problem_from_operator_action(self):
+        from control import describe_lane
+        blocked = describe_lane('mac-bedrock', {'state': 'blocked',
+                                 'reason': 'Enable Accessibility and Screen & System Audio Recording for Mushroom Mac QA.'})
+        self.assertEqual(blocked['tone'], 'attention')
+        self.assertIn('Accessibility', blocked['problem'])
+        self.assertIn('System Settings', blocked['next_action'])
+        retry = describe_lane('switch', {'state': 'cooldown', 'last_problem': 'The console did not show Minecraft Worlds.'})
+        self.assertEqual(retry['tone'], 'waiting')
+        self.assertIn('did not show', retry['problem'])
+        self.assertIn('automatically', retry['next_action'])
+
     def setUp(self):
         root = TemporaryDirectory()
         self.addCleanup(root.cleanup)

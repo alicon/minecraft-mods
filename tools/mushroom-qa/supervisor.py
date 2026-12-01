@@ -216,6 +216,15 @@ def reconcile(base, previous, config, now, *, act):
                         adapter_status(base, adapter, dispatch, now, act=act))
         if observed and (not managed_mac or observed['run'] == lanes[label].get('run')):
             lanes[label]['gameplay'] = observed
+        if label == 'Switch · Bedrock' and lanes[label]['state'] == 'cooldown':
+            rotation = read_json(base / 'switch-supervisor/rotation.json')
+            outcomes = rotation.get('outcomes')
+            pending = [(name, result) for name, result in (outcomes.items() if isinstance(outcomes, dict) else ())
+                       if isinstance(result, dict) and result.get('reason')
+                       and isinstance(result.get('retry_at'), (int, float)) and result['retry_at'] >= now]
+            if pending:
+                name, result = min(pending, key=lambda item: item[1]['retry_at'])
+                lanes[label].update(retry_at=result['retry_at'], last_problem=result['reason'], retry_scenario=name)
 
     milestone = (pool.get('frontier_checkpoint') or {}).get('milestone')
     prior_frontier = previous.get('java_frontier', {})
