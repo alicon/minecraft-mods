@@ -28,6 +28,18 @@ test('a portal scout with Mushroom prefers the inland fork before descending tow
   assert.deepEqual(find([...floor, ...water]), [-4, 66, 0], 'Avoid the shoulder above the observed shoreline');
 });
 
+test('deep aquifer samples do not turn a dry portal route inland', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 64, 0];
+  const floor = Array.from({ length: 12 }, (_, index) => cell(index - 5, 63, 0));
+  const ahead = Array.from({ length: 6 }, (_, index) => [1 + index, 63, 1]);
+  const route = waterHorizon => dryWaypoint(floor, start, [start], undefined, 'surface',
+    new Set(), undefined, undefined, { preferInland: true, waterHorizon });
+  assert.deepEqual(route(), [6, 64, 0]);
+  assert.deepEqual(route(ahead), [-5, 64, 0]);
+  assert.deepEqual(route(ahead.map(([x, , z]) => [x, 34, z])), [6, 64, 0]);
+});
+
 test('recorded shoreline failure zones repel downhill portal scouting from 65+ blocks away', async () => {
   const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [14, 76, 166];

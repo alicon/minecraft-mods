@@ -47,6 +47,7 @@ const QUARRY_HAZARD = /^minecraft:(?:water|lava|powder_snow|.*sand|gravel)$/;
 export const SCOUTING_ROCK = /^minecraft:(?:stone|andesite|diorite|granite|deepslate)$/;
 const SHELTER_BLOCK = /^minecraft:(?:dirt|grass_block|stone|cobblestone|granite|diorite|andesite|deepslate|end_stone|end_stone_bricks|obsidian|netherrack|blackstone|nether_bricks|snow_block)$/;
 const MAX_WALK_SEGMENT = 10;
+export const SHORE_DEPTH = 6;
 const IRON_ORE = /^minecraft:(?:deepslate_)?iron_ore$/;
 export const STRONGHOLD_MASONRY = /^minecraft:(?:(?:cracked_|mossy_|chiseled_)?stone_bricks|(?:mossy_)?stone_brick_stairs)$/;
 const STRONGHOLD_STEPS = /^minecraft:(?:(?:mossy_)?stone_brick_(?:stairs|slab)|smooth_stone_slab)$/;
@@ -447,16 +448,21 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
   const scoreShoreRisk = Boolean(preferInland && !exactTargets);
-  const horizonWaters = scoreShoreRisk && Array.isArray(waterHorizon) && waterHorizon.length >= 6
-    ? waterHorizon.filter(pos => Array.isArray(pos) && pos[1] <= start[1]) : [];
-  const horizonRisk = (tx, ty, tz) => {
-    if (!horizonWaters.length) return 0;
-    let nearest = Infinity;
-    for (const [wx, , wz] of horizonWaters) {
-      const d = Math.hypot(tx - wx, tz - wz);
-      if (d < nearest) nearest = d;
+  const horizonWaters = new Map();
+  if (scoreShoreRisk) {
+    for (const [wx, wy, wz] of waterHorizon ?? []) {
+      if (wy >= start[1] - SHORE_DEPTH && wy <= start[1]) horizonWaters.set(`${wx},${wz}`, [wx, wz]);
     }
-    const startNearest = Math.min(...horizonWaters.map(([wx, , wz]) => Math.hypot(start[0] - wx, start[2] - wz)));
+  }
+  const distanceToHorizon = (x, z) => {
+    let nearest = Infinity;
+    for (const [wx, wz] of horizonWaters.values()) nearest = Math.min(nearest, Math.hypot(x - wx, z - wz));
+    return nearest;
+  };
+  const startNearest = distanceToHorizon(start[0], start[2]);
+  const horizonRisk = (tx, ty, tz) => {
+    if (horizonWaters.size < 6) return 0;
+    const nearest = distanceToHorizon(tx, tz);
     const closing = Math.max(0, startNearest - nearest);
     const descent = Math.max(0, start[1] - ty);
     return nearest < 24 ? (24 - nearest) * 0.25 + closing * 0.45 + descent * 0.6 : closing * 0.2;
@@ -491,7 +497,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     for (let dx = -3; dx <= 3; dx++) {
       for (let dz = -3; dz <= 3; dz++) {
         const water = surfaceWater.get(`${x + dx},${z + dz}`);
-        if (water === undefined || water < y - 6 || water > y) continue;
+        if (water === undefined || water < y - SHORE_DEPTH || water > y) continue;
         risk = Math.max(risk, 4 - Math.hypot(dx, dz));
       }
     }

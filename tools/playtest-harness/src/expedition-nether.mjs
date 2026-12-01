@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { dryStepKey, hasDrySupport } from './expedition-navigation.mjs';
+import { dryStepKey, hasDrySupport, SHORE_DEPTH } from './expedition-navigation.mjs';
 import { companionWaterAtFeet, feedAdoptedDog, mineVisible, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepOnOverworldRoute, stepOut, waitForForagingCompanion } from './expedition-home.mjs';
 
@@ -167,8 +167,12 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
     let waterHorizon;
     if (!destination) {
       const scanWater = Boolean(dog && here[1] >= 63 && here[1] <= 84);
+      const radius = 32;
+      // The native cubic scan consumes its capped water matches from the bottom of each chunk.
+      // Keep the same horizontal range while excluding deep aquifers from the result.
+      const center = scanWater ? [here[0], here[1] + radius - SHORE_DEPTH, here[2]] : here;
       const scan = await action('scan_blocks', {
-        blocks: scanWater ? [OBSIDIAN, 'minecraft:water'] : [OBSIDIAN], radius: 32, max: 64,
+        blocks: scanWater ? [OBSIDIAN, 'minecraft:water'] : [OBSIDIAN], center, radius, max: 64,
       });
       const matches = scan?.matches ?? [];
       if (scanWater) {
