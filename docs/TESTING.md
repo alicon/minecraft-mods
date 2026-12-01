@@ -450,6 +450,12 @@ This replay also records the save recovery as assisted.
 The run report's `source-build.txt` records the Git revision and working
 changes to the mod and controller sources used to launch the native client.
 
+The full `expedition` stage ends when the native server verifies the dragon
+defeated and the exit open in Normal Survival. It reopens the save in the
+End and publishes `winning-world/world` with `winning-world/victory.json`,
+including whether it started fresh or resumed a checkpoint. The focused
+`end-return` stage still verifies return and reload with the original dog.
+
 Summarize the action logs and the native save/reopen evidence for comparison:
 
 ```shell
@@ -458,8 +464,9 @@ python3 scripts/summarize-mushroom-expedition.py "$RUN_DIRECTORY" "$OTHER_RUN_DI
 
 Add `--compare-policies` to compare fresh Java expedition runs on seeds shared
 by rules and Jev at the same source revision. Pass the matched-seed reports and
-held-out reports in separate invocations. Only a native dragon victory followed
-by a return and reopen with the original dog counts as a win. The cost per win
+held-out reports in separate invocations. The comparison counts native victories
+with a verified winning save and retains the original-dog return count for
+historical reports. The cost per win
 includes failed terminal attempts. It stays unset when there are no verified
 wins or when billable usage is unknown. Live attempts remain visible without
 being counted as finished. The summary counts recorded feeding interactions

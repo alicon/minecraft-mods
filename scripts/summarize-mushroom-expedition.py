@@ -11,6 +11,7 @@ from statistics import median
 
 PASSED = re.compile(r"Expedition Survival ([\w-]+) passed: dog=(\S+) owner=(\S+)")
 REOPENED = re.compile(r"Expedition Survival ([\w-]+) reopened: dog=(\S+) owner=(\S+)")
+VICTORY_ARCHIVED = re.compile(r"Expedition Survival dragon victory reopened and archived: dragon=(\S+) owner=(\S+)")
 SEED = re.compile(r"Expedition Survival ready: seed=(-?\d+)")
 START = re.compile(r"Run \| Started the Survival controller\. Stage ([\w-]+), policy (\w+)\.")
 CLIENT_TASK_FAILED = re.compile(r"^> Task :mushroom-the-yorkie:runClientGameTest FAILED$", re.MULTILINE)
@@ -79,6 +80,23 @@ def summarize_bedrock(path):
         "fixtureSha256": build.get("fixtures", {}),
         "failure": failed,
     }
+
+
+def archived_victory_origin(report, game_log, seed):
+    verified = VICTORY_ARCHIVED.search(game_log)
+    archive = report / "winning-world"
+    if not verified or seed is None or not (archive / "world" / "level.dat").is_file():
+        return None
+    try:
+        victory = json.loads((archive / "victory.json").read_text(encoding="utf-8"))
+        dragon = (report / "native-end-victory").read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return None
+    if (isinstance(victory, dict) and victory.get("dragon") == dragon == verified[1]
+            and victory.get("owner") == verified[2] and victory.get("seed") == seed
+            and victory.get("origin") in ("fresh", "restored")):
+        return victory["origin"]
+    return None
 
 
 def summarize(path):
@@ -157,14 +175,18 @@ def summarize(path):
         native_death = {"kind": "companion", "message": lost_dog[1].strip()}
     elif lost_player:
         native_death = {"kind": "player", "message": lost_player[1].strip()}
-    verified_expedition = (same_dog_after_reopen and passed.group(1) == "expedition"
-                           and (path / "native-end-victory").is_file())
+    original_dog_victory = (same_dog_after_reopen and passed.group(1) == "expedition"
+                            and (path / "native-end-victory").is_file())
+    seed = int(initial_seed.group(1)) if initial_seed else None
+    stage = started.group(1) if started else None
+    victory_origin = (archived_victory_origin(path, game_log, seed)
+                      if stage == "expedition" and native_finished else None)
     return {
         "run": str(path),
         "edition": "java",
         "revision": revision[0].removeprefix("Revision ") if len(revision) == 1 else None,
-        "seed": int(initial_seed.group(1)) if initial_seed else None,
-        "stage": started.group(1) if started else None,
+        "seed": seed,
+        "stage": stage,
         "policy": started.group(2) if started else None,
         "status": status,
         "nativeClientFailed": native_failed,
@@ -172,7 +194,8 @@ def summarize(path):
         "terminal": native_finished or native_failed or failure_reason is not None,
         "archivedControllerFailure": failure_reason,
         "retiredForBuild": retired or None,
-        "fullExpeditionVerified": native_finished and verified_expedition,
+        "fullExpeditionVerified": native_finished and (original_dog_victory or victory_origin is not None),
+        "victoryOrigin": victory_origin,
         "nativeMilestone": passed.group(1) if passed else None,
         "nativeCompanionDefense": "Expedition companion defense passed:" in game_log,
         "nativeCreeperRetreat": "Expedition native creeper retreat passed:" in game_log,
@@ -194,7 +217,7 @@ def summarize(path):
         "nativeShelteredAdoption": "Expedition sheltered adoption passed:" in game_log,
         "sameDogAndOwnerAfterReopen": same_dog_after_reopen,
         "originalDogLost": bool(lost_dog),
-        "assisted": assisted,
+        "assisted": assisted or victory_origin == "restored",
         "movementCalls": actions["go_to"] + actions["move"],
         "controllerReattachments": reattachments,
         "nativeRespawns": game_log.count("Expedition Survival owner respawned in the same save"),
@@ -236,7 +259,9 @@ def compare_policies(runs):
                 "seeds": sorted({r["seed"] for r in attempts}),
                 "terminalAttempts": len(finished),
                 "liveAttempts": len(attempts) - len(finished),
-                "verifiedWinsWithOriginalDog": wins,
+                "verifiedDragonWins": wins,
+                "verifiedWinsWithOriginalDog": sum(r["fullExpeditionVerified"] and r["sameDogAndOwnerAfterReopen"]
+                                                   for r in finished),
                 "completionRate": wins / len(finished) if finished else None,
                 "reportedCostOnTerminalAttemptsUsd": round(spent, 12),
                 "reportedCostPerWinUsd": round(spent / wins, 12) if wins and not missing_cost else None,

@@ -10,7 +10,8 @@ API = runpy.run_path(str(Path(__file__).resolve().parents[1] / "summarize-mushro
 
 class ExpeditionComparisonTests(unittest.TestCase):
     def make_run(self, policy, game_log="", actions=(), seed=71, reopen="original", stage="expedition",
-                 held_reason=None, archive_reason=None, reattached=False, retired_reason=None, stopped_reason=None):
+                 held_reason=None, archive_reason=None, reattached=False, retired_reason=None, stopped_reason=None,
+                 victory_origin=None, saved_level=True):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         path = Path(directory.name)
@@ -38,7 +39,31 @@ class ExpeditionComparisonTests(unittest.TestCase):
         )
         if game_log.startswith("Expedition Survival expedition passed"):
             (path / "native-end-victory").write_text("original-dragon", encoding="utf-8")
+        if victory_origin:
+            dossier = path / "winning-world"
+            (dossier / "world").mkdir(parents=True)
+            (dossier / "victory.json").write_text(json.dumps({
+                "dragon": "actual-dragon", "owner": "owner", "seed": seed, "tick": 3000, "origin": victory_origin,
+            }), encoding="utf-8")
+            (path / "native-end-victory").write_text("actual-dragon", encoding="utf-8")
+            if saved_level:
+                (dossier / "world" / "level.dat").write_bytes(b"win")
         return API["summarize"](path)
+
+    def test_native_victory_uses_closed_winning_save_without_a_dog_homecoming(self):
+        log = ("Expedition Survival dragon victory reopened and archived: dragon=actual-dragon owner=owner\n"
+               "BUILD SUCCESSFUL\n")
+        result = self.make_run("rules", log, victory_origin="fresh")
+        self.assertTrue(result["fullExpeditionVerified"])
+        self.assertFalse(result["sameDogAndOwnerAfterReopen"])
+        self.assertEqual(result["victoryOrigin"], "fresh")
+        restored = self.make_run("rules", log, victory_origin="restored")
+        self.assertEqual(restored["victoryOrigin"], "restored")
+        self.assertTrue(restored["assisted"])
+        missing = self.make_run("rules", log, victory_origin="fresh", saved_level=False)
+        self.assertFalse(missing["fullExpeditionVerified"])
+        staged = self.make_run("rules", log, victory_origin="fresh", stage="end-return")
+        self.assertFalse(staged["fullExpeditionVerified"])
 
     def test_mismatched_reopen_cannot_count_as_full_victory(self):
         result = self.make_run("rules", self.winning_log, reopen="replacement-dog")

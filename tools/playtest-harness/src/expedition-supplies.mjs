@@ -1674,16 +1674,11 @@ async function finishExpeditionInEnd(checkpoint, observedRing) {
     await next('end-return');
   }
   if (checkpoint.phase === 'end-return') {
-    if ((await action('observe')).dimension === END) {
-      await reportStatus('victory');
-      await awaitNativeProof('native-end-victory', checkpoint.victory.dragon, 'The server did not confirm the final dragon');
-      await recallAndExitEnd(action, uuid, checkpoint.endCamp.shelter, checkpoint.victory.portals, reportFight, checkpoint.endTrail);
-    }
-    await withCompanion(action, OVERWORLD, uuid);
-    await narrate('Result', 'Returned to the Overworld with the original living Mushroom after the dragon fight.');
-    await next('home');
+    await reportStatus('victory');
+    await awaitNativeProof('native-end-victory', checkpoint.victory.dragon, 'The server did not confirm the final dragon');
+    return;
   }
-  assert.equal(checkpoint.phase, 'home', 'The full expedition must finish in the Overworld');
+  assert.fail('The full expedition must finish with a verified native dragon victory');
 }
 
 async function reportEndKit(kind, observation) {

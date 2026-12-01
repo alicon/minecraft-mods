@@ -133,7 +133,7 @@ final class ExpeditionEndVictoryClientScenario {
 				throw new AssertionError("Expected the living owner and the original dog at camp " + camp
 						+ ", owner health=" + owner.getHealth() + ", dog=" + observed);
 			}
-			return end.getDragonFight().saveData().dragonKilled() && end.getBlockState(exit).is(Blocks.END_PORTAL)
+			return ExpeditionSurvivalVictory.hasOpenExit(end) && end.getBlockState(exit).is(Blocks.END_PORTAL)
 					&& owner.getMainHandItem().is(Items.DIAMOND_SWORD) && owner.getMainHandItem().getDamageValue() == 1;
 		});
 	}
