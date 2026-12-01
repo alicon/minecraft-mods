@@ -172,7 +172,7 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
       const center = [Math.floor((camp.x + x) / 2), Math.floor((camp.y + y) / 2), Math.floor((camp.z + z) / 2)];
       const volume = await action('get_blocks', { center, size: [35, 15, 35], format: 'json' });
       if (volume && await stepOut(action, player, travel.visited, undefined, 'elevation', travel.rejected,
-        undefined, undefined, walkTicks, { volume, exactTargets: travel.campTiles, stayNear })) {
+        undefined, undefined, walkTicks, { volume, exactTargets: travel.campTiles, stayNear, longDryRoute: true })) {
         blockedSteps = 0;
         continue;
       }

@@ -266,6 +266,32 @@ test('a care return surveys a connected route to camp beyond the local walking v
   assert.ok(walked[0][2] > 0);
 });
 
+test('a nearby camp return walks a verified descent one stair at a time', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const bed = [12, 65, 0];
+  const floor = Array.from({ length: 13 }, (_, x) => cell(x, Math.max(64, 72 - x), 0, 'stone'));
+  let position = { x: 0.5, y: 73, z: 0.5 };
+  const walked = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+        health: 20, food: 20, gameTime: 400, timeOfDay: 400, position };
+      case 'get_entities': return { entities: [{ uuid: 'original', health: 12, distance: 1,
+        pos: [position.x, position.y, position.z - 1] }] };
+      case 'get_blocks': return { cells: floor };
+      case 'go_to':
+        assert.ok(Math.abs(args.pos[1] - position.y) <= 1, 'The walker cannot settle several downhill stairs in one move');
+        walked.push(args.pos);
+        position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true, position: Object.values(position) };
+      default: assert.fail(name);
+    }
+  };
+  const result = await returnToCampWithCompanion(action, 'original', bed, [], { report: async () => {} });
+  assert.equal(result.dog.uuid, 'original');
+  assert.deepEqual(walked.slice(0, 3), [[1, 72, 0], [2, 71, 0], [3, 70, 0]]);
+});
+
 test('a hungry player returning with iron eats a carried meal and keeps one for Mushroom', async t => {
   const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
   for (const portions of [1, 2]) {
