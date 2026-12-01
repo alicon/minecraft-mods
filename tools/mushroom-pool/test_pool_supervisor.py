@@ -62,6 +62,33 @@ class PoolSupervisorTest(unittest.TestCase):
         self.assertEqual(pool.select_frontier_checkpoint([copy], ledger, 2, "a"), (None, 0))
         self.assertEqual(pool.select_frontier_checkpoint([copy], ledger, 2, "b")[1], 0)
 
+    def test_selected_windows_seed_waits_for_capacity_and_runs_fresh_once(self):
+        revision = "efca917"
+        seed = "3661977732500149515"
+        mac = {"avail_gib": 0, "memory_pressure": 2, "latest_revision": revision,
+               "active_count": 0, "starting_count": 0, "next_port": 29500}
+        windows = {"free_gib": 20, "commit_headroom_gib": 20, "latest_revision": revision,
+                   "active_count": 1, "starting_count": 0, "next_port": 28500}
+        config = {"windows_target_active": 1, "windows_priority_seed_once": {"revision": revision, "seed": seed}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(pool, BEAST_DIR=root, LOCK_PATH=root / "lock", STATE_PATH=root / "state",
+                                HISTORY_PATH=root / "ledger"), \
+                    patch.object(pool, "inspect_and_reap_mac", return_value=mac), \
+                    patch.object(pool, "inspect_and_reap_windows", return_value=windows), \
+                    patch.object(pool, "load_config", return_value=config), \
+                    patch.object(pool, "spawn_windows_client", return_value={"port": 28500}) as spawn, \
+                    patch.object(pool, "refresh_windows_checkpoint"), redirect_stdout(io.StringIO()):
+                pool.main()
+                spawn.assert_not_called()
+                windows["active_count"] = 0
+                pool.main()
+                spawn.assert_called_once_with(revision, "rules", 28500, seed)
+                windows["next_port"] += 1
+                pool.main()
+                self.assertEqual(spawn.call_count, 2)
+                self.assertNotEqual(spawn.call_args.args[3], seed)
+
     def test_explicit_promotion_skip_only_applies_to_the_repeated_dog_and_milestone(self):
         shoreline = {"dog": "shore-dog", "phase": "iron", "hasWaterBucket": True, "earnedIronPickaxe": True,
                      "dir": "shore-save", "mtime": 5}

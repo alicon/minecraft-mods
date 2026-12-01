@@ -953,6 +953,23 @@ def launch_priority_checkpoint(request, latest_revision, checkpoints, ledger, po
     return launch
 
 
+def launch_priority_windows_seed(request, latest_revision, ledger, port):
+    if not isinstance(request, dict) or request.get("revision") != latest_revision:
+        return None
+    seed_text = str(request.get("seed", ""))
+    if not re.fullmatch(r"-?[0-9]{1,19}", seed_text) or not -(2**63) <= int(seed_text) < 2**63:
+        return None
+    seed = str(int(seed_text))
+    key = f"{latest_revision}:{seed}"
+    dispatched = ledger.setdefault("priority_windows_seeds", {})
+    if key in dispatched:
+        return None
+    launch = spawn_windows_client(latest_revision, "rules", port, seed)
+    dispatched[key] = port
+    save_ledger(ledger)
+    return launch
+
+
 def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
                      *, shared_zones=()):
     LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1150,7 +1167,14 @@ def main():
                 launched.append(priority)
                 win_ratchet_live += 1
 
-            for idx in range(int(bool(priority)), slots):
+            if len(launched) < slots:
+                selected_seed = launch_priority_windows_seed(
+                    cfg.get("windows_priority_seed_once"), win_rev, ledger, next_port + len(launched),
+                )
+                if selected_seed:
+                    launched.append(selected_seed)
+
+            for idx in range(len(launched), slots):
                 port = next_port + idx
                 want_ratchet = (win_ratchet_live < win_ratchet_target) and bool(win_checkpoints)
                 promoted_cp = None
