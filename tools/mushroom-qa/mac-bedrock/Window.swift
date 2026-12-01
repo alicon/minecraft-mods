@@ -9,7 +9,7 @@ struct Word: Encodable {
     let y: Double
 }
 
-@main struct BedrockWindow {
+@main @MainActor struct BedrockWindow {
     static func idle() -> Double {
         CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .init(rawValue: UInt32.max)!)
     }
@@ -46,6 +46,9 @@ struct Word: Encodable {
         default: break
         }
         guard args.count >= 2, let pid = pid_t(args[1]), pid > 1 else { throw Failure("Missing game PID.") }
+        // Initialize AppKit's WindowServer connection before creating a
+        // desktop-independent ScreenCaptureKit filter in a LaunchAgent.
+        NSApplication.shared.setActivationPolicy(.prohibited)
         if args[0] == "activate" {
             guard idle() >= 90, let game = NSRunningApplication(processIdentifier: pid),
                   game.bundleIdentifier == "com.metalsharp.wine" else { throw Failure("Waiting for the desktop to be idle.") }
@@ -70,13 +73,15 @@ struct Word: Encodable {
         switch args[0] {
         case "read":
             let config = SCStreamConfiguration()
-            config.width = Int(window.frame.width * 2)
-            config.height = Int(window.frame.height * 2)
+            config.width = Int(window.frame.width)
+            config.height = Int(window.frame.height)
             config.showsCursor = false
+            config.ignoreShadowsSingleWindow = true
             let frame = try await SCScreenshotManager.captureImage(
                 contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config)
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
+            request.usesCPUOnly = true
             request.usesLanguageCorrection = false
             request.recognitionLanguages = ["en-US"]
             try VNImageRequestHandler(cgImage: frame).perform([request])

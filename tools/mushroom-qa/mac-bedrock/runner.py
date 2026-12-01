@@ -154,7 +154,11 @@ class Session:
         return executable(self.bin, mode, str(self.pid), *map(str, args))
 
     def frame(self, proof=None):
-        return json.loads(self.ui("read", *((self.out / (proof + ".jpg"),) if proof else ())))
+        try:
+            data = self.ui("read", *((self.out / (proof + ".jpg"),) if proof else ()))
+        except subprocess.TimeoutExpired as error:
+            raise Blocked("The native Minecraft window did not return a capture and text check in time.") from error
+        return json.loads(data)
 
     def click(self, word):
         self.ui("click", word["x"], word["y"])
