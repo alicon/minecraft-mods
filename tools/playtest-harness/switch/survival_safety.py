@@ -26,6 +26,15 @@ def active_threats(state):
             yield pos
 
 
+def dry_neighbors(tile, support, visited):
+    x, y, z = tile
+    for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        for dy in (0, 1, -1):
+            step = (x + dx, y + dy, z + dz)
+            if step in support and step not in visited:
+                yield step
+
+
 def retreat_route(state, threats):
     """Choose a short dry path that increases distance to the nearest threat."""
     if not threats:
@@ -37,24 +46,19 @@ def retreat_route(state, threats):
     best = ()
     best_distance = min(dist(start, threat) for threat in threats)
     while queue:
-        (x, y, z), path = queue.popleft()
-        current = (x, y, z)
+        current, path = queue.popleft()
         if len(path) >= 5:
             continue
         from_here = min(dist(current, threat) for threat in threats)
-        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            for dy in (0, 1, -1):
-                step = (x + dx, y + dy, z + dz)
-                if step not in ground or step in seen:
-                    continue
-                separation = min(dist(step, threat) for threat in threats)
-                if separation < from_here:
-                    continue
-                seen.add(step)
-                next_path = (*path, step)
-                if separation > best_distance:
-                    best, best_distance = next_path, separation
-                queue.append((step, next_path))
+        for step in dry_neighbors(current, ground, seen):
+            separation = min(dist(step, threat) for threat in threats)
+            if separation < from_here:
+                continue
+            seen.add(step)
+            next_path = (*path, step)
+            if separation > best_distance:
+                best, best_distance = next_path, separation
+            queue.append((step, next_path))
     return best
 
 

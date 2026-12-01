@@ -72,6 +72,8 @@ system.runInterval(() => {
     if (!player) return;
     const { x: pitch, y: yaw } = player.getRotation();
     const look = player.getBlockFromViewDirection({ maxDistance: 5 });
+    const [entityHit] = player.getEntitiesFromViewDirection({ maxDistance: 3.2 })
+      .sort((first, second) => first.distance - second.distance);
     const inventory = player.getComponent("minecraft:inventory")?.container;
     const stacks = [];
     if (inventory) {
@@ -89,19 +91,28 @@ system.runInterval(() => {
       location: player.location, maxDistance: 24}).map(dog => ({
       id: dog.id, pos: dog.location, health: dog.getComponent("minecraft:health")?.currentValue,
     }));
-    const nearby = player.dimension.getEntities({ location: player.location, maxDistance: 24 })
+    const local = player.dimension.getEntities({ location: player.location, maxDistance: 24 });
+    const nearby = local
       .filter(entity => hostiles.has(entity.typeId) || livestock.has(entity.typeId))
       .map(entity => ({
         id: entity.id, type: entity.typeId, pos: entity.location, hostile: hostiles.has(entity.typeId),
+        head: livestock.has(entity.typeId) ? entity.getHeadLocation() : undefined,
+        health: livestock.has(entity.typeId) ? entity.getComponent("minecraft:health")?.currentValue : undefined,
         screened: screenedByTerrain(player, entity),
       }));
+    const drops = local.filter(entity => entity.typeId === "minecraft:item").flatMap(entity => {
+      const stack = entity.getComponent("minecraft:item")?.itemStack;
+      return stack ? [{ id: entity.id, pos: entity.location, type: stack.typeId, count: stack.amount }] : [];
+    });
     console.warn(marker + JSON.stringify({
       version: 1, tick, player: player.name,
       position: player.location, yaw, pitch,
       mode: player.getGameMode(), time,
       health: player.getComponent("minecraft:health")?.currentValue,
-      floor: player.isOnGround, stacks, dogs, nearby,
+      floor: player.isOnGround, selected: player.selectedSlotIndex, stacks, dogs, nearby, drops,
+      eyes: player.getHeadLocation(),
       hit: look && { pos: look.block.location, type: look.block.typeId },
+      entityHit: entityHit && { id: entityHit.entity.id, distance: entityHit.distance },
       terrain,
     }));
   } catch (error) {
