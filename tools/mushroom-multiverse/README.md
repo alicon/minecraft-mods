@@ -54,7 +54,7 @@ Example client configuration:
 
 `get_harness_status` reads the same inventory through MCP. Set `MUSHROOM_MULTIVERSE_CONTROL=1` only on an operator's local MCP connection to enable `request_harness_action`. Keep gameplay and model-review connections read-only for these controls.
 
-Pause stops new automatic dispatch. Java clients already in progress retain their saves and continue normally. The Switch uses its driver's existing save and release path. Restart waits for the managed dispatcher to finish and requests a new service run. Mac Bedrock remains visible while its unattended driver is being developed.
+Pause stops new automatic dispatch. Java clients already in progress retain their saves and continue normally. The Switch uses its driver's existing save and release path. Restart waits for the managed dispatcher to finish and requests a new service run. A registered Mac Bedrock runner tests a disposable local save when the desktop is idle and reports permission or launch blockers on its control card.
 
 ## Private HTTPS
 

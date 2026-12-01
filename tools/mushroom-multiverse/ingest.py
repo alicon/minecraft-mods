@@ -362,6 +362,39 @@ def import_switch_reports(db):
         put(db,identity("run",run),"run",at,platform,scenario,body,run,source,
             meta={"status":verdict["status"],"started":began})
 
+def import_mac_bedrock_reports(db):
+    platform = "Mac · Bedrock"
+    names = {"movement": "Retail movement verified", "inventory": "Native inventory open",
+             "reopened": "Reopened disposable save", "failure": "Last verified fixture screen"}
+    for path in (QA / "mac-bedrock/evidence").glob("*/mac-bedrock-result.json"):
+        report = read_json(path)
+        if not isinstance(report, dict) or report.get("status") not in {"passed", "blocked"}:
+            continue
+        run = report.get("run")
+        if run != path.parent.name or not str(run).startswith("mac-bedrock-"):
+            continue
+        if marked(db, str(path), "v1:" + modified([path])):
+            continue
+        at = timestamp(report.get("observed_at"), file_time(path))
+        began = at
+        with suppress(ValueError):
+            began = datetime.strptime(run.removeprefix("mac-bedrock-"), "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc).isoformat()
+        scenario = clean(report.get("scenario"), 180)
+        body = clean(f'{report["status"].capitalize()}. {report.get("reason", "")} '
+                     f'{report.get("client", "")}. Local world, keyboard and mouse.', 600)
+        store_quest(db, platform, run, int(datetime.fromisoformat(began).timestamp()),
+                    {"kind": "side", "objective": scenario})
+        put(db, identity("run", run), "run", at, platform, scenario, body, run, source_for(platform),
+            meta={"status": report["status"], "started": began})
+        put(db, identity(run, "result"), "evidence", at, platform, scenario, body, run, source_for(platform))
+        for name, caption in names.items():
+            image = path.parent / (name + ".jpg")
+            if image.is_file():
+                with suppress(OSError):
+                    put(db, identity(run, name), "screenshot", file_time(image), platform, caption, "", run,
+                        source_for(platform), store_image(image))
+
+
 def import_github(db):
     issues = {}
     for number in (158,166,148,147):
@@ -504,6 +537,7 @@ def main():
         import_gamedir_workspaces(db)
         import_workers(db)
         import_switch_reports(db)
+        import_mac_bedrock_reports(db)
         import_lessons(db)
         import_verified_fixes(db)
         db.commit()

@@ -6,7 +6,9 @@ import unittest
 from unittest.mock import patch
 
 from audit import SCHEMA, bug_counts, connect, detail, identity, put, records
-from ingest import import_fix_receipts, import_switch_reports, import_workers
+from datetime import datetime, timezone
+
+from ingest import import_fix_receipts, import_mac_bedrock_reports, import_switch_reports, import_workers
 from quests import describe, local_quest, store_quest, worker_quest
 from telemetry import assisted_java_client, classify, last_gameplay, save, stationary_activity, switch_clients, windows_clients
 from timeline_data import stamp, timeline_window
@@ -370,6 +372,40 @@ class TimelineTest(unittest.TestCase):
                 lsof.return_value.stdout = "p123\n"
                 closed, _ = mac_bedrock_clients(NOW)
                 self.assertEqual(closed["mac-bedrock-client-123"][1], "held")
+
+    def test_managed_mac_bedrock_credits_only_its_exact_open_save(self):
+        from telemetry import mac_bedrock_clients
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            world = root / "minecraftWorlds" / "qa"
+            (world / "db").mkdir(parents=True)
+            (world / "levelname.txt").write_text("Disposable world")
+            status = {"status": "playing", "observed_at": datetime.fromtimestamp(NOW, timezone.utc).isoformat(),
+                      "run": "mac-bedrock-case", "pid": 123, "world": str(world), "reason": "HUD verified"}
+            with patch("telemetry.mac_bedrock_processes", return_value=[(123, "S")]), \
+                    patch("telemetry.read_json", return_value=status), patch("telemetry.subprocess.run") as lsof:
+                lsof.return_value.stdout = f"p123\nn{world}/db/LOCK\n"
+                self.assertEqual(mac_bedrock_clients(NOW)[0]["mac-bedrock-case"][1], "in_game")
+                self.assertNotIn("mac-bedrock-case", mac_bedrock_clients(NOW + 121)[0])
+                status["world"] = str(world.with_name("another-world"))
+                self.assertNotIn("mac-bedrock-case", mac_bedrock_clients(NOW)[0])
+
+    def test_mac_bedrock_receipt_is_imported_once_under_its_run(self):
+        from audit import connect
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            name = "mac-bedrock-20261201T230559000000Z"
+            run = root / "mac-bedrock/evidence" / name
+            run.mkdir(parents=True)
+            (run / "mac-bedrock-result.json").write_text(json.dumps({
+                "run": name, "status": "passed", "reason": "Saved position verified", "scenario": "Reopen"}))
+            with patch("ingest.QA", root), connect(str(root / "local.sqlite3")) as db:
+                db.executescript(SCHEMA)
+                import_mac_bedrock_reports(db)
+                import_mac_bedrock_reports(db)
+                rows = db.execute("SELECT kind,platform,body FROM records WHERE run_id=? ORDER BY kind", (name,)).fetchall()
+                self.assertEqual([(r[0], r[1]) for r in rows], [("evidence", "Mac · Bedrock"), ("run", "Mac · Bedrock")])
+                self.assertIn("Saved position verified", rows[0][2])
 
     def test_dashboard_health_reconciles_live_rows_and_detects_stale_imports(self):
         from audit import connect

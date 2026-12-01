@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Register the Mac retail Bedrock fixture runner with launchd and Multiverse."""
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import tempfile
+from xml.etree import ElementTree
+
+from runner import FOLDER, read_json, stage_world, write_json
+
+LABEL = "com.alicon.mushroom-mac-bedrock"
+APP = "Mushroom Mac QA"
+
+
+def run(*args):
+    subprocess.run(args, check=True, timeout=90)
+
+
+def install_app(source, home):
+    destination = home / (APP + ".app")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    stamp = home / "window-source-sha256"
+    if destination.exists() and stamp.exists() and stamp.read_text() == digest:
+        return
+    with tempfile.TemporaryDirectory(dir=home) as directory:
+        app = Path(directory) / destination.name
+        binary = app / "Contents/MacOS/MushroomMacQA"
+        binary.parent.mkdir(parents=True)
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleExecutable": binary.name, "CFBundleIdentifier": LABEL,
+            "CFBundleName": APP, "CFBundleDisplayName": APP, "CFBundlePackageType": "APPL",
+            "CFBundleVersion": "1", "LSUIElement": True,
+            "NSScreenCaptureUsageDescription": "Read the rendered Minecraft window during local QA.",
+        }))
+        run("/usr/bin/swiftc", "-O", "-parse-as-library", source, "-o", binary)
+        run("/usr/bin/codesign", "--force", "--sign", "-", "--identifier", LABEL, app)
+        if destination.exists():
+            shutil.rmtree(destination)
+        app.rename(destination)
+        stamp.write_text(digest)
+
+
+def install():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--worlds", required=True, type=Path, help="Minecraft Worlds directory for the intended Blockintosh profile")
+    parser.add_argument("--fixture", required=True, type=Path, help="Known disposable .mcworld fixture")
+    parser.add_argument("--game", required=True, type=Path, help="Pinned installed Blockintosh retail build")
+    parser.add_argument("--profile-name", required=True, help="Profile label displayed in Blockintosh")
+    parser.add_argument("--build-label", required=True, help="Build version displayed in Blockintosh")
+    args = parser.parse_args()
+    qa = Path.home() / "Library/Application Support/MushroomQA"
+    profiles = qa.parent / "BedrockOnMacOS/profiles"
+    worlds = args.worlds.resolve(strict=True)
+    relative = worlds.relative_to(profiles.resolve(strict=True))
+    if worlds.name != "minecraftWorlds" or relative.parts[1] != "shared-content":
+        parser.error("--worlds must point into the selected Blockintosh profile's shared content")
+    profile = relative.parts[0]
+    home = qa / "mac-bedrock"
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fixture = home / "fixture.mcworld"
+    digest = hashlib.sha256(args.fixture.read_bytes()).hexdigest()
+    if fixture.exists() and hashlib.sha256(fixture.read_bytes()).hexdigest() != digest:
+        parser.error("a different fixture is already registered")
+    shutil.copyfile(args.fixture, fixture)
+    stage_world(fixture, worlds / FOLDER)
+
+    game = args.game.resolve(strict=True)
+    manifest = ElementTree.parse(game / "appxmanifest.xml")
+    version = manifest.getroot().find("{*}Identity").get("Version")
+    write_json(home / "config.json", {"worlds": str(worlds), "profile_directory": str(profiles / profile),
+               "game_directory": str(game),
+               "fixture": str(fixture), "fixture_sha256": digest, "client": f"Minecraft for Windows {version} via Blockintosh",
+               "profile_name": args.profile_name, "build_label": args.build_label})
+    source = Path(__file__).resolve().parent
+    install_app(source / "Window.swift", home)
+    shutil.copyfile(source / "runner.py", home / "runner.py")
+    agents = Path.home() / "Library/LaunchAgents"
+    plist = agents / (LABEL + ".plist")
+    plist.write_bytes(plistlib.dumps({
+        "Label": LABEL, "RunAtLoad": True, "StartInterval": 30, "WorkingDirectory": str(home),
+        "ProgramArguments": ["/usr/bin/python3", str(home / "runner.py")],
+        "StandardOutPath": str(home / "runner.log"), "StandardErrorPath": str(home / "runner.err"),
+    }))
+    domain = f"gui/{os.getuid()}"
+    service = f"{domain}/{LABEL}"
+    installed = subprocess.run(["/bin/launchctl", "print", service], capture_output=True, timeout=8)
+    if installed.returncode:
+        run("/bin/launchctl", "bootstrap", domain, plist)
+    else:
+        run("/bin/launchctl", "kickstart", service)
+
+    control = qa / "meta-supervisor/config.json"
+    config = read_json(control)
+    config.setdefault("adapters", {})["Mac · Bedrock"] = {
+        "control_id": "mac-bedrock", "job": LABEL, "status_file": "mac-bedrock/status.json",
+        "pause_file": "mac-bedrock/paused", "stale_seconds": 150,
+    }
+    write_json(control, config)
+    run("/bin/launchctl", "kickstart", f"{domain}/com.alicon.mushroom-qa-supervisor")
+    print(home)
+
+
+if __name__ == "__main__":
+    install()

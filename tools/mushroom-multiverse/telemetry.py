@@ -309,6 +309,13 @@ def mac_bedrock_processes():
 
 def mac_bedrock_clients(sampled):
     results = {}
+    managed = read_json(QA_HOME / "mac-bedrock/status.json")
+    active_run = False
+    if (isinstance(managed, dict) and managed.get("status") == "playing" and isinstance(managed.get("world"), str)
+            and isinstance(managed.get("run"), str) and managed["run"].startswith("mac-bedrock-")):
+        with suppress(KeyError, ValueError, TypeError):
+            updated = datetime.fromisoformat(managed["observed_at"]).timestamp()
+            active_run = 0 <= sampled - int(updated) <= PLAY_IDLE and bool(managed.get("run"))
     for pid, proc_state in mac_bedrock_processes():
         files = subprocess.run(["/usr/sbin/lsof", "-nP", "-p", str(pid), "-Fn"],
                                capture_output=True, text=True, timeout=5, check=True).stdout
@@ -321,6 +328,11 @@ def mac_bedrock_clients(sampled):
                 worlds.add(path.parent.parent)
         run = f"mac-bedrock-client-{pid}"
         quest = {"kind": "side", "objective": "Bedrock client coverage"}
+        if (active_run and managed.get("pid") == pid and not proc_state.startswith("T")
+                and worlds == {Path(managed.get("world", ""))}):
+            quest["objective"] = clean(managed.get("scenario"), 180)
+            results[managed["run"]] = (int(updated), "in_game", clean(managed.get("reason"), 180), quest)
+            continue
         label = ""
         if len(worlds) == 1:
             world = next(iter(worlds))

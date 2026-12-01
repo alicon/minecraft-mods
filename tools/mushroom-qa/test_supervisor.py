@@ -65,6 +65,17 @@ class SupervisorTest(unittest.TestCase):
             supervisor.request_job('example.qa', state, NOW + 65)
             launch.assert_called_once_with('print', supervisor.job_target('example.qa'))
 
+    def test_managed_mac_bedrock_prefers_its_own_state_to_unrelated_activity(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(supervisor, 'bedrock_observations',
+                return_value={'Mac · Bedrock': {'state': 'in_game', 'reason': 'Another save', 'run': 'retail'}}):
+            root = Path(tmp)
+            supervisor.write_json(root / 'bedrock.json', {'status': 'blocked', 'reason': 'Fixture unavailable',
+                                    'observed_at': STAMP})
+            config = {'adapters': {'Mac · Bedrock': {'job': 'example.mac-bedrock', 'status_file': 'bedrock.json'}}}
+            self.assertEqual(supervisor.reconcile(root, {}, config, NOW, act=False)['lanes']['Mac · Bedrock'],
+                             {'state': 'blocked', 'reason': 'Fixture unavailable', 'observed_at': STAMP})
+            self.assertEqual(supervisor.reconcile(root, {}, config, NOW + 200, act=False)['lanes']['Mac · Bedrock']['state'], 'stale')
+
 
 class ProviderTest(unittest.TestCase):
     def test_guidance_and_implementation_select_distinct_profiles(self):

@@ -143,8 +143,11 @@ def adapter_status(base, adapter, dispatch, now, *, act):
     paused = adapter.get('pause_file')
     if paused and (base / paused).exists():
         return {'state': 'paused', 'reason': 'Test device reserved for the operator'}
-    if act and adapter.get('job') and now - epoch(heartbeat.get('observed_at')) > adapter.get('stale_seconds', 120):
-        request_job(adapter['job'], dispatch, now)
+    if adapter.get('job') and now - epoch(heartbeat.get('observed_at')) > adapter.get('stale_seconds', 120):
+        if act:
+            request_job(adapter['job'], dispatch, now)
+        if heartbeat:
+            return {'state': 'stale', 'reason': 'Waiting for a fresh runner observation'}
     if heartbeat:
         return {'state': heartbeat.get('status', 'unknown'), 'reason': heartbeat.get('reason', ''),
                 **{k: heartbeat[k] for k in ('run', 'scenario', 'observed_at', 'retry_at') if k in heartbeat}}
@@ -208,9 +211,10 @@ def reconcile(base, previous, config, now, *, act):
             continue
         observed = live.get(label)
         playing = observed and observed['state'] in ('active', 'in_game', 'stationary')
-        lanes[label] = (dict(state='playing', reason=observed['reason']) if playing else
+        managed_mac = label == 'Mac · Bedrock' and bool(adapter.get('job'))
+        lanes[label] = (dict(state='playing', reason=observed['reason']) if playing and not managed_mac else
                         adapter_status(base, adapter, dispatch, now, act=act))
-        if observed:
+        if observed and (not managed_mac or observed['run'] == lanes[label].get('run')):
             lanes[label]['gameplay'] = observed
 
     milestone = (pool.get('frontier_checkpoint') or {}).get('milestone')

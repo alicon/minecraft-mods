@@ -1,0 +1,83 @@
+import json
+from pathlib import Path
+import struct
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import runner
+
+
+def tag(kind, name, data):
+    return bytes([kind]) + struct.pack("<H", len(name)) + name + data
+
+
+def make_fixture(path, *, valid=True):
+    name = b"Original fixture"
+    body = (tag(8, b"LevelName", struct.pack("<H", len(name)) + name)
+            + tag(4, b"LastPlayed", bytes(8)) + tag(1, b"showcoordinates", b"\x00")
+            + tag(1, b"MultiplayerGame" if valid else b"Missing", b"\x01"))
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("level.dat", struct.pack("<II", 10, len(body)) + body)
+        archive.writestr("levelname.txt", name)
+        archive.writestr("db/LOCK", "")
+    return path
+
+
+class RunnerTest(unittest.TestCase):
+    def test_staging_preserves_other_worlds_and_starts_from_same_fixture(self):
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            archive = make_fixture(directory / "fixture.mcworld")
+            world = directory / runner.FOLDER
+            neighbor = directory / "Player World"
+            neighbor.mkdir()
+            runner.stage_world(archive, world)
+            data = (world / "level.dat").read_bytes()
+            self.assertEqual(struct.unpack("<I", data[4:8])[0], len(data) - 8)
+            self.assertIn(tag(1, b"showcoordinates", b"\x01"), data)
+            self.assertIn(tag(1, b"MultiplayerGame", b"\x00"), data)
+            self.assertEqual((world / "levelname.txt").read_text(), runner.TITLE)
+            (world / "db/new").touch()
+            runner.reset_world(archive, world)
+            self.assertFalse((world / "db/new").exists())
+            self.assertTrue(neighbor.is_dir())
+
+    def test_failed_reset_restores_previous_save(self):
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            world = directory / runner.FOLDER
+            runner.stage_world(make_fixture(directory / "good.mcworld"), world)
+            (world / "db/persisted").touch()
+            with self.assertRaisesRegex(runner.Blocked, "MultiplayerGame"):
+                runner.reset_world(make_fixture(directory / "bad.mcworld", valid=False), world)
+            self.assertTrue((world / "db/persisted").is_file())
+            (world / "levelname.txt").write_text("Player World")
+            with self.assertRaisesRegex(runner.Blocked, "different world"):
+                runner.reset_world(directory / "good.mcworld", world)
+
+    def test_only_exact_world_label_can_be_clicked(self):
+        row = lambda text: {"text": text, "x": 0.2, "y": 0.2}
+        frame = [row("Worlds (16)"), row("Mushroom Mac QA - Copy"), row("Mushroom Mac QA")]
+        self.assertTrue(runner.worlds_menu(frame))
+        self.assertEqual(runner.exact_label(frame, runner.TITLE), frame[2])
+        self.assertIsNone(runner.exact_label(frame + [frame[2]], runner.TITLE))
+        self.assertEqual(runner.position([row("Position: 19, 65, -30")]), (19, 65, -30))
+
+    def test_permission_failure_publishes_actual_blocker_without_launching(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            runner.write_json(home / "config.json", {
+                "worlds": tmp, "profile_directory": tmp,
+            })
+            with patch("runner.executable", return_value="false false") as executable:
+                runner.tick(home)
+            self.assertEqual(executable.call_count, 1)
+            status = json.loads((home / "status.json").read_text())
+            self.assertEqual(status["status"], "blocked")
+            self.assertIn("Accessibility", status["reason"])
+
+
+if __name__ == "__main__":
+    unittest.main()
