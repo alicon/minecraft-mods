@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import json
 import time
 
-from audit import bug_counts, decode, identity
+from audit import QA_HOME, bug_counts, decode, identity
 from quests import MILESTONES
 
 PLATFORMS = ("Mac · Java", "Windows · Java", "Mac · Bedrock", "Switch · Bedrock")
@@ -28,6 +28,17 @@ def stamp(value):
 
 def compact(row):
     return {key: row[key] for key in ("id", "title", "kind", "at", "run_id", "image")}
+
+
+def supervisor_lanes(current):
+    try:
+        snapshot = json.loads((QA_HOME / 'meta-supervisor/status.json').read_text())
+        if not 0 <= current - epoch(snapshot.get('observed_at')) <= SAMPLE_TTL:
+            return {}
+        return {label: {key: lane[key] for key in ('state', 'reason', 'target') if key in lane}
+                for label, lane in snapshot.get('lanes', {}).items() if isinstance(lane, dict)}
+    except (OSError, ValueError, AttributeError):
+        return {}
 
 
 def timeline_window(db, *, focus=None, minutes=120):
@@ -117,6 +128,7 @@ def timeline_window(db, *, focus=None, minutes=120):
 
     health = {row["key"].split(":", 1)[1]: int(row["value"]) for row in
               db.execute("SELECT key,value FROM metadata WHERE key LIKE 'telemetry:%'")}
+    supervision = supervisor_lanes(current) if live else {}
     lanes = []
     for platform in PLATFORMS:
         runs = sorted(grouped[platform], key=lambda row: (row["started"],row["run_id"]))
@@ -126,7 +138,8 @@ def timeline_window(db, *, focus=None, minutes=120):
                             or not item["run_id"] or item["run_id"] in relevant)]
         shots = [item for item in lane_events if item["image"]]
         lanes.append({"platform":platform,"single":platform=="Switch · Bedrock","observed":health.get(platform),
-                      "runs":runs,"events":lane_events[-70:],"captures":shots[-24:]})
+                      "runs":runs,"events":lane_events[-70:],"captures":shots[-24:],
+                      **({'supervision':supervision[platform]} if platform in supervision else {})})
     oldest = db.execute("""SELECT min(at) FROM records WHERE platform IN (?,?,?,?)
         AND kind IN ('run','screenshot','failure','rewind','evidence','bugfix')""", PLATFORMS).fetchone()[0]
     return {"now":current,"start":start,"end":end,"live":live,"oldest":epoch(oldest),"lanes":lanes,

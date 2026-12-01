@@ -17,6 +17,21 @@ SWITCH = "Switch · Bedrock"
 
 
 class TimelineTest(unittest.TestCase):
+    def test_supervisor_reason_is_visible_only_for_fresh_live_lanes(self):
+        with TemporaryDirectory() as directory, connect(":memory:") as db, \
+                patch("timeline_data.time.time", return_value=NOW), patch("timeline_data.QA_HOME", Path(directory)):
+            db.executescript(SCHEMA)
+            status = Path(directory) / "meta-supervisor/status.json"
+            status.parent.mkdir()
+            lanes = {"Mac · Bedrock": {"state": "unmanaged", "reason": "No native driver"}}
+            def mac(result):
+                return next(lane for lane in result["lanes"] if lane["platform"] == "Mac · Bedrock")
+            status.write_text(json.dumps({"observed_at": stamp(NOW), "lanes": lanes}))
+            self.assertEqual(mac(timeline_window(db))["supervision"], lanes["Mac · Bedrock"])
+            self.assertNotIn("supervision", mac(timeline_window(db, focus=NOW - 10)))
+            status.write_text(json.dumps({"observed_at": stamp(NOW - 151), "lanes": lanes}))
+            self.assertNotIn("supervision", mac(timeline_window(db)))
+
     def test_main_quest_distinguishes_restored_position_and_advancement(self):
         restored = {"stage":"expedition","phase":"iron","earnedIronPickaxe":True}
         saved = {**restored, "hasWaterBucket":True}

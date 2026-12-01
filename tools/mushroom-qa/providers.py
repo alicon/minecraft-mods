@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Bounded provider fallback for advisory work, independent of test dispatch."""
+
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+from supervisor import QA_HOME, read_json, write_json
+
+PROFILES = {'research': ['codex', 'carbon'], 'hourly': ['carbon', 'codex']}
+COOLDOWN = 900
+CODEX_APP = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
+
+
+def commands(config, sandbox):
+    agy = config.get('agy_path') or shutil.which('agy') or str(Path.home() / '.local/bin/agy')
+    codex = config.get('codex_path') or shutil.which('codex') or CODEX_APP
+    output = sandbox / 'codex-answer.txt'
+    return {
+        'carbon': ([agy, '--model', config.get('carbon_model', 'gemini-4-carbon-medium'), '--sandbox',
+                   '--mode', 'plan', '--output-format', 'text', '--print'], None),
+        'codex': ([codex, 'exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check',
+                   '-s', 'read-only', '-C', str(sandbox), '-o', str(output), '-'], output),
+    }
+
+
+def run_provider(argv, output, prompt, workdir, timeout):
+    # agy print mode expects a prompt argument. Codex reads its prompt on stdin.
+    if output is None:
+        argv = [*argv, prompt]
+        prompt = None
+    try:
+        with subprocess.Popen(argv, cwd=workdir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, start_new_session=True) as process:
+            try:
+                stdout, stderr = process.communicate(prompt, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.communicate()
+                return None, 'timeout'
+            if process.returncode:
+                capacity = any(message in (stdout + stderr).lower()
+                               for message in ('quota', 'rate limit', 'resource_exhausted', 'overloaded'))
+                return None, 'capacity' if capacity else 'unavailable'
+        return (output.read_text() if output else stdout).strip(), None
+    except OSError:
+        return None, 'unavailable'
+
+
+def advise(home, kind, prompt, headings=(), *, timeout=125):
+    home.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=home) as temporary:
+        state_path = home / 'providers.json'
+        config = read_json(home / 'config.json')
+        available = commands(config, Path(temporary))
+        for name in PROFILES[kind]:
+            with (home / f'{name}.lock').open('a') as lease:
+                try:
+                    fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                if time.time() < read_json(state_path).get(name, {}).get('retry_at', 0):
+                    continue
+                argv, output = available[name]
+                answer, error = run_provider(argv, output, prompt, temporary, timeout)
+                if not error and (not answer or not all(heading in answer.splitlines() for heading in headings)):
+                    error = 'invalid_response'
+                now = int(time.time())
+                with (home / 'providers.lock').open('a') as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    state = read_json(state_path)
+                    state[name] = ({'status': error, 'checked_at': now, 'retry_at': now + COOLDOWN} if error else
+                                   {'status': 'available', 'checked_at': now, 'last_profile': kind})
+                    write_json(state_path, state)
+                if not error:
+                    return name, answer
+    raise RuntimeError('No configured model is ready. The deterministic QA lanes continue independently.')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('kind', choices=PROFILES)
+    parser.add_argument('--qa-home', type=Path, default=QA_HOME)
+    parser.add_argument('--heading', action='append', default=[])
+    args = parser.parse_args()
+    try:
+        provider, answer = advise(args.qa_home / 'meta-supervisor', args.kind, sys.stdin.read(), args.heading)
+    except RuntimeError as error:
+        parser.exit(1, str(error) + '\n')
+    print(f'Provider: {provider}', file=sys.stderr)
+    print(answer)
+
+
+if __name__ == '__main__':
+    main()

@@ -127,14 +127,17 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
     const caption=pieces.join(" · ") || (live ? (lane.single?(fresh?"Controller online · no test running":"Switch telemetry unavailable"):(fresh?"No running clients":"No live signal")) : "No runs in view");
     const title=el("span",{class:"swim-label-title"},lane.platform);
     const summary=el("small",live && lane.observed?{title:"Last checked "+format(time,lane.observed)}:{},caption);
-    const header=lane.single?el("div",{class:"swim-toggle single swim-test-name"},title,summary):
+    const supervision=live && lane.supervision;
+    const reason=supervision?.reason && !["playing","at_capacity","running"].includes(supervision.state)
+      ? [el("small",{class:"swim-supervision",title:supervision.reason},supervision.reason)] : [];
+    const header=lane.single?el("div",{class:"swim-toggle single swim-test-name"},title,summary,...reason):
       el("button",{type:"button",class:"swim-toggle","aria-expanded":String(expanded),
         "data-lane-toggle":lane.platform,onclick:()=>{
           if (expanded) expandedTypes.delete(lane.platform);
           else expandedTypes.add(lane.platform);
           draw();
         }},
-        el("span",{class:"swim-toggle-heading"},el("span",{class:"swim-chevron","aria-hidden":"true"},expanded?"▾":"▸"),title),summary);
+        el("span",{class:"swim-toggle-heading"},el("span",{class:"swim-chevron","aria-hidden":"true"},expanded?"▾":"▸"),title),summary,...reason);
     const shots=layoutMarks(lane.captures,780);
     const pins=layoutMarks(lane.events.filter(record=>!["screenshot","bugfix"].includes(record.kind)),180);
     const fixes=layoutMarks(lane.events.filter(record=>record.kind==="bugfix"),120);

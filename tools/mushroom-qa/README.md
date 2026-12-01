@@ -1,0 +1,9 @@
+# Minecraft QA supervisor
+
+The Mac LaunchAgent checks the Java pool and native device runners every 30 seconds. Java worker lifecycles, checkpoint retries, and memory limits continue to belong to `mushroom-pool`. The Switch runner owns its hardware lease, scenario rotation, recovery, and device evidence. A native Bedrock app that is open at a menu does not count as an unattended runner.
+
+Run `python3 tools/mushroom-qa/install.py` on the Mac. The installed service and its status live in `~/Library/Application Support/MushroomQA/meta-supervisor`. Read `status.json` for available capacity, blockers, dispatch attempts, native observations, and time since the Java frontier advanced. Use `supervisor.py --preview` for a read-only dispatch check. Put a file named `paused` in that directory to suspend top-level dispatch requests. The game-specific runners retain their own pause controls.
+
+To connect a new native runner, add a named entry to `config.json` under `adapters`. Specify its LaunchAgent `job`, a `status_file` relative to MushroomQA, and optionally `pause_file` and `stale_seconds`. The adapter publishes `status`, `reason`, and `observed_at` as an ISO timestamp, with optional `run` and `scenario`. The adapter owns its clients and disposable saves. A stale heartbeat triggers a bounded wake-up of the adapter, and an already running device adapter keeps its lease.
+
+`providers.py research` accepts a prompt on stdin and prefers Codex. `providers.py hourly` prefers Antigravity Carbon. Both can fall back during quota, timeout, and response failures. Model calls run separately from the supervisor. Their output is advice for the QA owner. Routine launch, retry, pause, and ownership decisions stay in code.

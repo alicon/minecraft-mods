@@ -1,0 +1,78 @@
+from datetime import datetime, timezone
+import subprocess
+import tempfile
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+import providers
+import supervisor
+
+NOW = 1_800_000_000
+STAMP = datetime.fromtimestamp(NOW, timezone.utc).isoformat()
+
+
+class SupervisorTest(unittest.TestCase):
+    def test_java_checks_capacity_before_requesting_refill(self):
+        healthy = {'active_count': 1, 'starting_count': 0, 'avail_gib': 12, 'latest_revision': 'abc1234'}
+        for delta, state, starts in (
+            ({}, 'refilling', True), ({'starting_count': 1}, 'at_capacity', False),
+            ({'memory_pressure': 2}, 'capacity_limited', False),
+            ({'avail_gib': 7}, 'capacity_limited', False),
+        ):
+            result, requested = supervisor.java_status('mac', dict(healthy, **delta), {}, 20)
+            self.assertEqual((result['state'], requested), (state, starts))
+
+    def test_switch_pause_and_cooldown_preserve_runner_ownership(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(supervisor, 'request_job') as dispatch:
+            root = Path(tmp)
+            switch = root / 'switch-supervisor'
+            switch.mkdir()
+            supervisor.write_json(switch / 'status.json', {'status': 'cooldown', 'observed_at': STAMP})
+            result = supervisor.reconcile(root, {}, {}, NOW, act=True)
+            self.assertEqual(result['lanes']['Switch · Bedrock']['state'], 'cooldown')
+            self.assertEqual(result['lanes']['Mac · Bedrock']['state'], 'unmanaged')
+            self.assertNotIn(supervisor.SWITCH_JOB, [call.args[0] for call in dispatch.call_args_list])
+            (switch / 'paused').touch()
+            result = supervisor.reconcile(root, {}, {}, NOW + 200, act=True)
+            self.assertEqual(result['lanes']['Switch · Bedrock']['state'], 'paused')
+            self.assertNotIn(supervisor.SWITCH_JOB, [call.args[0] for call in dispatch.call_args_list])
+
+    def test_custom_adapter_and_provider_independent_refill(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(supervisor, 'request_job') as dispatch:
+            root = Path(tmp)
+            config = {'adapters': {'Bedrock · Server': {'job': 'example.bds', 'status_file': 'bds.json'}}}
+            result = supervisor.reconcile(root, {}, config, NOW, act=True)
+            self.assertEqual(result['lanes']['Bedrock · Server']['state'], 'awaiting_driver')
+            self.assertEqual({call.args[0] for call in dispatch.call_args_list},
+                             {supervisor.JAVA_JOB, supervisor.SWITCH_JOB, 'example.bds'})
+
+    def test_request_respects_running_service_and_persisted_retry_limit(self):
+        state = {'example.qa': {'at': NOW, 'result': 'requested'}}
+        with patch.object(supervisor, 'launchctl') as launch:
+            supervisor.request_job('example.qa', state, NOW + 20)
+            launch.assert_not_called()
+            launch.return_value = subprocess.CompletedProcess([], 0, 'state = running\n', '')
+            supervisor.request_job('example.qa', state, NOW + 65)
+            launch.assert_called_once_with('print', supervisor.job_target('example.qa'))
+
+
+class ProviderTest(unittest.TestCase):
+    def test_hourly_uses_carbon_then_falls_back_after_quota(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
+            run.side_effect = [(None, 'capacity'), ('## Decision\nRepeat the fixture', None)]
+            name, answer = providers.advise(Path(tmp), 'hourly', 'test', ('## Decision',))
+            self.assertEqual(name, 'codex')
+            self.assertIn('gemini-4-carbon-medium', run.call_args_list[0].args[0])
+            self.assertEqual(supervisor.read_json(Path(tmp) / 'providers.json')['carbon']['status'], 'capacity')
+            self.assertIn('Repeat the fixture', answer)
+
+    def test_research_prefers_codex_and_empty_reply_does_not_count(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
+            run.side_effect = [('', None), ('A safer scenario', None)]
+            self.assertEqual(providers.advise(Path(tmp), 'research', 'test'), ('carbon', 'A safer scenario'))
+            self.assertIn('exec', run.call_args_list[0].args[0])
+
+
+if __name__ == '__main__':
+    unittest.main()
