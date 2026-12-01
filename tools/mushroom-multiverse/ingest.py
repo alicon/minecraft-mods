@@ -1,5 +1,6 @@
 import argparse
 from collections import Counter
+from quests import campaign_quest, local_quest, store_quest, worker_quest
 from contextlib import suppress
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -12,7 +13,7 @@ import shutil
 import subprocess
 import sys
 
-from audit import QA_HOME, ROOT, SOURCE, connect, file_time, identity, initialize, now, put
+from audit import BUG_TEST_TYPES, QA_HOME, ROOT, SOURCE, connect, file_time, identity, initialize, now, put
 
 QA = QA_HOME
 REVIEW = QA / "hourly-review"
@@ -140,7 +141,7 @@ def import_report(db,path):
     if not log.is_file() and not snaps:
         return
     manifests = list(path.glob("campaign-checkpoint-*/restore.json"))
-    stamp = "v3:" + modified([log,restored,launch,build,status_file,*snaps,*manifests])
+    stamp = "v5:" + modified([log,restored,launch,build,status_file,*snaps,*manifests])
     if marked(db,str(path),stamp):
         return
     log_text = tail(log)
@@ -196,11 +197,15 @@ def import_report(db,path):
             "revision":revision[1][:10] if revision else "", "snapshot":archived, "loops":loops,
             "loop_repeats":sum(count-1 for count in repeats.values() if count>1), "lineages":sorted(lineage)}
     put(db,identity("run",run),"run" if log.is_file() else "evidence",at,platform,run,body,run,source,cover,meta)
+    if log.is_file():
+        quest = local_quest(path, first + "\n" + log_text, final)
+        if quest["kind"] != "unknown":
+            store_quest(db, platform, run, int(datetime.fromisoformat(at).timestamp()), quest)
 
 def import_workers(db):
     path = REVIEW/"windows-checkpoint.json"
     snapshot = read_json(path)
-    if snapshot and not marked(db,str(path),modified([path])):
+    if snapshot and not marked(db,str(path),"v3:"+modified([path])):
         at = timestamp(snapshot.get("observed_at_utc"),file_time(path))
         for item in snapshot.get("runs",[]):
             run = item.get("run","")
@@ -209,12 +214,26 @@ def import_workers(db):
             platform = "Windows · Java"
             status = str(item.get("status","unknown"))
             rewind = int(bool(item.get("restored_checkpoint_verified")))
-            meta = {"status":status,"mode":item.get("campaign_mode","Unclassified"),"started":"",
-                    "rewinds":rewind,"checkpoints":item.get("checkpoints",0),"revision":item.get("revision",""),
-                    "last_action_age_seconds":item.get("action_age_seconds"),"policy":"","worker_observed_at":at}
-            lines = [clean(line,700) for line in item.get("latest",[])]
+            controller = str(item.get("controller") or "")
+            stage_policy = re.search(r"Stage ([\w-]+), policy ([\w-]+)", controller)
+            started_match = STAMP.search(controller)
+            started = timestamp(started_match.group(1), "") if started_match else ""
             reason = clean(item.get("rewind_reason"),450)
-            if reason:
+            meta = {"status":status,"mode":item.get("campaign_mode","Unclassified"),"started":started,
+                    "rewinds":rewind,"checkpoints":item.get("checkpoints",0),"revision":item.get("revision",""),
+                    "last_action_age_seconds":item.get("action_age_seconds"),
+                    "stage":stage_policy[1] if stage_policy else "",
+                    "policy":stage_policy[2] if stage_policy else "",
+                    "rewind_reason":reason,"worker_observed_at":at}
+            lines = [clean(line,700) for line in item.get("latest",[])]
+            seen = int(datetime.fromisoformat(at).timestamp())
+            quest = worker_quest(item)
+            if item.get("quest_source") or not db.execute(
+                "SELECT 1 FROM quest_observations WHERE platform=? AND run_id=? AND seen<=?",
+                (platform, run, seen),
+            ).fetchone():
+                store_quest(db, platform, run, seen, quest)
+            if reason and status not in {"ready", "starting", "resuming"}:
                 lines.insert(0,reason)
             source = GITHUB+"/issues/166"
             existing = db.execute("SELECT image FROM records WHERE id=?",(identity("run",run),)).fetchone()
@@ -249,21 +268,99 @@ def import_workers(db):
                     "The exported Mac checkpoint records a native restore marker.",run,source_for(platform))
     path = REVIEW/"switch-checkpoint.json"
     snapshot = read_json(path)
-    if snapshot and not marked(db,str(path),modified([path])):
+    if snapshot and not marked(db,str(path),"v2:"+modified([path])):
         at = timestamp(snapshot.get("observed_at_utc"),file_time(path))
         body = "\n".join(f"{key.replace('_',' ').capitalize()} · {clean(value)}" for key,value in snapshot.items() if key!="observed_at_utc")
-        put(db,identity("switch",at),"evidence",at,"Switch · Bedrock","Retail Switch QA checkpoint",body,source=GITHUB+"/issues/148")
+        run_id = str(snapshot.get("run") or "switch-local-survival")
+        put(db,identity("switch",at),"evidence",at,"Switch · Bedrock","Retail Switch QA checkpoint",body,run_id=run_id,source=GITHUB+"/issues/148")
+        quest = campaign_quest(snapshot.get("campaign_progress"), clean(snapshot.get("scenario"), 180))
+        if quest or snapshot.get("scenario"):
+            store_quest(db,"Switch · Bedrock",run_id,int(datetime.fromisoformat(at).timestamp()),
+                        quest or {"kind":"side","objective":clean(snapshot["scenario"],180)})
+    path = REVIEW/"bedrock-checkpoint.json"
+    snapshot = read_json(path)
+    if snapshot and not marked(db,str(path),"v1:"+modified([path])):
+        at = timestamp(snapshot.get("observed_at_utc"),file_time(path))
+        platform = str(snapshot.get("platform") or "Mac · Bedrock")
+        run_id = str(snapshot.get("run") or "bedrock-expedition")
+        quest = campaign_quest(snapshot.get("campaign_progress"), clean(snapshot.get("scenario"), 180))
+        body = clean(snapshot.get("summary") or snapshot.get("scenario") or "Bedrock expedition checkpoint")
+        put(db,identity("run",run_id),"run",at,platform,run_id,body,run_id,source_for(platform),
+            meta={"status":snapshot.get("status","ready"),"mode":(quest or {}).get("mode","Restored"),
+                  "started":timestamp(snapshot.get("started_utc"),at),"worker_observed_at":at})
+        if quest:
+            store_quest(db,platform,run_id,int(datetime.fromisoformat(at).timestamp()),quest)
     switch_screenshots = SWITCH/"realm-smoke-20261129/local-single-player"
     for name in ("40-look-right.jpg","41-forward.jpg","42-x.jpg","49-wait.jpg"):
         path = switch_screenshots/name
         if path.is_file():
             add_image(db,path,"Switch · Bedrock","switch-local-survival",GITHUB+"/issues/148#issuecomment-7267624226")
 
+def import_switch_reports(db):
+    platform = "Switch · Bedrock"
+    platform_name = "Nintendo Switch"
+    source = source_for(platform)
+    for path in SWITCH.glob("*/report.json"):
+        report = read_json(path)
+        if (not isinstance(report,dict) or report.get("platform") != platform_name
+                or not report.get("scenario")):
+            continue
+        candidates = []
+        for verdict_path in path.parent.glob("*-result.json"):
+            verdict = read_json(verdict_path)
+            if (isinstance(verdict,dict) and verdict.get("platform") == platform_name
+                    and report.get("world") and verdict.get("world") == report["world"]
+                    and verdict.get("status") in {"passed","blocked","failed"} and verdict.get("reason")):
+                candidates.append((verdict_path.stat().st_mtime, verdict_path, verdict))
+        latest = max(candidates,default=None)
+        if latest is None and report.get("status") not in {"ended","passed","blocked","failed"}:
+            continue
+        inputs = [path, *(item[1] for item in candidates)]
+        if marked(db, str(path), "v3:"+modified(inputs)):
+            continue
+        run = path.parent.name
+        at = file_time(path)
+        scenario = clean(report["scenario"],180)
+        began = at
+        if match := re.search(r"\d{8}T\d{6}Z$", run):
+            with suppress(ValueError):
+                began = min(at,datetime.strptime(match[0],"%Y%m%dT%H%M%SZ")
+                            .replace(tzinfo=timezone.utc).isoformat())
+        store_quest(db, platform, run, int(datetime.fromisoformat(began).timestamp()),
+                    campaign_quest(report.get("campaign_progress"), scenario) or {"kind":"side","objective":scenario})
+        verdict = latest[2] if latest else report
+        steps = verdict.get("steps") or report.get("steps") or []
+        death = next((step for step in steps if isinstance(step,dict) and step.get("name") == "player-died"),None)
+        body = f'Physical Switch test · {clean(verdict["status"]).capitalize()}'
+        legacy_key = identity(run,"result")
+        legacy = db.execute("SELECT title,at FROM records WHERE id=?",(legacy_key,)).fetchone()
+        for _, result_path, result in candidates:
+            result_at = timestamp(result.get("finished_utc"),file_time(result_path))
+            title = clean(result.get("scenario") or scenario,180)
+            summary = f'Physical Switch test · {clean(result["status"]).capitalize()}. {clean(result["reason"],750)}'
+            # Keep the prior result's permalink when separating phases of the same run.
+            key = legacy_key if legacy and (title,result_at) == tuple(legacy) else identity(run,"result",result_path.name)
+            put(db,key,"evidence",result_at,platform,title,summary,run,source)
+            if result is verdict:
+                at, body = result_at, summary
+        if death:
+            if not latest:
+                body += ". The native client reached the death screen during this attempt."
+            image = path.parent / Path(str(death.get("image") or "")).name
+            if image.is_file():
+                put(db,identity(run,"player-died"),"failure",file_time(image),platform,
+                    "Switch Survival player death","Native death screen captured on the test console.",
+                    run,source,store_image(image))
+        put(db,identity("run",run),"run",at,platform,scenario,body,run,source,
+            meta={"status":verdict["status"],"started":began})
+
 def import_github(db):
+    issues = {}
     for number in (158,166,148,147):
         response = subprocess.run([str(REVIEW/"gh"),"issue","view",str(number),"-R","alicon/minecraft-mods",
                                    "--json","body,comments,createdAt,title,url"],capture_output=True,text=True,timeout=35,check=True)
-        issue = json.loads(response.stdout)
+        issues[number] = json.loads(response.stdout)
+    for number, issue in issues.items():
         put(db,identity("gh",number),"evidence",timestamp(issue["createdAt"],now()),"Project",issue["title"],clean(issue["body"]),source=issue["url"])
         for item in issue["comments"]:
             body = clean(item["body"])
@@ -279,6 +376,8 @@ def import_github(db):
                 platform = "Windows · Java" if re.search(r"Windows|Dad.s Beast",title,re.I) else "Mac · Java"
             put(db,identity("gh",item["url"]),kind,timestamp(item["createdAt"],now()),platform,title,body,
                 source=item["url"],meta={"issue":number, "author":("Gemini" if "Hourly Gemini" in title else "Astra") if kind=="guidance" else ""})
+            if (item.get("author") or {}).get("login") == "alicon":
+                import_fix_receipts(db, item)
 
 def import_git(db):
     paths = ["tools/playtest-harness","scripts/run-mushroom-java-survival.sh","scripts/run-mushroom-java-survival.ps1",
@@ -308,6 +407,46 @@ def import_lessons(db):
         put(db,identity("lesson",item["key"]),"lesson",item["at"],item["platform"],item["title"],item["body"],
             source=item["source"],meta={"class":item["class"],"takeaway":item["takeaway"]})
 
+def import_verified_fixes(db):
+    for item in read_json(SOURCE/"verified_fixes.json"):
+        write_verified_fix(db, item)
+
+def write_verified_fix(db, item):
+    evidence = {platform: item.get("evidence", {}).get(platform, item["source"])
+                for platform in item["platforms"]}
+    meta = {"fix_id":item["key"],"area":item["area"],"verification":item.get("verification","")}
+    for platform, source in evidence.items():
+        put(db,identity("bugfix",item["key"],platform),"bugfix",item["at"],platform,
+            item["title"],item["body"],run_id=item.get("run_id",""),source=source,meta=meta)
+
+def import_fix_receipts(db, comment):
+    entries = re.findall(r"^`{3}multiverse-fix\s*\n([^\x60]{1,3000})\n`{3}\s*$",
+                         comment["body"], re.M)
+    for raw in entries[:12]:
+        try:
+            item = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(item, dict):
+            continue
+        limits = {"key":80,"title":150,"body":900,"verification":60,"area":40}
+        if not all(isinstance(item.get(field),str) and 0 < len(item[field].strip()) <= limit
+                   for field, limit in limits.items()):
+            continue
+        platforms = item.get("platforms")
+        if (not re.fullmatch(r"[a-z0-9][a-z0-9-]*",item["key"])
+                or item["area"] not in {"Test harness","Game and pack"}
+                or not isinstance(platforms,list) or not platforms
+                or not all(isinstance(p,str) and p in BUG_TEST_TYPES for p in platforms)):
+            continue
+        item = {field: clean(item[field],limit).strip() for field,limit in limits.items()}
+        # The same fix can receive a new platform verification later.
+        for platform in dict.fromkeys(platforms):
+            key = identity("bugfix",item["key"],platform)
+            if not db.execute("SELECT 1 FROM records WHERE id=?", (key,)).fetchone():
+                write_verified_fix(db, dict(item, platforms=[platform],
+                    at=timestamp(comment["createdAt"],now()), source=comment["url"]))
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
@@ -324,11 +463,15 @@ def main():
         db.execute("""UPDATE records SET kind='event' WHERE kind='rewind'
                     AND title NOT IN ('Checkpoint reopened','Worker verified a checkpoint reopen')""")
         import_workers(db)
+        import_switch_reports(db)
         import_lessons(db)
+        import_verified_fixes(db)
+        db.commit()
         if not args.local_only:
             for operation in (import_git,import_github):
                 try:
                     operation(db)
+                    db.commit()
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
                     errors.append(f"{operation.__name__}: {type(error).__name__}")
         db.execute("INSERT OR REPLACE INTO metadata VALUES ('last_sync',?)",(now(),))

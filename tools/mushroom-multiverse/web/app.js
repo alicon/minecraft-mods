@@ -1,4 +1,4 @@
-import { createSwimlanes } from "./swimlanes.js";
+import { bugSummary, createSwimlanes } from "./swimlanes.js";
 
 const tabs = document.querySelector("#tabs");
 const content = document.querySelector("#content");
@@ -12,7 +12,7 @@ const views = {
   lessons:["Lessons learned","lesson"], reviews:["Review queue",""]
 };
 const kinds = {run:"Run",event:"Milestone / action",failure:"Failure / stall",rewind:"Rewind",screenshot:"Screenshot",
-  evidence:"Evidence",harness:"Harness change",guidance:"Hourly review",lesson:"Lesson"};
+  evidence:"Evidence",harness:"Harness change",guidance:"Hourly review",lesson:"Lesson",bugfix:"🐛 Bug fix"};
 const state = {view:"overview",q:"",kind:"",platform:"",run:"",order:"newest",offset:0,record:null,request:0};
 let stats, swimlanes;
 
@@ -65,16 +65,21 @@ function openRecord(key) {
 function labelFor(record) { return kinds[record.kind] || record.kind; }
 function recordMeta(record) {
   const m = record.meta || {};
-  return el("div",{class:"record-meta"},el("span",{class:"badge "+record.kind},labelFor(record)),record.platform,timeNode(record.at),
+  const checks = Object.keys(m.evidence || {});
+  const platformName = platform=>record.kind==="bugfix" && platform==="Project" ? "Harness regression only" : platform;
+  return el("div",{class:"record-meta"},el("span",{class:"badge "+record.kind},labelFor(record)),
+    checks.length ? checks.map(platform=>el("span",{},platformName(platform))) : platformName(record.platform),timeNode(record.at),
     m.revision && el("span",{},m.revision),m.policy && el("span",{},m.policy),
+    record.kind==="bugfix" && m.area && el("span",{},m.area),
+    record.kind==="bugfix" && m.verification && el("span",{},m.verification),
     m.mode && m.mode !== "Unclassified" && el("span",{},pretty(m.mode)),
     record.kind === "run" && el("span",{},num(m.rewinds)+" verified reopen"+(m.rewinds===1?"":"s")),
     record.kind === "run" && m.status && el("span",{},pretty(m.status)),m.loop_repeats>0 && el("span",{},num(m.loop_repeats)+" repeated trace messages"));
 }
 function recordButton(record, excerpt = false) {
-  const blurb = compact(record.body);
+  const blurb = compact((record.kind === "run" && record.quest?.objective ? record.quest.objective + " · " : "") + (record.body || ""));
   return el("button",{class:"record-button",type:"button",onclick:()=>openRecord(record.id)},recordMeta(record),
-    el("span",{},record.title),excerpt && blurb && el("span",{class:"excerpt"},blurb.slice(0,210)+(blurb.length>210?"…":"")));
+    el("span",{},record.display_title || record.title),excerpt && blurb && el("span",{class:"excerpt"},blurb.slice(0,210)+(blurb.length>210?"…":"")));
 }
 function timeline(items, excerpt = false) {
   return el("ol",{class:"timeline"},items.map(record=>el("li",{class:record.kind},recordButton(record,excerpt))));
@@ -86,7 +91,7 @@ function gallery(items) {
 }
 async function refreshStats() {
   stats=await api("overview");
-  document.querySelector("#sync").textContent=stats.last_sync?"Synced "+date(stats.last_sync):"Awaiting first import";
+  document.querySelector("#sync").textContent=stats.last_sync?"History synced "+date(stats.last_sync):"Awaiting first import";
   document.querySelector("#queue-count").textContent=stats.open_questions ? " · "+num(stats.open_questions) : "";
 }
 function overview() {
@@ -105,13 +110,14 @@ function overview() {
     el("div",{class:"lanes"},stats.lanes.map(lane=>{
       const rows=(lane.runs.length?lane.runs:lane.latest).slice(0,3);
       return el("article",{class:"lane"},el("h3",{},lane.name),el("div",{class:"lane-items"},
-        rows.map(row=>el("button",{class:"lane-item",type:"button",onclick:()=>openRecord(row.id)},row.title,
-          el("small",{},[pretty(row.meta.mode),pretty(row.meta.status),row.kind==="run"?num(row.meta.rewinds)+" reopen":"",date(row.at)].filter(Boolean).join(" · ")))),
+        rows.map(row=>el("button",{class:"lane-item",type:"button",onclick:()=>openRecord(row.id)},row.display_title || row.title,
+          el("small",{},[row.quest?.objective,pretty(row.meta.mode),pretty(row.meta.status),row.kind==="run"?num(row.meta.rewinds)+" reopen":"",date(row.at)].filter(Boolean).join(" · ")))),
         button("View lane",()=>navigate("timeline",{platform:lane.name,kind:""}),"secondary")));
     })));
   const evidence=el("section",{},el("div",{class:"heading-row"},el("h2",{},"Captured moments"),
     button("All screenshots",()=>navigate("timeline",{kind:"screenshot"}),"secondary")),gallery(chosen));
-  return [hero,cards,lanes,evidence,stats.warnings?.length?el("p",{class:"tagline"},"Some sources were unavailable on the last import. Previously indexed evidence is still available."):null];
+  return [hero,cards,bugSummary(el,stats.bugs,()=>navigate("timeline",{kind:"bugfix"})),lanes,evidence,
+    stats.warnings?.length?el("p",{class:"tagline"},"Some sources were unavailable on the last import. Previously indexed evidence is still available."):null];
 }
 function select(label, field, options) {
   const control = el("select",{onchange:e=>{state[field]=e.currentTarget.value;state.offset=0;render()}},
@@ -126,12 +132,13 @@ async function render() {
     else a.removeAttribute("aria-current");
   }
   try {
-    if (!stats) await refreshStats();
+    if (!stats || (state.view==="overview" && !state.q)) await refreshStats();
     if (request!==state.request) return;
     swimlanes?.dispose();
     swimlanes=null;
     if (state.view==="timeline"&&!state.q&&!state.kind&&!state.run) {
-      swimlanes=createSwimlanes({el,api,openRecord,photo,focused:state.platform});
+      swimlanes=createSwimlanes({el,api,openRecord,photo,focused:state.platform,
+        browseBugs:()=>navigate("timeline",{kind:"bugfix"})});
       content.replaceChildren(swimlanes.element);
       return;
     }
@@ -142,20 +149,27 @@ async function render() {
     if (state.view==="reviews") {
       const rows=await api("feedback?"+new URLSearchParams({q:state.q}));
       if (request!==state.request) return;
-      content.replaceChildren(el("div",{class:"heading-row"},el("h2",{},"Review queue"),el("span",{class:"muted"},num(rows.length)+" threads")),
+      content.replaceChildren(el("div",{class:"heading-row"},el("h2",{},"Review queue"),
+          el("span",{class:"muted"},num(rows.length)+(rows.length===1?" thread":" threads"))),
         rows.length?el("div",{},rows.map(row=>el("article",{class:"thread"},
-          el("div",{class:"record-meta"},pretty(row.kind),row.state,row.author,row.role,timeNode(row.at)),
+          el("div",{class:"record-meta"},[pretty(row.kind),pretty(row.state),row.author,pretty(row.role)].map(value=>
+            el("span",{},value)),timeNode(row.at)),
           el("p",{class:"prose"},row.body),button(row.record_title+" · "+row.replies+" replies",()=>openRecord(row.record_id),"secondary")))):
           el("p",{class:"empty"},state.q?"No review threads match that search.":"Open a run, failure or guidance record to start an evidence-linked review."));
       return;
     }
     const result=await api("records?"+new URLSearchParams({q:state.q,kind:state.kind,platform:state.platform,run:state.run,order:state.order,offset:state.offset}));
     if (request!==state.request) return;
-    const title=state.q?"Search results":views[state.view][0];
+    const title=state.q?"Search results":state.kind==="bugfix"?"Verified bug fixes":views[state.view][0];
     const opts=(state.view==="failures"?[["failure","Failures"],["rewind","Rewinds"]]:[["","All records"],...Object.entries(kinds)]);
-    content.replaceChildren(el("div",{class:"heading-row"},el("h2",{},title),el("span",{class:"muted"},num(result.total)+" records")),
+    const fixView=state.kind==="bugfix";
+    const platformOptions=stats.lanes.map(({name})=>[name,name]);
+    if (fixView) platformOptions.push(["Windows · Bedrock","Windows · Bedrock"],["Bedrock server","Bedrock server"]);
+    content.replaceChildren(el("div",{class:"heading-row"},el("h2",{},title),el("span",{class:"muted"},
+        num(result.total)+(fixView?(result.total===1?" fix":" fixes"):" records"))),
       el("div",{class:"toolbar"},
-        select("Evidence","kind",opts),select("Platform","platform",[["","All platforms"],...stats.lanes.map(({name})=>[name,name]),["Project","Project"]]),
+        select("Evidence","kind",opts),select("Platform","platform",[["","All platforms"],...platformOptions,
+          ["Project",fixView?"Harness regression only":"Project"]]),
         select("Order","order",[["newest","Newest first"],["oldest","Oldest first"]]),
         state.run && button("Clear run filter",()=>{state.run="";state.offset=0;render()},"secondary")),
       result.items.length ? (state.kind==="screenshot"?gallery(result.items):timeline(result.items,true)) : el("p",{class:"empty"},"No evidence matches those filters."),
@@ -192,7 +206,8 @@ function thread(entry, replies) {
       if(state.view==="reviews") render();
     } catch(error) { controls.append(el("span",{role:"alert"},error.message)); }
   },"secondary"));
-  return el("article",{class:"thread"},el("div",{class:"record-meta"},entry.kind,entry.state,entry.author,entry.role,timeNode(entry.at)),
+  return el("article",{class:"thread"},el("div",{class:"record-meta"},
+    [entry.kind,entry.state,entry.author,entry.role].map(value=>el("span",{},pretty(value))),timeNode(entry.at)),
     el("p",{class:"prose"},entry.body),replies.map(reply=>el("div",{class:"reply"},
       el("div",{class:"record-meta"},reply.author,reply.role,timeNode(reply.at)),el("p",{class:"prose"},reply.body))),controls,replyToggle);
 }
@@ -207,7 +222,10 @@ async function showRecord(key,resetScroll = true) {
     const questions=record.kind==="failure" || record.kind==="run" || record.kind==="rewind";
     const historyItems=record.timeline || [];
     const threads=(record.feedback||[]).filter(entry=>!entry.parent);
-    const refs=el("div",{class:"actions"},link(record.source,"Open source evidence"),record.run_id&&button("Filter timeline to this run",()=>{
+    const evidence=Object.entries(metadata.evidence || {});
+    const refs=el("div",{class:"actions"},evidence.length>1
+      ? evidence.map(([platform,url])=>link(url,(platform==="Project"?"Harness":platform)+" evidence"))
+      : link(record.source,"Open source evidence"),record.run_id&&button("Filter timeline to this run",()=>{
       dialog.close();navigate("timeline",{kind:"",run:record.run_id});
     },"secondary"));
     const review=el("section",{},el("h3",{},"Review this evidence"),
@@ -221,7 +239,10 @@ async function showRecord(key,resetScroll = true) {
     const track=historyItems.length?el("section",{},el("h3",{},"Related timeline"),
       gallery(historyItems.filter(item=>item.image).slice(0,6)),timeline(historyItems.filter(item=>!item.image).slice(0,35))):null;
     detailContent.replaceChildren(el("div",{class:"detail-bar"},el("strong",{},labelFor(record)),button("Close",()=>dialog.close(),"secondary")),
-      el("div",{class:"detail-body"},recordMeta(record),el("h2",{id:"detail-heading"},record.title),
+      el("div",{class:"detail-body"},recordMeta(record),el("h2",{id:"detail-heading"},record.display_title || record.title),
+        record.kind==="run" && el("div",{class:"run-identity"},
+          el("p",{},record.quest?.objective || "This run has no recorded objective."),
+          el("small",{},record.run_id)),
         photo(record,{class:"main-image"}),el("p",{class:"prose"},compact(record.body)),
         metadata.takeaway&&el("p",{class:"callout"},metadata.takeaway),
         metadata.loops?.length && el("section",{},el("h3",{},"Repeated decisions and outcomes"),

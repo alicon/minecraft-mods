@@ -4,6 +4,23 @@ A Mac-hosted audit and review hub for the Mushroom expedition. The site reads a 
 
 ## Data and coverage
 
+- The timeline marks verified expedition attempts as Main quests. The percent is
+  the position on the ordered campaign milestones. Hover or focus a run to see
+  its starting checkpoint, deepest verified checkpoint, and advancement in that
+  attempt. A recovery drill or focused test is a Side quest with its objective.
+- The bug list counts distinct fixes and links to each platform’s verification.
+  Evidence can come from a saved-world replay, a staged game test, or a focused
+  automated regression. Use `Project` for harness-only checks and
+  `Bedrock server` for dedicated-server checks. A passing platform-specific
+  replay can add platform coverage to an existing fix.
+- For new fixes, a checkpoint comment by the repository owner on an imported
+  issue can include a fenced `multiverse-fix` JSON object with `key`, `title`,
+  `body`, `area` (`Game and pack` or `Test harness`), `verification`, and
+  `platforms`. Keep the same key for subsequent platform checks. The comment
+  should describe the failing case, tested change, and passing result. The
+  importer links the fix directly to that comment. Historical checks can also
+  be registered in `verified_fixes.json`.
+
 - The importer checks available Mac playtest reports, the exported Mac, Windows and Switch checkpoints, the expedition branch history, and issues #147, #148, #158 and #166 every five minutes.
 - The first import includes the local harness history from July. When the macOS background job cannot access the Documents checkout, it refreshes recent commits from the published expedition branch and keeps imported records.
 - The audit keeps previously imported records when a temporary run directory disappears. A run record may represent an archived report. Reopen counts are restore markers and repeated-message counts show identical narration inside the sampled log tail. Related attempts use the original dog identity in available save and restore manifests. These indicators are evidence for review and can be incomplete.
@@ -39,17 +56,26 @@ The Cloudflare-facing jobs are `com.alicon.mushroom-multiverse-origin` and `com.
 
 ## Timeline and deployment
 
-The timeline opens at the current time. Choose a test type to expand its parallel
-runs. Switch Local Survival stays expanded. Scroll left or use Earlier to inspect
-previous runs, then use Live to follow new samples again. Captures and failures
-open their evidence and review thread.
+The timeline opens at the current time. Expand any combination of test types.
+Hover or focus a row for the full run ID, objective, and milestone details.
+Switch stays expanded. Scroll left or use Earlier to inspect previous runs,
+then use Live to follow new samples again. Captures and failures open their
+evidence and review thread.
 
 The Mac and Windows Java sampler records observations about every 45 seconds.
 Active play comes from recent movement or a successful gameplay action. An
 explicit QA hold takes precedence. A running client with no recent gameplay is
 reported as stalled after the two-minute observation window. Live status expires
-after 150 seconds without a sample. Mac Bedrock and Switch currently use imported
-evidence, with live status left unknown.
+after 150 seconds without a sample. Mac Bedrock and Switch use imported evidence
+and live sampling. The Switch harness publishes the latest observed console
+state under `MushroomQA/switch-session.json` as it saves its evidence. The
+sampler accepts it while the matching process holds the rig lock. Observations
+expire after two minutes. A lock or controller connection alone displays
+**Rig in use**. **Starting** requires a recent connecting or loading screen.
+An assisted Mac Java run can publish `MushroomQA/assisted-java-session.json` with
+its exact Minecraft `profile` path, `run` ID, `observed_at` time, verified
+campaign phase as `verified_phase`, and a short `observation` and `objective`.
+The live row stays visible while that profile’s Java client is running.
 
 The HTTP API and stdio MCP share timeline, audit search, record, screenshot,
 feedback and export operations. Timeline accepts an optional Unix timestamp

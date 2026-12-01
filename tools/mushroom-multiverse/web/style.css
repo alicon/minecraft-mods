@@ -117,7 +117,7 @@ dialog::backdrop { background:#060806c9; }
 }
 
 .swim-view {
-  --active:#a9d094; --stalled:#f1b166; --held:#a1bdde;
+  --active:#a9d094; --no-progress:#c2b6ab; --attention:#f1b166; --held:#a1bdde;
   --starting:#d5a882; --recorded:#ac9a8d;
 }
 .swim-top,.swim-bottom { display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; }
@@ -143,8 +143,11 @@ dialog::backdrop { background:#060806c9; }
 .swim-toggle-heading,.swim-thread > span { display:flex; align-items:center; gap:.32rem; }
 .swim-chevron { color:var(--accent); }
 .swim-label-title { font-size:.87rem; font-weight:750; }
-.swim-toggle small,.swim-thread small { display:block; color:var(--muted); font-size:.72rem; line-height:1.3; font-weight:500; margin-top:.28rem; overflow:hidden; text-overflow:ellipsis; }
+.swim-toggle small { display:block; color:var(--muted); font-size:.72rem; line-height:1.3; font-weight:500; margin-top:.24rem; overflow:hidden; text-overflow:ellipsis; }
 .swim-thread,.swim-test-name,.empty-lane .swim-label { font-size:.76rem; }
+.swim-thread { padding:.29rem .56rem; line-height:1.2; }
+.swim-run-status { font-weight:700; }
+.swim-truncate { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 .swim-test-name,.empty-lane .swim-label { color:var(--muted); }
 .swim-run:nth-child(odd) .swim-track { background-color:#251b15; }
 .swim-tick,.swim-pin,.swim-capture,.swim-band { position:absolute; }
@@ -155,14 +158,56 @@ dialog::backdrop { background:#060806c9; }
 .swim-pin.failure { background:var(--rose); }
 .swim-pin.rewind { background:var(--amber); }
 .swim-pin.evidence { background:var(--blue); }
+.swim-pin.bugfix { top:.2rem; bottom:auto; width:23px; height:23px; border-radius:5px;
+  border:1px solid #6d8b52; background:#303c22; font-size:.84rem; line-height:21px; z-index:3; }
+.bug-summary { margin:1rem 0; padding:.8rem 1rem; background:var(--panel); border:1px solid var(--line); border-radius:10px; }
+.bug-summary h3,.bug-summary p { margin:.2rem 0; }
+.bug-counts { display:flex; flex-wrap:wrap; gap:.35rem .65rem; margin:.5rem 0; }
+.bug-counts span { display:flex; align-items:center; gap:.45rem; padding:.24rem .5rem; border:1px solid var(--line);
+  border-radius:5px; font-size:.79rem; font-variant-numeric:tabular-nums; }
+.bug-counts strong { color:#c3deac; }
+.quest-label { color:var(--muted); margin-top:.16rem; font-size:.68rem; white-space:nowrap; }
+.quest-label.main { color:#c3deac; }
+.quest-label.side { color:#e3bd84; }
+.quest-percent { margin-left:auto; color:#c3deac; font-variant-numeric:tabular-nums; }
+.swim-thread > .quest-meter { display:block; height:2px; margin-top:.22rem; background:#554337;
+  border-radius:2px; overflow:hidden; }
+.quest-meter i { display:block; height:100%; background:#a9d094; }
+.quest-summary { display:flex; flex-wrap:wrap; gap:.35rem .9rem; margin:.35rem 0 .8rem;
+  color:var(--muted); font-size:.79rem; align-items:center; }
+.quest-summary strong { color:#c3deac; }
+.bug-link { background:none; color:#c3deac; border:0; padding:0; font-size:inherit;
+  text-decoration:underline; text-underline-offset:.15em; }
+.quest-tooltip { position:fixed; z-index:20; pointer-events:none; box-sizing:border-box;
+  width:min(33rem,calc(100vw - 16px)); padding:1rem; border:1px solid #86654a; border-radius:10px;
+  color:var(--text); background:#2c2119; box-shadow:0 9px 28px #0009; }
+.quest-tooltip p { font-size:.82rem; margin:.35rem 0; }
+.quest-progress-note { color:var(--muted); }
+.run-identity { margin:.3rem 0 .8rem; }
+.run-identity p { margin:0 0 .2rem; }
+.run-identity small { color:var(--muted); overflow-wrap:anywhere; }
+.quest-tooltip .quest-run-id { color:var(--muted); font-size:.7rem; overflow-wrap:anywhere; }
+.quest-arc { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.22rem .7rem;
+  margin:.7rem 0 0; padding:0; list-style:none; }
+.quest-arc li { display:flex; align-items:baseline; gap:.37rem; min-width:0; font-size:.75rem; }
+.quest-arc i { flex:none; width:.48rem; height:.48rem; border-radius:50%; background:#685446; }
+.quest-arc .reached i { background:#9cbe87; }
+.quest-arc .current { color:#d3ecbf; font-weight:700; }
+.quest-arc .current i { background:#c3deac; box-shadow:0 0 0 2px #c3deac42; }
+.quest-arc small { color:var(--accent); margin-left:auto; }
 .swim-capture { top:.28rem; transform:translateX(calc(-100% + 5px)); width:88px; height:49px; overflow:hidden; padding:0; border-color:#805f46; border-radius:5px; background:#3a2a20; z-index:2; }
 .swim-capture img,.swim-mushroom,.footer-photo { width:100%; height:100%; object-fit:cover; display:block; }
 .swim-band { top:calc(50% - 5px); height:10px; min-width:4px; padding:0; border:0; border-radius:4px; opacity:.85; }
 .swim-dot { width:.56rem; height:.56rem; border-radius:50%; flex:none; display:inline-block; }
 .swim-dot.active,.swim-band.active { background:var(--active); }
-.swim-dot.stalled,.swim-band.stalled { background:var(--stalled); }
+.swim-dot.stationary,.swim-band.stationary { background:var(--held); }
+.swim-dot.no_progress,.swim-band.no_progress { background:var(--no-progress); }
+.swim-dot.attention,.swim-band.attention,.swim-dot.blocked,.swim-band.blocked { background:var(--attention); }
 .swim-dot.held,.swim-band.held { background:var(--held); }
 .swim-dot.starting,.swim-band.starting { background:var(--starting); }
+.swim-dot.assisted,.swim-band.assisted { background:#cdb0db; }
+.swim-dot.in_game,.swim-band.in_game { background:var(--active); }
+.swim-dot.rig_in_use,.swim-band.rig_in_use { background:var(--recorded); }
 .swim-dot.recorded,.swim-band.recorded { background:var(--recorded); }
 .swim-note { color:var(--rose); margin:.4rem 0; }
 .swim-note:empty { display:none; }
@@ -173,7 +218,9 @@ dialog::backdrop { background:#060806c9; }
 .footer-photo { width:54px; height:36px; border:1px solid var(--line); border-radius:5px; }
 @media (max-width:600px) {
   .swim-label-title { font-size:.76rem; }
-  .swim-toggle small,.swim-thread small { font-size:.67rem; }
+  .swim-toggle small { font-size:.67rem; }
+  .swim-thread { padding-inline:.4rem; font-size:.72rem; }
+  .quest-label { font-size:.65rem; }
   .swim-top { gap:.65rem; }
   .swim-bottom { gap:.65rem; }
   .swim-mushroom { width:100%; height:66px; }

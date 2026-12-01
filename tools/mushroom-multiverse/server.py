@@ -11,7 +11,7 @@ import shutil
 from urllib.parse import parse_qs, urlsplit
 
 from access_origin import Access
-from audit import ROOT, SOURCE, connect, decode, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
+from audit import ROOT, SOURCE, bug_counts, connect, decode, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
 from timeline_data import PLATFORMS, timeline_window
 
 WEB = SOURCE/"web"
@@ -38,7 +38,7 @@ def overview(db):
         if row:
             featured.append(decode(row))
     return {"counts":count,"last_sync":meta.get("last_sync"),"warnings":json.loads(meta.get("warnings","[]")),
-            "lanes":lanes,"open_questions":queue,"featured":featured}
+            "lanes":lanes,"open_questions":queue,"featured":featured,"bugs":bug_counts(db)}
 
 class AuditHTTP(BaseHTTPRequestHandler):
     server_version = "MushroomMultiverse"
