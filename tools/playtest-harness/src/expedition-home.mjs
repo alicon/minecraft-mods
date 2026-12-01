@@ -629,10 +629,23 @@ export async function cutScoutingFoothold(action, player, detour) {
     const [x, y, z] = detour.protectedDog.map(Math.floor);
     if (step.clear.some(([bx, by, bz]) => bx === x && bz === z && Math.abs(by - y) <= 1)) return false;
   }
-  // From below a planned stair, the lower face can hide the block above it.
-  const cuts = detour.landing ? [...step.clear].reverse() : step.clear;
-  for (const block of cuts) {
-    if (!(await breakVisible(action, block, undefined, detour))?.broken) return false;
+  if (detour.landing) {
+    // Either the lower face or the ceiling can hide another planned cut.
+    let remaining = [...step.clear].reverse();
+    while (remaining.length) {
+      const hidden = [];
+      for (const block of remaining) {
+        const result = await breakVisible(action, block, undefined, detour);
+        if (!result) hidden.push(block);
+        else if (!result.broken) return false;
+      }
+      if (hidden.length === remaining.length) return false;
+      remaining = hidden;
+    }
+  } else {
+    for (const block of step.clear) {
+      if (!(await breakVisible(action, block, undefined, detour))?.broken) return false;
+    }
   }
   return climbQuarry(action, step.landing);
 }
