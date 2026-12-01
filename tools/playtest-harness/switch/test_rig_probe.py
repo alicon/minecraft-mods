@@ -39,6 +39,24 @@ class DockRecovery(unittest.TestCase):
             "dual_usb_secondary_report_mode_30": True, "usb_reports_per_second": 124,
         }))
 
+    @patch("rig_probe.time.sleep")
+    def test_heartbeat_tolerates_a_missed_sample_and_rejects_three(self, _sleep):
+        with tempfile.TemporaryDirectory() as folder:
+            probe = self.make_probe(folder)
+            probe.args.seconds = 0
+            probe.observable_console = Mock(return_value="Minecraft")
+            probe.recover = Mock(return_value="Minecraft")
+            probe.prove_input = Mock()
+            probe.observe_menu = Mock(return_value="Play\nWorlds\nCreate new world")
+            probe.observe_usb = Mock(side_effect=[False, True])
+            probe.record = Mock()
+            probe.run()
+            self.assertEqual(probe.record.call_args.args[0], "heartbeat-complete")
+            probe.observe_usb = Mock(return_value=False)
+            with self.assertRaisesRegex(Blocked, "three consecutive"):
+                probe.run()
+            self.assertEqual(probe.observe_usb.call_count, 3)
+
 
 if __name__ == "__main__":
     unittest.main()

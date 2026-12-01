@@ -43,14 +43,19 @@ class RigProbe(Smoke):
         super().observe(observation)
 
     def observe_usb(self):
-        status = controller_status(self.args.controller_host)
-        self.report["usb_samples"].append({
+        sample = {
             "seconds": round(time.monotonic() - self.report["started"], 2),
-            "ready": usb_ready(status),
-            "state": status.get("switch_usb_state"),
-            "reports_per_second": status.get("usb_reports_per_second"),
-        })
-        return usb_ready(status)
+            "ready": False,
+        }
+        try:
+            status = controller_status(self.args.controller_host)
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            sample["error"] = type(error).__name__
+        else:
+            sample.update(ready=usb_ready(status), state=status.get("switch_usb_state"),
+                          reports_per_second=status.get("usb_reports_per_second"))
+        self.report["usb_samples"].append(sample)
+        return sample["ready"]
 
     def until_visible(self, predicate, description, seconds=8):
         deadline = time.monotonic() + seconds
@@ -122,26 +127,32 @@ class RigProbe(Smoke):
         self.record("input-proof-minecraft", response)
         self.proved_input = True
 
+    def observe_menu(self):
+        response = self.screen()
+        if classify_screen(response) in {"controller", "home"} or self.black:
+            response = self.recover(response)
+            self.prove_input(response)
+        if not (is_title(response) or local_worlds(response)):
+            self.record("unexpected-hdmi", response)
+            raise Blocked("Heartbeat did not observe a safe Minecraft menu")
+        return response
+
     def run(self):
         response = self.observable_console()
         self.record("initial-hdmi", response)
         response = self.recover(response)
         self.prove_input(response)
         deadline = time.monotonic() + self.args.seconds
+        missed_samples = 0
         while True:
-            response = self.screen()
-            if classify_screen(response) in {"controller", "home"} or self.black:
-                response = self.recover(response)
-                self.prove_input(response)
-            if not (is_title(response) or local_worlds(response)):
-                self.record("unexpected-hdmi", response)
-                raise Blocked("Heartbeat did not observe a safe Minecraft menu")
-            if not self.observe_usb():
+            response = self.observe_menu()
+            missed_samples = 0 if self.observe_usb() else missed_samples + 1
+            if missed_samples == 3:
                 self.record("usb-heartbeat-lost", response)
-                raise Blocked("USB heartbeat stopped after rendered input proof")
-            if time.monotonic() >= deadline:
+                raise Blocked("USB heartbeat was missing for three consecutive samples")
+            if not missed_samples and time.monotonic() >= deadline:
                 break
-            time.sleep(min(2, max(0, deadline - time.monotonic())))
+            time.sleep(2 if missed_samples else min(2, max(0, deadline - time.monotonic())))
         self.record("heartbeat-complete", response)
 
 
