@@ -1,5 +1,5 @@
 import { GameMode, InvalidEntityError, Player, system, world } from "@minecraft/server";
-import { unsafeTrailStep } from "./expedition-footing.js";
+import { dryTrailRecovery, unsafeTrailStep } from "./expedition-footing.js";
 import { distanceSquared, hasDrySupport } from "./home-blocks.js";
 import { FLIGHT_MODE, WALKING_AFTER_STAY, YORKIE, storage } from "./yorkie.js";
 
@@ -60,6 +60,15 @@ function updateTrail(dog) {
     dog.dimension, checking.step, checking.dx, checking.dz, checking.approachingEdge, handlerOnDryGround
   )) {
     if (holding) dog.triggerEvent(storage("home_idle"));
+    warnings.delete(dog.id);
+    return;
+  }
+  // A dog can remain grounded with its center over water and part of its
+  // hitbox on the deck. Guide it inward before resuming normal follow.
+  const recovery = handlerOnDryGround && dryTrailRecovery(dog.dimension, dog.location, handler.location);
+  if (recovery) {
+    dog.applyImpulse({ x: (recovery.x - x) * 0.22 - velocity.x, y: 0,
+      z: (recovery.z - z) * 0.22 - velocity.z });
     warnings.delete(dog.id);
     return;
   }

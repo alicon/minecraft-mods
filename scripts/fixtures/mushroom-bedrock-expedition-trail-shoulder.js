@@ -35,6 +35,13 @@ async function verifyNearbyWaterEdge(fill, dog, owner) {
     await system.waitTicks(1);
   }
   console.warn("MUSHROOM_EXPEDITION_NEARBY_WATER_EDGE_PASS " + dog.id);
+  // Match the grounded edge position observed on the retail Switch.
+  dog.teleport(at(7.72, 10.08));
+  owner.teleport(at(11.5, 8.55));
+  await waitFor(dog, () => dog.location.z < at(0, 10).z && dog.location.x >= at(9.5, 8.5).x
+    && dog.location.y >= START.y && !dog.isInWater,
+    "Mushroom did not step back onto the deck and continue to the far bank", 120);
+  console.warn("MUSHROOM_EXPEDITION_WATER_EDGE_RESUME_PASS " + dog.id);
 }
 
 world.afterEvents.worldLoad.subscribe(async () => {

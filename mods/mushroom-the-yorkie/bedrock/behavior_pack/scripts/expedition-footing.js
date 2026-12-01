@@ -64,6 +64,14 @@ export function unsafeTrailStep(dimension, step, dx, dz, approachingEdge, handle
     && exposedFooting(dimension, { x: step.x - dz, y: step.y, z: step.z - dx });
 }
 
+export function dryTrailRecovery(dimension, location, handlerLocation) {
+  const x = Math.floor(location.x), y = Math.floor(location.y), z = Math.floor(location.z);
+  if (!blockAt(dimension, { x, y: y - 1, z })?.isLiquid) return undefined;
+  const neighbors = STEPS.map(([dx, dz]) => ({ x: x + dx + 0.5, y, z: z + dz + 0.5 }));
+  return neighbors.filter(spot => dryCampFooting(dimension, spot))
+    .sort((a, b) => distanceSquared(a, handlerLocation) - distanceSquared(b, handlerLocation))[0];
+}
+
 export function findRetreat(dimension, location, camp, clouds, attacker) {
   const start = { x: Math.floor(location.x) + 0.5, y: Math.floor(location.y), z: Math.floor(location.z) + 0.5 };
   const isRefuge = point => isRetreatRefuge(dimension, clouds, attacker, point);
