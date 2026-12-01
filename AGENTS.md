@@ -69,12 +69,12 @@ While working on [Mushroom expedition #158](https://github.com/alicon/minecraft-
 read the newest **Hourly Astra review** on continuation and at the next long-run
 review. The Mac also keeps the last delivered review in
 `~/Library/Application Support/MushroomQA/hourly-review/latest.md`.
-Use the current finish criteria in the issue description. Keep one native
-Survival save advancing toward a verified dragon kill, using Rules for
-unattended play. Recover in the same world after death through ordinary
-respawn, re-equipping, or sleep-based adoption after a confirmed companion
-death. Record distinct tactics and switch when an attempt stalls. Use the
-companion, platform, and comparison checks below as separate QA evidence.
+Use the current finish criteria in the issue description. Prioritize native
+evidence for new Mushroom features, including discovery, reproduction, and
+recovery from gameplay failures. Use Rules for unattended play. Use Astra's
+guidance at decision boundaries to choose the next native test and record the
+result. The dragon expedition is one scenario. Preserve its playable save and
+use shorter, focused gameplay when it better covers the feature under test.
 On Abel’s Mac, the expedition checkout publishes a timestamped local status
 and report summary after commits. At an uncommitted QA checkpoint or after
 a local run finishes, refresh it for the hourly reviewer with
