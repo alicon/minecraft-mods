@@ -382,7 +382,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
       return settled;
     }
   }
+  const fence = !avoid && volume.cells.find(cell => cell.x === x && cell.y === y && cell.z === z && WOODEN_FENCE.test(cell.b));
   let pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
+  if (!pos && fence && await clearOverlappingFence(action, center, fence.b)) return true;
   if ((avoid || exactTargets || stayNear) && !pos) return false;
   const repeated = visited.filter(tile => tile.every((coordinate, axis) => coordinate === center[axis])).length > 2;
   if (!exactTargets && (!pos || repeated)) {
@@ -414,6 +416,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
   }
   const result = await action('go_to', { pos, stopDistance: 0.3, maxTicks });
   if (!result?.arrived && result?.reason) onBlocked?.(result.reason);
+  const displacement = Math.hypot(result?.position?.[0] - player.position.x,
+    result?.position?.[2] - player.position.z);
+  if (!result?.arrived && fence && displacement < 0.35) {
+    const stoppedAtFence = result.reason?.includes(`blocked by ${fence.b} at ${center} (feet)`)
+      || result.reason?.startsWith('timed out');
+    if (stoppedAtFence && await clearOverlappingFence(action, center, fence.b)) return true;
+  }
   if (!result?.arrived && result?.reason?.includes('drop of more than 3 blocks')
       && pos[1] === y + 1 && Math.abs(pos[0] - x) + Math.abs(pos[2] - z) === 1) {
     const current = await action('observe');
@@ -437,14 +446,30 @@ export async function stepOut(action, player, visited, destination, preferredGro
   }
   const wrongHeight = result?.arrived && Math.abs(result.position?.[1] - pos[1]) >= 0.9
     && !await settleOnDryStep(action, pos);
-  const displacement = Math.hypot(result?.position?.[0] - player.position.x,
-    result?.position?.[2] - player.position.z);
   // Downhill momentum can carry an overland walker past the exact tile.
   // Replan from the grounded observation instead of banning a usable exit.
   if (wrongHeight && ['surface', 'downhill', 'timber'].includes(preferredGround) && displacement >= 0.6) return true;
   const moved = result?.arrived || displacement >= 0.6;
   if (wrongHeight || (!moved && result?.reason)) rejectedSteps.add(dryStepKey(center, pos));
   return !wrongHeight && moved;
+}
+
+async function clearOverlappingFence(action, center, fence) {
+  let player = await action('observe');
+  for (let check = 0; player?.inWorld && !player.onGround && check < 6; check++) {
+    await setTimeout(125);
+    player = await action('observe');
+  }
+  if (!player?.inWorld || !player.onGround || player.dead || player.inWater || player.onFire || player.health < 14
+      || player.threats?.some(threat => threat.distance <= 9) || String(feet(player)) !== String(center)) return false;
+  const view = await action('get_blocks', { center, size: [5, 5, 5], format: 'json' });
+  if (!view?.cells || view.stats?.unloadedChunks) return false;
+  const [x, y, z] = center;
+  const at = (bx, by, bz) => view.cells.find(cell => cell.x === bx && cell.y === by && cell.z === bz)?.b;
+  if (at(x, y, z) !== fence || !hasDrySupport(at(x, y - 1, z))) return false;
+  const exit = [[x + 1, z], [x - 1, z], [x, z + 1], [x, z - 1]].some(([tx, tz]) =>
+    hasDrySupport(at(tx, y - 1, tz)) && !at(tx, y, tz) && !at(tx, y + 1, tz));
+  return exit && Boolean((await breakVisible(action, center))?.broken);
 }
 
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,

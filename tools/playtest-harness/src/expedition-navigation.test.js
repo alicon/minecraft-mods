@@ -5682,6 +5682,44 @@ test('a grounded player overhanging a drop centers on the supporting shelf befor
   assert.deepEqual(moves, [ledge]);
 });
 
+test('a player caught in a fence corner can clear the overlapping post without cutting adjacent posts', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [-51, 86, 83];
+  const landing = [-50, 86, 83];
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: -50.925, y: 86, z: 83.075 } };
+  const cells = [cell(-51, 85, 83, 'grass_block'), cell(-51, 86, 83, 'oak_fence'),
+    cell(-50, 85, 83, 'grass_block'), cell(-51, 86, 82, 'oak_fence')];
+  for (const [reason, clearsPost, target] of [
+    [`stuck: blocked by minecraft:oak_fence at ${start} (feet)`, true, landing],
+    ['timed out 1.49 blocks away', true, landing],
+    ['stuck: blocked by minecraft:oak_fence at -51,86,82 (feet)', false, landing],
+    [undefined, true, [-40, 86, 83]],
+  ]) {
+    let aimed;
+    let broken = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_blocks': return { cells, stats: { unloadedChunks: 0 } };
+        case 'go_to':
+          assert.ok(reason, 'There is no planned walk to the disconnected target');
+          return { arrived: false, position: Object.values(player.position), reason };
+        case 'observe': return { ...player, crosshair: aimed && { pos: aimed, block: 'minecraft:oak_fence' } };
+        case 'look': aimed = args.at; return {};
+        case 'get_inventory': return { slots: [] };
+        case 'break_block':
+          assert.deepEqual(args.pos, start);
+          broken = true;
+          return { broken: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await stepOut(action, player, [start], target, 'surface', undefined, undefined, undefined,
+      undefined, { exactTargets: [target] }), clearsPost);
+    assert.equal(broken, clearsPost);
+  }
+});
+
 test('a false drop warning at a verified uphill stair allows a bounded jump', async () => {
   const { stepOut } = await import('./expedition-home.mjs');
   const start = [169, 63, 8];
