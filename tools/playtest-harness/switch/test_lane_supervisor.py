@@ -6,6 +6,9 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from PIL import Image, ImageDraw
+
+from lane_lan import focused_causeway
 from lane_scenarios import coordinates
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
 from local_smoke import LocalSmoke
@@ -77,6 +80,26 @@ class SwitchSupervisor(unittest.TestCase):
     def test_native_coordinates_include_negative_values_and_known_ocr_variant(self):
         self.assertEqual(coordinates("Fosition: -29. 111, 268"), (-29, 111, 268))
         self.assertIsNone(coordinates("Press X to open inventory"))
+
+    def test_causeway_requires_full_width_focus_and_companion_identity(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Mock()
+            runner.current = Path(folder) / "frame.png"
+            crop = Path(folder) / "crop.png"
+            frame = Image.new("RGB", (1280, 720))
+            draw = ImageDraw.Draw(frame)
+            draw.rectangle((26, 222, 1138, 349), outline="white", width=3)
+            frame.save(runner.current)
+            self.assertFalse(focused_causeway(runner, crop))
+            runner.read_detail.assert_not_called()
+
+            draw.rectangle((26, 222, 1258, 349), outline="white", width=3)
+            frame.save(runner.current)
+            runner.read_detail.return_value = {"lines": ["Mushroom Suitch Expedition QA", "Dad's world"]}
+            self.assertFalse(focused_causeway(runner, crop))
+            runner.read_detail.return_value = {"lines": ["Mushroom Suitch Expedition QA",
+                                                         "Mushroom Suitch Expedition Of (companion)'s world"]}
+            self.assertTrue(focused_causeway(runner, crop))
 
     def test_lan_server_only_accepts_the_scheduler_run_id_shape(self):
         script = Path(__file__).with_name("lane_server.sh")

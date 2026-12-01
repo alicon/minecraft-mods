@@ -17,14 +17,17 @@ from switch_checkpoint import publish
 from switch_rig import Capture, Controller, rig_lock
 
 
-def focused_world_crop(path, output):
+def focused_world_crop(path, output, *, full_width=False):
     """Find the white outline of the focused Play row in the 720p Worlds screen."""
     with Image.open(path) as frame:
         if frame.size != (1280, 720):
             return False
         rgb = frame.convert("RGB")
+        width_samples = (28, 180, 400, 600, 800, 1000, 1132)
+        if full_width:
+            width_samples += (1230,)
         for top in range(135, 610):
-            if all(min(rgb.getpixel((x, top))) > 235 for x in (28, 180, 400, 600, 800, 1000, 1132)):
+            if all(min(rgb.getpixel((x, top))) > 235 for x in width_samples):
                 if all(min(rgb.getpixel((26, y))) > 215 for y in (top + 12, top + 45, top + 90)):
                     rgb.crop((198, top + 14, 1010, top + 86)).save(output)
                     return True

@@ -3,6 +3,7 @@
 from contextlib import ExitStack, contextmanager, suppress
 import json
 import re
+import shutil
 import subprocess
 import time
 
@@ -93,13 +94,12 @@ def lan(runner, check_pause):
 
 
 def focused_causeway(runner, crop):
-    if not focused_world_crop(runner.current, crop):
+    if not focused_world_crop(runner.current, crop, full_width=True):
         return False
     selection = "\n".join(runner.read_detail(crop)["lines"]).lower()
     return (
-        "expedition" in selection
-        and re.search(r"mushroo[mn] (?:switch|suitch)", selection)
-        and re.search(r"\(companio[mn][)/]", selection)
+        contains(selection, "Mushroom") and contains(selection, "Expedition")
+        and bool(re.search(r"\(companio[mn][)/]", selection))
     )
 
 
@@ -112,16 +112,19 @@ def select_causeway(runner, check_pause):
         runner.control.press("a")
         runner.wait(local_worlds, 25, "Worlds after Play")
     crop = runner.directory / "focused-lan-row.jpg"
+    navigation = runner.directory / "lan-navigation"
+    navigation.mkdir()
     # Worlds often opens with the last-used local row still focused.
-    for action in ["up"] * 8 + ["down"] * 6:
+    for index, action in enumerate(["up"] * 10 + ["down"] * 8, start=1):
         check_pause()
         response = runner.wait(local_worlds, 7, "Worlds while looking for the disposable LAN listing")
         if focused_causeway(runner, crop):
             runner.record("disposable-lan-companion-selected", response)
             runner.activate_world(lambda: focused_causeway(runner, crop), check_pause)
             return
+        shutil.copy2(runner.current, navigation / f"{index:02}-before-{action}.jpg")
         runner.control.press(action, duration=.12)
-        time.sleep(.38)
+        time.sleep(.62)
     runner.record("companion-row-unverified", response)
     raise Blocked("Could not verify focus on the disposable LAN companion listing")
 
