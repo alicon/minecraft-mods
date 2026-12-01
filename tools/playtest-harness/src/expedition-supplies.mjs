@@ -1317,7 +1317,10 @@ async function runExpedition(start, stage) {
       });
       const packFieldWood = canPackFieldWorkbench(await action('observe'))
         && !(await action('get_inventory')).slots.some(stack => stack.id === 'minecraft:crafting_table');
-      await restockWood(planks + (packFieldWood ? 4 : 0));
+      const table = checkpoint.camp.table;
+      const workbench = table && await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' });
+      const missingWorkbench = !workbench?.cells?.some(block => block.b === 'minecraft:crafting_table');
+      await restockWood(planks + (packFieldWood || missingWorkbench ? 4 : 0));
     };
     const packFieldWorkbench = pos => packStarterTable(pos, { required: false });
     if (visitNether) policy.packFieldWorkbench = packFieldWorkbench;

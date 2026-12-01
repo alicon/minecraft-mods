@@ -4,6 +4,7 @@ import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import {
   careReturnNeedsCover, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, forageExpeditionMeal, hold, regroupExpeditionCompanion,
   retreatFromNearbyMob, spareExpeditionMeal, stepOut, waitForDaylightRecovery, waitForForagingCompanion,
+  WOOD_LOGS,
 } from './expedition-home.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
 
@@ -473,16 +474,59 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
   throw new Error('The original Mushroom did not arrive beside the expedition bed');
 }
 
+function safeTimberScout(player) {
+  return player?.onGround && !player.inWater && !player.dead && player.dimension === OVERWORLD
+    && player.health >= 14 && player.food >= 12 && player.timeOfDay < 10_500
+    && !player.threats?.some(threat => threat.distance < 16);
+}
+
+async function scoutReplacementWood(action, craft, planks, uuid, bed, report) {
+  const visited = [];
+  const rejected = new Set();
+  await report('The known area has no usable timber. Scout new dry ground with Mushroom during daylight.');
+  for (let step = 0; step <= 12; step++) {
+    const player = await action('observe');
+    if (!safeTimberScout(player)) break;
+    const here = feet(player);
+    const { entities } = await action('get_entities', { type: DOG, radius: 24 });
+    const dog = entities.find(entity => entity.uuid === uuid && entity.health >= 9);
+    if (!dog || Math.abs(dog.pos[1] - here[1]) > 3) break;
+    if (dog.distance > 6) {
+      if (!await waitForForagingCompanion(action, player, dog, 6)) break;
+      continue;
+    }
+    if (await ensurePlanks(action, craft, planks, undefined, { camp: here })) return true;
+    if (step === 12) break;
+    const current = await action('observe');
+    // Harvesting may have moved us, or dusk may have arrived while we chopped.
+    if (!safeTimberScout(current) || String(feet(current)) !== String(here)) continue;
+    const { matches } = await action('scan_blocks', { blocks: WOOD_LOGS, radius: 32, max: 40 });
+    const trees = matches.flatMap(({ positions }) => positions)
+      .filter(([x, y, z]) => Math.abs(y - here[1]) <= 4 && Math.hypot(x - here[0], z - here[2]) > 9);
+    const distance = ([x, , z]) => Math.hypot(x - here[0], z - here[2]);
+    const tree = trees.sort((a, b) => distance(a) - distance(b))[0];
+    const [dx, dz] = [here[0] - bed[0], here[2] - bed[2]];
+    const away = Math.hypot(dx, dz) > 10 ? [here[0] + dx, here[1], here[2] + dz] : undefined;
+    visited.push(here);
+    if (!await stepOut(action, current, visited, tree ?? away, 'surface', rejected,
+      undefined, undefined, 75, { stayNear: { pos: dog.pos, distance: 10, avoidWaterShortcut: true } })) break;
+  }
+  return false;
+}
+
 export async function restockQuarryWood(action, craft, { bed, dog, timberSite, timberTrail, planks, readTrace, report }) {
   if (await ensurePlanks(action, craft, planks, undefined, { camp: bed })) return true;
-  if (!timberSite) return false;
   const trace = await readTrace();
-  const trailToCamp = timberTrail ?? campOutboundTrail(trace, timberSite);
-  await report('There is no reachable wood around camp. Go back to the timber site with Mushroom.');
-  const reached = await returnToCampWithCompanion(action, dog, timberSite, trailToCamp, {
-    report, regroupTrail: companionRegroupTrail(trace, dog), optionalDestination: true,
-  });
-  const gathered = Boolean(reached && await ensurePlanks(action, craft, planks, undefined, { camp: timberSite }));
+  const trailToCamp = timberSite ? timberTrail ?? campOutboundTrail(trace, timberSite) : [];
+  let gathered = false;
+  if (timberSite) {
+    await report('There is no reachable wood around camp. Go back to the timber site with Mushroom.');
+    const reached = await returnToCampWithCompanion(action, dog, timberSite, trailToCamp, {
+      report, regroupTrail: companionRegroupTrail(trace, dog), optionalDestination: true,
+    });
+    gathered = Boolean(reached && await ensurePlanks(action, craft, planks, undefined, { camp: timberSite }));
+  }
+  if (!gathered) gathered = await scoutReplacementWood(action, craft, planks, dog, bed, report);
   const homeTrail = await readTrace();
   const travelled = campOutboundTrail(homeTrail, bed);
   const trailToTimber = travelled.length > 1 ? travelled : [...trailToCamp].reverse();

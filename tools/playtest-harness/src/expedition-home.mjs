@@ -3295,16 +3295,23 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   const needsFood = (player, meal) => !meal && (player.food <= 16 || (player.food < 18 && player.health < 14));
   const makePickaxe = async (avoidColumns = [], required = true) => {
     let toolTable;
+    let returnedForWood = false;
     if (required && table && policy.returnForTools) {
       const inventory = await action('get_inventory');
       const { wood, planksNeeded } = quarryCraftingSupplies(inventory);
       if (wood < planksNeeded) {
         await policy.returnForTools(quarryCraftingSupplies(inventory, true).planksNeeded, avoidColumns);
+        returnedForWood = true;
         const workbench = await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' });
         if (workbench?.cells?.some(block => block.b === 'minecraft:crafting_table')) toolTable = table;
       }
     }
-    if (!await packQuarryCraftingKit(action, craft, { carriedOnly: !required, placedTable: Boolean(toolTable) })) return false;
+    if (!await packQuarryCraftingKit(action, craft, {
+      carriedOnly: !required || returnedForWood, placedTable: Boolean(toolTable),
+    })) {
+      if (returnedForWood) throw new ExpeditionStall('Could not bring back enough timber with Mushroom to replace the quarry pickaxe');
+      return false;
+    }
     toolTable ??= await placeBeside(action, 'minecraft:crafting_table', { avoidColumns, required });
     if (required) await openCampTable(action, toolTable, visited);
     else if (!toolTable || (await action('interact_block', { pos: toolTable }))?.screenOpened !== 'CraftingScreen') {

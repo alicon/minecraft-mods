@@ -587,17 +587,19 @@ test('a hungry injured Mushroom without a meal brings the safe camp walk forward
   }
 });
 
-test('the replacement kit brings wood and the original Mushroom back from the known timber site', async () => {
+for (const depleted of [false, true]) test(`the replacement kit brings wood and the original Mushroom back from ${
+  depleted ? 'a new tree past the depleted timber site' : 'the known timber site'}`, async () => {
   const { restockQuarryWood } = await import('./expedition-eye-route.mjs');
   const bed = [0, 64, 0];
   const timberSite = [-70, 64, 0];
-  const tree = [-71, 64, 0];
-  const ground = Array.from({ length: 82 }, (_, x) => cell(x - 77, 63, 0, 'grass_block'));
+  const tree = [depleted ? -111 : -71, 64, 0];
+  const ground = Array.from({ length: 127 }, (_, x) => cell(x - 121, 63, 0, 'grass_block'));
   let position = { x: 0.5, y: 64, z: 0.5 };
   let aimed;
   let cut = false;
   let collected = false;
   let planks = 1;
+  let lastDogObservation;
   const action = async (name, args) => {
     switch (name) {
       case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld',
@@ -607,13 +609,17 @@ test('the replacement kit brings wood and the original Mushroom back from the kn
         return { slots: [{ id: 'minecraft:oak_planks', count: planks, slot: 0 },
           ...(collected && planks === 1 ? [{ id: 'minecraft:oak_log', count: 1, slot: 1 }] : [])] };
       case 'get_entities':
-        if (args.type === 'item') return { entities: [{ id: 19, item: { id: 'minecraft:oak_log' }, pos: tree }] };
+        if (args.type === 'item') return { entities: cut && !collected ? [{ id: 19, item: { id: 'minecraft:oak_log' }, pos: tree }] : [] };
+        lastDogObservation = position.x;
         return { entities: [{ uuid: 'original', pos: [position.x + 1, position.y, position.z], health: 12, distance: 1 }] };
       case 'get_blocks': return { cells: ground };
       case 'scan_blocks':
         return { matches: !cut && Math.abs(position.x - tree[0]) <= args.radius
           ? [{ name: 'minecraft:oak_log', positions: [tree] }] : [] };
       case 'go_to': {
+        if (depleted && args.pos?.[0] < -74 && !collected) {
+          assert.ok(Math.abs(lastDogObservation - position.x) <= 4, 'The timber scout advanced without checking Mushroom');
+        }
         const [, y, z] = args.pos ?? tree;
         position = { x: (args.pos ?? tree)[0] + 0.5, y, z: z + 0.5 };
         if (args.entityId === 19) collected = true;
