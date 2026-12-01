@@ -15,6 +15,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 final class FetchToyChase {
+	private static final int VANILLA_PICKUP_ANIMATION_AGE = 5999;
 	private static final double SEARCH_RADIUS = 32.0D;
 	private static final double PICKUP_HORIZONTAL_DISTANCE_SQR = 3.24D;
 	private static final double PICKUP_VERTICAL_DISTANCE = 2.0D;
@@ -34,6 +35,7 @@ final class FetchToyChase {
 				EntityTypeTest.forClass(ItemEntity.class),
 				area,
 				item -> MushroomFetchToyPolicy.isFetchToy(item.getItem())
+						&& !isVanillaPickupAnimation(item)
 						&& belongsToPlayerOrUnclaimed(item, owner)
 						&& !item.getUUID().equals(lastReturnedToy)
 						&& !item.getUUID().equals(ignoredToy)
@@ -42,6 +44,11 @@ final class FetchToyChase {
 				.filter(item -> FetchToySafety.safeFetchPlacement(level, owner, yorkie, item))
 				.min(Comparator.comparingDouble(yorkie::distanceToSqr))
 				.orElseGet(() -> toys.stream().min(Comparator.comparingDouble(yorkie::distanceToSqr)).orElse(null));
+	}
+
+	private static boolean isVanillaPickupAnimation(ItemEntity item) {
+		// Vanilla /give inserts the toy in the inventory before spawning this visual-only item.
+		return item.getAge() >= VANILLA_PICKUP_ANIMATION_AGE && item.hasPickUpDelay();
 	}
 
 	private static boolean belongsToPlayerOrUnclaimed(ItemEntity item, Player owner) {
