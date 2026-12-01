@@ -170,16 +170,25 @@ async function clearCastingFormBlock(action, form, pos) {
 
 export async function openCastPortalForm(action, site, form) {
   const at = (column, height, row = 0) => portalSiteBlock(site, column, height, row);
+  const openingColumns = [0, 1].map(column => [
+    ...FRAME_ROWS.map((_, height) => at(column, height, 1)),
+    ...[1, 2, 3].map(height => at(column, height)),
+  ]);
+  const removable = new Set(openingColumns.flat().map(String));
   await walkToCastingTile(action, at(-7, 0, 2));
   for (const column of [0, 1]) {
     await walkToCastingTile(action, at(column, 0, 2));
-    // The player works from two blocks outside the frame at ground level.
-    // Remove the lower blocks first so they cannot mask the higher blocks.
-    for (let height = 0; height < FRAME_ROWS.length; height++) {
-      await clearCastingFormBlock(action, form, at(column, height, 1));
-    }
-    for (let height = 1; height <= 3; height++) {
-      await clearCastingFormBlock(action, form, at(column, height));
+    for (const target of openingColumns[column]) {
+      while (removable.has(String(target))) {
+        await action('look', { at: target });
+        await setTimeout(80);
+        const hit = (await safeCastingPlayer(action)).crosshair?.pos;
+        assert.ok(hit && removable.has(String(hit)), `The mold at ${target} is outside the verified break line`);
+        // Either end of the column can be occluded from ground level. Remove
+        // the actual blocker only when it is part of the recorded opening mold.
+        await clearCastingFormBlock(action, form, hit);
+        removable.delete(String(hit));
+      }
     }
   }
 }

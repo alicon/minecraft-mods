@@ -207,6 +207,7 @@ def mac_available_memory_gib():
 def inspect_and_reap_mac(cfg):
     protected = tuple(cfg.get("protected_substrings") or ())
     stale_sec = float(cfg.get("stale_hold_minutes", 5)) * 60
+    pool_root = MAC_POOL_ROOT.resolve()
     reaped = []
     live_java_roots = set()
 
@@ -226,21 +227,23 @@ def inspect_and_reap_mac(cfg):
                 continue
             root = Path(m.group(1)).resolve()
             live_java_roots.add(root)
-            if any(tok in str(root) for tok in protected):
+            if (root.parent != pool_root or not re.fullmatch(r"mushroom-pool-[0-9a-f]{7,40}-client-\d+", root.name)
+                    or any(tok in str(root) for tok in protected)):
                 continue
             rep_dir = root / "build/playtest-reports"
             if not rep_dir.is_dir():
                 continue
             candidates = [
                 p for p in rep_dir.iterdir()
-                if p.name.startswith("expedition-survival.") and p.name != "expedition-survival.promoted" and (p / "status").is_file()
+                if p.name.startswith("expedition-survival.") and p.name != "expedition-survival.promoted"
+                and ((p / "start").is_file() or (p / "status").is_file())
             ]
             if not candidates:
                 continue
-            report = max(candidates, key=lambda p: (p / "status").stat().st_mtime_ns)
-            if (report / "keep-held").is_file():
-                continue
+            report = max(candidates, key=lambda p: ((p / "start") if (p / "start").is_file() else (p / "status")).stat().st_mtime_ns)
             status_file = report / "status"
+            if not status_file.is_file() or (report / "keep-held").is_file():
+                continue
             status_val = status_file.read_text(errors="replace").strip().lower()
             last_mod = status_file.stat().st_mtime
             actions = report / "actions.jsonl"

@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +12,26 @@ import pool_supervisor as pool
 
 
 class PoolSupervisorTest(unittest.TestCase):
+    def test_mac_supervisor_leaves_an_independent_native_replay_running(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            independent = root / "native-replay"
+            report = independent / "build/playtest-reports/expedition-survival.old"
+            report.mkdir(parents=True)
+            status = report / "status"
+            status.write_text("failed", encoding="utf-8")
+            os.utime(status, (100, 100))
+            cmd = (f"123 S /jdk/bin/java -Dmushroom.expedition.survivalTest=true "
+                   f"-Dfabric.dli.config={independent}/.gradle/loom-cache/config KnotClient")
+            with patch.multiple(pool, MAC_POOL_ROOT=root, MAC_RUNTIME=root / "runtime"), \
+                    patch.object(pool.subprocess, "check_output", return_value=cmd), \
+                    patch.object(pool, "mac_available_memory_gib", return_value=(12, 1)), \
+                    patch.object(pool.os, "kill") as kill:
+                state = pool.inspect_and_reap_mac({})
+            kill.assert_not_called()
+            self.assertEqual(state["active_count"], 1)
+            self.assertEqual(state["reaped"], [])
+
     def test_mac_runner_requires_a_live_expedition_process_in_the_worker_checkout(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
