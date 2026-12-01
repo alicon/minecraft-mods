@@ -3,11 +3,13 @@ package dev.alicon.mushroomyorkie.entity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.ai.goal.FollowOwnerGoal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 
 final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
+	private static final double NEARBY_OWNER_SHELF_MARGIN = 0.75D;
 	private final MushroomYorkieEntity dog;
 	private BlockPos blockedStep;
 	private Vec3 ownerAtWarning;
@@ -75,7 +77,7 @@ final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
 
 	Vec3 guardStride(Vec3 movement) {
 		if (this.dog.isOrderedToSit() || this.dog.isPassenger()
-				|| this.dog.hurtTime > 0 || movement.horizontalDistanceSqr() == 0
+				|| this.preserveHurtMovement() || movement.horizontalDistanceSqr() == 0
 				|| !(this.dog.level() instanceof ServerLevel level)) {
 			return movement;
 		}
@@ -87,8 +89,17 @@ final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
 		double footY = this.dog.getY();
 		double z = this.dog.getZ();
 		double fallDistance = this.dog.onGround() ? 0.0D : this.dog.fallDistance;
-		if (MushroomExpeditionFooting.hasSafeStrideLanding(level, x + movement.x, footY, z + movement.z, fallDistance)
-				|| !MushroomExpeditionFooting.hasSafeStrideLanding(level, x, footY, z, fallDistance)) {
+		double allowedDrop = MushroomExpeditionFooting.SAFE_DROP;
+		if (this.dog.getHealth() <= 8.0F && this.dog.distanceToSqr(owner) <= 36.0D) {
+			// A nearby injured dog can descend to the owner, but a lower shortcut may strand him.
+			boolean movingAway = (x - owner.getX()) * movement.x + (z - owner.getZ()) * movement.z > 0;
+			allowedDrop = movingAway ? NEARBY_OWNER_SHELF_MARGIN
+					: Math.clamp(footY - owner.getY() + NEARBY_OWNER_SHELF_MARGIN,
+							NEARBY_OWNER_SHELF_MARGIN, MushroomExpeditionFooting.SAFE_DROP);
+		}
+		if (MushroomExpeditionFooting.hasSafeStrideLanding(level, x + movement.x, footY, z + movement.z,
+				fallDistance, allowedDrop) || !MushroomExpeditionFooting.hasSafeStrideLanding(level, x, footY, z,
+				fallDistance, MushroomExpeditionFooting.SAFE_DROP)) {
 			return movement;
 		}
 		BlockPos ahead = BlockPos.containing(x + movement.x, footY, z + movement.z);
@@ -97,6 +108,15 @@ final class MushroomTrailFollowingGoal extends FollowOwnerGoal {
 		warn(this.dog, level, owner, ahead);
 		pauseWalking(this.dog);
 		return new Vec3(0, movement.y, 0);
+	}
+
+	private boolean preserveHurtMovement() {
+		if (this.dog.hurtTime == 0) {
+			return false;
+		}
+		// Starvation sets hurtTime without knocking the dog back.
+		var source = this.dog.getLastDamageSource();
+		return source == null || !source.is(DamageTypes.STARVE);
 	}
 
 	private static void pauseWalking(MushroomYorkieEntity dog) {

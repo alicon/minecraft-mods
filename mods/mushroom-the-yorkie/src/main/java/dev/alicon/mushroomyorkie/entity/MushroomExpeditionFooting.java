@@ -11,7 +11,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Checks whether Mushroom can safely walk across terrain or land after dimension travel. */
 public final class MushroomExpeditionFooting {
-	private static final double SAFE_DROP = 3.0D;
+	static final double SAFE_DROP = 3.0D;
 	private static final double COLLISION_EPSILON = 1.0E-4D;
 
 	private MushroomExpeditionFooting() {
@@ -95,12 +95,13 @@ public final class MushroomExpeditionFooting {
 		return false;
 	}
 
-	static boolean hasSafeStrideLanding(ServerLevel level, double x, double footY, double z, double fallDistance) {
+	static boolean hasSafeStrideLanding(ServerLevel level, double x, double footY, double z, double fallDistance,
+			double allowedDrop) {
 		BlockPos column = BlockPos.containing(x, footY, z);
 		if (!level.hasChunkAt(column)) {
 			return false;
 		}
-		double minimumTop = footY - Math.max(0.0D, SAFE_DROP - fallDistance) - COLLISION_EPSILON;
+		double minimumTop = footY - Math.max(0.0D, allowedDrop - fallDistance) - COLLISION_EPSILON;
 		double localX = x - column.getX();
 		double localZ = z - column.getZ();
 		// A thin layer of snow or a partial block can be in the right cell and still be too low.
