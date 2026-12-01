@@ -17,8 +17,19 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const AIR = /^(?:minecraft:)?(?:air|cave_air|void_air)$/;
 export const OVERWORLD = 'minecraft:overworld';
 export const NETHER = 'minecraft:the_nether';
-const OFFSETS = [[0, -1], [1, -1], [-1, 0], [2, 0], [-1, 1], [2, 1], [-1, 2], [2, 2], [0, 3], [1, 3]];
-const INTERIOR = [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2]];
+const FRAME_HEIGHT = 3;
+const MAX_FRAME_WIDTH = 21;
+const FRAME_SHAPES = Array.from({ length: MAX_FRAME_WIDTH - 1 }, (_, index) => {
+  const width = index + 2;
+  const columns = Array.from({ length: width }, (_, column) => column);
+  const rows = Array.from({ length: FRAME_HEIGHT }, (_, row) => row);
+  return {
+    columns,
+    ring: [...columns.map(column => [column, -1]), ...rows.flatMap(row => [[-1, row], [width, row]]),
+      ...columns.map(column => [column, FRAME_HEIGHT])],
+    interior: columns.flatMap(column => rows.map(row => [column, row])),
+  };
+});
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const count = (stock, item) => stock.slots.filter(stack => stack.id === item).reduce((total, stack) => total + stack.count, 0);
 const ignition = stock => [STEEL, FIRE_CHARGE].find(item => count(stock, item));
@@ -38,26 +49,47 @@ export function findPortalFrame(cells, player, spareObsidian = 0) {
   const dry = pos => hasDrySupport(at(pos));
   const examined = new Set();
   const found = [];
-  for (const { x, y, z, b } of cells) {
-    if (b !== OBSIDIAN) continue;
+  const obsidian = cells.filter(cell => cell.b === OBSIDIAN);
+  const spans = { x: new Map(), z: new Map() };
+  for (const { x, z } of obsidian) {
+    for (const [axis, along, normal] of [['x', x, z], ['z', z, x]]) {
+      const [min, max] = spans[axis].get(normal) ?? [along, along];
+      spans[axis].set(normal, [Math.min(min, along), Math.max(max, along)]);
+    }
+  }
+  for (const { x, y, z } of obsidian) {
     const block = [x, y, z];
     for (const axis of ['x', 'z']) {
-      for (const [along, up] of OFFSETS) {
-        const opening = atOffset(block, axis, -along, -up);
-        const key = `${axis}:${opening}`;
-        if (examined.has(key)) continue;
-        examined.add(key);
-        const ring = OFFSETS.map(([u, v]) => atOffset(opening, axis, u, v));
-        const missing = ring.filter(pos => at(pos) !== OBSIDIAN);
-        if (missing.length > spareObsidian || missing.some(pos => !air(pos))) continue;
-        const room = INTERIOR.map(([u, v]) => atOffset(opening, axis, u, v));
-        const lit = room.every(pos => at(pos) === PORTAL);
-        if (!lit && !room.every(air)) continue;
-        for (const side of [-1, 1]) {
-          const approach = [1, 2, 3].map(n => atOffset(opening, axis, 0, 0, n * side));
-          if (!approach.every(pos => air(pos) && air(atOffset(pos, axis, 0, 1))
-              && dry(atOffset(pos, axis, 0, -1)))) continue;
-          found.push({ opening, axis, missing, lit, landing: approach[2] });
+      const [min, max] = spans[axis].get(axis === 'x' ? z : x);
+      const maxWidth = Math.max(2, Math.min(MAX_FRAME_WIDTH, max - min - 1));
+      for (let width = 2; width <= maxWidth; width++) {
+        const { columns, ring, interior } = FRAME_SHAPES[width - 2];
+        for (const [along, up] of ring) {
+          const origin = atOffset(block, axis, -along, -up);
+          const key = `${axis}:${width}:${origin}`;
+          if (examined.has(key)) continue;
+          examined.add(key);
+          const missing = ring.map(([u, v]) => atOffset(origin, axis, u, v)).filter(pos => at(pos) !== OBSIDIAN);
+          if (missing.length > spareObsidian || missing.some(pos => !air(pos))) continue;
+          const room = interior.map(([u, v]) => atOffset(origin, axis, u, v));
+          const lit = room.every(pos => at(pos) === PORTAL);
+          if (!lit && !room.every(air)) continue;
+          for (const column of columns) {
+            const opening = atOffset(origin, axis, column, 0);
+            for (const side of [-1, 1]) {
+              for (const rise of [0, 1]) {
+                const approach = [1, 2, 3].map(n => atOffset(opening, axis, 0, -rise, n * side));
+                if (!approach.every(pos => air(pos) && air(atOffset(pos, axis, 0, 1))
+                    && dry(atOffset(pos, axis, 0, -1)))) continue;
+                if (rise && !air(atOffset(approach[0], axis, 0, 2))) continue;
+                const landing = approach[2];
+                const repairEye = { x: landing[0] + 0.5, y: landing[1] + 1.12, z: landing[2] + 0.5 };
+                if (missing.some(pos => distance(pos, repairEye) > 4.5)) continue;
+                found.push({ opening, axis, missing, lit, landing });
+                break;
+              }
+            }
+          }
         }
       }
     }
@@ -228,31 +260,26 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
     }
     let waterHorizon;
     if (!destination) {
-      const scanWater = Boolean(dog && here[1] >= 63 && here[1] <= 84);
       const radius = 32;
-      // The native cubic scan consumes its capped water matches from the bottom of each chunk.
-      // Keep the same horizontal range while excluding deep aquifers from the result.
-      const center = scanWater ? [here[0], here[1] + radius - SHORE_DEPTH, here[2]] : here;
-      const scan = await action('scan_blocks', {
-        blocks: scanWater ? [OBSIDIAN, 'minecraft:water'] : [OBSIDIAN], center, radius, max: 64,
-      });
-      const matches = scan?.matches ?? [];
-      if (scanWater) {
-        waterHorizon = matches.filter(match => match.name === 'minecraft:water').flatMap(match => match.positions);
-      }
-      const obsidian = matches.filter(match => !match.name || match.name === OBSIDIAN).flatMap(match => match.positions);
+      const scan = await action('scan_blocks', { blocks: [OBSIDIAN], center: here, radius, max: 64 });
+      const obsidian = (scan?.matches ?? []).flatMap(match => match.positions);
       destination = obsidian.filter(pos => {
-        const rise = pos[1] - here[1];
-        // Upright obsidian above the scout is a useful landmark even on a high terrace.
-        // A flat patch of obsidian at that height could just be the edge of a lava pool.
-        const upright = rise > 5 && rise <= 24 && obsidian.some(([x, y, z]) =>
+        const heightDifference = Math.abs(pos[1] - here[1]);
+        // An upright frame on another terrace gives the scout a destination.
+        const upright = heightDifference <= 24 && obsidian.some(([x, y, z]) =>
           x === pos[0] && z === pos[2] && y !== pos[1] && Math.abs(y - pos[1]) <= 4);
-        return (Math.abs(rise) <= 5 || upright)
+        return (heightDifference <= 5 || upright)
           && !skippedRuins.some(skip => Math.hypot(skip[0] - pos[0], skip[2] - pos[2]) < 8);
       }).sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
       if (destination && distance(destination, player.position) < 5) {
         skippedRuins.push(destination);
         destination = undefined;
+      }
+      if (!destination && dog && here[1] >= 63 && here[1] <= 84) {
+        // Exclude deep aquifers from the capped water scan while looking inland.
+        const center = [here[0], here[1] + radius - SHORE_DEPTH, here[2]];
+        const water = await action('scan_blocks', { blocks: ['minecraft:water'], center, radius, max: 64 });
+        waterHorizon = water?.matches?.flatMap(match => match.positions);
       }
     }
     visited.push(here);
@@ -279,7 +306,8 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
       waterHorizon,
       explorationSector,
     } : { explorationSector };
-    const ground = destination?.[1] > here[1] + 5 ? 'uphill' : undefined;
+    const ground = destination?.[1] > here[1] + 5 ? 'uphill'
+      : destination?.[1] < here[1] - 5 ? 'elevation' : undefined;
     const moved = await stepOut(action, player, visited, destination, ground, rejectedSteps,
       !destination ? chooseRoute : undefined, undefined, dog ? 24 : undefined, options);
     if (!moved && dog && here[1] - Math.floor(dog.pos[1]) >= 2) {

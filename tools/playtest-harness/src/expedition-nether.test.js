@@ -47,6 +47,34 @@ test('portal search matches both axes, budgets the exact repair and selects a dr
   }
 });
 
+test('the village ruin with a three-block opening needs only its missing top block', async () => {
+  const { findPortalFrame } = await import('./expedition-nether.mjs');
+  const obsidian = [
+    [1, 71, 47], [2, 71, 47], [3, 71, 47], [4, 71, 47], [5, 71, 47],
+    [1, 72, 47], [1, 73, 47], [1, 74, 47], [5, 72, 47], [5, 73, 47], [5, 74, 47],
+    [2, 75, 47], [4, 75, 47], [5, 75, 47],
+  ].map(([x, y, z]) => ({ x, y, z, b: 'minecraft:obsidian' }));
+  const terrain = [
+    { x: 1, y: 75, z: 47, b: 'minecraft:crying_obsidian' },
+    ...[48, 49, 50].map(z => ({ x: 2, y: 71, z, b: 'minecraft:netherrack' })),
+  ];
+  const player = { x: 2.5, y: 72, z: 50.5 };
+  const frame = findPortalFrame([...obsidian, ...terrain], player, 1);
+  assert.deepEqual(frame, {
+    opening: [2, 72, 47], axis: 'x', missing: [[3, 75, 47]], lit: false, landing: [2, 72, 50],
+  });
+  assert.equal(findPortalFrame([...obsidian, ...terrain], player, 0), undefined);
+
+  const belowFrame = [
+    { x: 2, y: 72, z: 46, b: 'minecraft:netherrack' },
+    { x: 3, y: 71, z: 46, b: 'minecraft:netherrack' },
+    ...[44, 45, 46].map(z => ({ x: 4, y: 70, z, b: 'minecraft:netherrack' })),
+  ];
+  assert.deepEqual(findPortalFrame([...obsidian, ...belowFrame], { x: 4.5, y: 71, z: 43.5 }, 1), {
+    opening: [4, 72, 47], axis: 'x', missing: [[3, 75, 47]], lit: false, landing: [4, 71, 44],
+  });
+});
+
 test('portal search rejects crying obsidian and refuses a landing across lava or a drop', async () => {
   const { findPortalFrame } = await import('./expedition-nether.mjs');
   const player = { x: 0.5, y: 0, z: 4.5 };
@@ -87,6 +115,32 @@ test('the portal scout climbs toward the observed upright frame above its curren
     { chooseRoute: () => assert.fail('A high observed portal should give the scout an objective') });
   assert.ok(climbed);
   assert.deepEqual(result.frame.landing, [7, 71, 0]);
+});
+
+test('the portal scout walks down supported ground toward a lower upright frame', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const ramp = Array.from({ length: 8 }, (_, x) => ({ x, y: 72 - x, z: 0, b: 'minecraft:stone' }));
+  const frame = portalCells('x').map(({ x, y, z, b }) => ({ x: x + 8, y: y + 65, z: z - 3, b }));
+  let here = [0, 73, 0];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, food: 20, dimension: OVERWORLD,
+          position: { x: here[0] + 0.5, y: here[1], z: here[2] + 0.5 } };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:flint_and_steel', count: 1 }] };
+      case 'get_blocks': return { cells: here[1] <= 68 ? frame : ramp };
+      case 'scan_blocks':
+        return { matches: [{ name: 'minecraft:obsidian', positions: [[7, 65, -3], [7, 66, -3]] }] };
+      case 'go_to':
+        assert.ok(args.pos[0] > here[0] && args.pos[1] < here[1], 'Descend on supported ground toward the frame');
+        here = args.pos;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  const result = await prepareNetherPortal(action, () => assert.fail('Already carrying ignition'), undefined,
+    { chooseRoute: () => assert.fail('A lower observed portal should give the scout an objective') });
+  assert.deepEqual(result.frame.landing, [8, 65, 0]);
 });
 
 test('the Survival route loots obsidian and flint and crafts its own ignition', async () => {
