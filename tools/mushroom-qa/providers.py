@@ -14,7 +14,12 @@ import time
 
 from supervisor import QA_HOME, read_json, write_json
 
-PROFILES = {'research': ['codex', 'carbon'], 'hourly': ['carbon', 'codex']}
+PROFILES = {
+    'research': ['codex', 'carbon'],
+    'hourly': ['carbon', 'codex'],
+    'guidance': ['codex-guidance', 'carbon', 'codex'],
+    'implementation': ['codex-implementation', 'codex', 'carbon'],
+}
 COOLDOWN = 900
 CODEX_APP = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
 
@@ -22,12 +27,23 @@ CODEX_APP = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app
 def commands(config, sandbox):
     agy = config.get('agy_path') or shutil.which('agy') or str(Path.home() / '.local/bin/agy')
     codex = config.get('codex_path') or shutil.which('codex') or CODEX_APP
-    output = sandbox / 'codex-answer.txt'
+
+    def codex_command(name, model=None, effort=None):
+        output = sandbox / f'{name}-answer.txt'
+        argv = [codex, 'exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check',
+                '-s', 'read-only', '-C', str(sandbox), '-o', str(output)]
+        if model:
+            argv.extend(['-m', model])
+        if effort:
+            argv.extend(['-c', f'model_reasoning_effort={effort!r}'])
+        return ([*argv, '-'], output, False)
+
     available = {
         'carbon': ([agy, '--model', config.get('carbon_model', 'gemini-4-carbon-medium'), '--sandbox',
                    '--mode', 'plan', '--output-format', 'text', '--print'], None, True),
-        'codex': ([codex, 'exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check',
-                   '-s', 'read-only', '-C', str(sandbox), '-o', str(output), '-'], output, False),
+        'codex': codex_command('codex'),
+        'codex-guidance': codex_command('codex-guidance', config.get('guidance_model', 'gpt-6.2-astra'), 'high'),
+        'codex-implementation': codex_command('codex-implementation', config.get('implementation_model', 'gpt-6.2-sol'), 'low'),
     }
     extra = config.get('providers')
     if isinstance(extra, dict):

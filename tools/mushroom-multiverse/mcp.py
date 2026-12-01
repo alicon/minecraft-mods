@@ -9,7 +9,7 @@ import tempfile
 from audit import QA_HOME, ROOT, connect, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
 from server import overview
 from timeline_data import timeline_window
-from control import RUNNERS, enqueue, status as control_status
+from control import enqueue, status as control_status
 
 VERSIONS = {"2024-11-05","2025-03-26","2025-06-18","2025-11-25"}
 TEXT = {"type":"string"}
@@ -20,7 +20,7 @@ TOOLS = {
                      {"focus":INTEGER,"minutes":INTEGER},[]),
     "get_harness_status": ("Read runner status, capacity, and queued control actions.", {}, []),
     "request_harness_action": ("Queue a runner action after explicit operator instruction. Read status for available actions.",
-                               {"request_id": TEXT, "target": {"enum": list(RUNNERS)},
+                               {"request_id": TEXT, "target": TEXT,
                                 "action": {"enum": ["check", "pause", "resume", "restart"]}},
                                ["request_id", "target", "action"]),
     "search_audit": ("Search evidence by text, kind, platform or run, with shared sorting and pagination.",

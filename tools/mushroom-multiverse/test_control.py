@@ -56,6 +56,17 @@ class ControlTest(unittest.TestCase):
             self.assertEqual(marker.exists(), expected)
         start.assert_not_called()
 
+    def test_configured_runner_joins_the_api_with_its_own_pause_path(self):
+        config = self.home / 'meta-supervisor/config.json'
+        config.parent.mkdir()
+        config.write_text(json.dumps({'adapters': {'Mod QA': {'control_id': 'mod-qa', 'job': 'example.mod-qa',
+                                                              'pause_file': 'mod-qa/paused'}}}))
+        result = enqueue(self.home, command('mod-qa', 'pause'), 'test', 100)
+        self.assertEqual(result['state'], 'queued')
+        process_commands(self.home, 110, inspect_job=Mock(), start_job=Mock())
+        self.assertTrue((self.home / 'mod-qa/paused').is_file())
+        self.assertIn('mod-qa', {runner['id'] for runner in status(self.home)['runners']})
+
     def test_mcp_status_is_read_only_without_operator_opt_in(self):
         with patch.dict(mcp.os.environ, {'MUSHROOM_MULTIVERSE_CONTROL': '0'}), patch.object(mcp, 'QA_HOME', self.home):
             tools = mcp.handle('tools/list', {})['tools']

@@ -151,6 +151,8 @@ function controlView(snapshot) {
     el("h3",{},runner.name),
     runner.lanes.length ? runner.lanes.map(lane=>el("div",{class:"control-lane"},
       el("strong",{},lane.platform),el("small",{},lane.target!=null ? `${lane.active} active · ${lane.starting} starting · target ${lane.target}` : pretty(lane.state||"awaiting observation")),
+      lane.next_revision&&el("small",{},`Next worker build ${lane.next_revision}`),
+      lane.scenario&&el("small",{},lane.scenario),
       lane.reason&&el("p",{},lane.reason))) :
       el("p",{},snapshot.observed_at?`Last checked ${date(snapshot.observed_at)}.`:"Waiting for the first coordinator check."),
     el("div",{class:"actions"},actions(runner)),

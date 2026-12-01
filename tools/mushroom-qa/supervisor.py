@@ -77,7 +77,8 @@ def java_status(host, sample, config, age):
     target = int(config.get(f'{host}_target_active', 2 if host == 'mac' else 7))
     active = int(sample.get('active_count', 0))
     starting = int(sample.get('starting_count', 0))
-    lane = {'target': target, 'active': active, 'starting': starting, 'held': int(sample.get('held_count', 0))}
+    lane = {'target': target, 'active': active, 'starting': starting,
+            'held': int(sample.get('held_count', 0)), 'next_revision': sample.get('latest_revision')}
     if age > POOL_STALE or sample.get('inspection_error'):
         return dict(lane, state='stale', reason='Java pool observation unavailable or stale'), True
     if active + starting >= target:

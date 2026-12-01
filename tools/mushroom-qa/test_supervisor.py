@@ -67,6 +67,14 @@ class SupervisorTest(unittest.TestCase):
 
 
 class ProviderTest(unittest.TestCase):
+    def test_guidance_and_implementation_select_distinct_profiles(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
+            run.return_value = ('A focused experiment', None)
+            self.assertEqual(providers.advise(Path(tmp), 'guidance', 'test')[0], 'codex-guidance')
+            self.assertEqual(providers.advise(Path(tmp), 'implementation', 'test')[0], 'codex-implementation')
+            self.assertIn('gpt-6.2-astra', run.call_args_list[0].args[0])
+            self.assertIn('gpt-6.2-sol', run.call_args_list[1].args[0])
+
     def test_configured_provider_can_be_connected_without_code_changes(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
             root = Path(tmp)

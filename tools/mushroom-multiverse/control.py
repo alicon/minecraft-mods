@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 import re
 import sqlite3
 import time
@@ -16,6 +17,8 @@ RUNNERS = {
     'mac-bedrock': ('Mac Bedrock', None, None, ('Mac · Bedrock',), ()),
 }
 REQUEST_ID = re.compile(r'[A-Za-z0-9_-]{1,80}')
+RUNNER_ID = re.compile(r'[a-z][a-z0-9-]{0,39}')
+SERVICE_LABEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9.-]{1,119}')
 PENDING = ('queued', 'draining')
 COMMAND_DEADLINE = 300
 SCHEMA = '''CREATE TABLE IF NOT EXISTS commands (
@@ -38,6 +41,29 @@ def read_state(path):
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def registry(home):
+    runners = RUNNERS.copy()
+    config = read_state(home / 'meta-supervisor/config.json')
+    adapters = config.get('adapters')
+    if not isinstance(adapters, dict):
+        return runners
+    for platform, adapter in adapters.items():
+        if not isinstance(adapter, dict):
+            continue
+        target, job, pause = (adapter.get(key) for key in ('control_id', 'job', 'pause_file'))
+        if not all(isinstance(value, str) for value in (target, job, pause)):
+            continue
+        if not RUNNER_ID.fullmatch(target) or not SERVICE_LABEL.fullmatch(job):
+            continue
+        if target in RUNNERS and not (target == 'mac-bedrock' and platform == 'Mac · Bedrock'):
+            continue
+        if (Path(pause).is_absolute() or Path(pause).name != 'paused'
+                or home.resolve() not in (home / pause).resolve().parents):
+            continue
+        runners[target] = (platform, job, pause, (platform,), ('restart', 'pause', 'resume'))
+    return runners
 
 
 def database_path(home):
@@ -77,7 +103,7 @@ def status(home, can_manage=False):
     runners = [dict(id=target, name=name, paused=bool(pause and (home / pause).exists()),
                     lanes=[dict(lanes.get(platform, {}), platform=platform) for platform in platforms],
                     actions=list(actions) if can_manage else [])
-               for target, (name, _, pause, platforms, actions) in RUNNERS.items()]
+               for target, (name, _, pause, platforms, actions) in registry(home).items()]
     return {'version': 1, 'observed_at': snapshot.get('observed_at'), 'can_manage': can_manage,
             'runners': runners, 'commands': commands, 'java_frontier': snapshot.get('java_frontier'),
             'providers': read_state(home / 'meta-supervisor/providers.json')}
@@ -89,7 +115,8 @@ def enqueue(home, data, source, now=None):
     request_id, target, action = (data[key] for key in ('request_id', 'target', 'action'))
     if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
         raise ControlError('Invalid request ID.')
-    if not isinstance(target, str) or target not in RUNNERS or action not in RUNNERS[target][4]:
+    runners = registry(home)
+    if not isinstance(target, str) or target not in runners or action not in runners[target][4]:
         raise ControlError('This action is unavailable for that runner.')
     now = time.time() if now is None else now
     with database(home) as db:
@@ -124,7 +151,10 @@ def marker_is(path, marker):
 
 def apply_command(home, row, now, inspect_job, start_job):
     target, action = row['target'], row['action']
-    _, label, relative_pause, _, _ = RUNNERS[target]
+    runner = registry(home).get(target)
+    if not runner or action not in runner[4]:
+        return 'failed', 'The configured runner is no longer available for this action.'
+    _, label, relative_pause, _, _ = runner
     pause = home / relative_pause
     restart_marker = f'control-restart:{row["id"]}'
     if now - row['created'] > COMMAND_DEADLINE:
