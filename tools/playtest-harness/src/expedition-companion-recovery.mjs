@@ -6,14 +6,14 @@ import {
 } from './expedition-home.mjs';
 import { enterShelter } from './expedition-shelter.mjs';
 
-export async function replaceFallenMushroom(action, craft, checkpoint, trace, report) {
+export async function replaceFallenMushroom(action, craft, checkpoint, trace, { report, confirmReplacement } = {}) {
   const fallen = checkpoint.dog;
   await action('stop', { closeScreen: true });
-  let replacement = await findOwnedReplacement(action, fallen);
+  let replacement = await findOwnedReplacement(action, fallen, confirmReplacement);
   if (replacement) return replacement;
 
   if (await sleepOnOverworldRoute(action, await action('observe'))) {
-    replacement = await findOwnedReplacement(action, fallen);
+    replacement = await findOwnedReplacement(action, fallen, confirmReplacement);
     if (replacement) return replacement;
   }
 
@@ -24,7 +24,7 @@ export async function replaceFallenMushroom(action, craft, checkpoint, trace, re
     await report?.('The bed is a long walk after dark. Find shelter and return in daylight.');
     if (!await shelterUnderRangedFire(action, player, { report, waitThroughNight: true })) {
       await waitForDaylightRecovery(action, bed, report);
-      replacement = await findOwnedReplacement(action, fallen);
+      replacement = await findOwnedReplacement(action, fallen, confirmReplacement);
       if (replacement) return replacement;
     }
   }
@@ -39,8 +39,8 @@ export async function replaceFallenMushroom(action, craft, checkpoint, trace, re
     const inside = door.map((value, axis) => axis === 1 ? value : value + Math.sign(value - entrance[axis]));
     assert.ok(await enterShelter(action, { door, inside }), 'Could not enter the camp shelter after losing Mushroom');
   }
-  const adopted = await adoptAtNight(action, checkpoint.camp, craft, { fallen });
-  replacement = await findOwnedReplacement(action, fallen);
+  const adopted = await adoptAtNight(action, checkpoint.camp, craft, { fallen, confirmReplacement });
+  replacement = await findOwnedReplacement(action, fallen, confirmReplacement);
   assert.equal(replacement?.uuid, adopted, 'Could not verify the replacement Mushroom after waking');
   return replacement;
 }

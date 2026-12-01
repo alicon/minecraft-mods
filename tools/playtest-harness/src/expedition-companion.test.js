@@ -536,12 +536,20 @@ test('after a recorded death, a replacement must be living, distinct, and owned 
   assert.equal(await findOwnedReplacement(action, fallen.uuid), living);
   entities.push({ ...living, uuid: 'second-owned' });
   assert.equal(await findOwnedReplacement(action, fallen.uuid), undefined);
+  const visibleOnly = { ...living, tameable: undefined };
+  entities = [stranger, visibleOnly];
+  assert.equal(await findOwnedReplacement(action, fallen.uuid), undefined);
+  assert.equal(await findOwnedReplacement(action, fallen.uuid, () => stranger.uuid), undefined);
+  assert.equal(await findOwnedReplacement(action, fallen.uuid, uuid => {
+    assert.equal(uuid, fallen.uuid);
+    return visibleOnly.uuid;
+  }), visibleOnly);
 });
 
 test('recovery uses a nearby bed in the same world before trying to return to camp', async () => {
   const { replaceFallenMushroom } = await import('./expedition-companion-recovery.mjs');
   const bed = [1, 64, 0];
-  const replacement = { ...dog, uuid: 'replacement', health: 20, tameable: { ownedByPlayer: true } };
+  const replacement = { ...dog, uuid: 'replacement', health: 20 };
   let slept = false;
   const action = async (name, args) => {
     switch (name) {
@@ -557,7 +565,8 @@ test('recovery uses a nearby bed in the same world before trying to return to ca
     }
   };
   const recovered = await replaceFallenMushroom(action, () => assert.fail('Crafting is unnecessary'),
-    { dog: dog.uuid, camp: { bed: [70, 64, 0] } }, '');
+    { dog: dog.uuid, camp: { bed: [70, 64, 0] } }, '',
+    { confirmReplacement: () => slept ? replacement.uuid : '' });
   assert.equal(slept, true);
   assert.equal(recovered, replacement);
 });

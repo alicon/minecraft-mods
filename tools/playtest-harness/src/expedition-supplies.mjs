@@ -738,8 +738,14 @@ async function runExpedition(start, stage) {
       await narrate('Result', error.message);
       await narrate('Objective', 'Find a safe bed and sleep to meet a replacement Mushroom in this world.');
       const trace = await readFile(join(dirname(statusFile), 'actions.jsonl'), 'utf8');
-      const replacement = await replaceFallenMushroom(action, craft, checkpoint, trace,
-        message => narrate('Decision', message));
+      const replacement = await replaceFallenMushroom(action, craft, checkpoint, trace, {
+        report: message => narrate('Decision', message),
+        confirmReplacement: dog => readFile(join(dirname(statusFile), `companion-replacement-${dog}`), 'utf8')
+          .then(value => value.trim()).catch(error => {
+            if (error.code === 'ENOENT') return '';
+            throw error;
+          }),
+      });
       const player = await action('observe');
       checkpoint.dog = replacement.uuid;
       checkpoint.fedDog = false;

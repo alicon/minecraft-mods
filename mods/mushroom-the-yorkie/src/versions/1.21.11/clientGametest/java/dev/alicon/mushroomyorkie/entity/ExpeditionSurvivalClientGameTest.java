@@ -311,6 +311,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						passed = true;
 						break;
 					}
+					UUID fallen = fallenCompanion.get();
 					String dogEvidence = server.computeOnServer(minecraft -> {
 						var owner = minecraft.getPlayerList().getPlayer(ownerId);
 						if (owner == null) {
@@ -329,18 +330,14 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 							}
 						}
 						boolean hasGuide = owner.getInventory().contains(stack -> stack.is(ModItems.FIELD_GUIDE));
-						if (!finished && !hasGuide) {
+						if (!finished && !hasGuide && fallen == null) {
 							return null;
 						}
 						var dogs = minecraft.overworld().getEntities(EntityTypeTest.forClass(MushroomYorkieEntity.class),
 								dog -> dog.isAlive() && dog.belongsTo(owner));
 						if (dogs.size() == 1) {
 							UUID dog = dogs.getFirst().getUUID();
-							UUID fallen = fallenCompanion.get();
-							if (full && fallen != null && !fallen.equals(dog) && originalDog.compareAndSet(fallen, dog)) {
-								fallenCompanion.set(null);
-								System.out.printf("Expedition companion replaced: old=%s new=%s%n", fallen, dog);
-							}
+							if (full && fallen != null && !fallen.equals(dog)) originalDog.compareAndSet(fallen, dog);
 							originalDog.compareAndSet(null, dog);
 						}
 						if (visitsNether && originalDog.get() != null
@@ -388,6 +385,12 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						if (strongholdTrip) verifyStrongholdArrival(owner, dogs.getFirst());
 						return dogs.getFirst().getUUID().toString();
 					});
+					if (fallen != null && !fallen.equals(originalDog.get())) {
+						UUID replacement = originalDog.get();
+						Files.writeString(status.resolveSibling("companion-replacement-" + fallen), replacement.toString());
+						fallenCompanion.set(null);
+						System.out.printf("Expedition companion replaced: old=%s new=%s%n", fallen, replacement);
+					}
 					if (dogEvidence != null) {
 						System.out.printf("Expedition Survival %s passed: dog=%s owner=%s ticks=%s%n",
 								stage, dogEvidence, ownerId, elapsed);
