@@ -100,7 +100,7 @@ class SwitchSupervisor(unittest.TestCase):
             runner.read_detail.return_value = {"lines": ["Mushroom Suitch Expedition QA", "Dad's world"]}
             self.assertFalse(focused_causeway(runner, crop))
             runner.read_detail.return_value = {"lines": ["Mushroom Suitch Expedition QA",
-                                                         "Mushroom Suitch Expedition Of (companion)'s world"]}
+                                                         "Mushroom Suitch Expedition Of (companion's world"]}
             self.assertTrue(focused_causeway(runner, crop))
 
     def test_worlds_tab_stays_verifiable_when_create_button_scrolls_out(self):

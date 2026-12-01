@@ -99,7 +99,7 @@ def focused_causeway(runner, crop):
     selection = "\n".join(runner.read_detail(crop)["lines"]).lower()
     return (
         contains(selection, "Mushroom") and contains(selection, "Expedition")
-        and bool(re.search(r"\(companio[mn][)/]", selection))
+        and bool(re.search(r"\bcompanio[mn]\b", selection))
     )
 
 
