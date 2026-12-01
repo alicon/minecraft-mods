@@ -38,7 +38,8 @@ import { COMPANION_WEARABLES, MAT, equipCarriedCompanionGear, markExpeditionCamp
   wakeQuarryCompanion } from './expedition-gear.mjs';
 import { shelterExitBeside } from './expedition-shelter.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
-import { castFixturePortal } from './expedition-portal-cast.mjs';
+import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
+import { portalSiteBlock } from './expedition-portal-site.mjs';
 import { NETHER, OVERWORLD, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
 
 const configFile = new URL(
@@ -410,7 +411,8 @@ try {
     await reportStatus('mat-stay-parked');
     await awaitNativeProof('native-mat-stay', companion, 'The server did not confirm Mushroom was waiting at the mat');
     for (const pos of route.slice(0, -1).reverse()) await walk(pos);
-    assert.ok(await recallNearbySeatedCompanion(action, companion), 'The original Mushroom did not accept the recall');
+    assert.ok(await recallNearbySeatedCompanion(action, companion, { approach: true }),
+      'The original Mushroom did not accept the recall');
     for (const pos of route.slice(1)) {
       await walk(pos);
       const player = await action('observe');
@@ -421,6 +423,19 @@ try {
     }
   } else if (stage === 'portal-cast' && process.env.MUSHROOM_EXPEDITION_OPEN_BANK === '1') {
     companion = (await readFile(join(dirname(statusFile), 'casting-companion'), 'utf8')).trim();
+    if (process.env.MUSHROOM_EXPEDITION_CAST_CLEANUP === '1') {
+      const origin = (await readFile(join(dirname(statusFile), 'cast-cleanup-origin'), 'utf8')).trim().split(',').map(Number);
+      const site = { origin, front: [1, 0] };
+      const form = new Map();
+      for (const column of [0, 1]) {
+        for (let height = 0; height <= 4; height++) {
+          form.set(String(portalSiteBlock(site, column, height, 1)), 'minecraft:dirt');
+          if (height > 0 && height < 4) form.set(String(portalSiteBlock(site, column, height, 0)), 'minecraft:dirt');
+        }
+      }
+      await openCastPortalForm(action, site, form);
+      assert.equal(form.size, 0, 'The portal mold still obstructs the opening');
+    }
     const { frame, lighter } = await prepareNetherPortal(action, craft, undefined, { companionUuid: companion });
     assert.equal(frame.missing.length, 0);
     assert.ok(!frame.lit);

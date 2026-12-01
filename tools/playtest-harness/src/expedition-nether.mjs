@@ -198,7 +198,8 @@ export async function prepareNetherPortal(action, craft, camp, {
   let parkedScout = null;
   let escortedPortalTarget;
   const doPark = parkCompanion ?? (mat => askCompanionToStay(action, companionUuid, { mat }));
-  const doRecall = recallCompanion ?? (() => recallNearbySeatedCompanion(action, companionUuid));
+  const doRecall = recallCompanion ?? (() => recallNearbySeatedCompanion(action, companionUuid,
+    { approach: Boolean(parkedScout?.shelter) }));
 
   const walkBreadcrumb = async step => {
     const now = await action('observe');
