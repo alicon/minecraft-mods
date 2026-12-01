@@ -1,6 +1,29 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
+test('the underground portal route equips the carried pickaxe to clear tuff', async () => {
+  const { breakVisible } = await import('./expedition-home.mjs');
+  const pos = [454, -53, -296];
+  const pickaxe = { id: 'minecraft:wooden_pickaxe', slot: 4, maxDamage: 59, damage: 12 };
+  let mainHand = { id: 'minecraft:cobblestone' };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': return {};
+      case 'observe': return { crosshair: { pos, block: 'minecraft:tuff' } };
+      case 'get_inventory': return { mainHand, slots: [pickaxe] };
+      case 'select_slot':
+        assert.equal(args.slot, pickaxe.slot);
+        mainHand = pickaxe;
+        return { mainHand };
+      case 'break_block':
+        assert.deepEqual(args.pos, pos);
+        return { broken: mainHand === pickaxe };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await breakVisible(action, pos), { broken: true });
+});
+
 function portalCells(axis, missing) {
   const at = (along, y, normal, b) => axis === 'x' ? { x: along, y, z: normal, b } : { x: normal, y, z: along, b };
   const frame = [[0, -1], [1, -1], [-1, 0], [2, 0], [-1, 1], [2, 1], [-1, 2], [2, 2], [0, 3], [1, 3]];
