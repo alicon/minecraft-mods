@@ -339,7 +339,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
-    preferInland,
+    preferInland, waterHorizon,
   } = {}) {
   const center = feet(player);
   if (preferredGround === 'stronghold' && player.onGround) center[1] = Math.ceil(player.position.y);
@@ -350,7 +350,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const [x, y, z] = center;
   if (leaveCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
       && cell.y === y - 1 && /_(?:leaves|log)$/.test(cell.b)) && await leaveCanopy(player)) return true;
-  const footing = { allowTwoBlockDrop, avoidOverheadCover, stayNear, longDryRoute, preferInland };
+  const footing = { allowTwoBlockDrop, avoidOverheadCover, stayNear, longDryRoute, preferInland, waterHorizon };
   let pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
   if ((avoid || exactTargets || stayNear) && !pos) return false;
   const repeated = visited.filter(tile => tile.every((coordinate, axis) => coordinate === center[axis])).length > 2;
@@ -2657,6 +2657,57 @@ async function leaveRegroupCanopy(action, player, dog, visited, rejected, observ
     { volume: area, exactTargets: landings });
 }
 
+async function extendDryCausewayTowardSwimmer(action, shore, dog) {
+  if (!shore?.onGround || shore.inWater || shore.health < 14 || !dog || dog.sitting || dog.sleeping
+      || dog.health < 9 || dog.recentlyHurt || dog.distance <= 6 || dog.distance > 15
+      || Math.abs(shore.position.y - dog.pos[1]) > 2) return false;
+  if (!await companionWaterAtFeet(action, dog.pos)) return false;
+  const inventory = await action('get_inventory');
+  const material = [COBBLESTONE, 'minecraft:dirt'].find(id => count(inventory, id) >= 2);
+  if (!material) return false;
+  const center = feet(shore);
+  const [cx, cy, cz] = center;
+  const volume = await action('get_blocks', { center, size: [7, 5, 7], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const blockMap = new Map(volume.cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
+  const blockAt = (x, y, z) => blockMap.get(`${x},${y},${z}`);
+  const clearHeadroom = (x, y, z) => {
+    const b = blockAt(x, y, z);
+    return b === undefined || /^minecraft:(?:air|cave_air|void_air|short_grass|tall_grass)$/.test(b);
+  };
+  const currentGap = Math.hypot(cx + 0.5 - dog.pos[0], cz + 0.5 - dog.pos[2]);
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  let chosen;
+  let bestGain = 0.65;
+  for (const [dx, dz] of dirs) {
+    const tx = cx + dx;
+    const tz = cz + dz;
+    const gain = currentGap - Math.hypot(tx + 0.5 - dog.pos[0], tz + 0.5 - dog.pos[2]);
+    if (gain <= bestGain || !isWaterColumnBlock(blockAt(tx, cy - 1, tz))
+        || !clearHeadroom(tx, cy, tz) || !clearHeadroom(tx, cy + 1, tz)) continue;
+    for (const [px, pz] of [[-dz, dx], [dz, -dx]]) {
+      const sx = tx + px;
+      const sz = tz + pz;
+      const sideBelow = blockAt(sx, cy - 1, sz);
+      if ((hasDrySupport(sideBelow) || isWaterColumnBlock(sideBelow))
+          && clearHeadroom(sx, cy, sz) && clearHeadroom(sx, cy + 1, sz)) {
+        chosen = { step: [tx, cy, tz], fill: isWaterColumnBlock(sideBelow) ? [[tx, cy - 1, tz], [sx, cy - 1, sz]] : [[tx, cy - 1, tz]] };
+        bestGain = gain;
+        break;
+      }
+    }
+  }
+  if (!chosen) return false;
+  await hold(action, material);
+  for (const pos of chosen.fill) {
+    await action('look', { at: pos });
+    const placed = await action('place_block', { pos });
+    if (!placed?.placed && placed?.blockAtPos !== material) return false;
+  }
+  const advanced = await action('go_to', { pos: chosen.step, stopDistance: 0.3, maxTicks: 35 });
+  return Boolean(advanced?.arrived);
+}
+
 export async function regroupExpeditionCompanion(action, uuid, lastPosition, trail = [], { quarryTrail = [] } = {}) {
   const distanceFrom = (first, second) => Math.hypot(...first.map((value, axis) => value - second[axis]));
   const findDog = async () => (await action('get_entities', { type: DOG, radius: 128 }))?.entities
@@ -2675,6 +2726,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let triedRecallFood = false;
   let lastCompanionFooting;
   const shoreWaits = [];
+  let causewaySteps = 0;
   let nightRetreats = 0;
   let waitedForDaylight = false;
   const normalApproachLimit = 36;
@@ -2735,9 +2787,9 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       const previousBank = shoreWaits[0];
       // A swimmer that could not climb the first bank gets another chance from
       // a closer tile around water level. Do not repeat the wait on the same bank.
-      const improvedBank = previousBank && stance[1] < previousBank[1]
+      const improvedBank = previousBank && stance[1] <= previousBank[1]
         && Math.abs(stance[1] - dog.pos[1]) <= 1
-        && distanceFrom(previousBank, dog.pos) - distanceFrom(stance, dog.pos) >= 1;
+        && distanceFrom(previousBank, dog.pos) - distanceFrom(stance, dog.pos) >= (stance[1] < previousBank[1] ? 1 : 2);
       const footing = `${dog.pos.map(Math.floor)}:${shoreWaits.length}`;
       if ((!previousBank || improvedBank) && footing !== lastCompanionFooting) {
         const swimming = await companionWaterAtFeet(action, dog.pos);
@@ -2839,6 +2891,13 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     nightRetreats = 0;
     assert.ok(player.health >= 8 || !player.threats?.some(threat => threat.distance <= retreatRange),
       'The player became unsafe during regrouping');
+    if (causewaySteps > 0 && causewaySteps < 6 && !isBedtime(player)
+        && !player.threats?.some(threat => threat.distance <= 16)
+        && await extendDryCausewayTowardSwimmer(action, player, dog)) {
+      causewaySteps++;
+      blocked = 0;
+      continue;
+    }
     if (blocked >= 2 && dog && dog.pos[1] - player.position.y >= 3
         && !dog.recentlyHurt && !triedCatchUp.has(String(here))) {
       // Give the dog time to start down before retrying an uphill route from this tile.
@@ -2960,6 +3019,14 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
         }
         triedShoreCrossings.add(tile);
         if (await swimToDryGround(action, shore, true, dog.pos)) {
+          blocked = 0;
+          visited.length = 0;
+          rejected.clear();
+          waypointIndex = undefined;
+          continue;
+        }
+        if (causewaySteps < 6 && await extendDryCausewayTowardSwimmer(action, shore, dog)) {
+          causewaySteps++;
           blocked = 0;
           visited.length = 0;
           rejected.clear();
@@ -3671,6 +3738,16 @@ export async function craftCampIronPickaxe(action, craft, { bed, table }, player
   if (!workbench?.cells?.some(block => block.b === 'minecraft:crafting_table')) return false;
   await craftIronKit(action, craft, [[IRON_PICKAXE, 3]], ore, inventory, visited, true, table);
   return true;
+}
+
+export function ironOreAlreadyEarned(inventory, { reserveIgnitionIron = false } = {}) {
+  if (!inventory?.slots) return false;
+  const buckets = count(inventory, 'minecraft:bucket') + count(inventory, 'minecraft:water_bucket');
+  const hasIgnition = !reserveIgnitionIron
+    || count(inventory, 'minecraft:flint_and_steel') > 0
+    || count(inventory, 'minecraft:fire_charge') > 0
+    || count(inventory, IRON_INGOT) > 0;
+  return count(inventory, IRON_PICKAXE) > 0 && count(inventory, SHIELD) > 0 && buckets >= 1 && hasIgnition;
 }
 
 function ironKitPlan(inventory, { reserveIgnitionIron, makeExpeditionSword, endBuckets }) {

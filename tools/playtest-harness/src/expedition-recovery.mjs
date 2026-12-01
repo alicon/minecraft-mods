@@ -163,6 +163,11 @@ for (let attempt = 0; attempt <= maxRestores; attempt++) {
     process.exitCode = code;
     break;
   }
+  if (await exists(resolve('stop-after-attempt'))) {
+    process.stdout.write('Stopped automatic recovery because a newer expedition build superseded this worker.\n');
+    process.exitCode = code;
+    break;
+  }
   if (refusedRestore && selected) restoreAttempts.set(selected, maxAttemptsPerSave);
   const previousSelected = selected;
   selected = await chooseRestore(refusedRestore || recoveryReason === 'companion-loss');

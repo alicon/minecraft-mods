@@ -26,12 +26,13 @@ export function configureExploration(config) {
   explorationState = { seed, attempt, baseAngle, failedZones, calls: 0 };
 }
 
-function failedZonePenalty([tx, , tz], radius = 28, weight = 14) {
+function failedZonePenalty([tx, , tz], radius = 76, weight = 16) {
   if (!explorationState?.failedZones.length) return 0;
   let penalty = 0;
   for (const [fx, , fz] of explorationState.failedZones) {
     const d = Math.hypot(tx - fx, tz - fz);
-    if (d < radius) penalty += weight * (1 - d / radius);
+    if (d < 28) penalty += weight * (1 - d / 28) + 6;
+    else if (d < radius) penalty += 8 * (1 - (d - 28) / (radius - 28));
   }
   return penalty;
 }
@@ -441,10 +442,25 @@ function hasVisibleIron(ores, block, [x, y, z]) {
 // Each edge fits a standing player through two adjacent columns, including the lift for a step up.
 // Use the native movement controller for the resulting straight segment.
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
-    { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false } = {}) {
+    { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false,
+      waterHorizon } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
-  const scoreShoreRisk = preferInland && !destination && !exactTargets;
+  const scoreShoreRisk = Boolean(preferInland && !exactTargets);
+  const horizonWaters = scoreShoreRisk && Array.isArray(waterHorizon) && waterHorizon.length >= 6
+    ? waterHorizon.filter(pos => Array.isArray(pos) && pos[1] <= start[1]) : [];
+  const horizonRisk = (tx, ty, tz) => {
+    if (!horizonWaters.length) return 0;
+    let nearest = Infinity;
+    for (const [wx, , wz] of horizonWaters) {
+      const d = Math.hypot(tx - wx, tz - wz);
+      if (d < nearest) nearest = d;
+    }
+    const startNearest = Math.min(...horizonWaters.map(([wx, , wz]) => Math.hypot(start[0] - wx, start[2] - wz)));
+    const closing = Math.max(0, startNearest - nearest);
+    const descent = Math.max(0, start[1] - ty);
+    return nearest < 24 ? (24 - nearest) * 0.25 + closing * 0.45 + descent * 0.6 : closing * 0.2;
+  };
   const surfaceWater = new Map();
   if (scoreShoreRisk || stayNear?.avoidWaterShortcut) {
     for (const { x, y, z, b } of cells) {
@@ -576,12 +592,13 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             - (preferredGround === 'surface' ? 0 : (['elevation', 'uphill'].includes(preferredGround) ? 5 : 1.25)
               * Math.abs(destination[1] - ty))
             - route.length * 0.25 + fresh * 0.1
+            - (explorationState ? failedZonePenalty(step) : 0)
           : fresh + 0.3 * distance(start, step) - route.length * 0.12 + pasture * 0.65
             + exposedRock * 0.9 + cave * 1.8 + masonry * 1.4
             + (preferredGround === 'downhill' ? (start[1] - ty) * 2.4 : 0)
             + (preferredGround === 'timber' ? 2 * Math.min(4, Math.max(0, ty - start[1])) : 0)
             + (hasVisibleIron(ores, block, step) ? 35 : 0)
-            + exploreBonus) - routeRepeatCost * 1.5 - 2 * risk - routeShoreCost;
+            + exploreBonus) - routeRepeatCost * 1.5 - 2 * risk - routeShoreCost - horizonRisk(tx, ty, tz);
         if (score > bestScore) {
           best = route;
           bestScore = score;
