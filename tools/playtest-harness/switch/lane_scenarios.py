@@ -42,7 +42,17 @@ def assert_idle(runner):
     screen = runner.recover(screen)
     deadline = time.monotonic() + 9
     reassigned = False
+    dismissed_disconnect = False
     while time.monotonic() < deadline:
+        if classify_screen(screen) == "disconnected" and contains(screen, "Back to menu"):
+            if not dismissed_disconnect:
+                runner.record("return-from-disconnect", screen)
+                runner.control.press("b")
+                dismissed_disconnect = True
+                deadline = time.monotonic() + 9
+            time.sleep(.35)
+            screen = runner.screen()
+            continue
         if runner.worlds_screen(screen) or is_title(screen):
             return screen
         if has_hud(screen) or paused(screen):
@@ -53,6 +63,8 @@ def assert_idle(runner):
             continue
         time.sleep(.35)
         screen = runner.screen()
+    if dismissed_disconnect:
+        raise Blocked("Minecraft did not return to its menu after leaving the disconnected host.")
     raise Blocked("The console did not show Minecraft Worlds or the title nine seconds after recovery.")
 
 

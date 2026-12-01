@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 from lane_lan import focused_causeway, starting_bank
-from lane_scenarios import coordinates
+from lane_scenarios import assert_idle, coordinates
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
 from local_smoke import LocalSmoke
 from realm_smoke import Blocked
@@ -78,6 +78,19 @@ class SwitchSupervisor(unittest.TestCase):
         with self.assertRaisesRegex(Blocked, "selection changed"):
             LocalSmoke.activate_world(runner, lambda: False, Mock())
         runner.control.press.assert_called_once_with("a", duration=.27)
+
+    @patch("lane_scenarios.time.monotonic", side_effect=range(30))
+    @patch("lane_scenarios.time.sleep")
+    def test_idle_returns_to_menu_from_expired_host_dialog(self, _sleep, _clock):
+        dialog = ("Disconnected from host.\nThe world you're connecting to is no longer active.\n"
+                  "Back to menu\nReconnect")
+        runner = Mock()
+        runner.observable_console.return_value = dialog
+        runner.recover.return_value = dialog
+        runner.worlds_screen.side_effect = lambda screen: screen == MENU
+        runner.screen.side_effect = lambda: MENU if runner.control.press.called else dialog
+        self.assertEqual(assert_idle(runner), MENU)
+        runner.control.press.assert_called_once_with("b")
 
     def test_native_coordinates_include_negative_values_and_known_ocr_variant(self):
         self.assertEqual(coordinates("Fosition: -29. 111, 268"), (-29, 111, 268))
