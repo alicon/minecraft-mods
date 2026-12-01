@@ -1969,7 +1969,12 @@ async function moveAwayFromFire(action, hazards) {
 
 async function collectMineDrop(action, item, bed, protectedGround) {
   const walk = { entityId: item.id, stopDistance: 0.35, maxTicks: 35 };
-  const outcome = await action('go_to', walk);
+  const approach = () => action('go_to', walk).catch(error => {
+    const missing = error.message?.match(/\bno entity with id (\d+)\b/i);
+    if (missing && Number(missing[1]) === item.id) return;
+    throw error;
+  });
+  const outcome = await approach();
   if (![RAW_IRON, COBBLESTONE].includes(item.item.id) || outcome?.arrived) return;
   const block = outcome?.reason?.match(/blocked by minecraft:\w+ at (-?\d+),(-?\d+),(-?\d+) /);
   if (!block) return;
@@ -1985,7 +1990,7 @@ async function collectMineDrop(action, item, bed, protectedGround) {
   for (const pos of pocket.clear) {
     if (!(await breakVisible(action, pos))?.broken) return;
   }
-  await action('go_to', walk);
+  await approach();
 }
 
 export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set()) {

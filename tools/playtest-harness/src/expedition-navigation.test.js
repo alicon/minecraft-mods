@@ -2099,6 +2099,32 @@ test('a visible basalt lip is removed safely to collect the mined raw iron', asy
   assert.deepEqual(cut, [ore, lip]);
 });
 
+test('quarry pickup still counts cobblestone that enters inventory before the walk request', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const stone = [-6, 76, 204];
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 0, count: 1, maxDamage: 59 };
+  const drop = { id: 6060, item: { id: 'minecraft:cobblestone', count: 1 }, pos: [-6.8, 75, 204.5] };
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: -6.8, y: 75, z: 204.5 },
+        crosshair: { pos: stone, block: 'minecraft:stone' } };
+      case 'get_blocks': return { cells: [cell(...stone, 'stone')] };
+      case 'get_inventory': return { mainHand: pick, slots: collected ? [pick, drop.item] : [pick] };
+      case 'look': return {};
+      case 'break_block': assert.deepEqual(args.pos, stone); return { broken: true };
+      case 'get_entities': return { entities: [drop] };
+      case 'go_to':
+        assert.equal(args.entityId, drop.id);
+        collected = true;
+        throw new Error('{"error":"no entity with id 6060"}');
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await mineVisible(action, [-14, 80, 206], new Set(),
+    new Set(['minecraft:stone']), new Set(['minecraft:cobblestone'])), true);
+});
+
 test('the stone kit retrieves cobblestone one step below through observed dry headroom', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const stone = [1, 63, 0];
