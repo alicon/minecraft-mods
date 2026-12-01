@@ -9,7 +9,7 @@ import time
 
 from lane_scenarios import assert_idle, gameplay_receipt, leave_owned
 from local_smoke import focused_world_crop
-from realm_smoke import Blocked, contains, has_hud, is_title, local_worlds
+from realm_smoke import Blocked, contains, has_hud, is_title
 
 
 def ssh(config):
@@ -110,14 +110,14 @@ def select_causeway(runner, check_pause):
     if is_title(response):
         check_pause()
         runner.control.press("a")
-        runner.wait(local_worlds, 25, "Worlds after Play")
+        runner.wait(runner.worlds_screen, 25, "Worlds after Play")
     crop = runner.directory / "focused-lan-row.jpg"
     navigation = runner.directory / "lan-navigation"
     navigation.mkdir()
     # Worlds often opens with the last-used local row still focused.
     for index, action in enumerate(["up"] * 10 + ["down"] * 8, start=1):
         check_pause()
-        response = runner.wait(local_worlds, 7, "Worlds while looking for the disposable LAN listing")
+        response = runner.wait(runner.worlds_screen, 7, "Worlds while looking for the disposable LAN listing")
         if focused_causeway(runner, crop):
             runner.record("disposable-lan-companion-selected", response)
             runner.activate_world(lambda: focused_causeway(runner, crop), check_pause)

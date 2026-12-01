@@ -5,7 +5,7 @@ import re
 import time
 
 from local_smoke import LocalSmoke, paused
-from realm_smoke import Blocked, contains, has_hud, is_title, local_worlds
+from realm_smoke import Blocked, classify_screen, contains, has_hud, is_title
 
 _POSITION = re.compile(r"\b.osition\s*[:.]\s*(-?\d+)\s*[,.:]\s*(-?\d+)\s*[,.:]\s*(-?\d+)", re.I)
 
@@ -41,11 +41,16 @@ def assert_idle(runner):
         raise Blocked("Minecraft is already in an open world. The supervisor needs Worlds or the title.")
     screen = runner.recover(screen)
     deadline = time.monotonic() + 9
+    reassigned = False
     while time.monotonic() < deadline:
-        if local_worlds(screen) or is_title(screen):
+        if runner.worlds_screen(screen) or is_title(screen):
             return screen
         if has_hud(screen) or paused(screen):
             raise Blocked("Minecraft is already in an open world. The supervisor needs Worlds or the title.")
+        if not reassigned and classify_screen(screen) == "controller":
+            screen = runner.recover_controller(screen)
+            reassigned = True
+            continue
         time.sleep(.35)
         screen = runner.screen()
     raise Blocked("The console did not show Minecraft Worlds or the title nine seconds after recovery.")

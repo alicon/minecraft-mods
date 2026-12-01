@@ -11,7 +11,10 @@ import time
 
 from PIL import Image
 
-from realm_smoke import Blocked, contains, has_hud, has_quit, is_title, local_worlds, matches_world, preflight, screen_reader
+from realm_smoke import (
+    Blocked, contains, has_hud, has_quit, has_tabs, is_title, local_worlds,
+    matches_world, preflight, screen_reader,
+)
 from rig_probe import RigProbe
 from switch_checkpoint import publish
 from switch_rig import Capture, Controller, rig_lock
@@ -51,6 +54,22 @@ def paused(screen):
 
 
 class LocalSmoke(RigProbe):
+    def worlds_screen(self, screen):
+        if local_worlds(screen):
+            return True
+        if not has_tabs(screen) or not contains(screen, "Play"):
+            return False
+        # Scrolling can hide both the Create button and the LAN heading.
+        # The underline below the Worlds tab stays fixed while rows scroll.
+        with Image.open(self.current) as frame:
+            if frame.size != (1280, 720):
+                return False
+            rgb = frame.convert("RGB")
+            return any(
+                all(min(rgb.getpixel((x, y))) > 230 for x in (204, 222, 241, 260))
+                for y in (134, 135, 136)
+            )
+
     def activate_world(self, focused, check_pause):
         for attempt in range(3):
             check_pause()
@@ -58,7 +77,7 @@ class LocalSmoke(RigProbe):
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 screen = self.gameplay_screen()
-                if not local_worlds(screen):
+                if not self.worlds_screen(screen):
                     return
                 time.sleep(.35)
             if not focused():
@@ -69,12 +88,12 @@ class LocalSmoke(RigProbe):
 
     def select_copy(self, check_pause=lambda: None):
         response = self.until_visible(
-            lambda screen: (local_worlds(screen) or is_title(screen)), "the local Worlds menu", 25,
+            lambda screen: (self.worlds_screen(screen) or is_title(screen)), "the local Worlds menu", 25,
         )
         if is_title(response):
             check_pause()
             self.control.press("a")
-            self.until_visible(local_worlds, "local Worlds after Play")
+            self.until_visible(self.worlds_screen, "local Worlds after Play")
         crop = self.directory / "focused-row.jpg"
 
         def focused():
@@ -83,14 +102,14 @@ class LocalSmoke(RigProbe):
             selection = "\n".join(self.read_detail(crop)["lines"])
             return any(matches_world(selection, value) for value in (self.args.world, *self.args.world_ocr))
 
-        for _ in range(7):
+        for action in ["up"] * 8 + ["down"] * 6:
             check_pause()
-            response = self.wait(local_worlds, 9, "the local Worlds screen while moving focus")
+            response = self.wait(self.worlds_screen, 9, "the local Worlds screen while moving focus")
             if focused():
                 self.record("disposable-world-selected", response)
                 self.activate_world(focused, check_pause)
                 return
-            self.control.press("down")
+            self.control.press(action)
             time.sleep(.5)
         self.record("world-focus-unverified", response)
         raise Blocked("Could not verify the focused disposable world row")
@@ -104,7 +123,7 @@ class LocalSmoke(RigProbe):
             if quit_focused(self.current):
                 self.record("save-and-quit-selected", response)
                 self.control.press("a")
-                response = self.wait(local_worlds, 40, "local Worlds after Save & Quit")
+                response = self.wait(self.worlds_screen, 40, "local Worlds after Save & Quit")
                 self.record("worlds-after-save", response)
                 return
             self.control.press("down")
@@ -114,7 +133,7 @@ class LocalSmoke(RigProbe):
 
     def run(self):
         response = self.recover(self.observable_console())
-        if not (local_worlds(response) or is_title(response)):
+        if not (self.worlds_screen(response) or is_title(response)):
             raise Blocked("Local smoke requires title or Worlds after controller recovery")
         for iteration in range(1, 3):
             self.select_copy()

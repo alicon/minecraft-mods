@@ -63,6 +63,7 @@ class SwitchSupervisor(unittest.TestCase):
     def test_select_retries_only_after_confirming_the_same_focused_row(self, _sleep, _time):
         runner = Mock()
         runner.gameplay_screen.side_effect = [MENU, "Loading..."]
+        runner.worlds_screen.side_effect = [True, False]
         focused = Mock(return_value=True)
         LocalSmoke.activate_world(runner, focused, Mock())
         self.assertEqual(runner.control.press.call_count, 2)
@@ -73,6 +74,7 @@ class SwitchSupervisor(unittest.TestCase):
     def test_select_never_retries_on_changed_focus(self, _sleep, _time):
         runner = Mock()
         runner.gameplay_screen.return_value = MENU
+        runner.worlds_screen.return_value = True
         with self.assertRaisesRegex(Blocked, "selection changed"):
             LocalSmoke.activate_world(runner, lambda: False, Mock())
         runner.control.press.assert_called_once_with("a", duration=.27)
@@ -100,6 +102,20 @@ class SwitchSupervisor(unittest.TestCase):
             runner.read_detail.return_value = {"lines": ["Mushroom Suitch Expedition QA",
                                                          "Mushroom Suitch Expedition Of (companion)'s world"]}
             self.assertTrue(focused_causeway(runner, crop))
+
+    def test_worlds_tab_stays_verifiable_when_create_button_scrolls_out(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Mock()
+            runner.current = Path(folder) / "frame.png"
+            screen = "Play\nWorlds (16)\nRealms\nServers\nTest copy"
+            frame = Image.new("RGB", (1280, 720))
+            draw = ImageDraw.Draw(frame)
+            draw.line((604, 135, 665, 135), fill="white")
+            frame.save(runner.current)
+            self.assertFalse(LocalSmoke.worlds_screen(runner, screen))
+            draw.line((200, 135, 264, 135), fill="white")
+            frame.save(runner.current)
+            self.assertTrue(LocalSmoke.worlds_screen(runner, screen))
 
     def test_lan_server_only_accepts_the_scheduler_run_id_shape(self):
         script = Path(__file__).with_name("lane_server.sh")
