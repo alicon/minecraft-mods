@@ -363,6 +363,25 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (leaveCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
       && cell.y === y - 1 && /_(?:leaves|log)$/.test(cell.b)) && await leaveCanopy(player)) return true;
   const footing = { allowTwoBlockDrop, avoidOverheadCover, stayNear, longDryRoute, preferInland, waterHorizon };
+  if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
+      && !volume.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) {
+    // The player's feet can overlap a ledge even when the center is outside
+    // that column. Start the next route from the actual supporting block.
+    const overlap = 0.3;
+    const adjacentSupport = [[-1, 0], [1, 0], [0, -1], [0, 1]]
+      .map(([dx, dz]) => [x + dx, y, z + dz])
+      .filter(([tx, , tz]) => Math.abs(player.position.x - tx - 0.5) < 0.5 + overlap
+        && Math.abs(player.position.z - tz - 0.5) < 0.5 + overlap);
+    const support = adjacentSupport.length && dryWaypoint(volume.cells, center, visited, undefined,
+      preferredGround, rejectedSteps, avoid, adjacentSupport, footing);
+    if (support) {
+      const centered = await action('go_to', { pos: support, stopDistance: 0.3, maxTicks: Math.min(maxTicks, 24) });
+      if (!centered?.arrived && centered?.reason) onBlocked?.(centered.reason);
+      const settled = await settleOnDryStep(action, support, setTimeout, true);
+      if (!settled) rejectedSteps.add(dryStepKey(center, support));
+      return settled;
+    }
+  }
   let pos = dryWaypoint(volume.cells, center, visited, destination, preferredGround, rejectedSteps, avoid, exactTargets, footing);
   if ((avoid || exactTargets || stayNear) && !pos) return false;
   const repeated = visited.filter(tile => tile.every((coordinate, axis) => coordinate === center[axis])).length > 2;

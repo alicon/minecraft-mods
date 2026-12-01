@@ -5591,6 +5591,28 @@ test('a grounded stair landing gets time for lateral drift to settle within its 
   assert.equal(sample, readings.length);
 });
 
+test('a grounded player overhanging a drop centers on the supporting shelf before scouting farther', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const ledge = [-78, 66, -13];
+  const uphill = [-74, 70, -13];
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: -78.089, y: 66, z: -12.507 } };
+  const terrain = Array.from({ length: 5 }, (_, step) => cell(-78 + step, 65 + step, -13, 'grass_block'));
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: terrain, stats: { unloadedChunks: 0 } };
+    if (name === 'go_to') {
+      moves.push(args.pos);
+      assert.deepEqual(args.pos, ledge);
+      return { arrived: true, position: [-77.5, 66, -12.5] };
+    }
+    assert.equal(name, 'observe');
+    return { ...player, position: { x: -77.5, y: 66, z: -12.5 } };
+  };
+  assert.equal(await stepOut(action, player, [], uphill, 'iron'), true);
+  assert.deepEqual(moves, [ledge]);
+});
+
 test('a long return after feeding plans for dusk before it takes the exposed route', async () => {
   const { careReturnNeedsCover } = await import('./expedition-home.mjs');
   const native = { dimension: 'minecraft:overworld', position: { x: 190.35, y: 74, z: 119.5 }, timeOfDay: 13_628 };
