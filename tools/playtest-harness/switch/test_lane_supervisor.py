@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 from lane_lan import focused_causeway, starting_bank
-from lane_scenarios import assert_idle, coordinates
+from lane_scenarios import assert_idle, back_to_menu_focused, coordinates
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
 from local_smoke import LocalSmoke
 from realm_smoke import Blocked
@@ -89,8 +89,21 @@ class SwitchSupervisor(unittest.TestCase):
         runner.recover.return_value = dialog
         runner.worlds_screen.side_effect = lambda screen: screen == MENU
         runner.screen.side_effect = lambda: MENU if runner.control.press.called else dialog
-        self.assertEqual(assert_idle(runner), MENU)
-        runner.control.press.assert_called_once_with("b")
+        with patch("lane_scenarios.back_to_menu_focused", return_value=True):
+            self.assertEqual(assert_idle(runner), MENU)
+        runner.control.press.assert_called_once_with("a", duration=.30)
+
+    def test_disconnect_back_button_must_have_the_left_focus_outline(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "frame.png"
+            frame = Image.new("RGB", (1280, 720))
+            drawing = ImageDraw.Draw(frame)
+            drawing.rectangle((484, 466, 799, 536), outline="white", width=2)
+            frame.save(path)
+            self.assertFalse(back_to_menu_focused(path))
+            drawing.rectangle((152, 466, 470, 536), outline="white", width=2)
+            frame.save(path)
+            self.assertTrue(back_to_menu_focused(path))
 
     def test_native_coordinates_include_negative_values_and_known_ocr_variant(self):
         self.assertEqual(coordinates("Fosition: -29. 111, 268"), (-29, 111, 268))

@@ -4,6 +4,8 @@ from contextlib import contextmanager
 import re
 import time
 
+from PIL import Image
+
 from local_smoke import LocalSmoke, paused
 from realm_smoke import Blocked, classify_screen, contains, has_hud, is_title
 
@@ -33,6 +35,18 @@ class LaneSmoke(LocalSmoke):
         self.observe("play")
 
 
+def back_to_menu_focused(path):
+    """Confirm the white selection outline on the left button of the 720p disconnect dialog."""
+    with Image.open(path) as frame:
+        if frame.size != (1280, 720):
+            return False
+        rgb = frame.convert("RGB")
+        return any(
+            all(min(rgb.getpixel((x, y))) > 225 for x in (165, 222, 320, 420, 458))
+            for y in range(465, 470)
+        )
+
+
 def assert_idle(runner):
     screen = runner.observable_console()
     # Controller reassignment can reveal a game already open. Never play or
@@ -47,7 +61,10 @@ def assert_idle(runner):
         if classify_screen(screen) == "disconnected" and contains(screen, "Back to menu"):
             if not dismissed_disconnect:
                 runner.record("return-from-disconnect", screen)
-                runner.control.press("b")
+                if back_to_menu_focused(runner.current):
+                    runner.control.press("a", duration=.30)
+                else:
+                    runner.control.press("b", duration=.30)
                 dismissed_disconnect = True
                 deadline = time.monotonic() + 9
             time.sleep(.35)
