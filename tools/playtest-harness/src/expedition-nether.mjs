@@ -151,7 +151,7 @@ async function feedPortalCompanion(action, { uuid, pos }) {
   }
 }
 
-export async function prepareNetherPortal(action, craft, camp, { companionUuid, chooseRoute } = {}) {
+export async function prepareNetherPortal(action, craft, camp, { companionUuid, chooseRoute, readPortalScent } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
   const retreatSteps = new Set();
@@ -188,6 +188,21 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
       const nearby = await action('get_entities', { type: DOG, radius: 24 });
       dog = nearby?.entities.find(entity => entity.uuid === companionUuid && entity.health > 0);
       if (dog) lastCompanion = dog.pos;
+      if (dog?.health >= 9 && dog.distance > 3.5 && dog.distance <= 18 && !dog.sitting && !dog.sleeping
+          && Math.abs(dog.pos[1] - player.position.y) <= 3
+          && player.onGround && !player.inWater && !player.onFire && player.health >= 14
+          && !player.threats?.some(threat => threat.distance <= 8)
+          && await readPortalScent?.() && await companionWaterAtFeet(action, dog.pos) === false) {
+        const toward = dog.pos.map(Math.floor);
+        visited.push(here);
+        const stayNear = { pos: dog.pos, distance: 18, avoidWaterShortcut: true };
+        if (await stepOut(action, player, visited, toward, 'surface', rejectedSteps,
+          undefined, undefined, 24, { stayNear })) {
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_followed_ruin_scent',
+            dog: dog.uuid, from: here, toward }));
+          continue;
+        }
+      }
       if (!dog || dog.distance > 8 || Math.abs(dog.pos[1] - player.position.y) > 3) {
         if (!await waitForForagingCompanion(action, player, dog, 8, { arrivalHeight: 3 })) {
           const together = await regroupExpeditionCompanion(action, companionUuid, lastCompanion);

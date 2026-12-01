@@ -1640,6 +1640,7 @@ async function playExpedition(start, stage, continued) {
       return prepareNetherPortal(action, craft, checkpoint.camp, {
         companionUuid: checkpoint.dog,
         chooseRoute: policy.choosePortalScoutRoute,
+        readPortalScent: full ? readPortalScent : undefined,
       });
     };
     if (full && checkpoint.phase === 'iron') {
@@ -1856,6 +1857,15 @@ function verifiedDeathSite(player, checkpoint) {
 async function reportStatus(status) {
   await replaceFile(statusFile, status);
   nativeStatus = status;
+}
+
+async function readPortalScent() {
+  const timestamp = await readFile(join(dirname(statusFile), 'portal-scent-notice'), 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  });
+  const age = Date.now() - Number(timestamp);
+  return age >= 0 && age <= 20_000;
 }
 
 async function awaitNativeProof(file, expected, failure) {

@@ -218,6 +218,45 @@ test('portal scouting waits for the original dog before surveying an available f
   assert.deepEqual(result.frame.landing, [0, 0, 3]);
 });
 
+for (const support of ['minecraft:stone', 'minecraft:water', undefined]) {
+  test(`ruin scent follows Mushroom only when the observed lead is dry (${support ?? 'unknown'})`, async () => {
+    const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+    const stone = z => ({ x: 0, y: -1, z, b: 'minecraft:stone' });
+    const trail = Array.from({ length: 19 }, (_, index) => stone(index));
+    const dryLead = support === 'minecraft:stone';
+    const dog = { uuid: 'original', health: 12, pos: [0.5, 0, dryLead ? 15.5 : 9.5] };
+    let position = { x: 0.5, y: 0, z: 4.5 };
+    let followed = false;
+    let checkedFooting = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 20, dimension: OVERWORLD, position };
+        case 'get_entities':
+          return { entities: [{ ...dog, distance: followed ? 2 : dog.pos[2] - position.z }] };
+        case 'get_inventory': return { slots: [{ id: 'minecraft:flint_and_steel', count: 1 }] };
+        case 'get_blocks':
+          if (args.size[0] === 1) {
+            checkedFooting = true;
+            return { cells: support ? [{ ...stone(Math.floor(dog.pos[2])), b: support }] : [] };
+          }
+          return { cells: dryLead && !followed ? trail : portalCells('x') };
+        case 'go_to':
+          assert.ok(checkedFooting && dryLead);
+          assert.ok(args.pos[2] > position.z && args.maxTicks === 24);
+          position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+          followed = true;
+          return { arrived: true, position: [position.x, position.y, position.z] };
+        default: assert.fail(name);
+      }
+    };
+    const result = await prepareNetherPortal(action, () => assert.fail('Already carrying ignition'), undefined,
+      { companionUuid: dog.uuid, readPortalScent: async () => true });
+    assert.ok(checkedFooting);
+    assert.equal(followed, dryLead);
+    assert.equal(result.lighter, 'minecraft:flint_and_steel');
+  });
+}
+
 test('a well-fed portal scout packs a meal for Mushroom before leaving dry ground', async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const player = { inWorld: true, onGround: true, health: 20, food: 19, timeOfDay: 9806, gameTime: 107383,
