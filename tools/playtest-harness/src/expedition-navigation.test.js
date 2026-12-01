@@ -2028,6 +2028,7 @@ test('a sheltered camp uses early daylight to craft supplies outside and closes 
   let open = false;
   let timeOfDay = 8_000;
   let crosshair;
+  let tablePlaced = false;
   const action = async (name, args) => {
     switch (name) {
       case 'observe': return { onGround: true, health: 20, timeOfDay, crosshair: { pos: crosshair },
@@ -2047,10 +2048,12 @@ test('a sheltered camp uses early daylight to craft supplies outside and closes 
         assert.deepEqual(args.pos, table);
         return { screenOpened: 'CraftingScreen' };
       case 'select_slot': return { mainHand: slots.find(item => item.slot === args.slot) };
-      case 'get_blocks': return { cells: [cell(2, 63, 2, 'grass_block')] };
+      case 'get_blocks': return { cells: tablePlaced && String(args.center) === String(table)
+        ? [cell(...table, 'crafting_table')] : [cell(2, 63, 2, 'grass_block')] };
       case 'place_block':
         assert.deepEqual(args.pos, table);
         assert.deepEqual(at, entrance);
+        tablePlaced = true;
         return { placed: true, blockAtPos: 'minecraft:crafting_table' };
       case 'stop': return {};
       default: assert.fail(name);

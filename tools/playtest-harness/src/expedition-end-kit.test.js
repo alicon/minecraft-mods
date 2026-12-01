@@ -43,7 +43,11 @@ test('the fortress kit crafts a bow and keeps the original dog and one-bucket po
       case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20,
         position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 6000 };
       case 'get_entities': return { entities: [{ uuid: 'original', health: 12 }] };
-      case 'get_blocks': return { cells: [{ x: -2, y: 63, z: 0, b: 'minecraft:stone' }] };
+      case 'get_blocks':
+        if (table && String(args.center) === String(table)) {
+          return { cells: [{ x: table[0], y: table[1], z: table[2], b: 'minecraft:crafting_table' }] };
+        }
+        return { cells: [{ x: -2, y: 63, z: 0, b: 'minecraft:stone' }] };
       case 'select_slot': selectedSlot = args.slot; return { mainHand: slots[selectedSlot] };
       case 'place_block':
         assert.equal(slots[selectedSlot].id, 'minecraft:crafting_table');
@@ -122,7 +126,11 @@ test('End preparation crafts a missing bucket from iron and fills it', async () 
       case 'get_inventory': return { selectedSlot, slots: slots.filter(item => item.count > 0).map(item => ({ ...item })) };
       case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20,
         position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 6000 };
-      case 'get_blocks': return { cells: [{ x: -2, y: 63, z: 0, b: 'minecraft:stone' }] };
+      case 'get_blocks':
+        if (table && String(args.center) === String(table)) {
+          return { cells: [{ x: table[0], y: table[1], z: table[2], b: 'minecraft:crafting_table' }] };
+        }
+        return { cells: [{ x: -2, y: 63, z: 0, b: 'minecraft:stone' }] };
       case 'select_slot':
         selectedSlot = args.slot;
         return { mainHand: slots[selectedSlot] };
