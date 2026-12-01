@@ -114,8 +114,10 @@ def select_causeway(runner, check_pause):
     crop = runner.directory / "focused-lan-row.jpg"
     navigation = runner.directory / "lan-navigation"
     navigation.mkdir()
-    # Worlds often opens with the last-used local row still focused.
-    for index, action in enumerate(["up"] * 10 + ["down"] * 8, start=1):
+    # Moving down into this list jumps to the last-used local row. Moving up
+    # from a local row visits the LAN listing above it.
+    actions = ["down"] * 2 + ["up"] * 20 + ["down"] * 3 + ["up"] * 10
+    for index, action in enumerate(actions, start=1):
         check_pause()
         response = runner.wait(runner.worlds_screen, 7, "Worlds while looking for the disposable LAN listing")
         if focused_causeway(runner, crop):
