@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { bowAim, clearBowArc } from './expedition-ballistics.mjs';
 import { dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, stepOut } from './expedition-home.mjs';
-import { markExpeditionCamp, useEmptyHandOnCompanion } from './expedition-gear.mjs';
+import { markExpeditionCamp, recallNearbySeatedCompanion, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { hasDrySupport, nearestCover } from './expedition-navigation.mjs';
 
 const ROD = 'minecraft:blaze_rod';
@@ -182,8 +182,8 @@ async function parkCompanion(action, uuid, opening, shelter) {
     const nearby = await action('get_entities', { type: DOG, radius: 12 });
     const dog = nearby?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     if (dog?.distance <= 3 && distance(dog.pos, opening) >= 4) {
-      await useEmptyHandOnCompanion(action, uuid);
-      return { mat, dog };
+      if (dog.sitting && !dog.sleeping) return { mat, dog };
+      if (!dog.sleeping) await useEmptyHandOnCompanion(action, uuid, { inPlace: true });
     }
     await setTimeout(250);
   }
@@ -272,7 +272,7 @@ export async function earnBlazeRods(action, uuid, exit, wanted) {
   }
   await returnToShelter(action, shelter);
   await careForFortressCompanion(action, uuid, shelter);
-  await useEmptyHandOnCompanion(action, uuid);
+  assert.ok(await recallNearbySeatedCompanion(action, uuid), 'Could not recall Mushroom without leaving the Nether shelter');
   assert.ok(rods(await action('get_inventory')) >= wanted, 'Could not earn the required blaze rods');
   for (const waypoint of trail) await returnToShelter(action, waypoint, 1, uuid);
   return mat;

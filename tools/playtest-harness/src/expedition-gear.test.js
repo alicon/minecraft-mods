@@ -221,6 +221,10 @@ test('the owner changes footing when a grass block hides a dog already within re
       default: assert.fail(`Unexpected action while approaching the obscured dog: ${name}`);
     }
   };
+  const usedFromCover = await useEmptyHandOnCompanion(action, original.uuid, { inPlace: true });
+  assert.deepEqual(steps, [], 'A blocked sightline at a Nether ledge must leave the owner on the existing footing');
+  assert.deepEqual(used, []);
+  assert.equal(usedFromCover, false);
   await useEmptyHandOnCompanion(action, original.uuid);
   assert.deepEqual(steps, [[37, 65, 175]]);
   assert.deepEqual(used, [original.id]);

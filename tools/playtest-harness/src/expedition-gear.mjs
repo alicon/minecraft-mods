@@ -468,10 +468,18 @@ export async function practiceCampRecall(action, uuid, bed, verify) {
   return exercisedRecall;
 }
 
-export async function useEmptyHandOnCompanion(action, uuid) {
+export async function useEmptyHandOnCompanion(action, uuid, { inPlace = false } = {}) {
+  if (inPlace && !safeInteractionFooting(await action('observe'))) return false;
   await selectEmptyHand(action);
-  assert.ok((await action('interact_entity', { entityId: await aimAtDog(action, uuid) }))?.success,
-    'Mushroom did not accept the stay or recall interaction');
+  const entityId = await aimAtDog(action, uuid, { inPlace });
+  if (inPlace) {
+    const owner = await action('observe');
+    if (entityId === undefined || !safeInteractionFooting(owner) || owner.crosshair?.id !== entityId) return false;
+  }
+  const used = await action('interact_entity', { entityId });
+  if (inPlace) return used?.success === true;
+  assert.ok(used?.success, 'Mushroom did not accept the stay or recall interaction');
+  return true;
 }
 
 export async function wakeQuarryCompanion(action, uuid, { stayOnLanding = false } = {}) {
