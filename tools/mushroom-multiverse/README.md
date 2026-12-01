@@ -48,6 +48,14 @@ Example client configuration:
 }
 ```
 
+## Runner control
+
+`GET /api/control` returns the versioned runner inventory, capacity, and the last 20 requests. `POST /api/control/actions` accepts `request_id`, `target`, and `action` and returns a queued receipt. Use a fresh request ID for a new action and reuse it when retrying the same request. The coordinator applies one pending action per runner. A browser POST requires the existing owner-only Cloudflare Access identity, the same-origin browser `Origin`, `X-Multiverse: control`, and a JSON body. The private LAN link can read the inventory.
+
+`get_harness_status` reads the same inventory through MCP. Set `MUSHROOM_MULTIVERSE_CONTROL=1` only on an operator's local MCP connection to enable `request_harness_action`. Keep gameplay and model-review connections read-only for these controls.
+
+Pause stops new automatic dispatch. Java clients already in progress retain their saves and continue normally. The Switch uses its driver's existing save and release path. Restart waits for the managed dispatcher to finish and requests a new service run. Mac Bedrock remains visible while its unattended driver is being developed.
+
 ## Private HTTPS
 
 `https://mushroommultiverse.com` uses Cloudflare Access and the `mushroom-multiverse-mac` tunnel. Access allows only the configured owner email. The tunnel points at port 8765 on the Mac loopback address and validates the app-specific Access JWT. The origin independently checks the JWT signature, audience, issuer, expiration, hostname, and email. The tunnel credential is in the login Keychain under `com.alicon.mushroom-multiverse-tunnel`.

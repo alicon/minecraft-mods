@@ -1,0 +1,176 @@
+"""Versioned QA control contract shared by HTTP, stdio MCP, and the supervisor."""
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import json
+import re
+import sqlite3
+import time
+
+RUNNERS = {
+    'coordinator': ('QA coordinator', None, 'meta-supervisor/paused', (), ('check',)),
+    'java': ('Java worker pool', 'com.alicon.mushroom-qa-pool', 'dads-beast/paused',
+             ('Mac · Java', 'Windows · Java'), ('restart', 'pause', 'resume')),
+    'switch': ('Switch runner', 'com.alicon.mushroom-switch-supervisor', 'switch-supervisor/paused',
+               ('Switch · Bedrock',), ('restart', 'pause', 'resume')),
+    'mac-bedrock': ('Mac Bedrock', None, None, ('Mac · Bedrock',), ()),
+}
+REQUEST_ID = re.compile(r'[A-Za-z0-9_-]{1,80}')
+PENDING = ('queued', 'draining')
+COMMAND_DEADLINE = 300
+SCHEMA = '''CREATE TABLE IF NOT EXISTS commands (
+    id TEXT PRIMARY KEY, target TEXT NOT NULL, action TEXT NOT NULL, source TEXT NOT NULL,
+    state TEXT NOT NULL, detail TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_command_per_runner ON commands(target)
+WHERE state IN ('queued', 'draining');'''
+
+
+class ControlError(ValueError):
+    def __init__(self, message, code=400):
+        super().__init__(message)
+        self.code = code
+
+
+def read_state(path):
+    try:
+        data = json.loads(path.read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def database_path(home):
+    return home / 'meta-supervisor/control.sqlite3'
+
+
+@contextmanager
+def database(home):
+    path = database_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path, timeout=5)
+    db.row_factory = sqlite3.Row
+    try:
+        db.executescript(SCHEMA)
+        with db:
+            yield db
+    finally:
+        db.close()
+
+
+def timestamp(value):
+    return datetime.fromtimestamp(value, timezone.utc).isoformat(timespec='seconds')
+
+
+def public_command(row):
+    result = {key: row[key] for key in ('id', 'target', 'action', 'source', 'state', 'detail')}
+    return dict(result, created_at=timestamp(row['created']), updated_at=timestamp(row['updated']))
+
+
+def status(home, can_manage=False):
+    snapshot = read_state(home / 'meta-supervisor/status.json')
+    lanes = snapshot.get('lanes') or {}
+    commands = []
+    if database_path(home).is_file():
+        with database(home) as db:
+            commands = [public_command(row) for row in db.execute('SELECT * FROM commands ORDER BY created DESC, rowid DESC LIMIT 20')]
+    runners = [dict(id=target, name=name, paused=bool(pause and (home / pause).exists()),
+                    lanes=[dict(lanes.get(platform, {}), platform=platform) for platform in platforms],
+                    actions=list(actions) if can_manage else [])
+               for target, (name, _, pause, platforms, actions) in RUNNERS.items()]
+    return {'version': 1, 'observed_at': snapshot.get('observed_at'), 'can_manage': can_manage,
+            'runners': runners, 'commands': commands, 'java_frontier': snapshot.get('java_frontier'),
+            'providers': read_state(home / 'meta-supervisor/providers.json')}
+
+
+def enqueue(home, data, source, now=None):
+    if not isinstance(data, dict) or set(data) != {'request_id', 'target', 'action'}:
+        raise ControlError('Supply request_id, target, and action.')
+    request_id, target, action = (data[key] for key in ('request_id', 'target', 'action'))
+    if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
+        raise ControlError('Invalid request ID.')
+    if not isinstance(target, str) or target not in RUNNERS or action not in RUNNERS[target][4]:
+        raise ControlError('This action is unavailable for that runner.')
+    now = time.time() if now is None else now
+    with database(home) as db:
+        db.execute('BEGIN IMMEDIATE')
+        existing = db.execute('SELECT * FROM commands WHERE id=?', (request_id,)).fetchone()
+        if existing:
+            if (existing['target'], existing['action']) != (target, action):
+                raise ControlError('This request ID already belongs to another action.', 409)
+            return public_command(existing)
+        if db.execute("SELECT 1 FROM commands WHERE target=? AND state IN ('queued','draining')", (target,)).fetchone():
+            raise ControlError('This runner already has a pending action.', 409)
+        db.execute('INSERT INTO commands VALUES (?,?,?,?,?,?,?,?)',
+                   (request_id, target, action, source, 'queued', 'Waiting for the QA coordinator.', now, now))
+        return public_command(db.execute('SELECT * FROM commands WHERE id=?', (request_id,)).fetchone())
+
+
+def mark_pause(path, marker):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open('x') as stream:
+            stream.write(marker)
+    except FileExistsError:
+        pass
+
+
+def marker_is(path, marker):
+    try:
+        return path.read_text() == marker
+    except (OSError, ValueError):
+        return False
+
+
+def apply_command(home, row, now, inspect_job, start_job):
+    target, action = row['target'], row['action']
+    _, label, relative_pause, _, _ = RUNNERS[target]
+    pause = home / relative_pause
+    restart_marker = f'control-restart:{row["id"]}'
+    if now - row['created'] > COMMAND_DEADLINE:
+        if marker_is(pause, restart_marker):
+            pause.unlink(missing_ok=True)
+        return 'failed', 'Timed out waiting for the runner to finish.'
+    if action == 'check':
+        return 'applied', 'The coordinator checked the runners.'
+    if action == 'pause':
+        mark_pause(pause, 'operator-pause')
+        return 'applied', 'Paused automatic dispatch. Existing work can finish safely.'
+    if action == 'resume':
+        pause.unlink(missing_ok=True)
+        return 'applied', 'Automatic dispatch resumed.'
+
+    owns_pause = marker_is(pause, restart_marker)
+    if pause.exists() and not owns_pause:
+        return 'failed', 'Runner is paused. Resume it before restarting.'
+    running = inspect_job(label)
+    if running is None:
+        if owns_pause:
+            pause.unlink(missing_ok=True)
+        return 'failed', 'The runner service is unavailable.'
+    if running:
+        if target == 'switch':
+            mark_pause(pause, restart_marker)
+        return 'draining', 'Waiting for the current dispatcher or test to finish safely.'
+    if owns_pause:
+        pause.unlink(missing_ok=True)
+    if start_job(label):
+        return 'applied', 'Runner start requested. Check live status for its next test.'
+    return 'failed', 'The local service manager could not start the runner.'
+
+
+def process_commands(home, now, *, inspect_job, start_job):
+    if not database_path(home).exists():
+        return
+    with database(home) as db:
+        # Only the coordinator consumes commands, under its process lock. Leave
+        # the database available while the local service manager answers.
+        rows = db.execute("SELECT * FROM commands WHERE state IN ('queued','draining') ORDER BY created").fetchall()
+        for row in rows:
+            try:
+                state, detail = apply_command(home, row, now, inspect_job, start_job)
+            except OSError:
+                state, detail = 'failed', 'Cannot apply the local runner control.'
+            if state != row['state'] or detail != row['detail']:
+                db.execute('UPDATE commands SET state=?,detail=?,updated=? WHERE id=?', (state, detail, now, row['id']))
+                db.commit()

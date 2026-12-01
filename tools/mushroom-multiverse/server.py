@@ -11,7 +11,8 @@ import shutil
 from urllib.parse import parse_qs, urlsplit
 
 from access_origin import Access
-from audit import ROOT, SOURCE, bug_counts, connect, decode, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
+from audit import QA_HOME, ROOT, SOURCE, bug_counts, connect, decode, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
+from control import ControlError, enqueue, status as control_status
 from timeline_data import PLATFORMS, timeline_window
 
 WEB = SOURCE/"web"
@@ -108,6 +109,9 @@ class AuditHTTP(BaseHTTPRequestHandler):
         if not route.startswith("api/"):
             self.json({"error":"Route unavailable"},404)
             return
+        if route == "api/control":
+            self.json(control_status(QA_HOME, can_manage=self.server.cloudflare is not None))
+            return
         fields = {key:values[0] for key,values in query.items()}
         with connect() as db:
             if route == "api/overview":
@@ -144,6 +148,9 @@ class AuditHTTP(BaseHTTPRequestHandler):
 
     def do_POST(self):
         route,_ = self.route()
+        if route == "api/control/actions":
+            self.control_action()
+            return
         if route not in {"api/feedback","api/feedback/resolve"}:
             if route is not None:
                 self.json({"error":"Route unavailable"},404)
@@ -166,6 +173,26 @@ class AuditHTTP(BaseHTTPRequestHandler):
             self.json({"error":str(error)},400)
             return
         self.json(result,201)
+
+    def control_action(self):
+        origin = self.server.cloudflare
+        if origin is None or self.headers.get('Origin') != 'https://' + origin.hostname:
+            self.json({'error': 'Use the signed-in Multiverse site to manage runners.'}, 403)
+            return
+        if self.headers.get_content_type() != 'application/json' or self.headers.get('X-Multiverse') != 'control':
+            self.json({'error': 'Invalid runner control request.'}, 400)
+            return
+        try:
+            size = int(self.headers.get('Content-Length', '0'))
+            if not 0 < size <= 2048:
+                raise ControlError('Invalid runner control request size.')
+            result = enqueue(QA_HOME, json.loads(self.rfile.read(size)), 'web')
+        except ControlError as error:
+            self.json({'error': str(error)}, error.code)
+        except ValueError:
+            self.json({'error': 'Invalid runner control request.'}, 400)
+        else:
+            self.json(result, 202)
 
 def main():
     os.umask(0o077)

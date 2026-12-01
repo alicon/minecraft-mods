@@ -58,6 +58,12 @@ section + section { margin-top:1.8rem; }
 .lane-item,.record-button { background:var(--panel-deep); color:var(--text); text-align:left; width:100%; min-width:0; }
 .lane-item { padding:.5rem .55rem; font-weight:600; font-size:.88rem; overflow-wrap:anywhere; }
 .lane-item small { display:block; color:var(--muted); font-weight:400; margin-top:.22rem; }
+.control-lane { padding:.5rem .2rem; }
+.control-lane small,.control-history li span { display:block; color:var(--muted); }
+.control-lane p,.control-history li p { margin:.3rem 0; }
+.control-message { display:block; margin:.75rem 0; }
+.control-history ol { padding-left:1.45rem; }
+.control-history li { margin:.7rem 0; }
 .gallery { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.7rem; }
 .shot { padding:0; overflow:hidden; background:var(--panel); color:var(--text); text-align:left; font-weight:600; }
 .shot img { display:block; width:100%; aspect-ratio:16/9; object-fit:cover; }

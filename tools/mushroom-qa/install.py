@@ -24,6 +24,8 @@ def main():
     home.mkdir(parents=True, exist_ok=True)
     for name in ('supervisor.py', 'providers.py'):
         install_file(home / name, Path(__file__).with_name(name).read_bytes())
+    contract = Path(__file__).resolve().parents[1] / 'mushroom-multiverse/control.py'
+    install_file(home / 'control.py', contract.read_bytes())
     config = home / 'config.json'
     if not config.exists():
         write_json(config, {'carbon_model': 'gemini-4-carbon-medium', 'adapters': {}})

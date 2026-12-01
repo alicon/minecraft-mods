@@ -1222,6 +1222,7 @@ def main():
             print("Pool supervisor disabled in pool-config.json.")
             return
 
+        dispatch_paused = (BEAST_DIR / "paused").exists()
         ledger = load_ledger()
         mac = observe_host(inspect_and_reap_mac, cfg)
         win = observe_host(inspect_and_reap_windows, cfg)
@@ -1253,7 +1254,8 @@ def main():
         win_rev = win.get("latest_revision") or ""
 
         if (
-            win_rev
+            not dispatch_paused
+            and win_rev
             and win["free_gib"] >= win_min_free
             and win["commit_headroom_gib"] >= win_min_commit
             and win["starting_count"] < win_max_starting
@@ -1329,7 +1331,8 @@ def main():
         mac_rev = mac.get("latest_revision") or ""
 
         if (
-            mac_rev
+            not dispatch_paused
+            and mac_rev
             and mac["avail_gib"] >= mac_min_avail
             and mac["memory_pressure"] <= 1
             and mac["starting_count"] < mac_max_starting
@@ -1396,6 +1399,7 @@ def main():
 
         summary = {
             "at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "dispatch_paused": dispatch_paused,
             "mac": {k: v for k, v in mac.items() if k != "checkpoints"},
             "windows": {k: v for k, v in win.items() if k not in {"checkpoints", "completed_promotions"}},
             "synced_frontiers": synced,

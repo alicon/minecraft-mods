@@ -6,9 +6,10 @@ import os
 import sys
 import tempfile
 
-from audit import ROOT, connect, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
+from audit import QA_HOME, ROOT, connect, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
 from server import overview
 from timeline_data import timeline_window
+from control import RUNNERS, enqueue, status as control_status
 
 VERSIONS = {"2024-11-05","2025-03-26","2025-06-18","2025-11-25"}
 TEXT = {"type":"string"}
@@ -17,6 +18,11 @@ TOOLS = {
     "get_overview": ("Get dashboard totals, platform lanes, and featured evidence.",{},[]),
     "get_timeline": ("Read the shared QA timeline with live state or a historical wall-clock focus.",
                      {"focus":INTEGER,"minutes":INTEGER},[]),
+    "get_harness_status": ("Read runner status, capacity, and queued control actions.", {}, []),
+    "request_harness_action": ("Queue a runner action after explicit operator instruction. Read status for available actions.",
+                               {"request_id": TEXT, "target": {"enum": list(RUNNERS)},
+                                "action": {"enum": ["check", "pause", "resume", "restart"]}},
+                               ["request_id", "target", "action"]),
     "search_audit": ("Search evidence by text, kind, platform or run, with shared sorting and pagination.",
                      {"q":TEXT,"kind":TEXT,"platform":TEXT,"run":TEXT,"offset":INTEGER,
                       "order":{"enum":["newest","oldest"]}},[]),
@@ -33,9 +39,19 @@ TOOLS = {
     "export_audit": ("Write the same full audit JSON that the browser downloads to a private local file.",
                      {},[]),
 }
-WRITES = {"add_feedback","set_review_state","export_audit"}
+WRITES = {"add_feedback","set_review_state","export_audit", "request_harness_action"}
+
+
+def control_enabled():
+    return os.environ.get('MUSHROOM_MULTIVERSE_CONTROL') == '1'
 
 def run_tool(name, args):
+    if name == 'get_harness_status':
+        return control_status(QA_HOME, can_manage=control_enabled())
+    if name == 'request_harness_action':
+        if not control_enabled():
+            raise ValueError('Runner controls are disabled for this MCP connection.')
+        return enqueue(QA_HOME, args, 'operator-mcp')
     with connect() as db:
         if name == "get_overview":
             return overview(db)
@@ -84,8 +100,10 @@ def handle(method, params):
     if method == "tools/list":
         return {"tools":[{"name":name,"description":desc,
                           "inputSchema":{"type":"object","properties":fields,"required":required,"additionalProperties":False},
-                          "annotations":{"readOnlyHint":name not in WRITES,"destructiveHint":False}}
-                         for name,(desc,fields,required) in sorted(TOOLS.items())]}
+                          "annotations":{"readOnlyHint":name not in WRITES,
+                                         "destructiveHint": name == 'request_harness_action'}}
+                         for name,(desc,fields,required) in sorted(TOOLS.items())
+                         if name != 'request_harness_action' or control_enabled()]}
     if method == "tools/call":
         try:
             value = run_tool(params.get("name"),params.get("arguments") or {})

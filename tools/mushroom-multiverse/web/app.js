@@ -8,7 +8,7 @@ const detailContent = document.querySelector("#detail-content");
 const formatter = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
 const views = {
   overview:["Overview",""], timeline:["Expedition timeline",""], failures:["Failures and rewinds","failure"],
-  harness:["Harness history","harness"], guidance:["Hourly guidance","guidance"],
+  harness:["Harness history","harness"], control:["Runner control",""], guidance:["Hourly guidance","guidance"],
   lessons:["Lessons learned","lesson"], reviews:["Review queue",""]
 };
 const kinds = {run:"Run",event:"Milestone / action",failure:"Failure / stall",rewind:"Rewind",screenshot:"Screenshot",
@@ -46,7 +46,8 @@ function link(url, label) {
 }
 function button(label, fn, extra = "") { return el("button",{type:"button",class:extra,onclick:fn},label); }
 async function api(path, data) {
-  const result = await fetch("./api/"+path,data ? {method:"POST",headers:{"Content-Type":"application/json","X-Multiverse":"review"},body:JSON.stringify(data)} : {});
+  const requestType=path.startsWith("control/")?"control":"review";
+  const result = await fetch("./api/"+path,data ? {method:"POST",headers:{"Content-Type":"application/json","X-Multiverse":requestType},body:JSON.stringify(data)} : {});
   const value = await result.json();
   if (!result.ok) throw new Error(value.error || "Audit request failed.");
   return value;
@@ -125,6 +126,49 @@ function select(label, field, options) {
   control.value=state[field];
   return el("label",{},label,control);
 }
+function controlView(snapshot) {
+  const labels={check:"Check now", restart:"Restart safely", pause:"Pause", resume:"Resume"};
+  const names=Object.fromEntries(snapshot.runners.map(run=>[run.id,run.name]));
+  const pending=new Set(snapshot.commands.filter(row=>["queued","draining"].includes(row.state)).map(row=>row.target));
+  const message=el("output",{class:"control-message","aria-live":"polite"});
+  function actions(runner) {
+    return runner.actions.filter(action=>action!=="pause"||!runner.paused)
+      .filter(action=>!["resume","restart"].includes(action)||runner.paused===(action==="resume"))
+      .map(action=>el("button",{type:"button",class:"secondary",disabled:pending.has(runner.id)?"":null,onclick:async event=>{
+        const control=event.currentTarget;
+        control.disabled=true;
+        try {
+          const receipt=await api("control/actions",{target:runner.id,action,request_id:crypto.randomUUID()});
+          message.textContent=receipt.detail;
+          if (state.view==="control") refreshControl(render,400);
+        } catch(error) {
+          message.textContent=error.message;
+          control.disabled=false;
+        }
+      }},labels[action]));
+  }
+  const cards=el("div",{class:"lanes control-runners"},snapshot.runners.map(runner=>el("article",{class:"lane"},
+    el("h3",{},runner.name),
+    runner.lanes.length ? runner.lanes.map(lane=>el("div",{class:"control-lane"},
+      el("strong",{},lane.platform),el("small",{},lane.target!=null ? `${lane.active} active · ${lane.starting} starting · target ${lane.target}` : pretty(lane.state||"awaiting observation")),
+      lane.reason&&el("p",{},lane.reason))) :
+      el("p",{},snapshot.observed_at?`Last checked ${date(snapshot.observed_at)}.`:"Waiting for the first coordinator check."),
+    el("div",{class:"actions"},actions(runner)),
+    pending.has(runner.id)&&el("small",{class:"muted"},"Action pending"))));
+  const history=el("section",{class:"control-history"},el("h3",{},"Recent actions"),
+    snapshot.commands.length?el("ol",{},snapshot.commands.map(row=>el("li",{},
+      el("strong",{},`${names[row.target] || row.target} · ${labels[row.action] || row.action}`),
+      el("span",{},`${pretty(row.state)} · ${date(row.updated_at)}`),el("p",{},row.detail)))):
+      el("p",{class:"muted"},"No runner actions recorded."));
+  return [el("div",{class:"heading-row"},el("h2",{},"Runner control"),button("Refresh",render,"secondary")),
+    !snapshot.can_manage&&el("p",{class:"muted"},"Sign in at mushroommultiverse.com to queue actions."),
+    cards,message,history];
+}
+let controlTimer;
+function refreshControl(fn, delay=5000) {
+  clearTimeout(controlTimer);
+  controlTimer=setTimeout(()=>{if(state.view==="control"&&!state.q) fn()},delay);
+}
 async function render() {
   const request = ++state.request;
   for (const a of tabs.querySelectorAll("[data-view]")) {
@@ -144,6 +188,13 @@ async function render() {
     }
     if (state.view==="overview"&&!state.q) {
       content.replaceChildren(...overview().filter(Boolean));
+      return;
+    }
+    if (state.view==="control"&&!state.q) {
+      const snapshot=await api("control");
+      if (request!==state.request) return;
+      content.replaceChildren(...controlView(snapshot).filter(Boolean));
+      if (snapshot.commands.some(row=>["queued","draining"].includes(row.state))) refreshControl(render);
       return;
     }
     if (state.view==="reviews") {

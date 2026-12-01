@@ -12,6 +12,14 @@ import subprocess
 import tempfile
 import time
 
+try:
+    from control import process_commands
+except ModuleNotFoundError:
+    # In a checkout the API contract lives beside the HTTP and MCP adapters.
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-multiverse'))
+    from control import process_commands
+
 QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 JAVA_JOB = 'com.alicon.mushroom-qa-pool'
 SWITCH_JOB = 'com.alicon.mushroom-switch-supervisor'
@@ -51,6 +59,18 @@ def launchctl(*arguments):
 
 def job_target(label):
     return f'gui/{os.getuid()}/{label}'
+
+
+def inspect_job(label):
+    observed = launchctl('print', job_target(label))
+    if observed is None or observed.returncode:
+        return None
+    return any(line.strip() == 'state = running' for line in observed.stdout.splitlines())
+
+
+def start_job(label):
+    result = launchctl('kickstart', job_target(label))
+    return result is not None and result.returncode == 0
 
 
 def java_status(host, sample, config, age):
@@ -105,11 +125,10 @@ def request_job(label, dispatch, now, *, restart_stale=False):
     if now - prior.get('at', 0) < RETRY_SECONDS:
         return
     target = job_target(label)
-    observed = launchctl('print', target)
-    if observed is None or observed.returncode:
+    running = inspect_job(label)
+    if running is None:
         dispatch[label] = {'at': now, 'result': 'job_unavailable'}
         return
-    running = any(line.strip() == 'state = running' for line in observed.stdout.splitlines())
     if running and not restart_stale:
         return
     command = ('kickstart', '-k', target) if running else ('kickstart', target)
@@ -166,10 +185,13 @@ def reconcile(base, previous, config, now, *, act):
     dispatch = previous.get('dispatch', {}).copy()
     lanes = {}
     refill = False
+    java_paused = (pool_home / 'paused').exists()
     for host, label in (('mac', 'Mac · Java'), ('windows', 'Windows · Java')):
         lanes[label], wants_refill = java_status(host, pool.get(host, {}), pool_config, age)
+        if java_paused:
+            lanes[label].update(state='paused', reason='Automatic Java dispatch is paused')
         refill |= wants_refill
-    if act and refill:
+    if act and refill and not java_paused:
         request_job(JAVA_JOB, dispatch, now, restart_stale=age > POOL_HUNG and bool(pool.get('at_utc')))
 
     live = bedrock_observations(base / 'multiverse/audit.sqlite3', int(now))
@@ -214,6 +236,8 @@ def main():
         except BlockingIOError:
             return
         state_file = state_home / 'status.json'
+        if not args.preview:
+            process_commands(args.qa_home, time.time(), inspect_job=inspect_job, start_job=start_job)
         result = reconcile(args.qa_home, read_json(state_file), read_json(state_home / 'config.json'),
                            time.time(), act=not (args.preview or (state_home / 'paused').exists()))
         if args.preview:
