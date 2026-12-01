@@ -1,0 +1,167 @@
+import io
+import json
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+import pool_supervisor as pool
+
+
+class PoolSupervisorTest(unittest.TestCase):
+    def test_exhausted_lineage_uses_fresh_run_until_build_changes(self):
+        checkpoint = {"dog": "original", "phase": "iron", "dir": "save", "mtime": 0}
+        copy = {**checkpoint, "dir": "newer-copy", "mtime": 1}
+        ledger = {}
+        self.assertEqual(pool.select_frontier_checkpoint([checkpoint], ledger, 2, "a")[1], 0)
+        self.assertEqual(pool.select_frontier_checkpoint([copy], ledger, 2, "a")[1], 1)
+        self.assertEqual(pool.select_frontier_checkpoint([copy], ledger, 2, "a"), (None, 0))
+        self.assertEqual(pool.select_frontier_checkpoint([copy], ledger, 2, "b")[1], 0)
+
+    def test_explicit_promotion_skip_only_applies_to_the_repeated_dog_and_milestone(self):
+        shoreline = {"dog": "shore-dog", "phase": "iron", "hasWaterBucket": True, "earnedIronPickaxe": True,
+                     "dir": "shore-save", "mtime": 5}
+        other = {"dog": "second-dog", "phase": "iron", "earnedIronPickaxe": True,
+                 "dir": "inland-save", "mtime": 6}
+        advanced = {**shoreline, "phase": "portal-site", "dir": "verified-portal"}
+        skip = {"shore-dog:filled-bucket"}
+        first, _ = pool.select_frontier_checkpoint([shoreline, other], {}, 3, "new-build", excluded_keys=skip)
+        self.assertEqual(first["dir"], "inland-save")
+        second, _ = pool.select_frontier_checkpoint([shoreline, advanced, other], {}, 3, "new-build", excluded_keys=skip)
+        self.assertEqual(second["dir"], "verified-portal")
+        unrestricted, _ = pool.select_frontier_checkpoint([shoreline, other], {}, 3, "new-build")
+        self.assertEqual(unrestricted["dir"], "shore-save")
+
+    def test_matched_pair_can_start_on_two_separate_capacity_ticks(self):
+        pair = {"revision": "7491792", "seed": "-3673228404011787301"}
+        ledger = {}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(pool, "HISTORY_PATH", Path(directory) / "ledger"), \
+                patch.object(pool, "spawn_windows_client") as spawn:
+            spawn.side_effect = lambda revision, policy, port, seed, **kw: {"port": port, "policy": policy}
+            first = pool.launch_matched_windows_trial(pair, "7491792", ledger, 28510, "test-key")
+            self.assertEqual(first, {"port": 28510, "policy": "rules"})
+            self.assertIsNone(pool.launch_matched_windows_trial(pair, "7491792", ledger, 28511, None))
+            second = pool.launch_matched_windows_trial(pair, "7491792", ledger, 28511, "test-key")
+            self.assertEqual(second, {"port": 28511, "policy": "jev"})
+            self.assertIsNone(pool.launch_matched_windows_trial(pair, "7491792", ledger, 28512, "test-key"))
+            self.assertEqual([call.args for call in spawn.call_args_list], [
+                ("7491792", "rules", 28510, pair["seed"]),
+                ("7491792", "jev", 28511, pair["seed"]),
+            ])
+            for call in spawn.call_args_list:
+                self.assertTrue(call.kwargs["comparison"])
+                self.assertNotIn("promoted_cp", call.kwargs)
+
+    def test_matched_pair_does_not_silently_change_revision(self):
+        pair = {"revision": "7491792", "seed": "456"}
+        with patch.object(pool, "spawn_windows_client") as spawn:
+            self.assertIsNone(pool.launch_matched_windows_trial(pair, "aaaaaaa", {}, 28510, "test-key"))
+        spawn.assert_not_called()
+
+    def test_uncertain_registration_reuses_reserved_task_and_build(self):
+        pair = {"revision": "7491792", "seed": "456"}
+        with tempfile.TemporaryDirectory() as directory:
+            history = Path(directory) / "ledger"
+            with patch.object(pool, "HISTORY_PATH", history), \
+                    patch.object(pool, "spawn_windows_client") as spawn:
+                spawn.side_effect = [
+                    subprocess.TimeoutExpired("test", 18),
+                    {"port": 28510, "policy": "rules"},
+                    {"port": 28520, "policy": "jev"},
+                ]
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    pool.launch_matched_windows_trial(pair, "7491792", {}, 28510, "test-key")
+                ledger = pool.load_ledger()
+                first = pool.launch_matched_windows_trial(pair, "aaaaaaa", ledger, 28520, "test-key")
+                second = pool.launch_matched_windows_trial(pair, "aaaaaaa", ledger, 28520, "test-key")
+                self.assertEqual(first, {"port": 28510, "policy": "rules"})
+                self.assertEqual(second, {"port": 28520, "policy": "jev"})
+                self.assertEqual([call.args[0] for call in spawn.call_args_list], ["7491792"] * 3)
+
+    def test_mac_priority_checkpoint_required_identity_and_dispatches_once(self):
+        requested = {"revision": "2116ec8", "name": "campaign-checkpoint-42-100"}
+        old = {"name": requested["name"], "seed": "11", "dog": "original",
+               "phase": "iron", "earnedIronPickaxe": True, "dir": "/tmp/iron"}
+        newer = {**old, "name": "campaign-checkpoint-43-101", "hasWaterBucket": True}
+        ledger = {}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(pool, "HISTORY_PATH", Path(directory) / "ledger"), \
+                patch.object(pool, "spawn_mac_client") as spawn:
+            launch = {"port": 29502, "seed": "11"}
+            spawn.return_value = launch
+            self.assertIsNone(pool.launch_priority_mac_checkpoint(
+                requested, "7491792", [old, newer], ledger, 29500))
+            self.assertIsNone(pool.launch_priority_mac_checkpoint(
+                requested, "2116ec8", [newer], ledger, 29501))
+            self.assertEqual(pool.launch_priority_mac_checkpoint(
+                requested, "2116ec8", [old, newer], ledger, 29502), launch)
+            self.assertIsNone(pool.launch_priority_mac_checkpoint(
+                requested, "2116ec8", [old, newer], pool.load_ledger(), 29503))
+            spawn.assert_called_once_with("2116ec8", "rules", 29502, "11",
+                                          promoted_cp={**old, "milestone": "iron-pickaxe"})
+
+    def test_windows_timeout_still_refills_mac(self):
+        mac = {"avail_gib": 10, "memory_pressure": 1, "latest_revision": "test",
+               "active_count": 0, "starting_count": 0, "next_port": 29500}
+        launch = {"host": "mac", "port": 29500}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(pool, BEAST_DIR=root, LOCK_PATH=root / "lock", STATE_PATH=root / "state",
+                                HISTORY_PATH=root / "ledger"), \
+                    patch.object(pool, "inspect_and_reap_mac", return_value=mac), \
+                    patch.object(pool, "inspect_and_reap_windows", side_effect=subprocess.TimeoutExpired("test", 1)), \
+                    patch.object(pool, "load_config", return_value={"mac_target_active": 1}), \
+                    patch.object(pool, "get_openrouter_key", return_value=None), \
+                    patch.object(pool, "spawn_mac_client", return_value=launch) as mac_spawn, \
+                    patch.object(pool, "spawn_windows_client") as windows_spawn, redirect_stdout(io.StringIO()):
+                pool.main()
+            mac_spawn.assert_called_once()
+            windows_spawn.assert_not_called()
+            state = json.loads((root / "state").read_text())
+            self.assertEqual(state["windows"], {"inspection_error": "TimeoutExpired"})
+            self.assertEqual(state["launched"], [launch])
+
+    def test_portfolio_demotes_stalled_checkpoint_and_supports_mid_iron_tier(self):
+        shoreline = {"dog": "shore-dog", "phase": "iron", "hasWaterBucket": True, "earnedIronPickaxe": True,
+                     "dir": "shore-save", "mtime": 5}
+        runner_up = {"dog": "second-dog", "phase": "iron", "earnedIronPickaxe": True,
+                     "dir": "pickaxe-save", "mtime": 6}
+        mid_iron = {"dog": "third-dog", "phase": "iron", "firstIronHome": True,
+                    "dir": "iron-home-save", "mtime": 7}
+        ledger = {}
+        pool.record_checkpoint_memory(ledger, "shore-dog:filled-bucket",
+                                      failed_zones=[[9, 63, 99], [11, 63, 100], [24, 63, 98]],
+                                      non_advancing_runs=4)
+        zones = pool.shared_failed_zones(ledger, "shore-dog:filled-bucket")
+        self.assertEqual(zones, [[9, 63, 99], [24, 63, 98]])
+        chosen_frontier, _ = pool.select_frontier_checkpoint([shoreline, runner_up, mid_iron], ledger, 3, "rev1",
+                                                             tier="frontier")
+        self.assertEqual(chosen_frontier["dir"], "pickaxe-save")
+        chosen_mid, _ = pool.select_frontier_checkpoint([shoreline, runner_up, mid_iron], ledger, 3, "rev1",
+                                                        tier="mid")
+        self.assertEqual(chosen_mid["dir"], "iron-home-save")
+
+    def test_refresh_windows_checkpoint_includes_quest_projection_script(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            beast = root / "beast"
+            multiverse = root / "multiverse"
+            beast.mkdir()
+            multiverse.mkdir()
+            (beast / "worker-report.ps1").write_text("Write-Output '{}'")
+            (multiverse / "windows_quests.ps1").write_text("# windows-quest-marker")
+            out_path = root / "windows-checkpoint.json"
+            with patch.multiple(pool, BEAST_DIR=beast, MULTIVERSE_DIR=multiverse, WIN_CHECKPOINT=out_path), \
+                    patch.object(pool.subprocess, "run") as ssh_run:
+                ssh_run.return_value.stdout = '{"runs":[]}'
+                pool.refresh_windows_checkpoint()
+                sent_script = ssh_run.call_args.kwargs["input"]
+                self.assertIn("$worker = & {", sent_script)
+                self.assertIn("# windows-quest-marker", sent_script)
+
+
+if __name__ == "__main__":
+    unittest.main()

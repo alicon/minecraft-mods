@@ -1,0 +1,1333 @@
+#!/usr/bin/python3
+"""Autonomous parallel QA pool supervisor with cross-machine Frontier Checkpoint Ratcheting."""
+import base64
+from contextlib import suppress
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import time
+
+QA_HOME = Path.home() / "Library/Application Support/MushroomQA"
+BEAST_DIR = QA_HOME / "dads-beast"
+MULTIVERSE_DIR = QA_HOME / "multiverse"
+MAC_RUNTIME = QA_HOME / "mac-runtime"
+MAC_POOL_ROOT = Path("/private/tmp")
+CONFIG_PATH = BEAST_DIR / "pool-config.json"
+STATE_PATH = BEAST_DIR / "pool-state.json"
+HISTORY_PATH = BEAST_DIR / "ratchet-ledger.json"
+LOCK_PATH = BEAST_DIR / "pool-supervisor.lock"
+LOG_DIR = BEAST_DIR / "pool-logs"
+SSH_HELPER = BEAST_DIR / "windows-qa-ssh.py"
+WIN_CHECKPOINT = QA_HOME / "hourly-review/windows-checkpoint.json"
+
+MILESTONE_RANKS = {
+    "stone": 10,
+    "iron": 20,
+    "iron-home": 25,
+    "iron-pickaxe": 28,
+    "filled-bucket": 30,
+    "portal-site": 35,
+    "nether": 40,
+    "nether-returned": 50,
+    "gather-eyes": 60,
+    "arm-for-end": 70,
+    "follow-eyes": 80,
+    "descend-stronghold": 90,
+    "cross-end": 100,
+    "end-surface": 110,
+    "end-crystals": 120,
+}
+
+
+def load_config():
+    defaults = {
+        "enabled": True,
+        "windows_target_active": 7,
+        "windows_max_starting": 2,
+        "windows_max_launches_per_tick": 2,
+        "windows_min_free_gib": 6.5,
+        "windows_min_commit_headroom_gib": 3.2,
+        "ratchet_slots": 5,
+        "mac_target_active": 2,
+        "mac_ratchet_slots": 2,
+        "mac_max_starting": 2,
+        "mac_max_launches_per_tick": 2,
+        "mac_min_avail_gib": 5.5,
+        "stale_hold_minutes": 5,
+        "max_promotions_per_checkpoint": 8,
+        "protected_substrings": ["27993"],
+    }
+    with suppress(OSError, ValueError):
+        defaults.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+    return defaults
+
+
+def load_ledger():
+    with suppress(OSError, ValueError):
+        data = json.loads(HISTORY_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    return {"promotions": {}, "fresh_counter": 0}
+
+
+def save_ledger(ledger):
+    tmp = HISTORY_PATH.with_suffix(".json.pending")
+    tmp.write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(HISTORY_PATH)
+
+
+def milestone_for_campaign(c):
+    phase = str(c.get("phase") or "")
+    if phase == "iron" and c.get("hasWaterBucket") and c.get("earnedIronPickaxe"):
+        return "filled-bucket"
+    if phase == "iron" and c.get("earnedIronPickaxe") is True:
+        return "iron-pickaxe"
+    if phase == "iron" and c.get("firstIronHome") is True:
+        return "iron-home"
+    return phase
+
+
+def windows_ssh_target():
+    env_target = os.environ.get("MUSHROOM_WINDOWS_SSH_TARGET", "").strip()
+    if env_target:
+        return env_target
+    with suppress(OSError, ValueError):
+        cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        if isinstance(cfg, dict) and cfg.get("windows_ssh_target"):
+            return str(cfg["windows_ssh_target"]).strip()
+    return "dads-beast.local"
+
+
+def ssh_base_cmd():
+    ssh_dir = Path.home() / ".ssh"
+    return [
+        "/usr/bin/ssh", "-i", str(ssh_dir / "id_ed25519_dads_beast"),
+        "-o", "HostKeyAlias=dads-beast.local", "-o", "IdentitiesOnly=yes",
+        "-o", f"UserKnownHostsFile={ssh_dir / 'known_hosts_dads_beast'}",
+        "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes",
+        "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=30",
+        windows_ssh_target(),
+    ]
+
+
+def is_pid_alive(pid):
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def is_local_port_listening(port):
+    try:
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=0.15):
+            return True
+    except OSError:
+        return False
+
+
+def mac_available_memory_gib():
+    avail_gib = 0.0
+    pressure = 1
+    with suppress(OSError, subprocess.SubprocessError, ValueError):
+        vm_out = subprocess.check_output(["/usr/bin/vm_stat"], text=True, timeout=4)
+        m_ps = re.search(r"page size of (\d+) bytes", vm_out)
+        page_size = int(m_ps.group(1)) if m_ps else 16384
+        pages = {}
+        for line in vm_out.splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                v_clean = re.sub(r"[^\d]", "", v)
+                if v_clean:
+                    pages[k.strip()] = int(v_clean)
+        reclaimable = (
+            pages.get("Pages free", 0)
+            + pages.get("Pages speculative", 0)
+            + pages.get("Pages inactive", 0)
+            + pages.get("Pages purgeable", 0)
+        )
+        avail_gib = round((reclaimable * page_size) / (1024 ** 3), 2)
+    with suppress(OSError, subprocess.SubprocessError, ValueError):
+        p_out = subprocess.check_output(
+            ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"], text=True, timeout=4
+        ).strip()
+        pressure = int(p_out)
+    return avail_gib, pressure
+
+
+def inspect_and_reap_mac(cfg):
+    protected = tuple(cfg.get("protected_substrings") or ())
+    stale_sec = float(cfg.get("stale_hold_minutes", 5)) * 60
+    reaped = []
+    live_java_roots = set()
+
+    with suppress(OSError, subprocess.SubprocessError):
+        ps_out = subprocess.check_output(
+            ["/bin/ps", "-ww", "-axo", "pid=,state=,command="], text=True, timeout=6
+        )
+        for line in ps_out.splitlines():
+            parts = line.strip().split(None, 2)
+            if len(parts) < 3:
+                continue
+            pid_s, state, cmd = parts
+            if "-Dmushroom.expedition.survivalTest=true" not in cmd or "/bin/java" not in cmd:
+                continue
+            m = re.search(r"-Dfabric\.dli\.config=(.+?)/\.gradle/loom-cache/", cmd)
+            if not m:
+                continue
+            root = Path(m.group(1)).resolve()
+            live_java_roots.add(root)
+            if any(tok in str(root) for tok in protected):
+                continue
+            rep_dir = root / "build/playtest-reports"
+            if not rep_dir.is_dir():
+                continue
+            candidates = [
+                p for p in rep_dir.iterdir()
+                if p.name.startswith("expedition-survival.") and p.name != "expedition-survival.promoted" and (p / "status").is_file()
+            ]
+            if not candidates:
+                continue
+            report = max(candidates, key=lambda p: (p / "status").stat().st_mtime_ns)
+            if (report / "keep-held").is_file():
+                continue
+            status_file = report / "status"
+            status_val = status_file.read_text(errors="replace").strip().lower()
+            last_mod = status_file.stat().st_mtime
+            actions = report / "actions.jsonl"
+            if actions.is_file():
+                last_mod = max(last_mod, actions.stat().st_mtime)
+            age = time.time() - last_mod
+            should_reap = (
+                (status_val in {"finished", "failed", "stopped", "error"} and age > 120)
+                or (status_val == "held" and age > stale_sec)
+            )
+            if not should_reap:
+                continue
+            save_src = root / "mods/mushroom-the-yorkie/build/run/clientGameTest/saves/Codex Expedition Survival"
+            save_dst = report / "saved-world"
+            if (save_src / "level.dat").is_file() and not (save_dst / "level.dat").is_file():
+                pending = report / "saved-world.pool-pending"
+                shutil.rmtree(pending, ignore_errors=True)
+                shutil.copytree(save_src, pending, ignore=shutil.ignore_patterns("session.lock"))
+                if (pending / "level.dat").is_file():
+                    pending.rename(save_dst)
+            if status_val == "held":
+                (report / "retired-for-capacity").write_text(
+                    f"Auto-retired stale held Mac client after {int(age // 60)}m idle.\n", encoding="utf-8"
+                )
+                tmp = report / "status.pool-pending"
+                tmp.write_text("stopped", encoding="utf-8")
+                tmp.replace(status_file)
+            pid = int(pid_s)
+            if state.startswith("T"):
+                with suppress(OSError):
+                    os.kill(pid, signal.SIGCONT)
+            reaped.append({"pid": pid, "run": report.name, "prior_status": status_val})
+            live_java_roots.discard(root)
+        if reaped:
+            time.sleep(3)
+            for item in reaped:
+                with suppress(OSError):
+                    os.kill(item["pid"], signal.SIGTERM)
+
+    active = 0
+    starting = 0
+    held = 0
+    ratchet_live = 0
+    used_ports = set()
+    now = time.time()
+
+    for item in MAC_POOL_ROOT.glob("mushroom-pool-*-client-*"):
+        clean = re.sub(r"\.pending$", "", item.name)
+        m = re.match(r"^mushroom-pool-([0-9a-f]{7,40})-client-(\d+)$", clean)
+        if not m:
+            continue
+        port = int(m.group(2))
+        used_ports.add(port)
+        if item.name.endswith(".pending"):
+            with suppress(OSError):
+                if now - item.stat().st_mtime < 900:
+                    starting += 1
+            continue
+
+        resolved_item = item.resolve()
+        runner_alive = False
+        pid_file = item / "runner.pid"
+        if pid_file.is_file():
+            with suppress(OSError, ValueError):
+                runner_alive = is_pid_alive(int(pid_file.read_text(encoding="utf-8").strip()))
+        listening = is_local_port_listening(port)
+        has_java = resolved_item in live_java_roots
+        rep_dir = item / "build/playtest-reports"
+        is_promoted = (rep_dir / "promoted-seed").is_dir() or (rep_dir / "expedition-survival.promoted").is_dir()
+
+        reports = []
+        if rep_dir.is_dir():
+            reports = [
+                p for p in rep_dir.iterdir()
+                if p.is_dir() and p.name.startswith("expedition-survival.") and p.name != "expedition-survival.promoted"
+            ]
+        if not reports:
+            if runner_alive or has_java:
+                starting += 1
+                if is_promoted:
+                    ratchet_live += 1
+            continue
+
+        report = max(reports, key=lambda p: p.stat().st_mtime_ns)
+        st_path = report / "status"
+        st = st_path.read_text(errors="replace").strip().lower() if st_path.is_file() else "starting"
+
+        if st in {"failed", "finished", "stopped", "error", "launch_failed"}:
+            # If runner_alive is still true, expedition-recovery.mjs is actively rewinding to the next attempt!
+            if runner_alive:
+                starting += 1
+                if is_promoted or (report / "restored-checkpoint.json").is_file():
+                    ratchet_live += 1
+            continue
+
+        if (listening or has_java) and st == "held":
+            held += 1
+        elif (listening or has_java) and st in {"ready", "resuming"}:
+            active += 1
+            if is_promoted or (report / "restored-checkpoint.json").is_file():
+                ratchet_live += 1
+        elif runner_alive or has_java or (not pid_file.is_file() and now - report.stat().st_mtime < 840):
+            starting += 1
+            if is_promoted or (report / "restored-checkpoint.json").is_file():
+                ratchet_live += 1
+
+    # Also count any non-pool active Mac Java clients so we don't oversubscribe Mac RAM
+    for root in live_java_roots:
+        if not root.name.startswith("mushroom-pool-"):
+            active += 1
+
+    # Scan Mac checkpoints
+    cp_manifests = list((MAC_RUNTIME / "seed-checkpoints").glob("campaign-checkpoint-*/restore.json"))
+    cp_manifests.extend(MAC_POOL_ROOT.glob("mushroom-pool-*-client-*/build/playtest-reports/expedition-survival.*/campaign-checkpoint-*/restore.json"))
+    checkpoints = []
+    for cp in cp_manifests:
+        if "promoted-seed" in cp.parts or "expedition-survival.promoted" in cp.parts:
+            continue
+        cp_dir = cp.parent
+        if not (cp_dir / "world/level.dat").is_file():
+            continue
+        with suppress(OSError, ValueError):
+            j = json.loads(cp.read_text(encoding="utf-8"))
+            c = j.get("campaign") or {}
+            if c.get("stage") == "expedition" and j.get("seed") and j.get("dog"):
+                item_ids = {slot.get("id") for slot in (j.get("inventory") or {}).get("slots", [])
+                            if isinstance(slot, dict)}
+                checkpoints.append({
+                    "dir": str(cp_dir.resolve()),
+                    "name": cp_dir.name,
+                    "seed": str(j["seed"]),
+                    "dog": str(j["dog"]),
+                    "phase": str(c.get("phase") or ""),
+                    "firstIronHome": bool(c.get("firstIronHome")),
+                    "earnedIronPickaxe": bool(c.get("earnedIronPickaxe")) or "minecraft:iron_pickaxe" in item_ids,
+                    "hasWaterBucket": "minecraft:water_bucket" in item_ids,
+                    "gameTime": int(c.get("gameTime") or 0),
+                    "mtime": int(cp.stat().st_mtime),
+                })
+
+    zips = sorted(
+        [
+            p for p in MAC_RUNTIME.glob("expedition-*.zip")
+            if p.is_file() and p.stat().st_size > 45_000_000 and re.match(r"^expedition-([0-9a-f]{7,40})\.zip$", p.name)
+        ],
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    latest_rev = re.match(r"^expedition-([0-9a-f]{7,40})\.zip$", zips[0].name).group(1) if zips else ""
+    avail_gib, pressure = mac_available_memory_gib()
+    next_port = 29500
+    for p in used_ports:
+        if 29500 <= p < 29900 and p >= next_port:
+            next_port = p + 1
+
+    return {
+        "avail_gib": avail_gib,
+        "memory_pressure": pressure,
+        "latest_revision": latest_rev,
+        "active_count": active,
+        "starting_count": starting,
+        "held_count": held,
+        "ratchet_live": ratchet_live,
+        "next_port": next_port,
+        "reaped": reaped,
+        "checkpoints": checkpoints,
+    }
+
+
+def inspect_and_reap_windows(cfg):
+    stale_min = float(cfg.get("stale_hold_minutes", 5))
+    ps = f"""
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$qa = Join-Path $env:USERPROFILE 'MushroomQA'
+$now = [DateTime]::UtcNow
+$listeners = [System.Collections.Generic.HashSet[int]]::new()
+foreach ($p in (Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalAddress -eq '127.0.0.1' | Select-Object -ExpandProperty LocalPort)) {{
+    $null = $listeners.Add([int]$p)
+}}
+$procPorts = [System.Collections.Generic.HashSet[int]]::new()
+$procIds = [System.Collections.Generic.HashSet[int]]::new()
+foreach ($proc in (Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='cmd.exe' OR Name='java.exe' OR Name='node.exe'" -ErrorAction SilentlyContinue)) {{
+    $null = $procIds.Add([int]$proc.ProcessId)
+    $cl = [string]$proc.CommandLine
+    if ($cl -match 'expedition-[a-fA-F0-9]+-client-(?<p>[0-9]+)' -or $cl -match '-Port\\s+(?<p>[0-9]+)') {{
+        $null = $procPorts.Add([int]$Matches.p)
+    }}
+}}
+$usedPorts = [System.Collections.Generic.HashSet[int]]::new($listeners)
+foreach ($p in $procPorts) {{ $null = $usedPorts.Add($p) }}
+$scheduledPorts = [System.Collections.Generic.HashSet[int]]::new()
+$scheduledPortHistory = [System.Collections.Generic.HashSet[int]]::new()
+foreach ($task in (Get-ScheduledTask -TaskName 'MushroomQA-Pool-*' -ErrorAction SilentlyContinue)) {{
+    if ($task.TaskName -notmatch '^MushroomQA-Pool-(?<port>[0-9]+)$') {{ continue }}
+    $port = [int]$Matches.port
+    $null = $usedPorts.Add($port)
+    $null = $scheduledPortHistory.Add($port)
+    $job = Join-Path $qa ('pool-jobs\\' + $task.TaskName)
+    if ($task.State -in @('Running','Queued') -or
+        ((Test-Path $job) -and !(Test-Path (Join-Path $job 'started')) -and
+         ($now - (Get-Item $job).CreationTimeUtc).TotalMinutes -lt 2)) {{
+        $null = $scheduledPorts.Add($port)
+    }}
+}}
+
+$retired = @()
+$active = 0
+$starting = 0
+$held = 0
+$ratchetLive = 0
+
+foreach ($item in Get-ChildItem $qa -Directory -Filter 'expedition-*-client-*') {{
+    $cleanName = $item.Name -replace '\\.pending$',''
+    if ($cleanName -notmatch '^expedition-(?<rev>[a-fA-F0-9]+)-client-(?<port>[0-9]+)$') {{ continue }}
+    $port = [int]$Matches.port
+    $null = $usedPorts.Add($port)
+    $isScheduled = $scheduledPorts.Remove($port)
+    if ($item.Name.EndsWith('.pending')) {{
+        if ($isScheduled -or (!$scheduledPortHistory.Contains($port) -and
+            ($now - $item.LastWriteTimeUtc).TotalMinutes -lt 15)) {{ $starting += 1 }}
+        continue
+    }}
+    $repDir = Join-Path $item.FullName 'build\\playtest-reports'
+    $isPromotedSlot = (Test-Path (Join-Path $repDir 'promoted-seed')) -or (Test-Path (Join-Path $repDir 'expedition-survival.promoted'))
+    $report = Get-ChildItem $repDir -Directory -Filter 'expedition-survival.*' -ErrorAction SilentlyContinue |
+        Where-Object {{ $_.Name -ne 'expedition-survival.promoted' }} |
+        Sort-Object CreationTimeUtc -Descending | Select-Object -First 1
+    $listening = $listeners.Contains($port)
+    $hasProc = $procPorts.Contains($port) -or $isScheduled
+    $bootstrap = Join-Path $item.FullName 'pool-launch.pid'
+    $hasBootstrap = Test-Path -LiteralPath $bootstrap
+    $bootstrapPid = 0
+    if ($hasBootstrap -and [int]::TryParse((Get-Content -Raw -LiteralPath $bootstrap), [ref]$bootstrapPid)) {{
+        $hasProc = $hasProc -or $procIds.Contains($bootstrapPid)
+    }}
+    if (!$report) {{
+        $legacyDetachedLaunch = (Test-Path (Join-Path $item.FullName 'pool-worker.log')) -and
+            (Test-Path (Join-Path $item.FullName 'pool-worker.err'))
+        $unknownStartup = !$hasBootstrap -and !$legacyDetachedLaunch -and ($now - $item.CreationTimeUtc).TotalMinutes -lt 12
+        if ($hasProc -or $unknownStartup) {{
+            $starting += 1
+            if ($isPromotedSlot) {{ $ratchetLive += 1 }}
+        }}
+        continue
+    }}
+    $statusPath = Join-Path $report.FullName 'status'
+    $clientExit = Join-Path $report.FullName 'client-exit-code'
+    $st = if (Test-Path $statusPath) {{ (Get-Content -Raw $statusPath).Trim().ToLower() }}
+          elseif (Test-Path $clientExit) {{ 'launch_failed' }} else {{ 'starting' }}
+
+    if ($listening -and $st -eq 'held' -and !(Test-Path (Join-Path $report.FullName 'keep-held'))) {{
+        $lastWrite = (Get-Item $statusPath).LastWriteTimeUtc
+        $trace = Get-Item (Join-Path $report.FullName 'actions.jsonl') -ErrorAction SilentlyContinue
+        if ($trace -and $trace.LastWriteTimeUtc -gt $lastWrite) {{ $lastWrite = $trace.LastWriteTimeUtc }}
+        $ageMin = ($now - $lastWrite).TotalMinutes
+        if ($ageMin -gt {stale_min}) {{
+            $save = Join-Path $item.FullName 'mods\\mushroom-the-yorkie\\build\\run\\clientGameTest\\saves\\Codex Expedition Survival'
+            $savedWorld = Join-Path $report.FullName 'saved-world'
+            if ((Test-Path (Join-Path $save 'level.dat')) -and !(Test-Path (Join-Path $savedWorld 'level.dat'))) {{
+                & robocopy.exe $save $savedWorld /E /XF session.lock /R:1 /W:1 /NJH /NJS /NFL /NDL /NP | Out-Null
+            }}
+            Set-Content -Encoding ascii -Path (Join-Path $report.FullName 'retired-for-capacity') -Value "Auto-retired stale held Windows client ($([math]::Round($ageMin, 1))m idle)."
+            Set-Content -Path $statusPath -NoNewline -Encoding ascii 'stopped'
+            Start-Sleep -Seconds 4
+            $still = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
+            if ($still) {{
+                foreach ($opid in ($still | Select-Object -ExpandProperty OwningProcess -Unique)) {{
+                    cmd.exe /c "taskkill /PID $opid /T /F >nul 2>nul"
+                }}
+            }}
+            $retired += [pscustomobject]@{{port=$port; run=$report.Name; age_minutes=[math]::Round($ageMin, 1)}}
+            continue
+        }}
+    }}
+
+    if ($st -in @('failed','finished','stopped','error','launch_failed')) {{
+        if ($hasProc) {{
+            $starting += 1
+            if ($isPromotedSlot -or (Test-Path (Join-Path $report.FullName 'restored-checkpoint.json'))) {{ $ratchetLive += 1 }}
+        }}
+        continue
+    }}
+    if ($listening -and $st -eq 'held') {{ $held += 1 }}
+    elseif ($listening -and $st -in @('ready','resuming')) {{
+        $active += 1
+        if ($isPromotedSlot -or (Test-Path (Join-Path $report.FullName 'restored-checkpoint.json'))) {{ $ratchetLive += 1 }}
+    }}
+    elseif ($st -eq 'starting' -and ($hasProc -or (!$hasBootstrap -and ($now - $report.CreationTimeUtc).TotalMinutes -lt 14))) {{
+        $starting += 1
+        if ($isPromotedSlot) {{ $ratchetLive += 1 }}
+    }}
+}}
+$starting += $scheduledPorts.Count
+
+$cpPaths = @(
+    Get-Item (Join-Path $qa 'seed-checkpoints\\campaign-checkpoint-*\\restore.json') -ErrorAction SilentlyContinue
+    Get-Item (Join-Path $qa 'expedition-*-client-*\\build\\playtest-reports\\expedition-survival.*\\campaign-checkpoint-*\\restore.json') -ErrorAction SilentlyContinue
+)
+$checkpoints = @()
+foreach ($cp in $cpPaths) {{
+    if ($cp.FullName -like '*\\promoted-seed\\*' -or $cp.FullName -like '*\\expedition-survival.promoted\\*') {{ continue }}
+    $cpDir = $cp.Directory.FullName
+    if (!(Test-Path (Join-Path $cpDir 'world\\level.dat'))) {{ continue }}
+    try {{
+        $j = Get-Content -Raw $cp.FullName | ConvertFrom-Json
+        $c = $j.campaign
+        if ($c -and $c.stage -eq 'expedition' -and $j.seed -and $j.dog) {{
+            $itemIds = @($j.inventory.slots | ForEach-Object {{ $_.id }})
+            $checkpoints += [pscustomobject]@{{
+                dir = $cpDir
+                name = $cp.Directory.Name
+                seed = [string]$j.seed
+                dog = [string]$j.dog
+                phase = [string]$c.phase
+                firstIronHome = [bool]$c.firstIronHome
+                earnedIronPickaxe = ([bool]$c.earnedIronPickaxe -or $itemIds -contains 'minecraft:iron_pickaxe')
+                hasWaterBucket = ($itemIds -contains 'minecraft:water_bucket')
+                gameTime = [long]$c.gameTime
+                mtime = [int][double]::Parse((Get-Date $cp.LastWriteTimeUtc -UFormat %s))
+            }}
+        }}
+    }} catch {{}}
+}}
+
+$latestZip = Get-ChildItem $qa -File -Filter 'expedition-*.zip' |
+    Where-Object {{ $_.Length -gt 45MB -and $_.Name -match '^expedition-([0-9a-f]{{7,40}})\\.zip$' }} |
+    Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+$rev = if ($latestZip -and $latestZip.Name -match '^expedition-([0-9a-f]{{7,40}})\\.zip$') {{ $Matches[1] }} else {{ '' }}
+
+$os = Get-CimInstance Win32_OperatingSystem
+$mem = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory
+$headroomGib = [math]::Round(($mem.CommitLimit - $mem.CommittedBytes) / 1GB, 2)
+$freeGib = [math]::Round($os.FreePhysicalMemory / 1MB, 2)
+$maxPort = 28500
+foreach ($p in $usedPorts) {{ if ($p -ge $maxPort -and $p -lt 29500) {{ $maxPort = $p + 1 }} }}
+
+[pscustomobject]@{{
+    free_gib = $freeGib
+    commit_headroom_gib = $headroomGib
+    latest_revision = $rev
+    active_count = $active
+    starting_count = $starting
+    held_count = $held
+    ratchet_live = $ratchetLive
+    next_port = $maxPort
+    retired = $retired
+    checkpoints = $checkpoints
+}} | ConvertTo-Json -Depth 5 -Compress
+"""
+    res = subprocess.run(
+        ["/usr/bin/python3", str(SSH_HELPER)],
+        input=ps, text=True, capture_output=True, timeout=35, check=True
+    )
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+def top_checkpoint(checkpoints):
+    best = None
+    best_key = (0, 0)
+    for cp in checkpoints:
+        rank = MILESTONE_RANKS.get(milestone_for_campaign(cp), 0)
+        key = (rank, int(cp.get("mtime") or 0))
+        if rank > 0 and key > best_key:
+            best = cp
+            best_key = key
+    return best, best_key[0]
+
+
+def sync_frontier_across_machines(win_checkpoints, mac_checkpoints):
+    synced = []
+    best_win, win_rank = top_checkpoint(win_checkpoints)
+    best_mac, mac_rank = top_checkpoint(mac_checkpoints)
+
+    if best_win and win_rank > mac_rank:
+        seed_dir = MAC_RUNTIME / "seed-checkpoints"
+        dst = seed_dir / best_win["name"]
+        if not (dst / "world/level.dat").is_file():
+            with suppress(OSError, subprocess.SubprocessError):
+                seed_dir.mkdir(parents=True, exist_ok=True)
+                pending = seed_dir / f"{best_win['name']}.pending"
+                shutil.rmtree(pending, ignore_errors=True)
+                pending.mkdir(parents=True, exist_ok=True)
+                parent_win = str(Path(best_win["dir"]).parent).replace("'", "''")
+                # Use Windows path split cleanly via PowerShell
+                src_escaped = best_win["dir"].replace("'", "''")
+                ps_tar = (
+                    f"$d = Get-Item -LiteralPath '{src_escaped}'; "
+                    "tar.exe -cf - --exclude=session.lock -C $d.Parent.FullName $d.Name"
+                )
+                enc = base64.b64encode(ps_tar.encode("utf-16le")).decode("ascii")
+                p_ssh = subprocess.Popen(
+                    [*ssh_base_cmd(), "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+                )
+                p_tar = subprocess.Popen(
+                    ["/usr/bin/tar", "-xf", "-", "-C", str(pending)],
+                    stdin=p_ssh.stdout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                )
+                p_ssh.stdout.close()
+                rc_tar = p_tar.wait(timeout=25)
+                rc_ssh = p_ssh.wait(timeout=10)
+                extracted = pending / best_win["name"]
+                if rc_tar == 0 and rc_ssh == 0 and (extracted / "world/level.dat").is_file():
+                    extracted.rename(dst)
+                    cp_copy = dict(best_win)
+                    cp_copy["dir"] = str(dst.resolve())
+                    mac_checkpoints.append(cp_copy)
+                    synced.append({"direction": "win->mac", "milestone": milestone_for_campaign(best_win), "name": best_win["name"]})
+                shutil.rmtree(pending, ignore_errors=True)
+
+    elif best_mac and mac_rank > win_rank:
+        with suppress(OSError, subprocess.SubprocessError):
+            mac_dir = Path(best_mac["dir"])
+            cp_name_escaped = mac_dir.name.replace("'", "''")
+            ps_untar = (
+                "$ErrorActionPreference = 'Stop'; "
+                "$seeds = Join-Path $env:USERPROFILE 'MushroomQA\\seed-checkpoints'; "
+                f"$dst = Join-Path $seeds '{cp_name_escaped}'; "
+                "if (!(Test-Path (Join-Path $dst 'world\\level.dat'))) { "
+                "  $pend = \"$dst.pending\"; Remove-Item -Recurse -Force $pend -ErrorAction SilentlyContinue; "
+                "  New-Item -ItemType Directory -Force $pend | Out-Null; "
+                "  tar.exe -xf - -C $pend; "
+                f"  $ext = Join-Path $pend '{cp_name_escaped}'; "
+                "  if (Test-Path (Join-Path $ext 'world\\level.dat')) { Move-Item $ext $dst }; "
+                "  Remove-Item -Recurse -Force $pend -ErrorAction SilentlyContinue "
+                "}; Write-Output $dst"
+            )
+            enc = base64.b64encode(ps_untar.encode("utf-16le")).decode("ascii")
+            p_tar = subprocess.Popen(
+                ["/usr/bin/tar", "-cf", "-", "--exclude=session.lock", "-C", str(mac_dir.parent), mac_dir.name],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+            )
+            p_ssh = subprocess.Popen(
+                [*ssh_base_cmd(), "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
+                stdin=p_tar.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+            )
+            p_tar.stdout.close()
+            remote_out, _ = p_ssh.communicate(timeout=25)
+            rc_ssh = p_ssh.returncode
+            rc_tar = p_tar.wait(timeout=10)
+            remote_dst = (remote_out or "").strip().splitlines()[-1] if (remote_out or "").strip() else ""
+            if rc_ssh == 0 and rc_tar == 0 and remote_dst:
+                cp_copy = dict(best_mac)
+                cp_copy["dir"] = remote_dst
+                win_checkpoints.append(cp_copy)
+                synced.append({"direction": "mac->win", "milestone": milestone_for_campaign(best_mac), "name": mac_dir.name})
+
+    return synced
+
+
+def dedupe_zones(existing, incoming, min_gap=6.0, cap=24):
+    merged = []
+    for zone in [*(existing or ()), *(incoming or ())]:
+        if not isinstance(zone, list) or len(zone) < 3:
+            continue
+        try:
+            coords = [int(round(float(zone[0]))), int(round(float(zone[1]))), int(round(float(zone[2])))]
+        except (TypeError, ValueError):
+            continue
+        if any(((coords[0] - z[0]) ** 2 + (coords[2] - z[2]) ** 2) ** 0.5 < min_gap for z in merged):
+            continue
+        merged.append(coords)
+    return merged[-cap:]
+
+
+def record_checkpoint_memory(ledger, promo_key, *, failed_zones=(), non_advancing_runs=0, worker_id=None):
+    store = ledger.setdefault("checkpoint_memory", {})
+    entry = store.setdefault(promo_key, {"failedZones": [], "non_advancing_runs": 0, "harvested_workers": []})
+    entry["failedZones"] = dedupe_zones(entry.get("failedZones"), failed_zones)
+    if worker_id:
+        harvested = entry.setdefault("harvested_workers", [])
+        if worker_id not in harvested:
+            harvested.append(worker_id)
+            entry["non_advancing_runs"] = int(entry.get("non_advancing_runs", 0)) + max(0, int(non_advancing_runs))
+    elif non_advancing_runs:
+        entry["non_advancing_runs"] = int(entry.get("non_advancing_runs", 0)) + max(0, int(non_advancing_runs))
+    return entry
+
+
+def shared_failed_zones(ledger, promo_key):
+    entry = (ledger.get("checkpoint_memory") or {}).get(promo_key) or {}
+    return list(entry.get("failedZones") or [])
+
+
+def harvest_mac_rewind_memory(ledger, latest_rev=""):
+    for client in MAC_POOL_ROOT.glob("mushroom-pool-*-client-*"):
+        m = re.match(r"^mushroom-pool-([0-9a-f]{7,40})-client-(\d+)$", client.name)
+        if not m or not client.is_dir():
+            continue
+        rev = m.group(1)
+        if latest_rev and rev != latest_rev:
+            with suppress(OSError):
+                (client / "stop-after-attempt").write_text(f"superseded by {latest_rev}\n", encoding="utf-8")
+        for mem_path in (client / "build/playtest-reports/promoted-seed").glob("campaign-checkpoint-*/rewind-memory.json"):
+            manifest_path = mem_path.with_name("restore.json")
+            if not manifest_path.is_file():
+                continue
+            with suppress(OSError, ValueError):
+                mem = json.loads(mem_path.read_text(encoding="utf-8"))
+                man = json.loads(manifest_path.read_text(encoding="utf-8"))
+                c = man.get("campaign") or {}
+                item_ids = {s.get("id") for s in (man.get("inventory") or {}).get("slots", []) if isinstance(s, dict)}
+                ms = milestone_for_campaign({
+                    "phase": c.get("phase"),
+                    "firstIronHome": bool(c.get("firstIronHome")),
+                    "earnedIronPickaxe": bool(c.get("earnedIronPickaxe")) or "minecraft:iron_pickaxe" in item_ids,
+                    "hasWaterBucket": bool(c.get("hasWaterBucket")) or "minecraft:water_bucket" in item_ids,
+                })
+                dog = man.get("dog") or c.get("dog")
+                zones = mem.get("failedZones") or []
+                if dog and ms and zones:
+                    # Check whether this worker never produced a higher checkpoint
+                    advanced = False
+                    for out_cp in (client / "build/playtest-reports").glob("expedition-survival.*/campaign-checkpoint-*/restore.json"):
+                        oj = json.loads(out_cp.read_text(encoding="utf-8"))
+                        oc = oj.get("campaign") or {}
+                        oids = {s.get("id") for s in (oj.get("inventory") or {}).get("slots", []) if isinstance(s, dict)}
+                        oms = milestone_for_campaign({
+                            "phase": oc.get("phase"),
+                            "firstIronHome": bool(oc.get("firstIronHome")),
+                            "earnedIronPickaxe": bool(oc.get("earnedIronPickaxe")) or "minecraft:iron_pickaxe" in oids,
+                            "hasWaterBucket": bool(oc.get("hasWaterBucket")) or "minecraft:water_bucket" in oids,
+                        })
+                        if MILESTONE_RANKS.get(oms, 0) > MILESTONE_RANKS.get(ms, 0):
+                            advanced = True
+                            break
+                    pid_file = client / "runner.pid"
+                    finished = not (pid_file.is_file() and is_pid_alive(int(pid_file.read_text().strip() or "0")))
+                    record_checkpoint_memory(
+                        ledger, f"{dog}:{ms}",
+                        failed_zones=zones,
+                        non_advancing_runs=1 if (finished and not advanced) else 0,
+                        worker_id=client.name if finished else None,
+                    )
+
+
+def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
+                               excluded_keys=(), tier="any", demote_after=4):
+    promotions = ledger.setdefault("promotions_by_revision", {}).setdefault(revision, {})
+    memory = ledger.get("checkpoint_memory") or {}
+    scored = []
+    best_by_dog_ms = {}
+    max_rank_by_dog = {}
+    for cp in checkpoints:
+        ms = milestone_for_campaign(cp)
+        rank = MILESTONE_RANKS.get(ms, 0)
+        if rank <= 0:
+            continue
+        max_rank_by_dog[cp["dog"]] = max(max_rank_by_dog.get(cp["dog"], 0), rank)
+        key = (cp["dog"], ms)
+        if key not in best_by_dog_ms or cp["mtime"] > best_by_dog_ms[key]["mtime"]:
+            cp_copy = dict(cp)
+            cp_copy["milestone"] = ms
+            cp_copy["rank"] = rank
+            best_by_dog_ms[key] = cp_copy
+
+    for cp in best_by_dog_ms.values():
+        rank = cp["rank"]
+        if tier == "frontier" and rank < 28:
+            continue
+        if tier == "mid" and not (10 <= rank < 28):
+            continue
+        promo_key = f"{cp['dog']}:{cp['milestone']}"
+        if promo_key in excluded_keys:
+            continue
+        count = int(promotions.get(promo_key, 0))
+        if count >= max_promos:
+            continue
+        stalled = int((memory.get(promo_key) or {}).get("non_advancing_runs", 0))
+        if max_rank_by_dog.get(cp["dog"], 0) > rank:
+            stalled = 0
+        effective_rank = rank - (12 * (stalled // demote_after) if demote_after > 0 else 0)
+        score = (effective_rank, -count, cp["mtime"])
+        scored.append((score, promo_key, count, cp))
+
+    if not scored:
+        return None, 0
+    scored.sort(key=lambda item: item[0], reverse=True)
+    _, promo_key, count, chosen = scored[0]
+    promotions[promo_key] = count + 1
+    return chosen, count
+
+
+def get_openrouter_key():
+    with suppress(OSError, subprocess.SubprocessError):
+        res = subprocess.run(
+            ["/usr/bin/security", "find-generic-password", "-a", Path.home().name, "-s", "mushroom-qa-openrouter", "-w"],
+            capture_output=True, text=True, check=True, timeout=6
+        )
+        val = res.stdout.strip()
+        if val:
+            return val
+    return None
+
+
+def make_seed(tag):
+    digest = hashlib.sha256(tag.encode("utf-8")).digest()[:8]
+    val = struct.unpack("<q", digest)[0]
+    return val if val != 0 else 1
+
+
+def launch_matched_windows_trial(trial, latest_revision, ledger, port, jev_key):
+    if not trial or not jev_key:
+        return None
+    revision = trial["revision"]
+    seed = str(trial["seed"])
+    if not re.fullmatch(r"[0-9a-f]{7,40}", revision) or not -(2 ** 63) <= int(seed) < 2 ** 63:
+        raise ValueError("Expected a pinned Git revision and a signed Minecraft seed")
+    trials = ledger.setdefault("matched_windows_trials", {})
+    trial_id = f"{revision}:{seed}"
+    if trial_id not in trials and revision != latest_revision:
+        return None
+    policies = trials.setdefault(trial_id, {})
+    for policy in ("rules", "jev"):
+        run = policies.setdefault(policy, {})
+        if run.get("confirmed"):
+            continue
+        # Use the same idempotent task name if registration was interrupted.
+        run.setdefault("port", port)
+        save_ledger(ledger)
+        launch = spawn_windows_client(revision, policy, run["port"], seed,
+                                      jev_key=jev_key, comparison=True)
+        run["confirmed"] = True
+        save_ledger(ledger)
+        return launch
+    return None
+
+
+def spawn_windows_client(revision, policy, port, seed, jev_key=None, promoted_cp=None, attempt_offset=0,
+                         *, comparison=False, shared_zones=()):
+    LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    mode_tag = f"ratchet-{promoted_cp['milestone']}" if promoted_cp else "fresh"
+    if comparison:
+        mode_tag = "matched-fresh"
+    log_path = LOG_DIR / f"win-{port}-{policy}-{mode_tag}-{revision}.log"
+
+    prep_lines = [
+        "$ErrorActionPreference = 'Stop'",
+        "$ProgressPreference = 'SilentlyContinue'",
+        "$qa = Join-Path $env:USERPROFILE 'MushroomQA'",
+        "$started = Join-Path $PSScriptRoot 'started'",
+        "try { [IO.File]::Open($started, 'CreateNew').Dispose() } catch [IO.IOException] {",
+        "    if (Test-Path -LiteralPath $started) { exit 0 }",
+        "    throw",
+        "}",
+        f"$work = Join-Path $qa 'expedition-{revision}-client-{port}'",
+        "if (!(Test-Path (Join-Path $work 'gradlew.bat'))) {",
+        "    New-Item -ItemType Directory -Force \"$work.pending\" | Out-Null",
+        f"    tar.exe -xf (Join-Path $qa 'expedition-{revision}.zip') -C \"$work.pending\"",
+        "    if ($LASTEXITCODE -ne 0) { throw 'Snapshot extraction failed' }",
+        "    Move-Item \"$work.pending\" $work",
+        "}",
+        "[IO.File]::WriteAllText((Join-Path $work 'pool-launch.pid'), [string]$PID)",
+        "$env:MUSHROOM_EXPEDITION_RATCHET_RETRIES = '1'",
+        "$env:MUSHROOM_EXPEDITION_MAX_RESTORES = '3'",
+        "$env:MUSHROOM_EXPEDITION_RATCHET_FALLBACK = '1'",
+    ]
+    if comparison:
+        if promoted_cp:
+            raise ValueError("A comparison run cannot start from a checkpoint")
+        prep_lines += [
+            "Remove-Item Env:MUSHROOM_EXPEDITION_RESTORE_MANIFEST -ErrorAction SilentlyContinue",
+            "Remove-Item Env:MUSHROOM_EXPEDITION_REWIND_MEMORY -ErrorAction SilentlyContinue",
+            "$env:MUSHROOM_EXPEDITION_CHECKPOINT_CHILD = '1'",
+        ]
+    if policy == "jev" and jev_key:
+        prep_lines.extend([
+            "Add-Type -AssemblyName System.Security",
+            "$secretFile = Join-Path $PSScriptRoot 'credential.dpapi'",
+            "$secret = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($secretFile), $null, 'LocalMachine')",
+            "Remove-Item -LiteralPath $secretFile",
+            "$env:OPENROUTER_API_KEY = [Text.Encoding]::UTF8.GetString($secret)",
+            "[Array]::Clear($secret, 0, $secret.Length)",
+        ])
+        stdin_bytes = (jev_key + "\n").encode("utf-8")
+    else:
+        stdin_bytes = b""
+
+    if promoted_cp:
+        src_dir_escaped = promoted_cp["dir"].replace("'", "''")
+        cp_name_escaped = promoted_cp["name"].replace("'", "''")
+        seed_val = promoted_cp["seed"]
+        prep_lines.extend([
+            f"$srcCp = '{src_dir_escaped}'",
+            f"$dstCp = Join-Path $work 'build\\playtest-reports\\promoted-seed\\{cp_name_escaped}'",
+            "New-Item -ItemType Directory -Force $dstCp | Out-Null",
+            "& robocopy.exe $srcCp $dstCp /E /XF session.lock /R:1 /W:1 /NJH /NJS /NFL /NDL /NP | Out-Null",
+            "if ($LASTEXITCODE -ge 8) { throw \"Checkpoint robocopy failed ($LASTEXITCODE)\" }",
+            "$manifestPath = Join-Path $dstCp 'restore.json'",
+            "$manifestObj = Get-Content -Raw $manifestPath | ConvertFrom-Json",
+            "$manifestObj.source = (Join-Path $dstCp 'world')",
+            "[IO.File]::WriteAllText($manifestPath, ($manifestObj | ConvertTo-Json -Depth 12 -Compress))",
+            "$memPath = Join-Path $dstCp 'rewind-memory.json'",
+            f"$seededZones = ConvertFrom-Json '{json.dumps(list(shared_zones or []), separators=(',', ':'))}'",
+            "$failedZones = @($seededZones)",
+            "if (Test-Path $memPath) { try { $oldMem = Get-Content -Raw $memPath | ConvertFrom-Json; if ($oldMem.failedZones) { $failedZones += @($oldMem.failedZones) } } catch {} }",
+            f"$newMem = @{{ attempts = {int(attempt_offset)}; failedZones = @($failedZones | Select-Object -Last 24) }} | ConvertTo-Json -Depth 6 -Compress",
+            "[IO.File]::WriteAllText($memPath, $newMem)",
+            "$env:MUSHROOM_EXPEDITION_RESTORE_MANIFEST = $manifestPath",
+            f"$env:MUSHROOM_EXPEDITION_REWIND_ATTEMPT = '{int(attempt_offset)}'",
+            "$env:MUSHROOM_EXPEDITION_REWIND_MEMORY = $memPath",
+        ])
+    else:
+        seed_val = str(seed)
+
+    prep_lines.extend([
+        "$p = Join-Path $qa 'run-native-qa.ps1'",
+        "Set-Location -LiteralPath $work",
+        f'Write-Output "Windows worker PID=$PID port={port} mode={mode_tag}"',
+        f"& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $p -Revision '{revision}' -Stage 'expedition' -Policy '{policy}' -Port {port} -Seed '{seed_val}'",
+        "exit $LASTEXITCODE",
+    ])
+    worker_script = base64.b64encode(("\n".join(prep_lines) + "\n").encode("utf-8")).decode("ascii")
+    task = f"MushroomQA-Pool-{port}"
+    registration = f"""
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$qa = Join-Path $env:USERPROFILE 'MushroomQA'
+$taskName = '{task}'
+$job = Join-Path $qa "pool-jobs\\$taskName"
+if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {{
+    if ({'$true' if comparison else '$false'}) {{
+        $existing = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $job 'worker.ps1')))
+        if ($existing -cne '{worker_script}') {{ throw "$taskName belongs to a different launch" }}
+    }}
+    Write-Output "$taskName already registered"
+    exit 0
+}}
+New-Item -ItemType Directory -Path $job -Force | Out-Null
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+& icacls.exe $job /inheritance:r /grant:r ("*{{0}}:(OI)(CI)F" -f $sid) "*S-1-5-18:(OI)(CI)F" | Out-Null
+if ($LASTEXITCODE -ne 0) {{ throw 'Could not secure the QA task directory' }}
+{("$secret = [Console]::In.ReadToEnd().Trim()" if stdin_bytes else "$secret = ''")}
+if ($secret) {{
+    Add-Type -AssemblyName System.Security
+    $protected = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($secret), $null, 'LocalMachine')
+    [IO.File]::WriteAllBytes((Join-Path $job 'credential.dpapi'), $protected)
+}}
+$path = Join-Path $job 'worker.ps1'
+[IO.File]::WriteAllBytes($path, [Convert]::FromBase64String('{worker_script}'))
+$runner = '& "' + $path + '" *>> "' + (Join-Path $job 'worker.log') + '"; exit $LASTEXITCODE'
+$encodedRunner = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($runner))
+$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Argument "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -EncodedCommand $encodedRunner" -WorkingDirectory $job
+$principal = New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\\$env:USERNAME" -LogonType S4U -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 12) -MultipleInstances IgnoreNew -StartWhenAvailable
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1)
+Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings -Trigger $trigger | Out-Null
+Start-ScheduledTask -TaskName $taskName
+Write-Output "$taskName submitted. Windows log is in $job\\worker.log"
+"""
+    bootstrap = ("$line = [Console]::In.ReadLine()\n"
+                 "& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))))")
+    encoded = base64.b64encode(bootstrap.encode("utf-16le")).decode("ascii")
+    full_cmd = [*ssh_base_cmd(), "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
+
+    # Only submission runs under OpenSSH. Task Scheduler owns the game and launcher.
+    with log_path.open("ab") as out:
+        proc = subprocess.Popen(
+            full_cmd, stdin=subprocess.PIPE,
+            stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+    with proc.stdin:
+        proc.stdin.write(base64.b64encode(registration.encode("utf-8")) + b"\n" + stdin_bytes)
+    if comparison and proc.wait(timeout=18) != 0:
+        raise OSError(f"Could not register {task}; see {log_path}")
+    return {
+        "host": "windows",
+        "port": port,
+        "policy": policy,
+        "mode": mode_tag,
+        "attempt_offset": attempt_offset if promoted_cp else 0,
+        "seed": seed_val,
+        "revision": revision,
+        "source_checkpoint": promoted_cp["dir"] if promoted_cp else None,
+        "log": str(log_path),
+        "task": task,
+    }
+
+
+def launch_priority_mac_checkpoint(request, latest_revision, checkpoints, ledger, port):
+    if not request or request["revision"] != latest_revision:
+        return None
+    name = request["name"]
+    checkpoint = next((cp for cp in checkpoints if cp["name"] == name), None)
+    if checkpoint is None:
+        return None
+    key = f"{latest_revision}:{name}"
+    dispatched = ledger.setdefault("priority_mac_checkpoints", {})
+    if key in dispatched:
+        return None
+    selected = {**checkpoint, "milestone": milestone_for_campaign(checkpoint)}
+    launch = spawn_mac_client(latest_revision, "rules", port, selected["seed"], promoted_cp=selected)
+    dispatched[key] = port
+    save_ledger(ledger)
+    return launch
+
+
+def spawn_mac_client(revision, policy, port, seed, jev_key=None, promoted_cp=None, attempt_offset=0,
+                     *, shared_zones=()):
+    LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    mode_tag = f"ratchet-{promoted_cp['milestone']}" if promoted_cp else "fresh"
+    log_path = LOG_DIR / f"mac-{port}-{policy}-{mode_tag}-{revision}.log"
+
+    work = (MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{port}").resolve()
+    zip_path = MAC_RUNTIME / f"expedition-{revision}.zip"
+    jar_candidates = sorted(MAC_RUNTIME.glob("mc-agent-mcp-*.jar"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if not jar_candidates:
+        raise FileNotFoundError(f"Missing mc-agent-mcp jar in {MAC_RUNTIME}")
+    jar_path = jar_candidates[0].resolve()
+
+    if not (work / "gradlew").is_file():
+        pending = MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{port}.pending"
+        shutil.rmtree(pending, ignore_errors=True)
+        pending.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["/usr/bin/unzip", "-q", str(zip_path), "-d", str(pending)], check=True, timeout=25)
+        for rel in ("gradlew", "scripts/run-mushroom-java-survival.sh"):
+            target = pending / rel
+            if target.is_file():
+                target.chmod(target.stat().st_mode | 0o111)
+        pending.rename(work)
+        work = work.resolve()
+
+    env = {
+        "HOME": str(Path.home()),
+        "USER": Path.home().name,
+        "JAVA_HOME": str((MAC_RUNTIME / "jdk21/Contents/Home").resolve()),
+        "GRADLE_USER_HOME": str((MAC_RUNTIME / "gradle").resolve()),
+        "GRADLE_OPTS": "-Dorg.gradle.daemon=false",
+        "PATH": f"{(MAC_RUNTIME / 'jdk21/Contents/Home/bin').resolve()}:{(MAC_RUNTIME / 'bin').resolve()}:/usr/bin:/bin:/usr/sbin:/sbin",
+        "MUSHROOM_EXPEDITION_NODE": str((MAC_RUNTIME / "bin/node").resolve()),
+        "MUSHROOM_EXPEDITION_REVISION": revision,
+        "MUSHROOM_EXPEDITION_CLIENT_FPS": "120",
+        "MUSHROOM_EXPEDITION_STAGE": "expedition",
+        "MUSHROOM_EXPEDITION_CHECKPOINTS": "1",
+        "MUSHROOM_EXPEDITION_SPAWN_RADIUS": "0",
+        "MUSHROOM_EXPEDITION_BRIDGE_PORT": str(port),
+        "MUSHROOM_EXPEDITION_POLICY": policy,
+        "MUSHROOM_EXPEDITION_RATCHET_RETRIES": "1",
+        "MUSHROOM_EXPEDITION_MAX_RESTORES": "3",
+        "MUSHROOM_EXPEDITION_RATCHET_FALLBACK": "1",
+    }
+    if policy == "jev" and jev_key:
+        env["OPENROUTER_API_KEY"] = jev_key
+
+    if promoted_cp:
+        src_cp = Path(promoted_cp["dir"]).resolve()
+        dst_cp = (work / "build/playtest-reports/promoted-seed" / promoted_cp["name"])
+        shutil.rmtree(dst_cp, ignore_errors=True)
+        dst_cp.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src_cp, dst_cp, ignore=shutil.ignore_patterns("session.lock"))
+        dst_cp = dst_cp.resolve()
+
+        manifest_path = dst_cp / "restore.json"
+        manifest_obj = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest_obj["source"] = str((dst_cp / "world").resolve())
+        manifest_path.write_text(json.dumps(manifest_obj, separators=(",", ":")), encoding="utf-8")
+
+        mem_path = dst_cp / "rewind-memory.json"
+        failed_zones = list(shared_zones or [])
+        if mem_path.is_file():
+            with suppress(OSError, ValueError):
+                old_mem = json.loads(mem_path.read_text(encoding="utf-8"))
+                if isinstance(old_mem.get("failedZones"), list):
+                    failed_zones = dedupe_zones(failed_zones, old_mem["failedZones"])
+        mem_path.write_text(
+            json.dumps({"attempts": int(attempt_offset), "failedZones": failed_zones}, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        seed_val = str(promoted_cp["seed"])
+        env["MUSHROOM_EXPEDITION_RESTORE_MANIFEST"] = str(manifest_path)
+        env["MUSHROOM_EXPEDITION_REWIND_ATTEMPT"] = str(int(attempt_offset))
+        env["MUSHROOM_EXPEDITION_REWIND_MEMORY"] = str(mem_path)
+    else:
+        seed_val = str(seed)
+
+    env["MUSHROOM_EXPEDITION_SEED"] = seed_val
+
+    with log_path.open("ab") as out:
+        proc = subprocess.Popen(
+            ["/bin/sh", "scripts/run-mushroom-java-survival.sh", str(jar_path)],
+            cwd=str(work),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    (work / "runner.pid").write_text(f"{proc.pid}\n", encoding="utf-8")
+    return {
+        "host": "mac",
+        "pid": proc.pid,
+        "port": port,
+        "policy": policy,
+        "mode": mode_tag,
+        "attempt_offset": attempt_offset if promoted_cp else 0,
+        "seed": seed_val,
+        "revision": revision,
+        "source_checkpoint": promoted_cp["dir"] if promoted_cp else None,
+        "log": str(log_path),
+    }
+
+
+def refresh_windows_checkpoint():
+    with suppress(OSError, ValueError, subprocess.SubprocessError):
+        reporter = (BEAST_DIR / "worker-report.ps1").read_text(encoding="utf-8")
+        quests_path = MULTIVERSE_DIR / "windows_quests.ps1"
+        if quests_path.is_file():
+            quests = quests_path.read_text(encoding="utf-8")
+            script = "$includeTimeline = $false\n$worker = & {\n" + reporter + "\n} | ConvertFrom-Json\n" + quests
+        else:
+            script = reporter
+        res = subprocess.run(
+            ["/usr/bin/python3", str(SSH_HELPER)],
+            input=script, text=True, capture_output=True, timeout=18, check=True
+        )
+        data = json.loads(res.stdout)
+        if WIN_CHECKPOINT.is_file():
+            with suppress(OSError, ValueError):
+                old = json.loads(WIN_CHECKPOINT.read_text(encoding="utf-8"))
+                for k in ("seed_selection", "scale_measurements"):
+                    if k in old and k not in data:
+                        data[k] = old[k]
+        data["observed_at_utc"] = datetime.now(timezone.utc).isoformat()
+        tmp = WIN_CHECKPOINT.with_suffix(".json.pending")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        tmp.replace(WIN_CHECKPOINT)
+
+
+def observe_host(inspect, cfg):
+    try:
+        return inspect(cfg)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return {"inspection_error": type(error).__name__}
+
+
+def main():
+    os.umask(0o077)
+    BEAST_DIR.mkdir(parents=True, exist_ok=True)
+    with LOCK_PATH.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Pool supervisor already running; skipping tick.")
+            return
+
+        cfg = load_config()
+        if not cfg.get("enabled", True):
+            print("Pool supervisor disabled in pool-config.json.")
+            return
+
+        ledger = load_ledger()
+        mac = observe_host(inspect_and_reap_mac, cfg)
+        win = observe_host(inspect_and_reap_windows, cfg)
+        win_checkpoints = win.get("checkpoints") or []
+        mac_checkpoints = mac.get("checkpoints") or []
+        harvest_mac_rewind_memory(ledger, mac.get("latest_revision") or "")
+        synced = []
+        if "inspection_error" not in win and "inspection_error" not in mac:
+            with suppress(OSError, ValueError, subprocess.SubprocessError):
+                synced = sync_frontier_across_machines(win_checkpoints, mac_checkpoints)
+
+        launched = []
+        max_promos = int(cfg.get("max_promotions_per_checkpoint", 8))
+        excluded_promotions = set(cfg.get("excluded_promotion_keys", []))
+        jev_key = get_openrouter_key()
+
+        # 1. Windows worker pool ramp & frontier ratcheting
+        win_target = int(cfg.get("windows_target_active", 7))
+        win_ratchet_target = int(cfg.get("ratchet_slots", 5))
+        win_max_starting = int(cfg.get("windows_max_starting", 2))
+        win_max_per_tick = int(cfg.get("windows_max_launches_per_tick", 2))
+        win_min_free = float(cfg.get("windows_min_free_gib", 6.5))
+        win_min_commit = float(cfg.get("windows_min_commit_headroom_gib", 3.2))
+
+        win_in_flight = win.get("active_count", 0) + win.get("starting_count", 0)
+        win_ratchet_live = int(win.get("ratchet_live", 0))
+        win_rev = win.get("latest_revision") or ""
+
+        if (
+            win_rev
+            and win["free_gib"] >= win_min_free
+            and win["commit_headroom_gib"] >= win_min_commit
+            and win["starting_count"] < win_max_starting
+            and win_in_flight < win_target
+        ):
+            slots = min(win_max_per_tick, win_target - win_in_flight, win_max_starting - win["starting_count"])
+            mem_slots = max(0, int(min(win["free_gib"] - win_min_free,
+                                       win["commit_headroom_gib"] - win_min_commit) // 2.2))
+            slots = min(slots, mem_slots)
+            next_port = int(win["next_port"])
+            pair_seed = make_seed(f"win-pool-{win_rev}-{next_port}-{int(time.time())}")
+
+            paired = launch_matched_windows_trial(
+                cfg.get("windows_matched_trial"), win_rev, ledger, next_port, jev_key,
+            ) if slots else None
+            if paired:
+                launched.append(paired)
+
+            for idx in range(0 if paired else slots):
+                port = next_port + idx
+                policy = "rules" if (port % 2 == 0) else ("jev" if jev_key else "rules")
+                want_ratchet = (win_ratchet_live < win_ratchet_target) and bool(win_checkpoints)
+                promoted_cp = None
+                attempt_offset = 0
+                if want_ratchet:
+                    preferred_tier = "frontier" if win_ratchet_live < max(1, win_ratchet_target - 3) else "mid"
+                    promoted_cp, attempt_offset = select_frontier_checkpoint(
+                        win_checkpoints, ledger, max_promos, win_rev,
+                        excluded_keys=excluded_promotions, tier=preferred_tier,
+                    )
+                    if not promoted_cp:
+                        promoted_cp, attempt_offset = select_frontier_checkpoint(
+                            win_checkpoints, ledger, max_promos, win_rev,
+                            excluded_keys=excluded_promotions, tier="any",
+                        )
+                    if promoted_cp:
+                        win_ratchet_live += 1
+
+                if promoted_cp:
+                    promo_key = f"{promoted_cp['dog']}:{promoted_cp['milestone']}"
+                    launched.append(
+                        spawn_windows_client(
+                            win_rev, policy, port, promoted_cp["seed"],
+                            jev_key=jev_key, promoted_cp=promoted_cp, attempt_offset=attempt_offset,
+                            shared_zones=shared_failed_zones(ledger, promo_key),
+                        )
+                    )
+                else:
+                    ledger["fresh_counter"] = int(ledger.get("fresh_counter", 0)) + 1
+                    seed = pair_seed if slots == 2 else make_seed(f"win-single-{win_rev}-{port}-{int(time.time())}")
+                    launched.append(spawn_windows_client(win_rev, policy, port, seed, jev_key=jev_key))
+
+        # 2. Mac worker pool ramp & frontier ratcheting
+        mac_target = int(cfg.get("mac_target_active", 2))
+        mac_ratchet_target = int(cfg.get("mac_ratchet_slots", 2))
+        mac_max_starting = int(cfg.get("mac_max_starting", 2))
+        mac_max_per_tick = int(cfg.get("mac_max_launches_per_tick", 2))
+        mac_min_avail = float(cfg.get("mac_min_avail_gib", 5.5))
+
+        mac_in_flight = mac.get("active_count", 0) + mac.get("starting_count", 0)
+        mac_ratchet_live = int(mac.get("ratchet_live", 0))
+        mac_rev = mac.get("latest_revision") or ""
+
+        if (
+            mac_rev
+            and mac["avail_gib"] >= mac_min_avail
+            and mac["memory_pressure"] <= 1
+            and mac["starting_count"] < mac_max_starting
+            and mac_in_flight < mac_target
+        ):
+            slots = min(mac_max_per_tick, mac_target - mac_in_flight, mac_max_starting - mac["starting_count"])
+            mem_slots = max(0, int((mac["avail_gib"] - mac_min_avail) // 2.5))
+            slots = min(slots, mem_slots)
+            next_port = int(mac["next_port"])
+            pair_seed = make_seed(f"mac-pool-{mac_rev}-{next_port}-{int(time.time())}")
+
+            priority = launch_priority_mac_checkpoint(
+                cfg.get("mac_priority_checkpoint_once"), mac_rev, mac_checkpoints, ledger, next_port,
+            ) if slots else None
+            if priority:
+                launched.append(priority)
+                mac_ratchet_live += 1
+
+            for idx in range(int(bool(priority)), slots):
+                port = next_port + idx
+                policy = "rules" if (port % 2 == 0) else ("jev" if jev_key else "rules")
+                want_ratchet = (mac_ratchet_live < mac_ratchet_target) and bool(mac_checkpoints)
+                promoted_cp = None
+                attempt_offset = 0
+                if want_ratchet:
+                    preferred_tier = "frontier" if mac_ratchet_live == 0 else "mid"
+                    promoted_cp, attempt_offset = select_frontier_checkpoint(
+                        mac_checkpoints, ledger, max_promos, mac_rev,
+                        excluded_keys=excluded_promotions, tier=preferred_tier,
+                    )
+                    if not promoted_cp:
+                        promoted_cp, attempt_offset = select_frontier_checkpoint(
+                            mac_checkpoints, ledger, max_promos, mac_rev,
+                            excluded_keys=excluded_promotions, tier="any",
+                        )
+                    if promoted_cp:
+                        mac_ratchet_live += 1
+
+                if promoted_cp:
+                    promo_key = f"{promoted_cp['dog']}:{promoted_cp['milestone']}"
+                    launched.append(
+                        spawn_mac_client(
+                            mac_rev, policy, port, promoted_cp["seed"],
+                            jev_key=jev_key, promoted_cp=promoted_cp, attempt_offset=attempt_offset,
+                            shared_zones=shared_failed_zones(ledger, promo_key),
+                        )
+                    )
+                else:
+                    ledger["fresh_counter"] = int(ledger.get("fresh_counter", 0)) + 1
+                    seed = pair_seed if slots == 2 else make_seed(f"mac-single-{mac_rev}-{port}-{int(time.time())}")
+                    launched.append(spawn_mac_client(mac_rev, policy, port, seed, jev_key=jev_key))
+
+        save_ledger(ledger)
+        if "inspection_error" not in win:
+            refresh_windows_checkpoint()
+
+        all_cps = [*win_checkpoints, *mac_checkpoints]
+        best_cp, _ = top_checkpoint(all_cps)
+        top_ms = None
+        if best_cp:
+            top_ms = {"milestone": milestone_for_campaign(best_cp), "seed": best_cp["seed"], "dir": best_cp["dir"]}
+
+        summary = {
+            "at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "mac": {k: v for k, v in mac.items() if k != "checkpoints"},
+            "windows": {k: v for k, v in win.items() if k != "checkpoints"},
+            "synced_frontiers": synced,
+            "checkpoint_pool_size": len(win_checkpoints) + len(mac_checkpoints),
+            "frontier_checkpoint": top_ms,
+            "launched": launched,
+        }
+        state_pending = STATE_PATH.with_suffix(".json.pending")
+        state_pending.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        state_pending.replace(STATE_PATH)
+        print(json.dumps(summary))
+
+
+if __name__ == "__main__":
+    main()
