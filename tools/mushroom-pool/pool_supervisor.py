@@ -387,9 +387,9 @@ foreach ($p in (Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue
     $null = $listeners.Add([int]$p)
 }}
 $procPorts = [System.Collections.Generic.HashSet[int]]::new()
-$procIds = [System.Collections.Generic.HashSet[int]]::new()
+$procStarts = @{{}}
 foreach ($proc in (Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='cmd.exe' OR Name='java.exe' OR Name='node.exe'" -ErrorAction SilentlyContinue)) {{
-    $null = $procIds.Add([int]$proc.ProcessId)
+    if ($proc.CreationDate) {{ $procStarts[[int]$proc.ProcessId] = $proc.CreationDate.ToUniversalTime() }}
     $cl = [string]$proc.CommandLine
     if ($cl -match 'expedition-[a-fA-F0-9]+-client-(?<p>[0-9]+)' -or $cl -match '-Port\\s+(?<p>[0-9]+)') {{
         $null = $procPorts.Add([int]$Matches.p)
@@ -437,10 +437,14 @@ foreach ($item in Get-ChildItem $qa -Directory -Filter 'expedition-*-client-*') 
     $listening = $listeners.Contains($port)
     $hasProc = $procPorts.Contains($port) -or $isScheduled
     $bootstrap = Join-Path $item.FullName 'pool-launch.pid'
-    $hasBootstrap = Test-Path -LiteralPath $bootstrap
+    $bootstrapMarker = Get-Item -LiteralPath $bootstrap -ErrorAction SilentlyContinue
+    $hasBootstrap = [bool]$bootstrapMarker
     $bootstrapPid = 0
-    if ($hasBootstrap -and [int]::TryParse((Get-Content -Raw -LiteralPath $bootstrap), [ref]$bootstrapPid)) {{
-        $hasProc = $hasProc -or $procIds.Contains($bootstrapPid)
+    if ($hasBootstrap -and [int]::TryParse((Get-Content -Raw -LiteralPath $bootstrap), [ref]$bootstrapPid) -and
+        $procStarts.ContainsKey($bootstrapPid)) {{
+        # A recycled PID can belong to a different QA client and indefinitely
+        # consume a startup slot. The bootstrap must predate its own marker.
+        $hasProc = $hasProc -or ($procStarts[$bootstrapPid] -le $bootstrapMarker.LastWriteTimeUtc)
     }}
     if (!$report) {{
         $legacyDetachedLaunch = (Test-Path (Join-Path $item.FullName 'pool-worker.log')) -and
