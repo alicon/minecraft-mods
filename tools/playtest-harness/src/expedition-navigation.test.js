@@ -4972,6 +4972,41 @@ test('a failed quarry meal search retries for the healthy original dog and stays
   assert.equal(await tryMeal(), undefined);
 });
 
+test('a quarry meal check waits for the last scouting step to settle before deferring care', async () => {
+  const { prepareQuarryCareMeal } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 12, distance: 3.8, pos: [246.59, 65, 28.45] };
+  const owner = { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+    health: 20, timeOfDay: 14_133, gameTime: 26_802, position: { x: 246.47, y: 65, z: 24.87 }, threats: [] };
+  for (const inWater of [false, true]) {
+    let searchFinished = false;
+    let checks = 0;
+    const action = async (name, args) => {
+      if (name === 'observe') {
+        if (!searchFinished) return owner;
+        if (++checks === 1) return { ...owner, onGround: false };
+        return { ...owner, gameTime: 26_807, onGround: !inWater, inWater };
+      }
+      if (name === 'get_inventory') return { slots: [] };
+      if (name === 'get_entities') {
+        // No sighting ends the forage, then the dog comes back into view.
+        if (args.radius === 12) {
+          searchFinished = true;
+          return { entities: [] };
+        }
+        return { entities: [dog] };
+      }
+      assert.fail(name);
+    };
+    const options = { companionUuid: dog.uuid };
+    if (inWater) {
+      await assert.rejects(prepareQuarryCareMeal(action, options, true), /Could not gather a meal/);
+    } else {
+      assert.equal(await prepareQuarryCareMeal(action, options, true), 27_407);
+    }
+    assert.equal(checks, 2);
+  }
+});
+
 test('an injured owner brings the healthy original dog back to camp instead of foraging at night', async () => {
   const { prepareQuarryCareMeal } = await import('./expedition-home.mjs');
   const owner = { inWorld: true, onGround: true, dimension: 'minecraft:overworld',

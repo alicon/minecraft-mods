@@ -1739,7 +1739,12 @@ export async function prepareQuarryCareMeal(action, companionForage, alreadyFed,
   }
   if (await forageExpeditionMeal(action, companionForage)) return;
   if (alreadyFed) {
-    const player = await action('observe');
+    let player = await action('observe');
+    if (player?.onGround === false && !player.inWater && !player.onFire && player.health >= 14) {
+      // The final dry-route step can report a player still in the air.
+      await setTimeout(250);
+      player = await action('observe');
+    }
     if (player?.health >= 14 && Number.isInteger(player.gameTime)
         && await safeRoutineMealDelay(action, player, companionUuid)) return player.gameTime + 600;
     if (campBed && player?.health >= 14 && player.dimension === 'minecraft:overworld'
