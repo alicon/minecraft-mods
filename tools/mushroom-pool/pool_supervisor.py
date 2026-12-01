@@ -794,57 +794,16 @@ def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
     return chosen, count
 
 
-def get_openrouter_key():
-    with suppress(OSError, subprocess.SubprocessError):
-        res = subprocess.run(
-            ["/usr/bin/security", "find-generic-password", "-a", Path.home().name, "-s", "mushroom-qa-openrouter", "-w"],
-            capture_output=True, text=True, check=True, timeout=6
-        )
-        val = res.stdout.strip()
-        if val:
-            return val
-    return None
-
-
 def make_seed(tag):
     digest = hashlib.sha256(tag.encode("utf-8")).digest()[:8]
     val = struct.unpack("<q", digest)[0]
     return val if val != 0 else 1
 
 
-def launch_matched_windows_trial(trial, latest_revision, ledger, port, jev_key):
-    if not trial or not jev_key:
-        return None
-    revision = trial["revision"]
-    seed = str(trial["seed"])
-    if not re.fullmatch(r"[0-9a-f]{7,40}", revision) or not -(2 ** 63) <= int(seed) < 2 ** 63:
-        raise ValueError("Expected a pinned Git revision and a signed Minecraft seed")
-    trials = ledger.setdefault("matched_windows_trials", {})
-    trial_id = f"{revision}:{seed}"
-    if trial_id not in trials and revision != latest_revision:
-        return None
-    policies = trials.setdefault(trial_id, {})
-    for policy in ("rules", "jev"):
-        run = policies.setdefault(policy, {})
-        if run.get("confirmed"):
-            continue
-        # Use the same idempotent task name if registration was interrupted.
-        run.setdefault("port", port)
-        save_ledger(ledger)
-        launch = spawn_windows_client(revision, policy, run["port"], seed,
-                                      jev_key=jev_key, comparison=True)
-        run["confirmed"] = True
-        save_ledger(ledger)
-        return launch
-    return None
-
-
-def spawn_windows_client(revision, policy, port, seed, jev_key=None, promoted_cp=None, attempt_offset=0,
-                         *, comparison=False, shared_zones=()):
+def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
+                         *, shared_zones=()):
     LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     mode_tag = f"ratchet-{promoted_cp['milestone']}" if promoted_cp else "fresh"
-    if comparison:
-        mode_tag = "matched-fresh"
     log_path = LOG_DIR / f"win-{port}-{policy}-{mode_tag}-{revision}.log"
 
     prep_lines = [
@@ -868,27 +827,6 @@ def spawn_windows_client(revision, policy, port, seed, jev_key=None, promoted_cp
         "$env:MUSHROOM_EXPEDITION_MAX_RESTORES = '3'",
         "$env:MUSHROOM_EXPEDITION_RATCHET_FALLBACK = '1'",
     ]
-    if comparison:
-        if promoted_cp:
-            raise ValueError("A comparison run cannot start from a checkpoint")
-        prep_lines += [
-            "Remove-Item Env:MUSHROOM_EXPEDITION_RESTORE_MANIFEST -ErrorAction SilentlyContinue",
-            "Remove-Item Env:MUSHROOM_EXPEDITION_REWIND_MEMORY -ErrorAction SilentlyContinue",
-            "$env:MUSHROOM_EXPEDITION_CHECKPOINT_CHILD = '1'",
-        ]
-    if policy == "jev" and jev_key:
-        prep_lines.extend([
-            "Add-Type -AssemblyName System.Security",
-            "$secretFile = Join-Path $PSScriptRoot 'credential.dpapi'",
-            "$secret = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($secretFile), $null, 'LocalMachine')",
-            "Remove-Item -LiteralPath $secretFile",
-            "$env:OPENROUTER_API_KEY = [Text.Encoding]::UTF8.GetString($secret)",
-            "[Array]::Clear($secret, 0, $secret.Length)",
-        ])
-        stdin_bytes = (jev_key + "\n").encode("utf-8")
-    else:
-        stdin_bytes = b""
-
     if promoted_cp:
         src_dir_escaped = promoted_cp["dir"].replace("'", "''")
         cp_name_escaped = promoted_cp["name"].replace("'", "''")
@@ -932,10 +870,6 @@ $qa = Join-Path $env:USERPROFILE 'MushroomQA'
 $taskName = '{task}'
 $job = Join-Path $qa "pool-jobs\\$taskName"
 if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {{
-    if ({'$true' if comparison else '$false'}) {{
-        $existing = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $job 'worker.ps1')))
-        if ($existing -cne '{worker_script}') {{ throw "$taskName belongs to a different launch" }}
-    }}
     Write-Output "$taskName already registered"
     exit 0
 }}
@@ -943,12 +877,6 @@ New-Item -ItemType Directory -Path $job -Force | Out-Null
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 & icacls.exe $job /inheritance:r /grant:r ("*{{0}}:(OI)(CI)F" -f $sid) "*S-1-5-18:(OI)(CI)F" | Out-Null
 if ($LASTEXITCODE -ne 0) {{ throw 'Could not secure the QA task directory' }}
-{("$secret = [Console]::In.ReadToEnd().Trim()" if stdin_bytes else "$secret = ''")}
-if ($secret) {{
-    Add-Type -AssemblyName System.Security
-    $protected = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($secret), $null, 'LocalMachine')
-    [IO.File]::WriteAllBytes((Join-Path $job 'credential.dpapi'), $protected)
-}}
 $path = Join-Path $job 'worker.ps1'
 [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String('{worker_script}'))
 $runner = '& "' + $path + '" *>> "' + (Join-Path $job 'worker.log') + '"; exit $LASTEXITCODE'
@@ -973,9 +901,7 @@ Write-Output "$taskName submitted. Windows log is in $job\\worker.log"
             stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
         )
     with proc.stdin:
-        proc.stdin.write(base64.b64encode(registration.encode("utf-8")) + b"\n" + stdin_bytes)
-    if comparison and proc.wait(timeout=18) != 0:
-        raise OSError(f"Could not register {task}; see {log_path}")
+        proc.stdin.write(base64.b64encode(registration.encode("utf-8")) + b"\n")
     return {
         "host": "windows",
         "port": port,
@@ -1008,7 +934,7 @@ def launch_priority_mac_checkpoint(request, latest_revision, checkpoints, ledger
     return launch
 
 
-def spawn_mac_client(revision, policy, port, seed, jev_key=None, promoted_cp=None, attempt_offset=0,
+def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
                      *, shared_zones=()):
     LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     mode_tag = f"ratchet-{promoted_cp['milestone']}" if promoted_cp else "fresh"
@@ -1052,8 +978,6 @@ def spawn_mac_client(revision, policy, port, seed, jev_key=None, promoted_cp=Non
         "MUSHROOM_EXPEDITION_MAX_RESTORES": "3",
         "MUSHROOM_EXPEDITION_RATCHET_FALLBACK": "1",
     }
-    if policy == "jev" and jev_key:
-        env["OPENROUTER_API_KEY"] = jev_key
 
     if promoted_cp:
         src_cp = Path(promoted_cp["dir"]).resolve()
@@ -1175,7 +1099,6 @@ def main():
         launched = []
         max_promos = int(cfg.get("max_promotions_per_checkpoint", 8))
         excluded_promotions = set(cfg.get("excluded_promotion_keys", []))
-        jev_key = get_openrouter_key()
 
         # 1. Windows worker pool ramp & frontier ratcheting
         win_target = int(cfg.get("windows_target_active", 7))
@@ -1201,17 +1124,8 @@ def main():
                                        win["commit_headroom_gib"] - win_min_commit) // 2.2))
             slots = min(slots, mem_slots)
             next_port = int(win["next_port"])
-            pair_seed = make_seed(f"win-pool-{win_rev}-{next_port}-{int(time.time())}")
-
-            paired = launch_matched_windows_trial(
-                cfg.get("windows_matched_trial"), win_rev, ledger, next_port, jev_key,
-            ) if slots else None
-            if paired:
-                launched.append(paired)
-
-            for idx in range(0 if paired else slots):
+            for idx in range(slots):
                 port = next_port + idx
-                policy = "rules" if (port % 2 == 0) else ("jev" if jev_key else "rules")
                 want_ratchet = (win_ratchet_live < win_ratchet_target) and bool(win_checkpoints)
                 promoted_cp = None
                 attempt_offset = 0
@@ -1233,15 +1147,15 @@ def main():
                     promo_key = f"{promoted_cp['dog']}:{promoted_cp['milestone']}"
                     launched.append(
                         spawn_windows_client(
-                            win_rev, policy, port, promoted_cp["seed"],
-                            jev_key=jev_key, promoted_cp=promoted_cp, attempt_offset=attempt_offset,
+                            win_rev, "rules", port, promoted_cp["seed"],
+                            promoted_cp=promoted_cp, attempt_offset=attempt_offset,
                             shared_zones=shared_failed_zones(ledger, promo_key),
                         )
                     )
                 else:
                     ledger["fresh_counter"] = int(ledger.get("fresh_counter", 0)) + 1
-                    seed = pair_seed if slots == 2 else make_seed(f"win-single-{win_rev}-{port}-{int(time.time())}")
-                    launched.append(spawn_windows_client(win_rev, policy, port, seed, jev_key=jev_key))
+                    seed = make_seed(f"win-{win_rev}-{port}-{time.time_ns()}")
+                    launched.append(spawn_windows_client(win_rev, "rules", port, seed))
 
         # 2. Mac worker pool ramp & frontier ratcheting
         mac_target = int(cfg.get("mac_target_active", 2))
@@ -1265,7 +1179,6 @@ def main():
             mem_slots = max(0, int((mac["avail_gib"] - mac_min_avail) // 2.5))
             slots = min(slots, mem_slots)
             next_port = int(mac["next_port"])
-            pair_seed = make_seed(f"mac-pool-{mac_rev}-{next_port}-{int(time.time())}")
 
             priority = launch_priority_mac_checkpoint(
                 cfg.get("mac_priority_checkpoint_once"), mac_rev, mac_checkpoints, ledger, next_port,
@@ -1276,7 +1189,6 @@ def main():
 
             for idx in range(int(bool(priority)), slots):
                 port = next_port + idx
-                policy = "rules" if (port % 2 == 0) else ("jev" if jev_key else "rules")
                 want_ratchet = (mac_ratchet_live < mac_ratchet_target) and bool(mac_checkpoints)
                 promoted_cp = None
                 attempt_offset = 0
@@ -1298,15 +1210,15 @@ def main():
                     promo_key = f"{promoted_cp['dog']}:{promoted_cp['milestone']}"
                     launched.append(
                         spawn_mac_client(
-                            mac_rev, policy, port, promoted_cp["seed"],
-                            jev_key=jev_key, promoted_cp=promoted_cp, attempt_offset=attempt_offset,
+                            mac_rev, "rules", port, promoted_cp["seed"],
+                            promoted_cp=promoted_cp, attempt_offset=attempt_offset,
                             shared_zones=shared_failed_zones(ledger, promo_key),
                         )
                     )
                 else:
                     ledger["fresh_counter"] = int(ledger.get("fresh_counter", 0)) + 1
-                    seed = pair_seed if slots == 2 else make_seed(f"mac-single-{mac_rev}-{port}-{int(time.time())}")
-                    launched.append(spawn_mac_client(mac_rev, policy, port, seed, jev_key=jev_key))
+                    seed = make_seed(f"mac-{mac_rev}-{port}-{time.time_ns()}")
+                    launched.append(spawn_mac_client(mac_rev, "rules", port, seed))
 
         save_ledger(ledger)
         if "inspection_error" not in win:

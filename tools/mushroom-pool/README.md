@@ -23,11 +23,8 @@ runner are at the expected paths before publishing `expedition-<rev>.zip`.
 Install the same archive on Mac and Windows and compare SHA-256 before relying
 on a launch. Confirm the native report reached `ready` before counting it.
 
-For Jev, the Mac helper accepts `--jev --port PORT --seed SEED` and loads the
-existing Mushroom QA credential from Keychain over the authenticated SSH
-session. The Windows launcher passes it to the Jev controller process.
-Each client retains the runner's usual Jev request budget. Run the separate
-Rules and Jev clients on the same seed to compare their decisions.
+The pool runs the Rules controller on both hosts. Each fresh launch gets its
+own seed, including workers launched in the same scheduling cycle.
 
 The current capacity evidence lives in `scale-results.json`. Its tick and
 observation timings come from read-only samples against concurrently loaded

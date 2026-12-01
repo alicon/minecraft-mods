@@ -11,6 +11,31 @@ import pool_supervisor as pool
 
 
 class PoolSupervisorTest(unittest.TestCase):
+    def test_fresh_workers_use_rules_and_distinct_seeds(self):
+        revision = "efca917"
+        mac = {"avail_gib": 20, "memory_pressure": 1, "latest_revision": revision,
+               "active_count": 0, "starting_count": 0, "next_port": 29500}
+        windows = {"free_gib": 20, "commit_headroom_gib": 20, "latest_revision": revision,
+                   "active_count": 0, "starting_count": 0, "next_port": 28500}
+        config = {"mac_target_active": 2, "windows_target_active": 2,
+                  "windows_matched_trial": {"revision": revision, "seed": "456"}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(pool, BEAST_DIR=root, LOCK_PATH=root / "lock", STATE_PATH=root / "state",
+                                HISTORY_PATH=root / "ledger"), \
+                    patch.object(pool, "inspect_and_reap_mac", return_value=mac), \
+                    patch.object(pool, "inspect_and_reap_windows", return_value=windows), \
+                    patch.object(pool, "load_config", return_value=config), \
+                    patch.object(pool, "get_openrouter_key", return_value="test-key", create=True), \
+                    patch.object(pool, "spawn_mac_client", return_value={}) as mac_spawn, \
+                    patch.object(pool, "spawn_windows_client", return_value={}) as windows_spawn, \
+                    patch.object(pool, "refresh_windows_checkpoint"), redirect_stdout(io.StringIO()):
+                pool.main()
+            launches = windows_spawn.call_args_list + mac_spawn.call_args_list
+            self.assertEqual(len(launches), 4)
+            self.assertTrue(all(call.args[1] == "rules" for call in launches))
+            self.assertEqual(len({call.args[3] for call in launches}), 4)
+
     def test_exhausted_lineage_uses_fresh_run_until_build_changes(self):
         checkpoint = {"dog": "original", "phase": "iron", "dir": "save", "mtime": 0}
         copy = {**checkpoint, "dir": "newer-copy", "mtime": 1}
@@ -33,53 +58,6 @@ class PoolSupervisorTest(unittest.TestCase):
         self.assertEqual(second["dir"], "verified-portal")
         unrestricted, _ = pool.select_frontier_checkpoint([shoreline, other], {}, 3, "new-build")
         self.assertEqual(unrestricted["dir"], "shore-save")
-
-    def test_matched_pair_can_start_on_two_separate_capacity_ticks(self):
-        pair = {"revision": "7491792", "seed": "-3673228404011787301"}
-        ledger = {}
-        with tempfile.TemporaryDirectory() as directory, \
-                patch.object(pool, "HISTORY_PATH", Path(directory) / "ledger"), \
-                patch.object(pool, "spawn_windows_client") as spawn:
-            spawn.side_effect = lambda revision, policy, port, seed, **kw: {"port": port, "policy": policy}
-            first = pool.launch_matched_windows_trial(pair, "7491792", ledger, 28510, "test-key")
-            self.assertEqual(first, {"port": 28510, "policy": "rules"})
-            self.assertIsNone(pool.launch_matched_windows_trial(pair, "7491792", ledger, 28511, None))
-            second = pool.launch_matched_windows_trial(pair, "7491792", ledger, 28511, "test-key")
-            self.assertEqual(second, {"port": 28511, "policy": "jev"})
-            self.assertIsNone(pool.launch_matched_windows_trial(pair, "7491792", ledger, 28512, "test-key"))
-            self.assertEqual([call.args for call in spawn.call_args_list], [
-                ("7491792", "rules", 28510, pair["seed"]),
-                ("7491792", "jev", 28511, pair["seed"]),
-            ])
-            for call in spawn.call_args_list:
-                self.assertTrue(call.kwargs["comparison"])
-                self.assertNotIn("promoted_cp", call.kwargs)
-
-    def test_matched_pair_does_not_silently_change_revision(self):
-        pair = {"revision": "7491792", "seed": "456"}
-        with patch.object(pool, "spawn_windows_client") as spawn:
-            self.assertIsNone(pool.launch_matched_windows_trial(pair, "aaaaaaa", {}, 28510, "test-key"))
-        spawn.assert_not_called()
-
-    def test_uncertain_registration_reuses_reserved_task_and_build(self):
-        pair = {"revision": "7491792", "seed": "456"}
-        with tempfile.TemporaryDirectory() as directory:
-            history = Path(directory) / "ledger"
-            with patch.object(pool, "HISTORY_PATH", history), \
-                    patch.object(pool, "spawn_windows_client") as spawn:
-                spawn.side_effect = [
-                    subprocess.TimeoutExpired("test", 18),
-                    {"port": 28510, "policy": "rules"},
-                    {"port": 28520, "policy": "jev"},
-                ]
-                with self.assertRaises(subprocess.TimeoutExpired):
-                    pool.launch_matched_windows_trial(pair, "7491792", {}, 28510, "test-key")
-                ledger = pool.load_ledger()
-                first = pool.launch_matched_windows_trial(pair, "aaaaaaa", ledger, 28520, "test-key")
-                second = pool.launch_matched_windows_trial(pair, "aaaaaaa", ledger, 28520, "test-key")
-                self.assertEqual(first, {"port": 28510, "policy": "rules"})
-                self.assertEqual(second, {"port": 28520, "policy": "jev"})
-                self.assertEqual([call.args[0] for call in spawn.call_args_list], ["7491792"] * 3)
 
     def test_mac_priority_checkpoint_required_identity_and_dispatches_once(self):
         requested = {"revision": "2116ec8", "name": "campaign-checkpoint-42-100"}
@@ -114,7 +92,6 @@ class PoolSupervisorTest(unittest.TestCase):
                     patch.object(pool, "inspect_and_reap_mac", return_value=mac), \
                     patch.object(pool, "inspect_and_reap_windows", side_effect=subprocess.TimeoutExpired("test", 1)), \
                     patch.object(pool, "load_config", return_value={"mac_target_active": 1}), \
-                    patch.object(pool, "get_openrouter_key", return_value=None), \
                     patch.object(pool, "spawn_mac_client", return_value=launch) as mac_spawn, \
                     patch.object(pool, "spawn_windows_client") as windows_spawn, redirect_stdout(io.StringIO()):
                 pool.main()
