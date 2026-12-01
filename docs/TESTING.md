@@ -515,6 +515,9 @@ git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patc
 With the dragon patch, a targeted entity query reports the dragon's current
 perch state and part positions. A melee action on a part requires that the
 native crosshair hit that part and that it be within normal attack reach.
+The query also reports the native breath cloud radius. The duel gives the cloud
+room to grow when choosing a walk to the perch. Older bridge builds retain the
+fixed clearance.
 
 Set `MUSHROOM_EXPEDITION_STAGE=stone` to earn the stone kit. The player can
 use the daylight before adoption and finish any remaining work after breakfast. It

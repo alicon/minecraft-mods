@@ -66,6 +66,22 @@ test('a still-visible breath cloud blocks a walk back in from safe ground', asyn
   assert.equal(breathBlocksWalk(player, [-7, 61, -1], [{ pos: [-7.17, 82, 4.42] }]), false);
 });
 
+test('native breath size leaves room for an approach outside the growing cloud', async () => {
+  const { breathBlocksWalk } = await import('./expedition-dragon-fight.mjs');
+  const { dragonBreathThreat } = await import('./expedition-end-crystals.mjs');
+  const player = { position: { x: -7, y: 61, z: -3 } };
+  const cloud = { id: 1007, distance: 5, pos: [-7, 61, 2], radius: 2.5 };
+  const clear = async (name, args) => {
+    assert.equal(name, 'get_entities');
+    assert.equal(args.type, 'minecraft:dragon_fireball');
+    return { entities: [] };
+  };
+  assert.equal(await dragonBreathThreat(clear, [cloud], player.position), null);
+  assert.equal(breathBlocksWalk(player, [-3, 61, -3], [cloud]), false);
+  assert.equal(breathBlocksWalk(player, [-7, 61, 0], [cloud]), true);
+  assert.deepEqual(await dragonBreathThreat(clear, [cloud], { x: -7, y: 61, z: 0 }), [cloud]);
+});
+
 test('a recent breath cloud keeps the pilot from immediately returning to the same perch approach', async () => {
   const { breathBlocksWalk, fightEndDragon } = await import('./expedition-dragon-fight.mjs');
   const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 20,

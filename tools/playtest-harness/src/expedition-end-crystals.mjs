@@ -17,10 +17,19 @@ const CRYSTAL_WINDOW_TICKS = 11_400;
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const distance = (first, second) => Math.hypot(...first.map((coordinate, axis) => coordinate - second[axis]));
 
-export async function dragonBreathThreat(action, clouds) {
+export function withinDragonBreath(cloud, [x, y, z]) {
+  const [cx, cy, cz] = cloud.pos;
+  if (!Number.isFinite(cloud.radius)) return Math.hypot(x - cx, y - cy, z - cz) < 8;
+  // Leave space for the cloud to grow and for the next movement segment.
+  return Math.abs(y - cy) < 2.25 && Math.hypot(x - cx, z - cz) < cloud.radius + 1.25;
+}
+
+export async function dragonBreathThreat(action, clouds, position) {
   const observed = clouds ?? (await action('get_entities', { type: 'minecraft:area_effect_cloud', radius: 14, max: 8 }))?.entities;
   const breath = observed?.filter(entity => entity.distance < 13) ?? [];
-  if (breath.some(entity => entity.distance < 8)) return breath;
+  const close = breath.filter(entity => position && Number.isFinite(entity.radius)
+    ? withinDragonBreath(entity, [position.x, position.y, position.z]) : entity.distance < 8);
+  if (close.length) return close;
   // The fireball can reach the player while a full bow draw is in progress.
   const shots = await action('get_entities', { type: 'minecraft:dragon_fireball', radius: 42, max: 8 });
   const fireballs = shots?.entities ?? [];

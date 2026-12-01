@@ -1,10 +1,10 @@
 --- a/src/client/java/com/mcagent/mcp/client/tools/GetEntitiesTool.java
 +++ b/src/client/java/com/mcagent/mcp/client/tools/GetEntitiesTool.java
-@@ -106,0 +107,3 @@
+@@ -107,0 +108,3 @@
 +				if ("mushroom_yorkie:mushroom_yorkie".equals(typeId)) {
 +					reportMushroomSleepPose(o, e);
 +				}
-@@ -115,0 +119,14 @@
+@@ -119,0 +123,14 @@
 +	private static void reportMushroomSleepPose(JsonObject result, Entity entity) {
 +		if (entity instanceof net.minecraft.world.entity.TamableAnimal animal) {
 +			result.addProperty("sitting", animal.isInSittingPose());

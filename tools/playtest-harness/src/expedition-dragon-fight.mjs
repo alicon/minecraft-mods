@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { eatExpeditionMeal, hold, regroupExpeditionCompanion, stepOut, visible } from './expedition-home.mjs';
-import { dragonBreathThreat, enterEndermanRefuge, retreatFromDragonThreat } from './expedition-end-crystals.mjs';
+import { dragonBreathThreat, enterEndermanRefuge, retreatFromDragonThreat, withinDragonBreath } from './expedition-end-crystals.mjs';
 import { catchEndFall } from './expedition-end-cage.mjs';
 import { useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { bowAim, movingBowAim } from './expedition-ballistics.mjs';
@@ -162,8 +162,16 @@ export function breathBlocksWalk(player, target, clouds) {
   const to = [target[0] + 0.5, target[1], target[2] + 0.5];
   const direction = to.map((coordinate, index) => coordinate - from[index]);
   const lengthSquared = direction.reduce((sum, value) => sum + value ** 2, 0);
-  return clouds.some(({ pos }) => {
-    const relative = pos.map((coordinate, index) => coordinate - from[index]);
+  return clouds.some(cloud => {
+    if (Number.isFinite(cloud.radius)) {
+      const steps = Math.max(1, Math.ceil(Math.sqrt(lengthSquared) * 2));
+      for (let step = 0; step <= steps; step++) {
+        const point = from.map((coordinate, index) => coordinate + direction[index] * step / steps);
+        if (withinDragonBreath(cloud, point)) return true;
+      }
+      return false;
+    }
+    const relative = cloud.pos.map((coordinate, index) => coordinate - from[index]);
     const projection = relative.reduce((sum, value, index) => sum + value * direction[index], 0);
     const along = lengthSquared ? Math.max(0, Math.min(1, projection / lengthSquared)) : 0;
     const nearest = relative.map((coordinate, index) => coordinate - direction[index] * along);
@@ -379,7 +387,7 @@ export async function fightEndDragon(action, report, progress = {},
       if (player.gameTime - cloud.lastSeen >= 100) recentBreath.delete(id);
     }
     const approachClouds = [...recentBreath.values()];
-    const danger = await dragonBreathThreat(action, clouds);
+    const danger = await dragonBreathThreat(action, clouds, player.position);
     if (danger) {
       await retreatFromDragonThreat(action, player, danger);
       continue;
