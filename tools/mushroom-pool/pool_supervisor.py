@@ -916,7 +916,7 @@ Write-Output "$taskName submitted. Windows log is in $job\\worker.log"
     }
 
 
-def launch_priority_mac_checkpoint(request, latest_revision, checkpoints, ledger, port):
+def launch_priority_checkpoint(request, latest_revision, checkpoints, ledger, port, *, host):
     if not request or request["revision"] != latest_revision:
         return None
     name = request["name"]
@@ -924,11 +924,12 @@ def launch_priority_mac_checkpoint(request, latest_revision, checkpoints, ledger
     if checkpoint is None:
         return None
     key = f"{latest_revision}:{name}"
-    dispatched = ledger.setdefault("priority_mac_checkpoints", {})
+    dispatched = ledger.setdefault(f"priority_{host}_checkpoints", {})
     if key in dispatched:
         return None
     selected = {**checkpoint, "milestone": milestone_for_campaign(checkpoint)}
-    launch = spawn_mac_client(latest_revision, "rules", port, selected["seed"], promoted_cp=selected)
+    spawn = spawn_windows_client if host == "windows" else spawn_mac_client
+    launch = spawn(latest_revision, "rules", port, selected["seed"], promoted_cp=selected)
     dispatched[key] = port
     save_ledger(ledger)
     return launch
@@ -1124,7 +1125,14 @@ def main():
                                        win["commit_headroom_gib"] - win_min_commit) // 2.2))
             slots = min(slots, mem_slots)
             next_port = int(win["next_port"])
-            for idx in range(slots):
+            priority = launch_priority_checkpoint(
+                cfg.get("windows_priority_checkpoint_once"), win_rev, win_checkpoints, ledger, next_port, host="windows",
+            ) if slots else None
+            if priority:
+                launched.append(priority)
+                win_ratchet_live += 1
+
+            for idx in range(int(bool(priority)), slots):
                 port = next_port + idx
                 want_ratchet = (win_ratchet_live < win_ratchet_target) and bool(win_checkpoints)
                 promoted_cp = None
@@ -1180,8 +1188,8 @@ def main():
             slots = min(slots, mem_slots)
             next_port = int(mac["next_port"])
 
-            priority = launch_priority_mac_checkpoint(
-                cfg.get("mac_priority_checkpoint_once"), mac_rev, mac_checkpoints, ledger, next_port,
+            priority = launch_priority_checkpoint(
+                cfg.get("mac_priority_checkpoint_once"), mac_rev, mac_checkpoints, ledger, next_port, host="mac",
             ) if slots else None
             if priority:
                 launched.append(priority)

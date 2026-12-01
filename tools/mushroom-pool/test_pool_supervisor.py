@@ -70,14 +70,14 @@ class PoolSupervisorTest(unittest.TestCase):
                 patch.object(pool, "spawn_mac_client") as spawn:
             launch = {"port": 29502, "seed": "11"}
             spawn.return_value = launch
-            self.assertIsNone(pool.launch_priority_mac_checkpoint(
-                requested, "7491792", [old, newer], ledger, 29500))
-            self.assertIsNone(pool.launch_priority_mac_checkpoint(
-                requested, "2116ec8", [newer], ledger, 29501))
-            self.assertEqual(pool.launch_priority_mac_checkpoint(
-                requested, "2116ec8", [old, newer], ledger, 29502), launch)
-            self.assertIsNone(pool.launch_priority_mac_checkpoint(
-                requested, "2116ec8", [old, newer], pool.load_ledger(), 29503))
+            self.assertIsNone(pool.launch_priority_checkpoint(
+                requested, "7491792", [old, newer], ledger, 29500, host="mac"))
+            self.assertIsNone(pool.launch_priority_checkpoint(
+                requested, "2116ec8", [newer], ledger, 29501, host="mac"))
+            self.assertEqual(pool.launch_priority_checkpoint(
+                requested, "2116ec8", [old, newer], ledger, 29502, host="mac"), launch)
+            self.assertIsNone(pool.launch_priority_checkpoint(
+                requested, "2116ec8", [old, newer], pool.load_ledger(), 29503, host="mac"))
             spawn.assert_called_once_with("2116ec8", "rules", 29502, "11",
                                           promoted_cp={**old, "milestone": "iron-pickaxe"})
 
@@ -100,6 +100,32 @@ class PoolSupervisorTest(unittest.TestCase):
             state = json.loads((root / "state").read_text())
             self.assertEqual(state["windows"], {"inspection_error": "TimeoutExpired"})
             self.assertEqual(state["launched"], [launch])
+
+    def test_windows_spends_the_next_available_slot_on_the_requested_checkpoint(self):
+        revision = "4d1b0ee"
+        checkpoint = {"name": "campaign-checkpoint-42-100", "seed": "11", "dog": "original",
+                      "phase": "iron", "earnedIronPickaxe": True, "hasWaterBucket": True, "dir": "saved-world"}
+        windows = {"free_gib": 20, "commit_headroom_gib": 20, "latest_revision": revision,
+                   "active_count": 0, "starting_count": 0, "next_port": 28500, "checkpoints": [checkpoint]}
+        mac = {"avail_gib": 0, "memory_pressure": 3}
+        request = {"revision": revision, "name": checkpoint["name"]}
+        config = {"windows_target_active": 1, "ratchet_slots": 0, "windows_priority_checkpoint_once": request}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(pool, BEAST_DIR=root, LOCK_PATH=root / "lock", STATE_PATH=root / "state",
+                                HISTORY_PATH=root / "ledger"), \
+                    patch.object(pool, "inspect_and_reap_mac", return_value=mac), \
+                    patch.object(pool, "inspect_and_reap_windows", return_value=windows), \
+                    patch.object(pool, "sync_frontier_across_machines", return_value=[]), \
+                    patch.object(pool, "load_config", return_value=config), \
+                    patch.object(pool, "spawn_windows_client", return_value={"port": 28500}) as spawn, \
+                    patch.object(pool, "refresh_windows_checkpoint"), redirect_stdout(io.StringIO()):
+                pool.main()
+                spawn.assert_called_once_with(revision, "rules", 28500, "11",
+                                              promoted_cp={**checkpoint, "milestone": "filled-bucket"})
+                spawn.reset_mock()
+                pool.main()
+                self.assertNotIn("promoted_cp", spawn.call_args.kwargs)
 
     def test_portfolio_demotes_stalled_checkpoint_and_supports_mid_iron_tier(self):
         shoreline = {"dog": "shore-dog", "phase": "iron", "hasWaterBucket": True, "earnedIronPickaxe": True,
