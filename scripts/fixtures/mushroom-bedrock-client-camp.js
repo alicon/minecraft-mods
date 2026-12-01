@@ -13,6 +13,8 @@ function readState() {
 const saveState = state => world.setDynamicProperty(STATE, JSON.stringify(state));
 const healthOf = mob => mob.getComponent("minecraft:health")?.currentValue ?? 0;
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+const inFootprint = ({ x, z }, footprint) => footprint && x >= footprint.minX && x < footprint.maxX
+  && z >= footprint.minZ && z < footprint.maxZ;
 let busy = false;
 let reopened = false;
 let missingSince;
@@ -23,7 +25,9 @@ let hit;
 function report(player, marker, message, state) {
   console.warn(marker + " " + JSON.stringify({
     owner: state.owner, dog: state.dog, mat: state.mat, health: state.health,
-    cue: state.cue, pressureHit: state.pressureHit,
+    cue: state.cue, pressureHit: state.pressureHit, footprint: state.footprint,
+    stayPosition: state.stayPosition, recallPosition: state.recallPosition,
+    stayGoal: state.stayGoal, recallGoal: state.recallGoal,
   }));
   player.sendMessage("Mushroom QA: " + message);
 }
@@ -57,7 +61,9 @@ async function prepare(player) {
   if (!stock.getItem(1)) stock.setItem(1, new ItemStack(GUIDE));
   player.selectedSlotIndex = 0;
   player.setRotation({ x: 58, y: -90 });
-  const state = { owner: player.id, dog: dog.id, health: healthOf(dog), mat, phase: "place" };
+  const footprint = { minX: x - 1, maxX: x + 4, minZ: z - 4, maxZ: z - 1 };
+  dimension.setBlockType({ x: x + 1, y: floor + 1, z: z - 3 }, "minecraft:crafting_table");
+  const state = { owner: player.id, dog: dog.id, health: healthOf(dog), mat, footprint, phase: "place" };
   saveState(state);
   report(player, "MUSHROOM_CLIENT_CAMP_START", "Use the Camp Mat on the grass in front of you.", state);
 }
@@ -124,7 +130,10 @@ function checkArrival(player, dog, state) {
     saveState(state);
   }
   if (system.currentTick - state.atMatSince < 18) return;
+  if (inFootprint(dog.location, state.footprint)) throw new Error("Mushroom stayed inside the building footprint");
   delete state.atMatSince;
+  state.stayPosition = dog.location;
+  state.stayGoal = dog.getProperty(HOME);
   saveState({ ...state, phase: "recall" });
   report(player, state.pressure ? "MUSHROOM_CLIENT_CAMP_PRESSURE_PASS" : "MUSHROOM_CLIENT_CAMP_PRACTICE_PASS",
     "Mushroom reached the mat and stayed. Walk toward him to recall him.", state);
@@ -181,6 +190,8 @@ async function observe(loadedCompletedWorld) {
         stageCue(player, dog, state, true);
         return;
       }
+      state.recallGoal = dog.getProperty(HOME);
+      state.recallPosition = dog.location;
       saveState({ ...state, phase: "complete" });
       report(player, "MUSHROOM_CLIENT_CAMP_RECALL_PASS", "Recalled the same Mushroom. Save & Quit, then reopen.", state);
       return;
