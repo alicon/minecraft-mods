@@ -43,6 +43,7 @@ for (const layout of ['gated mold', 'water beside the frame', 'previously filled
         blocks.set(String(target), gated ? 'minecraft:lava' : 'minecraft:obsidian');
         bucket = 'minecraft:bucket';
       } else if (String(aimed) === String(source)) {
+        assert.equal(route.at(-1), 'source:4,64,4');
         bucket = 'minecraft:lava_bucket';
       } else if (String(aimed) === String(well)) {
         assert.equal(blocks.get(String(target)), 'minecraft:obsidian');
@@ -55,6 +56,7 @@ for (const layout of ['gated mold', 'water beside the frame', 'previously filled
     const result = await castPortalCell(action, {
       target, well, sources: [flowing, source],
       toWell: () => route.push('well'), toLava: () => route.push('source'), toTarget: () => route.push('target'),
+      toSource: pos => route.push(`source:${pos}`),
       openGate: gated ? () => {
         assert.equal(blocks.get(String(target)), 'minecraft:lava');
         blocks.set(String(target), 'minecraft:obsidian');
@@ -62,7 +64,7 @@ for (const layout of ['gated mold', 'water beside the frame', 'previously filled
       } : undefined,
     });
     assert.deepEqual(result, target);
-    const activeRoute = ['source', 'target', 'well'];
+    const activeRoute = ['source', 'source:3,64,4', 'source:4,64,4', 'target', 'well'];
     if (!resumed) activeRoute.unshift('well');
     if (gated) activeRoute.splice(-1, 0, 'gate');
     assert.deepEqual(route, activeRoute);

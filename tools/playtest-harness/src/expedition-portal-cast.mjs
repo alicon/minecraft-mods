@@ -3,14 +3,25 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { breakVisible, hold, settleOnDryStep } from './expedition-home.mjs';
+import { recallNearbySeatedCompanion, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { NETHER, withCompanion } from './expedition-nether.mjs';
+import { CASTING_GROUND_COVER, portalSiteBlock } from './expedition-portal-site.mjs';
 
 const WATER_BUCKET = 'minecraft:water_bucket';
 const LAVA_BUCKET = 'minecraft:lava_bucket';
 const EMPTY_BUCKET = 'minecraft:bucket';
 const OBSIDIAN = 'minecraft:obsidian';
 const PORTAL = 'minecraft:nether_portal';
+const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const FRAME_CELLS = 10;
+const FORM_MATERIAL = /^minecraft:(?:dirt|coarse_dirt|cobblestone|cobbled_deepslate|andesite|diorite|granite|tuff|netherrack)$/;
+const SOIL = /^minecraft:(?:dirt|coarse_dirt)$/;
+const AIR = /^minecraft:(?:air|cave_air|void_air)$/;
+const FORM_CELLS = 135;
+const FRAME_ROWS = [[0, 1], [-1, 2], [-1, 2], [-1, 2], [0, 1]];
+const feet = ({ position }) => [position.x, position.y, position.z].map(Math.floor);
+const sameCell = (a, b) => String(a) === String(b);
+const difference = (to, from) => to.map((value, axis) => value - from[axis]);
 
 async function readBoundary(directory, name) {
   for (let attempt = 0; attempt < 120; attempt++) {
@@ -33,7 +44,8 @@ function position(line) {
 async function observeBlock(action, pos) {
   const view = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
   assert.ok(view?.cells && !view.stats?.unloadedChunks, 'The native mold block was not loaded');
-  return view.cells[0]?.b ?? 'minecraft:air';
+  const block = view.cells[0]?.b;
+  return !block || AIR.test(block) ? 'minecraft:air' : block;
 }
 
 async function hasItem(action, item) {
@@ -48,6 +60,13 @@ async function walkToMold(action, target) {
   if (String(here) === String(target)) return;
   const move = await action('go_to', { pos: target, stopDistance: 0.3, maxTicks: 65 });
   assert.ok(move?.arrived && await settleOnDryStep(action, target), 'Could not settle on the dry casting stance');
+}
+
+export function hasPortalCastingSupplies({ slots }) {
+  const blocks = slots.reduce((sum, stack) => sum + (FORM_MATERIAL.test(stack.id) ? stack.count : 0), 0);
+  return blocks >= FORM_CELLS && slots.some(stack => stack.id === WATER_BUCKET)
+    && slots.some(stack => /:(?:iron|diamond|netherite)_pickaxe$/.test(stack.id)
+      && (stack.maxDamage ?? 0) - (stack.damage ?? 0) >= FRAME_CELLS * 2 + 20);
 }
 
 async function useBucket(action, item, pos) {
@@ -70,7 +89,7 @@ async function waitForBlock(action, pos, block) {
 
 // The caller verifies the work tiles and supplies ordinary movement between
 // them. A carved or walled well can wet the target before the lava arrives.
-export async function castPortalCell(action, { target, well, sources, toWell, toLava, toTarget, openGate }) {
+export async function castPortalCell(action, { target, well, sources, toWell, toLava, toSource, toTarget, openGate }) {
   const initialWell = await observeBlock(action, well);
   const initialTarget = await observeBlock(action, target);
   if (initialWell === 'minecraft:air') {
@@ -91,6 +110,7 @@ export async function castPortalCell(action, { target, well, sources, toWell, to
     await toLava();
     for (const pos of sources) {
       if (await observeBlock(action, pos) !== 'minecraft:lava') continue;
+      await toSource?.(pos);
       await useBucket(action, EMPTY_BUCKET, pos);
       if (await hasItem(action, LAVA_BUCKET)) break;
     }
@@ -112,6 +132,170 @@ export async function castPortalCell(action, { target, well, sources, toWell, to
   await useBucket(action, EMPTY_BUCKET, well);
   assert.ok(await hasItem(action, WATER_BUCKET), 'Could not reclaim the water for the next casting cell');
   return target;
+}
+
+export async function castPortalOnDryBank(action, site, { companionUuid, report = () => {} } = {}) {
+  const at = (column, height, row = 0) => portalSiteBlock(site, column, height, row);
+  const departure = at(-7, 0, 1);
+  const parking = [at(-7, 0, 2), at(-7, 0, 3), at(-7, 0, 4)];
+  const form = new Map();
+  let placed = 0;
+
+  async function safePlayer() {
+    const player = await action('observe');
+    assert.ok(player?.inWorld && !player.dead && !player.inWater && !player.inLava && !player.onFire
+      && player.dimension === 'minecraft:overworld' && player.health >= 14
+      && !player.threats?.some(threat => threat.distance <= 8), 'The open lava casting site became unsafe');
+    return player;
+  }
+
+  async function walk(tile) {
+    const player = await safePlayer();
+    const here = feet(player);
+    if (sameCell(here, tile) && player.onGround) return;
+    const result = await action('go_to', { pos: tile, stopDistance: 0.3, maxTicks: 50 });
+    if (result?.arrived && await settleOnDryStep(action, tile, setTimeout, true, 14)) return;
+    const current = await safePlayer();
+    const dx = tile[0] + 0.5 - current.position.x;
+    const dz = tile[2] + 0.5 - current.position.z;
+    if (current.onGround && Math.hypot(dx, dz) <= 1.55 && Math.abs(current.position.y - tile[1]) <= 1.01) {
+      await action('move', { forward: true, jump: tile[1] > current.position.y,
+        yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 7 });
+      if (await settleOnDryStep(action, tile, setTimeout, true, 14)) return;
+    }
+    throw new Error(`Could not settle on the dry casting route at ${tile}: ${result?.reason ?? 'unsupported footing'}`);
+  }
+
+  async function place(pos) {
+    await safePlayer();
+    const present = await observeBlock(action, pos);
+    if (CASTING_GROUND_COVER.test(present)) {
+      assert.ok((await breakVisible(action, pos))?.broken, `Could not clear ground cover at ${pos}`);
+    } else {
+      assert.equal(present, 'minecraft:air', `The new casting form block is already occupied at ${pos}`);
+    }
+    const stock = await action('get_inventory');
+    const item = stock.slots.find(stack => stack.id === stock.mainHand?.id && FORM_MATERIAL.test(stack.id))
+      ?? stock.slots.find(stack => FORM_MATERIAL.test(stack.id));
+    assert.ok(item, 'The construction blocks ran out while forming the casting mold');
+    if (stock.mainHand?.id !== item.id) await hold(action, item.id);
+    const result = await action('place_block', { pos });
+    assert.equal(result?.blockAtPos, item.id, `Could not form a solid mold block at ${pos}: ${result?.reason ?? ''}`);
+    form.set(String(pos), item.id);
+    placed++;
+  }
+
+  async function clear(pos) {
+    await safePlayer();
+    const item = form.get(String(pos));
+    assert.ok(item, 'Only temporary casting form blocks may be removed');
+    if (!SOIL.test(item)) {
+      const stock = await action('get_inventory');
+      const pick = stock.slots.find(stack => stack.id.endsWith('_pickaxe'));
+      assert.ok(pick, 'Missing the pickaxe for the casting form');
+      if (stock.mainHand?.id !== pick.id) await hold(action, pick.id);
+    }
+    assert.equal(await observeBlock(action, pos), item, `Casting form changed at ${pos}`);
+    assert.ok((await breakVisible(action, pos))?.broken, `Could not clear the mold at ${pos}`);
+    form.delete(String(pos));
+  }
+
+  async function route(tiles) {
+    if (!tiles.length) return;
+    await walk(tiles[0]);
+    for (let step = 1; step < tiles.length; step++) {
+      const direction = difference(tiles[step], tiles[step - 1]);
+      const flat = direction[1] === 0 && Math.abs(direction[0]) + Math.abs(direction[2]) === 1;
+      let end = step;
+      while (flat && end < step + 4 && tiles[end + 1]
+          && sameCell(difference(tiles[end + 1], tiles[end]), direction)) end++;
+      await walk(tiles[end]);
+      step = end;
+    }
+  }
+
+  function climb(layer) {
+    return Array.from({ length: layer + 1 }, (_, step) => at(-6 + step, step + 1, 1));
+  }
+
+  await route(site.path);
+  if (companionUuid) {
+    await route(parking);
+    const [x, y, z] = parking.at(-1);
+    const companion = async () => (await action('get_entities', { type: DOG, radius: 6 }))?.entities
+      .find(entity => entity.uuid === companionUuid && entity.health >= 9
+        && Math.floor(entity.pos[1]) === y
+        && Math.hypot(entity.pos[0] - x - 0.5, entity.pos[2] - z - 0.5) <= 1.5);
+    for (let wait = 0; wait < 12 && !await companion(); wait++) await setTimeout(250);
+    const dog = await companion();
+    if (!dog || typeof dog.sitting !== 'boolean' || dog.sleeping
+        || !dog.sitting && !await useEmptyHandOnCompanion(action, companionUuid, { inPlace: true })) {
+      return null;
+    }
+    await setTimeout(250);
+    assert.ok((await companion())?.sitting, 'Mushroom did not stay on the dry bank for casting');
+    await route([...parking].reverse().concat([departure]));
+  }
+  for (const [layer, columns] of FRAME_ROWS.entries()) {
+    // The previous level supports the new layer. Fill the far wall before
+    // the sockets and leave the front clear until their floors are in place.
+    for (let column = -2; column <= 3; column++) {
+      await walk(at(Math.max(-1, Math.min(2, column)), layer, 1));
+      for (const row of [-2, -1, 0]) await place(at(column, layer, row));
+    }
+    for (let column = -6 + layer; column <= 2; column++) {
+      const current = at(column, layer, 1);
+      await walk(current);
+      await place(current);
+      assert.ok(await settleOnDryStep(action, at(column, layer + 1, 1), setTimeout, true, 14),
+        `Could not stand above the new casting step at ${current}`);
+    }
+    for (const column of columns) {
+      const stance = at(column, layer + 1, 1);
+      const target = at(column, layer);
+      const well = at(column, layer, -1);
+      await walk(stance);
+      await clear(well);
+      await clear(target);
+      const sources = new Map(site.sources.map(source => [String(source.pos), source]));
+      let intake;
+      const guardedAction = async (name, args) => {
+        if (name === 'use_item') await safePlayer();
+        return action(name, args);
+      };
+      await castPortalCell(guardedAction, {
+        target, well, sources: site.sources.map(source => source.pos),
+        toWell: () => walk(stance),
+        toLava: () => route([...climb(layer).reverse(), departure]),
+        toSource: async pos => {
+          if (intake) await route([...intake.path].reverse());
+          intake = sources.get(String(pos));
+          await route(intake.path);
+        },
+        toTarget: async () => {
+          await route([...intake.path].reverse());
+          await route([...climb(layer), stance]);
+        },
+      });
+      await waitForBlock(action, well, 'minecraft:air');
+      await place(well);
+      await report('portal_pool_cast_block', { target, layer, column });
+    }
+  }
+
+  await route([...climb(FRAME_ROWS.length - 1).reverse(), departure]);
+  await walk(at(-7, 0, 2));
+  for (const column of [0, 1]) {
+    await walk(at(column, 0, 2));
+    for (let height = FRAME_ROWS.length - 1; height >= 0; height--) await clear(at(column, height, 1));
+    for (let height = 3; height >= 1; height--) await clear(at(column, height));
+  }
+  if (companionUuid) {
+    await route(parking);
+    assert.ok(await recallNearbySeatedCompanion(action, companionUuid), 'Could not recall Mushroom on the dry bank');
+  }
+  await report('portal_pool_form_complete', { opening: at(0, 1), placed });
+  return at(0, 1);
 }
 
 async function castCell(action, origin) {

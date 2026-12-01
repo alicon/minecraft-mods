@@ -6,6 +6,8 @@ import { companionWaterAtFeet, cutScoutingFoothold, dogMealCount, feedAdoptedDog
   settleOnDryStep, sleepOnOverworldRoute, stepOut, waitForForagingCompanion } from './expedition-home.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
+import { castPortalOnDryBank, hasPortalCastingSupplies } from './expedition-portal-cast.mjs';
+import { findPortalCastingSite } from './expedition-portal-site.mjs';
 
 const OBSIDIAN = 'minecraft:obsidian';
 const PORTAL = 'minecraft:nether_portal';
@@ -13,6 +15,7 @@ const FLINT = 'minecraft:flint';
 const STEEL = 'minecraft:flint_and_steel';
 const FIRE_CHARGE = 'minecraft:fire_charge';
 const INGOT = 'minecraft:iron_ingot';
+const GRAVEL = 'minecraft:gravel';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const AIR = /^(?:minecraft:)?(?:air|cave_air|void_air)$/;
 export const OVERWORLD = 'minecraft:overworld';
@@ -161,6 +164,8 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
   const skippedRuins = [];
   let nextSleepCheck = 0;
   let nextProvisionsCheck = 0;
+  let nextCastingSurvey = 0;
+  let nextLavaScout = 0;
   let lastCompanion;
   let scoutStart;
   let explorationSector = 0;
@@ -216,7 +221,7 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
     const budget = count(stock, OBSIDIAN);
     const area = await action('get_blocks', { center: here, size: [19, 13, 19], format: 'json' });
     const frame = findPortalFrame(area.cells, player.position, budget);
-    const lighter = ignition(stock);
+    let lighter = ignition(stock);
     if (frame && (frame.lit || lighter)) return { frame, lighter };
     if (frame && count(stock, FLINT) && count(stock, INGOT)) {
       await craft(STEEL, 1);
@@ -250,9 +255,46 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
         continue;
       }
     }
-    let destination = chest;
+    const canCast = (lighter || count(stock, INGOT)) && hasPortalCastingSupplies(stock);
+    let castingGravel;
+    if (!chest && !frame && canCast && player.gameTime >= nextCastingSurvey && player.timeOfDay < 5500
+        && player.onGround && !player.inWater && player.health >= 16 && player.food >= 14
+        && !player.threats?.some(threat => threat.distance <= 12)
+        && area.cells.filter(block => block.b === 'minecraft:lava' && block.y === here[1] - 1).length >= 10) {
+      nextCastingSurvey = player.gameTime + 240;
+      const survey = await action('get_blocks', { center: [here[0], here[1] + 3, here[2]], size: [29, 11, 29], format: 'json' });
+      const site = findPortalCastingSite(survey, player);
+      if (site) {
+        const report = (actionName, evidence) => console.log(JSON.stringify({
+          at: new Date().toISOString(), action: actionName, evidence,
+        }));
+        if (!lighter && count(stock, FLINT)) {
+          await craft(STEEL, 1);
+          lighter = ignition(await action('get_inventory'));
+        }
+        if (!lighter) {
+          if (await mineVisible(action, camp?.bed ?? here, mined, new Set([GRAVEL]), new Set([FLINT]))) {
+            nextCastingSurvey = 0;
+            continue;
+          }
+          const gravel = await action('scan_blocks', { blocks: [GRAVEL], radius: 16, max: 24 });
+          castingGravel = gravel?.matches.flatMap(match => match.positions)
+            .filter(pos => !mined.has(String(pos)) && Math.abs(pos[1] - here[1]) <= 3)
+            .sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
+        } else {
+          report('portal_pool_site', { origin: site.origin, sources: site.sources.length });
+        }
+        if (lighter && await castPortalOnDryBank(action, site, { companionUuid, report })) {
+          const volume = await action('get_blocks', { center: site.origin, size: [19, 13, 19], format: 'json' });
+          const cast = volume?.cells && findPortalFrame(volume.cells, (await action('observe')).position);
+          assert.ok(cast, 'The cast obsidian does not have a usable dry approach');
+          return { frame: cast, lighter };
+        }
+      }
+    }
+    let destination = chest ?? castingGravel;
     if (!chest && frame && !lighter && count(stock, INGOT)) {
-      if (await mineVisible(action, camp?.bed ?? here, mined, new Set(['minecraft:gravel']), new Set([FLINT]))) continue;
+      if (await mineVisible(action, camp?.bed ?? here, mined, new Set([GRAVEL]), new Set([FLINT]))) continue;
       const gravel = await action('scan_blocks', { blocks: ['gravel'], radius: 16, max: 24 });
       destination = gravel?.matches.flatMap(match => match.positions)
         .filter(pos => !mined.has(String(pos)) && Math.abs(pos[1] - here[1]) <= 3)
@@ -280,6 +322,20 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
         const center = [here[0], here[1] + radius - SHORE_DEPTH, here[2]];
         const water = await action('scan_blocks', { blocks: ['minecraft:water'], center, radius, max: 64 });
         waterHorizon = water?.matches?.flatMap(match => match.positions);
+      }
+    }
+    if (!destination && canCast && player.gameTime >= nextLavaScout && player.onGround && !player.inWater) {
+      nextLavaScout = player.gameTime + 240;
+      const radius = 28;
+      const center = [here[0], here[1] + radius - 4, here[2]];
+      const scan = await action('scan_blocks', { blocks: ['minecraft:lava'], center, radius, max: 96 });
+      const surface = scan?.matches.flatMap(match => match.positions)
+        .filter(pos => Math.abs(pos[1] - here[1]) <= 3 && distance(pos, player.position) >= 10);
+      if (surface?.length >= 10) {
+        // The sighting is a bearing only. stepOut still chooses dry footing.
+        destination = surface.sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_pool_scout',
+          from: here, bearing: destination }));
       }
     }
     visited.push(here);
