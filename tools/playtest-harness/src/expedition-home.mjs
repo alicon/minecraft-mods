@@ -3604,7 +3604,8 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       const ore = shield ? Math.min(requiredOre, rawIron) : Math.max(0, earlyRecipe[1] - ingots);
       const workbench = !shield && table && (await action('get_blocks', { center: table, size: [1, 1, 1], format: 'json' }))
         ?.cells?.some(block => block.b === 'minecraft:crafting_table') ? table : undefined;
-      await craftIronKit(action, craft, [earlyRecipe], ore, inventory, visited, true, workbench, policy);
+      await craftIronKit(action, craft, [earlyRecipe], ore, inventory, visited, true, workbench,
+        { ...policy, furnaceToward: table });
       if (!shield) await policy.reportScouting?.('Crafted an iron pickaxe at camp from the ore we brought back.');
       plan = ironKitPlan(await action('get_inventory'), policy);
       lastProgress = attempt + 1;
@@ -3774,7 +3775,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
   }
   await craftIronKit(action, craft, plan.recipes, plan.requiredOre, materials, visited,
     policy.endBuckets || policy.reserveIgnitionIron,
-    undefined, policy);
+    undefined, { ...policy, furnaceToward: table });
 }
 
 function readyIronPickaxe(inventory, recipes) {
@@ -3842,8 +3843,36 @@ function ironKitPlan(inventory, { reserveIgnitionIron, makeExpeditionSword, endB
   return { recipes, requiredOre: Math.max(0, ingots - count(inventory, IRON_INGOT)) };
 }
 
+async function placeIronFurnace(action, toward) {
+  const visited = [];
+  const rejected = new Set();
+  const rejectedClimbs = new Set();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const furnace = await placeBeside(action, FURNACE, { required: false });
+    if (furnace) return furnace;
+    const player = await action('observe');
+    if (attempt === 3 || !safeCompanionWait(player) || isBedtime(player)) break;
+    const here = feet(player);
+    const [x, y, z] = here;
+    const anchor = toward && Math.hypot(...here.map((n, axis) => n - toward[axis])) <= 12
+      ? toward : [x, y + 3, z];
+    const nearby = await action('get_entities', { type: DOG, radius: 8 });
+    const dog = nearby?.entities.find(entity => entity.type === DOG && entity.health > 0);
+    const stayNear = dog && { pos: dog.pos, distance: 6 };
+    visited.push(here);
+    if (await stepOut(action, player, visited, anchor, 'uphill', rejected,
+      undefined, undefined, 35, { stayNear })) continue;
+    const grounded = await action('observe');
+    if (!safeCompanionWait(grounded) || isBedtime(grounded)) break;
+    if (String(feet(grounded)) !== String(here)) continue;
+    if (dog?.distance > 4.5 || !await cutScoutingFoothold(action, grounded,
+      { anchor, rejectedClimbs, protectedDog: dog?.pos })) break;
+  }
+  throw new ExpeditionStall('Could not reach dry footing with room for the iron furnace');
+}
+
 async function craftIronKit(action, craft, recipes, ore, inventory, visited, packFurnace, workbench,
-  { packFieldWorkbench, restockIronWood } = {}) {
+  { packFieldWorkbench, restockIronWood, furnaceToward = workbench } = {}) {
   const hasShieldRecipe = recipes.some(([item]) => item === SHIELD);
   const carriedWorkbench = count(inventory, 'minecraft:crafting_table') > 0;
   const sticks = recipes.reduce((total, [item]) => total + (
@@ -3874,7 +3903,7 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   }
   let furnace;
   if (ore) {
-    furnace = await placeBeside(action, FURNACE);
+    furnace = await placeIronFurnace(action, furnaceToward);
     await action('interact_block', { pos: furnace });
     if (needsCharcoal) await makeExpeditionCharcoal(action);
     await smeltExpeditionIron(action, ore, fuel ?? CHARCOAL);

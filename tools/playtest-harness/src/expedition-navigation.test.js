@@ -6796,6 +6796,61 @@ test('a protected camp can use two carried planks to smelt a pickaxe worth of ir
   error => error === checkedWorkbench);
 });
 
+test('the first shield furnace moves out of a restored narrow quarry before trying to smelt', async () => {
+  const { earnIronKit } = await import('./expedition-home.mjs');
+  const quarry = [67, 61, -29];
+  const landing = [67, 62, -28];
+  const surface = [67, 63, -26];
+  const camp = { bed: [64, 63, -27], table: [67, 63, -25] };
+  const furnace = 'minecraft:furnace';
+  const startedSmelting = new Error('Furnace reached from verified dry footing with the original dog');
+  const slots = [
+    { id: 'minecraft:stone_pickaxe', count: 1, maxDamage: 131, damage: 81, slot: 0 },
+    { id: 'minecraft:raw_iron', count: 1, slot: 1 }, { id: 'minecraft:coal', count: 1, slot: 2 },
+    { id: furnace, count: 1, slot: 3 }, { id: 'minecraft:oak_planks', count: 6, slot: 4 },
+    { id: 'minecraft:crafting_table', count: 1, slot: 5 },
+  ];
+  let here = quarry;
+  let held = slots[0];
+  let crosshair;
+  let cleared = false;
+  const terrain = [cell(67, 60, -29, 'dirt'), cell(67, 61, -28, 'dirt')];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots, mainHand: held };
+      case 'select_slot': held = slots.find(s => s.slot === args.slot); return { mainHand: held };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 19, gameTime: 7371,
+        timeOfDay: 7371, position: { x: here[0] + 0.508, y: here[1], z: here[2] + 0.581 }, threats: [], crosshair };
+      case 'get_blocks': return { stats: { unloadedChunks: 0 },
+        cells: [...terrain, ...(!cleared ? [cell(...landing, 'dirt')] : []),
+          ...(here === landing ? [cell(67, 62, -26, 'grass_block')] : [])] };
+      case 'get_entities': return { entities: [{ uuid: 'original', type: 'mushroom_yorkie:mushroom_yorkie',
+        pos: [67.35, 60, -29.97], distance: 1.85, health: 12 }] };
+      case 'look': crosshair = { pos: args.at, block: 'minecraft:dirt' }; return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, landing);
+        cleared = true;
+        return { broken: true };
+      case 'go_to':
+        assert.equal(cleared, true);
+        assert.deepEqual(args.pos, landing);
+        here = landing;
+        return { arrived: true, position: [67.508, 62, -27.419] };
+      case 'place_block':
+        assert.equal(held.id, furnace);
+        assert.equal(here, landing);
+        assert.deepEqual(args.pos, surface);
+        return { placed: true, blockAtPos: furnace };
+      case 'interact_block':
+        assert.deepEqual(args.pos, surface);
+        throw startedSmelting;
+      default: assert.fail(`Unexpected quarry action ${name}`);
+    }
+  };
+  await assert.rejects(earnIronKit(action, () => assert.fail('Crafted before setting up the furnace'), camp),
+    error => error === startedSmelting);
+});
+
 test('the miner crafts earned iron at camp before leaving again to forage', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const pick = 'minecraft:iron_pickaxe';
