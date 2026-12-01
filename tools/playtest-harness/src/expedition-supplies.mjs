@@ -571,7 +571,7 @@ try {
   } else if (stage === 'quarry-tools') {
     const targets = JSON.parse(await readFile(join(dirname(statusFile), 'quarry-tool-targets'), 'utf8'));
     assert.ok(targets.length === 2 && targets.every(blockPosition));
-    await gatherStarterTools(start);
+    await gatherStarterTools(start, { includeShovel: true });
     for (const [index, block] of ['minecraft:dirt', 'minecraft:stone'].entries()) {
       const result = await breakVisible(action, targets[index]);
       assert.ok(result?.broken && result.block === block, `Could not break the staged ${block}`);
@@ -2195,10 +2195,12 @@ async function packStarterTable(pos, { required = true } = {}) {
   return true;
 }
 
-async function gatherStarterTools(start, { combatOnly = false, timberToward, chooseTimberRoute } = {}) {
+async function gatherStarterTools(start, { combatOnly = false, includeShovel = false, timberToward, chooseTimberRoute } = {}) {
   const stock = await action('get_inventory');
   const amount = item => stock.slots.reduce((total, stack) => total + (stack.id === item ? stack.count : 0), 0);
-  const tools = [['wooden_pickaxe', 3, 2], ['wooden_sword', 2, 1], ['wooden_shovel', 1, 2]]
+  const starterTools = [['wooden_pickaxe', 3, 2], ['wooden_sword', 2, 1]];
+  if (includeShovel) starterTools.push(['wooden_shovel', 1, 2]);
+  const tools = starterTools
     .filter(([item]) => !combatOnly || item === 'wooden_sword')
     .filter(([item]) => !amount(`minecraft:${item}`));
   const needsTable = !amount('minecraft:crafting_table');
