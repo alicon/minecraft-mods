@@ -48,22 +48,45 @@ def paused(screen):
 
 
 class LocalSmoke(RigProbe):
-    def select_copy(self):
+    def activate_world(self, focused, check_pause):
+        for attempt in range(3):
+            check_pause()
+            self.control.press("a", duration=.27)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                screen = self.gameplay_screen()
+                if not local_worlds(screen):
+                    return
+                time.sleep(.35)
+            if not focused():
+                raise Blocked("The verified world selection changed before opening")
+            if attempt < 2:
+                self.record("confirmed-world-row-still-focused", screen)
+        raise Blocked("Worlds stayed on the verified row after three bounded A presses")
+
+    def select_copy(self, check_pause=lambda: None):
         response = self.until_visible(
             lambda screen: (local_worlds(screen) or is_title(screen)), "the local Worlds menu", 25,
         )
         if is_title(response):
+            check_pause()
             self.control.press("a")
             self.until_visible(local_worlds, "local Worlds after Play")
         crop = self.directory / "focused-row.jpg"
+
+        def focused():
+            if not focused_world_crop(self.current, crop):
+                return False
+            selection = "\n".join(self.read_detail(crop)["lines"])
+            return any(matches_world(selection, value) for value in (self.args.world, *self.args.world_ocr))
+
         for _ in range(7):
+            check_pause()
             response = self.wait(local_worlds, 9, "the local Worlds screen while moving focus")
-            if focused_world_crop(self.current, crop):
-                selection = "\n".join(self.read_detail(crop)["lines"])
-                if any(matches_world(selection, value) for value in (self.args.world, *self.args.world_ocr)):
-                    self.record("disposable-world-selected", response)
-                    self.control.press("a")
-                    return
+            if focused():
+                self.record("disposable-world-selected", response)
+                self.activate_world(focused, check_pause)
+                return
             self.control.press("down")
             time.sleep(.5)
         self.record("world-focus-unverified", response)

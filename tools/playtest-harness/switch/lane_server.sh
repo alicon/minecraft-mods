@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+run=${SSH_ORIGINAL_COMMAND:-${1:-}}
+run_pattern='^supervised-causeway-[0-9]{8}T[0-9]{12}Z$'
+if [[ ! $run =~ $run_pattern ]]; then
+    echo 'Expected a generated disposable causeway run ID.' >&2
+    exit 2
+fi
+root="$HOME/.local/share/MushroomQA/switch-lane"
+if [[ ! -e "$root/east-bank/worlds" ]]; then
+    echo "Missing the reviewed east-bank template at $root/east-bank." >&2
+    exit 2
+fi
+mkdir -p "$root/runs" "$root/reclaim"
+exec 9>"$root/server.lock"
+if ! flock -n 9; then
+    echo 'Another owner is running the disposable causeway server.' >&2
+    exit 2
+fi
+
+# Retain the newest eight world copies. The Mac keeps the physical evidence
+# and server log for every dispatch, even after these scratch copies expire.
+mapfile -t old_runs < <(find "$root/runs" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r)
+for previous in "${old_runs[@]:7}"; do
+    if [[ $previous =~ $run_pattern && -f "$root/runs/$previous/.lane-copy" ]]; then
+        mv "$root/runs/$previous" "$root/reclaim/$previous"
+        rm -rf -- "$root/reclaim/$previous"
+    fi
+done
+
+directory="$root/runs/$run"
+mkdir "$directory"
+touch "$directory/.lane-copy"
+cp -a "$root/east-bank/." "$directory/"
+cd "$directory"
+exec timeout --signal=TERM --kill-after=12s 275s /usr/bin/qemu-x86_64-static \
+    /usr/x86_64-linux-gnu/lib/ld-linux-x86-64.so.2 \
+    --library-path /usr/x86_64-linux-gnu/lib ./bedrock_server

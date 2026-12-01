@@ -1,0 +1,18 @@
+# Persistent retail Switch QA
+
+The Mac job `com.alicon.mushroom-switch-supervisor` runs one disposable scenario per invocation. Launchd schedules it every 12 seconds when idle. It runs independently of Codex while the Mac is awake and the QA user's session is logged in.
+
+The local scenario opens the named retail Switch QA copy, proves inventory and coordinate-changing movement over HDMI, then confirms Save & Quit. The LAN scenario clones the reviewed east-bank save, joins the companion fixture from the physical Switch and tracks the original dog's route and health through read-only server samples. The Mac retains the screenshots, input outcomes, and LAN service logs. The Linux guest keeps a rolling set of recent scratch world copies.
+
+## Operation
+
+The installed files and logs live in `~/Library/Application Support/MushroomQA/switch-supervisor`. The launch definition lives in `~/Library/LaunchAgents/com.alicon.mushroom-switch-supervisor.plist`. The LAN route uses the existing Lima guest, Pi discovery relay and Mac Bedrock proxy. A LAN failure backs off independently.
+
+Request manual use by creating the `paused` file in the supervisor directory. Wait until `status.json` reports `held` and no process holds the sibling `switch-input.lock`. Remove `paused` to resume. Other QA drivers may claim the shared `switch-input.lock` directly. The supervisor defers without consuming a retry when another driver holds it.
+
+## Status and evidence
+
+- `status.json` contains `status`, `reason`, `observed_at` and, while applicable, `run`, `scenario` and `retry_at`. Times in `retry_at` use Unix seconds.
+- `rotation.json` holds `next` and each case's latest run, outcome, reason, failure count and next retry. Failed and blocked scenarios use a 30-second to 15-minute backoff. A passing result resets that scenario's backoff.
+- The shared `switch-session.json` identifies the PID, run and latest console observation. It is valid only while the same PID holds `switch-input.lock` and the native observation remains fresh. Verified input extends active play for eight seconds while HDMI still shows the in-world state.
+- Each `switch-evidence/supervised-…` directory contains `report.json` and `lane-result.json`. A product assertion yields `failed`. A hardware, connection or world-selection failure yields `blocked` with the reason and a frame when available.

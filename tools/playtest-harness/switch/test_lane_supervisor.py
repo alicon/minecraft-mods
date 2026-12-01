@@ -1,0 +1,94 @@
+import fcntl
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from lane_scenarios import coordinates
+from lane_supervisor import advance, scheduled_tick, select_scenario, tick
+from local_smoke import LocalSmoke
+from realm_smoke import Blocked
+
+
+LOCAL = {"id": "local"}
+CAUSEWAY = {"id": "causeway"}
+MENU = "Play\nWorlds\nCreate new world"
+
+
+class SwitchSupervisor(unittest.TestCase):
+    def test_blocked_case_does_not_delay_the_next_disposable_case(self):
+        failed = {"run": "a", "status": "blocked", "reason": "The LAN fixture is unavailable"}
+        state = advance({}, 1, CAUSEWAY, failed, 100)
+        self.assertEqual(select_scenario([LOCAL, CAUSEWAY], state, 101), (0, LOCAL))
+        self.assertIsNone(select_scenario([CAUSEWAY], state, 129))
+        self.assertEqual(select_scenario([CAUSEWAY], state, 130), (0, CAUSEWAY))
+        self.assertEqual(state["outcomes"]["causeway"]["reason"], failed["reason"])
+
+    def test_retries_are_bounded_and_success_clears_backoff(self):
+        state = {"outcomes": {"causeway": {"failures": 50}}}
+        report = {"run": "a", "status": "failed", "reason": "Original dog stayed behind"}
+        advance(state, 0, CAUSEWAY, report, 100)
+        self.assertEqual(state["outcomes"]["causeway"]["retry_at"], 1000)
+        advance(state, 0, CAUSEWAY, {**report, "status": "passed"}, 125)
+        self.assertEqual(state["outcomes"]["causeway"]["failures"], 0)
+        self.assertEqual(state["outcomes"]["causeway"]["retry_at"], 125)
+
+    def test_second_supervisor_does_not_enter_active_tick(self):
+        with tempfile.TemporaryDirectory() as folder:
+            lock = Path(folder) / "supervisor.lock"
+            with lock.open("a") as active:
+                fcntl.flock(active, fcntl.LOCK_EX)
+                with scheduled_tick(lock) as acquired:
+                    self.assertFalse(acquired)
+            with scheduled_tick(lock) as acquired:
+                self.assertTrue(acquired)
+
+    @patch("lane_supervisor.rig_lock")
+    def test_operator_pause_happens_before_hardware_claim(self, lock):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "paused").touch()
+            tick({}, root)
+            lock.assert_not_called()
+            self.assertIn('"status": "held"', (root / "status.json").read_text())
+            self.assertFalse((root / "rotation.json").exists())
+
+    @patch("local_smoke.time.monotonic", side_effect=[0, 1, 6, 7, 8])
+    @patch("local_smoke.time.sleep")
+    def test_select_retries_only_after_confirming_the_same_focused_row(self, _sleep, _time):
+        runner = Mock()
+        runner.gameplay_screen.side_effect = [MENU, "Loading..."]
+        focused = Mock(return_value=True)
+        LocalSmoke.activate_world(runner, focused, Mock())
+        self.assertEqual(runner.control.press.call_count, 2)
+        focused.assert_called_once()
+
+    @patch("local_smoke.time.monotonic", side_effect=[0, 1, 6])
+    @patch("local_smoke.time.sleep")
+    def test_select_never_retries_on_changed_focus(self, _sleep, _time):
+        runner = Mock()
+        runner.gameplay_screen.return_value = MENU
+        with self.assertRaisesRegex(Blocked, "selection changed"):
+            LocalSmoke.activate_world(runner, lambda: False, Mock())
+        runner.control.press.assert_called_once_with("a", duration=.27)
+
+    def test_native_coordinates_include_negative_values_and_known_ocr_variant(self):
+        self.assertEqual(coordinates("Fosition: -29. 111, 268"), (-29, 111, 268))
+        self.assertIsNone(coordinates("Press X to open inventory"))
+
+    def test_lan_server_only_accepts_the_scheduler_run_id_shape(self):
+        script = Path(__file__).with_name("lane_server.sh")
+        with tempfile.TemporaryDirectory() as folder:
+            genuine = "supervised-causeway-20261201T214153970833Z"
+            for run, expected in ((genuine, "Missing the reviewed east-bank template"),
+                                  (genuine + "/../../", "Expected a generated disposable causeway run ID")):
+                env = {**os.environ, "HOME": folder, "SSH_ORIGINAL_COMMAND": run}
+                result = subprocess.run(["bash", str(script)], capture_output=True, env=env, text=True, timeout=4)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(expected, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

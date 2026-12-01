@@ -1,0 +1,103 @@
+"""Native scenarios for the docked Switch supervisor."""
+
+from contextlib import contextmanager
+import re
+import time
+
+from local_smoke import LocalSmoke, paused
+from realm_smoke import Blocked, contains, has_hud, is_title, local_worlds
+
+_POSITION = re.compile(r"\b.osition\s*[:.]\s*(-?\d+)\s*[,.:]\s*(-?\d+)\s*[,.:]\s*(-?\d+)", re.I)
+
+
+def coordinates(screen):
+    match = _POSITION.search(screen)
+    return tuple(map(int, match.groups())) if match else None
+
+
+class LaneSmoke(LocalSmoke):
+    last_native_action = 0
+
+    def observe(self, observation):
+        if observation == "in_game" and self.current.stat().st_mtime - self.last_native_action <= 8:
+            observation = "play"
+        super().observe(observation)
+
+    def record(self, state, response):
+        super().record(state, response)
+        if state.startswith("inventory-") and contains(response, "Recipe Book"):
+            self.prove_native_action()
+
+    def prove_native_action(self):
+        self.last_native_action = self.current.stat().st_mtime
+        self.observe("play")
+
+
+def assert_idle(runner):
+    screen = runner.observable_console()
+    # Controller reassignment can reveal a game already open. Never play or
+    # save an unknown world, even if the harness owns the hardware lock.
+    if has_hud(screen) or paused(screen):
+        raise Blocked("Minecraft is already in an open world. The supervisor needs Worlds or the title.")
+    screen = runner.recover(screen)
+    deadline = time.monotonic() + 9
+    while time.monotonic() < deadline:
+        if local_worlds(screen) or is_title(screen):
+            return screen
+        if has_hud(screen) or paused(screen):
+            raise Blocked("Minecraft is already in an open world. The supervisor needs Worlds or the title.")
+        time.sleep(.35)
+        screen = runner.screen()
+    raise Blocked("The console did not show Minecraft Worlds or the title nine seconds after recovery.")
+
+
+def gameplay_receipt(runner, name, screen):
+    runner.record(name, screen)
+    runner.prove_native_action()
+
+
+@contextmanager
+def leave_owned(runner):
+    def leave():
+        screen = runner.gameplay_screen()
+        if contains(screen, "Crafting") and contains(screen, "Recipe Book"):
+            runner.control.press("b")
+        runner.leave_local()
+        runner.report["save_and_quit_verified"] = True
+
+    try:
+        yield
+    except (Exception, KeyboardInterrupt):
+        try:
+            leave()
+        except (Exception, KeyboardInterrupt) as error:
+            runner.report["save_and_quit_error"] = str(error) or type(error).__name__
+        raise
+    else:
+        leave()
+
+
+def verify_local(runner, check_pause):
+    runner.select_copy(check_pause)
+    joined = runner.wait(has_hud, 75, "the disposable local world HUD")
+    with leave_owned(runner):
+        runner.record("local-hud", joined)
+        runner.verify_inventory(1)
+        checks = runner.report["movement_checks"] = []
+        for action in ("forward", "back", "forward", "back"):
+            check_pause()
+            before = coordinates(runner.wait(has_hud, 8, "the HUD before controller movement"))
+            runner.control.press(action, duration=.40)
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                screen = runner.gameplay_screen()
+                after = coordinates(screen)
+                if before and after and before != after:
+                    checks.append({"action": action, "before": before, "after": after})
+                    gameplay_receipt(runner, f"movement-confirmed-{len(checks)}", screen)
+                    break
+        if not checks:
+            raise AssertionError("Native inventory opened, but no controller-driven coordinate change was observed")
+        check_pause()
+        runner.verify_inventory(2)
+    return f"HDMI verified {len(checks)} position changes, two inventory opens, and Save & Quit back to Worlds."

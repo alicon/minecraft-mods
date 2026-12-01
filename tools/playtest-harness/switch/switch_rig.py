@@ -134,9 +134,10 @@ class Controller:
 
 
 class Capture:
-    def __init__(self, host, directory):
+    def __init__(self, host, directory, *, ssh_config=None):
         self._host = host
         self._directory = directory
+        self._ssh_options = ["-F", str(ssh_config)] if ssh_config else []
         self._error_log = (directory / "capture.log").open("wb")
         try:
             self._start_capture()
@@ -146,7 +147,7 @@ class Capture:
 
     def _start_capture(self):
         self._process = subprocess.Popen(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+            ["ssh", *self._ssh_options, "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
              "-o", "ServerAliveInterval=5", "--", self._host, _CAPTURE_COMMAND],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=self._error_log,
             start_new_session=True,
