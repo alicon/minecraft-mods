@@ -1,6 +1,29 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
+for (const z of [163.898, 164.1]) {
+  test(`a lava warning at z=${z} never produces a forward control pulse`, async () => {
+    const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');
+    const player = {
+      inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+      position: { x: 167.505, y: 105, z: 167.433 },
+    };
+    const actions = [];
+    const action = async name => {
+      actions.push(name);
+      if (name === 'observe') return player;
+      assert.equal(name, 'go_to');
+      player.position.z = z;
+      return { arrived: false, reason: 'lava ahead, stopped' };
+    };
+    const walk = walkToCastingTile(action, [167, 105, 163]);
+    if (z < 164) await walk;
+    else await assert.rejects(walk, /lava ahead, stopped/);
+    assert.equal(actions.filter(name => name === 'go_to').length, 1);
+    assert.ok(!actions.includes('move'));
+  });
+}
+
 for (const layout of ['gated mold', 'water beside the frame', 'previously filled well']) {
   test(`one bucket casts an obsidian cell and recovers the water using ${layout}`, async () => {
     const { castPortalCell } = await import('./expedition-portal-cast.mjs');

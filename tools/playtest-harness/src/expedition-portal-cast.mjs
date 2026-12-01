@@ -134,6 +134,25 @@ export async function castPortalCell(action, { target, well, sources, toWell, to
   return target;
 }
 
+async function safeCastingPlayer(action) {
+  const player = await action('observe');
+  assert.ok(player?.inWorld && !player.dead && !player.inWater && !player.inLava && !player.onFire
+    && player.dimension === 'minecraft:overworld' && player.health >= 14
+    && !player.threats?.some(threat => threat.distance <= 8), 'The open lava casting site became unsafe');
+  return player;
+}
+
+export async function walkToCastingTile(action, tile) {
+  const player = await safeCastingPlayer(action);
+  if (sameCell(feet(player), tile) && player.onGround) return;
+  const result = await action('go_to', { pos: tile, stopDistance: 0.3, maxTicks: 50 });
+  // A lava warning can arrive after the player has reached the dry tile.
+  // Confirm footing without the usual settlement nudge at a drop.
+  const inspect = name => name === 'observe' ? safeCastingPlayer(action) : undefined;
+  if (await settleOnDryStep(inspect, tile, setTimeout, true, 14)) return;
+  throw new Error(`Could not settle on the dry casting route at ${tile}: ${result?.reason ?? 'unsupported footing'}`);
+}
+
 export async function castPortalOnDryBank(action, site, { companionUuid, report = () => {} } = {}) {
   const at = (column, height, row = 0) => portalSiteBlock(site, column, height, row);
   const departure = at(-7, 0, 1);
@@ -141,30 +160,8 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
   const form = new Map();
   let placed = 0;
 
-  async function safePlayer() {
-    const player = await action('observe');
-    assert.ok(player?.inWorld && !player.dead && !player.inWater && !player.inLava && !player.onFire
-      && player.dimension === 'minecraft:overworld' && player.health >= 14
-      && !player.threats?.some(threat => threat.distance <= 8), 'The open lava casting site became unsafe');
-    return player;
-  }
-
-  async function walk(tile) {
-    const player = await safePlayer();
-    const here = feet(player);
-    if (sameCell(here, tile) && player.onGround) return;
-    const result = await action('go_to', { pos: tile, stopDistance: 0.3, maxTicks: 50 });
-    if (result?.arrived && await settleOnDryStep(action, tile, setTimeout, true, 14)) return;
-    const current = await safePlayer();
-    const dx = tile[0] + 0.5 - current.position.x;
-    const dz = tile[2] + 0.5 - current.position.z;
-    if (current.onGround && Math.hypot(dx, dz) <= 1.55 && Math.abs(current.position.y - tile[1]) <= 1.01) {
-      await action('move', { forward: true, jump: tile[1] > current.position.y,
-        yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 7 });
-      if (await settleOnDryStep(action, tile, setTimeout, true, 14)) return;
-    }
-    throw new Error(`Could not settle on the dry casting route at ${tile}: ${result?.reason ?? 'unsupported footing'}`);
-  }
+  const safePlayer = () => safeCastingPlayer(action);
+  const walk = tile => walkToCastingTile(action, tile);
 
   async function place(pos) {
     await safePlayer();
