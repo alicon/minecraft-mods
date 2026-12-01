@@ -23,17 +23,26 @@ def commands(config, sandbox):
     agy = config.get('agy_path') or shutil.which('agy') or str(Path.home() / '.local/bin/agy')
     codex = config.get('codex_path') or shutil.which('codex') or CODEX_APP
     output = sandbox / 'codex-answer.txt'
-    return {
+    available = {
         'carbon': ([agy, '--model', config.get('carbon_model', 'gemini-4-carbon-medium'), '--sandbox',
-                   '--mode', 'plan', '--output-format', 'text', '--print'], None),
+                   '--mode', 'plan', '--output-format', 'text', '--print'], None, True),
         'codex': ([codex, 'exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check',
-                   '-s', 'read-only', '-C', str(sandbox), '-o', str(output), '-'], output),
+                   '-s', 'read-only', '-C', str(sandbox), '-o', str(output), '-'], output, False),
     }
+    extra = config.get('providers')
+    if isinstance(extra, dict):
+        for name, provider in extra.items():
+            if not isinstance(provider, dict) or not name.replace('-', '').isalnum():
+                continue
+            argv = provider.get('argv')
+            if isinstance(argv, list) and argv and all(isinstance(arg, str) for arg in argv):
+                available[name] = (argv, None, provider.get('prompt_argument') is True)
+    return available
 
 
-def run_provider(argv, output, prompt, workdir, timeout):
+def run_provider(argv, output, takes_argument, prompt, workdir, timeout):
     # agy print mode expects a prompt argument. Codex reads its prompt on stdin.
-    if output is None:
+    if takes_argument:
         argv = [*argv, prompt]
         prompt = None
     try:
@@ -63,7 +72,13 @@ def advise(home, kind, prompt, headings=(), *, timeout=125):
         state_path = home / 'providers.json'
         config = read_json(home / 'config.json')
         available = commands(config, Path(temporary))
-        for name in PROFILES[kind]:
+        preferences = config.get('profiles')
+        choices = preferences.get(kind) if isinstance(preferences, dict) else None
+        if not isinstance(choices, list):
+            choices = PROFILES[kind]
+        for name in choices:
+            if not isinstance(name, str) or name not in available:
+                continue
             with (home / f'{name}.lock').open('a') as lease:
                 try:
                     fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -71,8 +86,8 @@ def advise(home, kind, prompt, headings=(), *, timeout=125):
                     continue
                 if time.time() < read_json(state_path).get(name, {}).get('retry_at', 0):
                     continue
-                argv, output = available[name]
-                answer, error = run_provider(argv, output, prompt, temporary, timeout)
+                argv, output, takes_argument = available[name]
+                answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout)
                 if not error and (not answer or not all(heading in answer.splitlines() for heading in headings)):
                     error = 'invalid_response'
                 now = int(time.time())

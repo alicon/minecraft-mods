@@ -133,6 +133,31 @@ def adapter_status(base, adapter, dispatch, now, *, act):
     return {'state': 'unmanaged', 'reason': 'No unattended native test runner is configured'}
 
 
+def first_recent_frontier(path, milestone, now):
+    if not milestone:
+        return now
+    try:
+        with path.open('rb') as stream:
+            stream.seek(max(0, path.stat().st_size - 262_144))
+            rows = stream.read().splitlines()
+    except OSError:
+        return now
+    since = now
+    for line in reversed(rows):
+        try:
+            item = json.loads(line)
+            observed = epoch(item.get('at_utc'))
+            checkpoint = item.get('frontier_checkpoint') or {}
+        except (AttributeError, ValueError):
+            continue
+        if not 0 < observed <= since or not checkpoint.get('milestone'):
+            continue
+        if checkpoint['milestone'] != milestone:
+            break
+        since = observed
+    return since
+
+
 def reconcile(base, previous, config, now, *, act):
     pool_home = base / 'dads-beast'
     pool = read_json(pool_home / 'pool-state.json')
@@ -148,14 +173,15 @@ def reconcile(base, previous, config, now, *, act):
         request_job(JAVA_JOB, dispatch, now, restart_stale=age > POOL_HUNG and bool(pool.get('at_utc')))
 
     live = bedrock_observations(base / 'multiverse/audit.sqlite3', int(now))
+    configured = config.get('adapters')
     adapters = {
         'Switch · Bedrock': {'job': SWITCH_JOB, 'status_file': 'switch-supervisor/status.json',
                              'pause_file': 'switch-supervisor/paused'},
         'Mac · Bedrock': {},
-        **config.get('adapters', {}),
+        **(configured if isinstance(configured, dict) else {}),
     }
     for label, adapter in adapters.items():
-        if label in lanes:
+        if label in lanes or not isinstance(adapter, dict):
             continue
         observed = live.get(label)
         playing = observed and observed['state'] in ('active', 'in_game', 'stationary')
@@ -167,6 +193,8 @@ def reconcile(base, previous, config, now, *, act):
     milestone = (pool.get('frontier_checkpoint') or {}).get('milestone')
     prior_frontier = previous.get('java_frontier', {})
     since = prior_frontier.get('since', now) if milestone == prior_frontier.get('milestone') else now
+    if milestone:
+        since = min(since, first_recent_frontier(pool_home / 'pool-supervisor.log', milestone, now))
     return {'observed_at': datetime.fromtimestamp(now, timezone.utc).isoformat(), 'paused': not act,
             'lanes': lanes, 'dispatch': dispatch, 'java_frontier': {
                 'milestone': milestone, 'since': since, 'unchanged_seconds': round(max(0, now - since)),

@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import json
 import subprocess
 import tempfile
 from pathlib import Path
@@ -13,6 +14,14 @@ STAMP = datetime.fromtimestamp(NOW, timezone.utc).isoformat()
 
 
 class SupervisorTest(unittest.TestCase):
+    def test_frontier_age_survives_the_supervisor_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'pool.log'
+            entries = [(NOW - 900, 'iron-pickaxe'), (NOW - 750, 'filled-bucket'), (NOW - 2, 'filled-bucket')]
+            log.write_text('\n'.join(json.dumps({'at_utc': datetime.fromtimestamp(at, timezone.utc).isoformat(),
+                'frontier_checkpoint': {'milestone': milestone}}) for at, milestone in entries))
+            self.assertEqual(supervisor.first_recent_frontier(log, 'filled-bucket', NOW), NOW - 750)
+
     def test_java_checks_capacity_before_requesting_refill(self):
         healthy = {'active_count': 1, 'starting_count': 0, 'avail_gib': 12, 'latest_revision': 'abc1234'}
         for delta, state, starts in (
@@ -58,6 +67,15 @@ class SupervisorTest(unittest.TestCase):
 
 
 class ProviderTest(unittest.TestCase):
+    def test_configured_provider_can_be_connected_without_code_changes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
+            root = Path(tmp)
+            supervisor.write_json(root / 'config.json', {'profiles': {'research': ['example']},
+                'providers': {'example': {'argv': ['/bin/example', '--print']}}})
+            run.return_value = ('A test suggestion', None)
+            self.assertEqual(providers.advise(root, 'research', 'test'), ('example', 'A test suggestion'))
+            self.assertEqual(run.call_args.args[:3], (['/bin/example', '--print'], None, False))
+
     def test_hourly_uses_carbon_then_falls_back_after_quota(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
             run.side_effect = [(None, 'capacity'), ('## Decision\nRepeat the fixture', None)]
