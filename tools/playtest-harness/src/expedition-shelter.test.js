@@ -21,6 +21,19 @@ test('a sheltered bed needs a complete bed, overhead cover and a supported doorw
   assert.equal(shelteredBed(house.filter(c => !(c.x === 0 && c.y === 63)), bed), undefined);
 });
 
+test('village doorsteps give the shelter route a supported landing beyond the stairs', async () => {
+  const { shelteredBed } = await import('./expedition-shelter.mjs');
+  const interior = house.filter(c => !(c.x <= 0 && c.y === 63));
+  for (const stairs of ['oak_stairs', 'cobblestone_stairs']) {
+    const yard = cell(-1, 62, 0, 'dirt_path');
+    const porch = cell(0, 63, 0, stairs);
+    const expected = { bed, door, entrance: [-1, 63, 0], inside };
+    assert.deepEqual(shelteredBed([...interior, porch, yard], bed), expected);
+    assert.equal(shelteredBed([...interior, porch], bed), undefined);
+    assert.equal(shelteredBed([...interior, porch, yard, cell(0, 64, 0, 'oak_fence')], bed), undefined);
+  }
+});
+
 test('a bed far below the wool scout needs an observed dry approach', async () => {
   const { findShelteredBed } = await import('./expedition-shelter.mjs');
   const player = { position: { x: -18.5, y: 85, z: 0.5 } };

@@ -5,6 +5,7 @@ const BEDS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pin
   'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'].map(color => `minecraft:${color}_bed`);
 const DOOR = /^minecraft:(?:oak|birch|spruce|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|bamboo)_door$/;
 const ROOF = /^minecraft:(?:cobblestone|stone_bricks|sandstone|terracotta|\w+_(?:planks|stairs|slab|log))$/;
+const STAIRS = /^minecraft:\w+_stairs$/;
 const CARDINAL = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const distance = (from, to) => Math.hypot(...from.map((value, axis) => value - to[axis]));
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
@@ -22,8 +23,14 @@ export function shelteredBed(cells, bed) {
     for (const [dx, dz] of CARDINAL) {
       const inside = [x + dx, y, z + dz];
       if (!standing(inside) || !covered(inside) || distance(inside, bed) > 3) continue;
-      const entrance = [0, -1].map(drop => [x - dx, y + drop, z - dz]).find(pos => standing(pos)
+      const porch = [x - dx, y, z - dz];
+      let entrance = [porch, [x - dx, y - 1, z - dz]].find(pos => standing(pos)
         && distance(pos, bed) > distance(inside, bed));
+      if (!entrance && STAIRS.test(at(porch, -1) ?? '') && !at(porch) && !at(porch, 1)) {
+        // Approach from the yard so the route ends on a full block before the doorway stair.
+        const yard = [x - 2 * dx, y - 1, z - 2 * dz];
+        if (standing(yard) && distance(yard, bed) > distance(inside, bed)) entrance = yard;
+      }
       if (entrance) return { bed, door, entrance, inside };
     }
   }
