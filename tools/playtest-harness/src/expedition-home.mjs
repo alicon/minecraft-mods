@@ -80,6 +80,10 @@ function isBedtime(player) {
   return player?.dimension === 'minecraft:overworld' && player.timeOfDay >= 12_542 && player.timeOfDay < 23_460;
 }
 
+function isDistantDaylightSpider(player, threat) {
+  return threat.type === 'minecraft:spider' && !isBedtime(player) && threat.distance > 3;
+}
+
 export function careReturnNeedsCover(player, bed) {
   if (player.dimension !== 'minecraft:overworld' || !Number.isFinite(player.timeOfDay)
       || player.timeOfDay >= 23_500) return false;
@@ -406,7 +410,7 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
     // The bridge reports nearby Endermen as hostile before its melee reflex engages them.
     const warning = woundedUnderFire || enderman ? Math.max(normalWarning, 16) : normalWarning;
     if (threat.distance > (creeper ? creeperWarning : warning)
-        || (threat.type === 'minecraft:spider' && !isBedtime(player) && threat.distance > 3)) continue;
+        || isDistantDaylightSpider(player, threat)) continue;
     pursuit = woundedUnderFire || threat.distance < (warning > 7 ? 7 : 3) && !creeper;
     const surveyGroup = pursuit || warning > 7;
     const nearby = await action('get_entities', surveyGroup
@@ -2586,7 +2590,8 @@ export async function shelterUnderRangedFire(action, player, { report, waitThrou
     assert.ok(hidden?.inWorld && !hidden.dead && hidden.health >= player.health
       && String(feet(hidden)) === String(plan.floor), 'The dugout did not keep the player safe');
     if (hidden.timeOfDay >= 12_000) sawNight = true;
-    if (sawNight && hidden.timeOfDay < 12_000 && !hidden.threats?.some(threat => threat.distance <= 16)) {
+    if (sawNight && hidden.timeOfDay < 12_000 && !hidden.threats?.some(threat =>
+      threat.distance <= 16 && !isDistantDaylightSpider(hidden, threat))) {
       safeToLeave = true;
       break;
     }

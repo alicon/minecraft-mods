@@ -891,7 +891,7 @@ test('a wool scout looks for overnight cover in late daylight while hostiles are
   }
 });
 
-test('a wool scout emerging from a verified overnight shelter gets daylight to finish provisioning', async () => {
+test('a sheltered wool scout waits out a close skeleton and resumes near a distant daylight spider', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   let position = { x: 0.5, y: 64, z: 0.5 };
   let searches = 0;
@@ -908,10 +908,18 @@ test('a wool scout emerging from a verified overnight shelter gets daylight to f
       case 'get_inventory':
         return { slots: dawnSearches >= 8 ? [{ id: 'minecraft:white_wool', count: 3 }] : [plank], mainHand: plank };
       case 'observe': {
-        const timeOfDay = cap && !cleared.has(String(cap)) ? (shelteredPolls++ === 0 ? 13_000 : 1_000)
+        const sealed = cap && !cleared.has(String(cap));
+        const timeOfDay = sealed ? (shelteredPolls++ === 0 ? 13_000 : 1_000)
           : dawn ? 1_000 : searches >= 397 ? 11_000 : 9_000;
+        if (sealed && String(aim) !== String(cap)) {
+          assert.ok(shelteredPolls <= 3, 'The distant daylight spider kept the owner inside the dugout');
+        }
+        const threats = !sealed ? [] : shelteredPolls === 2
+          ? [{ type: 'minecraft:skeleton', distance: 6.4 }]
+          : [{ type: 'minecraft:spider', distance: 14.2 }];
         return { inWorld: true, onGround: true, health: 20, food: 20, dimension: 'minecraft:overworld',
-          position, timeOfDay, gameTime: dawn ? 25_000 : timeOfDay, crosshair: aim && { pos: aim, block: 'minecraft:dirt' } };
+          position, timeOfDay, threats, gameTime: dawn ? 25_000 : timeOfDay,
+          crosshair: aim && { pos: aim, block: 'minecraft:dirt' } };
       }
       case 'get_entities':
         if (args.type === 'sheep') {
@@ -938,6 +946,9 @@ test('a wool scout emerging from a verified overnight shelter gets daylight to f
       case 'select_slot': return { mainHand: plank };
       case 'break_block': {
         const [x, y, z] = args.pos;
+        if (cap && String(args.pos) === String(cap)) {
+          assert.ok(shelteredPolls >= 3, 'Do not open the roof while the nearby skeleton is still present');
+        }
         cleared.add(String(args.pos));
         if (x === shelter[0] && z === shelter[2] && y === position.y - 1) position = { ...position, y };
         return { broken: true };
