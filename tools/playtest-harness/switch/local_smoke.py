@@ -1,0 +1,152 @@
+"""Run native inventory, Save & Quit and reopen in a verified local Switch copy."""
+
+import argparse
+from contextlib import suppress
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import signal
+import subprocess
+import time
+
+from PIL import Image
+
+from realm_smoke import Blocked, contains, has_hud, has_quit, is_title, local_worlds, matches_world, preflight, screen_reader
+from rig_probe import RigProbe
+from switch_checkpoint import publish
+from switch_rig import Capture, Controller, rig_lock
+
+
+def focused_world_crop(path, output):
+    """Find the white outline of the focused Play row in the 720p Worlds screen."""
+    with Image.open(path) as frame:
+        if frame.size != (1280, 720):
+            return False
+        rgb = frame.convert("RGB")
+        for top in range(215, 610):
+            if all(min(rgb.getpixel((x, top))) > 235 for x in (28, 180, 400, 600, 800, 1000, 1132)):
+                if all(min(rgb.getpixel((26, y))) > 215 for y in (top + 12, top + 45, top + 90)):
+                    rgb.crop((198, top + 14, 1010, top + 86)).save(output)
+                    return True
+    return False
+
+
+def quit_focused(path):
+    with Image.open(path) as frame:
+        if frame.size != (1280, 720):
+            return False
+        rgb = frame.convert("RGB")
+        samples = [rgb.getpixel(point) for point in ((181, 477), (228, 500), (567, 477), (567, 500))]
+        return all(green >= 120 and green > 1.8 * max(red, blue) for red, green, blue in samples)
+
+
+def paused(screen):
+    return has_quit(screen) and (
+        contains(screen, "Resume Game") or contains(screen, "Game is paused")
+        or all(contains(screen, label) for label in ("Settings", "Dressing Room"))
+    )
+
+
+class LocalSmoke(RigProbe):
+    def select_copy(self):
+        response = self.until_visible(
+            lambda screen: (local_worlds(screen) or is_title(screen)), "the local Worlds menu", 25,
+        )
+        if is_title(response):
+            self.control.press("a")
+            self.until_visible(local_worlds, "local Worlds after Play")
+        crop = self.directory / "focused-row.jpg"
+        for _ in range(7):
+            response = self.wait(local_worlds, 9, "the local Worlds screen while moving focus")
+            if focused_world_crop(self.current, crop):
+                selection = "\n".join(self.read_detail(crop)["lines"])
+                if any(matches_world(selection, value) for value in (self.args.world, *self.args.world_ocr)):
+                    self.record("disposable-world-selected", response)
+                    self.control.press("a")
+                    return
+            self.control.press("down")
+            time.sleep(.5)
+        self.record("world-focus-unverified", response)
+        raise Blocked("Could not verify the focused disposable world row")
+
+    def leave_local(self):
+        if not paused(self.gameplay_screen()):
+            self.control.press("plus")
+        self.wait(paused, 12, "local pause menu")
+        for _ in range(5):
+            response = self.wait(paused, 8, "the local pause menu while moving focus")
+            if quit_focused(self.current):
+                self.record("save-and-quit-selected", response)
+                self.control.press("a")
+                response = self.wait(local_worlds, 40, "local Worlds after Save & Quit")
+                self.record("worlds-after-save", response)
+                return
+            self.control.press("down")
+            time.sleep(.4)
+        self.record("save-and-quit-focus-unverified", response)
+        raise Blocked("Could not verify the focused Save & Quit button")
+
+    def run(self):
+        response = self.recover(self.observable_console())
+        if not (local_worlds(response) or is_title(response)):
+            raise Blocked("Local smoke requires title or Worlds after controller recovery")
+        for iteration in range(1, 3):
+            self.select_copy()
+            response = self.wait(has_hud, 75, "the HUD in the disposable copy")
+            self.record(f"local-hud-{iteration}", response)
+            self.verify_inventory(iteration)
+            self.leave_local()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--controller-host", required=True)
+    parser.add_argument("--capture-host", required=True)
+    parser.add_argument("--report-dir", type=Path, required=True)
+    parser.add_argument("--observed-client-version", required=True, help="Version already observed on the title")
+    parser.add_argument("--world", required=True, help="Exact name of a known disposable local copy")
+    parser.add_argument("--world-ocr", action="append", default=[], help="Previously reviewed glyph spelling")
+    args = parser.parse_args()
+    if "copy" not in args.world.lower().split() and "qa" not in args.world.lower().split():
+        parser.error("The local world must have Copy or QA in its name")
+    args.report_dir.mkdir(parents=True, exist_ok=False)
+    report = {
+        "platform": "Nintendo Switch", "route": "local single-player Worlds",
+        "input": "SwitchNet slot 2 over ESP32 Wi-Fi and dock USB", "world": args.world,
+        "observed_client_version": args.observed_client_version, "disposable": True,
+        "scenario": "Nintendo Switch local inventory, save and reopen",
+        "status": "running", "started": time.monotonic(), "steps": [],
+    }
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    smoke = None
+    try:
+        with rig_lock():
+            preflight(args.controller_host)
+            ocr = ["swift", str(Path(__file__).with_name("read-screen.swift")), "--observe"]
+            with Capture(args.capture_host, args.report_dir) as capture, \
+                    Controller(args.controller_host, 2) as control, screen_reader(ocr, detailed=True) as recognize:
+                smoke = LocalSmoke(args, control, capture, recognize, report)
+                smoke.run()
+                report["status"] = "passed"
+                report["reason"] = "Opened inventory in the identified local copy on both joins and verified both saves returned to Worlds."
+    except (KeyboardInterrupt, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        report["status"] = "blocked"
+        report["reason"] = str(error) or "Interrupted"
+        if smoke:
+            with suppress(OSError):
+                smoke.record("blocked", "")
+    finally:
+        report["finished_utc"] = datetime.now(timezone.utc).isoformat()
+        report.pop("started")
+        result = json.dumps(report, indent=2) + "\n"
+        (args.report_dir / "local-join-result.json").write_text(result)
+        path = args.report_dir / "report.json"
+        path.write_text(result)
+        with suppress(OSError, ValueError):
+            publish(path)
+    print(f'{report["status"]} {path}\n{report["reason"]}', flush=True)
+    return 0 if report["status"] == "passed" else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -6,6 +6,35 @@ input from the ESP32. A Raspberry Pi reads the dock HDMI feed through the
 capture card and streams frames over SSH. The runner uses macOS Vision to
 recognize the English client UI and keeps reviewable screenshots locally.
 
+## Check the rig and the local client
+
+Leave the Switch at the Minecraft title or local Worlds menu. The rig check
+records a fresh HDMI frame, responds to a visible controller assignment prompt,
+and verifies a native HOME round trip before sampling neutral USB reports.
+It reserves the shared input lock only for the duration of the check.
+
+```sh
+python3 tools/playtest-harness/switch/rig_probe.py \
+  --controller-host ESP32_LAN_ADDRESS --capture-host CAPTURE_SSH_HOST \
+  --seconds 45 --report-dir build/playtest-reports/switch-rig
+```
+
+Two fresh black HDMI frames can trigger up to two short HOME attempts. Missing
+or unreadable evidence produces a blocked report. HDMI and USB evidence are
+recorded independently. A menu heartbeat stays a menu observation in Multiverse.
+
+For the local single-player gate, install Pillow and use a named disposable
+copy reachable in the top rows of Worlds. The native driver reads the selected
+row inside its focus outline before pressing Play. It verifies inventory and
+the selected Save & Quit button on both joins.
+
+```sh
+python3 tools/playtest-harness/switch/local_smoke.py \
+  --controller-host ESP32_LAN_ADDRESS --capture-host CAPTURE_SSH_HOST \
+  --observed-client-version SWITCH_BUILD --world "Exact Disposable Copy" \
+  --report-dir build/playtest-reports/switch-local
+```
+
 ## Start a run
 
 Keep the docked Switch awake and launch Minecraft under the intended Nintendo

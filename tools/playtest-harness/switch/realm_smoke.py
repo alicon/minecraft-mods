@@ -1,6 +1,8 @@
 """Run a real Switch Realm smoke test over the controller and capture rig."""
 
 import argparse
+import http.client
+import os
 import shutil
 import signal
 import socket
@@ -111,8 +113,72 @@ def player_died(screen):
     return contains(screen, "You Died") and contains(screen, "Respawn")
 
 
+def switch_home(screen):
+    return contains(screen, "Close Software") and contains(screen, "Minecraft for Nintendo Switch")
+
+
+def local_worlds(screen):
+    return all(contains(screen, label) for label in ("Play", "Worlds", "Create new world"))
+
+
+def classify_screen(screen, name=""):
+    if name == "player-died" or player_died(screen):
+        return "dead"
+    if needs_controller(screen) or is_grip_order(screen):
+        return "controller"
+    if any(contains(screen, label) for label in ("Disconnected from host", "Disconnected from Server")):
+        return "disconnected"
+    if any(contains(screen, label) for label in ("Connecting to multiplayer game", "Loading resources")):
+        return "joining"
+    if switch_home(screen):
+        return "home"
+    if has_tabs(screen) or local_worlds(screen) or is_title(screen) or has_quit(screen):
+        return "menu"
+    if name.startswith("inventory-") or (name.startswith("y-") and contains(screen, "All recipes")):
+        return "play"
+    if has_hud(screen) or contains(screen, "All recipes"):
+        return "in_game"
+    return "unverified"
+
+
+def publish_observation(directory, report, pid, observation, observed_at, receipt=None):
+    """Publish fresh evidence from the lock holder without OCR text or account data."""
+    if report.get("platform") != "Nintendo Switch" or report.get("status") != "running":
+        return
+    if receipt is None:
+        receipt = Path.home() / "Library/Application Support/MushroomQA/switch-session.json"
+    data = {
+        "pid": pid, "run": directory.name, "platform": "Nintendo Switch",
+        "scenario": report.get("scenario") or (
+            "Verify Switch Realm join, inventory and rejoin" if report.get("route") == "Realms" else ""
+        ),
+        "observation": observation, "observed_at": observed_at,
+    }
+    if report.get("campaign_progress") is not None:
+        data["campaign_progress"] = report["campaign_progress"]
+    tmp = receipt.with_name(f".{receipt.name}.{pid}")
+    try:
+        tmp.write_text(json.dumps(data) + "\n")
+        tmp.chmod(0o600)
+        tmp.replace(receipt)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def publish_live(directory, report, pid, receipt=None):
+    for step in reversed(report.get("steps", [])):
+        screen = step.get("screen", "")
+        if not screen or not step.get("image"):
+            continue
+        frame = directory / Path(step["image"]).name
+        if frame.is_file():
+            publish_observation(directory, report, pid, classify_screen(screen, step.get("name", "")),
+                                frame.stat().st_mtime, receipt)
+            return
+
+
 @contextmanager
-def screen_reader(executable):
+def screen_reader(executable, *, detailed=False):
     with subprocess.Popen(executable, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
         def recognize(path):
             process.stdin.write(f"{path.resolve()}\n")
@@ -122,7 +188,8 @@ def screen_reader(executable):
             line = process.stdout.readline()
             if not line:
                 raise Blocked("The screen reader exited unexpectedly")
-            return "\n".join(json.loads(line))
+            result = json.loads(line)
+            return result if detailed else "\n".join(result)
 
         try:
             yield recognize
@@ -145,29 +212,62 @@ class Smoke:
         self.report = report
         self.current = directory / "latest.jpg"
         self.report_path = directory / "report.json"
+        self.last_observation = (None, 0)
 
     def screen(self):
         for attempt in range(2):
             self.capture.frame(self.current)
             response = self.ocr(self.current)
             if not all(contains(response, label) for label in ("Sleep Mode", "Airplane Mode")):
+                self.observe(classify_screen(response))
                 return response
             # The quick menu overlays Minecraft text. A would select Sleep Mode.
             if attempt == 0:
                 self.control.press("b")
         raise Blocked("Nintendo Switch quick menu stayed open after Back")
 
+    def observe(self, observation):
+        if not self.report.get("status") == "running" or not self.current.is_file():
+            return
+        observed_at = self.current.stat().st_mtime
+        previous, last_at = self.last_observation
+        if previous == observation and observed_at - last_at < 2:
+            return
+        self.last_observation = observation, observed_at
+        try:
+            publish_observation(self.directory, self.report, os.getpid(), observation, observed_at)
+        except OSError:
+            pass  # Local evidence is still available if the dashboard receipt cannot be written.
+
     def gameplay_screen(self):
         response = self.screen()
+        if needs_controller(response) or is_grip_order(response):
+            response = self.recover_controller(response)
         if player_died(response):
             self.record("player-died", response)
             raise Blocked("The test player died. Check the fixture spawn and difficulty.")
         return response
 
+    def recover_controller(self, response):
+        self.record("controller-reassignment", response)
+        for _ in range(8):
+            if needs_controller(response):
+                self.control.press("a")
+            elif is_grip_order(response):
+                self.control.press("l", "r")
+                self.control.press("a")
+            time.sleep(.8)
+            response = self.screen()
+            if classify_screen(response) in {"menu", "in_game", "joining"}:
+                self.record("controller-reassigned", response)
+                return response
+        self.record("controller-reassignment-blocked", response)
+        raise Blocked("Minecraft did not restore its controller assignment after reconnecting")
+
     def record(self, state, response):
         name = f"{len(self.report['steps']) + 1:02}-{state}"
         if self.current.is_file():
-            shutil.copyfile(self.current, self.directory / (name + ".jpg"))
+            shutil.copy2(self.current, self.directory / (name + ".jpg"))
         self.report["steps"].append({
             "name": state, "seconds": round(time.monotonic() - self.report["started"], 2),
             "screen": response, "image": name + ".jpg",
@@ -178,6 +278,11 @@ class Smoke:
     def save(self):
         data = {key: value for key, value in self.report.items() if key != "started"}
         self.report_path.write_text(json.dumps(data, indent=2) + "\n")
+        try:
+            publish_live(self.directory, data, os.getpid())
+        except OSError:
+            # The live dashboard is optional. The native evidence is already saved.
+            pass
 
     def wait(self, predicate, seconds, description):
         deadline = time.monotonic() + seconds
@@ -191,8 +296,8 @@ class Smoke:
         raise Blocked(f"Timed out waiting for {description}")
 
     def open_play(self):
-        response = self.wait(lambda s: contains(s, "Minecraft") or has_tabs(s) or is_title(s)
-                             or needs_controller(s) or is_grip_order(s), 25, "Minecraft on HOME or title")
+        response = self.wait(lambda s: contains(s, "Minecraft") or has_tabs(s) or is_title(s),
+                             25, "Minecraft on HOME or title")
         if contains(response, "Nintendo Switch") or contains(response, "Close Software"):
             if not contains(response, "Minecraft for Nintendo Switch"):
                 raise Blocked("Select the Minecraft tile on the Switch HOME menu")
@@ -200,7 +305,7 @@ class Smoke:
         presses = Counter()
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
-            response = self.screen()
+            response = self.gameplay_screen()
             if is_title(response):
                 if self.args.account and not (
                     matches_world(response, self.args.account) if self.args.disposable
@@ -222,13 +327,6 @@ class Smoke:
                 if presses["tabs"] < 3:
                     self.control.press("b")
                     presses["tabs"] += 1
-            elif is_grip_order(response) and presses["grip"] < 4:
-                self.control.press("l", "r")
-                self.control.press("a")
-                presses["grip"] += 1
-            elif needs_controller(response) and presses["controller"] < 4:
-                self.control.press("a")
-                presses["controller"] += 1
             time.sleep(1.1)
         self.record("title-unavailable", response)
         raise Blocked("Minecraft did not reach the title with the expected account")
@@ -332,12 +430,23 @@ def controller_status(host):
 
 def wait_for_controller(host):
     deadline = time.monotonic() + 35
+    last_status_error = None
     while time.monotonic() < deadline:
-        status = controller_status(host)
-        if status.get("controller_slot_2_connected") and status.get("usb_reports_per_second", 0) > 0:
-            return
+        try:
+            status = controller_status(host)
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            last_status_error = error
+        else:
+            last_status_error = None
+            if (status.get("controller_slot_2_connected")
+                    and status.get("usb_connected")
+                    and status.get("dual_usb_secondary_report_mode_30")
+                    and status.get("usb_reports_per_second", 0) > 0):
+                return
         time.sleep(.7)
-    raise Blocked("Switch USB controller did not start sending reports")
+    if last_status_error:
+        raise Blocked(f"Could not read the ESP32 status while attaching slot 2: {last_status_error}")
+    raise Blocked("The Switch did not finish the USB handshake for ESP32 slot 2")
 
 
 def preflight(host):

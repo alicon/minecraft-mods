@@ -135,24 +135,29 @@ class Controller:
 
 class Capture:
     def __init__(self, host, directory):
+        self._host = host
         self._directory = directory
         self._error_log = (directory / "capture.log").open("wb")
         try:
-            self._process = subprocess.Popen(
-                ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
-                 "-o", "ServerAliveInterval=5", "--", host, _CAPTURE_COMMAND],
-                stdout=subprocess.PIPE, stderr=self._error_log, start_new_session=True,
-            )
+            self._start_capture()
         except BaseException:
             self._error_log.close()
             raise
+
+    def _start_capture(self):
+        self._process = subprocess.Popen(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+             "-o", "ServerAliveInterval=5", "--", self._host, _CAPTURE_COMMAND],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=self._error_log,
+            start_new_session=True,
+        )
         self._latest = None
-        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader = threading.Thread(target=self._read, args=(self._process.stdout,), daemon=True)
         self._reader.start()
 
-    def _read(self):
+    def _read(self, stream):
         buffer = bytearray()
-        for chunk in iter(lambda: self._process.stdout.read1(65536), b""):
+        for chunk in iter(lambda: stream.read1(65536), b""):
             buffer.extend(chunk)
             while (end := buffer.find(b"\xff\xd9")) >= 0:
                 start = buffer.rfind(b"\xff\xd8", 0, end)
@@ -166,6 +171,12 @@ class Capture:
         return self
 
     def __exit__(self, *_):
+        try:
+            self._stop_capture()
+        finally:
+            self._error_log.close()
+
+    def _stop_capture(self):
         if self._process.poll() is None:
             self._process.terminate()
             try:
@@ -175,17 +186,27 @@ class Capture:
                 self._process.wait()
         self._reader.join(timeout=3)
         self._process.stdout.close()
-        self._error_log.close()
 
-    def frame(self, path, timeout=8):
-        now = time.monotonic()
-        until = now + timeout
+    def next_frame(self, after, timeout):
+        """Return the newest JPEG and its Mac receipt timestamp."""
+        until = time.monotonic() + timeout
         while time.monotonic() < until:
             frame = self._latest
-            if frame and frame[0] > now:
-                path.write_bytes(frame[1])
-                return
+            if frame and frame[0] > after:
+                return frame
             if self._process.poll() is not None:
                 break
-            time.sleep(.05)
-        raise RuntimeError(f"No fresh Switch HDMI frame. See {self._directory / 'capture.log'}.")
+            time.sleep(.005)
+        return None
+
+    def frame(self, path, timeout=8):
+        frame = self.next_frame(time.monotonic(), timeout)
+        if frame is None:
+            self._error_log.write(b"No fresh HDMI frame. Reconnecting capture.\n")
+            self._error_log.flush()
+            self._stop_capture()
+            self._start_capture()
+            frame = self.next_frame(time.monotonic(), timeout)
+        if frame is None:
+            raise RuntimeError(f"No fresh Switch HDMI frame after reconnecting. See {self._directory / 'capture.log'}.")
+        path.write_bytes(frame[1])

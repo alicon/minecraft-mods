@@ -4,18 +4,29 @@ import struct
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import zlib
 
 from realm_smoke import (
     Blocked, Smoke, contains, has_quit, has_realm_play, has_tabs, matches_smoke_world,
-    matches_world, player_died,
+    matches_world, player_died, publish_live, wait_for_controller,
 )
 from switch_checkpoint import publish
 from switch_rig import packet
 
 
 class ControllerReports(unittest.TestCase):
+    @patch("realm_smoke.time.sleep")
+    @patch("realm_smoke.controller_status")
+    def test_wait_retries_status_errors_and_requires_secondary_handshake(self, status, sleep):
+        connected = {"controller_slot_2_connected": True, "usb_connected": True,
+                     "usb_reports_per_second": 125}
+        status.side_effect = [TimeoutError(), connected,
+                              dict(connected, dual_usb_secondary_report_mode_30=True)]
+        wait_for_controller("esp.local")
+        self.assertEqual(status.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
     def test_move_jump_and_use_are_delivered_in_one_report(self):
         data = packet(9, 10, 11, 2, ("forward", "a", "use"))
         self.assertEqual(len(data), 64)
@@ -36,6 +47,44 @@ class ControllerReports(unittest.TestCase):
 
 
 class RealmTargets(unittest.TestCase):
+    def test_live_receipt_distinguishes_loading_hud_and_host_disconnect(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            directory = Path(scratch)
+            frame = directory/"capture.jpg"
+            frame.touch()
+            receipt = directory/"live.json"
+            report = {"platform":"Nintendo Switch", "status":"running", "scenario":"Fresh Survival"}
+            for observation, name, screen in (
+                ("joining","a","Connecting to multiplayer game"),
+                ("in_game","frame","Drop\nInventory\nCrafting"),
+                ("play","y-@0.20","All recipes\nInventory"),
+                ("disconnected","frame","Disconnected fron host"),
+                ("dead","player-died","You Died\nRespawn"),
+            ):
+                report["steps"] = [{"name":name,"screen":screen,"image":frame.name}]
+                publish_live(directory,report,4321,receipt)
+                evidence = json.loads(receipt.read_text())
+                self.assertEqual(evidence["observation"],observation)
+                self.assertEqual(evidence["observed_at"],frame.stat().st_mtime)
+                self.assertEqual(evidence["pid"],4321)
+                self.assertNotIn("screen",evidence)
+
+    @patch("realm_smoke.time.sleep")
+    def test_restore_minecraft_player_assignment_before_returning_hud(self, _sleep):
+        prompt = "Game controller required\nEach player requires a Pro Controller"
+        grip = "Press L + R on the controller\nPress A when you're ready"
+        hud = "Position: -10, 72, 16\nInventory\nCrafting"
+        with tempfile.TemporaryDirectory() as scratch:
+            control = Mock()
+            smoke = Smoke(SimpleNamespace(), control, Mock(), Path(scratch), None,
+                          {"steps": [], "started": 0})
+            smoke.screen = Mock(side_effect=[prompt, "", grip, hud])
+            self.assertEqual(smoke.gameplay_screen(), hud)
+            self.assertEqual([call.args for call in control.press.call_args_list],
+                             [("a",), ("l", "r"), ("a",)])
+            self.assertEqual([step["name"] for step in smoke.report["steps"]],
+                             ["controller-reassignment", "controller-reassigned"])
+
     def test_navigation_labels_tolerate_single_glyphs(self):
         self.assertTrue(has_tabs("Norlds (14)\nReains\nServers"))
         self.assertTrue(has_quit("Save 4 Quif"))
