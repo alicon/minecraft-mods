@@ -19,6 +19,24 @@ async function waitFor(dog, condition, message, ticks) {
   }));
 }
 
+async function verifyNearbyWaterEdge(fill, dog, owner) {
+  fill(6, 8, 9, 9);
+  fill(6, 10, 9, 11, "minecraft:water");
+  dog.teleport(at(7.5, 9.52));
+  owner.teleport(at(7.5, 8.55));
+  await system.waitTicks(4);
+  dog.applyImpulse({ x: 0, y: 0, z: 0.23 });
+  await waitFor(dog, () => dog.getProperty(HOME) === "trail",
+    "Mushroom did not brake beside water while the owner was nearby on the two-wide bridge", 16);
+  for (let tick = 0; tick < 20; tick++) {
+    if (dog.location.z >= at(0, 10).z || dog.location.y < START.y || dog.isInWater) {
+      throw new Error("Mushroom left the dry bridge beside his nearby owner: " + JSON.stringify(dog.location));
+    }
+    await system.waitTicks(1);
+  }
+  console.warn("MUSHROOM_EXPEDITION_NEARBY_WATER_EDGE_PASS " + dog.id);
+}
+
 world.afterEvents.worldLoad.subscribe(async () => {
   try {
     const dimension = world.getDimension("overworld");
@@ -52,6 +70,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     fill(6, 8, 9, 8);
     await waitFor(dog, () => dog.getProperty(HOME) === "idle" && dog.location.x >= at(9.5, 8.5).x,
       "Mushroom did not take the supported trail after the drop was filled", 120);
+    await verifyNearbyWaterEdge(fill, dog, owner);
     if (dog.id !== id || dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId !== owner.id
       || dog.getComponent("minecraft:health")?.currentValue <= 0) {
       throw new Error("The original living dog or owner record changed on the trail");

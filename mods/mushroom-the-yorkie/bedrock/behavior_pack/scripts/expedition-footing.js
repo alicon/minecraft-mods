@@ -51,12 +51,14 @@ function exposedFooting(dimension, point, includeLiquidBlocks = false) {
   return false;
 }
 
-export function unsafeTrailStep(dimension, step, dx, dz, approachingEdge) {
+export function unsafeTrailStep(dimension, step, dx, dz, approachingEdge, handlerOnDryGround) {
   const block = blockAt(dimension, step);
   if (block?.typeId === "minecraft:portal" || block?.typeId === "minecraft:nether_portal") return false;
-  if (!block || isExpeditionHazard(block) || isExpeditionHazard(blockAt(dimension, { ...step, y: step.y - 1 }))) {
+  const support = blockAt(dimension, { ...step, y: step.y - 1 });
+  if (!block || isExpeditionHazard(block) || isExpeditionHazard(support)) {
     return true;
   }
+  if (approachingEdge && handlerOnDryGround && (block.isLiquid || support?.isLiquid)) return true;
   if (approachingEdge && exposedFooting(dimension, step, true)) return true;
   return exposedFooting(dimension, { x: step.x + dz, y: step.y, z: step.z + dx })
     && exposedFooting(dimension, { x: step.x - dz, y: step.y, z: step.z - dx });

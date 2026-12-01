@@ -1,6 +1,6 @@
 import { GameMode, InvalidEntityError, Player, system, world } from "@minecraft/server";
 import { unsafeTrailStep } from "./expedition-footing.js";
-import { distanceSquared } from "./home-blocks.js";
+import { distanceSquared, hasDrySupport } from "./home-blocks.js";
 import { FLIGHT_MODE, WALKING_AFTER_STAY, YORKIE, storage } from "./yorkie.js";
 
 const HOME = storage("home_goal");
@@ -14,8 +14,7 @@ function walkingToward(dog, handler, holding, velocity) {
     || dog.getProperty(FLIGHT_MODE) !== "ground" || dog.getProperty(storage("fetch_busy"))
     || dog.getProperty(storage("woodland_chase")) || dog.getComponent("minecraft:riding")) return undefined;
   const mode = handler.getGameMode();
-  if (mode === GameMode.Creative || mode === GameMode.Spectator
-    || distanceSquared(dog.location, handler.location) < 2 ** 2) return undefined;
+  if (mode === GameMode.Creative || mode === GameMode.Spectator) return undefined;
   const { x, z } = holding
     ? { x: handler.location.x - dog.location.x, z: handler.location.z - dog.location.z }
     : velocity;
@@ -53,8 +52,12 @@ function updateTrail(dog) {
       handler: handler.id,
       at: handler.location,
     };
-  if (!direction || !checking || !unsafeTrailStep(
-    dog.dimension, checking.step, checking.dx, checking.dz, checking.approachingEdge
+  const closeToHandler = direction && distanceSquared(dog.location, handler.location) < 2 ** 2;
+  const shouldCheck = direction && checking && (!closeToHandler || checking.approachingEdge);
+  const handlerOnDryGround = shouldCheck && checking.approachingEdge
+    && !handler.isInWater && hasDrySupport(handler.dimension, handler.location);
+  if (!shouldCheck || !unsafeTrailStep(
+    dog.dimension, checking.step, checking.dx, checking.dz, checking.approachingEdge, handlerOnDryGround
   )) {
     if (holding) dog.triggerEvent(storage("home_idle"));
     warnings.delete(dog.id);
