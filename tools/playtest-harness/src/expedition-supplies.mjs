@@ -1163,6 +1163,8 @@ async function playExpedition(start, stage, continued) {
     if (saveProgress && needsIron) await writeCheckpoint(checkpoint);
   }
   if (needsIron && checkpoint.phase === 'iron') {
+    const orePolicy = { reserveIgnitionIron: visitNether,
+      deferIronPickaxe: full && process.env.MUSHROOM_EXPEDITION_PORTAL_FIRST === '1' };
     if ((restored || resume) && !checkpoint.quarry?.length
         && await recallNearbySeatedCompanion(action, checkpoint.dog)) {
       await narrate('Result', 'Released the original Mushroom from his saved stay order before leaving camp.');
@@ -1503,14 +1505,14 @@ async function playExpedition(start, stage, continued) {
     if (restoreAutoEat) await action('set_reflexes', { autoEat: false });
     try {
       if (!checkpoint.returningAfterCare && !checkpoint.quarry?.length
-          && !ironOreAlreadyEarned(await action('get_inventory'), { reserveIgnitionIron: visitNether })) {
+          && !ironOreAlreadyEarned(await action('get_inventory'), orePolicy)) {
         let companionStatus = await policy.checkCompanion(await action('observe'), true);
         if (companionStatus === 'care' && dogMealCount(await action('get_inventory')) >= 2) {
           if (await policy.tendCompanion() === true) await policy.returnAfterCare();
           companionStatus = null;
         }
         if (await craftCampIronPickaxe(action, craft, checkpoint.camp, await action('observe'),
-          await action('get_inventory'), policy.campCompanionCanWait)) {
+          await action('get_inventory'), policy.campCompanionCanWait, undefined, orePolicy)) {
           await narrate('Result', 'Crafted an iron pickaxe at camp from the ore we brought back.');
           await saveIronPickaxe();
         }
@@ -1589,10 +1591,11 @@ async function playExpedition(start, stage, continued) {
       if (!checkpoint.quarry?.length && checkpoint.fedDog === false) await policy.tendCompanion();
       if (!checkpoint.returningAfterCare) {
         if (policy.scoutNewGround) await policy.reportScouting('Leaving the previous quarry area to look for exposed iron.');
-        await narrate('Objective', 'Mine and smelt iron for a pickaxe, bucket, and shield.');
+        await narrate('Objective', orePolicy.deferIronPickaxe ? 'Prepare the bucket, shield, and ignition for the Nether.'
+          : 'Mine and smelt iron for a pickaxe, bucket, and shield.');
       }
       await earnIronKit(action, craft, checkpoint.camp,
-        { ...policy, returningAfterCare: checkpoint.returningAfterCare, reserveIgnitionIron: visitNether,
+        { ...policy, ...orePolicy, returningAfterCare: checkpoint.returningAfterCare,
           makeExpeditionSword: huntBlazes });
       await saveIronPickaxe();
       await saveFilledBucket();

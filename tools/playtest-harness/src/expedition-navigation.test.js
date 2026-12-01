@@ -6189,6 +6189,25 @@ test('reattaching after the iron kit was earned does not start mining again', as
   assert.deepEqual(calls, ['get_inventory']);
 });
 
+test('a portal-first route can leave with a durable stone pickaxe and the earned Nether kit', async () => {
+  const { earnIronKit, ironOreAlreadyEarned } = await import('./expedition-home.mjs');
+  const inventory = { slots: [
+    { id: 'minecraft:stone_pickaxe', count: 1, maxDamage: 131, damage: 60 },
+    ...['water_bucket', 'shield', 'flint_and_steel'].map(item => ({ id: `minecraft:${item}`, count: 1 })),
+  ] };
+  const policy = { reserveIgnitionIron: true, deferIronPickaxe: true };
+  const action = async name => {
+    assert.equal(name, 'get_inventory', 'the portal-first kit needs no new ore');
+    return inventory;
+  };
+  assert.equal(ironOreAlreadyEarned(inventory, { reserveIgnitionIron: true }), false);
+  assert.equal(ironOreAlreadyEarned(inventory, policy), true);
+  await earnIronKit(action, () => assert.fail('kit is already earned'), { bed: [0, 60, 0] }, policy);
+  assert.equal(ironOreAlreadyEarned({ slots: inventory.slots.slice(0, -1) }, policy), false);
+  assert.equal(ironOreAlreadyEarned({ slots: [{ ...inventory.slots[0], damage: 100 },
+    ...inventory.slots.slice(1)] }, policy), false);
+});
+
 test('iron scouting recovers under cover after critical daylight arrow damage', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const resumed = new Error('Recovered and returned to the iron work loop');

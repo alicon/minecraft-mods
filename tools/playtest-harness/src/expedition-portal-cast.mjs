@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
-import { breakVisible, hold, settleOnDryStep } from './expedition-home.mjs';
+import { breakVisible, hold, settleOnDryStep, usablePortalPickaxe } from './expedition-home.mjs';
 import { recallNearbySeatedCompanion, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { NETHER, withCompanion } from './expedition-nether.mjs';
+import { hasDrySupport } from './expedition-navigation.mjs';
 import { CASTING_GROUND_COVER, portalSiteBlock } from './expedition-portal-site.mjs';
 
 const WATER_BUCKET = 'minecraft:water_bucket';
@@ -65,8 +66,19 @@ async function walkToMold(action, target) {
 export function hasPortalCastingSupplies({ slots }) {
   const blocks = slots.reduce((sum, stack) => sum + (FORM_MATERIAL.test(stack.id) ? stack.count : 0), 0);
   return blocks >= FORM_CELLS && slots.some(stack => stack.id === WATER_BUCKET)
-    && slots.some(stack => /:(?:iron|diamond|netherite)_pickaxe$/.test(stack.id)
-      && (stack.maxDamage ?? 0) - (stack.damage ?? 0) >= FRAME_CELLS * 2 + 20);
+    && Boolean(usablePortalPickaxe({ slots }));
+}
+
+export async function verifyCastingCampStay(action, uuid, [x, y, z]) {
+  const view = await action('get_entities', { type: DOG, radius: 32 });
+  const dog = view?.entities?.find(entity => entity.uuid === uuid);
+  assert.ok(dog?.health >= 9 && dog.sitting === true && dog.sleeping === false
+    && Math.floor(dog.pos[1]) === y && Math.hypot(dog.pos[0] - x - 0.5, dog.pos[2] - z - 0.5) <= 1.5,
+    'The original Mushroom left his safe casting stay');
+  const floor = dog.pos.map(Math.floor);
+  floor[1]--;
+  assert.ok(hasDrySupport(await observeBlock(action, floor)), 'Mushroom lost dry footing beside the casting bank');
+  return dog;
 }
 
 async function useBucket(action, item, pos) {
@@ -153,10 +165,51 @@ export async function walkToCastingTile(action, tile) {
   throw new Error(`Could not settle on the dry casting route at ${tile}: ${result?.reason ?? 'unsupported footing'}`);
 }
 
+async function clearCastingFormBlock(action, form, pos) {
+  await safeCastingPlayer(action);
+  const item = form.get(String(pos));
+  assert.ok(item, 'Only temporary casting form blocks may be removed');
+  if (!SOIL.test(item)) {
+    const stock = await action('get_inventory');
+    const pick = stock.slots.find(stack => stack.id.endsWith('_pickaxe'));
+    assert.ok(pick, 'Missing the pickaxe for the casting form');
+    if (stock.mainHand?.id !== pick.id) await hold(action, pick.id);
+  }
+  assert.equal(await observeBlock(action, pos), item, `Casting form changed at ${pos}`);
+  assert.ok((await breakVisible(action, pos))?.broken, `Could not clear the mold at ${pos}`);
+  form.delete(String(pos));
+}
+
+export async function openCastPortalForm(action, site, form) {
+  const at = (column, height, row = 0) => portalSiteBlock(site, column, height, row);
+  const openingColumns = [0, 1].map(column => [
+    ...FRAME_ROWS.map((_, height) => at(column, height, 1)),
+    ...[1, 2, 3].map(height => at(column, height)),
+  ]);
+  const removable = new Set(openingColumns.flat().map(String));
+  await walkToCastingTile(action, at(-7, 0, 2));
+  for (const column of [0, 1]) {
+    await walkToCastingTile(action, at(column, 0, 2));
+    for (const target of openingColumns[column]) {
+      while (removable.has(String(target))) {
+        await action('look', { at: target });
+        await setTimeout(80);
+        const hit = (await safeCastingPlayer(action)).crosshair?.pos;
+        assert.ok(hit && removable.has(String(hit)), `The mold at ${target} is outside the verified break line`);
+        // Either end of the column can be occluded from ground level. Remove
+        // the actual blocker only when it is part of the recorded opening mold.
+        await clearCastingFormBlock(action, form, hit);
+        removable.delete(String(hit));
+      }
+    }
+  }
+}
+
 export async function castPortalOnDryBank(action, site, { companionUuid, report = () => {} } = {}) {
   const at = (column, height, row = 0) => portalSiteBlock(site, column, height, row);
   const departure = at(-7, 0, 1);
   const parking = [at(-7, 0, 2), at(-7, 0, 3), at(-7, 0, 4)];
+  const verifyCampStay = () => companionUuid && verifyCastingCampStay(action, companionUuid, parking.at(-1));
   const form = new Map();
   let placed = 0;
 
@@ -182,20 +235,7 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
     placed++;
   }
 
-  async function clear(pos) {
-    await safePlayer();
-    const item = form.get(String(pos));
-    assert.ok(item, 'Only temporary casting form blocks may be removed');
-    if (!SOIL.test(item)) {
-      const stock = await action('get_inventory');
-      const pick = stock.slots.find(stack => stack.id.endsWith('_pickaxe'));
-      assert.ok(pick, 'Missing the pickaxe for the casting form');
-      if (stock.mainHand?.id !== pick.id) await hold(action, pick.id);
-    }
-    assert.equal(await observeBlock(action, pos), item, `Casting form changed at ${pos}`);
-    assert.ok((await breakVisible(action, pos))?.broken, `Could not clear the mold at ${pos}`);
-    form.delete(String(pos));
-  }
+  const clear = pos => clearCastingFormBlock(action, form, pos);
 
   async function route(tiles) {
     if (!tiles.length) return;
@@ -230,7 +270,7 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
       return null;
     }
     await setTimeout(250);
-    assert.ok((await companion())?.sitting, 'Mushroom did not stay on the dry bank for casting');
+    await verifyCampStay();
     await route([...parking].reverse().concat([departure]));
   }
   for (const [layer, columns] of FRAME_ROWS.entries()) {
@@ -257,7 +297,10 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
       const sources = new Map(site.sources.map(source => [String(source.pos), source]));
       let intake;
       const guardedAction = async (name, args) => {
-        if (name === 'use_item') await safePlayer();
+        if (name === 'use_item') {
+          await safePlayer();
+          await verifyCampStay();
+        }
         return action(name, args);
       };
       await castPortalCell(guardedAction, {
@@ -276,17 +319,13 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
       });
       await waitForBlock(action, well, 'minecraft:air');
       await place(well);
+      await verifyCampStay();
       await report('portal_pool_cast_block', { target, layer, column });
     }
   }
 
   await route([...climb(FRAME_ROWS.length - 1).reverse(), departure]);
-  await walk(at(-7, 0, 2));
-  for (const column of [0, 1]) {
-    await walk(at(column, 0, 2));
-    for (let height = FRAME_ROWS.length - 1; height >= 0; height--) await clear(at(column, height, 1));
-    for (let height = 3; height >= 1; height--) await clear(at(column, height));
-  }
+  await openCastPortalForm(action, site, form);
   if (companionUuid) {
     await route(parking);
     assert.ok(await recallNearbySeatedCompanion(action, companionUuid), 'Could not recall Mushroom on the dry bank');

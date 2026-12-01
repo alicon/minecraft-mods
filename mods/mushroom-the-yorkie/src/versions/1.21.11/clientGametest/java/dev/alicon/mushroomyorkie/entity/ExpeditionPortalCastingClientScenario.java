@@ -142,9 +142,9 @@ final class ExpeditionPortalCastingClientScenario {
 				boolean source = tile.getY() == origin.getY() - 1 && dx >= 6 && dx <= 10 && dz >= -3 && dz <= 2;
 				level.setBlockAndUpdate(tile, source ? Blocks.LAVA.defaultBlockState() : Blocks.STONE.defaultBlockState());
 			}
-			for (int i = 0; i < 3; i++) owner.getInventory().add(new ItemStack(Items.DIRT, 64));
+			for (int i = 0; i < 3; i++) owner.getInventory().add(new ItemStack(Items.COBBLESTONE, 64));
 			owner.getInventory().add(new ItemStack(Items.WATER_BUCKET));
-			owner.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
+			owner.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
 			owner.getInventory().add(new ItemStack(Items.FLINT));
 			owner.getInventory().add(new ItemStack(Items.IRON_INGOT));
 			level.setDayTime(200);
@@ -170,7 +170,10 @@ final class ExpeditionPortalCastingClientScenario {
 				if (level.getBlockState(tile).is(Blocks.OBSIDIAN)) obsidian++;
 				if (level.getBlockState(tile).is(Blocks.NETHER_PORTAL)) portal++;
 			}
-			if (obsidian != FRAME.size() || portal != 6 || owner.getInventory().countItem(Items.WATER_BUCKET) != 1
+			var inventory = owner.getInventory();
+			boolean usedStonePickaxe = inventory.contains(stack -> stack.is(Items.STONE_PICKAXE) && stack.getDamageValue() > 0);
+			if (obsidian != FRAME.size() || portal != 6 || inventory.countItem(Items.WATER_BUCKET) != 1
+					|| !usedStonePickaxe || inventory.countItem(Items.IRON_PICKAXE) != 0
 					|| owner.getHealth() < 14 || owner.isCreative() || !owner.level().dimension().equals(Level.NETHER)
 					|| !(owner.level().getEntity(dogId) instanceof MushroomYorkieEntity dog)
 					|| dog.getHealth() < 9 || !dog.belongsTo(owner)) {
@@ -178,6 +181,7 @@ final class ExpeditionPortalCastingClientScenario {
 						+ "Obsidian blocks: " + obsidian + ", portal blocks: " + portal);
 			}
 			System.out.println("NATIVE_DRY_BANK_PORTAL_PASS");
+			System.out.println("NATIVE_STONE_PICKAXE_PORTAL_PASS");
 		});
 		ctx.takeScreenshot("expedition-survival-dry-bank-cast");
 	}

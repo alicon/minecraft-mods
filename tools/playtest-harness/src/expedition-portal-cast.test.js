@@ -1,6 +1,37 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
+test('a durable stone pickaxe can clear a one-bucket portal mold', async () => {
+  const { hasPortalCastingSupplies } = await import('./expedition-portal-cast.mjs');
+  const materials = Array.from({ length: 4 }, () => ({ id: 'minecraft:cobblestone', count: 64 }));
+  const supplies = pick => ({ slots: [...materials, { id: 'minecraft:water_bucket', count: 1 }, pick] });
+  const stone = { id: 'minecraft:stone_pickaxe', maxDamage: 131, damage: 80 };
+  assert.equal(hasPortalCastingSupplies(supplies(stone)), true);
+  assert.equal(hasPortalCastingSupplies(supplies({ ...stone, damage: 100 })), false);
+  assert.equal(hasPortalCastingSupplies(supplies({ ...stone, id: 'minecraft:wooden_pickaxe' })), false);
+});
+
+test('casting stops if the original companion leaves the dry stay', async () => {
+  const { verifyCastingCampStay } = await import('./expedition-portal-cast.mjs');
+  const parking = [153, 113, 156];
+  const original = { uuid: 'original', health: 12, sitting: true, sleeping: false,
+    pos: [153.4, 113, 156.6] };
+  let dogs = [original];
+  let floor = 'minecraft:stone';
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: dogs };
+    assert.equal(name, 'get_blocks');
+    assert.deepEqual(args.center, [153, 112, 156]);
+    return { cells: [{ b: floor }] };
+  };
+  assert.equal((await verifyCastingCampStay(action, 'original', parking)).uuid, 'original');
+  dogs = [{ ...original, sitting: false }, { ...original, uuid: 'replacement' }];
+  await assert.rejects(verifyCastingCampStay(action, 'original', parking), /original Mushroom left/);
+  dogs = [original];
+  floor = 'minecraft:lava';
+  await assert.rejects(verifyCastingCampStay(action, 'original', parking), /dry footing/);
+});
+
 for (const z of [163.898, 164.1]) {
   test(`a lava warning at z=${z} never produces a forward control pulse`, async () => {
     const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');

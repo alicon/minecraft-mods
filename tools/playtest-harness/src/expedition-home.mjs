@@ -3391,6 +3391,12 @@ export function usableQuarryPickaxe(inventory) {
     .find(Boolean);
 }
 
+export function usablePortalPickaxe(inventory) {
+  // Leave enough durability to remove a stone mold and mine on the approach.
+  return inventory.slots.find(stack => /:(?:stone|iron|diamond|netherite)_pickaxe$/.test(stack.id)
+    && durability(stack) >= 40);
+}
+
 export async function earnStoneKit(action, craft, { table, bed },
     { beforeNight = false, surfaceOnly = false, returnPoint = bed, chooseWork, chooseEscape, waitForCoaching,
       forIron = false } = {}) {
@@ -3686,7 +3692,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       }
     }
     if (!stairs.length && policy.campCompanionCanWait && await craftCampIronPickaxe(
-      action, craft, { bed, table }, player, inventory, policy.campCompanionCanWait, visited,
+      action, craft, { bed, table }, player, inventory, policy.campCompanionCanWait, visited, policy,
     )) {
       await policy.reportScouting?.('Crafted an iron pickaxe at camp from the ore we brought back.');
       plan = ironKitPlan(await action('get_inventory'), policy);
@@ -3695,7 +3701,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       continue;
     }
     if (!stairs.length && policy.fillCampBucket && await craftCampIronBucket(
-      action, craft, { bed, table }, player, inventory, policy.campCompanionCanWait, visited,
+      action, craft, { bed, table }, player, inventory, policy.campCompanionCanWait, visited, policy,
     )) {
       await policy.fillCampBucket();
       plan = ironKitPlan(await action('get_inventory'), policy);
@@ -4007,33 +4013,42 @@ async function craftCampIronItem(action, craft, { bed, table }, player, inventor
   return true;
 }
 
-export async function craftCampIronPickaxe(action, craft, camp, player, inventory, companionCanWait, visited = []) {
-  if (!count(inventory, SHIELD) || count(inventory, IRON_PICKAXE) || count(inventory, 'minecraft:stick') < 2) return false;
+function hasIronPreparationPickaxe(inventory, { deferIronPickaxe = false } = {}) {
+  return count(inventory, IRON_PICKAXE) > 0 || Boolean(deferIronPickaxe && usablePortalPickaxe(inventory));
+}
+
+export async function craftCampIronPickaxe(action, craft, camp, player, inventory, companionCanWait, visited = [],
+    policy) {
+  if (!count(inventory, SHIELD) || hasIronPreparationPickaxe(inventory, policy)
+      || count(inventory, 'minecraft:stick') < 2) return false;
   return craftCampIronItem(action, craft, camp, player, inventory, companionCanWait, visited, IRON_PICKAXE);
 }
 
-export async function craftCampIronBucket(action, craft, camp, player, inventory, companionCanWait, visited = []) {
-  if (!count(inventory, SHIELD) || !count(inventory, IRON_PICKAXE)
+export async function craftCampIronBucket(action, craft, camp, player, inventory, companionCanWait, visited = [],
+    policy) {
+  if (!count(inventory, SHIELD) || !hasIronPreparationPickaxe(inventory, policy)
       || count(inventory, 'minecraft:bucket') || count(inventory, 'minecraft:water_bucket')) return false;
   return craftCampIronItem(action, craft, camp, player, inventory, companionCanWait, visited, 'minecraft:bucket');
 }
 
-export function ironOreAlreadyEarned(inventory, { reserveIgnitionIron = false } = {}) {
+export function ironOreAlreadyEarned(inventory, policy = {}) {
   if (!inventory?.slots) return false;
   const buckets = count(inventory, 'minecraft:bucket') + count(inventory, 'minecraft:water_bucket');
-  const hasIgnition = !reserveIgnitionIron
+  const hasIgnition = !policy.reserveIgnitionIron
     || count(inventory, 'minecraft:flint_and_steel') > 0
     || count(inventory, 'minecraft:fire_charge') > 0
     || count(inventory, IRON_INGOT) > 0;
-  return count(inventory, IRON_PICKAXE) > 0 && count(inventory, SHIELD) > 0 && buckets >= 1 && hasIgnition;
+  return hasIronPreparationPickaxe(inventory, policy) && count(inventory, SHIELD) > 0 && buckets >= 1 && hasIgnition;
 }
 
-function ironKitPlan(inventory, { reserveIgnitionIron, makeExpeditionSword, endBuckets }) {
+function ironKitPlan(inventory, policy) {
+  const { reserveIgnitionIron, makeExpeditionSword, endBuckets } = policy;
   const buckets = count(inventory, 'minecraft:bucket') + count(inventory, 'minecraft:water_bucket');
   const missingBuckets = Math.max(0, (endBuckets ? 2 : 1) - buckets);
   const recipes = IRON_RECIPES.flatMap(recipe => {
     const [item] = recipe;
     if (item === 'minecraft:bucket') return Array.from({ length: missingBuckets }, () => recipe);
+    if (item === IRON_PICKAXE && hasIronPreparationPickaxe(inventory, policy)) return [];
     return endBuckets || count(inventory, item) ? [] : [recipe];
   });
   const needsIgnitionIngot = reserveIgnitionIron && !count(inventory, 'minecraft:flint_and_steel')
