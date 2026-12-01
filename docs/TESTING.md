@@ -176,11 +176,13 @@ dog, owner, and filled bucket. A `MUSHROOM_CLIENT_PORTAL_DRY_PATH_FAILED`
 row records a separate failure even if both later reach the Nether.
 
 For casting, create a separate server with `--portal-course casting`. The
-player gets one filled bucket, mold material, an iron pickaxe and flint and
-steel instead of a staged Overworld frame. The probe records each of the
-ten frame cells after an ordinary bucket interaction. Reclaim the water and
-clear both approaches before lighting and crossing. Record this test
-separately from the staged-frame crossing.
+player gets one filled bucket, mold material, an iron pickaxe, flint and
+steel, a Camp Mat and the Field Guide. Park Mushroom at the marked campsite
+on the dry bank before using the lava reservoir. The probe records each of
+the ten frame cells after an ordinary bucket interaction while the original
+dog remains parked in full health. Reclaim the water and clear both
+approaches before lighting. Recall Mushroom before entering the portal.
+Record this test separately from the staged-frame crossing.
 
 ### Mushroom fresh-world Survival adoption
 

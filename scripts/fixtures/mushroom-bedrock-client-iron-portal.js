@@ -1,6 +1,9 @@
 import { BlockPermutation, BlockVolume, GameMode, ItemStack, system, world } from "@minecraft/server";
 
 const DOG = "mushroom_yorkie:mushroom_yorkie";
+const CAMP_MAT = "mushroom_yorkie:camp_mat";
+const FIELD_GUIDE = "mushroom_yorkie:field_guide";
+const HOME_GOAL = "mushroom_yorkie:home_goal";
 const STATE = "qa_client_iron_portal";
 const COURSE = typeof SWITCH_PORTAL_COURSE === "undefined" ? "repair" : SWITCH_PORTAL_COURSE;
 const CASTING = COURSE === "casting";
@@ -29,7 +32,8 @@ function dryFooting(entity) {
   const { dimension, location } = entity;
   const feet = blockAt(dimension, location);
   const support = blockAt(dimension, { ...location, y: location.y - 1 });
-  return Boolean(feet?.isAir && DRY_SUPPORT.has(support?.typeId) && !support.isWaterlogged && !entity.isInWater);
+  const open = feet?.isAir || (feet?.typeId === CAMP_MAT && !feet.isWaterlogged);
+  return Boolean(open && DRY_SUPPORT.has(support?.typeId) && !support.isWaterlogged && !entity.isInWater);
 }
 
 function inventoryEvidence(player) {
@@ -108,7 +112,11 @@ async function stageClientPortalWorld(player) {
   const inv = player.getComponent("minecraft:inventory").container;
   inv.setItem(0, new ItemStack("minecraft:iron_pickaxe", 1));
   inv.setItem(1, new ItemStack("minecraft:water_bucket", 1));
-  if (CASTING) inv.setItem(2, new ItemStack("minecraft:cobblestone", 64));
+  if (CASTING) {
+    inv.setItem(2, new ItemStack("minecraft:cobblestone", 64));
+    inv.setItem(4, new ItemStack(CAMP_MAT));
+    inv.setItem(5, new ItemStack(FIELD_GUIDE));
+  }
   if (COURSE === "repair") inv.setItem(2, new ItemStack("minecraft:obsidian", 2));
   inv.setItem(3, new ItemStack("minecraft:flint_and_steel", 1));
   inv.setItem(4, new ItemStack("minecraft:shield", 1));
@@ -120,13 +128,15 @@ async function stageClientPortalWorld(player) {
     dog: dog.id,
     portalLanding: { x: x + 14, y: floor + 1, z },
     portal,
+    campSite: CASTING ? { x: x + 14, y: floor + 1, z: z + 4 } : undefined,
+    baselineHealth: dog.getComponent("minecraft:health").currentValue,
     castCells: [],
     phase: "filled-bucket",
   };
   saveState(state);
   console.warn("MUSHROOM_CLIENT_IRON_PORTAL_START " + JSON.stringify(state));
   player.sendMessage(CASTING
-    ? "Mushroom QA: Cross the dry causeway. Cast ten frame blocks with the one bucket, clear the mold, light and enter."
+    ? `Mushroom QA: Cross the causeway, then park Mushroom on the Camp Mat at ${x + 14}, ${floor + 1}, ${z + 4} before casting.`
     : "Mushroom QA: Cross the dry causeway with Mushroom, then "
       + (COURSE === "repair" ? "repair and light" : "light") + " the portal and enter.");
 }
@@ -150,8 +160,22 @@ world.afterEvents.playerInteractWithBlock.subscribe(({ block, player, beforeItem
   }
 });
 
-function recordCasting(player, state, inventory) {
-  if (!CASTING || !inventory.singleBucket || !dryFooting(player) || !castItemUsed
+world.afterEvents.entityDie.subscribe(({ deadEntity }) => {
+  if (CASTING && deadEntity.id === readState().dog) {
+    console.warn("MUSHROOM_TEST_FAIL The original Mushroom died in the casting course");
+  }
+}, { entityTypes: [DOG] });
+
+function castingCamp(dog, state, home) {
+  const site = state.campSite;
+  return CASTING && site && dog.dimension.id === home.id && dryFooting(dog)
+    && dog.getComponent("minecraft:health")?.currentValue === state.baselineHealth
+    && dog.getProperty(HOME_GOAL) === "camp" && blockAt(home, site)?.typeId === CAMP_MAT
+    && Math.hypot(dog.location.x - site.x - 0.5, dog.location.z - site.z - 0.5) < 1.5;
+}
+
+function recordCasting(player, state, inventory, campVerified) {
+  if (!campVerified || !inventory.singleBucket || !dryFooting(player) || !castItemUsed
       || system.currentTick - castItemUsed.tick > 80) return;
   const { x, y, z } = state.portal;
   const home = player.dimension;
@@ -217,7 +241,16 @@ system.runInterval(() => {
   const portalLit = blockAt(home, { x, y: y + 1, z })?.typeId === "minecraft:portal";
   if (player.dimension.id === home.id) {
     if (dog.dimension.id === home.id) observeDryCauseway(player, dog, state);
-    recordCasting(player, state, inventory);
+    const campVerified = castingCamp(dog, state, home);
+    if (campVerified && !state.parkConfirmed) {
+      state.parkConfirmed = true;
+      saveState(state);
+      console.warn("MUSHROOM_CLIENT_PORTAL_CAST_PARKED " + JSON.stringify({
+        dog: dog.id, position: dog.location, health: health.currentValue,
+      }));
+      player.sendMessage("Mushroom QA: Mushroom is parked safely. Cast all ten frame blocks with the one bucket.");
+    }
+    recordCasting(player, state, inventory, campVerified);
     if (portalLit && !state.ignited && inventory.waterBucket
         && (!CASTING || (state.castCells.length === 10 && approachesClear(home, state.portal)))) {
       state.ignited = true;
