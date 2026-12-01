@@ -4020,7 +4020,18 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   let furnace;
   if (ore) {
     furnace = await placeIronFurnace(action, furnaceToward);
-    await action('interact_block', { pos: furnace });
+    const opened = await action('interact_block', { pos: furnace });
+    if (opened?.screenOpened !== 'FurnaceScreen' && (await action('get_container'))?.type === 'inventory') {
+      // The interaction can succeed without opening the native furnace menu.
+      const player = await action('observe');
+      if (player?.inWorld && !player.dead && player.onGround && !player.inWater && !player.screen
+          && !player.threats?.some(threat => threat.distance <= 6)) {
+        const hit = await aimAtBlock(action, { at: furnace });
+        if (hit?.block === FURNACE && String(hit.pos) === String(furnace)) {
+          await action('interact_block', { pos: furnace });
+        }
+      }
+    }
     if (needsCharcoal) await makeExpeditionCharcoal(action);
     await smeltExpeditionIron(action, ore, fuel ?? CHARCOAL);
     await action('stop', { closeScreen: true });

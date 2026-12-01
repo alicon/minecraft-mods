@@ -7132,6 +7132,8 @@ test('the miner crafts earned iron at camp before leaving again to forage', asyn
   let furnaceAt;
   let crosshair;
   let smelting;
+  let furnaceAttempts = 0;
+  let furnaceOpened = false;
   const action = async (name, args) => {
     switch (name) {
       case 'get_inventory': return { slots, mainHand: held };
@@ -7156,8 +7158,15 @@ test('the miner crafts earned iron at camp before leaving again to forage', asyn
         furnaceAt = args.pos;
         held.count--;
         return { placed: true, blockAtPos: furnace };
-      case 'interact_block': return { screenOpened: String(args.pos) === String(tableAt) ? 'CraftingScreen' : 'FurnaceScreen' };
+      case 'interact_block':
+        if (String(args.pos) === String(tableAt)) return { screenOpened: 'CraftingScreen' };
+        assert.deepEqual(args.pos, furnaceAt);
+        if (furnaceAttempts++ === 0) return { success: true, blockAtPos: furnace };
+        assert.deepEqual(crosshair, { pos: furnaceAt, block: furnace });
+        furnaceOpened = true;
+        return { screenOpened: 'FurnaceScreen' };
       case 'get_container':
+        if (!furnaceOpened) return { type: 'inventory', slots };
         return { type: furnace, containerId: 1, slots: smelting ? [{ id: ingot, count: 3, section: 'result' }] :
           slots.map(stack => ({ ...stack, section: 'player' })) };
       case 'transfer_items':
