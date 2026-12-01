@@ -518,3 +518,46 @@ test('returning with an injured Mushroom gathers nearby food before resuming the
   assert.deepEqual(care, ['collect', 'feed']);
   assert.equal(result.dog.health, 10);
 });
+
+test('after a recorded death, a replacement must be living, distinct, and owned by the player', async () => {
+  const { findOwnedReplacement } = await import('./expedition-home.mjs');
+  const fallen = { ...dog, health: 0, tameable: { ownedByPlayer: true } };
+  const living = { ...fallen, uuid: 'replacement', health: 20 };
+  const stranger = { ...living, uuid: 'stranger', tameable: { ownedByPlayer: false } };
+  let entities = [fallen, stranger];
+  const action = async name => {
+    assert.equal(name, 'get_entities');
+    return { entities };
+  };
+  assert.equal(await findOwnedReplacement(action, fallen.uuid), undefined);
+  entities = [{ ...fallen, health: 20 }];
+  assert.equal(await findOwnedReplacement(action, fallen.uuid), undefined);
+  entities = [stranger, living];
+  assert.equal(await findOwnedReplacement(action, fallen.uuid), living);
+  entities.push({ ...living, uuid: 'second-owned' });
+  assert.equal(await findOwnedReplacement(action, fallen.uuid), undefined);
+});
+
+test('recovery uses a nearby bed in the same world before trying to return to camp', async () => {
+  const { replaceFallenMushroom } = await import('./expedition-companion-recovery.mjs');
+  const bed = [1, 64, 0];
+  const replacement = { ...dog, uuid: 'replacement', health: 20, tameable: { ownedByPlayer: true } };
+  let slept = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'stop': return {};
+      case 'observe': return { ...player, dimension: 'minecraft:overworld', onGround: true, timeOfDay: slept ? 0 : 14_000 };
+      case 'get_entities': return { entities: slept ? [replacement] : [] };
+      case 'get_blocks': return { cells: [{ x: bed[0], y: bed[1], z: bed[2], b: 'minecraft:white_bed' }] };
+      case 'interact_block':
+        assert.deepEqual(args.pos, bed);
+        slept = true;
+        return { screenOpened: 'InBedChatScreen' };
+      default: assert.fail(name);
+    }
+  };
+  const recovered = await replaceFallenMushroom(action, () => assert.fail('Crafting is unnecessary'),
+    { dog: dog.uuid, camp: { bed: [70, 64, 0] } }, '');
+  assert.equal(slept, true);
+  assert.equal(recovered, replacement);
+});

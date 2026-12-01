@@ -19,6 +19,7 @@ import {
 } from './expedition-checkpoint.mjs';
 import { recoverWorkbench } from './expedition-workbench.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
+import { replaceFallenMushroom } from './expedition-companion-recovery.mjs';
 import { shelterAtEndArrival } from './expedition-end-camp.mjs';
 import { reachEndIslandSurface } from './expedition-end-route.mjs';
 import { blazePowderCount, craftBlazePowder, earnBlazeRods } from './expedition-blaze-rods.mjs';
@@ -114,6 +115,7 @@ let companion;
 let checkedCompanionAt = -Infinity;
 let companionEmergency = false;
 let campaignCheckpoint;
+let expeditionCheckpoint;
 let lastCampaignPhase;
 let practicingCampRecall = false;
 let savedCampaignMilestone;
@@ -122,6 +124,8 @@ let attemptedCampaignMilestone;
 let retryCampaignSaveAt = 0;
 const interruptibleWork = new Set(['go_to', 'move', 'break_block', 'interact_block', 'use_item']);
 const lastReport = new Map();
+
+class ExpeditionCompanionDeath extends Error {}
 
 async function narrate(kind, message, interval = 0) {
   const now = performance.now();
@@ -180,6 +184,14 @@ async function rpc(method, params) {
 async function action(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
   const result = await playerAction(name, args);
+  if (name === 'observe' && result?.dimension === OVERWORLD && companion
+      && ['stone', 'iron'].includes(expeditionCheckpoint?.phase)) {
+    const death = await readFile(join(dirname(statusFile), `companion-death-${companion}`), 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return '';
+      throw error;
+    });
+    if (death) throw new ExpeditionCompanionDeath(death);
+  }
   if (name === 'observe' && companion && await checkCompanion(result)) return playerAction('observe');
   if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);
   return result;
@@ -713,6 +725,44 @@ async function runReunion(start) {
 }
 
 async function runExpedition(start, stage) {
+  let continued;
+  for (;;) {
+    try {
+      return await playExpedition(start, stage, continued);
+    } catch (error) {
+      if (!(error instanceof ExpeditionCompanionDeath)) throw error;
+      const checkpoint = expeditionCheckpoint;
+      const fallen = checkpoint.dog;
+      companion = undefined;
+      companionEmergency = false;
+      await narrate('Result', error.message);
+      await narrate('Objective', 'Find a safe bed and sleep to meet a replacement Mushroom in this world.');
+      const trace = await readFile(join(dirname(statusFile), 'actions.jsonl'), 'utf8');
+      const replacement = await replaceFallenMushroom(action, craft, checkpoint, trace,
+        message => narrate('Decision', message));
+      const player = await action('observe');
+      checkpoint.dog = replacement.uuid;
+      checkpoint.fedDog = false;
+      checkpoint.gameTime = player.gameTime;
+      delete checkpoint.lastDogMealAt;
+      delete checkpoint.equipment;
+      delete checkpoint.quarry;
+      delete checkpoint.quarryLanding;
+      delete checkpoint.returningAfterCare;
+      delete checkpoint.careReturnTrail;
+      delete checkpoint.reenterQuarry;
+      companion = replacement.uuid;
+      if (saveProgress) await writeCheckpoint(checkpoint);
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_replacement_confirmed',
+        fallen, dog: replacement.uuid, health: replacement.health, gameTime: player.gameTime }));
+      await narrate('Result', 'Verified one living, owned replacement Mushroom. Continuing in the same world.');
+      start = player;
+      continued = checkpoint;
+    }
+  }
+}
+
+async function playExpedition(start, stage, continued) {
   const full = stage === 'expedition';
   const findStronghold = stage === 'stronghold' || full;
   const huntBlazes = stage === 'nether-powder' || findStronghold;
@@ -738,7 +788,9 @@ async function runExpedition(start, stage) {
     await action('observe');
     await writeCheckpoint(checkpoint);
   };
-  if (resume) {
+  if (continued) {
+    checkpoint = continued;
+  } else if (resume) {
     checkpoint = JSON.parse(await readFile(checkpointFile, 'utf8'));
     assert.equal(checkpoint.stage, stage);
     assert.equal(checkpoint.owner, start.name);
@@ -953,6 +1005,7 @@ async function runExpedition(start, stage) {
     checkpoint = { owner: start.name, gameTime: start.gameTime, bridgeFingerprint, stage, phase: 'starter' };
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
+  if (full) expeditionCheckpoint = checkpoint;
   const productiveQuarry = checkpoint.productiveQuarry;
   assert.ok(checkpoint.portalSite === undefined || (full && blockPosition(checkpoint.portalSite)),
     'Invalid recorded portal site');

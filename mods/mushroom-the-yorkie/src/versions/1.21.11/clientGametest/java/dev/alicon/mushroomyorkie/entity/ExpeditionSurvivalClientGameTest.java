@@ -91,6 +91,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		var togetherInNether = new AtomicBoolean();
 		var originalDragon = new AtomicReference<UUID>();
 		var companionDeath = new AtomicReference<String>();
+		var fallenCompanion = new AtomicReference<UUID>();
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damage, blocked) -> {
 			if (damage > 0 && !blocked && entity instanceof MushroomYorkieEntity dog && dog.getUUID().equals(originalDog.get())) {
 				var attacker = source.getEntity();
@@ -258,7 +259,10 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 					String dogLoss = companionDeath.getAndSet(null);
 					if (dogLoss != null) {
 						if (full) {
+							UUID fallen = originalDog.get();
+							fallenCompanion.set(fallen);
 							Files.writeString(status.resolveSibling("observed-companion-death"), dogLoss);
+							Files.writeString(status.resolveSibling("companion-death-" + fallen), dogLoss);
 						} else {
 							if (checkpoints) Files.writeString(status.resolveSibling("companion-loss"), dogLoss);
 							throw new AssertionError("Expedition lost the original companion: " + dogLoss);
@@ -331,7 +335,13 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						var dogs = minecraft.overworld().getEntities(EntityTypeTest.forClass(MushroomYorkieEntity.class),
 								dog -> dog.isAlive() && dog.belongsTo(owner));
 						if (dogs.size() == 1) {
-							originalDog.compareAndSet(null, dogs.getFirst().getUUID());
+							UUID dog = dogs.getFirst().getUUID();
+							UUID fallen = fallenCompanion.get();
+							if (full && fallen != null && !fallen.equals(dog) && originalDog.compareAndSet(fallen, dog)) {
+								fallenCompanion.set(null);
+								System.out.printf("Expedition companion replaced: old=%s new=%s%n", fallen, dog);
+							}
+							originalDog.compareAndSet(null, dog);
 						}
 						if (visitsNether && originalDog.get() != null
 								&& owner.level().getEntity(originalDog.get()) instanceof MushroomYorkieEntity living

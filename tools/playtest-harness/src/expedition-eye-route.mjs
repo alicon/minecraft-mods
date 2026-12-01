@@ -109,7 +109,7 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     }
     if (await travel.protectCompanion?.(player)) continue;
     if (await retreatFromNearbyMob(action, player, travel.visited, travel.rejected)) continue;
-    if (!travel.protectCompanion && player.gameTime >= travel.nextCareCheck) {
+    if (travel.uuid && !travel.protectCompanion && player.gameTime >= travel.nextCareCheck) {
       travel.nextCareCheck = player.gameTime + (travel.returning ? 45 : 200);
       const dogs = await action('get_entities', { type: DOG, radius: 24 });
       const dog = dogs?.entities.find(entity => entity.uuid === travel.uuid && entity.health > 0);
@@ -212,11 +212,11 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
       blockedSteps = 0;
     } else if (travel.returning && ++blockedSteps >= 2 && target.y > player.position.y + 0.5) {
       const stopped = await action('observe');
-      const dogs = await action('get_entities', { type: DOG, radius: 12 });
+      const dogs = travel.uuid && await action('get_entities', { type: DOG, radius: 12 });
       const dog = dogs?.entities.find(entity => entity.uuid === travel.uuid && entity.health > 0);
-      if (stopped?.inWorld && !stopped.dead && dog?.distance <= 8 && await cutScoutingFoothold(action, stopped, {
+      if (stopped?.inWorld && !stopped.dead && (!travel.uuid || dog?.distance <= 8) && await cutScoutingFoothold(action, stopped, {
         anchor: [target.x, target.y, target.z], rejectedClimbs: travel.rejectedClimbs, allowCeiling: true,
-        protectedDog: dog.pos,
+        protectedDog: dog?.pos,
       })) {
         await travel.report?.('Cut a dry foothold to climb out with Mushroom.');
         blockedSteps = 0;
@@ -346,6 +346,14 @@ export function companionRegroupTrail(trace, uuid) {
 export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
   report, regroupTrail = [], quarryTrail, optionalDestination,
 } = {}) {
+  return walkBackToCamp(action, bed, trail, { uuid, report, regroupTrail, quarryTrail, optionalDestination });
+}
+
+export async function returnToCampAfterLoss(action, bed, trail) {
+  return walkBackToCamp(action, bed, trail, {});
+}
+
+async function walkBackToCamp(action, bed, trail, { uuid, report, regroupTrail, quarryTrail, optionalDestination }) {
   const camp = { x: bed[0] + 0.5, y: bed[1], z: bed[2] + 0.5 };
   let lastSeen;
   let lastDog;
@@ -412,7 +420,7 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
     return false;
   });
   if (protectCompanion) await protectCompanion(await action('observe'));
-  let start = await withCompanion(action, OVERWORLD, uuid);
+  let start = uuid ? await withCompanion(action, OVERWORLD, uuid) : await action('observe');
   if (report && careReturnNeedsCover(start, bed)) {
     await report('It is getting dark before a long walk. Wait for daylight before travelling with Mushroom.');
     const resumeEarly = async player => {
@@ -459,6 +467,7 @@ export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
     if (optionalDestination) return null;
     throw new ExpeditionStall('The player could not find a dry route back to the expedition bed');
   }
+  if (!uuid) return action('observe');
   for (let check = 0; check < 16; check++) {
     const owner = await action('observe');
     if (optionalDestination && owner?.inWorld && owner.dimension === OVERWORLD

@@ -1793,8 +1793,18 @@ export async function prepareShelteredCamp(action, craft, camp, { reportScouting
   }
 }
 
-export async function adoptAtNight(action, { bed, door, entrance }, craft) {
-  if (!door) await provisionCampBeforeSleep(action, craft, bed);
+export async function findOwnedReplacement(action, fallen) {
+  const dogs = await action('get_entities', { type: DOG, radius: FEEDING_SEARCH_RADIUS });
+  return ownedReplacement(dogs, fallen);
+}
+
+function ownedReplacement(dogs, fallen) {
+  const owned = dogs?.entities.filter(dog => dog.health > 0 && dog.tameable?.ownedByPlayer);
+  return owned?.length === 1 && owned[0].uuid && owned[0].uuid !== fallen ? owned[0] : undefined;
+}
+
+export async function adoptAtNight(action, { bed, door, entrance }, craft, { fallen } = {}) {
+  if (!door && !fallen) await provisionCampBeforeSleep(action, craft, bed);
   await action('look', { pitch: 4 });
 
   for (let attempt = 0; attempt < 180; attempt++) {
@@ -1806,7 +1816,7 @@ export async function adoptAtNight(action, { bed, door, entrance }, craft) {
     }
     assert.ok(player.inWorld && !player.dead && player.health > 4, 'Lost a safe position beside the bed');
     const dogs = await action('get_entities', { type: DOG, radius: FEEDING_SEARCH_RADIUS });
-    const pup = dogs?.entities.find(entity => entity.name === 'Mushroom');
+    const pup = fallen ? ownedReplacement(dogs, fallen) : dogs?.entities.find(entity => entity.name === 'Mushroom');
     const inventory = pup && !player.screen ? await action('get_inventory') : null;
     if (inventory?.slots.some(stack => stack.id === 'mushroom_yorkie:field_guide')) {
       assert.ok(pup.uuid, 'Rebuild the expedition bridge with companion identity support');
