@@ -1886,6 +1886,33 @@ function ownedReplacement(dogs, fallen, verified) {
   return owned?.length === 1 && owned[0].uuid && owned[0].uuid !== fallen ? owned[0] : undefined;
 }
 
+async function useNativeBed(action, bed) {
+  const use = await action('interact_block', { pos: bed, face: 'up' });
+  if (use?.screenOpened === 'InBedChatScreen') return true;
+
+  // The Use packet can succeed while the player stays standing, or the sleep
+  // screen can arrive after the reply. Only retry on the same observed bed.
+  await setTimeout(350);
+  const standing = await action('observe');
+  if (standing?.screen === 'InBedChatScreen') return true;
+  if (!standing?.inWorld || standing.dead || standing.screen || !isBedtime(standing)) return false;
+
+  const [x, y, z] = bed;
+  const nearby = await action('get_blocks', { center: bed, size: [3, 1, 3], format: 'json' });
+  const block = nearby?.cells.find(cell => cell.x === x && cell.y === y && cell.z === z)?.b;
+  if (!/^minecraft:\w+_bed$/.test(block ?? '') || nearby.stats?.unloadedChunks) return false;
+  const halves = nearby.cells.filter(cell => cell.b === block && cell.y === y
+    && Math.abs(cell.x - x) + Math.abs(cell.z - z) === 1);
+  if (halves.length !== 1) return false;
+  const other = halves[0];
+  const position = standing.position;
+  if (Math.hypot(position.x - other.x - 0.5, position.y - y, position.z - other.z - 0.5) > 3) return false;
+  const retry = await action('interact_block', { pos: [other.x, y, other.z], face: 'up' });
+  if (retry?.screenOpened === 'InBedChatScreen') return true;
+  await setTimeout(350);
+  return (await action('observe'))?.screen === 'InBedChatScreen';
+}
+
 export async function adoptAtNight(action, { bed, door, entrance }, craft, { fallen, confirmReplacement } = {}) {
   if (!door && !fallen) await provisionCampBeforeSleep(action, craft, bed);
   await action('look', { pitch: 4 });
@@ -1907,30 +1934,9 @@ export async function adoptAtNight(action, { bed, door, entrance }, craft, { fal
       if (door) assert.ok(await leaveShelter(action, { door, entrance }), 'Could not leave the sheltered bed through its door');
       return pup.uuid;
     }
-    if (!player.screen && player.timeOfDay >= 12_542 && player.timeOfDay < 23_460) {
-      const use = await action('interact_block', { pos: bed, face: 'up' });
-      if (use?.screenOpened === 'InBedChatScreen') {
-        await setTimeout(500);
-        continue;
-      }
-      // A successful Use packet can leave the player standing. Check before
-      // using the other half of the same bed.
-      await setTimeout(350);
-      const standing = await action('observe');
-      if (standing?.inWorld && !standing.dead && !standing.screen && isBedtime(standing)) {
-        const [x, y, z] = bed;
-        const nearby = await action('get_blocks', { center: bed, size: [3, 1, 3], format: 'json' });
-        const block = nearby?.cells.find(cell => cell.x === x && cell.y === y && cell.z === z)?.b;
-        const halves = nearby?.cells.filter(cell => cell.b === block && cell.y === y
-          && Math.abs(cell.x - x) + Math.abs(cell.z - z) === 1);
-        if (/^minecraft:\w+_bed$/.test(block ?? '') && halves.length === 1 && !nearby.stats?.unloadedChunks) {
-          const other = halves[0];
-          const position = standing.position;
-          if (Math.hypot(position.x - other.x - 0.5, position.y - y, position.z - other.z - 0.5) <= 3) {
-            await action('interact_block', { pos: [other.x, y, other.z], face: 'up' });
-          }
-        }
-      }
+    if (!player.screen && isBedtime(player) && await useNativeBed(action, bed)) {
+      await setTimeout(500);
+      continue;
     }
     // Let the actual cycle advance. Using the bed is the only action that advances it to morning.
     await setTimeout(player.timeOfDay >= 23_460 || !dogs ? 500 : 4500);
@@ -2689,8 +2695,7 @@ export async function sleepNearby(action, player) {
     if (!current?.inWorld || current.dead || !isBedtime(current)) return false;
     const here = feet(current);
     if (distance(here, bed) <= 3) {
-      const response = await action('interact_block', { pos: bed, face: 'up' });
-      if (response?.screenOpened !== 'InBedChatScreen') return false;
+      if (!await useNativeBed(action, bed)) return false;
       for (let check = 0; check < 24; check++) {
         await setTimeout(500);
         const woke = await action('observe');

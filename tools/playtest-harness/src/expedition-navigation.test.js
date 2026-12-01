@@ -2122,6 +2122,27 @@ test('after adoption the player can sleep in a nearby vanilla bed at night', asy
     { ...player, timeOfDay: 2_000 }), false);
 });
 
+test('route sleep tries the other reachable half when the first Use leaves the player standing', async () => {
+  const { sleepNearby } = await import('./expedition-home.mjs');
+  const bed = [2, 1, 0];
+  const foot = [2, 1, 1];
+  const player = { inWorld: true, dimension: 'minecraft:overworld', timeOfDay: 15_000,
+    position: { x: 0.5, y: 1, z: 0.5 } };
+  const clicks = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks': return { cells: [cell(...bed, 'white_bed'), cell(...foot, 'white_bed')] };
+      case 'observe': return { ...player, timeOfDay: clicks.length === 2 ? 20 : 15_000 };
+      case 'interact_block':
+        clicks.push(args.pos);
+        return { success: true, screenOpened: clicks.length === 2 ? 'InBedChatScreen' : undefined };
+      default: assert.fail(`Unexpected route sleep action: ${name}`);
+    }
+  };
+  assert.equal(await sleepNearby(action, player), true);
+  assert.deepEqual(clicks, [bed, foot]);
+});
+
 test('adoption tries the other observed bed half when Use leaves the player standing', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const bed = [-20, 65, 56];
