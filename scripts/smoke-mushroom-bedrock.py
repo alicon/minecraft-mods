@@ -142,7 +142,10 @@ def main():
     parser.add_argument("--verify-care-persistence", action="store_true")
     parser.add_argument("--verify-parity", action="store_true", help="check grass fetch and ordinary food against Java")
     parser.add_argument("--verify-fetch", action="store_true", help="run an opt-in simulated-player fetch test")
-    parser.add_argument("--verify-adoption", action="store_true", help="run an opt-in simulated-player sleep adoption test")
+    parser.add_argument(
+        "--verify-adoption", action="store_true",
+        help="verify simulated players' sleep adoption, reunion, and replacement after a confirmed death",
+    )
     parser.add_argument("--export-client-adoption", type=Path,
                         help="write a disposable .mcworld for local retail-client sleep adoption, feeding and reopen")
     parser.add_argument("--verify-egg-adoption", action="store_true", help="check repeated Creative and Survival egg use")
@@ -267,7 +270,7 @@ def main():
                 exercise_world(server_dir, "MUSHROOM_SIM_CARGO_SAVED")
             if args.verify_adoption:
                 shutil.copyfile(ADOPTION_PROBE_SOURCE, probe)
-                exercise_world(server_dir, "MUSHROOM_ADOPTION_RECOVERY")
+                exercise_world(server_dir, "MUSHROOM_BEDROCK_WAKE_REPLACEMENT_PASS")
             if args.verify_egg_adoption:
                 shutil.copyfile(EGG_PROBE_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_EGG_PASS")

@@ -113,6 +113,18 @@ world.afterEvents.worldLoad.subscribe(async () => {
       throw new Error("A sitting Yorkie moved or an owner received a duplicate");
     }
     console.warn("MUSHROOM_ADOPTION_RECOVERY");
+    const previousId = lost.id;
+    const seatedId = ordered.id;
+    lost.kill();
+    await waitFor(() => petsOf(dimension, first).length === 0, "The dead Yorkie must disappear before sleep", 100);
+    world.setAbsoluteTime((world.getDay() + 1) * 24000 + 13500);
+    await sleepNight(first, firstBed, second, secondBed);
+    await waitFor(() => petsOf(dimension, first).length === 1, "Sleep must yield one live replacement after death", 100);
+    if (petsOf(dimension, first)[0].id === previousId || petsOf(dimension, second).length !== 1
+        || petsOf(dimension, second)[0].id !== seatedId) {
+      throw new Error("Replacement must be distinct and the second player's living pet must stay unchanged");
+    }
+    console.warn("MUSHROOM_BEDROCK_WAKE_REPLACEMENT_PASS");
     first.disconnect();
     second.disconnect();
   } catch (error) {
