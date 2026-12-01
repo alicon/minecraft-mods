@@ -81,9 +81,9 @@ test('the player enters through a wooden door and closes it from inside', async 
   }
 });
 
-test('a nearby house gives the Survival run a bed before it starts hunting for wool', async () => {
+test('a nearby house gives the Survival run a bed from a full block or lowered path', async () => {
   const { prepareAdoptionCamp } = await import('./expedition-home.mjs');
-  const player = { inWorld: true, health: 20, food: 20, position: { x: 0.5, y: 64, z: 0.5 },
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, position: { x: 0.5, y: 64, z: 0.5 },
     crosshair: { pos: door } };
   const action = async (name, args) => {
     switch (name) {
@@ -99,6 +99,9 @@ test('a nearby house gives the Survival run a bed before it starts hunting for w
       default: assert.fail(`Unexpected ${name}`);
     }
   };
+  assert.deepEqual(await prepareAdoptionCamp(action, () => assert.fail('No bed crafting needed'),
+    () => assert.fail('No animal scouting needed')), { bed, door, entrance });
+  player.position.y = 63.9375;
   assert.deepEqual(await prepareAdoptionCamp(action, () => assert.fail('No bed crafting needed'),
     () => assert.fail('No animal scouting needed')), { bed, door, entrance });
 });

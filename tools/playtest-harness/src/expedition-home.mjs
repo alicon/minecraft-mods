@@ -766,7 +766,10 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     if (shelter && player.food > 10) {
       await reportScouting?.('Found a sheltered bed. Looking for a dry approach to the door.');
       const here = feet(player);
-      if (here.join(',') === shelter.entrance.join(',')) {
+      const [entranceX, entranceY, entranceZ] = shelter.entrance;
+      // A village dirt path is one sixteenth of a block below the standing block coordinate.
+      if (player.onGround && here[0] === entranceX && here[2] === entranceZ
+          && Math.abs(player.position.y - entranceY) <= 0.125) {
         if (await enterShelter(action, shelter)) return shelter;
       } else if (shelterSteps++ < (shelter.approach ? 96 : 20)) {
         visited.push(here);
