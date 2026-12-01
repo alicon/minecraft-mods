@@ -18,6 +18,26 @@ test('a portal scout with Mushroom prefers the inland fork before descending tow
   assert.deepEqual(find([...floor, ...water]), [-4, 66, 0], 'Avoid the shoulder above the observed shoreline');
 });
 
+test('a dry portal scout avoids sending Mushroom across the mouth of a cove', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 64, 0];
+  const dog = [0.5, 64, -3.5];
+  const ruin = [9, 64, 0];
+  const floor = [
+    ...Array.from({ length: 8 }, (_, x) => cell(x, 63, 0)),
+    ...Array.from({ length: 8 }, (_, index) => cell(0, 63, index - 4)),
+    ...Array.from({ length: 4 }, (_, index) => cell(-index - 1, 63, 0)),
+  ];
+  const water = Array.from({ length: 7 }, (_, index) =>
+    [-3, -2, -1].map(z => cell(index + 1, 63, z, 'water'))).flat();
+  const select = (cells, avoidWaterShortcut) => dryWaypoint(cells, start, [start], ruin, 'surface',
+    new Set(), undefined, undefined, { stayNear: { pos: dog, distance: 10, avoidWaterShortcut } });
+  assert.deepEqual(select(floor, true), [7, 64, 0]);
+  assert.deepEqual(select([...floor, ...water], false), [7, 64, 0]);
+  const safe = select([...floor, ...water], true);
+  assert.ok(safe && safe[0] <= 0, 'Choose a dry approach with no water shortcut for Mushroom');
+});
+
 test('a regroup route can cross harmless flowers without routing through damaging plants', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const floor = [0, 1, 2, 3].map(x => cell(x, 69, 0));

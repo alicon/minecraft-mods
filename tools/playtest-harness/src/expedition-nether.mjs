@@ -178,7 +178,7 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid }
     visited.push(here);
     const options = dog ? {
       volume: area,
-      stayNear: { pos: dog.pos, distance: 10 },
+      stayNear: { pos: dog.pos, distance: 10, avoidWaterShortcut: true },
       // Keep room to follow on land until there is an observed ruin to approach.
       preferInland: !destination,
     } : undefined;

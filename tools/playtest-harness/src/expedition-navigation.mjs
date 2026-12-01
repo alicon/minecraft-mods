@@ -444,14 +444,32 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
+  const scoreShoreRisk = preferInland && !destination && !exactTargets;
   const surfaceWater = new Map();
-  if (preferInland && !destination && !exactTargets) {
+  if (scoreShoreRisk || stayNear?.avoidWaterShortcut) {
     for (const { x, y, z, b } of cells) {
       if (!isWaterColumnBlock(b) || !gap(block(x, y + 1, z))) continue;
       const key = `${x},${z}`;
       surfaceWater.set(key, Math.max(y, surfaceWater.get(key) ?? -Infinity));
     }
   }
+  const crossesWater = ([x, y, z]) => {
+    const [dogX, dogY, dogZ] = stayNear.pos;
+    const waterAt = (px, pz) => surfaceWater.get(`${Math.floor(px)},${Math.floor(pz)}`);
+    // Leave an already swimming dog to the regroup controller. This check
+    // prevents a dog on land from being drawn across water by a scouting step.
+    if (waterAt(dogX, dogZ) >= Math.floor(dogY) - 1) return false;
+    const dx = x + 0.5 - dogX;
+    const dz = z + 0.5 - dogZ;
+    const samples = Math.ceil(4 * Math.hypot(dx, dz));
+    for (let index = 1; index < samples; index++) {
+      const fraction = index / samples;
+      const surface = waterAt(dogX + dx * fraction, dogZ + dz * fraction);
+      const height = dogY + (y - dogY) * fraction;
+      if (surface >= height - 3 && surface <= height) return true;
+    }
+    return false;
+  };
   const shoreRisk = (x, y, z) => {
     let risk = 0;
     for (let dx = -3; dx <= 3; dx++) {
@@ -505,6 +523,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         if (seen.has(key) || rejectedSteps.has(dryStepKey(pos, step)) || !supported
             || (stayNear && (Math.abs(ty - stayNear.pos[1]) > 4
               || distance([tx + 0.5, ty, tz + 0.5], stayNear.pos) > stayNear.distance))
+            || (stayNear?.avoidWaterShortcut && surfaceWater.size > 0 && crossesWater(step))
             || (preferredGround === 'uphill' && ty < y)
             || (avoidOverheadCover && hasOverheadCover(tx, ty, tz))
             || (['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround)
@@ -517,7 +536,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         seen.add(key);
         const route = [...path, step];
         const routeRepeatCost = repeatCost + Math.min(12, visits.get(`${tx},${tz}`) ?? 0);
-        const risk = surfaceWater.size ? shoreRisk(tx, ty, tz) : 0;
+        const risk = scoreShoreRisk && surfaceWater.size ? shoreRisk(tx, ty, tz) : 0;
         const routeShoreCost = shoreCost + risk;
         queue.push({ pos: step, path: route, repeatCost: routeRepeatCost, shoreCost: routeShoreCost });
         if (targets) {
