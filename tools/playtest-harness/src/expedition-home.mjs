@@ -414,6 +414,27 @@ export async function stepOut(action, player, visited, destination, preferredGro
   }
   const result = await action('go_to', { pos, stopDistance: 0.3, maxTicks });
   if (!result?.arrived && result?.reason) onBlocked?.(result.reason);
+  if (!result?.arrived && result?.reason?.includes('drop of more than 3 blocks')
+      && pos[1] === y + 1 && Math.abs(pos[0] - x) + Math.abs(pos[2] - z) === 1) {
+    const current = await action('observe');
+    if (current?.inWorld && current.onGround && !current.inWater && !current.onFire && !current.dead
+        && current.health >= 8 && String(feet(current)) === String(center)) {
+      // Native lookahead can reject a short rise based on the ground beyond
+      // it. Check the whole jump corridor before using regular movement keys.
+      const fresh = await action('get_blocks', { center, size: [5, 7, 5], format: 'json' });
+      const supported = fresh?.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z
+        && hasDrySupport(cell.b));
+      if (supported && !fresh.stats?.unloadedChunks && String(dryWaypoint(fresh.cells, center, visited,
+        undefined, preferredGround, rejectedSteps, avoid, [pos], footing)) === String(pos)) {
+        const dx = pos[0] + 0.5 - current.position.x;
+        const dz = pos[2] + 0.5 - current.position.z;
+        await action('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true, jump: true, ticks: 6 });
+        const settled = await settleOnDryStep(action, pos, setTimeout, true, current.health);
+        if (!settled) rejectedSteps.add(dryStepKey(center, pos));
+        return settled;
+      }
+    }
+  }
   const wrongHeight = result?.arrived && Math.abs(result.position?.[1] - pos[1]) >= 0.9
     && !await settleOnDryStep(action, pos);
   const displacement = Math.hypot(result?.position?.[0] - player.position.x,

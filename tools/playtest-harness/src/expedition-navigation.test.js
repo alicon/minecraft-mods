@@ -5613,6 +5613,57 @@ test('a grounded player overhanging a drop centers on the supporting shelf befor
   assert.deepEqual(moves, [ledge]);
 });
 
+test('a false drop warning at a verified uphill stair allows a bounded jump', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const start = [169, 63, 8];
+  const stair = [169, 64, 7];
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: 169.566, y: 63, z: 8.505 } };
+  const cells = [cell(169, 62, 8, 'netherrack'), cell(169, 63, 7, 'netherrack')];
+  let jumped = false;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells, stats: { unloadedChunks: 0 } };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, stair);
+      return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped',
+        position: Object.values(player.position) };
+    }
+    if (name === 'move') {
+      assert.equal(jumped, false);
+      assert.equal(args.jump, true);
+      assert.equal(args.forward, true);
+      assert.equal(args.ticks, 6);
+      jumped = true;
+      return {};
+    }
+    assert.equal(name, 'observe');
+    return jumped ? { ...player, position: { x: 169.566, y: 64, z: 7.604 } } : player;
+  };
+  assert.equal(await stepOut(action, player, [start], stair, 'iron', new Set(),
+    undefined, undefined, 30, { exactTargets: [stair] }), true);
+  assert.equal(jumped, true);
+});
+
+test('an uphill jump is skipped when the latest survey shows the landing is blocked', async () => {
+  const { stepOut } = await import('./expedition-home.mjs');
+  const stair = [169, 64, 7];
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 169.5, y: 63, z: 8.5 } };
+  const cells = [cell(169, 62, 8, 'netherrack'), cell(169, 63, 7, 'netherrack')];
+  let surveys = 0;
+  const action = async name => {
+    if (name === 'get_blocks') {
+      return { cells: ++surveys === 1 ? cells : [...cells, cell(169, 65, 7, 'netherrack')],
+        stats: { unloadedChunks: 0 } };
+    }
+    if (name === 'go_to') return { arrived: false, reason: 'drop of more than 3 blocks ahead, stopped' };
+    assert.equal(name, 'observe');
+    return player;
+  };
+  assert.equal(await stepOut(action, player, [], stair, 'iron', new Set(), undefined, undefined, 30,
+    { exactTargets: [stair] }), false);
+  assert.equal(surveys, 2);
+});
+
 test('a long return after feeding plans for dusk before it takes the exposed route', async () => {
   const { careReturnNeedsCover } = await import('./expedition-home.mjs');
   const native = { dimension: 'minecraft:overworld', position: { x: 190.35, y: 74, z: 119.5 }, timeOfDay: 13_628 };
