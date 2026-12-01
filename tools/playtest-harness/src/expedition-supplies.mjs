@@ -1164,6 +1164,10 @@ async function playExpedition(start, stage, continued) {
     };
     await saveIronPickaxe();
     await saveFilledBucket();
+    if (full) policy.fillCampBucket = async () => {
+      await narrate('Result', 'Crafted the first bucket at camp from the iron already in hand.');
+      if (await fillExpeditionBuckets(action, 1, { nearbyOnly: true })) await saveFilledBucket();
+    };
     const packNearbyMeals = async () => {
       const before = dogMealCount(await action('get_inventory'));
       if (before >= 2) return;

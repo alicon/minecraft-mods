@@ -7059,6 +7059,36 @@ test('an earned upgrade at camp waits when the companion needs immediate care', 
     camp, player, inventory, async () => false), false);
 });
 
+test('a safe camp can craft the first bucket before earning spare iron for ignition', async () => {
+  const { craftCampIronBucket } = await import('./expedition-home.mjs');
+  const camp = { bed: [0, 64, 0], table: [2, 64, 0] };
+  const player = { onGround: true, health: 20, food: 18, position: { x: 0.5, y: 64, z: 0.5 } };
+  const inventory = { slots: [
+    { id: 'minecraft:iron_ingot', count: 3 },
+    { id: 'minecraft:iron_pickaxe', count: 1 },
+    { id: 'minecraft:shield', count: 1, slot: 40 },
+  ] };
+  const crafted = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks':
+        assert.deepEqual(args.center, camp.table);
+        return { cells: [{ b: 'minecraft:crafting_table' }] };
+      case 'observe': return player;
+      case 'get_inventory': return inventory;
+      case 'interact_block':
+        assert.deepEqual(args.pos, camp.table);
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop': return {};
+      default: assert.fail(name);
+    }
+  };
+  const craft = async (item, amount) => crafted.push([item, amount]);
+  assert.equal(await craftCampIronBucket(action, craft, camp, player, inventory, async () => false), false);
+  assert.equal(await craftCampIronBucket(action, craft, camp, player, inventory, async () => true), true);
+  assert.deepEqual(crafted, [['minecraft:bucket', 1]]);
+});
+
 test('a dry destination across water routes around the shore', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const blocks = [
