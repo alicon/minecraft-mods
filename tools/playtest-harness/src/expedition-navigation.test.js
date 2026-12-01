@@ -5469,6 +5469,50 @@ test('reattaching after the iron kit was earned does not start mining again', as
   assert.deepEqual(calls, ['get_inventory']);
 });
 
+test('iron scouting recovers under cover after critical daylight arrow damage', async () => {
+  const { earnIronKit } = await import('./expedition-home.mjs');
+  const resumed = new Error('Recovered and returned to the iron work loop');
+  const start = [0, 64, 0];
+  const cover = [2, 64, 0];
+  const area = [cell(0, 63, 0), cell(1, 63, 0), cell(2, 63, 0), cell(2, 66, 0),
+    cell(3, 64, 0), cell(3, 65, 0), cell(2, 64, 1), cell(2, 65, 1)];
+  let at = start;
+  let observationsInCover = 0;
+  let surveyedCover = false;
+  let recoilSettled = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        if (observationsInCover >= 3) throw resumed;
+        return { slots: [] };
+      case 'observe':
+        if (at === cover) observationsInCover++;
+        return { inWorld: true, onGround: recoilSettled, health: observationsInCover >= 3 ? 8.2 : 3.2, food: 20,
+          gameTime: 75_400, timeOfDay: 5_400, threats: [],
+          position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 } };
+      case 'stop':
+        assert.equal(at, start);
+        recoilSettled = true;
+        return {};
+      case 'get_blocks':
+        assert.ok(recoilSettled, 'The scout should wait for grounded footing after knockback');
+        if (!surveyedCover) {
+          assert.deepEqual(args.size, [19, 9, 19], 'A wounded scout should look for cover before resuming iron travel');
+          surveyedCover = true;
+        }
+        return { cells: area };
+      case 'go_to':
+        assert.deepEqual(args.pos, cover);
+        at = cover;
+        return { arrived: true, position: cover };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(earnIronKit(action, () => assert.fail('No recipe has ingredients'), { bed: [-50, 64, 0] }),
+    error => error === resumed);
+  assert.equal(at, cover);
+});
+
 test('iron work sleeps before a nighttime forage when the player has no meal', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const resumed = new Error('Companion checked after dawn');

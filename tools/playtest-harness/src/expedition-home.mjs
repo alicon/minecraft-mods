@@ -3396,9 +3396,17 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
         continue;
       }
     }
-    if (!stairs.length && player.health < 8 && isBedtime(player) && player.gameTime >= nextCoverCheck) {
+    if (!stairs.length && player.health < 8 && player.gameTime >= nextCoverCheck) {
+      // A scouting turn can begin while an arrow's knockback is still settling.
+      if (player.inWorld && !player.dead && !player.onGround && !player.inWater
+          && !player.threats?.some(threat => threat.distance <= 18)) {
+        await action('stop');
+        await setTimeout(250);
+        continue;
+      }
       nextCoverCheck = player.gameTime + 300;
-      if (await takeCover(action)) {
+      if ((player.food >= 18 || !policy.reserveCompanionMeal) && await recoverUnderCover(action, player)) continue;
+      if (isBedtime(player) && await takeCover(action)) {
         for (let watch = 0; watch < 24; watch++) {
           await setTimeout(500);
           const resting = await action('observe');
