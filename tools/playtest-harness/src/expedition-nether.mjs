@@ -90,12 +90,20 @@ export async function collectPortalLoot(action, pos) {
   return true;
 }
 
-async function feedPortalCompanion(action, uuid) {
+async function feedPortalCompanion(action, { uuid, pos }) {
   const restoreAutoEat = (await action('set_reflexes'))?.autoEat;
   try {
     if (restoreAutoEat) await action('set_reflexes', { autoEat: false });
     if (!dogMealCount(await action('get_inventory'))) {
-      assert.ok(await forageExpeditionMeal(action, { companionUuid: uuid }),
+      const regroup = async player => {
+        const nearby = await action('get_entities', { type: DOG, radius: 24 });
+        const dog = nearby?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
+        if (dog) pos = dog.pos;
+        if (dog?.distance <= 8 && Math.abs(pos[1] - player.position.y) <= 3) return false;
+        await regroupExpeditionCompanion(action, uuid, pos);
+        return true;
+      };
+      assert.ok(await forageExpeditionMeal(action, { companionUuid: uuid, regroup }),
         'Could not forage a meal for Mushroom on the portal route');
     }
     const player = await action('observe');
@@ -158,7 +166,7 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
         continue;
       }
       if (dog.health <= 8) {
-        await feedPortalCompanion(action, companionUuid);
+        await feedPortalCompanion(action, dog);
         continue;
       }
     }
