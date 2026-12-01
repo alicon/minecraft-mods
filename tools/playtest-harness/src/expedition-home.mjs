@@ -363,6 +363,11 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const height = ['surface', 'elevation', 'uphill', 'cave', 'iron', 'downhill', 'timber'].includes(preferredGround) ? 15 : 9;
   const volume = observed ?? await action('get_blocks', { center, size: [width, height, width], format: 'json' });
   if (!volume) return false;
+  if (player.onGround && !player.inWater && player.position.y - center[1] >= 0.9
+      && volume.cells.some(cell => cell.b === 'minecraft:dirt_path'
+        && cell.x === center[0] && cell.y === center[1] && cell.z === center[2])) {
+    center[1]++;
+  }
   const [x, y, z] = center;
   if (leaveCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
       && cell.y === y - 1 && /_(?:leaves|log)$/.test(cell.b)) && await leaveCanopy(player)) return true;
