@@ -5,6 +5,16 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('a quarry route recognizes the placed cobbled deepslate stair above a cavern', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [448, -37, -287];
+  const landing = [448, -38, -286];
+  const floor = [cell(448, -38, -287, 'deepslate'), cell(448, -39, -286, 'cobbled_deepslate')];
+  const route = cells => dryWaypoint(cells, start, [], landing, 'downhill', new Set(), undefined, [landing]);
+  assert.deepEqual(route(floor), landing);
+  assert.equal(route([...floor, cell(...landing, 'water')]), null);
+});
+
 test('a portal scout with Mushroom prefers the inland fork before descending toward water', async () => {
   const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [0, 66, 0];
