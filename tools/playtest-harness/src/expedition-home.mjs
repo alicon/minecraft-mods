@@ -305,8 +305,11 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
       const player = aimed?.inWorld ? aimed : await action('observe');
       if (!player?.inWorld || player.dead || player.health < 8) return false;
       const hit = player.crosshair;
-      if (player.onGround && hit?.pos && /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block)
-          && plantClearances < 3) {
+      const leavesBlockHead = livestock && present.pos && hit?.pos && /_leaves$/.test(hit.block)
+        && movement?.reason?.includes(`blocked by ${hit.block} at ${hit.pos} (head)`)
+        && hit.pos[1] >= Math.floor(present.pos[1]) && !player.threats?.some(threat => threat.distance <= 6);
+      if (player.onGround && hit?.pos && plantClearances < 3
+          && (leavesBlockHead || /^minecraft:(?:short_grass|tall_grass|fern|large_fern)$/.test(hit.block))) {
         plantClearances++;
         if ((await action('break_block', { pos: hit.pos, maxTicks: 20 }))?.broken) continue;
       }

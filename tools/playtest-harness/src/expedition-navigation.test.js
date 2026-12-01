@@ -2729,36 +2729,40 @@ test('a hunt uses the native crosshair after an approach times out within reach'
   assert.ok(struck);
 });
 
-test('a hunt clips verified short grass before resuming a wounded pig chase', async () => {
-  const { hunt } = await import('./expedition-home.mjs');
-  const pig = { id: 42, type: 'minecraft:pig', pos: [2.5, 64, 0.5] };
-  const grass = [1, 64, 0];
-  let clipped = false;
-  let struck = false;
-  const action = async (name, args) => {
-    switch (name) {
-      case 'get_inventory': return { slots: [] };
-      case 'get_entities': return { entities: struck ? [] : [pig] };
-      case 'go_to': return { arrived: true };
-      case 'look': return {};
-      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 },
-        crosshair: clipped ? { id: pig.id } : { type: 'block', block: 'minecraft:short_grass', pos: grass } };
-      case 'get_blocks': return { cells: [] };
-      case 'break_block':
-        assert.deepEqual(args.pos, grass);
-        clipped = true;
-        return { broken: true };
-      case 'attack_entity':
-        assert.equal(args.entityId, pig.id);
-        assert.ok(clipped);
-        struck = true;
-        return {};
-      default: assert.fail(name);
-    }
-  };
-  assert.ok(await hunt(action, pig, item => item === 'minecraft:porkchop'));
-  assert.ok(clipped && struck);
-});
+for (const [block, height, blocked] of [['short_grass', 64, false], ['oak_leaves', 65, true]]) {
+  test(`a hunt clears verified ${block} before resuming a wounded pig chase`, async () => {
+    const { hunt } = await import('./expedition-home.mjs');
+    const pig = { id: 42, type: 'minecraft:pig', pos: [2.5, 64, 0.5] };
+    const obstruction = [1, height, 0];
+    let clipped = false;
+    let struck = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [] };
+        case 'get_entities': return { entities: struck ? [] : [pig] };
+        case 'go_to': return blocked && !clipped
+          ? { arrived: false, reason: `blocked by minecraft:${block} at ${obstruction} (head); break it or go around` }
+          : { arrived: true };
+        case 'look': return {};
+        case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 },
+          crosshair: clipped ? { id: pig.id } : { type: 'block', block: `minecraft:${block}`, pos: obstruction } };
+        case 'get_blocks': return { cells: [] };
+        case 'break_block':
+          assert.deepEqual(args.pos, obstruction);
+          clipped = true;
+          return { broken: true };
+        case 'attack_entity':
+          assert.equal(args.entityId, pig.id);
+          assert.ok(clipped);
+          struck = true;
+          return {};
+        default: assert.fail(name);
+      }
+    };
+    assert.ok(await hunt(action, pig, item => item === 'minecraft:porkchop'));
+    assert.ok(clipped && struck);
+  });
+}
 
 test('an uphill approach takes the stairs toward an animal above a shelf', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
