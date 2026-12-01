@@ -1642,7 +1642,40 @@ export async function forageExpeditionMeal(action, {
   return dogMealCount(await action('get_inventory')) >= minimum;
 }
 
+export async function packCampChestMeals(action, camp) {
+  if (!camp?.door) return false;
+  const player = await action('observe');
+  if (!safeCompanionWait(player) || player.screen) return false;
+  const here = feet(player);
+  if (Math.hypot(...here.map((axis, i) => axis - camp.bed[i])) > 6) return false;
+  const survey = await action('get_blocks', { center: here, size: [9, 5, 9], format: 'json' });
+  if (!survey?.cells || survey.stats?.unloadedChunks) return false;
+  const chests = survey.cells.filter(cell => cell.b === 'minecraft:chest'
+    && Math.hypot(cell.x + 0.5 - player.position.x, cell.y - player.position.y, cell.z + 0.5 - player.position.z) < 3.8);
+  for (const { x, y, z } of chests) {
+    const pos = [x, y, z];
+    const hit = await aimAtBlock(action, { at: pos });
+    if (hit?.block !== 'minecraft:chest' || String(hit.pos) !== String(pos)) continue;
+    if ((await action('interact_block', { pos }))?.screenOpened !== 'ContainerScreen') continue;
+    let packed = false;
+    try {
+      const chest = await action('get_container');
+      const food = new Set((chest?.slots ?? []).filter(stack => stack.section === 'container' && DOG_FOOD.includes(stack.id))
+        .map(stack => stack.id));
+      for (const item of food) {
+        if ((await action('transfer_items', { to: 'player', item }))?.moved > 0) packed = true;
+      }
+    } finally {
+      await action('stop', { closeScreen: true });
+    }
+    if (packed) return true;
+  }
+  return false;
+}
+
 export async function stockQuarryProvisions(action, options, report) {
+  if (await packCampChestMeals(action, options.shelter)
+      && dogMealCount(await action('get_inventory')) >= (options.minimum ?? 1)) return true;
   const start = await action('observe');
   if (await forageExpeditionMeal(action, options)) return true;
 

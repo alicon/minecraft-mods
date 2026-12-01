@@ -3821,6 +3821,40 @@ test('quarry provisions get another daylight search when the original Mushroom i
   }
 });
 
+test('quarry provisions can be packed from the visible chest beside the village bed', async () => {
+  const { stockQuarryProvisions } = await import('./expedition-home.mjs');
+  const chest = [-23, 65, 58];
+  const apple = { id: 'minecraft:apple', count: 2 };
+  const bread = { id: 'minecraft:bread', count: 3 };
+  let packed = false;
+  let aimed;
+  let closed = false;
+  const options = { shelter: { bed: [-20, 65, 57], door: [-22, 65, 55] }, minimum: 2 };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, position: { x: -21.5, y: 65, z: 57.5 },
+          crosshair: aimed && { pos: aimed, block: 'minecraft:chest' } };
+      case 'get_blocks': return { cells: [cell(...chest, 'chest')] };
+      case 'look': aimed = args.at; return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, chest);
+        assert.deepEqual(aimed, chest);
+        return { screenOpened: 'ContainerScreen' };
+      case 'get_container': return { slots: [apple, bread].map(stack => ({ ...stack, section: 'container' })) };
+      case 'transfer_items':
+        assert.deepEqual(args, { to: 'player', item: apple.id });
+        packed = true;
+        return { moved: 2 };
+      case 'get_inventory': return { slots: packed ? [apple] : [] };
+      case 'stop': closed = args.closeScreen; return {};
+      default: assert.fail(`Use the observed shelter chest before walking for provisions: ${name}`);
+    }
+  };
+  assert.ok(await stockQuarryProvisions(action, options));
+  assert.ok(packed && closed);
+});
+
 test('foraging from a ridge follows dry steps toward livestock in the valley', async () => {
   const { forageExpeditionMeal } = await import('./expedition-home.mjs');
   const sheep = { id: 11, type: 'minecraft:sheep', distance: 14, pos: [7, 112, 0] };

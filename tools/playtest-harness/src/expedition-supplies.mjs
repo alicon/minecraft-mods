@@ -7,7 +7,8 @@ import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
-  ensurePlanks, hold, ironOreAlreadyEarned, joinCompanionOnForagingFooting, lookAlongWalk, packRecoveryMeal, placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
+  ensurePlanks, hold, ironOreAlreadyEarned, joinCompanionOnForagingFooting, lookAlongWalk, packCampChestMeals, packRecoveryMeal,
+  placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOffStarterCanopy, stepOut, stockQuarryProvisions, timberScoutingRecovery,
   usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
@@ -1159,6 +1160,10 @@ async function playExpedition(start, stage, continued) {
       }
       if (player?.health < 8) player = await action('observe');
       if (player?.onGround && !player.inWater) {
+        if (!dogMealCount(await action('get_inventory')) && await packCampChestMeals(action, checkpoint.camp)) {
+          await narrate('Result', 'Packed food from the visible shelter chest.');
+          player = await action('observe');
+        }
         await narrate('Objective', 'Offer the original Mushroom our food before leaving for iron.');
         checkpoint.fedDog = await feedMushroom(checkpoint.dog,
           [player.position.x, player.position.y, player.position.z].map(Math.floor), 24)
@@ -1518,7 +1523,9 @@ async function playExpedition(start, stage, continued) {
           + Number(companionStatus === 'care');
         if (dogMealCount(await action('get_inventory')) < minimum) {
           await narrate('Objective', 'Gather food for the quarry and reserve a portion for Mushroom.');
-          const stocked = await stockQuarryProvisions(action, { ...companionForage, toward: checkpoint.camp.bed, minimum },
+          const stocked = await stockQuarryProvisions(action, {
+            ...companionForage, toward: checkpoint.camp.bed, shelter: checkpoint.camp, minimum,
+          },
             message => narrate('Decision', message));
           if (!stocked) {
             const afterForage = await action('observe');
