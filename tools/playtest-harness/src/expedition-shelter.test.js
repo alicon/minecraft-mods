@@ -21,6 +21,22 @@ test('a sheltered bed needs a complete bed, overhead cover and a supported doorw
   assert.equal(shelteredBed(house.filter(c => !(c.x === 0 && c.y === 63)), bed), undefined);
 });
 
+test('a savanna village house accepts full acacia wood below its bed and doorway', async () => {
+  const { shelteredBed } = await import('./expedition-shelter.mjs');
+  const bed = [-2, 107, 33];
+  const door = [-1, 107, 35];
+  const inside = [-1, 107, 34];
+  const entrance = [-1, 107, 36];
+  const house = [
+    cell(-2, 106, 33, 'acacia_wood'), cell(-1, 106, 34, 'acacia_wood'),
+    cell(-1, 106, 35, 'acacia_wood'), cell(-1, 106, 36, 'dirt'),
+    cell(-2, 107, 33, 'red_bed'), cell(-2, 107, 32, 'red_bed'),
+    cell(-1, 107, 35, 'acacia_door'), cell(-1, 108, 35, 'acacia_door'),
+    cell(-2, 111, 33, 'acacia_planks'), cell(-1, 111, 34, 'acacia_planks'),
+  ];
+  assert.deepEqual(shelteredBed(house, bed), { bed, door, entrance, inside });
+});
+
 test('village doorsteps give the shelter route a supported landing beyond the stairs', async () => {
   const { shelteredBed } = await import('./expedition-shelter.mjs');
   const interior = house.filter(c => !(c.x <= 0 && c.y === 63));
