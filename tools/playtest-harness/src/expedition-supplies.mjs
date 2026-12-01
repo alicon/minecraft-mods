@@ -7,7 +7,7 @@ import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
-  ensurePlanks, hold, joinCompanionOnForagingFooting, packRecoveryMeal, placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
+  ensurePlanks, hold, ironOreAlreadyEarned, joinCompanionOnForagingFooting, packRecoveryMeal, placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOffStarterCanopy, stepOut, stockQuarryProvisions, timberScoutingRecovery,
   usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
@@ -1085,12 +1085,21 @@ async function runExpedition(start, stage) {
     policy.scoutNewGround = (resume || rewound) && !checkpoint.quarry?.length;
     const saveIronPickaxe = async () => {
       if (!campaignSaves || checkpoint.earnedIronPickaxe) return;
-      if (!(await action('get_inventory')).slots.some(stack => stack.id === 'minecraft:iron_pickaxe')) return;
+      if (!(await action('get_inventory'))?.slots?.some(stack => stack.id === 'minecraft:iron_pickaxe')) return;
       checkpoint.earnedIronPickaxe = true;
       await action('observe');
       await writeCheckpoint(checkpoint);
     };
+    const saveFilledBucket = async () => {
+      if (!campaignSaves || checkpoint.hasWaterBucket) return;
+      if (!(await action('get_inventory'))?.slots?.some(stack => stack.id === 'minecraft:water_bucket')) return;
+      checkpoint.earnedIronPickaxe = true;
+      checkpoint.hasWaterBucket = true;
+      await action('observe');
+      await writeCheckpoint(checkpoint);
+    };
     await saveIronPickaxe();
+    await saveFilledBucket();
     const packNearbyMeals = async () => {
       const before = dogMealCount(await action('get_inventory'));
       if (before >= 2) return;
@@ -1385,7 +1394,8 @@ async function runExpedition(start, stage) {
     const restoreAutoEat = (await action('set_reflexes'))?.autoEat;
     if (restoreAutoEat) await action('set_reflexes', { autoEat: false });
     try {
-      if (!checkpoint.returningAfterCare && !checkpoint.quarry?.length) {
+      if (!checkpoint.returningAfterCare && !checkpoint.quarry?.length
+          && !ironOreAlreadyEarned(await action('get_inventory'), { reserveIgnitionIron: visitNether })) {
         let companionStatus = await policy.checkCompanion(await action('observe'), true);
         if (companionStatus === 'care' && dogMealCount(await action('get_inventory')) >= 2) {
           if (await policy.tendCompanion() === true) await policy.returnAfterCare();
@@ -1404,6 +1414,14 @@ async function runExpedition(start, stage) {
           await narrate('Result', 'The player has a portable table and sticks for a replacement pickaxe.');
         } else if (quarryKit === 'camp') {
           await narrate('Result', 'The player has spare sticks and a workbench at camp for a replacement pickaxe.');
+        }
+        const preMineStock = await action('get_inventory');
+        if (!preMineStock?.slots?.some(stack => stack.id === 'minecraft:shield')) {
+          const carriedPlanks = (preMineStock?.slots ?? []).filter(stack => stack.id?.endsWith('_planks'))
+            .reduce((total, stack) => total + stack.count, 0);
+          if (carriedPlanks < 6) {
+            await ensurePlanks(action, craft, 6, undefined, { camp: checkpoint.camp.bed }).catch(() => false);
+          }
         }
         await prepareCampKit();
         const miner = await action('observe');
@@ -1467,6 +1485,7 @@ async function runExpedition(start, stage) {
         { ...policy, returningAfterCare: checkpoint.returningAfterCare, reserveIgnitionIron: visitNether,
           makeExpeditionSword: huntBlazes });
       await saveIronPickaxe();
+      await saveFilledBucket();
     } finally {
       if (restoreAutoEat) {
         try {
@@ -1490,7 +1509,9 @@ async function runExpedition(start, stage) {
   const returnedFromNether = ['nether-returned', ...STRONGHOLD_PHASES, ...END_PHASES].includes(checkpoint.phase);
   if (visitNether && !returnedFromNether) {
     const preparePortal = async () => {
-      const { slots } = await action('get_inventory');
+      let inventoryCheck = await action('get_inventory');
+      if (!inventoryCheck?.slots) inventoryCheck = await action('get_inventory');
+      const slots = inventoryCheck?.slots ?? [];
       if (!slots.some(stack => stack.id === 'minecraft:water_bucket')) {
         assert.ok(slots.some(stack => stack.id === 'minecraft:bucket'), 'The Nether kit needs one empty or filled bucket');
         await narrate('Objective', 'Fill one bucket before scouting for the Nether portal.');
@@ -1499,7 +1520,11 @@ async function runExpedition(start, stage) {
         assert.ok(filled, 'Could not find safe water before scouting for the Nether portal');
         await withCompanion(action, OVERWORLD, checkpoint.dog);
       }
-      return prepareNetherPortal(action, craft, checkpoint.camp, { companionUuid: checkpoint.dog });
+      await saveFilledBucket();
+      return prepareNetherPortal(action, craft, checkpoint.camp, {
+        companionUuid: checkpoint.dog,
+        chooseRoute: policy.choosePortalScoutRoute,
+      });
     };
     if (full && checkpoint.phase === 'iron') {
       await narrate('Objective', 'Scout a dry Nether portal approach with Mushroom.');
@@ -1799,7 +1824,8 @@ async function maybeSaveCampaign(player) {
     if (outcome === 'saved') {
       savedCampaignMilestone = milestone;
       campaignSavedAt = performance.now();
-      const location = milestone === 'iron-pickaxe' ? 'after obtaining the iron pickaxe'
+      const location = milestone === 'filled-bucket' ? 'after filling the water bucket'
+        : milestone === 'iron-pickaxe' ? 'after obtaining the iron pickaxe'
         : milestone === 'iron-home' ? 'after bringing the first iron home'
         : milestone === 'portal-site' ? 'at the verified Nether portal site'
           : milestone === 'nether' ? 'before the Nether trip' : `during the ${milestone} phase`;

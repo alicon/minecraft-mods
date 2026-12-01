@@ -61,3 +61,29 @@ test('Jev can choose a timber-scout route without increasing the shared scouting
   assert.equal(await policy.chooseRoute({ ...player, gameTime: 200 }, routes), routes[0]);
   assert.equal(request.mock.callCount(), 1);
 });
+
+test('Jev can choose an inland portal-scouting route from its portal_scout budget', async t => {
+  const { expeditionPolicy } = await import('./expedition-policy.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'expedition-portal-budget.'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const key = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'local-test-key';
+  t.after(() => {
+    if (key === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = key;
+  });
+  const request = t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    const input = JSON.parse(body);
+    assert.equal(input.state.goal.includes('Nether portal'), true);
+    assert.match(input.questions.next.instructions, /dry|inland|water/i);
+    return { ok: true, json: async () => ({ answers: { next: { type: 'choice', choice: 'b' } } }) };
+  });
+  await writeFile(join(report, 'jev-budget.json'), JSON.stringify({ portal_scout: 1 }));
+  const policy = await expeditionPolicy('jev', join(report, 'coach.txt'));
+  const player = { gameTime: 100, position: { x: 14, y: 76, z: 166 } };
+  const routes = [{ pos: [14, 72, 156], revisits: 0, surface: 'minecraft:grass_block' },
+    { pos: [14, 78, 176], revisits: 0, surface: 'minecraft:grass_block' }];
+  assert.equal(await policy.choosePortalScoutRoute(player, routes), routes[1]);
+  assert.equal(await policy.choosePortalScoutRoute({ ...player, gameTime: 200 }, routes), routes[0]);
+  assert.equal(request.mock.callCount(), 1);
+});

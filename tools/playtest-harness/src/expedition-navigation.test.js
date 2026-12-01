@@ -18,6 +18,39 @@ test('a portal scout with Mushroom prefers the inland fork before descending tow
   assert.deepEqual(find([...floor, ...water]), [-4, 66, 0], 'Avoid the shoulder above the observed shoreline');
 });
 
+test('recorded shoreline failure zones repel downhill portal scouting from 65+ blocks away', async () => {
+  const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [14, 76, 166];
+  const floor = [
+    ...Array.from({ length: 11 }, (_, i) => cell(14, 75, 166 - i)),
+    ...Array.from({ length: 11 }, (_, i) => cell(14, 75, 166 + i)),
+  ];
+  try {
+    let southAttempt = 0;
+    for (let candidate = 0; candidate < 12; candidate++) {
+      configureExploration({ seed: '2797461263257254930', attempt: candidate, failedZones: [] });
+      const withoutMemory = dryWaypoint(floor, start, [start], undefined, 'surface', new Set(), undefined, undefined, {
+        stayNear: { pos: [14.5, 76, 166.5], distance: 10 }, preferInland: true,
+      });
+      if (withoutMemory[2] < 166) {
+        southAttempt = candidate;
+        break;
+      }
+    }
+    configureExploration({
+      seed: '2797461263257254930',
+      attempt: southAttempt,
+      failedZones: [[9, 63, 99], [12, 63, 99]],
+    });
+    const chosen = dryWaypoint(floor, start, [start], undefined, 'surface', new Set(), undefined, undefined, {
+      stayNear: { pos: [14.5, 76, 166.5], distance: 10 }, preferInland: true,
+    });
+    assert.ok(chosen[2] > 166, `Expected scouting to flip away from the z=99 lake failure zone, got ${chosen}`);
+  } finally {
+    configureExploration(null);
+  }
+});
+
 test('a dry portal scout avoids sending Mushroom across the mouth of a cove', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [0, 64, 0];
@@ -4896,6 +4929,71 @@ test('a dog that enters the lake during regrouping gets time to swim to the owne
   const together = await regroupExpeditionCompanion(action, dog.uuid, dog.pos);
   assert.equal(together.uuid, dog.uuid);
   assert.deepEqual(footingChecks, [[7, 63, 90], [7, 62, 89], [7, 63, 97]]);
+});
+
+test('regrouping extends a two-wide dry causeway when Mushroom remains stranded in open water', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 12, pos: [9.6, 62.7, 90.1], sitting: false, sleeping: false };
+  const placed = new Set();
+  const blocks = new Map();
+  for (let x = 7; x <= 12; x++) {
+    for (let z = 99; z <= 101; z++) blocks.set(`${x},62,${z}`, 'minecraft:grass_block');
+    for (let z = 86; z <= 98; z++) blocks.set(`${x},62,${z}`, 'minecraft:water');
+  }
+  let owner = { x: 9.5, y: 63, z: 99.5 };
+  let cobble = 16;
+  let selected = { slot: 0, id: 'minecraft:cobblestone', count: cobble };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, threats: [], timeOfDay: 4500,
+          dimension: 'minecraft:overworld', position: owner };
+      case 'get_entities': {
+        const dist = Math.hypot(owner.x - dog.pos[0], owner.y - dog.pos[1], owner.z - dog.pos[2]);
+        return { entities: [{ ...dog, distance: dist }] };
+      }
+      case 'get_inventory':
+        selected = { slot: 0, id: 'minecraft:cobblestone', count: cobble };
+        return { mainHand: selected, selectedSlot: 0, slots: [selected] };
+      case 'select_slot':
+        return { mainHand: selected };
+      case 'look':
+        return {};
+      case 'place_block': {
+        const key = args.pos.join(',');
+        blocks.set(key, 'minecraft:cobblestone');
+        placed.add(key);
+        cobble--;
+        return { placed: true, blockAtPos: 'minecraft:cobblestone' };
+      }
+      case 'get_blocks': {
+        const [cx, cy, cz] = args.center;
+        const [sx, sy, sz] = args.size;
+        const cells = [];
+        for (let x = cx - Math.floor(sx / 2); x <= cx + Math.floor(sx / 2); x++) {
+          for (let y = cy - Math.floor(sy / 2); y <= cy + Math.floor(sy / 2); y++) {
+            for (let z = cz - Math.floor(sz / 2); z <= cz + Math.floor(sz / 2); z++) {
+              const b = blocks.get(`${x},${y},${z}`);
+              if (b) cells.push({ x, y, z, b });
+            }
+          }
+        }
+        return { cells, stats: { unloadedChunks: 0 } };
+      }
+      case 'go_to': {
+        const [tx, ty, tz] = args.pos;
+        owner = { x: tx + 0.5, y: ty, z: tz + 0.5 };
+        return { arrived: true, position: [owner.x, owner.y, owner.z] };
+      }
+      default:
+        assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  action.reportStationary = () => {};
+  const reunited = await regroupExpeditionCompanion(action, dog.uuid, dog.pos);
+  assert.equal(reunited.uuid, dog.uuid);
+  assert.ok(placed.size >= 6, `Expected two-wide causeway blocks placed into water, got ${[...placed]}`);
+  assert.ok(owner.z <= 96, `Expected owner to advance across causeway to within 6 blocks, got z=${owner.z}`);
 });
 
 test('the reserved recovery meal moves out of reach of automatic hotbar eating', async () => {

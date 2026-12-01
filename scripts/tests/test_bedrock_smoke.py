@@ -132,5 +132,37 @@ class BedrockSmokeTimingTests(unittest.TestCase):
                 expect_line(output, "PLAYABLE", startup_timeout=10, timeout=5)
 
 
+class SwitchExpeditionCheckpointTests(unittest.TestCase):
+    def test_prepare_switch_checkpoint_embeds_target_milestone_and_lan_settings(self):
+        import importlib.util
+
+        scripts_dir = Path(__file__).resolve().parents[1]
+        spec = importlib.util.spec_from_file_location(
+            "prepare_switch_cp", scripts_dir / "prepare-switch-expedition-checkpoint.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            server_zip = root / "server.zip"
+            with ZipFile(server_zip, "w") as archive:
+                archive.writestr("server.properties", "enable-lan-visibility=false\n")
+                archive.writestr("bedrock_server", "")
+            addon = write_addon(root / "yorkie.mcaddon", "yorkie-beh", "yorkie-res", [0, 1, 17])
+            out = root / "switch-bds"
+            module.prepare_switch_checkpoint(
+                server_zip, addon, out, account="SwitchTester", port=19142, phase="filled-bucket", lan=True
+            )
+            props = (out / "server.properties").read_text(encoding="utf-8")
+            self.assertIn("enable-lan-visibility=true", props)
+            self.assertIn("server-port=19142", props)
+            self.assertIn("difficulty=normal", props)
+            allowlist = json.loads((out / "allowlist.json").read_text(encoding="utf-8"))
+            self.assertEqual(allowlist, [{"name": "SwitchTester"}])
+            probe_js = next((out / "behavior_packs").rglob("scripts/probe.js")).read_text(encoding="utf-8")
+            self.assertIn('const SWITCH_TARGET_MILESTONE = "filled-bucket";', probe_js)
+
+
 if __name__ == "__main__":
     unittest.main()

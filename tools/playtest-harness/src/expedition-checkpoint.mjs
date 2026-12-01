@@ -11,6 +11,7 @@ const MILESTONE_RANKS = {
   iron: 20,
   'iron-home': 25,
   'iron-pickaxe': 28,
+  'filled-bucket': 30,
   'portal-site': 35,
   nether: 40,
   'nether-returned': 50,
@@ -25,8 +26,10 @@ const MILESTONE_RANKS = {
 
 export class ExpeditionStall extends Error {}
 
-export function campaignMilestone({ phase, firstIronHome, earnedIronPickaxe } = {}) {
-  if (phase === 'iron' && earnedIronPickaxe === true) return 'iron-pickaxe';
+export function campaignMilestone({ phase, firstIronHome, earnedIronPickaxe, hasWaterBucket } = {}) {
+  if (phase === 'iron' && (earnedIronPickaxe === true || hasWaterBucket === true)) {
+    return hasWaterBucket === true ? 'filled-bucket' : 'iron-pickaxe';
+  }
   if (phase === 'iron' && firstIronHome === true) return 'iron-home';
   if (CAMPAIGN_SAVE_PHASES.includes(phase)) return phase;
 }

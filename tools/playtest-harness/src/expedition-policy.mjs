@@ -10,7 +10,7 @@ export async function expeditionPolicy(mode, coachingFile, narrate) {
     'find-generic-password', '-a', userInfo().username, '-s', 'mushroom-qa-openrouter', '-w',
   ], { encoding: 'utf8', timeout: 7_000 }).stdout?.trim();
   if (!key) throw new Error('Set OPENROUTER_API_KEY or add the Mushroom QA OpenRouter key to Keychain');
-  const limits = { scout_for_wool: 48, prepare_gear: 16, leave_quarry: 12 };
+  const limits = { scout_for_wool: 48, prepare_gear: 16, leave_quarry: 12, portal_scout: 16 };
   const budgetFile = join(dirname(coachingFile), 'jev-budget.json');
   const recorded = await readFile(budgetFile, 'utf8').catch(error => {
     if (error.code !== 'ENOENT') throw error;
@@ -73,6 +73,8 @@ export async function expeditionPolicy(mode, coachingFile, narrate) {
         ? `Take route ${trace.chosen ?? fallback} while looking for timber.`
         : stage === 'scout_for_wool'
         ? `Take route ${trace.chosen ?? fallback} toward ${state.sheepOffset ? 'the visible sheep' : 'fresh terrain'}.`
+        : stage === 'portal_scout'
+        ? `Take route ${trace.chosen ?? fallback} while scouting dry ground for a Nether portal.`
         : criteria[trace.chosen ?? fallback];
       await narrate?.('Decision', trace.chosen ? `Jev selected the next action. ${description}`
         : `Using the local choice after ${trace.fallback}. ${description}`, 15_000);
@@ -130,9 +132,33 @@ export async function expeditionPolicy(mode, coachingFile, narrate) {
       choices, fallback);
   }
 
+  async function choosePortalScoutRoute(player, routes, destination) {
+    if (routes.length < 2) return routes[0];
+    const offset = ([x, y, z]) => [
+      Number((x - player.position.x).toFixed(1)),
+      Number((y - player.position.y).toFixed(1)),
+      Number((z - player.position.z).toFixed(1)),
+    ];
+    const localRoutes = routes.map(({ pos: [x, y, z], revisits, surface }) => ({
+      offset: offset([x + 0.5, y, z + 0.5]), revisits, surface,
+    }));
+    const labels = ['a', 'b', 'c'];
+    const criteria = Object.fromEntries(localRoutes.map((route, index) =>
+      [labels[index], `Take route ${labels[index]}: ${JSON.stringify(route)}`]));
+    const choice = await ask(player, 'portal_scout', {
+      goal: 'Scout dry inland ground with Mushroom to locate and stage a Nether portal.',
+      elevation: Math.floor(player.position.y),
+      ruinOffset: destination ? offset(destination) : null,
+      routes: localRoutes,
+    }, 'Choose a dry, inland route where Mushroom can follow without crossing water or descending onto a lake shore. Avoid revisiting failed ground. Use the coaching note when it helps.',
+      criteria, labels[0]);
+    return routes[labels.indexOf(choice)];
+  }
+
   return {
     chooseRoute: (player, routes, sheep) => chooseScoutingRoute(player, routes, sheep, false),
     chooseTimberRoute: (player, routes) => chooseScoutingRoute(player, routes, undefined, true),
+    choosePortalScoutRoute,
     chooseWork, chooseEscape,
   };
 }

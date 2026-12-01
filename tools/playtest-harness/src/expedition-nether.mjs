@@ -87,7 +87,7 @@ export async function collectPortalLoot(action, pos) {
   return true;
 }
 
-export async function prepareNetherPortal(action, craft, camp, { companionUuid } = {}) {
+export async function prepareNetherPortal(action, craft, camp, { companionUuid, chooseRoute } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
   const retreatSteps = new Set();
@@ -164,9 +164,18 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid }
         .filter(pos => !mined.has(String(pos)) && Math.abs(pos[1] - here[1]) <= 3)
         .sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
     }
+    let waterHorizon;
     if (!destination) {
-      const scan = await action('scan_blocks', { blocks: [OBSIDIAN], radius: 32, max: 64 });
-      destination = scan?.matches.flatMap(match => match.positions)
+      const scanWater = Boolean(dog && here[1] >= 63 && here[1] <= 84);
+      const scan = await action('scan_blocks', {
+        blocks: scanWater ? [OBSIDIAN, 'minecraft:water'] : [OBSIDIAN], radius: 32, max: 64,
+      });
+      const matches = scan?.matches ?? [];
+      if (scanWater) {
+        waterHorizon = matches.filter(match => match.name === 'minecraft:water').flatMap(match => match.positions);
+      }
+      destination = matches.filter(match => !match.name || match.name === OBSIDIAN)
+        .flatMap(match => match.positions)
         .filter(pos => Math.abs(pos[1] - here[1]) <= 5
           && !skippedRuins.some(skip => Math.hypot(skip[0] - pos[0], skip[2] - pos[2]) < 8))
         .sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
@@ -181,9 +190,10 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid }
       stayNear: { pos: dog.pos, distance: 10, avoidWaterShortcut: true },
       // Keep room to follow on land until there is an observed ruin to approach.
       preferInland: !destination,
+      waterHorizon,
     } : undefined;
     const moved = await stepOut(action, player, visited, destination, undefined, rejectedSteps,
-      undefined, undefined, dog ? 24 : undefined, options);
+      !destination ? chooseRoute : undefined, undefined, dog ? 24 : undefined, options);
     if (!moved && destination) {
       if (chest) looted.add(String(chest));
       else skippedRuins.push(destination);

@@ -28,6 +28,8 @@ EGG_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-egg-probe.js")
 STAY_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-stay-probe.js")
 EXPEDITION_TRAVEL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-travel.js")
 EXPEDITION_PORTAL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-nether-portal.js")
+EXPEDITION_IRON_PORTAL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-iron-portal.js")
+CLIENT_IRON_PORTAL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-client-iron-portal.js")
 EXPEDITION_VEST_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-vest.js")
 EXPEDITION_CAMP_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-camp.js")
 CLIENT_CAMP_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-client-camp.js")
@@ -150,6 +152,10 @@ def main():
     parser.add_argument("--verify-expedition-camp", action="store_true", help="check marking a safe camp and saved ownership")
     parser.add_argument("--export-client-camp", type=Path,
                         help="write a local retail-client .mcworld for Camp Mat placement, cue, pressure and recall")
+    parser.add_argument("--verify-expedition-iron-portal", action="store_true",
+                        help="check quarry stair ascent, two-wide water causeway, and Nether portal staging with Mushroom")
+    parser.add_argument("--export-client-iron-portal", type=Path,
+                        help="write a local retail-client .mcworld starting with earned iron kit before the portal crossing")
     parser.add_argument("--verify-expedition-trail", action="store_true", help="check narrow crossings and unsupported trails")
     parser.add_argument("--verify-expedition-dragon", action="store_true", help="check escape from a vanilla dragon's breath")
     parser.add_argument("--verify-expedition-victory", action="store_true",
@@ -183,6 +189,9 @@ def main():
         (args.export_client_camp, "--export-client-camp", "Mushroom Camp Mat QA",
          "80a1ef47-c94c-4a3d-aea1-b22343eef877", "a1d2c644-da09-47b2-87f9-c1b029cff951",
          CLIENT_CAMP_SOURCE, "MUSHROOM_CLIENT_CAMP_WORLD_READY"),
+        (args.export_client_iron_portal, "--export-client-iron-portal", "Mushroom Iron Portal QA",
+         "91b2ef47-c94c-4a3d-aea1-b22343eef888", "b2e3c644-da09-47b2-87f9-c1b029cff962",
+         CLIENT_IRON_PORTAL_SOURCE, "MUSHROOM_CLIENT_IRON_PORTAL_WORLD_READY"),
     )
     for path, option, name, probe_id, script_id, source, ready in client_exports:
         if path is None:
@@ -240,7 +249,8 @@ def main():
             exercise_world(server_dir, "MUSHROOM_TEST_CARE_PERSISTED")
         if any((args.verify_fetch, args.verify_adoption, args.verify_egg_adoption,
                 args.verify_stay_walk, args.verify_expedition_travel, args.verify_expedition_vest,
-                args.verify_expedition_camp, args.verify_expedition_trail, args.verify_expedition_dragon,
+                args.verify_expedition_camp, args.verify_expedition_iron_portal,
+                args.verify_expedition_trail, args.verify_expedition_dragon,
                 args.verify_flight, args.verify_woodland,
                 args.verify_parity, args.play_seconds)):
             probe = enable_beta_test_apis(server_dir, WORLD)
@@ -277,6 +287,9 @@ def main():
                 with install_probe_in_behavior_pack(server_dir, probe, EXPEDITION_CAMP_SOURCE):
                     exercise_world(server_dir, "MUSHROOM_EXPEDITION_CAMP_PASS")
                     exercise_world(server_dir, "MUSHROOM_EXPEDITION_CAMP_REOPENED")
+            if args.verify_expedition_iron_portal:
+                shutil.copyfile(EXPEDITION_IRON_PORTAL_SOURCE, probe)
+                exercise_world(server_dir, "MUSHROOM_EXPEDITION_IRON_NETHER_CROSSING_PASS", timeout=120)
             if args.verify_expedition_trail:
                 shutil.copyfile(EXPEDITION_TRAIL_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_EXPEDITION_TRAIL_PASS")
