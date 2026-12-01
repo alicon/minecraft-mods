@@ -29,11 +29,13 @@ def publish(report_path, checkpoint=CHECKPOINT):
         "world": report["world"],
         "scenario": report.get("scenario", scenario),
         "disposable": report.get("disposable", False),
-        "campaign_progress": None,
+        "campaign_progress": report.get("campaign_progress"),
         "status": report["status"],
         "reason": report.get("reason"),
         "observations": [step["name"] for step in report["steps"]],
     }
+    if report.get("run"):
+        snapshot["run"] = report["run"]
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(mode="w", dir=checkpoint.parent, delete=False) as output:
         json.dump(snapshot, output, indent=2)
