@@ -488,20 +488,32 @@ export async function askCompanionToStay(action, uuid, { mat } = {}) {
     .find(dog => dog.uuid === uuid && dog.health >= 9);
   const dog = await findDog();
   if (dog?.sitting !== false || dog.sleeping !== false || dog.recentlyHurt) return false;
+  const onMat = dog => dog && Math.hypot(dog.pos[0] - mat[0] - 0.5,
+    dog.pos[1] - mat[1], dog.pos[2] - mat[2] - 0.5) <= 0.9;
   if (mat) {
-    if (!await selectEmptyHand(action, { optional: true })) return false;
-    if (!(await action('interact_block', { pos: mat, face: 'up' }))?.success) return false;
-    await hold(action, FIELD_GUIDE);
-    const id = await aimAtDog(action, uuid, { inPlace: true });
-    if (id === undefined || !(await action('interact_entity', { entityId: id }))?.success) return false;
-  } else if (!await useEmptyHandOnCompanion(action, uuid, { inPlace: true })) {
-    return false;
+    if (!onMat(dog)) {
+      if (!count(await action('get_inventory'), FIELD_GUIDE)
+          || !await selectEmptyHand(action, { optional: true })) return false;
+      if (!(await action('interact_block', { pos: mat, face: 'up' }))?.success) return false;
+      await hold(action, FIELD_GUIDE);
+      const id = await aimAtDog(action, uuid, { inPlace: true });
+      if (id === undefined || !(await action('interact_entity', { entityId: id }))?.success) return false;
+      for (let check = 0; check < 16 && !onMat(await findDog()); check++) await setTimeout(200);
+    }
   }
-  for (let check = 0; check < (mat ? 16 : 5); check++) {
-    const stayed = await findDog();
-    if (awakeAndSeated(stayed) && (!mat || Math.hypot(...stayed.pos.map((value, axis) =>
-      value - mat[axis] - (axis === 1 ? 0 : 0.5))) <= 1.75)) return true;
-    await setTimeout(mat ? 200 : 100);
+  if (!await selectEmptyHand(action, { optional: true })) return false;
+  // The guide sends Mushroom to the mat. The first empty-hand use may clear
+  // that camp order before a second use can put him into a durable sit.
+  for (let press = 0; press < (mat ? 2 : 1); press++) {
+    const ready = await findDog();
+    if (ready?.sleeping !== false || ready.recentlyHurt || (mat && !onMat(ready))) return false;
+    if (awakeAndSeated(ready)) return true;
+    if (!await useEmptyHandOnCompanion(action, uuid, { inPlace: true })) return false;
+    for (let check = 0; check < 5; check++) {
+      await setTimeout(100);
+      const stayed = await findDog();
+      if (awakeAndSeated(stayed) && (!mat || onMat(stayed))) return true;
+    }
   }
   return false;
 }

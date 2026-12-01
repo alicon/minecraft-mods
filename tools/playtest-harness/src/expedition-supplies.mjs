@@ -395,7 +395,29 @@ try {
     const camp = [start.position.x, start.position.y, start.position.z].map(Math.floor);
     assert.ok(await feedMushroom(companion, camp, 24), 'The original Mushroom was not fed at camp');
   }
-  else if (stage === 'portal-cast' && process.env.MUSHROOM_EXPEDITION_OPEN_BANK === '1') {
+  else if (stage === 'portal-cast' && process.env.MUSHROOM_EXPEDITION_OPEN_BANK === '1'
+      && process.env.MUSHROOM_EXPEDITION_MAT_STAY === '1') {
+    companion = (await readFile(join(dirname(statusFile), 'casting-companion'), 'utf8')).trim();
+    const mat = (await readFile(join(dirname(statusFile), 'camp-stay-mat'), 'utf8')).trim().split(',').map(Number);
+    const { x, y, z } = start.position;
+    const route = [[x, y, z], [x, y, z - 4], [x, y, z - 8]].map(pos => pos.map(Math.floor));
+    const walk = async pos => assert.ok((await action('go_to', { pos, stopDistance: 0.3, maxTicks: 60 }))?.arrived
+      && await settleOnDryStep(action, pos), `Could not walk the dry mat route to ${pos}`);
+    assert.ok(await askCompanionToStay(action, companion, { mat }), 'The original Mushroom did not sit at the mat');
+    for (const pos of route.slice(1)) await walk(pos);
+    await reportStatus('mat-stay-parked');
+    await awaitNativeProof('native-mat-stay', companion, 'The server did not confirm Mushroom was waiting at the mat');
+    for (const pos of route.slice(0, -1).reverse()) await walk(pos);
+    assert.ok(await recallNearbySeatedCompanion(action, companion), 'The original Mushroom did not accept the recall');
+    for (const pos of route.slice(1)) {
+      await walk(pos);
+      const player = await action('observe');
+      const nearby = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 24 });
+      const dog = nearby?.entities.find(entity => entity.uuid === companion);
+      assert.ok(await waitForForagingCompanion(action, player, dog, 5, { arrivalHeight: 2 }),
+        'The original Mushroom did not follow the dry trail');
+    }
+  } else if (stage === 'portal-cast' && process.env.MUSHROOM_EXPEDITION_OPEN_BANK === '1') {
     companion = (await readFile(join(dirname(statusFile), 'casting-companion'), 'utf8')).trim();
     const { frame, lighter } = await prepareNetherPortal(action, craft, undefined, { companionUuid: companion });
     assert.equal(frame.missing.length, 0);
