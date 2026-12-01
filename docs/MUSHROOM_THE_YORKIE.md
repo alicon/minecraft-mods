@@ -1,5 +1,31 @@
 # Mushroom The Yorkie
 
+## Design goal for mastery
+
+Keeping Mushroom safe, fed, and rested is part of raising him. Mastery also has
+breadth and depth. Breadth means learning useful skills across home life,
+exploration, travel, and danger. Depth means using each skill in harder,
+unfamiliar situations. Let players practice together in calm moments through
+short, varied exercises and see what Mushroom has learned in his Field Guide.
+
+Mastery belongs to both the dog and the player. Mushroom carries his training
+into the field. The player still reads his signals, sets him up with a safe
+route or shelter, and gives the right cue with time for him to respond. A
+trained Mushroom can warn, guide, retrieve, or help make a retreat possible.
+Choosing to leave him in cover and returning for him can also be skilled play.
+
+Easy should offer more starting skills, clearer feedback, and forgiving cues.
+Normal should reward practice and give players room to recover. Hard should
+expect more preparation and reliable use of learned skills under pressure.
+Basic safety and correct game behavior apply at every difficulty.
+
+Give the player and Mushroom a small, visible win early. Each exercise should
+teach something they can use soon and give clear feedback when they miss.
+Build depth by changing the terrain, distractions, or stakes, and by combining
+skills they already know. Completing a lesson should feel earned. New
+situations should keep giving the pair room to grow. Let playtesting reveal
+which combinations are fun and where another exercise would help.
+
 ## Expedition vest
 
 Craft a Padded Yorkie Vest with wool, leather and string. Use it on your

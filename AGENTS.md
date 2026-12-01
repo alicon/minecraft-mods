@@ -5,6 +5,24 @@ Read `docs/ENGINEERING.md`, `docs/TESTING.md`, and the relevant mod's documentat
 before changing gameplay or the testing harness. Follow the shared communication
 contract at `/Users/abellicon/.agents/skills/human-communication/references/voice-contract.md`.
 
+## Engineering changes and verification
+
+- Write down the player-visible or caller-visible outcome and how you will
+  prove it. Make the smallest complete change that reaches it, and keep each
+  rule with the code that owns it.
+- For a reproducible bug, see a focused check fail for the expected reason
+  before fixing it. Rerun the same check through the usual entry point after
+  the fix. Use a native reproduction when it is the faithful option. For a
+  refactor, capture the current behavior and run the same checks before and
+  after the change.
+- After two attempts fail at the same check, name the assumption both attempts
+  shared. Identify where that decision or state belongs and choose an
+  experiment that could prove the assumption wrong before retrying.
+- For operations designed to be retried, verify what took effect after an
+  uncertain response. Check that a repeat or restart cannot duplicate the
+  intended outcome. Isolate independent runs and give shared mutable state
+  one writer at a time.
+
 ## GitHub work tracking and continuity
 
 Use GitHub issues in `alicon/minecraft-mods` for active work, progress, bugs, and
@@ -56,11 +74,45 @@ and report summary after commits. At an uncommitted QA checkpoint or after
 a local run finishes, refresh it for the hourly reviewer with
 `/usr/bin/python3 "$HOME/Library/Application Support/MushroomQA/hourly-review/review.py" --publish-checkpoint`.
 Compare its evidence with the current save and choose the next experiment.
+At the next checkpoint, record whether the advice was tried, the native
+outcome, and what will change if it stalled.
+
+Use [the forward-camp plan](https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7250260721)
+to break the iron stall. Prioritize the earned-pickaxe checkpoint and build
+daylight cover near the known vein. Regroup, provision, and checkpoint with
+Mushroom there. Advance to one filled bucket and a safe portal scout. Earn
+the second bucket in End preparation and verify both phase boundaries.
+Keep comparable healthy fresh campaigns running where capacity allows.
+
+Follow [the current campaign strategy](https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7246191164).
+Run as many disposable native Java Survival campaigns in parallel as the Mac
+can sustain without degrading client ticks, controller responsiveness, or
+ordinary use. Compare with a healthy single-run baseline and reduce concurrency
+when responsiveness drops. Give each run its own world, worktree, bridge port,
+and report. Progress each campaign from its own fresh start toward the End and
+home with its original Mushroom. Make room for ordinary building, farming,
+exploration, and early companion protection along the way. When a checkpoint restores
+Mushroom after a loss, log the likely cause and the change you will try before
+repeating the risky action. After two failures with the same tactic, change
+the approach or pursue a useful objective elsewhere in the same world.
+Capture a few native gameplay views during meaningful progress and put them
+in the active run report's `progress-screenshots` directory for the hourly
+email. Keep the current view and label the milestone or activity.
+
 Carry forward the last verified Mushroom behavior, the farthest point reached
 in one uninterrupted campaign, and any intervention needed. A repeated harness
 stall calls for a different tactic. A focused replay can verify a mod fix while
-the campaign continues. Record what happened when the player next encounters
-that situation through ordinary play.
+the campaigns continue. Report each campaign's progress from its own trace.
+Record what happened when a player next encounters the situation through
+ordinary play.
+
+Dad's Beast is available as a native Windows QA worker. On Abel's Mac, see
+`~/Library/Application Support/MushroomQA/dads-beast/README.md` for the
+verified SSH route, separate Windows workspaces, and on-demand expedition task.
+Use the main expedition thread to choose and dispatch Windows runs. The
+Windows controller handles gameplay locally. Check the run and its source
+revision before dispatching another one, and attribute Windows evidence to
+its own clients.
 
 ## Safe live testing
 
