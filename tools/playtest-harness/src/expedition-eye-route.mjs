@@ -144,8 +144,9 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     const remaining = horizontalDistance(player.position, target);
     const camp = travel.camp;
     const campElevation = camp && Math.abs(player.position.y - camp.y);
-    if (target === camp && travel.careReturn && remaining <= 44 && campElevation <= 18
-        && (remaining > 24 || campElevation > 8) && player.health >= 14
+    const longCampApproach = remaining >= 30 && remaining <= 44 && campElevation <= 12;
+    const steepCampDescent = remaining <= 30 && camp?.y < player.position.y - 8 && campElevation <= 18;
+    if (target === camp && travel.careReturn && (longCampApproach || steepCampDescent) && player.health >= 14
         && !player.threats?.some(threat => threat.distance <= 12)
         && (!surveyedFrom || horizontalDistance(player.position, surveyedFrom) >= 8)) {
       // A longer route can start by walking away from camp. Look for connected
