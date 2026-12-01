@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { bowAim, clearBowArc } from './expedition-ballistics.mjs';
+import { bowAim, clearBowArc, movingBowAim } from './expedition-ballistics.mjs';
 import { dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, stepOut } from './expedition-home.mjs';
 import { markExpeditionCamp, recallNearbySeatedCompanion, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { hasDrySupport, nearestCover } from './expedition-navigation.mjs';
@@ -19,6 +19,7 @@ const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const distance = (a, b) => Math.hypot(...a.map((axis, index) => axis - b[index]));
 const rods = stock => stock.slots.reduce((sum, item) => sum + (item.id === ROD ? item.count : 0), 0);
 const hasItem = (stock, id) => stock.slots.some(stack => stack.id === id);
+const blazeCenter = ({ pos: [x, y, z] }) => [x, y + 0.85, z];
 
 export function blazePowderCount(stock) {
   return stock.slots.reduce((sum, item) => sum + (item.id === POWDER ? item.count : 0), 0);
@@ -34,16 +35,15 @@ export async function craftBlazePowder(action, craft, wanted) {
 }
 
 export async function shootBlaze(action, player, blaze) {
-  const target = [blaze.pos[0], blaze.pos[1] + 0.85, blaze.pos[2]];
+  const target = blazeCenter(blaze);
   const aim = bowAim(player, target);
   if (!aim) return false;
-  const neighborhood = await action('get_entities', { radius: 28, max: 96 });
+  const nearby = () => action('get_entities', { radius: 28, max: 96 });
+  const neighborhood = await nearby();
   if (!neighborhood) return false;
-  const bystanders = neighborhood.entities.filter(entity => entity.type === DOG || entity.type === ZOMBIFIED_PIGLIN);
-  if (bystanders.some(entity => distance(entity.pos, target) < 2.5)) return false;
   const origin = [player.position.x, player.position.y, player.position.z];
-  const low = origin.map((value, axis) => Math.floor(Math.min(value, target[axis])) - 1);
-  const high = origin.map((value, axis) => Math.ceil(Math.max(value, target[axis])) + (axis === 1 ? 16 : 1));
+  const low = origin.map((value, axis) => Math.floor(Math.min(value, target[axis])) - 4);
+  const high = origin.map((value, axis) => Math.ceil(Math.max(value, target[axis])) + (axis === 1 ? 16 : 4));
   const size = high.map((value, axis) => value - low[axis] + 1);
   if (size.some(length => length > 96)) return false;
   const center = low.map((value, axis) => value + Math.floor(size[axis] / 2));
@@ -51,12 +51,45 @@ export async function shootBlaze(action, player, blaze) {
   if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
   const solid = new Set(terrain.cells.filter(({ b }) => !/:(?:air|cave_air|void_air|fire|soul_fire)$/.test(b))
     .map(({ x, y, z }) => String([x, y, z])));
-  if (!clearBowArc(player, target, ([x, y, z]) => solid.has(String([x, y, z])) || bystanders.some(({ pos }) =>
-    Math.abs(x + 0.5 - pos[0]) <= 1.5 && Math.abs(z + 0.5 - pos[2]) <= 1.5 && Math.abs(y - pos[1]) <= 2), aim)) {
-    return false;
-  }
+  const surveyed = pos => pos.every((coordinate, axis) => coordinate >= low[axis] && coordinate <= high[axis]);
+  const clearShot = (pose, point, direction, { entities }) => {
+    const bystanders = entities.filter(entity => entity.type === DOG || entity.type === ZOMBIFIED_PIGLIN);
+    return surveyed(point) && !bystanders.some(entity => distance(entity.pos, point) < 2.5)
+      && clearBowArc(pose, point, cell => !surveyed(cell) || solid.has(String(cell)) || bystanders.some(({ pos }) =>
+        Math.abs(cell[0] + 0.5 - pos[0]) <= 1.5 && Math.abs(cell[2] + 0.5 - pos[2]) <= 1.5
+        && Math.abs(cell[1] - pos[1]) <= 2), direction);
+  };
+  if (!clearShot(player, target, aim, neighborhood)) return false;
   await hold(action, BOW);
-  if (!await action('look', aim) || !(await action('use_item', { ticks: 24 }))?.completed) return false;
+  if (!await action('look', aim)) return false;
+  let drawing = true;
+  let drawError;
+  const draw = action('use_item', { ticks: 24 }).catch(error => { drawError = error; })
+    .finally(() => { drawing = false; });
+  let previous;
+  let release;
+  try {
+    for (let check = 0; check < 9; check++) {
+      await Promise.race([setTimeout(125), draw]);
+      if (!drawing) break;
+      const pose = await action('observe');
+      const left = pose?.agent?.useTicksLeft ?? 0;
+      if (left < 4 || !pose.onGround || pose.dead || pose.onFire || !Number.isFinite(pose.gameTime)) break;
+      const scene = await nearby();
+      const current = scene?.entities.find(entity => entity.uuid === blaze.uuid);
+      if (!current) break;
+      const sample = { tick: pose.gameTime, pos: blazeCenter(current) };
+      if (drawing && previous && left <= 10) {
+        const lead = movingBowAim(pose, previous, sample, left);
+        if (lead && clearShot(pose, lead.target, lead.aim, scene)) await action('look', lead.aim);
+      }
+      previous = sample;
+    }
+  } finally {
+    release = await draw;
+  }
+  if (drawError) throw drawError;
+  if (!release?.completed) return false;
   await setTimeout(450);
   const view = await action('get_entities', { type: BLAZE, radius: 28 });
   if (!view) return false;

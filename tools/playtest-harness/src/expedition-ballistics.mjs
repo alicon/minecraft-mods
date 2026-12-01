@@ -76,6 +76,7 @@ export function movingBowAim(player, previous, current, drawTicksLeft) {
     const travel = drawTicksLeft + shot.flightTicks;
     const target = current.pos.map((coordinate, axis) => coordinate + velocity[axis] * travel);
     shot = solveBowAim(player, target);
+    if (shot) shot.target = target;
   }
   return shot?.flightTicks <= 26 ? shot : null;
 }

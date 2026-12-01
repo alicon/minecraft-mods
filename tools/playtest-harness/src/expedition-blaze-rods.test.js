@@ -45,6 +45,43 @@ test('a clear, loaded path lets the player shoot a blaze', async () => {
   assert.equal(draws, 1);
 });
 
+for (const protectedByPiglin of [false, true]) {
+  test(protectedByPiglin ? 'a blaze shot does not lead into a neutral piglin' : 'a blaze shot tracks its target while the bow is drawn', async () => {
+    const { shootBlaze } = await import('./expedition-blaze-rods.mjs');
+    const player = { position: { x: 219.5, y: 76, z: -160.5 }, health: 20, onGround: true };
+    const blaze = { type: 'minecraft:blaze', uuid: 'blaze', pos: [219.5, 74, -167.5], health: 20 };
+    const moved = { ...blaze, pos: [220.5, 74, -167.5] };
+    const piglin = { type: 'minecraft:zombified_piglin', pos: [224, 74, -167.5] };
+    const bow = { id: 'minecraft:bow', count: 1, slot: 0 };
+    const looks = [];
+    let draw;
+    let samples = 0;
+    let settled = false;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities':
+          if (args.type) return { entities: [{ ...moved, health: 14 }] };
+          return { entities: samples >= 2 ? [moved, ...(protectedByPiglin ? [piglin] : [])] : [blaze] };
+        case 'get_blocks': return { cells: [], stats: { unloadedChunks: 0 } };
+        case 'get_inventory': return { slots: [bow], mainHand: bow };
+        case 'select_slot': return { mainHand: bow };
+        case 'look': looks.push({ yaw: args.yaw, drawing: Boolean(draw) && !settled }); return args;
+        case 'use_item':
+          draw = new Promise(resolve => setTimeout(resolve, 550));
+          return draw.then(() => { settled = true; return { completed: true }; });
+        case 'observe':
+          samples++;
+          return { ...player, inWorld: true, gameTime: 100 + samples * 4, agent: { useTicksLeft: [12, 8][samples - 1] ?? 0 } };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await shootBlaze(action, player, blaze), true);
+    assert.equal(looks[0].drawing, false);
+    if (protectedByPiglin) assert.equal(looks.length, 1);
+    else assert.ok(looks.some(look => look.drawing && look.yaw > -162 && look.yaw < 0), 'No leading aim was applied during the draw');
+  });
+}
+
 function fortressCamp({ health, portions = 1, startingX = 5.5 }) {
   let x = startingX;
   let focused;
