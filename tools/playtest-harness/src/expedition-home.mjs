@@ -2646,7 +2646,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let triedRest = false;
   let triedRecallFood = false;
   let lastCompanionFooting;
-  let waitedForCompanionOnShore = false;
+  const shoreWaits = [];
   let nightRetreats = 0;
   let waitedForDaylight = false;
   const normalApproachLimit = 36;
@@ -2700,17 +2700,24 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
         continue;
       }
     }
-    if (!waitedForCompanionOnShore && player.dimension === 'minecraft:overworld' && safeCompanionWait(player)
+    if (shoreWaits.length < 2 && player.dimension === 'minecraft:overworld' && safeCompanionWait(player)
         && dog?.sitting === false && dog.sleeping === false && dog.health >= 9 && !dog.recentlyHurt
         && dog.distance <= 14 && Math.abs(dog.pos[1] - player.position.y) <= 4) {
-      const footing = dog.pos.map(Math.floor).join(',');
-      if (footing !== lastCompanionFooting) {
+      const stance = feet(player);
+      const previousBank = shoreWaits[0];
+      // A swimmer that could not climb the first bank gets another chance from
+      // a closer tile around water level. Do not repeat the wait on the same bank.
+      const improvedBank = previousBank && stance[1] < previousBank[1]
+        && Math.abs(stance[1] - dog.pos[1]) <= 1
+        && distanceFrom(previousBank, dog.pos) - distanceFrom(stance, dog.pos) >= 1;
+      const footing = `${dog.pos.map(Math.floor)}:${shoreWaits.length}`;
+      if ((!previousBank || improvedBank) && footing !== lastCompanionFooting) {
         const swimming = await companionWaterAtFeet(action, dog.pos);
         if (swimming !== undefined) lastCompanionFooting = footing;
         if (swimming) {
-          waitedForCompanionOnShore = true;
+          shoreWaits.push(stance);
           console.log(JSON.stringify({ at: new Date().toISOString(), action: 'regroup_wait_for_bank',
-            dog: uuid, position: dog.pos, health: dog.health }));
+            dog: uuid, position: dog.pos, health: dog.health, owner: stance }));
           // Moving along the bank can keep redirecting the swimmer.
           await waitForForagingCompanion(action, player, dog, 6, { arrivalHeight: 3, waitForBank: true });
           continue;

@@ -4731,6 +4731,50 @@ test('the owner holds the lake bank while Mushroom swims across', async () => {
   assert.equal(waited, 13);
 });
 
+test('regrouping gives Mushroom time again from a lower and closer dry bank', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const upper = { x: 10.5, y: 64, z: 0.5 };
+  const lower = { x: 9.5, y: 63, z: 0.5 };
+  const dog = { uuid: 'original', health: 12, pos: [1, 62.8, 0.5], sitting: false, sleeping: false };
+  const floor = [cell(10, 63, 0), cell(9, 62, 0)];
+  let owner = upper;
+  let waitsOnUpper = 0;
+  let waitsOnLower = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, threats: [], timeOfDay: 4500,
+          dimension: 'minecraft:overworld', position: owner };
+      case 'get_entities': {
+        const seen = waitsOnLower ? { ...dog, pos: [9.2, 63, 0.5] } : dog;
+        return { entities: [{ ...seen, distance: Math.hypot(owner.x - seen.pos[0], owner.y - seen.pos[1]) }] };
+      }
+      case 'get_inventory': return { slots: [] };
+      case 'get_blocks':
+        if (args.size[0] !== 1) return { cells: floor };
+        assert.deepEqual(args.center, waitsOnLower ? [9, 63, 0] : [1, 62, 0]);
+        return { cells: [waitsOnLower ? floor[1] : cell(1, 62, 0, 'water')] };
+      case 'look': return {};
+      case 'go_to':
+        assert.equal(owner, upper, 'Once on the lower bank, stay put for the swimmer');
+        assert.deepEqual(args.pos, [9, 63, 0]);
+        owner = lower;
+        return { arrived: true, position: [lower.x, lower.y, lower.z] };
+      default: assert.fail(name);
+    }
+  };
+  action.reportStationary = activity => {
+    assert.equal(activity, 'companion');
+    if (owner === upper) waitsOnUpper++;
+    else waitsOnLower++;
+  };
+  const result = await regroupExpeditionCompanion(action, dog.uuid, dog.pos);
+  assert.equal(result.uuid, dog.uuid);
+  assert.equal(owner, lower);
+  assert.equal(waitsOnUpper, 18);
+  assert.equal(waitsOnLower, 1);
+});
+
 test('a dog that enters the lake during regrouping gets time to swim to the owner', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', health: 12, distance: 9, pos: [7.8, 63, 90.5],
