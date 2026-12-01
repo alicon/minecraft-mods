@@ -3666,6 +3666,48 @@ test('regrouping surveys a connected route around a lower ledge after nearby ste
   assert.ok(connectedSteps[0][0] > 0, 'The way down starts by walking away from Mushroom');
 });
 
+test('regrouping routes around an inlet to dry footing near the swimming dog', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', pos: [0.5, 63.5, 20.5], health: 12 };
+  const floor = [
+    ...Array.from({ length: 5 }, (_, z) => cell(0, 63, z, 'grass_block')),
+    ...Array.from({ length: 10 }, (_, x) => cell(x + 1, 63, 0, 'grass_block')),
+    ...Array.from({ length: 19 }, (_, z) => cell(10, 63, z + 1, 'grass_block')),
+    ...Array.from({ length: 6 }, (_, x) => cell(x + 4, 63, 19, 'grass_block')),
+    cell(0, 63, 20, 'water'),
+  ];
+  let owner = [0, 64, 0];
+  let attempts = 0;
+  let connectedApproach;
+  const action = async (name, args) => {
+    const [x, y, z] = owner;
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, timeOfDay: 7000,
+          dimension: 'minecraft:overworld', position: { x: x + 0.5, y, z: z + 0.5 }, threats: [] };
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities':
+        return { entities: [{ ...dog, distance: Math.hypot(x, y - 63.5, z - 20) }] };
+      case 'get_blocks':
+        return { cells: floor.filter(({ x, y, z }) => [x, y, z].every((value, axis) =>
+          Math.abs(value - args.center[axis]) <= Math.floor(args.size[axis] / 2))) };
+      case 'go_to':
+        if (args.maxTicks !== 52 && attempts++ < 8) {
+          owner = [0, 64, z === 0 ? 1 : 0];
+          return { arrived: true, position: owner };
+        }
+        assert.equal(args.maxTicks, 52, 'Take a connected dry route around the inlet');
+        connectedApproach ??= args.pos;
+        owner = args.pos;
+        return { arrived: true, position: owner };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const together = await regroupExpeditionCompanion(action, dog.uuid, dog.pos);
+  assert.ok(connectedApproach[0] > 0, 'Go around the inlet before closing the gap');
+  assert.ok(together.distance <= 6);
+});
+
 test('regrouping retraces each recorded stair through a tight downhill quarry turn', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const stairs = [[-271, 33, -77], [-270, 32, -77], [-270, 31, -76], [-270, 30, -75],

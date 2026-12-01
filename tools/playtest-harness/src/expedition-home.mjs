@@ -2846,21 +2846,28 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       const dogTile = dog.pos.map(Math.floor);
       const ravineAscent = lateral >= 16 && lateral <= 40 && rise >= 6 && rise <= 22;
       const ledgeDrop = here[1] - dogTile[1];
+      const localRouteFailed = blocked >= 2 || scoutingDetour(visited);
       const lowerLedgeDetour = player.dimension === 'minecraft:overworld' && lateral >= 5 && lateral <= 16
-        && ledgeDrop >= 2 && ledgeDrop <= 12 && (blocked >= 2 || scoutingDetour(visited));
-      if (wideSurvey === undefined && (ravineAscent || lowerLedgeDetour)) {
+        && ledgeDrop >= 2 && ledgeDrop <= 12 && localRouteFailed;
+      const levelDetour = player.dimension === 'minecraft:overworld' && lateral >= 7 && lateral <= 36
+        && Math.abs(rise) < 2 && localRouteFailed;
+      if (wideSurvey === undefined && (ravineAscent || lowerLedgeDetour || levelDetour)) {
         const center = here.map((coordinate, axis) => Math.floor((coordinate + dogTile[axis]) / 2));
         const size = here.map((coordinate, axis) => Math.min(axis === 1 ? 35 : 63,
           Math.abs(coordinate - dogTile[axis]) + (axis === 1 ? 13 : 37)));
         const observed = await action('get_blocks', { center, size, format: 'json' });
-        wideSurvey = observed?.cells?.length && !observed.stats?.unloadedChunks ? observed : false;
+        wideSurvey = observed?.cells?.length && !observed.stats?.unloadedChunks
+          ? { volume: observed, nearDog: levelDetour } : false;
       }
       if (wideSurvey && surveyedSteps.size < 96 && !surveyedSteps.has(String(here))) {
         surveyedSteps.add(String(here));
-        // A route between ledges can start by walking away from the dog.
-        // Follow connected ground before trying another nearby step.
+        // The dog can be swimming. Reach dry ground within recall range rather than his water tile.
+        const landings = wideSurvey.nearDog ? wideSurvey.volume.cells.filter(({ x, y, z, b }) =>
+          hasDrySupport(b) && Math.abs(y + 1 - dog.pos[1]) <= 3
+          && distanceFrom([x + 0.5, y + 1, z + 0.5], dog.pos) <= 5.5)
+          .map(({ x, y, z }) => [x, y + 1, z]) : [dogTile];
         if (await stepOut(action, player, visited, dog.pos, 'surface', rejected, undefined, undefined, 52,
-          { volume: wideSurvey, exactTargets: [dogTile], longDryRoute: true })) {
+          { volume: wideSurvey.volume, exactTargets: landings, longDryRoute: true })) {
           blocked = 0;
           approach--;
           continue;
