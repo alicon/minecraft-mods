@@ -151,7 +151,7 @@ final class ExpeditionPortalCastingClientScenario {
 			owner.getInventory().add(new ItemStack(Items.FLINT));
 			owner.getInventory().add(new ItemStack(Items.IRON_INGOT));
 			if (matStay) {
-				level.setBlockAndUpdate(origin.offset(-2, 0, 2), ModBlocks.CAMP_MAT.defaultBlockState());
+				level.setBlockAndUpdate(origin.offset(-2, 0, 1), ModBlocks.CAMP_MAT.defaultBlockState());
 				owner.getInventory().add(new ItemStack(ModItems.FIELD_GUIDE));
 				owner.getInventory().add(new ItemStack(Items.COOKED_BEEF, 2));
 			}
@@ -168,7 +168,7 @@ final class ExpeditionPortalCastingClientScenario {
 		ctx.waitFor(client -> client.player.blockPosition().equals(origin));
 		Files.writeString(status.resolveSibling("casting-companion"), dogId.toString());
 		if (matStay) {
-			Files.writeString(status.resolveSibling("camp-stay-mat"), line(origin.offset(-2, 0, 2)));
+			Files.writeString(status.resolveSibling("camp-stay-mat"), line(origin.offset(-2, 0, 1)));
 		}
 		Files.writeString(status, "ready");
 		if (matStay) {
@@ -204,7 +204,7 @@ final class ExpeditionPortalCastingClientScenario {
 			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
 			if (!(owner.level().getEntity(dogId) instanceof MushroomYorkieEntity dog) || !dog.belongsTo(owner)
 					|| !dog.isOrderedToSit() || dog.isMushroomSleeping() || dog.getHealth() < 9
-					|| !dog.blockPosition().closerThan(origin.offset(-2, 0, 2), 1.1)
+					|| !dog.blockPosition().closerThan(origin.offset(-2, 0, 1), 1.1)
 					|| dog.distanceToSqr(owner) < 36) {
 				throw new AssertionError("The original Mushroom did not stay on the marked mat while the owner was away");
 			}

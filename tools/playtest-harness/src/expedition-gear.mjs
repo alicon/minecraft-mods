@@ -491,6 +491,8 @@ export async function askCompanionToStay(action, uuid, { mat } = {}) {
   const onMat = dog => dog && Math.hypot(dog.pos[0] - mat[0] - 0.5,
     dog.pos[1] - mat[1], dog.pos[2] - mat[2] - 0.5) <= 0.9;
   if (mat) {
+    const { position } = await action('observe');
+    if (Math.hypot(position.x - mat[0] - 0.5, position.y - mat[1], position.z - mat[2] - 0.5) > 2.5) return false;
     if (!onMat(dog)) {
       if (!count(await action('get_inventory'), FIELD_GUIDE)
           || !await selectEmptyHand(action, { optional: true })) return false;

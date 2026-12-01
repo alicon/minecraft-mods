@@ -1298,7 +1298,8 @@ async function playExpedition(start, stage, continued) {
       const mat = !view?.stats?.unloadedChunks && view?.cells.filter(cell => cell.b === MAT)
         .map(({ x, y, z }) => [x, y, z]).find(pos =>
           Math.hypot(pos[0] - dog.pos[0], pos[1] - dog.pos[1], pos[2] - dog.pos[2]) <= 3);
-      if (await askCompanionToStay(action, checkpoint.dog, { mat: mat || undefined })) {
+      if (await askCompanionToStay(action, checkpoint.dog, { mat: mat || undefined })
+          || (mat && await askCompanionToStay(action, checkpoint.dog))) {
         stationedAtQuarryEntrance = true;
         await narrate('Decision', 'Asked Mushroom to wait on dry surface ground at the quarry entrance while mining.', 15_000);
         return true;

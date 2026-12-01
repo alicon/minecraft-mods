@@ -299,7 +299,7 @@ export async function prepareNetherPortal(action, craft, camp, {
             && Math.hypot(pos[0] - here[0], pos[2] - here[2]) <= 3
             && shelterExitBeside(cover.cells, pos)?.door.join() === shelter.door.join());
         const stocked = dogMealCount(await action('get_inventory')) > 0;
-        if (stocked && (shelter || parkCompanion) && await doPark(mat || undefined)) {
+        if (stocked && (shelter || parkCompanion) && (await doPark(mat || undefined) || (mat && await doPark()))) {
           parkedScout = { breadcrumbs: [shelter?.entrance ?? here], turnsLeft: 32,
             shelter: shelter && { ...shelter, inside: here } };
           if (shelter && !await leaveShelter(action, shelter)) {
