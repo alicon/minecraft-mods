@@ -2750,9 +2750,10 @@ export async function waitForDaylightRecovery(action, bed, report, {
   const rejected = new Set();
   let nextShelter = 0;
   let nextSleep = 0;
-  // The Mac client can advance the integrated server at about ten ticks per
-  // second under load. Allow a whole night at that rate when there is no bed.
-  for (let check = 0; check < 500; check++) {
+  let nightDeadline;
+  let lastTick = -Infinity;
+  let lastAdvanceAt = performance.now();
+  for (;;) {
     let player = await action('observe');
     assert.ok(player?.inWorld && !player.dead, 'The player did not survive the night before the reunion');
     if (player.inWater) {
@@ -2767,6 +2768,18 @@ export async function waitForDaylightRecovery(action, bed, report, {
       if (player.inWater) continue;
     }
     if (player.timeOfDay < 12_000 || await resumeEarly?.(player)) return;
+    assert.ok(Number.isFinite(player.gameTime) && Number.isFinite(player.timeOfDay),
+      'The player has no readable Overworld clock for the daylight wait');
+    // Brief evasions can produce many more observations than a quiet wait.
+    // Budget the rest of the night in world ticks, with a separate stall limit.
+    nightDeadline ??= player.gameTime + 24_000 - player.timeOfDay + 400;
+    if (player.gameTime > lastTick) {
+      lastTick = player.gameTime;
+      lastAdvanceAt = performance.now();
+    }
+    if (player.gameTime >= nightDeadline || performance.now() - lastAdvanceAt > 60_000) {
+      throw new Error('Could not reach daylight safely before the reunion');
+    }
     if (foragingCompanion) {
       const nearby = await action('get_entities', { type: DOG, radius: 32 });
       const dog = nearby?.entities.find(entity => entity.uuid === foragingCompanion);
@@ -2794,7 +2807,6 @@ export async function waitForDaylightRecovery(action, bed, report, {
     action.reportStationary?.('daylight', player.gameTime);
     await setTimeout(2_500);
   }
-  throw new Error('Could not reach daylight safely before the reunion');
 }
 
 export async function shelterUnderRangedFire(action, player, { report, waitThroughNight = false } = {}) {

@@ -1514,6 +1514,36 @@ test('a skeleton in shooting range interrupts an exposed daylight wait before it
   assert.ok(escaped);
 });
 
+test('a daylight wait measures an uneventful night in game ticks instead of completed evasions', async () => {
+  const { waitForDaylightRecovery } = await import('./expedition-home.mjs');
+  const startOfNight = 12_543;
+  let x = 0;
+  let elapsed = 0;
+  let evasions = 0;
+  const action = async (name, args) => {
+    const archer = { id: 4485, type: 'minecraft:skeleton', distance: 10, hostile: true,
+      pos: [x + 10.5, 64, 0.5] };
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
+        position: { x: x + 0.5, y: 64, z: 0.5 }, threats: [archer],
+        timeOfDay: (startOfNight + elapsed) % 24_000, gameTime: 30_000 + elapsed };
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [archer] };
+      case 'get_blocks': return { cells: Array.from({ length: 17 }, (_, index) => cell(x + index - 8, 63, 0)) };
+      case 'go_to':
+        assert.ok(args.pos[0] < x);
+        x = args.pos[0];
+        evasions++;
+        elapsed += 19;
+        return { arrived: true, position: [x + 0.5, 64, 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  await waitForDaylightRecovery(action, [50, 64, 0]);
+  assert.ok(evasions > 500);
+  assert.ok(startOfNight + elapsed >= 24_000);
+});
+
 test('a night scout retries a missed inventory read, sleeps near camp, and repacks the field bed', async () => {
   const { waitForDaylightRecovery } = await import('./expedition-home.mjs');
   const stocked = { id: 'minecraft:white_bed', count: 1, slot: 1 };
