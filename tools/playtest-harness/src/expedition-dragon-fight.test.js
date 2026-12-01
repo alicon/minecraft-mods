@@ -154,6 +154,41 @@ test('a low incoming dragon sweep calls for a sidestep toward the island', async
     frame(17_979, [-10.71, 77.64, 26.02]), fountain), null);
 });
 
+test('an interrupted bow draw leaves the last arrow available for a later pass', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const bow = { id: 'minecraft:bow', slot: 1 };
+  const slots = [{ id: 'minecraft:iron_sword', slot: 0 }, bow, { id: 'minecraft:arrow', count: 1, slot: 9 }];
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true,
+    mainHand: bow, health: 20, food: 20, pitch: 50, position: { x: 13.5, y: 61, z: 0.5 } };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const retried = new Error('Drew the bow on the next reachable pass');
+  let clockReads = 0;
+  let draws = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      assert.ok(++clockReads <= 6, 'The pilot stopped using a bow while it still had an arrow');
+      return { ...player, gameTime: clockReads * 80 };
+    }
+    if (name === 'get_inventory') return { slots };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+      positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
+    if (name === 'get_entities') {
+      return { entities: args.type === 'minecraft:ender_dragon' ? [
+        { uuid: 'dragon', perched: false, health: 200, distance: 20,
+          parts: [{ id: 56, name: 'head', center: [33, 66, 0] }] },
+      ] : [] };
+    }
+    if (name === 'look') return args;
+    if (name === 'use_item') {
+      assert.equal(args.ticks, 32);
+      if (++draws === 1) return { completed: false };
+      throw retried;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { shootWhileFlying: true }), error => error === retried);
+});
+
 test('a real Enderman hit interrupts the duel for a water refuge', async () => {
   const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
   const sword = { id: 'minecraft:diamond_sword', slot: 0 };

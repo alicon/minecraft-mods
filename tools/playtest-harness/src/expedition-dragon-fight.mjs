@@ -20,6 +20,7 @@ const SWORDS = ['netherite', 'diamond', 'iron', 'stone'].map(tier => `minecraft:
 const RATIONS = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'bread'].map(id => `minecraft:${id}`);
 const feet = ({ position }) => [position.x, position.y, position.z].map(Math.floor);
 const partCenter = (dragon, part) => dragon.parts.find(box => box.name === part)?.center;
+const arrowCount = ({ slots }) => slots.filter(stack => stack.id === ARROW).reduce((sum, stack) => sum + stack.count, 0);
 
 export function leadDragonShot(player, previous, current, drawTicksLeft) {
   const head = partCenter(current.dragon, 'head');
@@ -288,8 +289,7 @@ export async function fightEndDragon(action, report, progress = {},
   let nextMeal = 0;
   let groundY = start.onGround ? start.position.y : fountain[1] + 1;
   let launchY;
-  let shots = shootWhileFlying && stock.slots.some(stack => stack.id === BOW)
-    ? stock.slots.filter(stack => stack.id === ARROW).reduce((sum, stack) => sum + stack.count, 0) : 0;
+  let shots = shootWhileFlying && stock.slots.some(stack => stack.id === BOW) ? arrowCount(stock) : 0;
   let nextShot = 0;
   let pendingShot;
   let lastDragonFrame;
@@ -536,7 +536,8 @@ export async function fightEndDragon(action, report, progress = {},
         && dragon.distance >= 12 && dragon.distance <= 58
         && !endermanNearby) {
       const shot = await shootFlyingDragon(action, player, dragon);
-      shots--;
+      const ammunition = await action('get_inventory');
+      if (ammunition?.slots) shots = arrowCount(ammunition);
       nextShot = player.gameTime + 55;
       if (shot) {
         pendingShot = shot;
