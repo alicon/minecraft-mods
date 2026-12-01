@@ -660,8 +660,9 @@ and again after reopening the save.
 
 Set `MUSHROOM_EXPEDITION_STAGE=nether-powder` to keep playing the fresh
 Survival save through the Nether supply trip. The player earns an iron sword,
-finds a fortress from observed terrain, marks a camp for Mushroom, and hunts
-blazes. After recalling the dog and crossing home, the player crafts twelve
+packs a bow, arrows, building blocks and cooked rations in the Overworld, finds
+a fortress from observed terrain, marks a camp for Mushroom, and hunts blazes.
+After recalling the dog and crossing home, the player crafts twelve
 blaze powder. The server verifies the kill and crafting stats, the powder in the
 inventory, and the original equipped dog after reopening the save.
 

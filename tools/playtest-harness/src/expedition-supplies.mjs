@@ -24,7 +24,7 @@ import { reachEndIslandSurface } from './expedition-end-route.mjs';
 import { blazePowderCount, craftBlazePowder, earnBlazeRods } from './expedition-blaze-rods.mjs';
 import { clearGeneratedCrystals, readCrystalProgress, shootEndCrystal } from './expedition-end-crystals.mjs';
 import { fightEndDragon, recallAndExitEnd, recallEndCompanion } from './expedition-dragon-fight.mjs';
-import { fillExpeditionBuckets, prepareEndCombatKit } from './expedition-end-kit.mjs';
+import { fillExpeditionBuckets, prepareEndCombatKit, prepareFortressCombatKit } from './expedition-end-kit.mjs';
 import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom } from './expedition-end-entry.mjs';
 import { earnEnderPearls } from './expedition-pearls.mjs';
 import {
@@ -1540,14 +1540,22 @@ async function runExpedition(start, stage) {
       await narrate('Objective', 'Equip Mushroom and pack the camp mat before crossing.');
       checkpoint.equipment ??= [];
       await prepareCompanionGear(action, craft, checkpoint.dog, checkpoint.equipment, recordEquipped);
-      if (checkpoint.portalSite) {
-        const trace = await recentActions();
-        const site = checkpoint.portalSite;
-        await returnToCampWithCompanion(action, checkpoint.dog, site, campOutboundTrail(trace, site), {
-          report: message => narrate('Decision', message, 15_000),
-          regroupTrail: companionRegroupTrail(trace, checkpoint.dog),
-        });
-      }
+    }
+    const packForFortress = huntBlazes && start.dimension === OVERWORLD;
+    if (packForFortress) {
+      await narrate('Objective', 'Pack a bow, arrows, building blocks and meals for the fortress trip.');
+      await prepareFortressCombatKit(action, craft, checkpoint.dog, async (kind, observation) => {
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: `fortress_kit_${kind}`, observation }));
+        if (kind === 'packed') await narrate('Result', 'Packed ranged gear and meals for the player and Mushroom.');
+      });
+    }
+    if (checkpoint.portalSite && (checkpoint.phase !== 'nether' || packForFortress)) {
+      const trace = await recentActions();
+      const site = checkpoint.portalSite;
+      await returnToCampWithCompanion(action, checkpoint.dog, site, campOutboundTrail(trace, site), {
+        report: message => narrate('Decision', message, 15_000),
+        regroupTrail: companionRegroupTrail(trace, checkpoint.dog),
+      });
     }
     if (start.dimension === OVERWORLD && (checkpoint.phase !== 'nether' || restored?.campaign?.phase === 'nether')) {
       await practiceStayAndRecall(action, checkpoint.dog);

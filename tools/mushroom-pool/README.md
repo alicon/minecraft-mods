@@ -15,6 +15,14 @@ task status and that run's playtest log before assigning another job. The
 initial task is pinned to `5856690`. For checks of a later change, use a
 snapshot of that exact commit and a separate client port and report.
 
+Build worker snapshots from the repository root with
+`sh tools/mushroom-pool/build-worker-snapshot.sh REVISION OUTPUT_DIRECTORY`.
+Both launchers extract the archive directly into their checkouts. The builder
+checks the ZIP and verifies that `gradlew`, `gradlew.bat`, and the Survival
+runner are at the expected paths before publishing `expedition-<rev>.zip`.
+Install the same archive on Mac and Windows and compare SHA-256 before relying
+on a launch. Confirm the native report reached `ready` before counting it.
+
 For Jev, the Mac helper accepts `--jev --port PORT --seed SEED` and loads the
 existing Mushroom QA credential from Keychain over the authenticated SSH
 session. The Windows launcher passes it to the Jev controller process.

@@ -29,6 +29,48 @@ test('multiple carried ammo and ration stacks satisfy the End kit without recraf
   });
 });
 
+test('the fortress kit crafts a bow and keeps the original dog and one-bucket portal gear', async () => {
+  const { prepareFortressCombatKit } = await import('./expedition-end-kit.mjs');
+  const slots = [stack('water_bucket'), stack('stone_sword', 1, 26, 131), stack('arrow', 30),
+    stack('stick', 3), stack('string', 3), stack('cooked_beef', 6), stack('cobblestone', 32),
+    stack('crafting_table')].map((item, slot) => ({ ...item, slot }));
+  let selectedSlot = 0;
+  let table;
+  let screenOpen = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { selectedSlot, slots: slots.filter(item => item.count) };
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20,
+        position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 6000 };
+      case 'get_entities': return { entities: [{ uuid: 'original', health: 12 }] };
+      case 'get_blocks': return { cells: [{ x: -2, y: 63, z: 0, b: 'minecraft:stone' }] };
+      case 'select_slot': selectedSlot = args.slot; return { mainHand: slots[selectedSlot] };
+      case 'place_block':
+        assert.equal(slots[selectedSlot].id, 'minecraft:crafting_table');
+        table = args.pos;
+        slots[selectedSlot].count--;
+        return { placed: true, blockAtPos: 'minecraft:crafting_table' };
+      case 'interact_block':
+        assert.deepEqual(args.pos, table);
+        screenOpen = true;
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop': assert.equal(args.closeScreen, true); screenOpen = false; return {};
+      default: assert.fail(`Unexpected action ${name}`);
+    }
+  };
+  const craft = async (id, amount) => {
+    assert.equal(id, 'minecraft:bow');
+    assert.equal(amount, 1);
+    assert.ok(screenOpen);
+    slots[3].count -= 3;
+    slots[4].count -= 3;
+    slots.push({ ...stack('bow', 1, 0, 384), slot: slots.length });
+  };
+  await prepareFortressCombatKit(action, craft, 'original');
+  assert.ok(slots.some(item => item.id === 'minecraft:bow' && item.count === 1));
+  assert.equal(slots.filter(item => item.id === 'minecraft:water_bucket').length, 1);
+});
+
 test('the expedition fills its second bucket even when water and stacked empties are already carried', async () => {
   const { prepareEndCombatKit } = await import('./expedition-end-kit.mjs');
   const slots = [

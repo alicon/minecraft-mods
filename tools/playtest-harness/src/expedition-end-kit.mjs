@@ -27,6 +27,7 @@ const ANIMALS = new Map([['minecraft:chicken', 'minecraft:chicken'], ['minecraft
   ['minecraft:cow', 'minecraft:beef'], ['minecraft:sheep', 'minecraft:mutton']]);
 const AMMUNITION = 96;
 const RATIONS = 16;
+const FORTRESS_KIT = { arrows: 24, rations: 6, meat: 2, water: 0 };
 const count = (inventory, id) => inventory.slots.reduce((sum, stack) => sum + (stack.id === id ? stack.count : 0), 0);
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const strength = item => (item.maxDamage ?? 0) - (item.damage ?? 0);
@@ -34,18 +35,24 @@ const within = (pos, { x, y, z }, height = 0) =>
   Math.hypot(pos[0] + 0.5 - x, pos[1] + 0.5 - y - height, pos[2] + 0.5 - z);
 
 export function endKitNeeds(inventory, arrows = AMMUNITION, rations = RATIONS) {
+  return combatKitNeeds(inventory, { arrows, rations, meat: 0, water: 2 });
+}
+
+function combatKitNeeds(inventory, { arrows, rations, meat = 0, water = 2 }) {
   const bow = !inventory.slots.some(stack => stack.id === BOW && strength(stack) >= arrows + 12);
   const sword = !durableExpeditionSword(inventory);
   const batches = Math.max(0, Math.ceil((arrows - count(inventory, ARROW)) / 4));
   const food = FOOD.reduce((sum, id) => sum + count(inventory, id), 0);
+  const meatRations = food - count(inventory, 'minecraft:bread');
+  const missingRations = Math.max(0, rations - food, meat - meatRations);
   const rawFood = RAW_MEAT.reduce((sum, id) => sum + count(inventory, id), 0);
-  return { bow, sword, batches, food: Math.max(0, rations - food), rawFood,
+  return { bow, sword, batches, food: missingRations, rawFood,
     flint: Math.max(0, batches - count(inventory, FLINT)), feathers: Math.max(0, batches - count(inventory, FEATHER)),
     string: bow ? Math.max(0, 3 - count(inventory, STRING)) : 0,
     sticks: Math.max(0, batches + 3 * Number(bow) + Number(sword) - count(inventory, STICK)),
-    water: Math.max(0, 2 - count(inventory, WATER)),
+    water: Math.max(0, water - count(inventory, WATER)),
     blocks: Math.max(0, 32 + 2 * Number(sword)
-      + 8 * Number(food < rations && !count(inventory, FURNACE)) - count(inventory, COBBLESTONE)) };
+      + 8 * Number(missingRations > 0 && !count(inventory, FURNACE)) - count(inventory, COBBLESTONE)) };
 }
 
 async function pickUp(action, ids, radius = 7) {
@@ -90,7 +97,7 @@ async function forageCombatKit(action, uuid, config, report) {
   let nextLog = 0;
   for (let round = 0; round < 520; round++) {
     const stock = await action('get_inventory');
-    const needs = endKitNeeds(stock, config.arrows, config.rations);
+    const needs = combatKitNeeds(stock, config);
     if (config.furnaceForBuckets && !count(stock, FURNACE)) {
       needs.blocks = Math.max(needs.blocks, 40 + 2 * Number(needs.sword) - count(stock, COBBLESTONE));
     }
@@ -99,7 +106,7 @@ async function forageCombatKit(action, uuid, config, report) {
     if (!next && !needs.flint && !needs.blocks) return;
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.dimension === OVERWORLD && player.health >= 10,
-      'End preparations need safe ground and a healthy player');
+      'Combat preparations need safe ground and a healthy player');
     if (!player.onGround) {
       await setTimeout(150);
       continue;
@@ -139,7 +146,7 @@ async function forageCombatKit(action, uuid, config, report) {
     await stepOut(action, player, visited, animal?.pos, animal && animal.pos[1] > player.position.y + 2
       ? 'elevation' : 'grass', rejected);
   }
-  throw new Error('Could not earn the bow materials, arrow supplies, and rations for the End');
+  throw new Error('Could not earn the bow materials, arrow supplies, and rations for the expedition');
 }
 
 export async function fillExpeditionBuckets(action, wanted, { nearbyOnly = false } = {}) {
@@ -214,7 +221,7 @@ async function cookRations(action, craft, needed) {
 }
 
 export async function prepareEndCombatKit(action, craft, uuid, report = async () => {}, options = {}) {
-  const config = { arrows: options.arrows ?? AMMUNITION, rations: options.rations ?? RATIONS };
+  const config = { arrows: options.arrows ?? AMMUNITION, rations: options.rations ?? RATIONS, water: 2 };
   const original = await action('get_inventory');
   const buckets = count(original, WATER) + count(original, BUCKET);
   const missingBuckets = Math.max(0, 2 - buckets);
@@ -228,8 +235,16 @@ export async function prepareEndCombatKit(action, craft, uuid, report = async ()
     const stock = await action('get_inventory');
     assert.ok(count(stock, WATER) + count(stock, BUCKET) >= 2, 'Could not earn the remaining buckets for the End');
   }
+  await packCombatSupplies(action, craft, uuid, report, config);
+}
+
+export async function prepareFortressCombatKit(action, craft, uuid, report = async () => {}) {
+  await packCombatSupplies(action, craft, uuid, report, FORTRESS_KIT);
+}
+
+async function packCombatSupplies(action, craft, uuid, report, config) {
   await forageCombatKit(action, uuid, config, report);
-  const needs = endKitNeeds(await action('get_inventory'), config.arrows, config.rations);
+  const needs = combatKitNeeds(await action('get_inventory'), config);
   const sticks = needs.sticks;
   if (sticks) {
     await ensurePlanks(action, craft, Math.ceil(sticks / 4) * 2);
@@ -247,10 +262,10 @@ export async function prepareEndCombatKit(action, craft, uuid, report = async ()
   }
   await cookRations(action, craft, needs.food);
   if (needs.water) assert.ok(await fillExpeditionBuckets(action, needs.water),
-    'Could not fill the carried water buckets before entering the End');
+    'Could not fill the carried water buckets for the expedition');
   await withCompanion(action, OVERWORLD, uuid);
-  const packed = endKitNeeds(await action('get_inventory'), config.arrows, config.rations);
+  const packed = combatKitNeeds(await action('get_inventory'), config);
   assert.ok(!packed.bow && !packed.batches && !packed.sword && !packed.food && !packed.water && !packed.blocks,
-    'The prepared End kit was not present in the native inventory');
-  await report('packed', { arrows: config.arrows, rations: config.rations, water: 2 });
+    'The prepared combat kit was not present in the native inventory');
+  await report('packed', { arrows: config.arrows, rations: config.rations, water: config.water });
 }
