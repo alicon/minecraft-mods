@@ -385,6 +385,30 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     || a.clear.length - b.clear.length)[0] ?? null;
 }
 
+export function scoutingStairExit(cells, start, rejected, protectedDog) {
+  const targets = cells.filter(({ x, y, z, b }) => hasDrySupport(b)
+    && Math.hypot(x - start[0], z - start[2]) >= 6 && Math.abs(y + 1 - start[1]) <= 5)
+    .map(({ x, y, z }) => [x, y + 1, z]);
+  if (!targets.length) return;
+  const dogTile = protectedDog.map(Math.floor);
+  const queue = [{ cells, pos: start, steps: [] }];
+  for (const entry of queue) {
+    if (entry.steps.length && dryWaypoint(entry.cells, entry.pos, [], undefined, 'surface', new Set(),
+      undefined, targets, { longDryRoute: true })) return entry.steps;
+    if (entry.steps.length >= 3) continue;
+    const excluded = new Set(rejected);
+    for (let option = 0; option < 4; option++) {
+      const step = uphillScoutingStep(entry.cells, entry.pos, start, excluded, { allowCeiling: true });
+      if (!step) break;
+      excluded.add(String(step.landing));
+      if (step.clear.some(([x, y, z]) => x === dogTile[0] && z === dogTile[2] && Math.abs(y - dogTile[1]) <= 1)) continue;
+      const removed = new Set(step.clear.map(String));
+      queue.push({ cells: entry.cells.filter(({ x, y, z }) => !removed.has(`${x},${y},${z}`)),
+        pos: step.landing, steps: [...entry.steps, step] });
+    }
+  }
+}
+
 export function hasOpenTerrace(cells, [x, y, z]) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (x, y, z) => blocks.get(`${x},${y},${z}`);

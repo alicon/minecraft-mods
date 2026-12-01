@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { dryStepKey, hasDrySupport, SHORE_DEPTH } from './expedition-navigation.mjs';
-import { companionWaterAtFeet, feedAdoptedDog, joinCompanionOnForagingFooting, mineVisible, regroupExpeditionCompanion, retreatFromNearbyMob,
+import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
+import { companionWaterAtFeet, cutScoutingFoothold, feedAdoptedDog, joinCompanionOnForagingFooting, mineVisible,
+  regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepOnOverworldRoute, stepOut, waitForForagingCompanion } from './expedition-home.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
@@ -97,6 +98,8 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
   const mined = new Set();
   const triedShelterDoors = new Set();
   const triedCompanionLedges = new Set();
+  const rejectedClimbs = new Set();
+  const surveyedLedges = new Set();
   const skippedRuins = [];
   let nextSleepCheck = 0;
   let lastCompanion;
@@ -248,6 +251,15 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
         }
       }
     }
+    if (!moved && dog?.distance <= 4.5 && Math.abs(dog.pos[1] - player.position.y) <= 1
+        && player.health >= 14 && !area.stats?.unloadedChunks && !player.threats?.some(threat => threat.distance <= 12)) {
+      const ledge = String(here);
+      if (!surveyedLedges.has(ledge)) {
+        surveyedLedges.add(ledge);
+        const exit = scoutingStairExit(area.cells, here, rejectedClimbs, dog.pos);
+        if (exit && await cutPortalScoutStairs(action, exit, here, dog.uuid, rejectedClimbs)) continue;
+      }
+    }
     if (!moved && destination) {
       if (chest) looted.add(String(chest));
       else skippedRuins.push(destination);
@@ -256,6 +268,24 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
     }
   }
   throw new Error('No repairable portal, reachable chest and ignition were earned during the Overworld search');
+}
+
+async function cutPortalScoutStairs(action, stairs, start, uuid, rejectedClimbs) {
+  let expected = start;
+  for (const { landing } of stairs) {
+    const player = await action('observe');
+    if (!player?.onGround || player.health < 14 || String(feet(player)) !== String(expected)
+        || player.threats?.some(threat => threat.distance <= 12)) break;
+    const nearby = await action('get_entities', { type: DOG, radius: 6 });
+    const dog = nearby?.entities.find(entity => entity.uuid === uuid && entity.health >= 9);
+    if (!dog || dog.distance > 4.5 || Math.abs(dog.pos[1] - player.position.y) > 2) break;
+    if (!await cutScoutingFoothold(action, player, { anchor: landing, landing,
+      allowCeiling: true, rejectedClimbs, protectedDog: dog.pos })) break;
+    console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_cut_stair',
+      from: expected, landing, dog: uuid }));
+    expected = landing;
+  }
+  return expected !== start;
 }
 
 async function waitFor(action, predicate, description) {

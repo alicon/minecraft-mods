@@ -623,7 +623,7 @@ export async function cutScoutingFoothold(action, player, detour) {
   const volume = await action('get_blocks', { center: here, size: [5, 9, 5], format: 'json' });
   const step = volume && !volume.stats?.unloadedChunks
     && uphillScoutingStep(volume.cells, here, detour.anchor, detour.rejectedClimbs, detour);
-  if (!step) return false;
+  if (!step || detour.landing && String(step.landing) !== String(detour.landing)) return false;
   detour.rejectedClimbs.add(String(step.landing));
   if (detour.protectedDog) {
     const [x, y, z] = detour.protectedDog.map(Math.floor);

@@ -59,6 +59,22 @@ test('an outward portal survey holds its sector across repeated path calculation
   }
 });
 
+test('a blocked portal scout picks the stair that connects the ledge to open ground', async () => {
+  const { scoutingStairExit } = await import('./expedition-navigation.mjs');
+  const start = [0, 64, 0];
+  const ground = [
+    cell(0, 63, 0),
+    ...[64, 65, 66].map(y => cell(1, y, 0, 'dirt')),
+    ...[65, 66, 67].map(y => cell(2, y, 0, 'stone')),
+    ...Array.from({ length: 7 }, (_, i) => cell(i + 3, 66, 0)),
+    ...[64, 65].map(y => cell(-1, y, 0, 'stone')),
+  ];
+  const next = scoutingStairExit(ground, start, new Set(), start);
+  assert.deepEqual(next?.map(step => step.landing), [[1, 65, 0], [2, 66, 0]]);
+  assert.equal(scoutingStairExit(ground, start, new Set(['1,65,0']), start), undefined);
+  assert.equal(scoutingStairExit([...ground, cell(1, 67, 0, 'lava')], start, new Set(), start), undefined);
+});
+
 test('recorded shoreline failure zones repel downhill portal scouting from 65+ blocks away', async () => {
   const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [14, 76, 166];
