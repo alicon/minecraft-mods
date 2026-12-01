@@ -1908,7 +1908,29 @@ export async function adoptAtNight(action, { bed, door, entrance }, craft, { fal
       return pup.uuid;
     }
     if (!player.screen && player.timeOfDay >= 12_542 && player.timeOfDay < 23_460) {
-      await action('interact_block', { pos: bed, face: 'up' });
+      const use = await action('interact_block', { pos: bed, face: 'up' });
+      if (use?.screenOpened === 'InBedChatScreen') {
+        await setTimeout(500);
+        continue;
+      }
+      // A successful Use packet can leave the player standing. Check before
+      // using the other half of the same bed.
+      await setTimeout(350);
+      const standing = await action('observe');
+      if (standing?.inWorld && !standing.dead && !standing.screen && isBedtime(standing)) {
+        const [x, y, z] = bed;
+        const nearby = await action('get_blocks', { center: bed, size: [3, 1, 3], format: 'json' });
+        const block = nearby?.cells.find(cell => cell.x === x && cell.y === y && cell.z === z)?.b;
+        const halves = nearby?.cells.filter(cell => cell.b === block && cell.y === y
+          && Math.abs(cell.x - x) + Math.abs(cell.z - z) === 1);
+        if (/^minecraft:\w+_bed$/.test(block ?? '') && halves.length === 1 && !nearby.stats?.unloadedChunks) {
+          const other = halves[0];
+          const position = standing.position;
+          if (Math.hypot(position.x - other.x - 0.5, position.y - y, position.z - other.z - 0.5) <= 3) {
+            await action('interact_block', { pos: [other.x, y, other.z], face: 'up' });
+          }
+        }
+      }
     }
     // Let the actual cycle advance. Using the bed is the only action that advances it to morning.
     await setTimeout(player.timeOfDay >= 23_460 || !dogs ? 500 : 4500);

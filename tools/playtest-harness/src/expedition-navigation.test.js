@@ -2108,6 +2108,39 @@ test('after adoption the player can sleep in a nearby vanilla bed at night', asy
     { ...player, timeOfDay: 2_000 }), false);
 });
 
+test('adoption tries the other observed bed half when Use leaves the player standing', async () => {
+  const { adoptAtNight } = await import('./expedition-home.mjs');
+  const bed = [-20, 65, 56];
+  const foot = [-20, 65, 57];
+  const inside = { inWorld: true, onGround: true, health: 20, dimension: 'minecraft:overworld',
+    position: { x: -21.514, y: 65, z: 57.464 } };
+  const door = [-22, 65, 55];
+  const entrance = [-22, 64, 53];
+  const clicks = [];
+  let slept = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'look': return {};
+      case 'observe': return { ...inside, timeOfDay: slept ? 20 : 16_400 };
+      case 'get_entities': return { entities: slept ? [{ name: 'Mushroom', uuid: 'adopted' }] : [] };
+      case 'get_inventory': return { slots: [{ id: 'mushroom_yorkie:field_guide', count: 1 }] };
+      case 'get_blocks': return { cells: [cell(...bed, 'yellow_bed'), cell(...foot, 'yellow_bed')] };
+      case 'interact_block':
+        clicks.push(args.pos);
+        assert.deepEqual(args.pos, clicks.length === 1 ? bed : foot);
+        slept = String(args.pos) === String(foot);
+        return { success: true, screenOpened: slept ? 'InBedChatScreen' : undefined };
+      case 'go_to':
+        assert.ok(slept);
+        assert.deepEqual(args.pos, entrance);
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await adoptAtNight(action, { bed, door, entrance }, () => assert.fail('The camp is ready')), 'adopted');
+  assert.deepEqual(clicks, [bed, foot]);
+});
+
 test('night cover requires headroom, a solid roof, and a way out', async () => {
   const { nearestCover } = await import('./expedition-navigation.mjs');
   const alcove = [
