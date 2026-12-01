@@ -7619,9 +7619,11 @@ test('starter crafting finds a higher terrace and clears the plant above its sup
       case 'get_inventory': return { slots: [{ id: table, slot: 1, count: 1 }] };
       case 'select_slot': return { mainHand: { id: table } };
       case 'observe': return { position };
-      case 'get_blocks': return { cells: [
-        cell(1, 117, 8), cell(1, 117, 7), cell(2, 118, 6), cell(...spot, 'wildflowers'),
-      ] };
+      case 'get_blocks':
+        if (args.size[0] === 1) return { cells: [cell(...spot, 'crafting_table')] };
+        return { cells: [
+          cell(1, 117, 8), cell(1, 117, 7), cell(2, 118, 6), cell(...spot, 'wildflowers'),
+        ] };
       case 'break_block':
         cleared.push(args.pos);
         return { broken: true };
@@ -7649,7 +7651,7 @@ test('starter crafting leaves the water after retrieving a dropped log', async (
       case 'get_inventory': return { slots: [{ id: table, slot: 1, count: 1 }] };
       case 'select_slot': return { mainHand: { id: table } };
       case 'observe': return current;
-      case 'get_blocks': return { cells: [...bank, ...water] };
+      case 'get_blocks': return { cells: args.size[0] === 1 ? [cell(...spot, 'crafting_table')] : [...bank, ...water] };
       case 'move':
         assert.ok(args.forward && args.jump);
         current = { ...wet, inWater: false, position: { x: 8.5, y: 63, z: -5.5 } };
@@ -7662,6 +7664,34 @@ test('starter crafting leaves the water after retrieving a dropped log', async (
     }
   };
   assert.deepEqual(await placeBeside(action, table), spot);
+});
+
+test('a predicted quarry workbench must still exist before its location is accepted', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const position = { x: -23.5, y: 79, z: -101.756 };
+  const rejected = [-24, 79, -101];
+  const accepted = [-24, 79, -100];
+  const attempts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [{ id: table, slot: 4, count: 1 }] };
+      case 'select_slot': return { mainHand: { id: table } };
+      case 'observe': return { position };
+      case 'get_blocks':
+        if (args.size[0] === 1) {
+          return { cells: args.center[2] === accepted[2] ? [cell(...accepted, 'crafting_table')] : [] };
+        }
+        return { cells: [cell(-24, 78, -102), cell(-24, 78, -101), cell(-24, 78, -100)] };
+      case 'get_entities': return { entities: [] };
+      case 'place_block':
+        attempts.push(args.pos);
+        return { placed: true, blockAtPos: table };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await placeBeside(action, table), accepted);
+  assert.deepEqual(attempts, [rejected, accepted]);
 });
 
 test('bed placement finds a supported pair beyond a crowded immediate neighbor', async () => {

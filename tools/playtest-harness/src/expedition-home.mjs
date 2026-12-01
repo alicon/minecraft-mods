@@ -959,9 +959,10 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
 }
 
 export async function placeBeside(action, item, { avoidColumns = [], required = true } = {}) {
+  const table = item === 'minecraft:crafting_table';
   await hold(action, item);
   let player = await action('observe');
-  if (item === 'minecraft:crafting_table' && player.inWater) {
+  if (table && player.inWater) {
     // Drops can take the player off a bank just before setting up the table.
     await swimToDryGround(action, player);
     player = await action('observe');
@@ -969,7 +970,7 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
   const { cells } = await action('get_blocks', { center: feet(player), size: [11, 5, 11], format: 'json' });
   const bed = item.endsWith('_bed');
   const spots = nearbyBuildingSpots(cells, player.position, bed).map(pos => ({ pos, clear: [] }));
-  if (bed || item === 'minecraft:crafting_table') {
+  if (bed || table) {
     spots.push(...buildingSpotsWithGroundCover(cells, player.position, bed));
   }
   for (const { pos, clear } of spots) {
@@ -982,16 +983,18 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     }
     const result = await action('place_block', { pos });
     if (!result?.placed || result.blockAtPos !== item) continue;
-    if (!bed) return pos;
+    if (!bed && !table) return pos;
+    // The integrated server can remove a client-predicted placement on the next tick.
     await setTimeout(300);
-    const placed = await action('get_blocks', { center: pos, size: [3, 1, 3], format: 'json' });
-    if (hasPlacedBed(placed.cells, pos, item)) return pos;
+    const placed = await action('get_blocks', { center: pos, size: bed ? [3, 1, 3] : [1, 1, 1], format: 'json' });
+    if (bed ? hasPlacedBed(placed.cells, pos, item) : placed?.cells?.some(block => block.b === item)) return pos;
 
     const { entities } = await action('get_entities', { type: 'item', radius: 8 });
-    const droppedBed = entities.find(entity => entity.item?.id === item);
-    if (droppedBed) await action('go_to', { entityId: droppedBed.id, stopDistance: 0.3, maxTicks: 45 });
+    const dropped = entities.find(entity => entity.item?.id === item);
+    if (dropped) await action('go_to', { entityId: dropped.id, stopDistance: 0.3, maxTicks: 45 });
     if (!count(await action('get_inventory'), item)) {
-      throw new Error(`Native placement consumed the ${item} without leaving a complete bed at ${pos}`);
+      if (!required && table) return undefined;
+      throw new Error(`Native placement consumed the ${item} without leaving a confirmed block at ${pos}`);
     }
     await hold(action, item);
   }
