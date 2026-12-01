@@ -15,6 +15,10 @@ if (!$env:MUSHROOM_EXPEDITION_STAGE) { $env:MUSHROOM_EXPEDITION_STAGE = 'adoptio
 if (!$env:MUSHROOM_EXPEDITION_SEED) { $env:MUSHROOM_EXPEDITION_SEED = '1' }
 if (!$env:MUSHROOM_EXPEDITION_SPAWN_RADIUS) { $env:MUSHROOM_EXPEDITION_SPAWN_RADIUS = '0' }
 $checkpoints = $env:MUSHROOM_EXPEDITION_CHECKPOINTS -eq '1'
+if (!$env:MUSHROOM_EXPEDITION_RECOVER_OWNER -and $checkpoints -and $env:MUSHROOM_EXPEDITION_STAGE -eq 'expedition' `
+        -and !$env:MUSHROOM_EXPEDITION_RECOVERY_DRILL -and !$env:MUSHROOM_EXPEDITION_CHECKPOINT_DRILL) {
+    $env:MUSHROOM_EXPEDITION_RECOVER_OWNER = '1'
+}
 if ($checkpoints -and $env:MUSHROOM_EXPEDITION_CHECKPOINT_CHILD -ne '1') {
     if ($env:MUSHROOM_EXPEDITION_STAGE -notin @('stone','iron','nether','nether-powder','stronghold','expedition')) {
         throw 'Campaign checkpoints require a stage that continues after adoption.'
@@ -62,7 +66,7 @@ try {
         Set-Content -NoNewline -Encoding ascii $ownerFile $owner
         $env:OPENROUTER_API_KEY = $key
         try {
-            if ($env:MUSHROOM_EXPEDITION_LIVE -eq '1') {
+            if ($env:MUSHROOM_EXPEDITION_LIVE -eq '1' -or $env:MUSHROOM_EXPEDITION_RECOVER_OWNER -eq '1') {
                 $controller = Start-Process $node -ArgumentList 'tools/playtest-harness/src/expedition-live-controller.mjs' `
                     -WorkingDirectory $root -NoNewWindow -PassThru
             } else {

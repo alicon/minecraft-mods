@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { open, readFile } from 'node:fs/promises';
+import { open, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 
 const status = process.env.MUSHROOM_EXPEDITION_STATUS;
 const owner = process.env.MUSHROOM_EXPEDITION_CONTROLLER_OWNER;
-assert.ok(status && isAbsolute(status) && owner && process.env.MUSHROOM_EXPEDITION_LIVE === '1');
+const live = process.env.MUSHROOM_EXPEDITION_LIVE === '1';
+assert.ok(status && isAbsolute(status) && owner && (live || process.env.MUSHROOM_EXPEDITION_RECOVER_OWNER === '1'));
 const directory = dirname(status);
 
 async function marker(name) {
@@ -23,7 +24,7 @@ async function canResume() {
 }
 
 async function waitForRespawn(previous) {
-  for (let attempt = 0; attempt < 5; attempt++) {
+  for (let attempt = 0; attempt < 20; attempt++) {
     if (!await canResume()) return;
     const death = await marker('last-owner-death');
     // The client writes this marker only after pressing Respawn and rejoining.
@@ -52,7 +53,14 @@ try {
       process.exitCode = code;
       if (!code) break;
       const respawn = await waitForRespawn(death);
-      if (!respawn || !await canResume()) break;
+      if (!respawn || !await canResume()) {
+        if (!live && await readFile(status, 'utf8') === 'held' && await marker('controller-owner') === owner) {
+          const failed = `${status}.${process.pid}.failed`;
+          await writeFile(failed, 'failed', { flag: 'wx' });
+          await rename(failed, status);
+        }
+        break;
+      }
       death = respawn;
       resume = true;
     }

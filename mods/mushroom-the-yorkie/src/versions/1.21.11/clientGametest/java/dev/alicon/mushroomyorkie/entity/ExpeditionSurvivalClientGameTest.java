@@ -58,6 +58,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			client.options.framerateLimit().set(framerate);
 		});
 		boolean live = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE"));
+		boolean recoverOwner = live || "1".equals(System.getenv("MUSHROOM_EXPEDITION_RECOVER_OWNER"));
 		boolean checkpoints = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CHECKPOINTS"));
 		var campaignCheckpoints = checkpoints ? new ExpeditionCampaignCheckpoint() : null;
 		var campRecall = new ExpeditionCampRecall(status.getParent());
@@ -139,7 +140,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			save = world.getWorldSave();
 			ownerId = context.computeOnClient(client -> client.player.getUUID());
 			var ownerDeath = new AtomicReference<String>();
-			if (checkpoints && !live) {
+			if (checkpoints && !recoverOwner) {
 				ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
 					if (entity instanceof ServerPlayer player && player.getUUID().equals(ownerId)) {
 						ownerDeath.set(source.getLocalizedDeathMessage(player).getString());
@@ -278,7 +279,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						throw new AssertionError("The Survival controller reported a failure. See its action trace.");
 					}
 					boolean finished = "finished".equals(result);
-					if (live && !finished && context.computeOnClient(client -> client.screen instanceof DeathScreen)) {
+					if (recoverOwner && !finished && context.computeOnClient(client -> client.screen instanceof DeathScreen)) {
 						var death = server.computeOnServer(minecraft -> {
 							var owner = minecraft.getPlayerList().getPlayer(ownerId);
 							var position = owner.blockPosition();
@@ -318,7 +319,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 							throw new AssertionError("The Survival player is missing");
 						}
 						if (!owner.isAlive()) {
-							if (live && !finished) return null;
+							if (recoverOwner && !finished) return null;
 							throw new AssertionError("The Survival player is dead");
 						}
 						if (full && owner.level().dimension().equals(Level.END) && originalDragon.get() == null) {

@@ -23,6 +23,11 @@ case "$MUSHROOM_EXPEDITION_STAGE" in
 esac
 
 cd "$(dirname "$0")/.."
+if [ -z "${MUSHROOM_EXPEDITION_RECOVER_OWNER:-}" ] && [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" = 1 ] \
+  && [ "$MUSHROOM_EXPEDITION_STAGE" = expedition ] \
+  && [ -z "${MUSHROOM_EXPEDITION_RECOVERY_DRILL:-${MUSHROOM_EXPEDITION_CHECKPOINT_DRILL:-}}" ]; then
+  export MUSHROOM_EXPEDITION_RECOVER_OWNER=1
+fi
 if [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" = 1 ] && [ "${MUSHROOM_EXPEDITION_CHECKPOINT_CHILD:-0}" != 1 ]; then
   case "$MUSHROOM_EXPEDITION_STAGE" in
     stone|iron|nether|nether-powder|stronghold|expedition) ;;
@@ -70,35 +75,14 @@ if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
   expedition_owner="launcher-$$"
   expedition_owner_file="$expedition_report/controller-owner"
   printf '%s' "$expedition_owner" > "$expedition_owner_file"
-  MUSHROOM_EXPEDITION_CONTROLLER_OWNER="$expedition_owner" \
-    "$expedition_node" tools/playtest-harness/src/expedition-supplies.mjs \
-    > "$expedition_report/actions.jsonl" 2> "$expedition_report/controller.log" || expedition_controller=$?
-  expedition_last_death=
-  while [ "$expedition_controller" -ne 0 ] && [ "${MUSHROOM_EXPEDITION_LIVE:-0}" = 1 ] \
-    && [ "$(cat "$MUSHROOM_EXPEDITION_STATUS")" = held ] \
-    && [ "$(cat "$expedition_owner_file")" = "$expedition_owner" ] \
-    && [ -f "$expedition_report/controller-checkpoint.json" ]; do
-    # The client may still be waiting for the native Respawn button to enable.
-    expedition_death=
-    for expedition_check in 1 2 3 4 5; do
-      if [ -f "$expedition_report/last-owner-death" ]; then
-        expedition_death=$(cat "$expedition_report/last-owner-death")
-        if [ -n "$expedition_death" ] && [ "$expedition_death" != "$expedition_last_death" ]; then
-          break
-        fi
-      fi
-      sleep 1
-    done
-    if [ -z "$expedition_death" ] || [ "$expedition_death" = "$expedition_last_death" ] \
-      || [ "$(cat "$expedition_owner_file")" != "$expedition_owner" ]; then
-      break
-    fi
-    expedition_last_death=$expedition_death
-    expedition_controller=0
-    MUSHROOM_EXPEDITION_RESUME=1 MUSHROOM_EXPEDITION_CONTROLLER_OWNER="$expedition_owner" \
+  if [ "${MUSHROOM_EXPEDITION_LIVE:-0}" = 1 ] || [ "${MUSHROOM_EXPEDITION_RECOVER_OWNER:-0}" = 1 ]; then
+    MUSHROOM_EXPEDITION_CONTROLLER_OWNER="$expedition_owner" \
+      "$expedition_node" tools/playtest-harness/src/expedition-live-controller.mjs || expedition_controller=$?
+  else
+    MUSHROOM_EXPEDITION_CONTROLLER_OWNER="$expedition_owner" \
       "$expedition_node" tools/playtest-harness/src/expedition-supplies.mjs \
-      >> "$expedition_report/actions.jsonl" 2>> "$expedition_report/controller.log" || expedition_controller=$?
-  done
+      > "$expedition_report/actions.jsonl" 2> "$expedition_report/controller.log" || expedition_controller=$?
+  fi
   if [ "$expedition_controller" -ne 0 ] && [ "$(cat "$MUSHROOM_EXPEDITION_STATUS")" = ready ] \
     && [ "$(cat "$expedition_owner_file")" = "$expedition_owner" ]; then
     # A startup error can happen before the controller begins reporting results.

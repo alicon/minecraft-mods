@@ -71,9 +71,10 @@ const checkpointFile = join(dirname(statusFile), 'controller-checkpoint.json');
 const deathFile = join(dirname(statusFile), 'last-owner-death');
 const playtestLog = join(dirname(statusFile), 'playtest.log');
 const live = process.env.MUSHROOM_EXPEDITION_LIVE === '1';
+const recoverOwner = live || process.env.MUSHROOM_EXPEDITION_RECOVER_OWNER === '1';
 const campaignSaves = process.env.MUSHROOM_EXPEDITION_CHECKPOINTS === '1';
 const saveProgress = live || campaignSaves;
-const deathAtStart = live ? await readFile(deathFile, 'utf8').catch(() => '') : '';
+const deathAtStart = recoverOwner ? await readFile(deathFile, 'utf8').catch(() => '') : '';
 const blockPosition = pos => Array.isArray(pos) && pos.length === 3 && pos.every(Number.isInteger);
 const campTrail = trail => Array.isArray(trail) && trail.length <= 256 && trail.every(blockPosition);
 const DOG_MEAL_INTERVAL = 4_000;
@@ -181,15 +182,19 @@ async function rpc(method, params) {
   return data.result;
 }
 
+function confirmedCompanionDeath(uuid) {
+  return readFile(join(dirname(statusFile), `companion-death-${uuid}`), 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  });
+}
+
 async function action(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
   const result = await playerAction(name, args);
   if (name === 'observe' && result?.dimension === OVERWORLD && companion
       && ['stone', 'iron'].includes(expeditionCheckpoint?.phase)) {
-    const death = await readFile(join(dirname(statusFile), `companion-death-${companion}`), 'utf8').catch(error => {
-      if (error.code === 'ENOENT') return '';
-      throw error;
-    });
+    const death = await confirmedCompanionDeath(companion);
     if (death) throw new ExpeditionCompanionDeath(death);
   }
   if (name === 'observe' && companion && await checkCompanion(result)) return playerAction('observe');
@@ -235,7 +240,7 @@ async function playerAction(name, args = {}) {
   }
   if (name === 'observe' && !result.isError) {
     lastPlayer = observation;
-    if (observation?.dead || (live && await readFile(deathFile, 'utf8').catch(() => '') !== deathAtStart)) {
+    if (observation?.dead || (recoverOwner && await readFile(deathFile, 'utf8').catch(() => '') !== deathAtStart)) {
       throw new ExpeditionOwnerDeath('The Survival player died and needs to recover before continuing');
     }
     if (observation?.inWorld) {
@@ -595,11 +600,12 @@ try {
   const nativeDeath = await readExpeditionDeath(marker =>
     readFile(join(dirname(statusFile), marker), 'utf8').catch(() => undefined));
   const reason = nativeDeath?.message ?? error.message.split('\n')[0];
+  const waitForRespawn = recoverOwner && error instanceof ExpeditionOwnerDeath && !nativeDeath;
   const hasProgress = Boolean(savedCampaignMilestone || campaignCheckpoint?.dog || process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST);
   const rewind = !nativeDeath && isRewindableFailure(error, { inWorld: Boolean(lastPlayer?.inWorld), hasProgress })
     && campaignSaves && launchOwner && process.env.MUSHROOM_EXPEDITION_CHECKPOINT_CHILD === '1';
   if (rewind) await replaceFile(join(dirname(statusFile), 'gameplay-stall'), reason);
-  const holdWorld = live && !rewind && !nativeDeath;
+  const holdWorld = waitForRespawn || (live && !rewind && !nativeDeath);
   await narrate('Result', `Run ${holdWorld ? 'held' : 'stopped'}. ${reason}`);
   await reportStatus(holdWorld ? 'held' : 'failed');
   throw error;
@@ -879,10 +885,13 @@ async function playExpedition(start, stage, continued) {
     assert.ok(checkpoint.equipment === undefined || (Array.isArray(checkpoint.equipment)
       && new Set(checkpoint.equipment).size === checkpoint.equipment.length
       && checkpoint.equipment.every(item => COMPANION_WEARABLES.includes(item))), 'Invalid recorded companion equipment');
-    companion = checkpoint.dog;
+    const newDeath = Number(deathAtStart.trim().split(' ').at(-1)) > checkpoint.gameTime;
+    // If both died, recover the owner's nearby gear before travelling to sleep for a replacement.
+    const fallen = full && newDeath && checkpoint.dog && await confirmedCompanionDeath(checkpoint.dog);
+    companion = fallen ? undefined : checkpoint.dog;
+    if (full) expeditionCheckpoint = checkpoint;
     await action('stop', { closeScreen: true });
     const missingGuide = !inventory.slots.some(stack => stack.id === 'mushroom_yorkie:field_guide');
-    const newDeath = Number(deathAtStart.trim().split(' ').at(-1)) > checkpoint.gameTime;
     const equippedPhase = ['iron', 'portal-site', 'nether', 'nether-returned',
       'gather-eyes', 'arm-for-end', 'follow-eyes', 'descend-stronghold'].includes(checkpoint.phase);
     const lostQuarryKit = equippedPhase && newDeath
@@ -926,7 +935,7 @@ async function playExpedition(start, stage, continued) {
           : 'Return to the recorded death site and collect the dropped gear.');
         console.log(JSON.stringify({ at: new Date().toISOString(), action: 'recover_dropped_loadout', destination, direct }));
         const recovered = await recoverDroppedLoadout(action, destination, {
-          reserveMeal: provisionFirst, companionUuid: checkpoint.dog, direct,
+          reserveMeal: provisionFirst, companionUuid: companion, direct,
           onCompanionFed: async () => {
             checkpoint.fedDog = true;
             checkpoint.lastDogMealAt = (await action('observe')).gameTime;
@@ -957,6 +966,7 @@ async function playExpedition(start, stage, continued) {
     }
     await reportStatus('ready');
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'controller_reattached', phase: checkpoint.phase }));
+    if (fallen) throw new ExpeditionCompanionDeath(fallen);
   } else if (restored?.campaign) {
     const saved = restored.campaign;
     assert.ok(campaignSaves && saved.stage === stage && saved.owner === start.name

@@ -300,7 +300,7 @@ test('the Windows launcher preserves child exit codes and the closed failed worl
   }
 });
 
-test('the Windows live controller waits for a new respawn and keeps the same report', async () => {
+test('the expedition-only respawn controller waits for native rejoin and keeps the same report', async () => {
   const root = await mkdtemp(join(tmpdir(), 'expedition-live-respawn-'));
   try {
     const harness = join(root, 'tools/playtest-harness/src');
@@ -327,7 +327,8 @@ test('the Windows live controller waits for a new respawn and keeps the same rep
     ].join('\n'));
     const launcher = resolve(__dirname, 'expedition-live-controller.mjs');
     const env = { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
-      MUSHROOM_EXPEDITION_CONTROLLER_OWNER: 'original-owner', MUSHROOM_EXPEDITION_LIVE: '1' };
+      MUSHROOM_EXPEDITION_CONTROLLER_OWNER: 'original-owner', MUSHROOM_EXPEDITION_LIVE: '0',
+      MUSHROOM_EXPEDITION_RECOVER_OWNER: '1' };
     await run(process.execPath, [launcher], { cwd: root, env, timeout: 6_000 });
     const originalTrace = 'survival before respawn\nresumed persisted progress\n';
     assert.equal(await readFile(join(root, 'actions.jsonl'), 'utf8'), originalTrace);
@@ -343,6 +344,52 @@ test('the Windows live controller waits for a new respawn and keeps the same rep
     ].join('\n'));
     await assert.rejects(run(process.execPath, [launcher], { cwd: root, env, timeout: 6_000 }), { code: 9 });
     assert.equal(await readFile(join(root, 'actions.jsonl'), 'utf8'), originalTrace);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a restored full expedition requests native respawn without interactive hold mode', {
+  skip: process.platform === 'win32',
+  timeout: 15_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-prioritize-respawn-'));
+  try {
+    const scripts = join(root, 'scripts');
+    const launcher = join(scripts, 'run-mushroom-java-survival.sh');
+    await mkdir(scripts);
+    await cp(resolve(__dirname, '../../../scripts/run-mushroom-java-survival.sh'), launcher);
+    const bridge = join(root, 'bridge.jar');
+    await writeFile(bridge, '');
+    await writeFile(join(root, 'gradlew'), [
+      '#!/bin/sh',
+      'test "$MUSHROOM_EXPEDITION_RECOVER_OWNER" = 1 || exit 6',
+      'printf ready > "$MUSHROOM_EXPEDITION_STATUS"',
+      'for check in 1 2 3 4 5; do',
+      '  if [ "$(cat "$MUSHROOM_EXPEDITION_STATUS")" = finished ]; then exit 0; fi',
+      '  sleep 1',
+      'done',
+      'exit 7',
+    ].join('\n'), { mode: 0o755 });
+    const fakeNode = join(root, 'controller');
+    await writeFile(fakeNode, [
+      '#!/bin/sh',
+      'test "$1" = tools/playtest-harness/src/expedition-live-controller.mjs || exit 8',
+      'test "$MUSHROOM_EXPEDITION_RECOVER_OWNER" = 1 || exit 9',
+      'test "$MUSHROOM_EXPEDITION_LIVE" = 0 || exit 10',
+      'printf finished > "$MUSHROOM_EXPEDITION_STATUS"',
+    ].join('\n'), { mode: 0o755 });
+    const { stdout } = await run('sh', [launcher, bridge], {
+      cwd: root,
+      env: { ...process.env, MUSHROOM_EXPEDITION_NODE: fakeNode, MUSHROOM_EXPEDITION_STAGE: 'expedition',
+        MUSHROOM_EXPEDITION_CHECKPOINTS: '1', MUSHROOM_EXPEDITION_CHECKPOINT_CHILD: '1',
+        MUSHROOM_EXPEDITION_RESTORE_MANIFEST: join(root, 'restore.json'), MUSHROOM_EXPEDITION_LIVE: '0',
+        MUSHROOM_EXPEDITION_RECOVER_OWNER: '', MUSHROOM_EXPEDITION_RECOVERY_DRILL: '',
+        MUSHROOM_EXPEDITION_CHECKPOINT_DRILL: '' },
+    });
+    const report = stdout.trim().split('\n')[0];
+    assert.match(await readFile(join(report, 'campaign-launch'), 'utf8'), /^mode=restore$/m);
+    assert.equal(await readFile(join(report, 'status'), 'utf8'), 'finished');
   } finally {
     await rm(root, { recursive: true, force: true });
   }

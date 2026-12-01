@@ -269,7 +269,10 @@ inspection. If the controller has tried its quarry exit options and waits for
 coaching, replacing the note resumes its recovery attempt in the same world.
 The standard QA invocation still exits after a controller failure.
 
-If the owner dies in live mode, the runner records the death location and
+Full expedition runs with campaign checkpoints use same-world respawn
+by default on Mac and Windows, including restored runs. Checkpoint drills
+can still exercise rewinds. Live inspection mode also uses same-world
+respawn. When the owner dies, the runner records the death location and
 screen, then uses Minecraft's Respawn button in the same save. If the
 controller stopped and has a saved phase, the runner reattaches it once for
 that death. The controller can follow a dry route to the recorded location
