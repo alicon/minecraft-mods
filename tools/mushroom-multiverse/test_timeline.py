@@ -85,11 +85,13 @@ class TimelineTest(unittest.TestCase):
     @patch("telemetry.urllib.request.build_opener")
     @patch("telemetry.switch_rig_locked", return_value=True)
     @patch("telemetry.switch_session")
-    def test_switch_uses_recent_console_observations_and_separates_rig_use(self, session, _locked, _opener):
+    @patch("telemetry.time.time", return_value=NOW+.75)
+    def test_switch_uses_recent_console_observations_and_separates_rig_use(self, _clock, session, _locked, _opener):
         _opener.side_effect = OSError
         for observation, age, expected in (
-            ("joining",0,"starting"),("in_game",10,"in_game"),("play",5,"active"),
-            ("dead",5,"blocked"),("joining",121,"rig_in_use"),
+            ("joining",0,"starting"),("in_game",-.5,"in_game"),("play",5,"active"),
+            ("dead",5,"blocked"),("home",2,"held"),("no_signal",2,"blocked"),
+            ("joining",31,"rig_in_use"),("no_signal",121,"rig_in_use"),("play",-4,"rig_in_use"),
         ):
             session.return_value = {"run":"fresh-switch-test","scenario":"Fresh Normal Survival",
                                     "observation":observation,"observed_at":NOW-age}
