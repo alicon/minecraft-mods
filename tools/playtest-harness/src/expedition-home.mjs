@@ -52,6 +52,7 @@ const BACKUP_MEAT = {
   'minecraft:chicken': 'minecraft:chicken',
   'minecraft:cow': 'minecraft:beef',
   'minecraft:pig': 'minecraft:porkchop',
+  'minecraft:rabbit': 'minecraft:rabbit',
 };
 const POLAR_BEAR = 'minecraft:polar_bear';
 const POLAR_BEAR_CLEARANCE = 18;
@@ -60,7 +61,7 @@ const RAW_FISH = ['minecraft:cod', 'minecraft:salmon'];
 const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, 'minecraft:apple'];
 const COOKED_FOOD = [
   'minecraft:cooked_mutton', 'minecraft:cooked_beef', 'minecraft:cooked_porkchop', 'minecraft:cooked_chicken',
-  'minecraft:cooked_cod', 'minecraft:cooked_salmon',
+  'minecraft:cooked_cod', 'minecraft:cooked_salmon', 'minecraft:cooked_rabbit',
 ];
 const PLAYER_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH, GOLDEN_CARROT];
 // Feed Mushroom the portion the player does not use for their own recovery first.

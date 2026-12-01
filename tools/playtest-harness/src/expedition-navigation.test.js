@@ -3411,6 +3411,43 @@ test('foraging keeps the meal picked up on the final search attempt', async () =
   assert.equal(stocked, true);
 });
 
+test('a rabbit-only forage earns a meal for the original Mushroom', async () => {
+  const { dogMealCount, forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 10, distance: 2, pos: [0, 64, 2] };
+  const rabbit = { id: 11, type: 'minecraft:rabbit', distance: 2, pos: [2.5, 64, 0.5] };
+  const drop = { id: 12, item: { id: 'minecraft:rabbit' }, pos: rabbit.pos };
+  let hunted = false;
+  let collected = false;
+  let x = 0.5;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 18, food: 7, timeOfDay: 2_000,
+        position: { x, y: 64, z: 0.5 }, crosshair: { id: rabbit.id } };
+      case 'get_inventory': return { slots: collected ? [{ id: drop.item.id, count: 1 }] : [] };
+      case 'get_entities':
+        if (args.type === 'mushroom_yorkie:mushroom_yorkie') return { entities: [dog] };
+        if (args.type === 'item') return { entities: collected ? [] : [drop] };
+        return { entities: hunted ? [] : [rabbit] };
+      case 'get_blocks': return { cells: Array.from({ length: 3 }, (_, index) => cell(index, 63, 0)) };
+      case 'go_to':
+        if (args.entityId === rabbit.id) return { arrived: true };
+        assert.ok(args.pos);
+        x = args.pos[0] + 0.5;
+        collected = x === 2.5 && hunted;
+        return { arrived: true, position: [x, 64, 0.5] };
+      case 'look': return {};
+      case 'attack_entity':
+        assert.equal(args.entityId, rabbit.id);
+        hunted = true;
+        return {};
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await forageExpeditionMeal(action, { nearbyCompanion: dog.uuid }));
+  assert.ok(hunted && collected);
+  assert.equal(dogMealCount({ slots: [{ id: 'minecraft:cooked_rabbit', count: 1 }] }), 1);
+});
+
 test('quarry provisions get another daylight search when the original Mushroom is safely nearby', async () => {
   const { stockQuarryProvisions } = await import('./expedition-home.mjs');
   const drop = { id: 12, item: { id: 'minecraft:beef' }, distance: 2, pos: [12, 64, 0] };
