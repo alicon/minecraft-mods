@@ -208,7 +208,7 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
       }
     }
     const stock = await action('get_inventory');
-    if (dog && !dogMealCount(stock) && player.food <= 16 && player.gameTime >= nextProvisionsCheck
+    if (dog && !dogMealCount(stock) && player.gameTime >= nextProvisionsCheck
         && player.onGround && !player.inWater && player.timeOfDay < 10_500 && player.health >= 14
         && !player.threats?.some(threat => threat.distance <= 12)) {
       nextProvisionsCheck = player.gameTime + 600;
