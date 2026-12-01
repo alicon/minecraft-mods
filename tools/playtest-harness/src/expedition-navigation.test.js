@@ -4707,6 +4707,28 @@ test('a wounded owner takes the dry bank above the swimming original dog', async
   assert.deepEqual(walks, [bank]);
 });
 
+test('a stranded portal scout can descend three clear blocks to Mushroom on dry footing', async () => {
+  const { joinCompanionOnForagingFooting } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: 14.55, y: 79, z: 196.57 } };
+  const dog = { distance: 3.07, health: 12, pos: [14.5, 76, 197.22] };
+  const landing = [14, 76, 197];
+  for (const obstructed of [false, true]) {
+    const cells = [cell(14, 78, 196), cell(14, 75, 197)];
+    if (obstructed) cells.push(cell(14, 78, 197, 'stone'));
+    const walks = [];
+    const action = async (name, args) => {
+      if (name === 'get_blocks') return { cells };
+      if (name === 'observe') return { ...player, position: { x: 14.5, y: 76, z: 197.5 } };
+      assert.equal(name, 'go_to');
+      walks.push(args.pos);
+      return { arrived: true };
+    };
+    assert.equal(await joinCompanionOnForagingFooting(action, player, dog, { maxDrop: 3 }), !obstructed);
+    assert.deepEqual(walks, obstructed ? [] : [landing]);
+  }
+});
+
 test('a forage shelf stop at the next drop uses the verified landing', async () => {
   const { joinCompanionOnForagingFooting } = await import('./expedition-home.mjs');
   const player = { inWorld: true, onGround: true, health: 20,

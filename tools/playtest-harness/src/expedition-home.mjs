@@ -1675,7 +1675,7 @@ export async function prepareQuarryCareMeal(action, companionForage, alreadyFed,
   assert.fail('Could not gather a meal near the original dog');
 }
 
-export async function joinCompanionOnForagingFooting(action, player, dog) {
+export async function joinCompanionOnForagingFooting(action, player, dog, { maxDrop = 2 } = {}) {
   if (!player?.onGround || player.dead || player.inWater || player.onFire || !(player.health >= 10) || !(dog?.distance <= 6)
       || !(dog.health > 0) || player.threats?.some(threat => threat.distance <= 12)) return false;
   const here = feet(player);
@@ -1687,6 +1687,14 @@ export async function joinCompanionOnForagingFooting(action, player, dog) {
 
   const volume = await action('get_blocks', { center: here, size: [9, 9, 9], format: 'json' });
   if (!volume || volume.stats?.unloadedChunks) return false;
+  const dogFooting = [x, height, z];
+  if (maxDrop === 3 && height === here[1] - 3 && player.health >= 14
+      && Math.abs(x - here[0]) + Math.abs(z - here[2]) === 1
+      && quarryLandingIsClear(volume.cells, dogFooting)
+      && !volume.cells.some(cell => cell.x === x && cell.z === z && cell.y >= height + 2
+        && cell.y <= here[1] + 1 && !/:(?:air|cave_air|void_air)$/.test(cell.b))) {
+    return reachQuarryLanding(action, dogFooting, 3);
+  }
   const landings = volume.cells.filter(block => block.y === landingHeight - 1
     && Math.hypot(block.x - x, block.z - z) <= 2 && hasDrySupport(block.b))
     .map(block => [block.x, landingHeight, block.z]);

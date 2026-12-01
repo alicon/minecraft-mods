@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { dryStepKey, hasDrySupport, SHORE_DEPTH } from './expedition-navigation.mjs';
-import { companionWaterAtFeet, feedAdoptedDog, mineVisible, regroupExpeditionCompanion, retreatFromNearbyMob,
+import { companionWaterAtFeet, feedAdoptedDog, joinCompanionOnForagingFooting, mineVisible, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepOnOverworldRoute, stepOut, waitForForagingCompanion } from './expedition-home.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
@@ -96,6 +96,7 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
   const looted = new Set();
   const mined = new Set();
   const triedShelterDoors = new Set();
+  const triedCompanionLedges = new Set();
   const skippedRuins = [];
   let nextSleepCheck = 0;
   let lastCompanion;
@@ -236,6 +237,17 @@ export async function prepareNetherPortal(action, craft, camp, { companionUuid, 
     } : { explorationSector };
     const moved = await stepOut(action, player, visited, destination, undefined, rejectedSteps,
       !destination ? chooseRoute : undefined, undefined, dog ? 24 : undefined, options);
+    if (!moved && dog && here[1] - Math.floor(dog.pos[1]) >= 2) {
+      const bankKey = `${here}:${dog.pos.map(Math.floor)}`;
+      if (!triedCompanionLedges.has(bankKey)) {
+        triedCompanionLedges.add(bankKey);
+        if (await joinCompanionOnForagingFooting(action, player, dog, { maxDrop: 3 })) {
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_join_lower_footing',
+            from: here, dog: dog.uuid }));
+          continue;
+        }
+      }
+    }
     if (!moved && destination) {
       if (chest) looted.add(String(chest));
       else skippedRuins.push(destination);
