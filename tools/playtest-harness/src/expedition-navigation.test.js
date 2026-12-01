@@ -7158,6 +7158,7 @@ test('the miner crafts earned iron at camp before leaving again to forage', asyn
   const nextScoutingPass = new Error('The controller resumed scouting');
   let held;
   let furnaceAt;
+  let rolledBackFurnace;
   let crosshair;
   let smelting;
   let furnaceAttempts = 0;
@@ -7170,11 +7171,15 @@ test('the miner crafts earned iron at camp before leaving again to forage', asyn
           position: { x: 0.5, y: 1, z: 0.5 }, crosshair };
       case 'get_blocks':
         if (args.size[0] === 1) {
+          if (String(args.center) === String(rolledBackFurnace)) {
+            slots.find(stack => stack.id === furnace).count = 1;
+            return { cells: [] };
+          }
           assert.deepEqual(args.center, tableAt);
           return { cells: [cell(...tableAt, 'crafting_table')] };
         }
         if (args.size[1] === 5) {
-          return { cells: [cell(0, 0, 0), cell(2, 0, 0), cell(0, 0, 2),
+          return { cells: [cell(0, 0, 0), cell(2, 0, 0), cell(0, 0, 2), cell(0, 0, -2),
             cell(...tableAt, 'crafting_table')] };
         }
         throw nextScoutingPass;
@@ -7183,13 +7188,15 @@ test('the miner crafts earned iron at camp before leaving again to forage', asyn
         return { mainHand: held };
       case 'place_block':
         assert.equal(held.id, furnace);
+        if (!furnaceAt) rolledBackFurnace = args.pos;
+        else assert.notDeepEqual(args.pos, rolledBackFurnace);
         furnaceAt = args.pos;
         held.count--;
         return { placed: true, blockAtPos: furnace };
       case 'interact_block':
         if (String(args.pos) === String(tableAt)) return { screenOpened: 'CraftingScreen' };
         assert.deepEqual(args.pos, furnaceAt);
-        if (furnaceAttempts++ === 0) return { success: true, blockAtPos: furnace };
+        if (furnaceAttempts++ < 2) return { success: true, blockAtPos: furnace };
         assert.deepEqual(crosshair, { pos: furnaceAt, block: furnace });
         furnaceOpened = true;
         return { screenOpened: 'FurnaceScreen' };
@@ -7203,7 +7210,11 @@ test('the miner crafts earned iron at camp before leaving again to forage', asyn
         else slots.find(stack => stack.id === args.item).count -= args.count;
         return { moved: args.count };
       case 'look':
-        if (String(args.at) === String(furnaceAt)) crosshair = { pos: furnaceAt, block: furnace };
+        if (String(args.at) === String(furnaceAt)) {
+          crosshair = String(furnaceAt) === String(rolledBackFurnace)
+            ? { pos: [furnaceAt[0], furnaceAt[1] - 1, furnaceAt[2]], block: 'minecraft:grass_block' }
+            : { pos: furnaceAt, block: furnace };
+        }
         return {};
       case 'break_block':
         assert.equal(held?.id, pick);

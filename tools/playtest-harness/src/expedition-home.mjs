@@ -3968,12 +3968,12 @@ function ironKitPlan(inventory, { reserveIgnitionIron, makeExpeditionSword, endB
   return { recipes, requiredOre: Math.max(0, ingots - count(inventory, IRON_INGOT)) };
 }
 
-async function placeIronFurnace(action, toward) {
+async function placeIronFurnace(action, toward, avoidColumns) {
   const visited = [];
   const rejected = new Set();
   const rejectedClimbs = new Set();
   for (let attempt = 0; attempt < 4; attempt++) {
-    const furnace = await placeBeside(action, FURNACE, { required: false });
+    const furnace = await placeBeside(action, FURNACE, { required: false, avoidColumns });
     if (furnace) return furnace;
     const player = await action('observe');
     if (attempt === 3 || !safeCompanionWait(player) || isBedtime(player)) break;
@@ -3994,6 +3994,35 @@ async function placeIronFurnace(action, toward) {
       { anchor, rejectedClimbs, protectedDog: dog?.pos })) break;
   }
   throw new ExpeditionStall('Could not reach dry footing with room for the iron furnace');
+}
+
+async function openIronFurnace(action, toward) {
+  const avoidColumns = [];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const furnace = await placeIronFurnace(action, toward, avoidColumns);
+    const opened = await action('interact_block', { pos: furnace });
+    if (opened?.screenOpened === 'FurnaceScreen' || (await action('get_container'))?.type === FURNACE) return furnace;
+    const player = await action('observe');
+    if (!player?.inWorld || player.dead || !player.onGround || player.inWater || player.screen
+        || player.threats?.some(threat => threat.distance <= 6)) break;
+    const hit = await aimAtBlock(action, { at: furnace });
+    if (hit?.block === FURNACE && String(hit.pos) === String(furnace)) {
+      const reopened = await action('interact_block', { pos: furnace });
+      if (reopened?.screenOpened === 'FurnaceScreen' || (await action('get_container'))?.type === FURNACE) return furnace;
+    }
+
+    // A local placement prediction can be rolled back by the integrated server.
+    const tile = await action('get_blocks', { center: furnace, size: [1, 1, 1], format: 'json' });
+    if (!tile?.cells || tile.stats?.unloadedChunks || tile.cells.some(block => block.b === FURNACE)) break;
+    let stock = await action('get_inventory') ?? { slots: [] };
+    for (let check = 0; check < 10 && !count(stock, FURNACE); check++) {
+      await setTimeout(200);
+      stock = await action('get_inventory') ?? { slots: [] };
+    }
+    if (!count(stock, FURNACE)) break;
+    avoidColumns.push(furnace);
+  }
+  throw new ExpeditionStall('Could not open the placed iron furnace');
 }
 
 async function craftIronKit(action, craft, recipes, ore, inventory, visited, packFurnace, workbench,
@@ -4028,19 +4057,7 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   }
   let furnace;
   if (ore) {
-    furnace = await placeIronFurnace(action, furnaceToward);
-    const opened = await action('interact_block', { pos: furnace });
-    if (opened?.screenOpened !== 'FurnaceScreen' && (await action('get_container'))?.type === 'inventory') {
-      // The interaction can succeed without opening the native furnace menu.
-      const player = await action('observe');
-      if (player?.inWorld && !player.dead && player.onGround && !player.inWater && !player.screen
-          && !player.threats?.some(threat => threat.distance <= 6)) {
-        const hit = await aimAtBlock(action, { at: furnace });
-        if (hit?.block === FURNACE && String(hit.pos) === String(furnace)) {
-          await action('interact_block', { pos: furnace });
-        }
-      }
-    }
+    furnace = await openIronFurnace(action, furnaceToward);
     if (needsCharcoal) await makeExpeditionCharcoal(action);
     await smeltExpeditionIron(action, ore, fuel ?? CHARCOAL);
     await action('stop', { closeScreen: true });
