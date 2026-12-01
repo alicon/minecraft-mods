@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 import zlib
 
 from realm_smoke import (
-    Blocked, Smoke, contains, has_quit, has_realm_play, has_tabs, matches_smoke_world,
+    Blocked, Smoke, contains, has_quit, has_realm_play, has_tabs, local_worlds, matches_smoke_world,
     matches_world, player_died, publish_live, wait_for_controller,
 )
 from switch_checkpoint import publish
@@ -95,6 +95,8 @@ class RealmTargets(unittest.TestCase):
         self.assertTrue(has_realm_play("PLAY\nRealm Hub\nPLAY"))
         self.assertTrue(player_died("YOU DIED!\nPlayer was blown up by Creeper\nRESPAWN"))
         self.assertFalse(player_died("Set Respawn Point"))
+        self.assertTrue(local_worlds("PLAY\nWorlds (17)\nRealms\nServers\nSurvival LAN world"))
+        self.assertFalse(local_worlds("PLAY\nWorlds (17)\nRealms\nServers\nJoin Realm"))
 
     def test_switch_overlay_is_cancelled_before_returning_the_game_prompt(self):
         underlying = "Game controller required\nEach player requires a Pro Controller\nOK"

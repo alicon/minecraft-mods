@@ -23,7 +23,7 @@ def focused_world_crop(path, output):
         if frame.size != (1280, 720):
             return False
         rgb = frame.convert("RGB")
-        for top in range(215, 610):
+        for top in range(135, 610):
             if all(min(rgb.getpixel((x, top))) > 235 for x in (28, 180, 400, 600, 800, 1000, 1132)):
                 if all(min(rgb.getpixel((26, y))) > 215 for y in (top + 12, top + 45, top + 90)):
                     rgb.crop((198, top + 14, 1010, top + 86)).save(output)

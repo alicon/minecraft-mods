@@ -118,7 +118,9 @@ def switch_home(screen):
 
 
 def local_worlds(screen):
-    return all(contains(screen, label) for label in ("Play", "Worlds", "Create new world"))
+    return all(contains(screen, label) for label in ("Play", "Worlds")) and (
+        contains(screen, "Create new world") or (has_tabs(screen) and contains(screen, "LAN world"))
+    )
 
 
 def classify_screen(screen, name=""):
