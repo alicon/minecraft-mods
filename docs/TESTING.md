@@ -62,7 +62,9 @@ Prefix it with `MUSHROOM_EXPEDITION_TRAIL_WARNING_ONLY=1` to check the visual
 and audio warning in the Java client. The owner walks across a one-block-wide
 bridge. The fixture checks for one action-bar warning and one bark while the
 original dog waits on the bank. It widens the bridge and verifies that the
-same living dog follows. The fixture captures the warning and the reunion.
+same living dog follows. Server samples confirm that he crosses the widened
+span without dropping below deck height. The fixture captures the warning and
+the reunion.
 
 For Bedrock, build the add-on and run the expedition fixtures with the official
 Bedrock Dedicated Server archive.
