@@ -65,9 +65,9 @@ progression dominates, run the closest focused mod check and keep the
 long-duration run when it is still useful. Record harness failures as
 harness evidence and keep the full acceptance criteria for the owning issue.
 
-While working on [Mushroom expedition #158](https://github.com/alicon/minecraft-mods/issues/158),
-read the newest **Hourly Astra review** on continuation and at the next long-run
-review. The Mac also keeps the last delivered review in
+While working on [Mushroom gameplay QA #158](https://github.com/alicon/minecraft-mods/issues/158),
+read the newest **Astra campaign strategy** on continuation and at the next
+long-run review. The Mac keeps the current strategy in
 `~/Library/Application Support/MushroomQA/hourly-review/latest.md`.
 Use the current finish criteria in the issue description. Prioritize native
 evidence for new Mushroom features, including discovery, reproduction, and
@@ -75,6 +75,14 @@ recovery from gameplay failures. Use Rules for unattended play. Use Astra's
 guidance at decision boundaries to choose the next native test and record the
 result. The dragon expedition is one scenario. Preserve its playable save and
 use shorter, focused gameplay when it better covers the feature under test.
+Record the result under the strategy ID in its heading:
+
+```sh
+/usr/bin/python3 "$HOME/Library/Application Support/MushroomQA/hourly-review/review.py" \
+  --record-outcome STRATEGY_ID advanced 'Observed native result and report path'
+```
+
+Use `failed` for a failed experiment or `skipped` with the specific reason.
 On Abel’s Mac, the expedition checkout publishes a timestamped local status
 and report summary after commits. At an uncommitted QA checkpoint or after
 a local run finishes, refresh it for the hourly reviewer with
@@ -95,9 +103,10 @@ Run as many disposable native Java Survival campaigns in parallel as the Mac
 can sustain without degrading client ticks, controller responsiveness, or
 ordinary use. Compare with a healthy single-run baseline and reduce concurrency
 when responsiveness drops. Give each run its own world, worktree, bridge port,
-and report. Progress each campaign from its own fresh start toward the End and
-home with its original Mushroom. Make room for ordinary building, farming,
-exploration, and early companion protection along the way. When a checkpoint restores
+and report. Keep one playable Survival campaign moving toward a dragon kill.
+Use ordinary building, farming, exploration, and companion care. Respond to
+deaths through normal play in the same world when testing recovery. Record the
+dog's identity, loss, and any homecoming as gameplay evidence. When a checkpoint restores
 Mushroom after a loss, log the likely cause and the change you will try before
 repeating the risky action. After two failures with the same tactic, change
 the approach or pursue a useful objective elsewhere in the same world.
