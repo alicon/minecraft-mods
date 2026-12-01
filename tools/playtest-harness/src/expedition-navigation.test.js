@@ -15,6 +15,20 @@ test('a quarry route recognizes the placed cobbled deepslate stair above a caver
   assert.equal(route([...floor, cell(...landing, 'water')]), null);
 });
 
+test('a dry bastion route recognizes full blackstone floor blocks', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [5, 56, -5];
+  const landing = [6, 55, -5];
+  const route = block => dryWaypoint([cell(5, 55, -5, 'netherrack'), cell(6, 54, -5, block)],
+    start, [], landing, 'downhill', new Set(), undefined, [landing]);
+  for (const block of ['polished_blackstone_bricks', 'cracked_polished_blackstone_bricks',
+    'polished_blackstone', 'chiseled_polished_blackstone', 'gilded_blackstone']) {
+    assert.deepEqual(route(block), landing, block);
+  }
+  assert.equal(route('polished_blackstone_brick_wall'), null);
+  assert.equal(route('lava'), null);
+});
+
 test('a portal scout with Mushroom prefers the inland fork before descending toward water', async () => {
   const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [0, 66, 0];
