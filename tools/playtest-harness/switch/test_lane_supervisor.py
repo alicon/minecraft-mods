@@ -669,7 +669,7 @@ class SwitchSupervisor(unittest.TestCase):
                     self.assertTrue(join_progressed())
 
             select.side_effect = activate
-            with self.assertRaisesRegex(StalledLanJoin, "both joins before the Switch reached gameplay"):
+            with self.assertRaisesRegex(StalledLanJoin, "before gameplay on both disposable LAN joins"):
                 join_companion_world(runner, Mock(), log)
         self.assertEqual([c.kwargs["retry"] for c in select.call_args_list], [False, True])
 
