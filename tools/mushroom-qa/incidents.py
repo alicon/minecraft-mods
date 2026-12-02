@@ -262,6 +262,14 @@ def incident_summary(state, receipts):
         if not operator and review.get('state') == 'operator_needed':
             review = {}
         handoff = (review.get('candidate') or {}).get('handoff')
+        native = {}
+        revision = (handoff or {}).get('candidate_revision', '')
+        if isinstance(revision, str) and java_feeding.REVISION.fullmatch(revision):
+            evidence = receipts.parent / 'native-evaluations' / f'{item["id"]}-{revision}' / 'evaluation.json'
+            record = read_packet(evidence)
+            if record.get('candidate') == revision:
+                native = {key: trial['outcome'] for key, trial in record.get('trials', {}).items()}
+                handoff = dict(handoff, native_verification=record.get('state', 'pending'))
         result.append({**{key: item[key] for key in ('id', 'platform', 'scenario', 'kind', 'attempts', 'first_at')},
                        'state': 'resolved' if resolved else 'operator_needed' if operator else review.get('state', 'queued'),
                        'owner': item['owner'] if resolved else review.get('owner', 'QA supervisor'),
@@ -277,5 +285,6 @@ def incident_summary(state, receipts):
                        **({'candidate_handoff': {key: handoff[key] for key in
                            ('branch', 'candidate_revision', 'test', 'native_verification', 'review') if key in handoff}}
                           if handoff else {}),
+                       **({'native_trials': native} if native else {}),
                        **({'proof_run': item['verification']['run'], 'resolved_at': item['resolved_at']} if resolved else {})})
     return result

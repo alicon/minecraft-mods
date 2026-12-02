@@ -211,7 +211,9 @@ def monitor(home, meta, directory, now, lease):
     except (OSError, ValueError, subprocess.SubprocessError):
         result = None
     job.update(monitored_at=now, monitor_count=index + 1)
-    if result:
+    accepted = (job.get('trials') or {}).get('candidate') or {}
+    if result and all(result.get(key) == accepted.get(key) for key in (
+            'owner', 'bridge_sha256', 'launcher_sha256', 'fixture_sha256')):
         observations = [*observations, result][-8:]
         job['monitoring'] = observations
         regressions = observations[-2:]

@@ -81,6 +81,12 @@ def incident_queue(db, home=QA_HOME, now=None):
                     label, next_actor = "Independent candidate review queued", "Astra"
                 elif decision == "needs_changes":
                     label, next_actor = "Candidate changes requested", "QA worker"
+                elif handoff.get("native_verification") == "promoted":
+                    group, label, next_actor = "addressed", "Candidate passed gameplay verification", None
+                elif handoff.get("native_verification") in {"withheld", "rolled_back", "superseded"}:
+                    label, next_actor = "Candidate rollout withheld", "QA worker"
+                elif handoff.get("native_verification") in {"queued", "comparing", "waiting", "verified"}:
+                    label, next_actor = "Exact native replay queued", item["platform"] + " runner"
         elif state == "verifying":
             group, label = "queued", "Gameplay verification queued"
             next_actor = item["platform"] + " runner"

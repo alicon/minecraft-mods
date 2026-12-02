@@ -105,13 +105,15 @@ class NativeStateTest(unittest.TestCase):
         self.assertEqual(release['active'], FIX)
 
     def test_only_recent_observed_regressions_on_two_seeds_roll_back_the_release(self):
-        write_json(self.path, dict(self.state, state='promoted', monitored_at=START))
+        native = dict(self.identity, fixture_sha256=FIXTURE)
+        write_json(self.path, dict(self.state, state='promoted', monitored_at=START,
+                                   trials={'candidate': native}))
         write_json(self.path.with_name(self.proposal.name), read_json(self.proposal))
         release = self.directory / 'java-feeding-release.json'
         write_json(release, {'active': FIX, 'previous': BASE, 'job': str(self.path.relative_to(self.home))})
         def regression(_home, _meta, _proposal, _job, stage, _folder, _lease, guard_seed=None):
             self.assertEqual(stage, 'monitor')
-            return {'seed': guard_seed, 'outcome': 'failed', 'failure_kind': 'fixture'}
+            return dict(native, seed=guard_seed, outcome='failed', failure_kind='fixture')
         with patch.object(replay, 'run_variant', side_effect=regression):
             replay.monitor(self.home, self.meta, self.directory, START + replay.GUARD_INTERVAL, 0)
             self.assertEqual(read_json(release)['active'], FIX)
