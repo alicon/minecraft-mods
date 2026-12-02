@@ -36,6 +36,8 @@ Open software incidents retain a scheduled QA follow-up after their first review
 
 The incident installer stages pinned revisions of the complete repository in a QA-owned Git store. Sol edits a disposable worktree of the incident's staged revision. The coordinator replays the submitted focused Python or Node regression on a clean worktree of that revision and on the candidate. A patch that fails at the expected assertion on the baseline and passes on the candidate earns a local PR handoff with a Git bundle, patch, exact commits, and test receipt. Astra reviews the patch in a separate read-only session. The handoff records native verification as pending until there is gameplay evidence for the candidate build. The incident worker prepares the handoff locally for the integrating QA agent.
 
+After the Bedrock server guest crosshair stall, the app can test a bounded reposition policy. The model receives the prior failure and proposes distances within the allowed range. If the model is unavailable, the app uses its own geometry. The app replaces just the reposition step in a copy of the exact failure bundle. The add-on and gameplay assertions stay byte-for-byte identical. The independent comparison requires the original failure on the same seed, a candidate pass, a second guest seed, and an owner-path check. The app can then update the Bedrock server lane's QA bundle. It restores the prior bundle if the same controller failure returns on two distinct seeds. Read plans, trial logs, and receipts under `MushroomQA/background-bedrock/canaries/`. This lane uses simulated players on the official Bedrock Dedicated Server.
+
 
 ## Mac Java test windows
 

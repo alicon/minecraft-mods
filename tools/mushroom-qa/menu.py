@@ -56,7 +56,9 @@ def qa_loop(home, agents, action="snapshot"):
     running = inspect_job(QA_JOB) is True and observed and time.time() - observed < 60
     label = 'Running' if running else 'Starting'
     if not enabled:
-        label = 'Finishing current QA work' if running and report.get('workers', {}).get('agent') else 'Paused'
+        workers = report.get('workers', {})
+        draining = running and any(worker for phase, worker in workers.items() if phase != 'coordinator')
+        label = 'Finishing current QA work' if draining else 'Paused'
     return {'available': True, 'enabled': enabled, 'status_label': label}
 
 

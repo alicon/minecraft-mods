@@ -18,6 +18,7 @@ LABEL = 'com.alicon.mushroom-qa-supervisor'
 PHASES = {
     'coordinator': 'supervisor.py',
     'agent': 'incident_worker.py',
+    'bedrock_canary': 'bedrock_canary.py',
 }
 INTERVAL = 30
 MISSION = 'Keep finding gameplay bugs and verify improvements to the Minecraft QA harness.'
@@ -75,7 +76,9 @@ class Application:
                 for phase, module in PHASES.items():
                     if phase in self.children or now < self.due[phase]:
                         continue
-                    if phase == 'agent' and (paused or self.exits.get('coordinator', {}).get('code') != 0):
+                    if phase != 'coordinator' and (paused or self.exits.get('coordinator', {}).get('code') != 0):
+                        continue
+                    if phase == 'bedrock_canary' and not (self.meta / module).is_file():
                         continue
                     self.due[phase] = now + INTERVAL
                     try:
