@@ -70,8 +70,9 @@ def main():
     home.mkdir(parents=True, exist_ok=True)
     if inspect_job(INCIDENT_LABEL):
         raise RuntimeError('The current incident agent is still finishing its work.')
-    for name in ('application.py', 'supervisor.py', 'providers.py', 'assisted_watchdog.py',
-                 'incidents.py', 'incident_candidates.py', 'incident_worker.py', 'bedrock_canary.py'):
+    for name in ('java_feeding.py', 'providers.py', 'assisted_watchdog.py', 'incidents.py', 'supervisor.py',
+                 'incident_candidates.py', 'incident_worker.py', 'bedrock_canary.py', 'native_replay.py',
+                 'application.py'):
         install_file(home / name, Path(__file__).with_name(name).read_bytes())
     with tempfile.TemporaryDirectory(dir=home) as directory:
         executable = Path(directory) / 'quit-background-java'
@@ -80,7 +81,9 @@ def main():
         os.replace(executable, home / executable.name)
     contract = Path(__file__).resolve().parents[1] / 'mushroom-multiverse/control.py'
     install_file(home / 'control.py', contract.read_bytes())
-    stage_sources(home, Path(__file__).resolve().parents[2])
+    repo = Path(__file__).resolve().parents[2]
+    install_file(home / 'native-java-launcher.sh', (repo / 'scripts/run-mushroom-java-survival.sh').read_bytes())
+    stage_sources(home, repo)
     config = home / 'config.json'
     if not config.exists():
         write_json(config, {'carbon_model': 'gemini-4-carbon-medium', 'adapters': {}})

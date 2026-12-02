@@ -55,6 +55,18 @@ The incident installer stages pinned revisions of the complete repository in a Q
 
 After the Bedrock server guest crosshair stall, the app can test a bounded reposition policy. The model receives the prior failure and proposes distances within the allowed range. If the model is unavailable, the app uses its own geometry. The app replaces just the reposition step in a copy of the exact failure bundle. The add-on and gameplay assertions stay byte-for-byte identical. The independent comparison requires the original failure on the same seed, a candidate pass, a second guest seed, and an owner-path check. The app can then update the Bedrock server lane's QA bundle. It restores the prior bundle if the same controller failure returns on two distinct seeds. Read plans, trial logs, and receipts under `MushroomQA/background-bedrock/canaries/`. This lane uses simulated players on the official Bedrock Dedicated Server.
 
+The Java feeding recipe uses the same staged rendered-client scenario on the
+pinned baseline and reviewed Git bundle. It permits changes to the two animal
+spawn offsets and an offline regression. The health, portion, owner-position,
+and chase assertions stay fixed. It reproduces the fixture failure on its
+recorded seed, requires a pass on that seed and a second seed, then selects the
+candidate for recurring Mac Java feeding checks. Two matching fixture failures
+on distinct seeds roll that selection back. Setup failures and product
+assertions have separate verdicts. Read the exact revision, fixture, launcher,
+and bridge digests in `meta-supervisor/native-evaluations/`, alongside the
+private native logs and selected feeding release. The regular Survival
+campaign and retail Bedrock device runners still choose their own builds.
+
 
 ## Mac Java test windows
 

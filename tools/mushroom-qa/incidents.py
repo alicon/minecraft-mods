@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import sqlite3
 
+import java_feeding
+
 START_TIMEOUT = 180
 NO_PROGRESS_TIMEOUT = 600
 REPEAT_WINDOW = 1800
@@ -48,6 +50,24 @@ def operator_step(reason):
 
 
 def report_events(home, now):
+    for report in (home / 'mac-java-reports').glob('expedition-survival.*/feeding-fixture-build'):
+        try:
+            at = int(report.with_name('game.log').stat().st_mtime)
+        except OSError:
+            continue
+        if not now - LOOKBACK <= at <= now:
+            continue
+        verdict = java_feeding.proof(report.parent)
+        if not verdict:
+            continue
+        passed = verdict['outcome'] == 'passed'
+        details = verdict.get('assertion') or 'The original Mushroom was healed using exactly one meal at camp'
+        yield {'key': f'Mac · Java|{verdict["run"]}|feeding', 'platform': 'Mac · Java',
+               'scenario': java_feeding.SCENARIO, 'run': verdict['run'], 'scope': 'scenario',
+               'at': at, 'status': verdict['outcome'], 'reason': details, 'transition': signature(details),
+               'proof': passed, 'native_trial': verdict,
+               'kind': 'Product assertion' if verdict.get('failure_kind') == 'gameplay' else 'Harness transition',
+               'report': str(report.relative_to(home)), 'steps': []}
     for platform, (directory, prefix, filename) in RUNNERS.items():
         for path in (home / directory).glob(f'{prefix}*/{filename}'):
             try:

@@ -1,0 +1,124 @@
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import java_feeding as feeding
+import native_replay as replay
+from incidents import report_events
+from supervisor import read_json, write_json
+
+OWNER = 'abcd1234-0000-0000-0000-0123456789ab'
+DOG = 'abcd1234-0000-0000-0000-0123456789cd'
+BASE, FIX, FIXTURE, PATCH = 'a' * 40, 'b' * 40, 'c' * 64, 'd' * 64
+INCIDENT = '3' * 16
+START = 1_800_000_000
+
+
+class NativeFeedingTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+
+    def report(self, log, name='expedition-survival.test'):
+        path = self.home / 'mac-java-reports' / name
+        path.mkdir(parents=True)
+        (path / 'campaign-launch').write_text('mode=staged\nstage=feeding\n')
+        (path / 'feeding-fixture-build').write_text(f'{BASE} {FIXTURE}\n')
+        (path / 'feeding-companion').write_text(DOG)
+        (path / 'status').write_text('finished')
+        (path / 'game.log').write_text(
+            f'Expedition Survival ready: seed=14721 world=Codex Expedition Survival owner={OWNER}\n{log}\n')
+        return path
+
+    def test_fixed_verifier_requires_matching_revision_seed_fixture_and_original_dog(self):
+        report = self.report(f'Expedition native feeding passed: dog={DOG} health=8.0 mutton=1\nBUILD SUCCESSFUL in 7s')
+        outcome = feeding.proof(report, revision=BASE, seed=14721, digest=FIXTURE, code=0)
+        self.assertEqual((outcome['outcome'], outcome['dog'], outcome['health']), ('passed', DOG, 8.0))
+        self.assertIsNone(feeding.proof(report, revision=FIX))
+        self.assertIsNone(feeding.proof(report, seed=3))
+        self.assertIsNone(feeding.proof(report, digest=PATCH))
+        (report / 'feeding-companion').write_text(OWNER)
+        self.assertIsNone(feeding.proof(report))
+
+    def test_reports_distinguish_fixture_failure_product_assertion_and_incomplete_log(self):
+        baseline = self.report(f'AssertionError: {feeding.CHASE_MISSING}\nBUILD FAILED in 3s')
+        game = self.report(f'AssertionError: {feeding.FAILED_ASSERTIONS[1]}\nBUILD FAILED in 3s',
+                           'expedition-survival.product')
+        self.report('BUILD FAILED in 5s', 'expedition-survival.setup')
+        reports = {row['run']: row for row in report_events(self.home, int((baseline / 'game.log').stat().st_mtime))}
+        self.assertEqual(set(reports), {baseline.name, game.name})
+        self.assertEqual(reports[baseline.name]['kind'], 'Harness transition')
+        self.assertEqual(reports[game.name]['kind'], 'Product assertion')
+        self.assertEqual(reports[baseline.name]['native_trial']['revision'], BASE)
+
+    def test_candidate_can_move_animals_without_rewriting_native_assertions(self):
+        baseline = b'dog.setPos(Vec3.atBottomCenterOf(camp.east(7)));\nsheep.setPos(Vec3.atBottomCenterOf(camp.east(12)));\nassertCondition();'
+        candidate = baseline.replace(b'east(7)', b'east(4)').replace(b'east(12)', b'east(7)')
+        self.assertEqual(feeding.offsets_only(baseline, candidate),
+                         {'baseline': [7, 12], 'candidate': [4, 7]})
+        with self.assertRaisesRegex(ValueError, 'bounded spawn offsets'):
+            feeding.offsets_only(baseline, candidate.replace(b'assertCondition', b'forceSuccess'))
+        with self.assertRaisesRegex(ValueError, 'bounded spawn offsets'):
+            feeding.offsets_only(baseline, candidate.replace(b'east(7)', b'east(10)'))
+
+
+class NativeStateTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.meta = self.home / 'meta-supervisor'
+        self.directory = self.meta / 'native-evaluations'
+        self.path = self.directory / f'{INCIDENT}-{FIX}' / 'evaluation.json'
+        self.path.parent.mkdir(parents=True)
+        self.proposal = self.meta / 'incident-receipts' / (INCIDENT + '.pr.json')
+        self.proposal.parent.mkdir()
+        write_json(self.proposal, {'base_revision': BASE, 'candidate_revision': FIX, 'patch_sha256': PATCH,
+                   'branch': f'codex/qa-incident-{INCIDENT}', 'review': {'decision': 'ready_for_native'}})
+        self.state = {'recipe': feeding.RECIPE, 'state': 'queued', 'seed': 14721,
+                      'baseline': BASE, 'candidate': FIX, 'incident': INCIDENT, 'patch_sha256': PATCH, 'trials': {}}
+        self.identity = {'owner': OWNER, 'bridge_sha256': PATCH, 'launcher_sha256': FIXTURE}
+
+    def execute(self, run, now):
+        replay.step(self.home, self.meta, self.proposal, self.state, self.path, now, 0, run=run)
+        self.state = read_json(self.path)
+
+    def test_comparison_recovers_from_runner_failure_and_promotes_after_guard(self):
+        def red(_home, _meta, _proposal, _job, stage, _folder, _lease, guard_seed=None):
+            self.assertEqual((stage, guard_seed), ('baseline', None))
+            return dict(self.identity, outcome='failed', failure_kind='fixture', assertion=feeding.CHASE_MISSING)
+        def green(_home, _meta, _proposal, _job, stage, _folder, _lease, guard_seed=None):
+            self.assertEqual(guard_seed, 14722 if stage == 'guard' else None)
+            return dict(self.identity, outcome='passed')
+        self.execute(lambda *args, **kwargs: None, START)
+        self.assertEqual(self.state['state'], 'waiting')
+        self.assertFalse(self.state['trials'])
+        self.execute(red, START + 300)
+        self.execute(green, START + 360)
+        self.assertEqual(self.state['state'], 'comparing')
+        self.execute(green, START + 420)
+        self.assertEqual(list(self.state['trials']), ['baseline', 'candidate', 'guard'])
+        self.assertEqual(self.state['state'], 'promoted')
+        release = read_json(self.directory / 'java-feeding-release.json')
+        self.assertEqual(release['active'], FIX)
+
+    def test_only_recent_observed_regressions_on_two_seeds_roll_back_the_release(self):
+        write_json(self.path, dict(self.state, state='promoted', monitored_at=START))
+        write_json(self.path.with_name(self.proposal.name), read_json(self.proposal))
+        release = self.directory / 'java-feeding-release.json'
+        write_json(release, {'active': FIX, 'previous': BASE, 'job': str(self.path.relative_to(self.home))})
+        def regression(_home, _meta, _proposal, _job, stage, _folder, _lease, guard_seed=None):
+            self.assertEqual(stage, 'monitor')
+            return {'seed': guard_seed, 'outcome': 'failed', 'failure_kind': 'fixture'}
+        with patch.object(replay, 'run_variant', side_effect=regression):
+            replay.monitor(self.home, self.meta, self.directory, START + replay.GUARD_INTERVAL, 0)
+            self.assertEqual(read_json(release)['active'], FIX)
+            replay.monitor(self.home, self.meta, self.directory, START + 2 * replay.GUARD_INTERVAL, 0)
+        self.assertEqual(read_json(release)['active'], BASE)
+        self.assertEqual(read_json(self.path)['state'], 'rolled_back')
+
+
+if __name__ == '__main__':
+    unittest.main()

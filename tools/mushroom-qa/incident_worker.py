@@ -250,6 +250,14 @@ def try_candidate(home, item, plan, path, *, activity=None, probe=None):
         f'Astra recommendation: {json.dumps(plan)}\nEvidence: {excerpt}\n'
         f'Focused evidence: {json.dumps(probe or {})}'
     )
+    native = item.get('latest', {}).get('native_trial') or {}
+    if native.get('recipe') == 'java-feeding-v1' and native.get('failure_kind') == 'fixture':
+        prompt += (
+            '\nThe app can replay this exact Java failure. Change only the two eastward spawn offsets in '
+            'ExpeditionFeedingClientScenario.java, plus the offline regression. Keep all setup, timing and '
+            'native assertions fixed. Keep the dog at least two blocks east of camp and the sheep farther '
+            'east than the dog, within eight blocks of camp. The model cannot set native verdicts.'
+        )
     config = read_packet(home / 'meta-supervisor/config.json')
     model = config.get('implementation_model', 'gpt-6.2-sol')
     cli = config.get('codex_path', CODEX_APP)
@@ -387,7 +395,20 @@ def follow_up(home, meta, snapshot, item, shape, path, now, reviewer, activity, 
                 return
             previous['next_action'] = 'Revise the proposed patch. ' + review['reason']
         elif review.get('decision') == 'ready_for_native':
-            previous['next_action'] = 'Stage the exact candidate for native verification. ' + review['native_check']
+            trial = meta / 'native-evaluations' / (item['id'] + '-' + candidate['handoff']['candidate_revision'])
+            evaluation = read_packet(trial / 'evaluation.json')
+            native_status = evaluation.get('state')
+            if native_status:
+                previous['native_evaluation'] = {
+                    'state': native_status, 'receipt': str((trial / 'evaluation.json').relative_to(home)),
+                    'next_check_at': evaluation.get('retry_at'),
+                }
+            previous['next_action'] = (
+                'The app is comparing the pinned native variants.'
+                if native_status in {'queued', 'comparing', 'waiting'}
+                else 'Native verification ' + native_status.replace('_', ' ') + '.'
+                if native_status else 'Stage the exact candidate for native verification. ' + review['native_check']
+            )
     if queue_windows_reproduction(home, item):
         activity.log('Queued one replay of the original server case, seed, and bundle')
     probe = software_probe(home, item)

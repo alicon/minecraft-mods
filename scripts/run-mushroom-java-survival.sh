@@ -60,7 +60,14 @@ fi
 mkdir -p build/playtest-reports
 expedition_reports=$(pwd -P)/build/playtest-reports
 expedition_qa_home="$HOME/Library/Application Support/MushroomQA"
-if [ "$(uname -s)" = Darwin ] && [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" != 1 ] &&
+if [ -n "${MUSHROOM_EXPEDITION_REPORT_ROOT:-}" ]; then
+  case "$MUSHROOM_EXPEDITION_REPORT_ROOT" in
+    /*) expedition_reports="$MUSHROOM_EXPEDITION_REPORT_ROOT" ;;
+    *) echo "The expedition report root must be an absolute path." >&2; exit 2 ;;
+  esac
+  mkdir -p "$expedition_reports"
+  expedition_report=$(mktemp -d "$expedition_reports/expedition-survival.XXXXXX")
+elif [ "$(uname -s)" = Darwin ] && [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" != 1 ] &&
   [ -d "$expedition_qa_home/multiverse" ]; then
   # A background sampler may be unable to traverse a checkout in Documents.
   mkdir -p "$expedition_qa_home/mac-java-reports"
@@ -86,9 +93,16 @@ if [ ! -f "$expedition_report/source-build.txt" ] && git rev-parse --is-inside-w
 fi
 if [ "$MUSHROOM_EXPEDITION_STAGE" = feeding ]; then
   feeding_fixture=mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionFeedingClientScenario.java
-  if git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+  feeding_revision=
+  case "$expedition_archive_revision" in
+    ''|*[!0-9a-f]*) ;;
+    *) feeding_revision=$expedition_archive_revision ;;
+  esac
+  if [ -z "$feeding_revision" ] && git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
     && [ -z "$(git status --porcelain -- "$feeding_fixture")" ]; then
     feeding_revision=$(git rev-parse HEAD)
+  fi
+  if [ -n "$feeding_revision" ]; then
     feeding_digest=$(shasum -a 256 "$feeding_fixture")
     printf '%s %s\n' "$feeding_revision" "${feeding_digest%% *}" > "$expedition_report/feeding-fixture-build"
   fi

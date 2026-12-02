@@ -33,7 +33,7 @@ def build_app(directory):
 
     icon = SOURCE.parents[1] / "mods/mushroom-the-yorkie/src/main/resources/assets/mushroom_yorkie/icon.png"
     shutil.copyfile(icon, resources / "Mushroom.png")
-    for name in ("menu.py", "supervisor.py", "assisted_watchdog.py", "incidents.py"):
+    for name in ("menu.py", "supervisor.py", "assisted_watchdog.py", "incidents.py", "java_feeding.py"):
         shutil.copyfile(SOURCE / name, resources / name)
     shutil.copyfile(SOURCE.parent / "mushroom-multiverse/control.py", resources / "control.py")
 

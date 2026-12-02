@@ -39,6 +39,7 @@ def stage_sources(home, repo):
     if not mirror.exists():
         git(sources, "init", "--bare", "--quiet", mirror.name)
     fallback = git(repo, "rev-parse", "--verify", "HEAD", text=True).stdout.strip()
+    git(mirror, "fetch", "--quiet", "--no-tags", str(repo), f"+{fallback}:refs/qa/installed-application")
     base_ref = default_remote_branch(repo)
     result = {}
     for platform, ref in SOURCE_REFS.items():
@@ -128,6 +129,10 @@ def produce_candidate(home, item, receipt, implement, log):
     ref = installed.get("ref_in_store")
     if not INCIDENT_ID.fullmatch(item["id"]):
         raise ValueError("Invalid incident ID")
+    native = item.get('latest', {}).get('native_trial') or {}
+    if native.get('recipe') == 'java-feeding-v1' and item["platform"] == "Mac · Java":
+        revision = native.get('revision', '')
+        ref = "refs/qa/installed-application"
     if not REVISION.fullmatch(revision) or not ref or not (sources / "repo.git").is_dir():
         return {"state": "candidate unavailable", "reason": "Pinned repository source is unavailable"}
     with tempfile.TemporaryDirectory(prefix="mushroom-incident-worktree-") as directory:
