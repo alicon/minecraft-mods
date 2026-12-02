@@ -12,9 +12,9 @@ NO_PROGRESS_TIMEOUT = 600
 REPEAT_WINDOW = 1800
 LOOKBACK = 7200
 RUNNERS = {
-    'Switch · Bedrock': ('switch-evidence', 'lane-result.json'),
-    'Mac · Bedrock': ('mac-bedrock/evidence', 'mac-bedrock-result.json'),
-    'Windows · Bedrock server': ('background-bedrock/evidence', 'result.json'),
+    'Switch · Bedrock': ('switch-evidence', 'supervised-', 'lane-result.json'),
+    'Mac · Bedrock': ('mac-bedrock/evidence', 'mac-bedrock-', 'mac-bedrock-result.json'),
+    'Windows · Bedrock server': ('background-bedrock/evidence', 'bedrock-server-', 'result.json'),
 }
 
 
@@ -40,8 +40,8 @@ def signature(reason):
 
 
 def report_events(home, now):
-    for platform, (directory, filename) in RUNNERS.items():
-        for path in (home / directory).glob(f'*/{filename}'):
+    for platform, (directory, prefix, filename) in RUNNERS.items():
+        for path in (home / directory).glob(f'{prefix}*/{filename}'):
             try:
                 if path.stat().st_mtime < now - LOOKBACK:
                     continue
@@ -73,6 +73,9 @@ def report_events(home, now):
                 if proof:
                     yield dict(event, key=f'{platform}|{run}|passed')
                 continue
+            if platform == 'Switch · Bedrock' and 'worlds-after-save' in seen_steps and not cleanup:
+                yield dict(event, key=f'{platform}|{run}|saved', proof=True, proof_scope='cleanup',
+                           reason='Verified Save & Quit back to Worlds')
             rig = report.get('failure_scope') == 'rig'
             primary = reason.split(' Save & Quit verification also failed.')[0]
             yield dict(event, key=f'{platform}|{run}|primary',
@@ -100,8 +103,13 @@ def java_activity(home, now):
 
 
 def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
-    incidents = saved.get('incidents', {})
-    candidates = saved.get('candidates', {})
+    def belongs_to_runner(item):
+        event = item['latest']
+        runner = RUNNERS.get(event['platform'])
+        return not runner or not event.get('report') or event['run'].startswith(runner[1])
+
+    incidents = {key: item for key, item in saved.get('incidents', {}).items() if belongs_to_runner(item)}
+    candidates = {key: item for key, item in saved.get('candidates', {}).items() if belongs_to_runner(item)}
     seen = {key: at for key, at in saved.get('seen', {}).items() if at >= now - LOOKBACK}
     progress = saved.get('progress', {})
     events = list(report_events(home, now) if reports is None else reports)
@@ -173,6 +181,8 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
             def matches(item):
                 if item['platform'] != platform or event['at'] <= item['last_at']:
                     return False
+                if event.get('proof_scope'):
+                    return item['scope'] == event['proof_scope'] and item['scenario'] == scenario
                 if item['scope'] == 'lane':
                     return True
                 return not event.get('lane_proof') and (item['scope'] == 'rig' or item['scenario'] == scenario)

@@ -75,11 +75,11 @@ class IncidentsTest(unittest.TestCase):
             state = update_incidents(home, {}, {}, NOW, reports=[
                 outcome(SWITCH, 'r1', NOW - 10, scope='rig'), outcome(SWITCH, 'r2', NOW - 9, scope='rig'),
             ], java={})
-            path = home / 'switch-evidence/menu/lane-result.json'
+            path = home / 'switch-evidence/supervised-menu/lane-result.json'
             path.parent.mkdir(parents=True)
             from time import time
             actual = time()
-            path.write_text(json.dumps({'run': 'menu', 'status': 'passed', 'finished_utc': stamp(actual - 1),
+            path.write_text(json.dumps({'run': 'supervised-menu', 'status': 'passed', 'finished_utc': stamp(actual - 1),
                                         'steps': [{'name': 'worlds-after-save'}]}))
             state = update_incidents(home, state, {}, actual, java={})
             self.assertEqual(next(iter(state['incidents'].values()))['state'], 'open')

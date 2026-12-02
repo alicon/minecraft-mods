@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install the Minecraft QA supervisor under the current Mac login."""
 
+import hashlib
 import os
 from pathlib import Path
 import plistlib
@@ -9,6 +10,7 @@ import sys
 import tempfile
 
 from supervisor import QA_HOME, write_json
+from incident_worker import QA_SOURCES
 
 LABEL = 'com.alicon.mushroom-qa-supervisor'
 INCIDENT_LABEL = 'com.alicon.mushroom-qa-incidents'
@@ -35,6 +37,24 @@ def install_job(agents, home, label, script, log):
     subprocess.run(['/bin/launchctl', *command], timeout=15, check=True)
 
 
+def install_incident_sources(home):
+    sources = home / 'incident-sources'
+    sources.mkdir(exist_ok=True)
+    repo = Path(__file__).resolve().parent
+    revisions = {}
+    for platform, (ref, subtree, _) in QA_SOURCES.items():
+        commit = subprocess.run(['/usr/bin/git', '-C', str(repo), 'rev-parse', '--verify', ref],
+                                capture_output=True, text=True, timeout=8)
+        if commit.returncode:
+            continue
+        revision = commit.stdout.strip()
+        archive = subprocess.run(['/usr/bin/git', '-C', str(repo), 'archive', revision, '--', subtree],
+                                 capture_output=True, check=True, timeout=20).stdout
+        install_file(sources / (Path(subtree).name + '.tar'), archive)
+        revisions[platform] = {'revision': revision, 'sha256': hashlib.sha256(archive).hexdigest()}
+    write_json(sources / 'revisions.json', revisions)
+
+
 def main():
     home = QA_HOME / 'meta-supervisor'
     home.mkdir(parents=True, exist_ok=True)
@@ -47,11 +67,7 @@ def main():
         os.replace(executable, home / executable.name)
     contract = Path(__file__).resolve().parents[1] / 'mushroom-multiverse/control.py'
     install_file(home / 'control.py', contract.read_bytes())
-    repo = subprocess.run(['/usr/bin/git', '-C', str(Path(__file__).resolve().parent),
-                           'rev-parse', '--path-format=absolute', '--git-common-dir'],
-                          capture_output=True, text=True, timeout=8)
-    if repo.returncode == 0:
-        write_json(home / 'incident-source.json', {'repo': str(Path(repo.stdout.strip()).parent)})
+    install_incident_sources(home)
     config = home / 'config.json'
     if not config.exists():
         write_json(config, {'carbon_model': 'gemini-4-carbon-medium', 'adapters': {}})

@@ -81,7 +81,21 @@ def assess(home, item, replay_result):
         'and action set to retry_native or investigate. Choose retry_native only when a fresh ordinary '
         'run can prove the next transition. Never output shell commands. Evidence follows.\n' + packet
     )
-    provider, output = advise(home / 'meta-supervisor', 'incident', prompt, timeout=125)
+    images = []
+    for event in reversed(item['history'][-2:]):
+        if not event.get('report'):
+            continue
+        folder = (home / event['report']).resolve().parent
+        if home.resolve() not in folder.parents:
+            continue
+        names = [step['image'] for step in reversed(event.get('steps', [])) if step.get('image')]
+        for name in ['failure.jpg', *names, 'latest.jpg']:
+            image = (folder / name).resolve()
+            with suppress(OSError):
+                if image.parent == folder and image.is_file() and image.stat().st_size <= 2_000_000:
+                    images.append(image)
+                    break
+    provider, output = advise(home / 'meta-supervisor', 'incident', prompt, timeout=125, images=images)
     text = output.strip()
     if text.startswith('```'):
         text = '\n'.join(text.splitlines()[1:-1])
@@ -119,20 +133,22 @@ def native_recovery(item, snapshot, now):
 def try_candidate(home, item, plan, path):
     """Let QA test a harness candidate in a disposable checkout of the relevant runner."""
     source = QA_SOURCES.get(item['platform'])
-    installed = read_packet(home / 'meta-supervisor/incident-source.json')
-    if not source or not installed.get('repo') or item['kind'] != 'Harness transition':
+    source_home = home / 'meta-supervisor/incident-sources'
+    installed = read_packet(source_home / 'revisions.json').get(item['platform'])
+    if not source or not installed or item['kind'] != 'Harness transition':
         return {'state': 'native investigation', 'reason': 'This incident requires an owned native test'}
-    ref, subtree, dependency = source
-    repo = installed['repo']
+    _, subtree, dependency = source
+    revision = installed['revision']
+    archive = (source_home / (Path(subtree).name + '.tar')).read_bytes()
+    if hashlib.sha256(archive).hexdigest() != installed['sha256']:
+        return {'state': 'candidate deferred', 'reason': 'Wait for the staged runner source to finish updating'}
     with tempfile.TemporaryDirectory(prefix='mushroom-qa-candidate-') as working:
         root = Path(working).resolve()
         checkout = root / 'source'
         checkout.mkdir()
         def command(args, **kwargs):
             return subprocess.run(args, cwd=checkout, capture_output=True, timeout=60, **kwargs)
-        revision = command(['/usr/bin/git', '-C', repo, 'rev-parse', '--verify', ref], check=True).stdout.decode().strip()
-        archive = command(['/usr/bin/git', '-C', repo, 'archive', revision, '--', subtree], check=True)
-        command(['/usr/bin/tar', '-xf', '-'], input=archive.stdout, check=True)
+        command(['/usr/bin/tar', '-xf', '-'], input=archive, check=True)
         command(['/usr/bin/git', 'init', '-q'], check=True)
         command(['/usr/bin/git', 'add', '.'], check=True)
         command(['/usr/bin/git', '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Mushroom QA', '-c', 'user.email=qa@example.invalid',
@@ -181,7 +197,7 @@ def try_candidate(home, item, plan, path):
             return {'state': 'candidate failed', 'reason': 'Candidate did not pass the isolated runner tests'}
         baseline = root / 'baseline-with-regression'
         baseline.mkdir()
-        subprocess.run(['/usr/bin/tar', '-xf', '-'], cwd=baseline, input=archive.stdout,
+        subprocess.run(['/usr/bin/tar', '-xf', '-'], cwd=baseline, input=archive,
                        capture_output=True, check=True, timeout=30)
         for name in names:
             if Path(name).name.startswith('test_') and (checkout / name).is_file():
@@ -259,6 +275,9 @@ def run_once(home, now=None, *, reviewer=assess):
                     write_json(path, result)
                     try:
                         result['candidate'] = try_candidate(home, item, plan, path)
+                    except subprocess.CalledProcessError as error:
+                        result['candidate'] = {'state': 'candidate unavailable',
+                            'reason': f'Isolated {Path(error.cmd[0]).name} exited {error.returncode}'}
                     except (OSError, subprocess.SubprocessError, ValueError) as error:
                         result['candidate'] = {'state': 'candidate unavailable', 'reason': type(error).__name__}
                     if result['candidate']['state'] == 'candidate verified offline':

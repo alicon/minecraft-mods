@@ -19,6 +19,22 @@ SWITCH = "Switch · Bedrock"
 
 
 class TimelineTest(unittest.TestCase):
+    def test_incident_projection_keeps_native_proof_link_and_live_review_owner(self):
+        with TemporaryDirectory() as directory, connect(":memory:") as db, \
+                patch("timeline_data.time.time", return_value=NOW), patch("timeline_data.QA_HOME", Path(directory)):
+            db.executescript(SCHEMA)
+            status = Path(directory) / "meta-supervisor/status.json"
+            status.parent.mkdir()
+            put(db, "verified", "run", stamp(NOW - 12), SWITCH, "Verified native run", "Passed", "proof")
+            status.write_text(json.dumps({"incidents": [
+                {"id": "one", "platform": MAC, "state": "reviewing", "owner": "Astra"},
+                {"id": "two", "platform": SWITCH, "state": "resolved", "resolved_at": NOW - 12, "proof_run": "proof"},
+            ]}))
+            result = timeline_window(db)
+            self.assertEqual(result["incidents"][0]["owner"], "Astra")
+            self.assertEqual(result["incidents"][1]["record_id"], "verified")
+            self.assertEqual(timeline_window(db, focus=NOW - 15)["incidents"], [])
+
     def test_current_switch_block_and_retry_survive_stale_aggregate_supervision(self):
         with TemporaryDirectory() as directory, connect(":memory:") as db, \
                 patch("timeline_data.time.time", return_value=NOW), patch("timeline_data.QA_HOME", Path(directory)):

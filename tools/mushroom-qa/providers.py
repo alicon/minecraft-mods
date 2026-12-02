@@ -83,7 +83,7 @@ def run_provider(argv, output, takes_argument, prompt, workdir, timeout):
         return None, 'unavailable'
 
 
-def advise(home, kind, prompt, headings=(), *, timeout=125):
+def advise(home, kind, prompt, headings=(), *, timeout=125, images=()):
     home.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=home) as temporary:
         state_path = home / 'providers.json'
@@ -104,6 +104,8 @@ def advise(home, kind, prompt, headings=(), *, timeout=125):
                 if time.time() < read_json(state_path).get(name, {}).get('retry_at', 0):
                     continue
                 argv, output, takes_argument = available[name]
+                if images and name == 'codex-guidance' and argv[-1] == '-':
+                    argv = [*argv[:-1], *(part for path in images for part in ('--image', str(path))), '-']
                 answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout)
                 if not error and (not answer or not all(heading in answer.splitlines() for heading in headings)):
                     error = 'invalid_response'
