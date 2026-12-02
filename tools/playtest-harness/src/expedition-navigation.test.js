@@ -6238,6 +6238,34 @@ test('an uncertain feeding response does not spend another meal after the origin
   assert.equal(meals, 2);
 });
 
+test('a missing inventory sample after a successful feeding retries the read before offering more food', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const dog = { id: 22, uuid: 'original', health: 7, distance: 2, pos: [2, 64, 0] };
+  let meals = 2;
+  let uses = 0;
+  let readsAfterFeeding = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { onGround: true, position: { x: 0, y: 64, z: 0 }, crosshair: { id: dog.id } };
+      case 'get_entities': return { entities: [dog] };
+      case 'get_inventory':
+        if (uses && ++readsAfterFeeding === 1) return null;
+        return { mainHand: { id: 'minecraft:mutton' }, slots: [{ id: 'minecraft:mutton', count: meals }] };
+      case 'look': return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        uses++;
+        meals--;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await feedAdoptedDog(action, dog.uuid, [0, 64, 0], 3, { inPlace: true }), true);
+  assert.equal(uses, 1);
+  assert.equal(readsAfterFeeding, 2);
+  assert.equal(meals, 1);
+});
+
 test('a miner waits on the landing for the original dog to come into feeding reach', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', id: 22, health: 12, distance: 5.2, pos: [75.8, 36.7, 116.8] };

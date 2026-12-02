@@ -74,3 +74,40 @@ concurrency limits still govern the verification launch. The pool holds one
 vacancy while the app gathers a receipt and stages the next trial. When the
 app selects a release, the reservation covers its first Windows monitoring
 run. Other verdicts release the slot at the end of the comparison.
+
+Set `windows_side_quests` in `pool-config.json` to reserve Windows pool slots
+for repeating side quests. The plan includes `slots`, the pinned `revision`
+and archive `sha256`, a representative `seed`, the list of test `seeds`, and
+the native `stages`. The archive is the verified managed snapshot at
+`native-canaries\expedition-<revision>-<sha256>.zip`. Install
+`windows-side-quests.ps1` alongside the Mac pool supervisor.
+
+The pool fills those vacancies before adding expedition workers. During the
+transition, campaigns below the frontier can yield after their current saved
+attempt. Each side quest task keeps its own checkout and bridge, claims a
+scenario from the shared queue, and launches a fresh disposable save.
+Each task uses its own Gradle user home and LWJGL extraction directory so
+concurrent clients have independent build and native runtime files. The task
+retains scenario evidence and removes both generated caches after a normal exit.
+The Windows side workers use a shared launch schedule to space new client
+starts while each owns its assigned slot and continues its own scenario.
+Its per-task status and history record the current scenario, the seed, and
+the native result. `pool-state.json` reports assigned side quest slots and
+the subset currently in a ready client. A worker starting the next scenario
+and a managed expedition waiting to resume both hold their slots.
+
+
+Set `adaptive_trips` in the side-quest plan to generate longer, fresh Survival
+trips. The queue targets about 60 minutes of active play. Each trip earns its
+supplies and verifies its goal in the native client. It can expand from an
+Overworld camp and iron kit to a Nether round trip, fortress, or stronghold.
+Two recent measured completions let the scheduler change scope. Repeated
+gameplay failures reduce it. Startup failures do not change the estimate.
+Curated regression quests retain their separate five-pass limit.
+
+The per-run `side-quest-timing.json` records time in the world and estimated
+active play based on game input. Long gaps without game input, client build,
+world load, and post-run verification do not count toward the active target.
+The worker receipt records both clocks and Multiverse shows live active time,
+the rolling solve average and target. The average uses verified passes at
+the selected scope, or earlier trip measurements during calibration.

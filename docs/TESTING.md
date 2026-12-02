@@ -634,6 +634,33 @@ down to feed the injured Mushroom, retraces the stairs before starting the
 camp route, and brings the same dog back to the bed. The integrated server
 checks that his meal was consumed and that he recovered health.
 
+### Automatic Java side quests
+
+Each Windows pool worker requests a quest before launching its next disposable
+native client. Workers share a queue for the pinned mod and harness revision.
+A curated quest stops after five verified passes across the pool, even when its
+world seed varies. An in-flight run reserves a pass slot. A curated quest also
+leaves rotation after three failed attempts so the pool keeps exploring while
+the reports are investigated.
+
+When the curated queue is exhausted or its available slots are in use, the
+harness generates a fresh route. It also mixes generated routes into repeat
+runs. It chooses a world seed, an offset from spawn, an ordered sequence of
+bridges, rises, tunnels and turns, and either a meal or a stay-and-recall
+exercise. The official Java client's controller walks the route and interacts
+with Mushroom. The integrated server verifies the companion exercise and the
+same living dog at each dry checkpoint. The trail uses a disposable course in
+the seeded world. The terrain ideas came from Mojang's
+[Overworld exploration guide](https://www.minecraft.net/en-us/article/exploring-minecraft)
+and [Caves & Cliffs notes](https://feedback.minecraft.net/hc/en-us/articles/4415128577293-Minecraft-Java-Edition-1-18).
+
+The worker records each recipe as `side-quest-scenario.json` in the run report
+and the exact starting coordinates and route checkpoints in
+`scouted-trail-fixture.json`. To reproduce a generated run, set
+`MUSHROOM_EXPEDITION_STAGE=scouted-trail`, its recorded seed as
+`MUSHROOM_EXPEDITION_SEED`, and the recorded recipe JSON as
+`MUSHROOM_EXPEDITION_TRAIL` before calling the native Survival launcher.
+
 Set `MUSHROOM_EXPEDITION_STAGE=defense` with the same runner for the focused
 native companion protection scenario. The disposable world stages an injured
 Mushroom next to a spider beyond the player's melee reach and gives the owner

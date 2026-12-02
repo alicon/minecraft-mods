@@ -300,6 +300,28 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual((quest["kind"],quest["objective"],quest["percent"]), ("main","Scout a portal approach.",None))
         self.assertEqual(worker_quest({"campaign_mode":"restore"})["kind"],"unknown")
 
+    def test_loading_side_run_reports_the_workers_previous_native_result(self):
+        result = {"passed": 7, "outcome": "passed", "at": NOW - 12, "stage": "camp-return"}
+        row = {"status": "starting", "quest_source": {"launch": {"stage": "feeding"}, "rotation": result}}
+        quest = worker_quest(row)
+        self.assertEqual(quest["kind"], "side")
+        self.assertEqual(quest["rotation"], {"passed": 7, "outcome": "passed", "at": NOW - 12,
+                                             "scenario": "Bring Mushroom back to the camp bed"})
+        row["quest_source"]["launch"]["stage"] = "expedition"
+        self.assertNotIn("rotation", worker_quest(row))
+
+    def test_side_run_reports_solve_pace_before_the_first_pass(self):
+        pace = {"target_seconds": 3600, "solve_samples": 0, "avg_solve_seconds": None, "active_seconds": 840}
+        row = {"status": "ready", "quest_source": {"launch": {"stage": "iron"}, "pace": pace}}
+        self.assertEqual(worker_quest(row)["pace"], pace)
+        row["quest_source"]["launch"]["stage"] = "expedition"
+        self.assertNotIn("pace", worker_quest(row))
+
+    def test_side_run_ignores_incomplete_rotation_receipts(self):
+        row = {"status": "starting", "quest_source": {"launch": {"stage": "feeding"},
+              "rotation": {"passed": 7, "outcome": None, "at": 0, "stage": "camp-return"}}}
+        self.assertNotIn("rotation", worker_quest(row))
+
     @patch("telemetry.urllib.request.build_opener")
     @patch("telemetry.switch_rig_locked", return_value=True)
     @patch("telemetry.switch_session")

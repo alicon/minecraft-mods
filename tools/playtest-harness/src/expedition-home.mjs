@@ -1506,8 +1506,17 @@ async function tryDownhillFeedingStep(action, player, dog, rejectedSteps) {
   return true; // Feeding must re-observe after attempting to move, even if the step stalled.
 }
 
+async function readFeedingInventory(action) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const inventory = await action('get_inventory');
+    if (Array.isArray(inventory?.slots)) return inventory;
+    if (attempt < 2) await setTimeout(250);
+  }
+  throw new Error('Could not verify inventory during the feeding attempt');
+}
+
 export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlace = false, regroupTrail } = {}) {
-  let startingStock = await action('get_inventory');
+  let startingStock = await readFeedingInventory(action);
   let offered = DOG_FOOD.find(item => count(startingStock, item));
   if (!offered) return false;
   if (regroupTrail && !inPlace) {
@@ -1520,7 +1529,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
     const arrived = await action('observe');
     if (!arrived?.inWorld || arrived.dead) return false;
     bed = feet(arrived);
-    startingStock = await action('get_inventory');
+    startingStock = await readFeedingInventory(action);
     offered = DOG_FOOD.find(item => count(startingStock, item));
     if (!offered) return false;
   }
@@ -1538,7 +1547,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
     const observed = await action('get_entities', { type: DOG, radius: FEEDING_SEARCH_RADIUS });
     const dog = observed?.entities.find(entity => entity.uuid === uuid && entity.health !== 0);
     if (dog?.distance <= 4.4) {
-      const inventory = await action('get_inventory');
+      const inventory = await readFeedingInventory(action);
       const meal = DOG_FOOD.find(item => count(inventory, item));
       if (!meal) return false;
       const mealCount = count(inventory, meal);
@@ -1548,7 +1557,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
       if (hit?.id === dog.id) {
         const fed = await action('interact_entity', { entityId: dog.id });
         await setTimeout(350);
-        const remaining = count(await action('get_inventory'), meal);
+        const remaining = count(await readFeedingInventory(action), meal);
         if (remaining === mealCount - 1) {
           if (fed?.success) return true;
           // A missing bridge reply can arrive after the interaction took effect.

@@ -12,6 +12,115 @@ import pool_supervisor as pool
 
 
 class PoolSupervisorTest(unittest.TestCase):
+    def test_windows_vacancies_fill_the_side_quest_quota_before_campaigns(self):
+        revision, digest = "a" * 40, "b" * 64
+        plan = {"revision": revision, "sha256": digest, "slots": 4, "seed": 14723,
+                "stages": ["feeding", "camp-return", "quarry-care", "quarry-wake", "quarry-iron"],
+                "seeds": [14723, 14724]}
+        win = {"free_gib": 20, "commit_headroom_gib": 24, "latest_revision": "20feb65",
+               "active_count": 4, "starting_count": 0, "next_port": 28900,
+               "side_quests": [{"playing": True}, {"playing": False}]}
+        mac = {"avail_gib": 20, "memory_pressure": 1, "active_count": 2, "starting_count": 0,
+               "latest_revision": "20feb65"}
+        config = {"windows_target_active": 6, "windows_side_quests": plan}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(pool, BEAST_DIR=root, LOCK_PATH=root / "lock", STATE_PATH=root / "state",
+                                HISTORY_PATH=root / "ledger"), \
+                    patch.object(pool, "inspect_and_reap_mac", return_value=mac), \
+                    patch.object(pool, "inspect_and_reap_windows", return_value=win), \
+                    patch.object(pool, "load_config", return_value=config), \
+                    patch.object(pool, "refresh_windows_checkpoint"), \
+                    patch.object(pool, "spawn_windows_client", return_value={}) as spawn, redirect_stdout(io.StringIO()):
+                pool.main()
+                self.assertEqual([entry.args[2] for entry in spawn.call_args_list], [28900, 28901])
+                self.assertTrue(all(entry.kwargs["side_quests"] == plan for entry in spawn.call_args_list))
+                spawn.reset_mock()
+                win["side_quests"] = [{"playing": True}] * 4
+                pool.main()
+                self.assertEqual([entry.args[0] for entry in spawn.call_args_list], ["20feb65", "20feb65"])
+                self.assertTrue(all("side_quests" not in entry.kwargs for entry in spawn.call_args_list))
+
+    def test_side_quest_rollout_waits_for_each_replacement_to_pass(self):
+        plan = {"revision": "a" * 40, "slots": 2}
+        older = [{"port": port, "progress": {"revision": "b" * 40, "passed": 12}}
+                 for port in (29159, 29160)]
+        with patch.object(pool.subprocess, "run") as remote:
+            pool.advance_windows_side_quest_rotation(plan, older)
+            self.assertIn("MushroomQA-Pool-29159", remote.call_args.kwargs["input"])
+            remote.reset_mock()
+            pool.advance_windows_side_quest_rotation(plan, [{**older[0], "draining": True}, older[1]])
+            pool.advance_windows_side_quest_rotation(plan, older[1:])
+            replacement = {"port": 29161, "progress": {"revision": plan["revision"], "passed": 0}}
+            pool.advance_windows_side_quest_rotation(plan, [older[1], replacement])
+            remote.assert_not_called()
+            replacement["progress"]["passed"] = 1
+            pool.advance_windows_side_quest_rotation(plan, [older[1], replacement])
+            self.assertIn("MushroomQA-Pool-29160", remote.call_args.kwargs["input"])
+            remote.reset_mock()
+            replacement["progress"].update(passed=0, active_seconds=60)
+            pool.advance_windows_side_quest_rotation({**plan, "adaptive_trips": True}, [older[1], replacement])
+            self.assertIn("MushroomQA-Pool-29160", remote.call_args.kwargs["input"])
+
+    def test_side_quest_yield_retries_the_same_campaign_before_counting_it(self):
+        plan = {"revision": "a" * 40, "sha256": "b" * 64, "seed": 14723}
+        campaign = {"worker": "expedition-20feb65-client-28900", "run": "run", "rank": 0}
+        win = {"live_scheduled_ports": [28900], "side_quest_yieldable": [campaign]}
+        ledger = {}
+        with patch.object(pool, "save_ledger"), \
+                patch.object(pool, "request_windows_campaign_yield", side_effect=[False, True]) as yield_run, \
+                patch.object(pool.time, "time", side_effect=[0, 30, 121, 350]):
+            for _ in range(4):
+                pool.reserve_windows_side_quest_vacancy(plan, ledger, win, 1)
+        self.assertEqual(len(yield_run.call_args_list), 2)
+        self.assertEqual(yield_run.call_args_list[0], yield_run.call_args_list[1])
+        self.assertTrue(ledger["windows_side_quest_yield"][campaign["worker"]]["acknowledged"])
+
+    def test_warm_side_quest_workers_do_not_block_a_new_slot(self):
+        plan = {"revision": "a" * 40, "sha256": "b" * 64, "slots": 4, "seed": 14723,
+                "stages": ["feeding"], "seeds": [14723]}
+        win = {"free_gib": 12, "commit_headroom_gib": 16, "latest_revision": "20feb65",
+               "active_count": 2, "starting_count": 3, "next_port": 28900,
+               "side_quests": [{"playing": False, "progress": {"passed": 1}}] * 3}
+        cfg = {"windows_target_active": 6, "windows_max_starting": 3, "windows_side_quests": plan}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(pool, BEAST_DIR=root, LOCK_PATH=root / "lock", STATE_PATH=root / "state",
+                                HISTORY_PATH=root / "ledger"), \
+                    patch.object(pool, "inspect_and_reap_mac", return_value={}), \
+                    patch.object(pool, "inspect_and_reap_windows", return_value=win), \
+                    patch.object(pool, "load_config", return_value=cfg), \
+                    patch.object(pool, "refresh_windows_checkpoint"), \
+                    patch.object(pool, "spawn_windows_client", return_value={}) as spawn, redirect_stdout(io.StringIO()):
+                pool.main()
+                spawn.assert_called_once_with("a" * 40, "rules", 28900, 14723,
+                                              feeding_snapshot="b" * 64, managed_feeding=True, side_quests=plan)
+
+    def test_a_managed_campaign_awaiting_recovery_keeps_its_slot(self):
+        plan = {"revision": "a" * 40, "sha256": "b" * 64, "slots": 4, "seed": 14723,
+                "stages": ["feeding"], "seeds": [14723]}
+        win = {"free_gib": 12, "commit_headroom_gib": 16, "latest_revision": "20feb65",
+               "active_count": 1, "starting_count": 4, "pool_held_count": 1,
+               "side_quests": [{"playing": False, "progress": {"passed": 5}}] * 4}
+        mac = {"avail_gib": 20, "memory_pressure": 1, "latest_revision": "20feb65",
+               "active_count": 2, "external_active_count": 1, "starting_count": 0, "pool_held_count": 1}
+        cfg = {"windows_target_active": 6, "windows_side_quests": plan}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(pool, BEAST_DIR=root, LOCK_PATH=root / "lock", STATE_PATH=root / "state",
+                                HISTORY_PATH=root / "ledger"), \
+                    patch.object(pool, "inspect_and_reap_mac", return_value=mac), \
+                    patch.object(pool, "inspect_and_reap_windows", return_value=win), \
+                    patch.object(pool, "load_config", return_value=cfg), \
+                    patch.object(pool, "refresh_windows_checkpoint"), \
+                    patch.object(pool, "spawn_windows_client") as win_spawn, \
+                    patch.object(pool, "spawn_mac_client") as mac_spawn, redirect_stdout(io.StringIO()):
+                pool.main()
+                win_spawn.assert_not_called()
+                mac_spawn.assert_not_called()
+                state = json.loads((root / "state").read_text())
+                self.assertEqual(state["side_quest_allocation"]["in_flight"]["mac"], 2)
+
     def test_mac_supervisor_leaves_an_independent_native_replay_running(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -30,6 +139,7 @@ class PoolSupervisorTest(unittest.TestCase):
                 state = pool.inspect_and_reap_mac({})
             kill.assert_not_called()
             self.assertEqual(state["active_count"], 1)
+            self.assertEqual(state["external_active_count"], 1)
             self.assertEqual(state["reaped"], [])
 
     def test_mac_runner_requires_a_live_expedition_process_in_the_worker_checkout(self):
