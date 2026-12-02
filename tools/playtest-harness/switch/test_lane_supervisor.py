@@ -242,6 +242,9 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(Smoke.recover_controller(runner, CONTROLLER), DEAD)
         runner.control.press.assert_called_once_with("a")
 
+    def test_native_locating_server_screen_is_joining(self):
+        self.assertEqual(classify_screen("Generating World\nLocating server\nCancel"), "joining")
+
     def test_death_cleanup_opens_pause_without_respawning_the_owned_player(self):
         runner = Mock(report={})
         runner.wait.side_effect = [DEAD, "Game is paused\nSave & Quit"]

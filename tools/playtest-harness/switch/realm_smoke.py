@@ -141,7 +141,7 @@ def classify_screen(screen, name=""):
         return "dead"
     if any(contains(screen, label) for label in ("Disconnected from host", "Disconnected from Server")):
         return "disconnected"
-    if any(contains(screen, label) for label in ("Connecting to multiplayer game", "Loading resources")):
+    if any(contains(screen, label) for label in ("Connecting to multiplayer game", "Loading resources", "Locating server")):
         return "joining"
     if user_picker(screen):
         return "user_picker"
