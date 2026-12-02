@@ -18,6 +18,11 @@ RUNNERS = {
     'Mac · Bedrock': ('mac-bedrock/evidence', 'mac-bedrock-', 'mac-bedrock-result.json'),
     'Windows · Bedrock server': ('background-bedrock/evidence', 'bedrock-server-', 'result.json'),
 }
+SWITCH_COMPANION_CHECKPOINTS = {
+    'feed': {'mushroom-healed-after-feeding'},
+    'stay': {'mushroom-sits', 'mushroom-stays-while-owner-leaves', 'original-mushroom-follows-again'},
+    'rescue': {'mushroom-healed-after-feeding', 'mushroom-and-supplies-across-ice'},
+}
 
 
 def read_packet(path):
@@ -49,6 +54,25 @@ def operator_step(reason):
     return ''
 
 
+def switch_recovery_proof(report, steps):
+    if 'worlds-after-save' not in steps:
+        return False
+    case = report.get('companion_case')
+    if case is None:
+        return any(step.startswith(('movement-confirmed-', 'inventory-')) for step in steps)
+    required = SWITCH_COMPANION_CHECKPOINTS.get(case) if isinstance(case, str) else None
+    return (required is not None and required <= steps and report.get('disposable') is True
+            and report.get('platform') == 'Nintendo Switch'
+            and report.get('route') == 'disposable Bedrock Dedicated Server over LAN'
+            and bool(report.get('original_dog'))
+            and report.get('save_and_quit_verified') is True and not report.get('save_and_quit_error')
+            and report.get('server_stop_verified') is True)
+
+
+def evidence_seed(value):
+    return str(value) if re.fullmatch(r"-?\d+", str(value)) else None
+
+
 def report_events(home, now):
     standalone = (home / 'mac-java-reports').glob('expedition-survival.*/feeding-fixture-build')
     monitored = (home / 'meta-supervisor/native-evaluations').glob('*/monitor-*/reports/*/feeding-fixture-build')
@@ -56,6 +80,70 @@ def report_events(home, now):
     yield from feeding_events(home, now, monitored)
     yield from feeding_events(home, now, windows_monitor_reports(home), 'Windows · Java')
     yield from adapter_events(home, now)
+    yield from terminal_java_events(home, now)
+
+
+JAVA_RESULT = re.compile(r'^\[([^]]+)\] Result \| Run (?:held|stopped)\. (.+)$')
+JAVA_STAGE = re.compile(r'\bStage ([\w-]+), policy ')
+JAVA_REPORT = re.compile(r'expedition-survival\.(?:win-\d{8}-\d{6}-[a-f0-9]+|[A-Za-z0-9]+)')
+JAVA_TERMINAL_FAILURES = {'failed', 'launch_failed', 'error'}
+
+
+def log_tail(path, size=12_000):
+    try:
+        with path.open('rb') as contents:
+            contents.seek(max(0, path.stat().st_size - size))
+            return contents.read(size).decode('utf-8', 'replace')
+    except OSError:
+        return ''
+
+
+def terminal_java_events(home, now):
+    def event(platform, run, stage, lines, fallback_at, fallback_reason, report, revision):
+        failures = [match for line in lines if isinstance(line, str) and (match := JAVA_RESULT.match(line))]
+        at, reason = (timestamp(failures[-1][1]), failures[-1][2]) if failures else (fallback_at, fallback_reason)
+        if not reason or not now - LOOKBACK <= at <= now:
+            return
+        return {'key': f'{platform}|{run}|terminal', 'platform': platform, 'run': run,
+                'scenario': stage or 'Java client launch', 'scope': 'scenario', 'status': 'blocked',
+                'at': int(at), 'reason': reason[:550], 'transition': signature(reason), 'report': report,
+                'revision': revision, 'kind': 'Harness transition', 'steps': []}
+
+    folder = 'hourly-review/windows-checkpoint.json'
+    snapshot = read_packet(home / folder)
+    for row in snapshot.get('runs', []):
+        run = row.get('run') or ''
+        if not JAVA_REPORT.fullmatch(run) or not run.startswith('expedition-survival.win-'):
+            continue
+        if row.get('status') not in JAVA_TERMINAL_FAILURES:
+            continue
+        stage = JAVA_STAGE.search(row.get('controller') or '')
+        if proof := event('Windows · Java', run, stage[1] if stage else None, row.get('latest', []),
+                          timestamp(row.get('finished_utc')), row.get('terminal_reason'), folder, row.get('revision')):
+            yield proof
+
+    for report in (home / 'mac-java-reports').glob('expedition-survival.*'):
+        if not JAVA_REPORT.fullmatch(report.name) or (report / 'feeding-fixture-build').is_file():
+            continue
+        log = report / 'playtest.log'
+        try:
+            if log.stat().st_mtime < now - LOOKBACK:
+                continue
+        except OSError:
+            continue
+        lines = log_tail(log).splitlines()
+        finished = next((line for line in reversed(lines) if 'Verification | The native game test exited with code' in line), '')
+        if not finished:
+            continue
+        stage = re.search(r'^stage=([\w-]+)$', log_tail(report / 'campaign-launch', 500), re.M)
+        revision = re.search(r'^Revision ([0-9a-f]{7,40})', log_tail(report / 'source-build.txt', 500))
+        reason = next((line.strip() for line in reversed(log_tail(report / 'game.log').splitlines())
+                       if 'AssertionError:' in line and 'The Survival controller reported a failure' not in line),
+                      'The Java client exited unsuccessfully. See game.log.')
+        if proof := event('Mac · Java', report.name, stage[1] if stage else None, lines,
+                          timestamp(finished[1:].split(']', 1)[0]), reason,
+                          str(log.relative_to(home)), revision[1] if revision else None):
+            yield proof
 
 
 def windows_monitor_reports(home):
@@ -92,7 +180,8 @@ def feeding_events(home, now, reports, platform='Mac · Java'):
         yield {'key': f'{platform}|{verdict["run"]}|feeding', 'platform': platform,
                'scenario': java_feeding.SCENARIO, 'run': verdict['run'], 'scope': 'scenario',
                'at': at, 'status': verdict['outcome'], 'reason': details, 'transition': signature(details),
-               'proof': passed, 'native_trial': verdict,
+               'proof': passed, 'native_trial': verdict, 'seed': evidence_seed(verdict.get('seed')),
+               'check': java_feeding.SCENARIO,
                'kind': 'Product assertion' if verdict.get('failure_kind') == 'gameplay' else 'Harness transition',
                'report': str(report.resolve().relative_to(home.resolve())), 'steps': []}
 
@@ -122,9 +211,11 @@ def adapter_events(home, now):
             cleanup = str(report.get('save_and_quit_error') or '')[:350]
             seen_steps = {step['step'] for step in trace}
             # Switch recovery proof includes play, followed by return out of the tested world.
-            proof = (platform != 'Switch · Bedrock' or 'worlds-after-save' in seen_steps
-                     and any(step.startswith(('movement-confirmed-', 'inventory-')) for step in seen_steps))
+            proof = platform != 'Switch · Bedrock' or switch_recovery_proof(report, seen_steps)
+            seed = evidence_seed(report.get('variation_seed', report.get('seed')))
+            check = report.get('qa_check') or report.get('companion_case') or report.get('case')
             event = {'platform': platform, 'scenario': scenario, 'run': run, 'at': int(at), 'status': status,
+                     'seed': seed, 'check': check,
                      'reason': reason, 'report': str(path.relative_to(home)), 'steps': trace[-10:],
                      'proof': status == 'passed' and proof}
             if status == 'passed':
@@ -191,7 +282,10 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
                 'kind': 'Harness transition', 'reason': 'The test missed its deadline for verified native progress.',
                 'transition': 'native progress deadline', 'deadline': True})
     for key, entry in live.items():
-        if entry['state'] in {'attention', 'no_progress', 'stationary'}:
+        if entry['state'] == 'stationary':
+            # Telemetry only emits this state from current, qualified activity.
+            progress.pop(key, None)
+        elif entry['state'] in {'attention', 'no_progress'}:
             past = progress.setdefault(key, now)
             if now - past >= NO_PROGRESS_TIMEOUT:
                 events.append(dict(entry, key=f'{key}|deadline|{int(past)}', at=now, scenario=entry['run'],
@@ -208,9 +302,10 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
         key = f'{label}|no-native-play'
         active.add(key)
         java_play = any(entry['platform'] == label and entry['state'] == 'active' for entry in live.values())
+        java_wait = any(entry['platform'] == label and entry['state'] == 'stationary' for entry in live.values())
         native_play = (lane.get('gameplay') or {}).get('state') == 'active'
         passed = max((event['at'] for event in events if event['platform'] == label and event.get('proof')), default=0)
-        if java_play or native_play:
+        if java_play or java_wait or native_play:
             progress[key] = now
         elif passed:
             progress[key] = max(progress.get(key, 0), passed)
@@ -246,7 +341,13 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
                     return item['scope'] == event['proof_scope'] and item['scenario'] == scenario
                 if item['scope'] == 'lane':
                     return True
-                return not event.get('lane_proof') and (item['scope'] == 'rig' or item['scenario'] == scenario)
+                if event.get('lane_proof') or (item['scope'] != 'rig' and item['scenario'] != scenario):
+                    return False
+                latest = item['latest']
+                if item['kind'] == 'Product assertion' and latest.get('seed') is not None:
+                    return (evidence_seed(event.get('seed')) == evidence_seed(latest['seed'])
+                            and (not latest.get('check') or event.get('check') == latest['check']))
+                return True
             for item in incidents.values():
                 if item['state'] != 'resolved' and matches(item):
                     item.update(state='resolved', resolved_at=event['at'], verification=event,
@@ -255,7 +356,12 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
             continue
         fingerprint = '|'.join((platform, event['scope'], '' if event['scope'] == 'rig' else scenario,
                                 event['transition']))
-        item = next((item for item in incidents.values() if item['fingerprint'] == fingerprint
+        seeded_assertion = event['kind'] == 'Product assertion' and event.get('seed') is not None
+        if seeded_assertion:
+            fingerprint += '|' + str(event['seed'])
+        item = next((item for item in incidents.values() if (item['fingerprint'] == fingerprint or
+                     (seeded_assertion and item['fingerprint'] == fingerprint.rsplit('|', 1)[0]
+                      and evidence_seed(item['latest'].get('seed')) == evidence_seed(event.get('seed'))))
                      and item['state'] != 'resolved'), None)
         if item is None:
             item = candidates.get(fingerprint)
@@ -267,7 +373,7 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
         item['attempts'] += 1
         item['latest'] = event
         item['history'] = [*item['history'][-5:], event]
-        if item.get('id') or item['attempts'] >= 2 or event.get('deadline'):
+        if item.get('id') or item['attempts'] >= 2 or event.get('deadline') or seeded_assertion:
             if not item.get('id'):
                 incident_id = hashlib.sha256(f'{fingerprint}|{item["first_at"]}'.encode()).hexdigest()[:16]
                 item.update(id=incident_id, state='open', owner='QA supervisor',

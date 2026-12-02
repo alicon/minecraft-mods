@@ -615,13 +615,25 @@ test('field recovery changes an exhausted tactic and preserves the same world cl
   assert.deepEqual(next.fieldRecovery.lastSight, [8.4, 62, 11.2]);
   assert.deepEqual(next.fieldRecovery.failedZones, [[-13, 63, 42], [33, 63, -42]]);
   assert.equal(retoolOverworldCheckpoint(new Error('Sheep search ended before earning three matching wool blocks'),
-    next, player).fieldRecovery.attempts, 3);
+    next, player), null);
   assert.equal(retoolOverworldCheckpoint(new ExpeditionOwnerDeath('Died'), checkpoint, player), null);
   assert.equal(retoolOverworldCheckpoint(new Error('The launcher no longer owns this expedition'), checkpoint, player), null);
   assert.equal(retoolOverworldCheckpoint(new ExpeditionStall('Could not reach Mushroom'),
     { ...checkpoint, portalCasting: { prepared: { layer: 2 } } }, player), null);
   assert.equal(retoolOverworldCheckpoint(new ExpeditionStall('A Nether route failed'), checkpoint,
     { ...player, dimension: 'minecraft:the_nether' }), null);
+});
+
+test('a stalled advanced campaign retains its earned checkpoint and original companion', async () => {
+  const { ExpeditionStall, retoolOverworldCheckpoint } = await import('./expedition-checkpoint.mjs');
+  const checkpoint = { owner: 'Survival', stage: 'expedition', phase: 'iron', firstIronHome: true,
+    camp: { bed: [7, 64, 10] }, dog: 'original' };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', gameTime: 2_000,
+    position: { x: -12.2, y: 63, z: 42.9 } };
+  for (const earned of [{}, { earnedIronPickaxe: true }, { hasWaterBucket: true }, { phase: 'portal-site' }]) {
+    assert.equal(retoolOverworldCheckpoint(new ExpeditionStall('Could not reach Mushroom'),
+      { ...checkpoint, ...earned }, player), null);
+  }
 });
 
 test('a new search keeps the last observed position of the original dog only', async () => {

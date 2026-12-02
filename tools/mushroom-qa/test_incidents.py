@@ -89,7 +89,7 @@ class IncidentsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             lane = {WINDOWS: {'state': 'at_capacity'}}
-            busy = {f'{WINDOWS}|r': {'state': 'stationary', 'reason': 'In place', 'seen': NOW,
+            busy = {f'{WINDOWS}|r': {'state': 'no_progress', 'reason': 'In place', 'seen': NOW,
                                     'run': 'r', 'platform': WINDOWS}}
             state = update_incidents(home, {}, lane, NOW, reports=[], java=busy)
             self.assertFalse(state['incidents'])
@@ -98,6 +98,57 @@ class IncidentsTest(unittest.TestCase):
             busy[f'{WINDOWS}|r'].update(state='active', seen=NOW + 621)
             state = update_incidents(home, state, lane, NOW + 622, reports=[], java=busy)
             self.assertTrue(all(item['state'] == 'resolved' for item in state['incidents'].values()))
+
+    def test_fresh_qualified_shelter_wait_does_not_open_stall_incidents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            lane = {WINDOWS: {'state': 'at_capacity'}}
+            key = f'{WINDOWS}|r'
+            busy = {key: {'state': 'stationary', 'reason': 'Sheltering until it is safe to leave',
+                          'seen': NOW, 'run': 'r', 'platform': WINDOWS}}
+            state = update_incidents(home, {}, lane, NOW, reports=[], java=busy)
+            busy[key]['seen'] = NOW + 601
+            state = update_incidents(home, state, lane, NOW + 601, reports=[], java=busy)
+            self.assertFalse(state['incidents'])
+            busy[key].update(state='no_progress', seen=NOW + 602)
+            state = update_incidents(home, state, lane, NOW + 602, reports=[], java=busy)
+            busy[key]['seen'] = NOW + 1203
+            state = update_incidents(home, state, lane, NOW + 1203, reports=[], java=busy)
+            self.assertEqual({item['scope'] for item in state['incidents'].values()}, {'run', 'lane'})
+
+    def test_product_assertion_is_queued_and_requires_same_seed_to_clear(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            failure = {**outcome(MAC, 'broken', NOW - 1), 'seed': '44',
+                       'check': 'original-dog-heals', 'kind': 'Product assertion', 'status': 'failed'}
+            state = update_incidents(home, {}, {}, NOW, reports=[failure], java={})
+            item = next(iter(state['incidents'].values()))
+            self.assertEqual(item['state'], 'open')
+            unrelated = {**outcome(MAC, 'other-seed', NOW + 1, proof=True),
+                         'seed': '45', 'check': 'original-dog-heals'}
+            state = update_incidents(home, state, {}, NOW + 2, reports=[unrelated], java={})
+            self.assertEqual(next(iter(state['incidents'].values()))['state'], 'open')
+            matched = {**unrelated, 'key': 'same-seed', 'run': 'same-seed', 'seed': '44', 'at': NOW + 3}
+            state = update_incidents(home, state, {}, NOW + 4, reports=[matched], java={})
+            self.assertEqual(next(iter(state['incidents'].values()))['state'], 'resolved')
+
+    def test_finished_java_worker_preserves_short_lived_controller_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            rows = []
+            for n in range(2):
+                run = f'expedition-survival.win-20261202-12324{n}-abcdef12'
+                rows.append({'run': run, 'status': 'failed', 'revision': '1f510134',
+                             'controller': f'[{stamp(NOW - 50)}] Run | Started. Stage scouted-trail, policy rules.',
+                             'latest': [f'[{stamp(NOW - 4 + n)}] Result | Run stopped. Mushroom did not take the stay cue']})
+            snapshot = home / 'hourly-review/windows-checkpoint.json'
+            snapshot.parent.mkdir()
+            write_json(snapshot, {'observed_at_utc': stamp(NOW), 'runs': rows})
+            state = update_incidents(home, {}, {}, NOW, java={})
+            item = next(iter(state['incidents'].values()))
+            self.assertEqual((item['platform'], item['scenario'], item['kind'], item['attempts']),
+                             (WINDOWS, 'scouted-trail', 'Harness transition', 2))
+            self.assertEqual(item['latest']['reason'], 'Mushroom did not take the stay cue')
 
     def test_starting_heartbeat_does_not_reset_first_deadline(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -533,13 +533,13 @@ def import_background_scenario_reports(db):
         if not isinstance(result, dict) or result.get("platform") != lane or result.get("run") != path.parent.name:
             continue
         assignment = assignment_reference(db, result.get("assignment_id"), lane)
-        if not assignment or result.get("status") not in {"passed", "failed", "blocked"}:
+        if result.get("status") not in {"passed", "failed", "blocked"}:
             continue
         at = timestamp(result.get("observed_at"), file_time(path))
         title = clean(result.get("scenario"), 180)
         put(db, identity(path.parent.name, "background-scenario"), "evidence", at, "Bedrock server", title,
             clean(result.get("reason"), 800), path.parent.name, source_for("Bedrock server"),
-            meta={**assignment, "status": result["status"], "seed": result.get("seed"),
+            meta={**assignment, "status": result["status"], "case": result.get("case"), "seed": result.get("seed"),
                   "artifact": result.get("bundle_sha256"), "input": "Simulated Bedrock players"})
 
 
@@ -549,12 +549,12 @@ def import_mac_bedrock_reports(db):
              "reopened": "Reopened disposable save", "failure": "Last verified fixture screen"}
     for path in (QA / "mac-bedrock/evidence").glob("*/mac-bedrock-result.json"):
         report = read_json(path)
-        if not isinstance(report, dict) or report.get("status") not in {"passed", "blocked"}:
+        if not isinstance(report, dict) or report.get("status") not in {"passed", "blocked", "failed"}:
             continue
         run = report.get("run")
         if run != path.parent.name or not str(run).startswith("mac-bedrock-"):
             continue
-        if marked(db, str(path), "v1:" + modified([path])):
+        if marked(db, str(path), "v2:" + modified([path])):
             continue
         at = timestamp(report.get("observed_at"), file_time(path))
         began = at
@@ -567,7 +567,9 @@ def import_mac_bedrock_reports(db):
                     {"kind": "side", "objective": scenario})
         put(db, identity("run", run), "run", at, platform, scenario, body, run, source_for(platform),
             meta={"status": report["status"], "started": began})
-        put(db, identity(run, "result"), "evidence", at, platform, scenario, body, run, source_for(platform))
+        put(db, identity(run, "result"), "evidence", at, platform, scenario, body, run, source_for(platform),
+            meta={"status": report["status"], "seed": report.get("seed"),
+                  "fixture": report.get("fixture_sha256"), "input": report.get("input")})
         for name, caption in names.items():
             image = path.parent / (name + ".jpg")
             if image.is_file():

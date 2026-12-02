@@ -580,6 +580,39 @@ class PoolSupervisorTest(unittest.TestCase):
         self.assertEqual(chosen2["dir"], "lead-bucket")
         self.assertEqual((offset1, offset2), (0, 1))
 
+    def test_stalled_terrain_retires_across_hosts_builds_and_dog_ids(self):
+        bucket = {"dog": "replacement", "seed": "55", "phase": "iron",
+                  "earnedIronPickaxe": True, "hasWaterBucket": True, "dir": "bucket", "mtime": 10}
+        other = {**bucket, "dog": "other", "seed": "56", "dir": "other", "mtime": 1}
+        rows = [{"worker_id": f"windows-{i}", "dog": "original", "seed": "55",
+                 "milestone": "filled-bucket", "finished": True, "advanced": False,
+                 "gameplay_stalled": True} for i in range(5)]
+        ledger = {}
+        pool.harvest_windows_rewind_memory(ledger, rows)
+        pool.harvest_windows_rewind_memory(ledger, rows)
+        pool.harvest_windows_rewind_memory(ledger, [
+            {**rows[0], "worker_id": "startup-crash", "gameplay_stalled": False},
+            {**rows[0], "worker_id": "progress", "advanced": True},
+        ])
+        self.assertIsNotNone(pool.select_frontier_checkpoint([bucket], ledger, 3, "build-a")[0])
+        pool.harvest_windows_rewind_memory(ledger, [{**rows[0], "worker_id": "windows-last"}])
+        for tier in ("frontier", "any"):
+            self.assertEqual(pool.select_frontier_checkpoint([bucket], ledger, 3, "build-b", tier=tier), (None, 0))
+        earlier = {**bucket, "hasWaterBucket": False}
+        self.assertEqual(pool.select_frontier_checkpoint([earlier], ledger, 3, "build-b"), (None, 0))
+        choice, _ = pool.select_frontier_checkpoint([bucket, other], ledger, 3, "build-b")
+        self.assertEqual(choice["dir"], "other")
+        advanced = {**bucket, "phase": "portal-site"}
+        self.assertEqual(pool.select_frontier_checkpoint([advanced], ledger, 3, "build-b")[0]["milestone"],
+                         "portal-site")
+
+    def test_restore_tactic_index_does_not_reset_on_build_change(self):
+        bucket = {"dog": "original", "seed": "55", "phase": "iron", "earnedIronPickaxe": True,
+                  "hasWaterBucket": True, "dir": "bucket", "mtime": 10}
+        ledger = {}
+        self.assertEqual(pool.select_frontier_checkpoint([bucket], ledger, 3, "build-a")[1], 0)
+        self.assertEqual(pool.select_frontier_checkpoint([bucket], ledger, 3, "build-b")[1], 1)
+
     def test_frontier_sync_candidates_include_unseen_lineages_at_equal_top_rank(self):
         mac = [{"name": "cp-a", "dog": "dog-a", "phase": "iron", "earnedIronPickaxe": True,
                 "hasWaterBucket": True, "dir": "/mac/cp-a", "mtime": 10}]

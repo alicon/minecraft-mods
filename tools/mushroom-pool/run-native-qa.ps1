@@ -36,7 +36,7 @@ $jar = Join-Path $qa 'mc-agent-mcp-dev.jar'
 if ($BridgeJar) { $jar = $BridgeJar }
 $nativeLauncher = Join-Path $work 'scripts\run-mushroom-java-survival.ps1'
 if (Test-Path -LiteralPath $nativeLauncher) {
-    if (!$BridgeJar) { $jar = Join-Path $qa 'mc-agent-mcp-3285f04-sleep-dev.jar' }
+    if (!$BridgeJar) { $jar = Join-Path $qa 'mc-agent-mcp-stay-pose-dev.jar' }
     if ($Policy -eq 'rules') { Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue }
     & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $nativeLauncher -BridgeJar $jar
     exit $LASTEXITCODE

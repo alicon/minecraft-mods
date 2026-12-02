@@ -132,6 +132,21 @@ $reports = @(foreach ($work in Get-ChildItem $qa -Directory -Filter 'expedition-
     $runState = if (Test-Path (Join-Path $report.FullName 'retired-for-capacity')) { 'stopped' }
         elseif (Test-Path $status) { (Get-Content $status -Raw).Trim() }
         elseif ((Test-Path $clientExit) -or $terminalBuildFailure) { 'launch_failed' } else { 'starting' }
+    $terminal = $null
+    $finished = $null
+    if (!$includeTimeline -and !$liveTelemetryOnly -and $runState -in @('failed','launch_failed','error')) {
+        $evidence = Get-Item -LiteralPath $clientExit,$gameLog -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+        if ($evidence -and ($now - $evidence.LastWriteTimeUtc).TotalHours -lt 2) {
+            $finished = $evidence.LastWriteTimeUtc.ToString('o')
+            $assertion = Get-Content -LiteralPath $gameLog -Tail 100 -ErrorAction SilentlyContinue |
+                Where-Object { $_ -match 'AssertionError:' -and $_ -notmatch 'The Survival controller reported a failure' } |
+                Select-Object -Last 1
+            $terminal = if ($assertion) { $assertion.Substring(0, [Math]::Min(500, $assertion.Length)) }
+                elseif ($runState -eq 'launch_failed') { 'Java client exited before native gameplay started. See game.log.' }
+                else { 'The Java client exited unsuccessfully. See game.log.' }
+        }
+    }
     $frame = if ($includeTimeline -and $listeners.Contains($port) -and $null -ne $traceAge) {
         Get-TimelineCapture $report $traceAge $runState $log
     }
@@ -144,6 +159,8 @@ $reports = @(foreach ($work in Get-ChildItem $qa -Directory -Filter 'expedition-
         worker_running = $workerPorts.Contains($port)
         action_age_seconds = $traceAge
         status = $runState
+        finished_utc = $finished
+        terminal_reason = $terminal
         timeline_capture = $frame
         controller = $(if (Test-Path $log) { (Get-Content $log -Encoding utf8 -First 1).ToString() })
         latest = @(if (Test-Path $log) {

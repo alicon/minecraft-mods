@@ -776,6 +776,28 @@ class TimelineTest(unittest.TestCase):
                 self.assertEqual([(r[0], r[1]) for r in rows], [("evidence", "Mac · Bedrock"), ("run", "Mac · Bedrock")])
                 self.assertIn("Saved position verified", rows[0][2])
 
+    def test_import_retains_unassigned_server_and_failed_retail_receipts(self):
+        from ingest import import_background_scenario_reports
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            for runner, run, filename, platform in (
+                ("background-bedrock", "bedrock-server-test", "result.json", "Windows · Bedrock server"),
+                ("mac-bedrock", "mac-bedrock-20261201T230559000000Z", "mac-bedrock-result.json", "Mac · Bedrock"),
+            ):
+                path = root / runner / "evidence" / run / filename
+                path.parent.mkdir(parents=True)
+                path.write_text(json.dumps({"run": run, "platform": platform, "status": "failed",
+                                            "scenario": "Feed Mushroom", "reason": "No meal consumed", "seed": 42}))
+            with patch("ingest.QA", root), connect(str(root / "local.sqlite3")) as db:
+                db.executescript(SCHEMA)
+                for _ in range(2):
+                    import_background_scenario_reports(db)
+                    import_mac_bedrock_reports(db)
+                rows = db.execute("SELECT platform,meta FROM records WHERE kind='evidence' ORDER BY platform").fetchall()
+                self.assertEqual([(row[0], json.loads(row[1])["status"]) for row in rows],
+                                 [("Bedrock server", "failed"), ("Mac · Bedrock", "failed")])
+
     def test_dashboard_health_reconciles_live_rows_and_detects_stale_imports(self):
         from audit import connect
         from health import dashboard_health

@@ -72,7 +72,10 @@ export function isRewindableFailure(error, { inWorld = false, hasProgress = fals
 const RETOOLABLE_OVERWORLD = /^(?:Could not (?:collect (?:a reachable log|wool)|earn (?:a meal|enough reachable iron)|find (?:food|a safe way back|a dry way out while looking for sheep)|open the placed iron furnace|reach (?:a dry bank|and chop a tree)|swim to a verified dry bank)|Sheep search ended before earning three matching wool blocks|No native night sleep and adoption)/i;
 
 export function retoolOverworldCheckpoint(error, checkpoint, player, sighting) {
-  if (!checkpoint || checkpoint.portalCasting || !player?.inWorld || player.dead || player.dimension !== 'minecraft:overworld'
+  // Keep earned progression intact so the launcher can rewind its last verified save.
+  if (!checkpoint || milestoneRank(checkpoint) >= milestoneRank('iron-home') || checkpoint.portalCasting
+      || (checkpoint.fieldRecovery?.attempts ?? 0) >= 2
+      || !player?.inWorld || player.dead || player.dimension !== 'minecraft:overworld'
       || !player.position
       || ![player.gameTime, player.position.x, player.position.y, player.position.z].every(Number.isFinite)
       || !(error instanceof ExpeditionStall || RETOOLABLE_OVERWORLD.test(error?.message ?? ''))) return null;

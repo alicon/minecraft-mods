@@ -35,6 +35,7 @@ MILESTONE_RANKS = {
     "iron-home": 25,
     "iron-pickaxe": 28,
     "filled-bucket": 30,
+    "portal-casting": 32,
     "portal-site": 35,
     "nether": 40,
     "nether-returned": 50,
@@ -49,6 +50,7 @@ MILESTONE_RANKS = {
 
 
 FRONTIER_MIN_RANK = MILESTONE_RANKS["iron-pickaxe"]
+TERRAIN_STALL_LIMIT = 6
 
 def load_config():
     defaults = {
@@ -89,6 +91,8 @@ def save_ledger(ledger):
 
 def milestone_for_campaign(c):
     phase = str(c.get("phase") or "")
+    if c.get("portalCasting") and phase == "iron":
+        return "portal-casting"
     if phase == "iron" and c.get("hasWaterBucket") and c.get("earnedIronPickaxe"):
         return "filled-bucket"
     if phase == "iron" and c.get("earnedIronPickaxe") is True:
@@ -104,6 +108,7 @@ def checkpoint_milestone(manifest):
                 if isinstance(slot, dict)}
     return milestone_for_campaign({
         "phase": campaign.get("phase"),
+        "portalCasting": campaign.get("portalCasting"),
         "firstIronHome": bool(campaign.get("firstIronHome")),
         "earnedIronPickaxe": bool(campaign.get("earnedIronPickaxe")) or "minecraft:iron_pickaxe" in item_ids,
         "hasWaterBucket": bool(campaign.get("hasWaterBucket")) or "minecraft:water_bucket" in item_ids,
@@ -394,6 +399,7 @@ def inspect_and_reap_mac(cfg):
                     "seed": str(j["seed"]),
                     "dog": str(j["dog"]),
                     "phase": str(c.get("phase") or ""),
+                    "portalCasting": bool(c.get("portalCasting")),
                     "firstIronHome": bool(c.get("firstIronHome")),
                     "earnedIronPickaxe": bool(c.get("earnedIronPickaxe")) or "minecraft:iron_pickaxe" in item_ids,
                     "hasWaterBucket": bool(c.get("hasWaterBucket")) or "minecraft:water_bucket" in item_ids,
@@ -495,7 +501,9 @@ function Get-CampRank($restorePath) {{
         $c = $j.campaign
         $ids = @($j.inventory.slots | ForEach-Object {{ $_.id }})
         $ms = [string]$c.phase
-        if ($ms -eq 'iron') {{
+        if ($ms -eq 'iron' -and $c.portalCasting) {{
+            $ms = 'portal-casting'
+        }} elseif ($ms -eq 'iron') {{
             if ([bool]$c.earnedIronPickaxe -or ($ids -contains 'minecraft:iron_pickaxe')) {{
                 $ms = if ([bool]$c.hasWaterBucket -or ($ids -contains 'minecraft:water_bucket')) {{ 'filled-bucket' }} else {{ 'iron-pickaxe' }}
             }} elseif ([bool]$c.firstIronHome) {{
@@ -503,7 +511,7 @@ function Get-CampRank($restorePath) {{
             }}
         }}
         $dog = if ($j.dog) {{ $j.dog }} else {{ $c.dog }}
-        return @{{ ms=$ms; rank=[int]$milestoneRanks.$ms; dog=[string]$dog }}
+        return @{{ ms=$ms; rank=[int]$milestoneRanks.$ms; dog=[string]$dog; seed=[string]$j.seed }}
     }} catch {{
         return @{{ ms=''; rank=0; dog='' }}
     }}
@@ -616,6 +624,9 @@ foreach ($item in Get-ChildItem $qa -Directory -Filter 'expedition-*-client-*') 
                 finished_at = $report.LastWriteTimeUtc
                 worker_id = $item.Name
                 dog = $promoInfo.dog
+                seed = $promoInfo.seed
+                gameplay_stalled = ((Test-Path (Join-Path $report.FullName 'restored-checkpoint.json')) -and
+                    (Test-Path (Join-Path $report.FullName 'gameplay-stall')))
                 milestone = $promoInfo.ms
                 failed_zones = $zones
                 advanced = $adv
@@ -689,6 +700,7 @@ foreach ($cp in $cpPaths) {{
                 seed = [string]$j.seed
                 dog = [string]$j.dog
                 phase = [string]$c.phase
+                portalCasting = [bool]$c.portalCasting
                 firstIronHome = [bool]$c.firstIronHome
                 earnedIronPickaxe = ([bool]$c.earnedIronPickaxe -or $itemIds -contains 'minecraft:iron_pickaxe')
                 hasWaterBucket = ([bool]$c.hasWaterBucket -or $itemIds -contains 'minecraft:water_bucket')
@@ -898,6 +910,18 @@ def shared_failed_zones(ledger, promo_key):
     return list(entry.get("failedZones") or [])
 
 
+def terrain_key(seed, milestone):
+    return f"{seed}:{milestone}" if re.fullmatch(r"-?\d+", str(seed)) else None
+
+
+def record_terrain_stall(ledger, seed, milestone, worker_id):
+    key = terrain_key(seed, milestone)
+    if key and worker_id:
+        workers = ledger.setdefault("terrain_stalls", {}).setdefault(key, [])
+        if worker_id not in workers and len(workers) < TERRAIN_STALL_LIMIT:
+            workers.append(worker_id)
+
+
 def harvest_mac_rewind_memory(ledger, latest_rev=""):
     for client in MAC_POOL_ROOT.glob("mushroom-pool-*-client-*"):
         m = re.match(r"^mushroom-pool-([0-9a-f]{7,40})-client-(\d+)$", client.name)
@@ -927,6 +951,11 @@ def harvest_mac_rewind_memory(ledger, latest_rev=""):
                             advanced = True
                             break
                     finished = not mac_runner_is_live(client)
+                    if finished and not advanced and any(
+                        path.with_name("restored-checkpoint.json").is_file()
+                        for path in (client / "build/playtest-reports").glob("expedition-survival.*/gameplay-stall")
+                    ):
+                        record_terrain_stall(ledger, man.get("seed"), ms, client.name)
                     if zones or (finished and not advanced):
                         record_checkpoint_memory(
                             ledger, f"{dog}:{ms}",
@@ -945,6 +974,8 @@ def harvest_windows_rewind_memory(ledger, completed_promotions):
         zones = row.get("failed_zones") or []
         finished = bool(row.get("finished"))
         advanced = bool(row.get("advanced"))
+        if finished and not advanced and ms and row.get("gameplay_stalled"):
+            record_terrain_stall(ledger, row.get("seed"), ms, row.get("worker_id"))
         if dog and ms and (zones or (finished and not advanced)):
             record_checkpoint_memory(
                 ledger, f"{dog}:{ms}",
@@ -958,6 +989,13 @@ def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
                                excluded_keys=(), tier="any", demote_after=4):
     promotions = ledger.setdefault("promotions_by_revision", {}).setdefault(revision, {})
     memory = ledger.get("checkpoint_memory") or {}
+    terrain_stalls = ledger.get("terrain_stalls") or {}
+    retired = {}
+    for key, workers in terrain_stalls.items():
+        if len(workers) >= TERRAIN_STALL_LIMIT:
+            seed, _, milestone = key.partition(":")
+            retired[seed] = max(retired.get(seed, 0), MILESTONE_RANKS.get(milestone, 0))
+    dispatched = ledger.setdefault("terrain_dispatches", {})
     scored = []
     best_by_dog_ms = {}
     max_rank_by_dog = {}
@@ -977,7 +1015,7 @@ def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
     eligible_max_rank_by_dog = {}
     for cp in best_by_dog_ms.values():
         promo_key = f"{cp['dog']}:{cp['milestone']}"
-        if promo_key in excluded_keys:
+        if promo_key in excluded_keys or cp["rank"] <= retired.get(str(cp.get("seed")), 0):
             continue
         count = int(promotions.get(promo_key, 0))
         replay_limit = min(max_promos, 2) if cp["milestone"] in {"iron-home", "filled-bucket"} else max_promos
@@ -991,7 +1029,8 @@ def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
         if tier == "mid" and not (10 <= rank < FRONTIER_MIN_RANK):
             continue
         promo_key = f"{cp['dog']}:{cp['milestone']}"
-        if promo_key in excluded_keys:
+        key = terrain_key(cp.get("seed"), cp["milestone"])
+        if promo_key in excluded_keys or rank <= retired.get(str(cp.get("seed")), 0):
             continue
         count = int(promotions.get(promo_key, 0))
         replay_limit = min(max_promos, 2) if cp["milestone"] in {"iron-home", "filled-bucket"} else max_promos
@@ -1003,15 +1042,18 @@ def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
         if max_rank_by_dog.get(cp["dog"], 0) > rank:
             stalled = 0
         effective_rank = max(1, rank - (12 * (stalled // demote_after) if demote_after > 0 else 0))
-        score = (effective_rank, -count, cp["mtime"])
-        scored.append((score, promo_key, count, cp))
+        offset = max(count, dispatched.get(key, 0))
+        score = (effective_rank, -offset, cp["mtime"])
+        scored.append((score, promo_key, count, key, offset, cp))
 
     if not scored:
         return None, 0
     scored.sort(key=lambda item: item[0], reverse=True)
-    _, promo_key, count, chosen = scored[0]
+    _, promo_key, count, key, offset, chosen = scored[0]
     promotions[promo_key] = count + 1
-    return chosen, count
+    if key:
+        dispatched[key] = offset + 1
+    return chosen, offset
 
 
 def make_seed(tag):
@@ -1072,7 +1114,7 @@ def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt
         src_dir_escaped = promoted_cp["dir"].replace("'", "''")
         cp_name_escaped = promoted_cp["name"].replace("'", "''")
         seed_val = promoted_cp["seed"]
-        rewind_start = int(attempt_offset) * 2
+        rewind_start = int(attempt_offset) * 3
         prep_lines.extend([
             f"$srcCp = '{src_dir_escaped}'",
             f"$dstCp = Join-Path $work 'build\\playtest-reports\\promoted-seed\\{cp_name_escaped}'",
@@ -1533,7 +1575,7 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
                 old_mem = json.loads(mem_path.read_text(encoding="utf-8"))
                 if isinstance(old_mem.get("failedZones"), list):
                     failed_zones = dedupe_zones(failed_zones, old_mem["failedZones"])
-        rewind_start = int(attempt_offset) * 2
+        rewind_start = int(attempt_offset) * 3
         mem_path.write_text(
             json.dumps({"attempts": rewind_start, "failedZones": failed_zones}, separators=(",", ":")),
             encoding="utf-8",
@@ -1664,6 +1706,9 @@ def main():
         side_target = side_plan["slots"] if side_plan else 0
         main_live = win_in_flight - side_live
         main_target = win_target - side_target
+        # Keep a fresh independent expedition when there are multiple campaign slots.
+        if main_target > 1:
+            win_ratchet_target = min(win_ratchet_target, main_target - 1)
         if side_plan and not dispatch_paused and "inspection_error" not in win:
             advance_windows_side_quest_rotation(side_plan, side_quests)
             reserve_windows_side_quest_vacancy(side_plan, ledger, win, main_live - main_target)
@@ -1844,6 +1889,8 @@ def main():
             "mac": {k: v for k, v in mac.items() if k != "checkpoints"},
             "windows": {k: v for k, v in win.items() if k not in {"checkpoints", "completed_promotions"}},
             "synced_frontiers": synced,
+            "retired_terrain_count": sum(len(workers) >= TERRAIN_STALL_LIMIT
+                                         for workers in (ledger.get("terrain_stalls") or {}).values()),
             "checkpoint_pool_size": len(win_checkpoints) + len(mac_checkpoints),
             "frontier_checkpoint": top_ms,
             "launched": launched,

@@ -911,7 +911,6 @@ async function runExpedition(start, stage) {
 
 async function planFieldRecovery(error, checkpoint, stage) {
   if ((!sideTrip && stage !== 'expedition') || !checkpoint) return null;
-  if (sideTrip && (checkpoint.fieldRecovery?.attempts ?? 0) >= 2) return null;
   // Read the player directly. Companion defense may have interrupted the abandoned route.
   const start = await playerAction('observe');
   const next = retoolOverworldCheckpoint(error, checkpoint, start);
