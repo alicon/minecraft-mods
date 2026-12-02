@@ -328,6 +328,54 @@ test('portal scouting waits for the original dog before surveying an available f
   assert.deepEqual(result.frame.landing, [0, 0, 3]);
 });
 
+test('a restored portal runner returns to its seated dog before scouting', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const original = { uuid: 'original', id: 41, health: 12, pos: [0.5, 0, 12.2], sleeping: false };
+  const neighbor = { ...original, uuid: 'different-dog', id: 42 };
+  const track = Array.from({ length: 21 }, (_, z) => ({ x: 0, y: -1, z, b: 'minecraft:stone' }));
+  const ignition = { id: 'minecraft:flint_and_steel', slot: 0, count: 1 };
+  const uses = [];
+  let sitting = true;
+  let z = 4.5;
+  let crosshair;
+  const action = async (name, args) => {
+    const distance = Math.abs(original.pos[2] - z);
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, dimension: OVERWORLD,
+          position: { x: 0.5, y: 0, z }, crosshair };
+      case 'get_entities':
+        return { entities: [{ ...neighbor, sitting: true, distance: 1 },
+          ...(args.radius >= distance ? [{ ...original, sitting, distance }] : [])] };
+      case 'get_blocks':
+        return { cells: sitting ? track : portalCells('x').map(cell => ({ ...cell, z: cell.z + 9 })) };
+      case 'go_to':
+        assert.ok(sitting && args.pos[2] > z && args.pos[2] < original.pos[2], 'Approach the original dog on dry ground');
+        z = args.pos[2] + 0.5;
+        return { arrived: true, position: [0.5, 0, z] };
+      case 'look':
+        assert.equal(args.entityId, original.id);
+        crosshair = { id: original.id };
+        return {};
+      case 'get_inventory':
+        assert.ok(distance <= 4, 'Do not start the portal search while the original dog is sitting out of reach');
+        return { slots: [ignition] };
+      case 'select_slot':
+        assert.notEqual(args.slot, ignition.slot);
+        return {};
+      case 'interact_entity':
+        uses.push(args.entityId);
+        sitting = false;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  const result = await prepareNetherPortal(action, () => assert.fail('Already carrying ignition'), undefined,
+    { companionUuid: original.uuid });
+  assert.equal(result.lighter, ignition.id);
+  assert.deepEqual(uses, [original.id]);
+});
+
 for (const support of ['minecraft:stone', 'minecraft:water', undefined]) {
   test(`ruin scent follows Mushroom only when the observed lead is dry (${support ?? 'unknown'})`, async () => {
     const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');

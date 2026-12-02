@@ -199,6 +199,29 @@ export async function prepareNetherPortal(action, craft, camp, {
       const nearby = await action('get_entities', { type: DOG, radius: 24 });
       dog = nearby?.entities.find(entity => entity.uuid === companionUuid && entity.health > 0);
       if (dog) lastCompanion = dog.pos;
+      if (dog?.sitting === true && dog.sleeping === false) {
+        if (dog.distance <= 4 && await recallNearbySeatedCompanion(action, companionUuid)) {
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_recalled_seated_companion',
+            dog: companionUuid, from: here }));
+          continue;
+        }
+        if (player.onGround && !player.inWater && !player.onFire && player.health >= 14
+            && !player.threats?.some(threat => threat.distance <= 8)) {
+          const volume = await action('get_blocks', { center: here, size: [23, 15, 23], format: 'json' });
+          if (volume?.cells && !volume.stats?.unloadedChunks) {
+            visited.push(here);
+            const stayNear = { pos: dog.pos, distance: Math.max(4, dog.distance), avoidWaterShortcut: true };
+            if (await stepOut(action, player, visited, dog.pos, 'surface', rejectedSteps, undefined, undefined,
+              24, { volume, stayNear })) continue;
+            const shelter = shelterExitBeside(volume.cells, here);
+            if (shelter && !triedShelterDoors.has(String(shelter.door))) {
+              triedShelterDoors.add(String(shelter.door));
+              if (await leaveShelter(action, shelter)) continue;
+            }
+          }
+        }
+        throw new Error('Could not safely reach and recall the seated dog before portal scouting');
+      }
       if (dog?.health >= 9 && dog.distance > 3.5 && dog.distance <= 18 && !dog.sitting && !dog.sleeping
           && Math.abs(dog.pos[1] - player.position.y) <= 3
           && player.onGround && !player.inWater && !player.onFire && player.health >= 14
