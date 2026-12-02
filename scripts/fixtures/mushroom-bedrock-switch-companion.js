@@ -22,13 +22,14 @@ async function stage(player) {
   setupStep = "building deck";
   dimension.fillBlocks(new BlockVolume(from, to), "minecraft:air");
   dimension.fillBlocks(new BlockVolume(from, { ...to, y: Y - 1 }), "minecraft:grass_block");
-  if (CASE === "feed") {
+  if (FEEDS) {
+    // Keep Mushroom in reach while the client loads. The rescue route stays open behind the player.
     for (const side of [-1, 1]) {
       dimension.fillBlocks(new BlockVolume({ x: x, y: Y, z: z + side },
         { x: x + 3, y: Y, z: z + side }), "minecraft:oak_fence");
     }
     dimension.setBlockType({ x: x + 3, y: Y, z }, "minecraft:oak_fence");
-    dimension.setBlockType({ x: x - 1, y: Y, z }, "minecraft:oak_fence");
+    if (CASE === "feed") dimension.setBlockType({ x: x - 1, y: Y, z }, "minecraft:oak_fence");
   }
   if (CASE === "rescue") {
     dimension.fillBlocks(new BlockVolume({ x: x - 8, y: Y - 1, z: z - 1 },
