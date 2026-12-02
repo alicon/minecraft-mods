@@ -154,7 +154,7 @@ def focused_causeway(runner, crop):
     )
 
 
-def select_causeway(runner, check_pause, *, retry=False):
+def select_causeway(runner, check_pause, *, retry=False, join_progressed=None):
     # Loading and advertising the cloned world can outlast the initial
     # controller assignment. Recheck and recover at the point of selection.
     response = assert_idle(runner)
@@ -171,7 +171,8 @@ def select_causeway(runner, check_pause, *, retry=False):
         response = runner.wait(runner.worlds_screen, 7, "Worlds while looking for the disposable LAN listing")
         if focused_causeway(runner, crop):
             runner.record("disposable-lan-companion-selected", response)
-            runner.activate_world(lambda: focused_causeway(runner, crop), check_pause)
+            runner.activate_world(lambda: focused_causeway(runner, crop), check_pause,
+                                  join_progressed=join_progressed)
             return
         shutil.copy2(runner.current, navigation / f"{index:02}-before-{action}.jpg")
         runner.control.press(action, duration=.12)
@@ -198,15 +199,26 @@ def companion_state(log, check_pause, after=-1, *, prefix="MUSHROOM_CLIENT_PORTA
     raise Blocked("No fresh read-only server observation of the player and original companion")
 
 
-def join_companion_world(runner, check_pause):
+def join_companion_world(runner, check_pause, log=None):
     def pack_prompt(screen):
         return contains(screen, "Download Everything") and contains(screen, "Join")
 
+    def connection_events():
+        return re.findall(r"\bPlayer (connected|disconnected):", read_log(log)) if log else []
+
+    def latest_connection_event():
+        fresh = connection_events()[before_join:]
+        return fresh[-1] if fresh else None
+
+    def returned_to_worlds(screen):
+        return latest_connection_event() == "disconnected" and runner.worlds_screen(screen)
+
     def loaded_or_disconnected(screen):
-        return has_hud(screen) or nethernet_disconnect(screen)
+        return has_hud(screen) or nethernet_disconnect(screen) or returned_to_worlds(screen)
 
     for retry in (False, True):
-        select_causeway(runner, check_pause, retry=retry)
+        before_join = len(connection_events())
+        select_causeway(runner, check_pause, retry=retry, join_progressed=lambda: latest_connection_event() is not None)
         joined = runner.wait(lambda screen: loaded_or_disconnected(screen) or pack_prompt(screen),
                              55, "the disposable LAN world HUD or its required pack prompt")
         if pack_prompt(joined):
@@ -216,9 +228,10 @@ def join_companion_world(runner, check_pause):
             joined = runner.wait(loaded_or_disconnected, 55, "the LAN HUD after the QA pack download")
         if has_hud(joined):
             return joined
-        runner.record("disposable-lan-nethernet-disconnect", joined)
+        runner.record("disposable-lan-nethernet-disconnect" if nethernet_disconnect(joined)
+                      else "disposable-lan-returned-to-worlds", joined)
         check_pause()
-    raise Blocked("Minecraft reported NetherNet disconnects on both verified disposable LAN joins.")
+    raise Blocked("The client disconnected before gameplay on both verified disposable LAN joins.")
 
 
 def assert_safe(state, dog):
@@ -287,7 +300,7 @@ def verify_causeway(runner, check_pause):
         addon_sha256=runner.args.lan["addon_sha256"],
     )
     with lan(runner, check_pause) as log:
-        joined = join_companion_world(runner, check_pause)
+        joined = join_companion_world(runner, check_pause, log)
         with leave_owned(runner):
             runner.record("companion-lan-hud", joined)
             def sample(after=-1):

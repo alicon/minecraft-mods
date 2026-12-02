@@ -318,7 +318,7 @@ def verify_companion(runner, check_pause):
         if case == "rescue" and release and (not probe or probe != getattr(runner.args, "rescue_probe_sha256", None)):
             runner.args.rescue_settle_ticks = runner.report["rescue_settle_ticks"] = 0
             runner.report.pop("rescue_release")
-        join_companion_world(runner, check_pause)
+        join_companion_world(runner, check_pause, log)
         with leave_owned(runner):
             start = companion_state(log, check_pause, prefix="MUSHROOM_SWITCH_COMPANION_STATE ")
             if start["scenario"] != case or not start["dog"] or start["dogHealth"] <= 0:
