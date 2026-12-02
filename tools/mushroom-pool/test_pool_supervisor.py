@@ -156,6 +156,45 @@ class PoolSupervisorTest(unittest.TestCase):
                 self.assertIsNone(pool.launch_windows_native_feeding(request, ledger, 28502, managed=True))
                 self.assertEqual(spawn.call_count, 2)
 
+    def test_waiting_managed_feeding_reserves_one_save_boundary_at_capacity(self):
+        revision, digest = "1" * 40, "a" * 64
+        request = {"revision": revision, "seed": 14721, "sha256": digest, "expires_at": 3000}
+        windows = {
+            "active_count": 2, "starting_count": 0, "free_gib": 12, "commit_headroom_gib": 40,
+            "next_port": 28502, "latest_revision": "abcdef1",
+            "yieldable_campaigns": [
+                {"worker": "expedition-abcdef1-client-28500", "run": "expedition-survival.win-20261202-010000-aabbccdd"},
+                {"worker": "expedition-abcdef1-client-28501", "run": "expedition-survival.win-20261202-010001-ddccbbaa"},
+            ],
+        }
+        mac = {"avail_gib": 0, "memory_pressure": 2, "latest_revision": "abcdef1"}
+        config = {"mac_target_active": 0, "windows_target_active": 2, "windows_max_launches_per_tick": 1}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "native-feeding-request.json").write_text(json.dumps(request))
+            with patch.multiple(pool, BEAST_DIR=root, LOCK_PATH=root / "lock", STATE_PATH=root / "state",
+                                HISTORY_PATH=root / "ledger", LOG_DIR=root), \
+                    patch.object(pool, "inspect_and_reap_mac", return_value=mac), \
+                    patch.object(pool, "inspect_and_reap_windows", return_value=windows), \
+                    patch.object(pool, "load_config", return_value=config), \
+                    patch.object(pool, "request_windows_campaign_yield", side_effect=[False, True], create=True) as ask, \
+                    patch.object(pool, "spawn_windows_client", return_value={"port": 28502}) as spawn, \
+                    patch.object(pool, "refresh_windows_checkpoint"), \
+                    patch.object(pool.time, "time", return_value=1000) as clock, redirect_stdout(io.StringIO()):
+                pool.main()
+                pool.main()
+                ask.assert_called_once()
+                spawn.assert_not_called()
+                windows["yieldable_campaigns"].pop(0)
+                clock.return_value = 1121
+                pool.main()
+                self.assertEqual(ask.call_count, 2)
+                self.assertEqual(ask.call_args_list[0], ask.call_args_list[1])
+                windows["active_count"] = 1
+                pool.main()
+                spawn.assert_called_once_with(revision, "rules", 28502, 14721,
+                                              feeding_snapshot=digest, managed_feeding=True)
+
     def test_explicit_promotion_skip_only_applies_to_the_repeated_dog_and_milestone(self):
         shoreline = {"dog": "shore-dog", "phase": "iron", "hasWaterBucket": True, "earnedIronPickaxe": True,
                      "dir": "shore-save", "mtime": 5}

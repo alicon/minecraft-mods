@@ -64,3 +64,10 @@ counting the result.
 The Mushroom QA app imports finished staged Windows receipts on its own. It
 matches the pool's dispatch ledger, archive digest, source fixture digest, seed,
 and native exit status before publishing under `meta-supervisor/windows-native-feeding`.
+
+When a managed verification is queued at full capacity, the pool can ask one
+fresh campaign below the frontier to yield at its next attempt boundary.
+The campaign uses its normal save and exit flow. The pool records the worker
+and verification snapshot before placing the request, so an ambiguous
+response can be retried against the same campaign. Hardware memory and
+concurrency limits still govern the verification launch.

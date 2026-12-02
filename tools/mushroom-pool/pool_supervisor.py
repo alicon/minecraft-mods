@@ -469,6 +469,7 @@ foreach ($task in (Get-ScheduledTask -TaskName 'MushroomQA-Pool-*' -ErrorAction 
 
 $retired = @()
 $completedPromotions = @()
+$yieldableCampaigns = @()
 $active = 0
 $starting = 0
 $held = 0
@@ -606,6 +607,23 @@ foreach ($item in Get-ChildItem $qa -Directory -Filter 'expedition-*-client-*') 
         if ($isPromotedSlot -or (Test-Path (Join-Path $report.FullName 'restored-checkpoint.json'))) {{
             $ratchetLive += 1
             if ($isFrontierSlot) {{ $frontierLive += 1 }}
+        }} elseif ($isScheduled -and $st -eq 'ready') {{
+            $workerPath = Join-Path $qa "pool-jobs\\MushroomQA-Pool-$port\\worker.ps1"
+            $workerScript = Get-Content -Raw -LiteralPath $workerPath -ErrorAction SilentlyContinue
+            if ($workerScript -match 'mode=fresh' -and $workerScript -match "-Stage 'expedition'" -and
+                !(Test-Path (Join-Path $report.FullName 'keep-open')) -and
+                !(Test-Path (Join-Path $item.FullName 'stop-after-attempt'))) {{
+                $driver = Get-Content -Raw (Join-Path $item.FullName 'tools\\playtest-harness\\src\\expedition-recovery.mjs') -ErrorAction SilentlyContinue
+                if ($driver -match "resolve\\('stop-after-attempt'\\)") {{
+                    $rank = 0
+                    foreach ($checkpoint in (Get-Item (Join-Path $repDir 'expedition-survival.*\\campaign-checkpoint-*\\restore.json') -ErrorAction SilentlyContinue)) {{
+                        $rank = [math]::Max($rank, (Get-CampRank $checkpoint.FullName).rank)
+                    }}
+                    if ($rank -lt {FRONTIER_MIN_RANK}) {{
+                        $yieldableCampaigns += [pscustomobject]@{{ worker = $item.Name; run = $report.Name; rank = $rank }}
+                    }}
+                }}
+            }}
         }}
     }}
     elseif ($st -eq 'starting' -and ($hasProc -or (!$hasBootstrap -and ($now - $report.CreationTimeUtc).TotalMinutes -lt 14))) {{
@@ -671,6 +689,7 @@ foreach ($p in $usedPorts) {{ if ($p -ge $maxPort -and $p -lt 29500) {{ $maxPort
     frontier_live = $frontierLive
     next_port = $maxPort
     retired = $retired
+    yieldable_campaigns = @($yieldableCampaigns | Sort-Object rank, worker)
     completed_promotions = @($completedPromotions | Sort-Object finished_at -Descending | Select-Object -First 60)
     checkpoints = $checkpoints
 }} | ConvertTo-Json -Depth 5 -Compress
@@ -1141,7 +1160,7 @@ def launch_priority_windows_seed(request, latest_revision, ledger, port):
     return launch
 
 
-def launch_windows_native_feeding(request, ledger, port, *, managed=False):
+def native_feeding_identity(request):
     if not isinstance(request, dict):
         return None
     revision, digest, seed = (request.get(name) for name in ("revision", "sha256", "seed"))
@@ -1149,6 +1168,14 @@ def launch_windows_native_feeding(request, ledger, port, *, managed=False):
             or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
             or type(seed) is not int or not -(2**63) <= seed < 2**63):
         return None
+    return revision, digest, seed
+
+
+def launch_windows_native_feeding(request, ledger, port, *, managed=False):
+    identity = native_feeding_identity(request)
+    if not identity:
+        return None
+    revision, digest, seed = identity
     key = f"{revision}:{seed}:{digest}" if managed else f"{revision}:{seed}"
     dispatched = ledger.setdefault("windows_native_feeding", {})
     if managed:
@@ -1183,6 +1210,80 @@ def managed_feeding_request():
         if isinstance(request, dict) and request.get("expires_at", 0) > time.time():
             return request
     return None
+
+
+def request_windows_campaign_yield(worker, run, request_key):
+    """Ask the exact scheduler-owned campaign to stop after its normal save."""
+    match = re.fullmatch(r"expedition-[a-f0-9]{7,40}-client-(\d+)", worker)
+    if (not match or not re.fullmatch(r"expedition-survival\.win-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}", run)
+            or not re.fullmatch(r"[0-9a-f]{40}:-?\d+:[0-9a-f]{64}", request_key)):
+        return False
+    port = int(match[1])
+    script = rf"""
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$qa = Join-Path $env:USERPROFILE 'MushroomQA'
+$taskName = 'MushroomQA-Pool-{port}'
+$task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+$launcher = Get-Content -Raw -LiteralPath (Join-Path $qa "pool-jobs\$taskName\worker.ps1") -ErrorAction SilentlyContinue
+if ($task.State -ne 'Running' -or $launcher -notmatch 'mode=fresh' -or $launcher -notmatch "-Stage 'expedition'") {{ exit 0 }}
+$work = Join-Path $qa '{worker}'
+$marker = Join-Path $work 'stop-after-attempt'
+$message = 'Yield after saving for native feeding {request_key}'
+if (Test-Path -LiteralPath $marker) {{
+    if ((Get-Content -Raw -LiteralPath $marker) -eq $message) {{ Write-Output 'yield requested' }}
+    exit 0
+}}
+$report = Get-ChildItem (Join-Path $work 'build\playtest-reports') -Directory -Filter 'expedition-survival.win-*' |
+    Sort-Object CreationTimeUtc -Descending | Select-Object -First 1
+if ($report.Name -ne '{run}' -or
+    (Get-Content -Raw -LiteralPath (Join-Path $report.FullName 'status')).Trim() -ne 'ready' -or
+    (Test-Path (Join-Path $report.FullName 'keep-open')) -or
+    (Test-Path (Join-Path $report.FullName 'restored-checkpoint.json'))) {{ exit 0 }}
+$stream = [IO.File]::Open($marker, 'CreateNew', 'Write', 'Read')
+try {{
+    $payload = [Text.Encoding]::ASCII.GetBytes($message)
+    $stream.Write($payload, 0, $payload.Length)
+}} finally {{ $stream.Dispose() }}
+Write-Output 'yield requested'
+"""
+    try:
+        result = subprocess.run(
+            ["/usr/bin/python3", str(BEAST_DIR / "windows-qa-ssh.py")], input=script, text=True,
+            capture_output=True, check=True, timeout=25,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.stdout.strip() == "yield requested"
+
+
+def reserve_windows_feeding_slot(request, ledger, candidates):
+    identity = native_feeding_identity(request)
+    if not identity:
+        return None
+    revision, digest, seed = identity
+    key = f"{revision}:{seed}:{digest}"
+    if key in ledger.get("windows_native_feeding", {}):
+        return None
+    pending = ledger.setdefault("windows_feeding_yield", {})
+    reservation = pending.get(key)
+    now = time.time()
+    if not reservation:
+        if not candidates:
+            return None
+        campaign = candidates[0]
+        reservation = {"worker": campaign["worker"], "run": campaign["run"], "retry_at": 0}
+        pending[key] = reservation
+    if reservation.get("acknowledged") or now < reservation["retry_at"]:
+        return reservation
+    reservation["retry_at"] = now + 120
+    # Persist the exact target before the remote write. An uncertain response
+    # can retry that target after restart without draining a second campaign.
+    save_ledger(ledger)
+    if request_windows_campaign_yield(reservation["worker"], reservation["run"], key):
+        reservation["acknowledged"] = True
+        save_ledger(ledger)
+    return reservation
 
 
 def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
@@ -1372,6 +1473,11 @@ def main():
         win_frontier_live = int(win.get("frontier_live", 0))
         win_frontier_target = int(cfg.get("frontier_slots", max(1, win_ratchet_target - 2)))
         win_rev = win.get("latest_revision") or ""
+        managed = managed_feeding_request() if not dispatch_paused else None
+        if managed and win_in_flight >= win_target:
+            reservation = reserve_windows_feeding_slot(managed, ledger, win.get("yieldable_campaigns") or [])
+            if reservation:
+                win["yield_for_feeding"] = reservation
 
         if (
             not dispatch_paused
@@ -1387,7 +1493,6 @@ def main():
             slots = min(slots, mem_slots)
             next_port = int(win["next_port"])
             if slots and not (BEAST_DIR / 'paused').exists():
-                managed = managed_feeding_request()
                 feeding = (launch_windows_native_feeding(managed, ledger, next_port, managed=True) if managed
                            else launch_windows_native_feeding(cfg.get("windows_native_feeding_once"), ledger, next_port))
                 if feeding:

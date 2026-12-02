@@ -165,7 +165,8 @@ for (let attempt = 0; attempt <= maxRestores; attempt++) {
     break;
   }
   if (await exists(resolve('stop-after-attempt'))) {
-    process.stdout.write('Stopped automatic recovery because a newer expedition build superseded this worker.\n');
+    const reason = (await readFile(resolve('stop-after-attempt'), 'utf8')).trim();
+    process.stdout.write(`Stopped automatic recovery after the attempt${reason ? ` (${reason})` : ''}.\n`);
     process.exitCode = code;
     break;
   }
