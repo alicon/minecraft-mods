@@ -7,7 +7,8 @@ import time
 from PIL import Image
 
 from lane_recovery import (
-    RigBlocked, closed_minecraft_home, expired_host, native_relaunch, resume_relaunch, user_picker,
+    RigBlocked, closed_minecraft_home, dismiss_eshop_unavailable, expired_host, native_relaunch,
+    resume_relaunch, user_picker,
 )
 from local_smoke import LocalSmoke, paused
 from realm_smoke import (
@@ -67,8 +68,18 @@ def assert_idle(runner):
     dismissed_disconnect = False
     retried_nethernet = False
     waited_for_loading = False
+    dismissed_eshop = False
     while True:
         phase = classify_screen(screen)
+        if phase == "eshop_unavailable":
+            if dismissed_eshop:
+                raise RigBlocked("Nintendo eShop error 2622-1502 returned before Minecraft reached its menu.")
+            screen = dismiss_eshop_unavailable(runner)
+            if nethernet_disconnect(screen):
+                return native_relaunch(runner, screen)
+            dismissed_eshop = True
+            deadline = time.monotonic() + 20
+            continue
         if phase == "disconnected" and contains(screen, "Back to menu"):
             nethernet = nethernet_disconnect(screen)
             if not dismissed_disconnect:

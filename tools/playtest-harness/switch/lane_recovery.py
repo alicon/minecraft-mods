@@ -5,7 +5,8 @@ import time
 from PIL import Image
 
 from realm_smoke import (
-    Blocked, classify_screen, contains, is_title, nethernet_disconnect, switch_home, user_picker, wait_for_controller,
+    Blocked, classify_screen, contains, eshop_unavailable, is_title, nethernet_disconnect,
+    switch_home, user_picker, wait_for_controller,
 )
 
 
@@ -114,6 +115,31 @@ def wait_for_screen(runner, predicate, seconds):
         time.sleep(.35)
 
 
+def dismiss_eshop_unavailable(runner):
+    """Back out of the observed Nintendo error and verify the screen underneath."""
+    def visible(response):
+        return classify_screen(response) != "unverified"
+
+    def cleared(response):
+        return visible(response) and not eshop_unavailable(response)
+
+    wait_for_controller(runner.args.controller_host, stable_samples=3)
+    screen = wait_for_screen(runner, visible, 8)
+    if not visible(screen):
+        raise RigBlocked("HDMI did not confirm the Nintendo eShop dialog after the controller connected.")
+    if cleared(screen):
+        return screen
+    runner.record("eshop-unavailable", screen)
+    # On retail Switch, A on Close left the modal up. B revealed the Minecraft
+    # disconnect. A black frame during this transition is not a dismissal.
+    runner.control.press("b", duration=.27)
+    screen = wait_for_screen(runner, cleared, 12)
+    if not cleared(screen):
+        raise RigBlocked("HDMI did not verify dismissal of Nintendo eShop error 2622-1502.")
+    runner.record("eshop-dialog-dismissed", screen)
+    return screen
+
+
 def native_relaunch(runner, screen):
     """Keep the same controller connected from HOME through relaunch."""
     if not (expired_host(screen) or nethernet_disconnect(screen)):
@@ -186,12 +212,19 @@ def launch_minecraft(runner, screen, previous):
     if closed_minecraft_home(screen):
         runner.control.press("a", duration=.30)
         screen = wait_for_screen(
-            runner, lambda s: user_picker(s) or idle(s) or classify_screen(s) == "controller", 25,
+            runner, lambda s: user_picker(s) or idle(s)
+            or classify_screen(s) in {"controller", "eshop_unavailable"}, 25,
         )
     if user_picker(screen):
         screen = select_previous_profile(runner, previous)
     if classify_screen(screen) == "controller":
         screen = runner.recover_controller(screen)
+    if eshop_unavailable(screen):
+        screen = dismiss_eshop_unavailable(runner)
+        if classify_screen(screen) == "controller":
+            screen = runner.recover_controller(screen)
+        if classify_screen(screen) == "joining":
+            screen = wait_for_screen(runner, idle, 35)
     account = runner.args.qa_account
     if is_title(screen) and account and not contains(screen, account):
         screen = wait_for_screen(runner, lambda s: is_title(s) and contains(s, account), 45)
@@ -232,6 +265,6 @@ def select_previous_profile(runner, previous):
                 if not user_picker(screen):
                     return wait_for_screen(
                         runner, lambda s: is_title(s) or runner.worlds_screen(s)
-                        or classify_screen(s) == "controller", 85,
+                        or classify_screen(s) in {"controller", "eshop_unavailable"}, 85,
                     )
     raise RigBlocked("Nintendo did not confirm the verified previous profile. Resume Minecraft on the QA profile.")

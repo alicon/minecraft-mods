@@ -96,7 +96,7 @@ class RigProbe(Smoke):
             self.record("minecraft-selected-on-home", response)
             self.control.press("a")
             response = self.until_visible(
-                lambda screen: classify_screen(screen) in {"controller", "menu", "in_game"},
+                lambda screen: classify_screen(screen) in {"controller", "menu", "in_game", "eshop_unavailable"},
                 "Minecraft after continuing the selected tile",
             )
         if classify_screen(response) == "controller":

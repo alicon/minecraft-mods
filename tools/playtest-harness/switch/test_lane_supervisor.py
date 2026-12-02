@@ -12,8 +12,8 @@ from PIL import Image, ImageDraw
 from lane_companion import check_feed
 from lane_lan import focused_causeway, starting_bank
 from lane_recovery import (
-    RigBlocked, close_is_focused, expired_host, focused_previous_user, native_relaunch, resume_relaunch,
-    select_previous_profile,
+    RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
+    native_relaunch, resume_relaunch, select_previous_profile,
 )
 from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned, verify_local
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
@@ -31,6 +31,8 @@ NETHERNET_DISCONNECT = (
     '\nSearch help.Minecraft.net for "NetherNet" for more information.'
     '\nBack to menu\nReconnect\nShow details\nBack to menu\nSelect'
 )
+ESHOP = ("MINECRAF\nError Code: 2622-1502\nSome Nintendo eShop services are currently\n"
+         "unavailable.\nPlease try again later.\nClose\nDetails")
 HOME_OPEN = "Minecraft for Nintendo Switch\nPlaying\nClose Software\nContinue"
 CLOSE = "Close the software you are currently\nusing?\nCancel\nClose\n" + HOME_OPEN
 HOME_CLOSED = "Minecraft for Nintendo Switch\nStart"
@@ -42,6 +44,34 @@ CONTROLLER = "Game controller required\nEach player requires a Pro Controller"
 
 
 class SwitchSupervisor(unittest.TestCase):
+    def test_eshop_dialog_requires_matching_code_and_buttons(self):
+        self.assertEqual(classify_screen(ESHOP), "eshop_unavailable")
+        for text in (ESHOP.replace("2622-1502", "2622-1503"), ESHOP.replace("Details", "")):
+            self.assertEqual(classify_screen(text), "unverified")
+
+    @patch("lane_recovery.wait_for_controller")
+    @patch("lane_recovery.time.sleep")
+    @patch("lane_recovery.raw_screen", side_effect=["", ESHOP, "", "MINECRAFT", NETHERNET_DISCONNECT])
+    @patch("lane_scenarios.native_relaunch", return_value=MENU)
+    def test_eshop_recovery_backs_out_and_relaunches_only_after_visible_disconnect(self, relaunch, *mocks):
+        runner = Mock()
+        runner.observable_console.return_value = ESHOP
+        runner.recover.return_value = ESHOP
+        self.assertEqual(assert_idle(runner), MENU)
+        runner.control.press.assert_called_once_with("b", duration=.27)
+        runner.record.assert_has_calls([
+            call("eshop-unavailable", ESHOP), call("eshop-dialog-dismissed", NETHERNET_DISCONNECT),
+        ])
+        relaunch.assert_called_once_with(runner, NETHERNET_DISCONNECT)
+
+    @patch("lane_recovery.wait_for_controller")
+    @patch("lane_recovery.wait_for_screen", return_value="")
+    def test_eshop_recovery_never_presses_back_without_a_visible_dialog(self, *_):
+        runner = Mock()
+        with self.assertRaisesRegex(RigBlocked, "did not confirm"):
+            dismiss_eshop_unavailable(runner)
+        runner.control.press.assert_not_called()
+
     def test_new_gameplay_case_preempts_a_passing_recurring_check(self):
         feed = {"id": "companion-feed", "kind": "companion"}
         self.assertEqual(select_scenario([CAUSEWAY, feed], {"next": 0}, 100), (1, feed))

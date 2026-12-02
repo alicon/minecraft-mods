@@ -22,6 +22,7 @@ Request manual use by creating the `paused` file in the supervisor directory. Wa
 - `rotation.json` holds `next` and each case's latest run, outcome, reason, failure count and next retry. Failed and blocked scenarios use a 30-second to 15-minute backoff. A passing result resets that scenario's backoff. Shared console failures use the separate `rig` entry with a one-minute retry and preserve both scenarios' backoff history. `failure_scope: "rig"` on a status or receipt identifies the shared retry.
 - The shared `switch-session.json` identifies the PID, run and latest console observation. It is valid only while the same PID holds `switch-input.lock` and the native observation remains fresh. Verified input extends active play for eight seconds while HDMI still shows the in-world state.
 - Each `switch-evidence/supervised-…` directory contains `report.json` and `lane-result.json`. A product assertion yields `failed`. A hardware, connection or world-selection failure yields `blocked` with the reason and a frame when available.
+- During console recovery, the supervisor can dismiss the Nintendo eShop 2622-1502 dialog with B once the controller is connected and HDMI confirms the dialog. If the visible screen underneath is Minecraft's NetherNet disconnect, the supervisor uses the checked relaunch and requires Minecraft's title or Worlds before it starts a scenario.
 
 
 The companion rotation also supports `companion-rescue`. This case takes the

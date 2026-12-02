@@ -139,7 +139,16 @@ def nethernet_disconnect(screen):
             and any(contains(screen, marker) for marker in ("NetherNet", "connection to multiplayer services")))
 
 
+def eshop_unavailable(screen):
+    return all(contains(screen, label) for label in (
+        "Error Code: 2622-1502", "Some Nintendo eShop services are currently",
+        "unavailable", "Close", "Details",
+    ))
+
+
 def classify_screen(screen, name=""):
+    if eshop_unavailable(screen):
+        return "eshop_unavailable"
     if needs_controller(screen) or is_grip_order(screen):
         return "controller"
     if name == "player-died" or player_died(screen):
@@ -304,7 +313,8 @@ class Smoke:
                 self.control.press("a")
             time.sleep(.8)
             response = self.screen()
-            if classify_screen(response) in {"menu", "in_game", "joining", "dead", "disconnected"}:
+            if classify_screen(response) in {"menu", "in_game", "joining", "dead", "disconnected",
+                                             "eshop_unavailable"}:
                 self.record("controller-reassigned", response)
                 return response
         self.record("controller-reassignment-blocked", response)
