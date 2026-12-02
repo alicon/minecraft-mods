@@ -100,7 +100,8 @@ def run_case(config, scenario, runtime, directory):
         "steps": [], "started": time.monotonic(),
     }
     args = SimpleNamespace(report_dir=directory, controller_host=config["controller_host"],
-                           recovery_profile=runtime / "recovery-profile.png", **scenario)
+                           recovery_profile=runtime / "recovery-profile.png", qa_account=config.get("qa_account"),
+                           **scenario)
     runner = None
     before_scenario = True
 

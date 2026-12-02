@@ -51,6 +51,7 @@ def close_is_focused(path):
 
 # Observed 720p HOME Playing badge and native eight-column profile picker.
 # Central samples avoid comparing the round HOME clip with the square tile border.
+_USER_CENTERS = tuple(range(115, 1166, 150))
 _FACE_POINTS = [(x, y) for x in range(16) for y in range(16) if (x - 7.5)**2 + (y - 7.5)**2 < 7.5**2]
 
 
@@ -75,23 +76,28 @@ def playing_badge(path, screen):
     return None
 
 
-def focused_previous_user(path, previous):
+def picker_positions(path, previous):
     with Image.open(path) as source:
         if source.size != (1280, 720) or previous is None:
-            return None
+            return None, None
         frame = source.convert("RGB")
     # HOME can settle a few pixels higher or lower during tile animation.
     samples = [avatar(previous, 27, y, 20) for y in range(23, 30, 2)]
     matches = []
-    for x in range(115, 1166, 150):
+    for x in _USER_CENTERS:
         candidate = avatar(frame, x, 494, 57)
         matches.append((min(avatar_distance(sample, candidate) for sample in samples), x))
     matches.sort()
     distance, x = matches[0]
-    if (distance < 25 and matches[1][0] - distance > 20
-            and color_outline(frame, (x - 55, x, x + 55), range(416, 424))):
-        return x
-    return None
+    outlined = [center for center in _USER_CENTERS
+                if color_outline(frame, (center - 55, center, center + 55), range(416, 424))]
+    return (x if distance < 25 and matches[1][0] - distance > 20 else None,
+            outlined[0] if len(outlined) == 1 else None)
+
+
+def focused_previous_user(path, previous):
+    target, focused = picker_positions(path, previous)
+    return target if target == focused else None
 
 
 def raw_screen(runner):
@@ -132,6 +138,10 @@ def native_relaunch(runner, screen):
     if previous is None:
         raise RigBlocked("Nintendo HOME did not show the profile already playing Minecraft.")
 
+    return close_and_launch(runner, previous)
+
+
+def close_and_launch(runner, previous):
     runner.control.press("x", duration=.25)
     screen = wait_for_screen(runner, close_prompt, 5)
     if not close_prompt(screen):
@@ -179,40 +189,49 @@ def launch_minecraft(runner, screen, previous):
             runner, lambda s: user_picker(s) or idle(s) or classify_screen(s) == "controller", 25,
         )
     if user_picker(screen):
-        screen = wait_for_screen(
-            runner, lambda s: user_picker(s) and focused_previous_user(runner.current, previous) is not None, 6,
-        )
-        selected = focused_previous_user(runner.current, previous) if user_picker(screen) else None
-        if selected is None:
-            raise RigBlocked("The previous Minecraft profile is not visibly selected. Choose the QA profile on the Switch.")
-        away, back = ("right", "left") if selected == 115 else ("left", "right")
-        runner.control.press(away, duration=.35)
-        if not user_picker(raw_screen(runner)):
-            raise RigBlocked("The Nintendo profile picker changed during recovery.")
-        runner.control.press(back, duration=.35)
-        screen = wait_for_screen(
-            runner, lambda s: user_picker(s) and focused_previous_user(runner.current, previous) is not None, 3,
-        )
-        for _ in range(2):
-            if not user_picker(screen) or focused_previous_user(runner.current, previous) is None:
-                raise RigBlocked("The previous Minecraft profile is not visibly selected. Choose the QA profile on the Switch.")
-            runner.record("expired-host-same-profile", screen)
-            runner.control.press("a", duration=.35)
-            # Loading may go blank. Re-read if OCR misses a still-visible picker.
-            candidate = wait_for_screen(runner, lambda s: not user_picker(s), 4)
-            if not user_picker(candidate):
-                time.sleep(.5)
-                candidate = raw_screen(runner)
-                if not user_picker(candidate):
-                    break
-            screen = candidate
-        else:
-            raise RigBlocked("Nintendo did not accept the verified profile. Confirm the QA profile on the Switch.")
-        screen = wait_for_screen(runner, lambda s: idle(s) or classify_screen(s) == "controller", 85)
+        screen = select_previous_profile(runner, previous)
     if classify_screen(screen) == "controller":
         screen = runner.recover_controller(screen)
+    account = runner.args.qa_account
+    if is_title(screen) and account and not contains(screen, account):
+        screen = wait_for_screen(runner, lambda s: is_title(s) and contains(s, account), 45)
+        if not contains(screen, account):
+            raise RigBlocked("Minecraft reopened but did not verify the configured QA account.")
     if not idle(screen):
         raise RigBlocked("Minecraft relaunched, but HDMI did not verify its title or Worlds menu.")
     runner.record("expired-host-menu-restored", screen)
     runner.args.recovery_profile.unlink(missing_ok=True)
     return screen
+
+
+def select_previous_profile(runner, previous):
+    for _ in _USER_CENTERS:
+        screen = wait_for_screen(
+            runner, lambda s: user_picker(s) and all(picker_positions(runner.current, previous)), 6,
+        )
+        if not user_picker(screen):
+            break
+        target, focused = picker_positions(runner.current, previous)
+        if target is None or focused is None:
+            break
+        if target != focused:
+            runner.control.press("right" if target > focused else "left", duration=.12)
+            time.sleep(.65)
+            continue
+        # The input queue and HDMI can briefly show the correct highlight before
+        # a delayed directional input takes effect. Confirm it has settled.
+        time.sleep(.8)
+        screen = raw_screen(runner)
+        if user_picker(screen) and focused_previous_user(runner.current, previous) == target:
+            runner.record("expired-host-same-profile", screen)
+            runner.control.press("a", duration=.27)
+            screen = wait_for_screen(runner, lambda s: not user_picker(s), 4)
+            if not user_picker(screen):
+                time.sleep(.5)
+                screen = raw_screen(runner)
+                if not user_picker(screen):
+                    return wait_for_screen(
+                        runner, lambda s: is_title(s) or runner.worlds_screen(s)
+                        or classify_screen(s) == "controller", 85,
+                    )
+    raise RigBlocked("Nintendo did not confirm the verified previous profile. Resume Minecraft on the QA profile.")

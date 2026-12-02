@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw
 from lane_lan import focused_causeway, starting_bank
 from lane_recovery import (
     RigBlocked, close_is_focused, expired_host, focused_previous_user, native_relaunch, resume_relaunch,
+    select_previous_profile,
 )
 from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
@@ -134,15 +135,16 @@ class SwitchSupervisor(unittest.TestCase):
         runner.control.press.assert_not_called()
 
     @patch("lane_recovery.wait_for_controller")
-    @patch("lane_recovery.wait_for_screen", side_effect=[HOME_OPEN, CLOSE, CLOSE, HOME_CLOSED, PICKER, PICKER, PICKER, "", MENU])
+    @patch("lane_recovery.wait_for_screen", side_effect=[HOME_OPEN, CLOSE, CLOSE, HOME_CLOSED, PICKER, PICKER, "", MENU])
     @patch("lane_recovery.raw_screen", side_effect=[CLOSE, PICKER, ""])
     @patch("lane_recovery.time.sleep")
     @patch("lane_recovery.playing_badge")
     @patch("lane_recovery.close_is_focused", return_value=True)
-    @patch("lane_recovery.focused_previous_user", return_value=True)
+    @patch("lane_recovery.picker_positions", return_value=(865, 865))
     def test_native_relaunch_checks_confirmation_and_original_profile(self, profile, _focus, _avatar, _sleep,
                                                                       _raw, _wait, handshake):
         runner = Mock()
+        runner.args.qa_account = None
         runner.worlds_screen.side_effect = lambda screen: screen == MENU
         with tempfile.TemporaryDirectory() as folder:
             runner.args.recovery_profile = Path(folder) / "profile.png"
@@ -154,7 +156,7 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(runner.control.press.call_args_list, [
             call("home", duration=.25), call("x", duration=.25), call("left", duration=.35),
             call("right", duration=.35), call("a", duration=.35), call("a", duration=.30),
-            call("left", duration=.35), call("right", duration=.35), call("a", duration=.35),
+            call("a", duration=.27),
         ])
 
     @patch("lane_recovery.wait_for_controller")
@@ -178,6 +180,18 @@ class SwitchSupervisor(unittest.TestCase):
             handshake.assert_called_once()
             launch.assert_called_once()
 
+    @patch("lane_recovery.time.sleep")
+    @patch("lane_recovery.raw_screen", side_effect=[PICKER, PICKER, "loading"])
+    @patch("lane_recovery.wait_for_screen", side_effect=[PICKER, PICKER, PICKER, "loading", MENU])
+    @patch("lane_recovery.focused_previous_user", side_effect=[None, 865])
+    @patch("lane_recovery.picker_positions", side_effect=[(865, 865), (865, 1015), (865, 865)])
+    def test_profile_selection_waits_for_focus_to_settle_before_accepting(self, _picker, _focused, _wait, _raw, _sleep):
+        runner = Mock()
+        self.assertEqual(select_previous_profile(runner, "recorded-profile"), MENU)
+        self.assertEqual(runner.control.press.call_args_list, [
+            call("left", duration=.12), call("a", duration=.27),
+        ])
+
     def test_nintendo_close_and_previous_profile_require_visible_focus(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "720p.png"
@@ -195,6 +209,7 @@ class SwitchSupervisor(unittest.TestCase):
             draw.line((188, 420, 339, 420), fill=outline)
             frame.save(path)
             self.assertFalse(focused_previous_user(path, original))
+            draw.line((188, 420, 339, 420), fill="black")
             draw.line((338, 420, 489, 420), fill=outline)
             frame.save(path)
             self.assertTrue(focused_previous_user(path, original))
