@@ -80,7 +80,7 @@ class ServiceNotReady(Blocked):
 
 
 class StalledLanJoin(Blocked):
-    """The verified LAN server accepted a client that stayed on Loading."""
+    """The verified disposable route did not deliver the client to gameplay."""
 
 
 class GameplayLanDisconnect(Blocked):
@@ -296,6 +296,7 @@ def join_companion_world(runner, check_pause, log=None):
                     return error.screen
                 raise
 
+    nethernet_before_entry = 0
     for retry in (False, True):
         before_join = len(connection_events())
         waited_after_spawn = False
@@ -319,10 +320,15 @@ def join_companion_world(runner, check_pause, log=None):
                     "terracotta": "Minecraft lost its LAN connection with Terracotta",
                 }
                 raise Blocked(f"{issue[error_code]} on the final disposable LAN join.")
+        elif nethernet_disconnect(joined):
+            runner.record("disposable-lan-nethernet-disconnect", joined)
+            if log is not None and latest_connection_event() is None:
+                nethernet_before_entry += 1
         else:
-            runner.record("disposable-lan-nethernet-disconnect" if nethernet_disconnect(joined)
-                          else "disposable-lan-returned-to-worlds", joined)
+            runner.record("disposable-lan-returned-to-worlds", joined)
         check_pause()
+    if nethernet_before_entry == 2:
+        raise StalledLanJoin("NetherNet reported a disconnect on both joins before the disposable server saw the player.")
     raise Blocked("The client disconnected before gameplay on both verified disposable LAN joins.")
 
 

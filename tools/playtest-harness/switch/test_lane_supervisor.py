@@ -639,6 +639,18 @@ class SwitchSupervisor(unittest.TestCase):
             join_companion_world(runner, Mock(), Path("bds.log"))
         select.assert_called_once()
 
+    @patch("lane_lan.select_causeway")
+    def test_two_verified_nethernet_dialogs_without_server_entry_request_one_fresh_route(self, select):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+        runner.wait.return_value = NETHERNET_DISCONNECT
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "bds.log"
+            log.write_text("disposable server started\n")
+            with self.assertRaisesRegex(StalledLanJoin, "NetherNet.*both"):
+                join_companion_world(runner, Mock(), log)
+        self.assertEqual(select.call_count, 2)
+
     def test_stalled_join_closes_the_disposable_server_before_copying_the_same_seed(self):
         events = []
 
