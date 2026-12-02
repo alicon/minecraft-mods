@@ -250,8 +250,9 @@ def import_report(db,path):
     closed = path / "assisted-save-closed"
     proof_build = path / "feeding-fixture-build"
     proof_paths = [proof_build, path / "game.log", path / "qa-assignment"] if proof_build.is_file() else []
-    stamp = "v11:" + modified([log,restored,launch,archived_end,build,status_file,closed,path/"verification-fixture",
-                              *snaps,*manifests,*proof_paths])
+    revision_stamp = "v10:" if archived_end.is_file() else "v9:"
+    stamp = revision_stamp + modified([log,restored,launch,archived_end,build,status_file,closed,
+                                      path/"verification-fixture",*snaps,*manifests,*proof_paths])
     if marked(db,str(path),stamp):
         return
     log_text = tail(log)

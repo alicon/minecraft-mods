@@ -62,16 +62,22 @@ class ApplicationTest(unittest.TestCase):
         self.app.children['coordinator'].code = 0
         self.app.tick(102)
         self.assertEqual(self.started, ['supervisor'])
+        self.app = Application(self.home, spawn=self.spawn)
+        self.app.tick(104)
+        self.app.children['coordinator'].code = 0
+        self.app.tick(106)
+        self.assertEqual(self.started, ['supervisor', 'supervisor'])
+        self.assertTrue((self.home / APPLICATION_PAUSE).exists())
         command = {'id': 'user-resume', 'target': 'java', 'action': 'resume', 'created': 100}
-        state, _ = apply_command(self.home, command, 102, None, None)
+        state, _ = apply_command(self.home, command, 106, None, None)
         self.assertEqual(state, 'failed')
         command.update(target='switch', action='pause')
-        self.assertEqual(apply_command(self.home, command, 102, None, None)[0], 'applied')
+        self.assertEqual(apply_command(self.home, command, 106, None, None)[0], 'applied')
         set_enabled(self.home, True)
         self.assertFalse(java.exists())
         self.assertEqual((self.home / 'switch-supervisor/paused').read_text(), 'operator-pause')
         self.assertEqual(mac.read_text(), 'operator-pause')
-        self.app.tick(104)
+        self.app.tick(108)
         self.assertEqual(self.started[-1], 'incident_worker')
 
     def test_launchd_keeps_one_application_running_after_sign_in(self):
