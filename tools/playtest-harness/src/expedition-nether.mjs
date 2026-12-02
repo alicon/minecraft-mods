@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
 import { breakVisible, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, feedAdoptedDog, forageExpeditionMeal,
-  joinCompanionOnForagingFooting, mineVisible, recycleGravelForFlint, regroupExpeditionCompanion, retreatFromNearbyMob,
-  settleOnDryStep, sleepOnOverworldRoute, stepOut, usablePortalPickaxe, waitForForagingCompanion } from './expedition-home.mjs';
+  joinCompanionOnForagingFooting, mineVisible, recoverUnderCover, recycleGravelForFlint, regroupExpeditionCompanion, retreatFromNearbyMob,
+  settleOnDryStep, shelterUnderRangedFire, sleepOnOverworldRoute, stepOut, usablePortalPickaxe, waitForForagingCompanion } from './expedition-home.mjs';
 import { askCompanionToStay, prepareShelteredCampMat, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { enterShelter, leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
 import { castPortalOnDryBank, hasPortalCastingSupplies } from './expedition-portal-cast.mjs';
@@ -22,6 +22,7 @@ const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const AIR = /^(?:minecraft:)?(?:air|cave_air|void_air)$/;
 const PORTAL_CLEARABLE = /^minecraft:(?:netherrack|magma_block|cobblestone|mossy_cobblestone|stone(?:_bricks|_brick_stairs|_brick_slab|_brick_wall)?|(?:cracked_|mossy_|chiseled_)?stone_bricks|blackstone|polished_blackstone(?:_bricks)?|gilded_blackstone|dirt|coarse_dirt|grass_block|podzol|mycelium|sand|red_sand|sandstone|gravel|tuff|andesite|diorite|granite|deepslate|cobbled_deepslate|iron_bars|gold_block|[a-z_]+_leaves|vine|glow_lichen|fire|snow|short_grass|tall_grass|fern|large_fern|dead_bush|short_dry_grass|tall_dry_grass|bush|wildflowers|leaf_litter)$/;
 const CASTING_FILL_BLOCKS = new Set(['minecraft:dirt', 'minecraft:grass_block', 'minecraft:coarse_dirt', 'minecraft:stone', 'minecraft:cobblestone']);
+const ARCHER = /^minecraft:(?:skeleton|stray|bogged|parched|pillager)$/;
 export const OVERWORLD = 'minecraft:overworld';
 export const NETHER = 'minecraft:the_nether';
 const FRAME_HEIGHT = 3;
@@ -223,6 +224,7 @@ export async function prepareNetherPortal(action, craft, camp, {
   let nextProvisionsCheck = 0;
   let nextCastingSurvey = 0;
   let nextLavaScout = 0;
+  let nextDugoutCheck = 0;
   let lastCompanion;
   let scoutStart;
   let explorationSector = 0;
@@ -295,10 +297,23 @@ export async function prepareNetherPortal(action, craft, camp, {
   const searchLimit = ruinOnly ? 48 : 240;
   for (let attempt = 0; attempt < searchLimit; attempt++) {
     const player = await action('observe');
-    assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'Ruined portal scouting became unsafe');
+    assert.ok(player?.inWorld && !player.dead, 'Ruined portal scouting became unsafe');
     const here = feet(player);
     const lastScoutStart = scoutStart;
     scoutStart = undefined;
+    const underArrows = player.threats?.some(threat => threat.distance <= 14 && ARCHER.test(threat.type));
+    const closePursuer = player.threats?.some(threat => threat.distance <= 5 && !ARCHER.test(threat.type));
+    if (player.dimension === OVERWORLD && player.timeOfDay >= 12_542 && player.timeOfDay < 23_460
+        && player.health <= 12 && player.onGround && !player.inWater && !player.onFire
+        && underArrows && !closePursuer && player.gameTime >= nextDugoutCheck) {
+      nextDugoutCheck = player.gameTime + 200;
+      const report = message => console.log(JSON.stringify({ at: new Date().toISOString(),
+        action: 'portal_scout_took_cover', position: here, health: player.health, message }));
+      await shelterUnderRangedFire(action, player, { report, allowNearbySite: true });
+      continue;
+    }
+    if (player.health < 8 && await recoverUnderCover(action, player)) continue;
+    assert.ok(player.health >= 8, 'Ruined portal scouting became unsafe');
     if (await retreatFromNearbyMob(action, player, visited, retreatSteps)) continue;
     if (player.gameTime >= nextSleepCheck) {
       nextSleepCheck = player.gameTime + 300;

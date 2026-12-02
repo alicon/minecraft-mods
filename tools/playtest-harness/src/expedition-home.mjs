@@ -3117,11 +3117,39 @@ export async function waitForDaylightRecovery(action, bed, report, {
   }
 }
 
-export async function shelterUnderRangedFire(action, player, { report, waitThroughNight = false } = {}) {
+export async function shelterUnderRangedFire(action, player, {
+  report, waitThroughNight = false, allowNearbySite = false,
+} = {}) {
   if (!player.onGround || player.inWater) return false;
-  const here = feet(player);
-  const volume = await action('get_blocks', { center: here, size: [9, 11, 9], format: 'json' });
-  const plan = volume && !volume.stats?.unloadedChunks && planEmergencyDugout(volume.cells, here);
+  let here = feet(player);
+  const volume = await action('get_blocks', { center: here,
+    size: allowNearbySite ? [15, 11, 15] : [9, 11, 9], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  let plan = planEmergencyDugout(volume.cells, here);
+  if (!plan && allowNearbySite) {
+    const archers = player.threats?.filter(threat => threat.distance <= 14 && ARCHER.test(threat.type)) ?? [];
+    const nearby = await action('get_entities', { radius: 15, max: 48 });
+    const hazards = nearby?.entities.filter(entity => archers.some(threat => threat.id === entity.id)) ?? [];
+    if (!hazards.length) return false;
+    const [x, y, z] = here;
+    const distance = ([x, y, z], threat) => Math.hypot(x - threat.pos[0], y - threat.pos[1], z - threat.pos[2]);
+    const from = [player.position.x, player.position.y, player.position.z];
+    const stances = [1, 2, 3].flatMap(length => [[x - length, y, z], [x + length, y, z],
+      [x, y, z - length], [x, y, z + length]]);
+    for (const next of stances) {
+      const step = [x + Math.sign(next[0] - x) + 0.5, y, z + Math.sign(next[2] - z) + 0.5];
+      const candidate = planEmergencyDugout(volume.cells, next);
+      if (!candidate || hazards.some(threat => distance(step, threat) < distance(from, threat))
+          || String(dryWaypoint(volume.cells, here, [], undefined, 'surface', new Set(), undefined, [next])) !== String(next)) continue;
+      const moved = await action('go_to', { pos: next, stopDistance: 0.3, maxTicks: 25 });
+      if (!moved?.arrived || !await settleOnDryStep(action, next, setTimeout, true, player.health)) return false;
+      player = await action('observe');
+      if (!player.onGround || player.inWater || String(feet(player)) !== String(next)) return false;
+      here = next;
+      plan = candidate;
+      break;
+    }
+  }
   if (!plan) return false;
   const stock = await action('get_inventory');
   const material = [COBBLESTONE, 'minecraft:dirt'].find(item => count(stock, item) > 0)

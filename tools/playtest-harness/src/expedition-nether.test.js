@@ -343,6 +343,22 @@ test('Nether pearl gathering skips a forest on a different elevation', async () 
   await gatherWarpedForestPearls(action, 'original', 20);
 });
 
+test('a wounded portal scout looks for a dugout before running under nighttime arrows', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const plannedCover = new Error('Reached the emergency dugout survey');
+  const owner = { inWorld: true, onGround: true, health: 9, food: 16, dimension: OVERWORLD,
+    timeOfDay: 14328, gameTime: 75152, position: { x: 498.6, y: 66, z: -39.58 },
+    threats: [{ id: 12, type: 'minecraft:skeleton', distance: 9 }] };
+  const action = async (name, args) => {
+    if (name === 'observe') return owner;
+    assert.equal(name, 'get_blocks', 'The wounded scout should first inspect the nearby cover');
+    assert.deepEqual(args.size, [15, 11, 15]);
+    throw plannedCover;
+  };
+  await assert.rejects(prepareNetherPortal(action, () => assert.fail('Crafting while exposed'), undefined),
+    error => error === plannedCover);
+});
+
 test('a ruin scout repairs and lights the opening using only recovered chest supplies', async () => {
   const { lightNetherPortal, prepareNetherPortal } = await import('./expedition-nether.mjs');
   const chest = [2, 0, 3];
