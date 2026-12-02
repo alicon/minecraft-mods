@@ -29,6 +29,17 @@ def ssh(config):
     ]
 
 
+def discovery_occupied(server):
+    """Ask the disposable server launcher whether another job owns the LAN port."""
+    try:
+        result = subprocess.run(
+            [*ssh(server), "probe-discovery"], capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False  # A real LAN run will record launch failures in its own receipt.
+    return result.returncode == 0 and result.stdout.strip() == "SWITCH_DISCOVERY_OCCUPIED"
+
+
 @contextmanager
 def service(command, log, *, stop_command=None):
     with log.open("wb") as output:

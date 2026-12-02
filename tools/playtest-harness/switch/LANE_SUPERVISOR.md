@@ -14,7 +14,7 @@ The installed files and logs live in `~/Library/Application Support/MushroomQA/s
 
 For an A/B causeway run, `causeway` copies the reviewed baseline template and `causeway-candidate` copies a separate candidate template. Both use the same native route and save checks. Set `lan.addon_sha256` to the digest of the package installed in the selected template so each receipt identifies its build.
 
-The retail LAN lane uses UDP 7551 for NetherNet discovery in its Lima guest. Headless Bedrock smoke tests from this checkout use dynamically allocated RakNet ports so they can share the guest. Bedrock may log that network clients need NetherNet during those headless runs. The script-driven smoke fixtures need no network clients, and native Switch fixtures explicitly use NetherNet.
+The retail LAN lane uses UDP 7551 for NetherNet discovery in its Lima guest. If a different server owns that socket, the supervisor keeps the LAN case queued and runs the verified local world until discovery is free. Headless Bedrock smoke tests from this checkout use dynamically allocated RakNet ports so they can share the guest. Bedrock may log that network clients need NetherNet during those headless runs. The script-driven smoke fixtures need no network clients, and native Switch fixtures explicitly use NetherNet.
 
 Request manual use by creating the `paused` file in the supervisor directory. Wait until `status.json` reports `held` and no process holds the sibling `switch-input.lock`. Remove `paused` to resume. Other QA drivers may claim the shared `switch-input.lock` directly. The supervisor defers without consuming a retry when another driver holds it.
 

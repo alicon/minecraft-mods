@@ -12,7 +12,7 @@ import signal
 import time
 from types import SimpleNamespace
 
-from lane_lan import verify_causeway
+from lane_lan import discovery_occupied, verify_causeway
 from lane_companion import verify_companion
 from lane_recovery import RigBlocked
 import lane_trial
@@ -72,6 +72,10 @@ def select_scenario(scenarios, state, now):
         return eligible[0]
     # When network cases are backing off, keep exercising the physical rig
     # with the already qualified local copy. Respect a failed copy's cooldown.
+    return verified_local_case(scenarios, outcomes)
+
+
+def verified_local_case(scenarios, outcomes):
     return next(((index, scenario) for index, scenario in enumerate(scenarios)
                  if scenario.get("kind") == "local"
                  and outcomes.get(scenario["id"], {}).get("status") == "passed"), None)
@@ -200,6 +204,19 @@ def tick(config, runtime):
                      attempts=rig.get("attempts"))
         return
     comparison = lane_trial.pending(runtime)
+    selected = select_scenario(config["scenarios"], state, now)
+    local = verified_local_case(config["scenarios"], state.get("outcomes", {}))
+    if comparison:
+        request = comparison[1]
+        case_id = lane_trial.scenario_id(request["recipe"], request["stage"])
+        planned = next((item for item in config["scenarios"] if item["id"] == case_id), {})
+    else:
+        planned = selected[1] if selected else {}
+    server = planned.get("lan", {}).get("server")
+    if server and local and discovery_occupied(server):
+        report_state("deferred", "Another Bedrock server owns LAN discovery. Running the verified local Switch case.")
+        selected, comparison = local, None
+
     if comparison:
         request_dir, request = comparison
         with rig_lock():
@@ -213,7 +230,6 @@ def tick(config, runtime):
                          scenario=result.get("scenario", label),
                          failure_scope=result.get("failure_scope"))
         return
-    selected = select_scenario(config["scenarios"], state, now)
     if selected is None:
         earliest = min(state["outcomes"][scenario["id"]]["retry_at"] for scenario in config["scenarios"])
         report_state("cooldown", "All configured scenarios are waiting for their next bounded retry.",

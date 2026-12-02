@@ -2,6 +2,22 @@
 set -euo pipefail
 
 run=${SSH_ORIGINAL_COMMAND:-${1:-}}
+discovery_available() {
+    local listeners
+    listeners=$(ss -Hlun 'sport = :7551') || return 2
+    [[ -z $listeners ]]
+}
+
+if [[ $run == probe-discovery ]]; then
+    if discovery_available; then
+        echo SWITCH_DISCOVERY_AVAILABLE
+    elif [[ $? == 1 ]]; then
+        echo SWITCH_DISCOVERY_OCCUPIED
+    else
+        exit 2
+    fi
+    exit
+fi
 run_pattern='^supervised-(causeway(-candidate)?|companion-(feed|stay|rescue))-[0-9]{8}T[0-9]{12}Z(-s[0-9]{1,9})?$'
 if [[ ! $run =~ $run_pattern ]]; then
     echo 'Expected a generated disposable causeway run ID.' >&2
@@ -25,6 +41,10 @@ mkdir -p "$root/runs" "$root/reclaim"
 exec 9>"$root/server.lock"
 if ! flock -n 9; then
     echo 'Another owner is running the disposable causeway server.' >&2
+    exit 2
+fi
+if ! discovery_available; then
+    echo 'The guest NetherNet discovery socket on UDP 7551 is unavailable.' >&2
     exit 2
 fi
 

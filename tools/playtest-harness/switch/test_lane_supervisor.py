@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 import fcntl
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -467,6 +468,31 @@ class SwitchSupervisor(unittest.TestCase):
         runner.gameplay_screen.return_value = hud
         self.assertEqual(Smoke.close_inventory(runner, INVENTORY), hud)
         runner.control.press.assert_called_once_with("b", duration=.26)
+
+    @patch("lane_supervisor.discovery_occupied", return_value=True)
+    @patch("lane_supervisor.lane_trial.execute")
+    @patch("lane_supervisor.lane_trial.pending")
+    @patch("lane_supervisor.run_case")
+    @patch("lane_supervisor.rig_lock")
+    def test_busy_discovery_preserves_pending_comparison_and_runs_verified_local_case(
+            self, _lock, run_case, pending, execute, occupied):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = {"host": "lima", "config": "test"}
+            local = {"id": "local", "kind": "local", "scenario": "local native gameplay"}
+            rescue = {"id": "companion-rescue", "kind": "companion", "lan": {"server": source}}
+            request = root / "request"
+            request.mkdir()
+            pending.return_value = request, {"recipe": "switch-companion-rescue-settle-v1", "stage": "baseline"}
+            state = {"outcomes": {"local": {"status": "passed", "retry_at": 9e9}}}
+            (root / "rotation.json").write_text(json.dumps(state))
+            config = {"scenarios": [local, rescue], "evidence": folder}
+            run_case.return_value = {"run": "local", "status": "passed", "reason": "verified gameplay", "scenario": local["scenario"]}
+            tick(config, root)
+            occupied.assert_called_once_with(source)
+            execute.assert_not_called()
+            self.assertEqual(run_case.call_args.args[1], local)
+            self.assertNotIn("companion-rescue", json.loads((root / "rotation.json").read_text())["outcomes"])
 
     @patch("lane_supervisor.time.time", return_value=100)
     @patch("lane_supervisor.run_case")
