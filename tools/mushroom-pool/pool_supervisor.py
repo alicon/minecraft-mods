@@ -1215,7 +1215,7 @@ def managed_feeding_request():
 
 
 def feeding_needs_reserved_slot(request, ledger, live_ports):
-    """Keep one window available while the app advances a native comparison."""
+    """Keep one slot available through the first check of the selected release."""
     identity = native_feeding_identity(request)
     if not identity:
         return False
@@ -1225,16 +1225,32 @@ def feeding_needs_reserved_slot(request, ledger, live_ports):
     if isinstance(registered, dict) and registered.get("port") in live_ports:
         return False
     evaluations = BEAST_DIR.parent / "meta-supervisor/native-evaluations"
+    release = {}
+    if not (evaluations.parent / "application-paused").exists():
+        with suppress(OSError, ValueError):
+            selected = json.loads((evaluations / "java-feeding-release.json").read_text())
+            if isinstance(selected, dict):
+                release = selected
     for path in evaluations.glob("*/evaluation.json"):
         with suppress(OSError, ValueError):
             job = json.loads(path.read_text())
-            if not isinstance(job, dict) or job.get("state") != "awaiting_windows":
+            if not isinstance(job, dict):
                 continue
-            pending = job.get("windows_request") or {}
+            trials = job.get("windows_trials") or {}
+            if job.get("state") == "awaiting_windows":
+                pending = job.get("windows_request")
+                receipts = trials.values()
+            elif (job.get("state") == "promoted" and not job.get("windows_monitor_count")
+                  and release.get("active") == job.get("candidate") == revision
+                  and release.get("job") == str(path.relative_to(BEAST_DIR.parent))):
+                pending = job.get("windows_monitor_request")
+                receipts = (trials.get("guard", {}),)
+            else:
+                continue
             if native_feeding_identity(pending) == identity:
                 return True
             if any((receipt.get("revision"), receipt.get("archive_sha256"), receipt.get("seed")) == identity
-                   for receipt in (job.get("windows_trials") or {}).values()):
+                   for receipt in receipts):
                 return True
     return False
 

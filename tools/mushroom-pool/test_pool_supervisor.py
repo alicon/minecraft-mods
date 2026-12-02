@@ -232,6 +232,17 @@ class PoolSupervisorTest(unittest.TestCase):
                 evaluation.write_text(json.dumps({"state": "promoted", "windows_trials": {"guard": receipt}}))
                 pool.main()
                 spawn.assert_called_once()
+                spawn.reset_mock()
+                (evaluation.parent.parent / "java-feeding-release.json").write_text(json.dumps({
+                    "active": revision, "job": str(evaluation.relative_to(home)),
+                }))
+                promoted = {"state": "promoted", "candidate": revision, "windows_trials": {"guard": receipt}}
+                evaluation.write_text(json.dumps(promoted))
+                pool.main()
+                spawn.assert_not_called()
+                evaluation.write_text(json.dumps({**promoted, "windows_monitor_count": 1}))
+                pool.main()
+                spawn.assert_called_once()
 
     def test_explicit_promotion_skip_only_applies_to_the_repeated_dog_and_milestone(self):
         shoreline = {"dog": "shore-dog", "phase": "iron", "hasWaterBucket": True, "earnedIronPickaxe": True,
