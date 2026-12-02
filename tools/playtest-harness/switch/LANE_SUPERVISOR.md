@@ -40,9 +40,9 @@ console version, Switch verifier and OCR digests, the common configuration diges
 and the declared baseline and candidate pack digests. A completed native receipt is
 reused after a coordinator restart. An interrupted run without a receipt is withheld.
 
-The first supported comparison measures the west–east–west causeway regression.
-It requires the baseline to reproduce the westbound following failure, then requires
-the candidate and a fresh-world repeat to complete both directions with the original
+The round-trip comparison starts on the west bank and requires the baseline to
+reproduce a following timeout on either leg. The candidate and a fresh-world repeat
+must complete both directions in the same order with the original
 dog at full health. Each counted run must verify Save & Quit and a clean server stop.
 An infrastructure failure or a different starting bank withholds the comparison.
 The comparison is evidence for a Bedrock product change and does not authorize an

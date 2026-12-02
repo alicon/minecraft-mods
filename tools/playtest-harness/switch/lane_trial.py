@@ -9,7 +9,9 @@ from pathlib import Path
 import re
 import tempfile
 
-RECIPE = 'switch-dry-causeway-west-east-west-v1'
+WESTBOUND_RECIPE = 'switch-dry-causeway-west-east-west-v1'
+RECIPE = 'switch-dry-causeway-round-trip-v2'
+RECIPES = frozenset((WESTBOUND_RECIPE, RECIPE))
 STAGES = ('baseline', 'candidate', 'guard')
 SCENARIOS = {'baseline': 'causeway', 'candidate': 'causeway-candidate', 'guard': 'causeway-candidate'}
 ID = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')
@@ -81,7 +83,7 @@ def pending(runtime):
         stage = request_path.parent.name
         comparison = request_path.parent.parent.name
         if (ID.fullmatch(comparison) and request.get('id') == comparison and stage in STAGES
-                and request.get('recipe') == RECIPE and request.get('stage') == stage
+                and request.get('recipe') in RECIPES and request.get('stage') == stage
                 and re.fullmatch(f'supervised-{SCENARIOS[stage]}-[0-9]{{8}}T[0-9]{{12}}Z', run)
                 and not (request_path.parent / 'result.json').is_file()):
             return request_path.parent, request
@@ -121,9 +123,12 @@ def classify(stage, request, result):
              if item.get('health') == 20 and item.get('original_dog') == result['original_dog']]
     if result.get('status') == 'passed' and banks == ['east', 'west']:
         return 'passed'
-    if (stage == 'baseline' and result.get('status') == 'failed' and banks == ['east']
-            and 'did not reach the dry west bank in 20 seconds' in result.get('reason', '')):
-        return 'reproduced'
+    if result.get('status') == 'failed':
+        leg = re.search(r'did not reach the dry (east|west) bank in 20 seconds', result.get('reason', ''))
+        if leg and (leg[1], banks) in (('east', []), ('west', ['east'])):
+            if stage == 'baseline' and (request['recipe'] == RECIPE or leg[1] == 'west'):
+                return 'reproduced'
+            return 'native-failure'
     return 'unverified'
 
 
@@ -135,7 +140,7 @@ def tick(home):
     for plan_path in sorted(root.glob('*/comparison.json')):
         plan = read(plan_path)
         ident = plan_path.parent.name
-        if (not ID.fullmatch(ident) or plan.get('id') != ident or plan.get('recipe') != RECIPE
+        if (not ID.fullmatch(ident) or plan.get('id') != ident or plan.get('recipe') not in RECIPES
                 or plan.get('state') not in {'queued', 'running'}):
             continue
         stages = plan.setdefault('trials', {})
@@ -146,7 +151,7 @@ def tick(home):
             packet = read(request_dir / 'result.json')
             if not request:
                 stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
-                request = {'id': ident, 'recipe': RECIPE, 'stage': stage, 'pin': plan['pin'],
+                request = {'id': ident, 'recipe': plan['recipe'], 'stage': stage, 'pin': plan['pin'],
                            'run': f'supervised-{SCENARIOS[stage]}-{stamp}'}
                 write(request_path, request)
                 plan['state'] = 'running'

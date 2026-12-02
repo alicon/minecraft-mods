@@ -83,6 +83,17 @@ class SwitchComparisonTest(unittest.TestCase):
         self.assertEqual(result['status'], 'blocked')
         runner.assert_not_called()
 
+    def test_round_trip_flags_an_observed_failure_in_either_leg(self):
+        trial.tick(self.home)
+        _, request = trial.pending(self.runtime)
+        result = {**self.native(request), 'direction_outcomes': [],
+                  'reason': 'Original dog did not reach the dry east bank in 20 seconds'}
+        self.assertEqual(trial.classify('baseline', request, result), 'reproduced')
+        self.assertEqual(trial.classify('baseline', {**request, 'recipe': trial.WESTBOUND_RECIPE}, result),
+                         'native-failure')
+        result['server_stop_verified'] = False
+        self.assertEqual(trial.classify('baseline', request, result), 'unverified')
+
     def test_rejects_different_test_configuration(self):
         self.config['scenarios'][1]['timeout_seconds'] = 60
         with self.assertRaisesRegex(ValueError, 'same native test configuration'):
