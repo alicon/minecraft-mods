@@ -8,6 +8,7 @@ const FEEDS = CASE === "feed" || CASE === "rescue";
 let staging = false;
 let ownerId;
 let dogId;
+let suppliesId;
 let interactions = 0;
 let setupStep = "starting";
 
@@ -40,7 +41,7 @@ async function stage(player) {
       { x: x - 2, y: Y + 1, z: z - 2 }), "minecraft:snow");
     const supplies = new ItemStack("minecraft:bread", 1);
     supplies.nameTag = "Lost camp supplies";
-    dimension.spawnItem(supplies, { x: x - 8.5, y: Y, z: z + 0.5 });
+    suppliesId = dimension.spawnItem(supplies, { x: x - 8.5, y: Y, z: z + 0.5 }).id;
   }
   player.teleport({ x: x + 0.5, y: Y, z: z + 0.5 }, { rotation: { x: 30, y: -90 } });
   setupStep = "spawning dog";
@@ -116,6 +117,7 @@ system.runInterval(() => {
     }
   }
   const health = dog.getComponent("minecraft:health");
+  const droppedSupplies = suppliesId && world.getEntity(suppliesId);
   console.warn("MUSHROOM_SWITCH_COMPANION_STATE " + JSON.stringify({
     tick: system.currentTick, scenario: CASE, seed: SEED, owner: owner.id, dog: dog.id,
     position: owner.location, head: owner.getHeadLocation(), rotation: owner.getRotation(), dogPosition: dog.location,
@@ -123,5 +125,6 @@ system.runInterval(() => {
     food: held?.typeId === "minecraft:cooked_beef" ? held.amount : 0,
     held: held?.typeId ?? null, dogHealth: health.currentValue, maxHealth: health.effectiveMax,
     sitting: dog.getProperty(PREFIX + "ordered_sit"), interactions, supplies,
+    suppliesPosition: droppedSupplies?.isValid ? droppedSupplies.location : null,
   }));
 }, 5);

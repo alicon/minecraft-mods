@@ -31,8 +31,8 @@ The companion rotation also supports `companion-rescue`. This case takes the
 player and original injured Mushroom across a narrow ice shelf to recover
 dropped cooked supplies. The test stages the terrain and inventory, observes
 the companion from the server, and uses the retail Switch for feeding,
-steering, and collecting the supplies. The run records the supply pickup and
-player movement, plus the original dog's arrival or last observed position if
+steering, and collecting the supplies. The run records the dropped item's
+position, supply pickup, and player movement, plus the dog's last position if
 he times out. If feeding leaves the camera facing away from the ledge, the
 runner uses calibrated turns and checks the new heading before starting the
 walking attempts. The seed varies starting health and the spare tool.

@@ -210,7 +210,9 @@ class SwitchSupervisor(unittest.TestCase):
     @patch("lane_companion.aim_at_mushroom")
     def test_missed_use_reaims_and_retries_only_after_unchanged_feedback(self, aim, _clock):
         before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 0,
-                  "held": "minecraft:cooked_beef", "food": 2, "dogHealth": 6, "sitting": False}
+                  "held": "minecraft:cooked_beef", "food": 2, "dogHealth": 6, "sitting": False,
+                  "head": {"x": 15.5, "y": 106.52, "z": 268.5}, "dogPosition": {"x": 17.5, "y": 105, "z": 268.5},
+                  "rotation": {"x": 33., "y": -90.}}
         missed = {**before, "tick": 105, "aim": None}
         reaimed = {**before, "tick": 110}
         healed = {**reaimed, "tick": 115, "interactions": 1, "food": 1, "dogHealth": 10}
@@ -226,7 +228,9 @@ class SwitchSupervisor(unittest.TestCase):
     @patch("lane_companion.aim_at_mushroom", side_effect=lambda _runner, state, *_: state)
     def test_dropped_use_retries_when_aim_stays_on_the_original_dog(self, _aim, _clock):
         before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 0,
-                  "held": "minecraft:cooked_beef", "food": 3, "dogHealth": 8, "sitting": False}
+                  "held": "minecraft:cooked_beef", "food": 3, "dogHealth": 8, "sitting": False,
+                  "head": {"x": 15.5, "y": 106.52, "z": 268.5}, "dogPosition": {"x": 17.5, "y": 105, "z": 268.5},
+                  "rotation": {"x": 33., "y": -90.}}
         missed = {**before, "tick": 105}
         fresh = {**before, "tick": 110}
         healed = {**fresh, "tick": 115, "interactions": 1, "food": 2, "dogHealth": 12}
@@ -255,6 +259,21 @@ class SwitchSupervisor(unittest.TestCase):
                          ["use", "look-down", "use"])
         self.assertEqual(sample.call_args_list, [call(9236), call(9336), call(9341), call(9346)])
         self.assertTrue(runner.report["companion_use_retries"][0]["release_aim_adjusted"])
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6, 10, 11, 16])
+    def test_missed_feeding_centers_an_edge_hit_before_retrying(self, _clock):
+        before = {"tick": 8886, "dog": "original", "aim": "original", "interactions": 0,
+                  "held": "minecraft:cooked_beef", "food": 2, "dogHealth": 6, "sitting": False,
+                  "head": {"x": 15.5, "y": 106.52, "z": 268.5},
+                  "dogPosition": {"x": 14.5, "y": 105, "z": 268.78},
+                  "rotation": {"x": 37.5, "y": 63.8}}
+        missed, fresh = ({**before, "tick": tick} for tick in (8991, 8996))
+        centered = {**fresh, "tick": 9001, "rotation": {"x": 50., "y": 63.8}}
+        fed = {**centered, "tick": 9006, "interactions": 1, "food": 1, "dogHealth": 10}
+        runner = Mock(report={})
+        sample = Mock(side_effect=[missed, fresh, centered, fed])
+        self.assertEqual(use_on_mushroom(runner, before, sample, Mock(), lambda s: s["dogHealth"] == 10), fed)
+        self.assertEqual([c.args[0] for c in runner.control.press.call_args_list], ["use", "look-down", "use"])
 
     @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6])
     def test_release_acknowledged_during_hdmi_capture_is_not_repeated(self, _clock):

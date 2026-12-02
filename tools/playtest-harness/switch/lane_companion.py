@@ -66,14 +66,20 @@ def aim_at_mushroom(runner, state, sample, check_pause):
     raise Blocked("The controller could not aim at the original Mushroom.")
 
 
-def center_release_aim(runner, state, sample, check_pause):
-    _, pitch = mushroom_angles(state)
+def center_use_aim(runner, state, sample, check_pause):
+    yaw, pitch = mushroom_angles(state)
+    turn = (yaw - state["rotation"]["y"] + 180) % 360 - 180
     tilt = pitch - state["rotation"]["x"]
-    if abs(tilt) <= 6:
+    if max(abs(turn), abs(tilt)) <= 6:
         return state
     check_pause()
-    runner.control.press("look-down" if tilt > 0 else "look-up",
-                         duration=max(.06, min(.14, abs(tilt) / LOOK_PITCH_DEGREES_PER_SECOND)))
+    if abs(turn) > abs(tilt):
+        runner.control.press("look-right" if turn > 0 else "look-left",
+                             duration=max(.06, min(.14, abs(turn) / LOOK_YAW_DEGREES_PER_SECOND)))
+    else:
+        runner.control.press("look-down" if tilt > 0 else "look-up",
+                             duration=max(.06, min(.14, abs(tilt) / LOOK_PITCH_DEGREES_PER_SECOND)))
+    time.sleep(.12)
     return sample(state["tick"])
 
 
@@ -110,23 +116,29 @@ def use_on_mushroom(runner, before, sample, check_pause, effect):
             return latest
         if not unchanged(latest):
             break
-        # The server ray can catch the edge of a seated dog's hitbox.
-        # Adjust toward the body before trying to stand him up again.
-        if release and latest["aim"] == before["dog"]:
-            latest = center_release_aim(runner, latest, sample, check_pause)
-            if latest["interactions"] > before["interactions"]:
-                return latest
-            if not unchanged(latest):
-                break
         latest = aim_at_mushroom(runner, latest, sample, check_pause)
         if latest["interactions"] > before["interactions"]:
             return latest
         if not unchanged(latest):
             break
+        # A ray grazing the dog can register on the server without sending Use.
+        centered = center_use_aim(runner, latest, sample, check_pause)
+        adjusted = centered["rotation"] != latest["rotation"]
+        latest = centered
+        if latest["interactions"] > before["interactions"]:
+            return latest
+        if not unchanged(latest):
+            break
+        if latest["aim"] != before["dog"]:
+            latest = aim_at_mushroom(runner, latest, sample, check_pause)
+            if latest["interactions"] > before["interactions"]:
+                return latest
+            if not unchanged(latest):
+                break
         runner.report.setdefault("companion_use_retries", []).append(
             {"missed_tick": missed["tick"], "reaimed_tick": latest["tick"],
              "aim_was_on_target": missed["aim"] == before["dog"],
-             "release_aim_adjusted": release and missed.get("rotation") != latest.get("rotation")},
+             "aim_adjusted": adjusted, "release_aim_adjusted": release and adjusted},
         )
     runner.record("companion-use-unacknowledged", runner.gameplay_screen())
     raise Blocked("The server did not receive the controller Use on Mushroom.")
@@ -194,6 +206,7 @@ def escort_across_ice(runner, start, sample, check_pause):
         if state["position"]["y"] < start["position"]["y"] - 1:
             raise Blocked("The player slipped off the ledge while steering.")
     if not state["supplies"] or state["tick"] > until:
+        runner.report["rescue_pickup_timeout"] = state
         raise Blocked(RESCUE_TIMEOUT)
 
     runner.report["supplies_recovered"] = state
