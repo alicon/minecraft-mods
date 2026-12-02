@@ -34,6 +34,9 @@ NETHERNET_DISCONNECT = (
     '\nSearch help.Minecraft.net for "NetherNet" for more information.'
     '\nBack to menu\nReconnect\nShow details\nBack to menu\nSelect'
 )
+GUARDIAN = ('An error has occurred.\nYou need to authenticate to Microsoft services.\n'
+            'Search help.Minecraft.net for "Guardian" for more information.\n'
+            'Back to menu\nShow details\nback to menu\nSelect')
 ESHOP = ("MINECRAF\nError Code: 2622-1502\nSome Nintendo eShop services are currently\n"
          "unavailable.\nPlease try again later.\nClose\nDetails")
 HOME_OPEN = "Minecraft for Nintendo Switch\nPlaying\nClose Software\nContinue"
@@ -505,6 +508,38 @@ class SwitchSupervisor(unittest.TestCase):
             self.assertEqual(assert_idle(runner), MENU)
         runner.control.press.assert_called_once_with("l", duration=.16)
         runner.record.assert_called_once_with("return-to-worlds-from-realms", text)
+
+    def test_idle_backs_out_of_the_guardian_dialog_to_worlds(self):
+        runner = Mock()
+        runner.observable_console.return_value = GUARDIAN
+        runner.recover.return_value = GUARDIAN
+        runner.worlds_screen.side_effect = lambda screen: screen == MENU
+        runner.screen.return_value = MENU
+        self.assertEqual(classify_screen(GUARDIAN), "disconnected")
+        self.assertEqual(assert_idle(runner), MENU)
+        runner.control.press.assert_called_once_with("b", duration=.30)
+        runner.record.assert_called_once_with("return-from-disconnect", GUARDIAN)
+
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_retries_the_guardian_disconnect_once(self, select):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+        hud = "Position: 15, 105, 268\nInventory"
+        runner.wait.side_effect = [GUARDIAN, hud]
+        self.assertEqual(join_companion_world(runner, Mock()), hud)
+        self.assertTrue(runner.wait.call_args_list[0].args[0](GUARDIAN))
+        self.assertEqual([c.kwargs["retry"] for c in select.call_args_list], [False, True])
+        runner.record.assert_called_once_with("disposable-lan-guardian-disconnect", GUARDIAN)
+        runner.control.press.assert_not_called()
+
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_reports_persistent_microsoft_authentication_failure(self, select):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+        runner.wait.return_value = GUARDIAN
+        with self.assertRaisesRegex(Blocked, "Microsoft Guardian authentication failed"):
+            join_companion_world(runner, Mock())
+        self.assertEqual(select.call_count, 2)
 
     @patch("lane_lan.read_log", return_value="")
     @patch("lane_lan.select_causeway")

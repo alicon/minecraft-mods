@@ -12,7 +12,8 @@ from lane_recovery import (
 )
 from local_smoke import LocalSmoke, paused, realms_screen
 from realm_smoke import (
-    Blocked, classify_screen, contains, has_hud, inventory_open, is_title, nethernet_disconnect, player_died,
+    Blocked, classify_screen, contains, guardian_disconnect, has_hud, inventory_open, is_title,
+    nethernet_disconnect, player_died,
 )
 
 _POSITION = re.compile(r"\b.osition\s*[:.]\s*(-?\d+)\s*[,.:]\s*(-?\d+)\s*[,.:]\s*(-?\d+)", re.I)
@@ -82,9 +83,10 @@ def assert_idle(runner):
             continue
         if phase == "disconnected" and contains(screen, "Back to menu"):
             nethernet = nethernet_disconnect(screen)
+            guardian = guardian_disconnect(screen)
             if not dismissed_disconnect:
                 runner.record("return-from-disconnect", screen)
-                action = "a" if not nethernet and back_to_menu_focused(runner.current) else "b"
+                action = "a" if not (nethernet or guardian) and back_to_menu_focused(runner.current) else "b"
                 runner.control.press(action, duration=.30)
                 dismissed_disconnect = True
                 deadline = time.monotonic() + (5 if nethernet else 9)
@@ -96,6 +98,8 @@ def assert_idle(runner):
                     deadline = time.monotonic() + 6
                 elif expired_host(screen) or nethernet:
                     return native_relaunch(runner, screen)
+                elif guardian:
+                    raise RigBlocked("Minecraft stayed on its Microsoft Guardian authentication dialog after Back.")
                 else:
                     raise RigBlocked("Minecraft stayed on its disconnect screen without verifying an expired host.")
             time.sleep(.35)
