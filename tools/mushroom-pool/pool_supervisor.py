@@ -368,10 +368,9 @@ def inspect_and_reap_mac(cfg):
                 if is_frontier:
                     frontier_live += 1
 
-    # Also count any non-pool active Mac Java clients so we don't oversubscribe Mac RAM
-    for root in live_java_roots:
-        if not root.name.startswith("mushroom-pool-"):
-            active += 1
+    # Independent Java runs consume host capacity without owning a pool slot.
+    external_active = sum(root.parent != pool_root or not re.fullmatch(
+        r"mushroom-pool-[0-9a-f]{7,40}-client-\d+", root.name) for root in live_java_roots)
 
     # Scan Mac checkpoints
     cp_manifests = list((MAC_RUNTIME / "seed-checkpoints").glob("campaign-checkpoint-*/restore.json"))
@@ -421,7 +420,8 @@ def inspect_and_reap_mac(cfg):
         "avail_gib": avail_gib,
         "memory_pressure": pressure,
         "latest_revision": latest_rev,
-        "active_count": active,
+        "active_count": active + external_active,
+        "external_active_count": external_active,
         "starting_count": starting,
         "held_count": held,
         "pool_held_count": pool_held,
@@ -1816,7 +1816,8 @@ def main():
                 "windows_assigned": side_live,
                 "windows_playing": sum(quest["playing"] for quest in win.get("side_quests") or []),
                 "pool_target": win_target + mac_target,
-                "in_flight": {"mac": mac_in_flight, "windows": win_in_flight},
+                "in_flight": {"mac": mac_in_flight - mac.get("external_active_count", 0),
+                              "windows": win_in_flight},
             }
         state_pending = STATE_PATH.with_suffix(".json.pending")
         state_pending.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

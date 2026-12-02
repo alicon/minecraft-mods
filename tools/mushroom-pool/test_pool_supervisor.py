@@ -81,7 +81,7 @@ class PoolSupervisorTest(unittest.TestCase):
                "active_count": 1, "starting_count": 4, "pool_held_count": 1,
                "side_quests": [{"playing": False, "progress": {"passed": 5}}] * 4}
         mac = {"avail_gib": 20, "memory_pressure": 1, "latest_revision": "20feb65",
-               "active_count": 1, "starting_count": 0, "pool_held_count": 1}
+               "active_count": 2, "external_active_count": 1, "starting_count": 0, "pool_held_count": 1}
         cfg = {"windows_target_active": 6, "windows_side_quests": plan}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -96,6 +96,8 @@ class PoolSupervisorTest(unittest.TestCase):
                 pool.main()
                 win_spawn.assert_not_called()
                 mac_spawn.assert_not_called()
+                state = json.loads((root / "state").read_text())
+                self.assertEqual(state["side_quest_allocation"]["in_flight"]["mac"], 2)
 
     def test_mac_supervisor_leaves_an_independent_native_replay_running(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -115,6 +117,7 @@ class PoolSupervisorTest(unittest.TestCase):
                 state = pool.inspect_and_reap_mac({})
             kill.assert_not_called()
             self.assertEqual(state["active_count"], 1)
+            self.assertEqual(state["external_active_count"], 1)
             self.assertEqual(state["reaped"], [])
 
     def test_mac_runner_requires_a_live_expedition_process_in_the_worker_checkout(self):
