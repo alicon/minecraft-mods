@@ -169,6 +169,22 @@ class SwitchComparisonTest(unittest.TestCase):
                         escort_across_ice(runner, start, sample, Mock())
             self.assertEqual(runner.control.press.call_count, 18)
 
+    @patch('lane_companion.time.monotonic', side_effect=[0, 1, 15])
+    def test_rescue_follow_timeout_preserves_verified_supply_pickup_and_movement(self, _clock):
+        start = {'tick': 9041, 'position': {'x': 15.5, 'y': 105, 'z': 268.5}, 'rotation': {'y': -90},
+                 'supplies': False, 'dogHealth': 10, 'dogPosition': {'x': 14.67, 'y': 105, 'z': 268.53}}
+        pickup = {**start, 'tick': 9241, 'supplies': True, 'position': {'x': 8.22, 'y': 105, 'z': 268.45},
+                  'dogPosition': {'x': 14.41, 'y': 105, 'z': 270.2}}
+        waiting = {**pickup, 'tick': 9521}
+        runner = Mock(args=SimpleNamespace(rescue_settle_ticks=0), report={})
+        sample = Mock(side_effect=[pickup, waiting])
+        with self.assertRaisesRegex(AssertionError, 'did not reach the player'):
+            escort_across_ice(runner, start, sample, Mock())
+        self.assertEqual(runner.report['supplies_recovered'], pickup)
+        self.assertEqual(runner.report['rescue_follow_timeout'], waiting)
+        self.assertEqual(runner.report['movement_checks'], [{'before': start['position'], 'after': pickup['position'],
+                                                             'tick': pickup['tick']}])
+
     def test_aiming_interruption_retries_without_counting_as_a_rescue_baseline(self):
         stage = self.plan.parent / 'baseline'
         stage.mkdir()

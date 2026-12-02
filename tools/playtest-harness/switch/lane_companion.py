@@ -171,6 +171,10 @@ def escort_across_ice(runner, start, sample, check_pause):
     if not state["supplies"] or state["tick"] > until:
         raise Blocked(RESCUE_TIMEOUT)
 
+    runner.report["supplies_recovered"] = state
+    if abs(state["position"]["x"] - start["position"]["x"]) > .15:
+        runner.report["movement_checks"] = [{"before": start["position"], "after": state["position"],
+                                             "tick": state["tick"]}]
     deadline = time.monotonic() + 14
     while time.monotonic() < deadline:
         if state["dogHealth"] < start["dogHealth"] or state["dogPosition"]["y"] < start["dogPosition"]["y"] - 1:
@@ -180,6 +184,7 @@ def escort_across_ice(runner, start, sample, check_pause):
             gameplay_receipt(runner, "mushroom-and-supplies-across-ice", runner.gameplay_screen())
             return "The original Mushroom healed and reached the far end of the icy ledge with the recovered supplies."
         state = sample(state["tick"])
+    runner.report["rescue_follow_timeout"] = state
     raise AssertionError("The original Mushroom did not reach the player after the supplies were recovered.")
 
 
@@ -263,6 +268,7 @@ def verify_companion(runner, check_pause):
                 check_feed(start, after)
                 gameplay_receipt(runner, "mushroom-healed-after-feeding", runner.gameplay_screen())
                 if case == "rescue":
+                    runner.report["qa_check"] = "companion-rescue.original-dog-reaches-supplies"
                     result = escort_across_ice(runner, after, sample, check_pause)
                 else:
                     result = f"Mushroom healed from {start['dogHealth']} to {after['dogHealth']} HP after eating one piece of beef."

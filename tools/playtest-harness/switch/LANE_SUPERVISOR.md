@@ -32,7 +32,8 @@ player and original injured Mushroom across a narrow ice shelf to recover
 dropped cooked supplies. The test stages the terrain and inventory, observes
 the companion from the server, and uses the retail Switch for feeding,
 steering, and collecting the supplies. The run records the supply pickup and
-the original dog's arrival. Its seed varies starting health and the spare tool.
+player movement, plus the original dog's arrival or last observed position if
+he times out. Its seed varies starting health and the spare tool.
 
 ## Native comparisons requested by Mushroom QA
 
