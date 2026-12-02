@@ -19,14 +19,13 @@ from lane_recovery import (
 )
 from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned, verify_local
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
-from local_smoke import LocalSmoke
+from local_smoke import LocalSmoke, realms_screen
 from realm_smoke import Blocked, ScreenTimeout, Smoke, classify_screen, inventory_open, screen_reader
 
 
 LOCAL = {"id": "local"}
 CAUSEWAY = {"id": "causeway"}
 MENU = "Play\nWorlds\nCreate new world"
-REALMS_TAB = "PLAY\nWorlds (17)\nRealms\nServers\nYour Realms\nRealm Hub"
 EXPIRED = ("Disconnected from host.\nThe world you're connecting to is no longer active.\n"
            "Back to menu\nReconnect")
 NETHERNET_DISCONNECT = (
@@ -47,25 +46,9 @@ CONTROLLER = "Game controller required\nEach player requires a Pro Controller"
 
 
 class SwitchSupervisor(unittest.TestCase):
-    @patch("lane_scenarios.time.sleep")
-    def test_idle_navigates_from_the_verified_realms_tab_to_worlds(self, _sleep):
+    def test_worlds_tab_control_is_bounded_to_the_verified_play_menu(self):
         runner = Mock()
-        runner.observable_console.return_value = REALMS_TAB
-        runner.recover.return_value = REALMS_TAB
-        runner.worlds_screen.side_effect = lambda screen: screen == MENU
-        runner.screen.return_value = MENU
-        runner.select_worlds_tab.return_value = MENU
-        self.assertEqual(assert_idle(runner), MENU)
-        runner.select_worlds_tab.assert_called_once_with(REALMS_TAB)
-
-    @patch("local_smoke.time.sleep")
-    def test_worlds_tab_control_is_bounded_to_the_verified_play_menu(self, _sleep):
-        runner = Mock()
-        runner.worlds_screen.side_effect = lambda screen: screen == MENU
-        runner.gameplay_screen.return_value = MENU
-        self.assertEqual(LocalSmoke.select_worlds_tab(runner, REALMS_TAB), MENU)
-        runner.control.press.assert_called_once_with("l", duration=.18)
-        runner.control.reset_mock()
+        runner.worlds_screen.return_value = False
         with self.assertRaisesRegex(Blocked, "did not return to Worlds"):
             LocalSmoke.select_worlds_tab(runner, "unrecognized screen")
         runner.control.press.assert_not_called()
@@ -491,6 +474,31 @@ class SwitchSupervisor(unittest.TestCase):
         with patch("lane_scenarios.back_to_menu_focused", return_value=True):
             self.assertEqual(assert_idle(runner), MENU)
         runner.control.press.assert_called_once_with("a", duration=.30)
+
+    @patch("local_smoke.time.sleep")
+    def test_idle_returns_to_worlds_from_the_verified_realms_tab(self, _sleep):
+        text = "Play\nWorlds (17)\nYour Realms (1)\nServers"
+        runner = Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner.current = root / "menu.png"
+            runner.args.recovery_profile = root / "recovery-profile.png"
+            runner.observable_console.return_value = text
+            runner.recover.return_value = text
+            runner.worlds_screen.side_effect = lambda screen: screen == MENU
+            runner.gameplay_screen.return_value = MENU
+            runner.select_worlds_tab.side_effect = lambda screen: LocalSmoke.select_worlds_tab(runner, screen)
+            frame = Image.new("RGB", (1280, 720), "#333333")
+            draw = ImageDraw.Draw(frame)
+            draw.line((200, 135, 264, 135), fill="white")
+            frame.save(runner.current)
+            self.assertFalse(realms_screen(text, runner.current))
+            draw.line((607, 135, 674, 135), fill="white")
+            frame.save(runner.current)
+
+            self.assertEqual(assert_idle(runner), MENU)
+        runner.control.press.assert_called_once_with("l", duration=.16)
+        runner.record.assert_called_once_with("return-to-worlds-from-realms", text)
 
     @patch("lane_lan.read_log", return_value="")
     @patch("lane_lan.select_causeway")

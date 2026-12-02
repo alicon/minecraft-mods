@@ -10,7 +10,7 @@ from lane_recovery import (
     RigBlocked, closed_minecraft_home, dismiss_eshop_unavailable, expired_host, native_relaunch,
     resume_relaunch, user_picker,
 )
-from local_smoke import LocalSmoke, paused, play_tabs
+from local_smoke import LocalSmoke, paused, realms_screen
 from realm_smoke import (
     Blocked, classify_screen, contains, has_hud, inventory_open, is_title, nethernet_disconnect, player_died,
 )
@@ -104,8 +104,8 @@ def assert_idle(runner):
         if runner.worlds_screen(screen) or is_title(screen):
             runner.args.recovery_profile.unlink(missing_ok=True)
             return screen
-        if play_tabs(screen):
-            runner.record("switching-play-tab-to-worlds", screen)
+        if realms_screen(screen, runner.current):
+            runner.record("return-to-worlds-from-realms", screen)
             try:
                 screen = runner.select_worlds_tab(screen)
             except Blocked as error:

@@ -63,6 +63,19 @@ def play_tabs(screen):
     return contains(screen, "Play") and has_tabs(screen) and classify_screen(screen) == "menu"
 
 
+def tab_underlined(path, positions):
+    with Image.open(path) as frame:
+        if frame.size != (1280, 720):
+            return False
+        rgb = frame.convert("RGB")
+        return any(all(min(rgb.getpixel((x, y))) > 230 for x in positions) for y in (134, 135, 136))
+
+
+def realms_screen(screen, path):
+    return (play_tabs(screen) and contains(screen, "Your Realms")
+            and tab_underlined(path, (614, 631, 648, 667)))
+
+
 class LocalSmoke(RigProbe):
     def worlds_screen(self, screen):
         if local_worlds(screen):
@@ -71,23 +84,16 @@ class LocalSmoke(RigProbe):
             return False
         # Scrolling can hide both the Create button and the LAN heading.
         # The underline below the Worlds tab stays fixed while rows scroll.
-        with Image.open(self.current) as frame:
-            if frame.size != (1280, 720):
-                return False
-            rgb = frame.convert("RGB")
-            return any(
-                all(min(rgb.getpixel((x, y))) > 230 for x in (204, 222, 241, 260))
-                for y in (134, 135, 136)
-            )
+        return tab_underlined(self.current, (204, 222, 241, 260))
 
     def select_worlds_tab(self, screen, check_pause=lambda: None):
         for _ in range(2):
             if self.worlds_screen(screen):
                 return screen
-            if not play_tabs(screen):
+            if not realms_screen(screen, self.current):
                 break
             check_pause()
-            self.control.press("l", duration=.18)
+            self.control.press("l", duration=.16)
             time.sleep(.55)
             screen = self.gameplay_screen()
         if self.worlds_screen(screen):
