@@ -422,7 +422,7 @@ def import_switch_reports(db):
         if latest is None and report.get("status") not in {"ended","passed","blocked","failed"}:
             continue
         inputs = [path, *(item[1] for item in candidates)]
-        if marked(db, str(path), "v3:"+modified(inputs)):
+        if marked(db, str(path), "v4:"+modified(inputs)):
             continue
         run = path.parent.name
         at = file_time(path)
@@ -446,7 +446,7 @@ def import_switch_reports(db):
             summary = f'Physical Switch test · {clean(result["status"]).capitalize()}. {clean(result["reason"],750)}'
             # Keep the prior result's permalink when separating phases of the same run.
             key = legacy_key if legacy and (title,result_at) == tuple(legacy) else identity(run,"result",result_path.name)
-            put(db,key,"evidence",result_at,platform,title,summary,run,source)
+            put(db,key,"evidence",result_at,platform,title,summary,run,source,meta={"status":result["status"]})
             if result is verdict:
                 at, body = result_at, summary
         if death:

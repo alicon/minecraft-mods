@@ -19,6 +19,22 @@ SWITCH = "Switch · Bedrock"
 
 
 class TimelineTest(unittest.TestCase):
+    def test_current_switch_block_and_retry_survive_stale_aggregate_supervision(self):
+        with TemporaryDirectory() as directory, connect(":memory:") as db, \
+                patch("timeline_data.time.time", return_value=NOW), patch("timeline_data.QA_HOME", Path(directory)):
+            db.executescript(SCHEMA)
+            status = Path(directory) / "switch-supervisor/status.json"
+            status.parent.mkdir()
+            status.write_text(json.dumps({
+                "observed_at": stamp(NOW), "status": "cooldown", "attempts": 3,
+                "retry_at": NOW + 30, "failure_scope": "rig", "reason": "Death screen",
+            }))
+            lane = next(lane for lane in timeline_window(db)["lanes"] if lane["platform"] == SWITCH)
+            self.assertEqual(lane["supervision"], {
+                "state": "cooldown", "attempts": 3, "retry_at": NOW + 30,
+                "failure_scope": "rig", "reason": "Death screen",
+            })
+
     def test_supervisor_reason_is_visible_only_for_fresh_live_lanes(self):
         with TemporaryDirectory() as directory, connect(":memory:") as db, \
                 patch("timeline_data.time.time", return_value=NOW), patch("timeline_data.QA_HOME", Path(directory)):

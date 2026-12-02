@@ -26,18 +26,33 @@ def stamp(value):
 
 
 def compact(row):
-    return {key: row[key] for key in ("id", "title", "kind", "at", "run_id", "image")}
+    record = {key: row[key] for key in ("id", "title", "kind", "at", "run_id", "image")}
+    if row["status"]:
+        record["status"] = row["status"]
+    return record
 
 
 def supervisor_lanes(current):
+    lanes = {}
     try:
         snapshot = json.loads((QA_HOME / 'meta-supervisor/status.json').read_text())
-        if not 0 <= current - epoch(snapshot.get('observed_at')) <= SAMPLE_TTL:
-            return {}
-        return {label: {key: lane[key] for key in ('state', 'reason', 'target') if key in lane}
-                for label, lane in snapshot.get('lanes', {}).items() if isinstance(lane, dict)}
+        if 0 <= current - epoch(snapshot.get('observed_at')) <= SAMPLE_TTL:
+            lanes = {label: {key: lane[key] for key in ('state', 'reason', 'target') if key in lane}
+                     for label, lane in snapshot.get('lanes', {}).items() if isinstance(lane, dict)}
     except (OSError, ValueError, AttributeError):
-        return {}
+        pass
+    try:
+        switch = json.loads((QA_HOME / 'switch-supervisor/status.json').read_text())
+        if 0 <= current - epoch(switch.get('observed_at')) <= SAMPLE_TTL and switch.get('status') in {
+            'cooldown', 'blocked', 'held',
+        }:
+            lanes['Switch · Bedrock'] = {
+                'state': switch['status'],
+                **{key: switch[key] for key in ('reason', 'retry_at', 'attempts', 'failure_scope') if key in switch},
+            }
+    except (OSError, ValueError, AttributeError):
+        pass
+    return lanes
 
 
 def mark_overdue(db, platform, run, spans):
@@ -85,7 +100,7 @@ def timeline_window(db, *, focus=None, minutes=120):
             entry["state"] = "rig_in_use"
         samples[(row["platform"], row["run_id"])].append(entry)
     evidence = defaultdict(list)
-    for row in db.execute("""SELECT id,title,kind,at,platform,run_id,image FROM records
+    for row in db.execute("""SELECT id,title,kind,at,platform,run_id,image,json_extract(meta,'$.status') AS status FROM records
                             WHERE kind IN ('screenshot','event','failure','rewind','evidence','bugfix')
                               AND at BETWEEN ? AND ? ORDER BY at""", (stamp(start), stamp(end))):
         if row["platform"] in PLATFORMS:

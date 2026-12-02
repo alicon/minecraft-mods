@@ -130,8 +130,10 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
   }
   function markerButton(record, capture=false, compactCapture=false) {
     const point=seconds(record.at);
-    const title=(record.kind==="bugfix"?"Bug fix · ":"")+record.title+" · "+format(time,point);
-    const marker=el("button",{type:"button",class:capture?"swim-capture":"swim-pin "+(compactCapture?"capture-pin":record.kind),
+    const failed=record.status==="failed" || record.status==="blocked";
+    const prefix=record.kind==="bugfix"?"Bug fix · ":failed?(record.status==="failed"?"Failed · ":"Blocked · "):"";
+    const title=prefix+record.title+" · "+format(time,point);
+    const marker=el("button",{type:"button",class:capture?"swim-capture":"swim-pin "+(compactCapture?"capture-pin":failed?"failure":record.kind),
       title,"aria-label":title,onclick:()=>openRecord(record.id)},
       capture?photo(record,{loading:"lazy"}):record.kind==="bugfix"?
         el("span",{"aria-hidden":"true"},"🐛"):el("span",{class:"sr-only"},title));
@@ -176,12 +178,21 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
     const pieces=live?Object.entries(liveLabels).filter(([state])=>counts[state])
       .map(([state,label])=>counts[state]+" "+label)
       :[lane.runs.length?lane.runs.length+" in view":""].filter(Boolean);
-    const caption=pieces.join(" · ") || (live ? (lane.single?(fresh?"Controller online · no test running":"Switch telemetry unavailable"):(fresh?"No running clients":"No live signal")) : "No runs in view");
+    const supervision=live && lane.supervision;
+    const switchState=lane.single && supervision && (
+      supervision.state==="cooldown" && supervision.failure_scope==="rig" ? "Test blocked · retry scheduled" :
+      supervision.state==="blocked" ? "Test blocked" :
+      supervision.state==="held" ? "Test paused" : ""
+    );
+    const caption=switchState || pieces.join(" · ") || (live ? (lane.single?(fresh?"Controller online · no test running":"Switch telemetry unavailable"):(fresh?"No running clients":"No live signal")) : "No runs in view");
     const title=el("span",{class:"swim-label-title"},lane.platform);
     const summary=el("small",live && lane.observed?{title:"Last checked "+format(time,lane.observed)}:{},caption);
-    const supervision=live && lane.supervision;
     const reason=supervision?.reason && !["playing","at_capacity","running"].includes(supervision.state)
       ? [el("small",{class:"swim-supervision",title:supervision.reason},supervision.reason)] : [];
+    if (switchState && supervision.retry_at>data.now) {
+      const attempts=supervision.attempts ? supervision.attempts+" blocked "+(supervision.attempts===1?"attempt":"attempts")+" · " : "";
+      reason.push(el("small",{class:"swim-supervision"},attempts+"Next retry "+format(time,supervision.retry_at)));
+    }
     const header=lane.single?el("div",{class:"swim-toggle single swim-test-name"},title,summary,...reason):
       el("button",{type:"button",class:"swim-toggle","aria-expanded":String(expanded),
         "data-lane-toggle":lane.platform,onclick:()=>{
