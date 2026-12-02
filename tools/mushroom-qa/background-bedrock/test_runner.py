@@ -48,3 +48,28 @@ class BackgroundBedrockTest(unittest.TestCase):
                 tick(home)
             launch.assert_not_called()
             self.assertEqual(read_json(home / "status.json")["status"], "paused")
+
+    def test_directed_incident_replays_once_and_preserves_regular_rotation(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            bundle = "a" * 64
+            write_json(home / "config.json", {"bundle_sha256": bundle})
+            (home / "incident-requests").mkdir()
+            request = home / "incident-requests" / ("a" * 16 + ".json")
+            write_json(request, {"case": "guest-walk", "seed": 304, "bundle_sha256": bundle})
+
+            def replay(run_home, pinned_bundle, case, seed, log):
+                self.assertEqual(read_json(run_home / "status.json")["incident_id"], request.stem)
+                self.assertEqual((pinned_bundle, case, seed), (bundle, "guest-walk", 304))
+                log.write_text(PROOF.replace("owner-walk", case).replace("119", str(seed)))
+                return 0
+
+            with patch("runner.run_remote", side_effect=replay):
+                tick(home)
+            report = read_json(home / "status.json")
+            self.assertEqual((report["status"], report["incident_id"]), ("passed", request.stem))
+            self.assertTrue(read_json(request)["finished"])
+            self.assertEqual(read_json(home / "rotation.json")["next"], 0)
+            with patch("runner.run_remote", return_value=0) as regularly_scheduled:
+                tick(home)
+            self.assertEqual(regularly_scheduled.call_args.args[2:4], ("owner-walk", 119))

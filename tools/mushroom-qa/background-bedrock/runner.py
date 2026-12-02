@@ -57,6 +57,29 @@ exit $LASTEXITCODE
                               stderr=subprocess.STDOUT, timeout=305, check=False).returncode
 
 
+def pending_incident(home, bundle):
+    cases = dict(CASES)
+    for path in sorted((home / "incident-requests").glob("*.json"), key=lambda item:item.stat().st_mtime):
+        try:
+            request = read_json(path)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(request, dict):
+            continue
+        case, seed = request.get("case"), request.get("seed")
+        if (not re.fullmatch(r"[a-f0-9]{16}", path.stem) or request.get("finished")
+                or request.get("bundle_sha256") != bundle or not isinstance(case, str)
+                or case not in cases or type(seed) is not int or not 0 <= seed < 1_000_000_000):
+            continue
+        run = request.get("run")
+        if (isinstance(run, str) and re.fullmatch(r"bedrock-server-[\dTZ]+", run)
+                and (home / "evidence" / run / "result.json").is_file()):
+            write_json(path, dict(request, finished=True))
+            continue
+        return path, request
+    return None, {}
+
+
 def tick(home):
     state_path = home / "status.json"
     rotation_path = home / "rotation.json"
@@ -76,13 +99,20 @@ def tick(home):
     index = rotation.get("next", 0)
     case, title = CASES[index % len(CASES)]
     seed = (119 + index) % 1_000_000_000
+    bundle = read_json(home / "config.json")["bundle_sha256"]
+    request_path, request = pending_incident(home, bundle)
+    if request_path:
+        case, seed = request["case"], request["seed"]
+        title = dict(CASES)[case]
     run = datetime.now(timezone.utc).strftime("bedrock-server-%Y%m%dT%H%M%S%fZ")
     directory = home / "evidence" / run
     directory.mkdir(parents=True)
-    bundle = read_json(home / "config.json")["bundle_sha256"]
+    incident = {"incident_id": request_path.stem} if request_path else {}
+    if request_path:
+        write_json(request_path, dict(request, run=run))
     log = directory / "server.log"
     publish("running", "Simulated players are exercising a disposable Bedrock Dedicated Server world.",
-            run=run, scenario=title)
+            run=run, scenario=title, **incident)
     try:
         code = run_remote(home, bundle, case, seed, log)
         output = log.read_text(errors="replace")
@@ -100,9 +130,11 @@ def tick(home):
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         status, reason = "blocked", f"Background Bedrock worker could not finish ({type(error).__name__})."
     result = publish(status, reason, run=run, scenario=title,
-                     platform=LABEL, case=case, seed=seed, bundle_sha256=bundle)
+                     platform=LABEL, case=case, seed=seed, bundle_sha256=bundle, **incident)
     write_json(directory / "result.json", result)
-    write_json(rotation_path, {"next":index + 1, "reason":reason,
+    if request_path:
+        write_json(request_path, dict(request, run=run, finished=True))
+    write_json(rotation_path, {"next":index + int(request_path is None), "reason":reason,
                                "retry_at":time.time() + 60 if status == "blocked" else 0})
 
 
