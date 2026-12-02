@@ -633,3 +633,27 @@ test('a new search keeps the last observed position of the original dog only', a
     observation('other', [7, 62, 8]), observation('original', [3, 62, 7], 0)].join('\n')+'\n';
   assert.deepEqual(lastCompanionSighting(trace, 'original'), [2, 62, 6]);
 });
+
+test('a ledge reached while fleeing a quarry threat can reconnect to a different dry surface', async () => {
+  const { leaveQuarry } = await import('./expedition-home.mjs');
+  const route = Array.from({ length: 7 }, (_, i) => ({ x: 7 + i, y: 61 + Math.min(i, 4), z: 0, b: 'minecraft:stone' }));
+  let feet = [7, 62, 0];
+  const walked = [];
+  let released = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, inWater: false, dead: false, health: 19,
+      threats: [], position: { x: feet[0] + 0.5, y: feet[1], z: 0.5 } };
+    if (name === 'get_blocks') return { cells: args.size[0] >= 35 ? route : [route[0]], stats: { unloadedChunks: 0 } };
+    if (name === 'go_to') {
+      if (args.pos[0] < 7) return { arrived: false, reason: 'interrupted: fleeing a creeper' };
+      walked.push(args.pos);
+      feet = args.pos;
+      return { arrived: true, position: [feet[0] + 0.5, feet[1], 0.5] };
+    }
+    return {};
+  };
+  await leaveQuarry(action, [[0, 66, 0], [0, 65, 1]], { releaseQuarryCompanion: async () => { released++; } });
+  assert.equal(feet[1], 66);
+  assert.ok(walked[0][0] > 7);
+  assert.equal(released, 1);
+});

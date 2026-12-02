@@ -1046,7 +1046,7 @@ async function playExpedition(start, stage, continued) {
     // If both died, recover the owner's nearby gear before travelling to sleep for a replacement.
     const fallen = full && newDeath && checkpoint.dog && await confirmedCompanionDeath(checkpoint.dog);
     companion = fallen ? undefined : checkpoint.dog;
-    if (full) expeditionCheckpoint = checkpoint;
+    if (full || sideTrip) expeditionCheckpoint = checkpoint;
     await action('stop', { closeScreen: true });
     const missingGuide = !inventory.slots.some(stack => stack.id === 'mushroom_yorkie:field_guide');
     const equippedPhase = ['iron', 'portal-site', 'nether', 'nether-returned',
@@ -1178,7 +1178,7 @@ async function playExpedition(start, stage, continued) {
     checkpoint = { owner: start.name, gameTime: start.gameTime, bridgeFingerprint, stage, phase: 'starter' };
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
-  if (full) expeditionCheckpoint = checkpoint;
+  if (full || sideTrip) expeditionCheckpoint = checkpoint;
   if (checkpoint.fieldRecovery) {
     configureExploration({
       seed: process.env.MUSHROOM_EXPEDITION_SEED ?? '1',

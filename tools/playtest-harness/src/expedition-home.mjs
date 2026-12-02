@@ -2825,6 +2825,32 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
   return (returnedFromWater || followingDryDetour) && await settleOnDryStep(action, pos);
 }
 
+async function seekAlternateQuarrySurface(action, surfaceY) {
+  const visited = [];
+  const rejected = new Set();
+  const size = [35, 25, 35];
+  for (let step = 0; step <= 14; step++) {
+    const player = await action('observe');
+    if (!player?.inWorld || player.dead || player.health < 8 || player.inWater) return false;
+    if (!player.onGround) {
+      await setTimeout(150);
+      continue;
+    }
+    if (player.position.y >= surfaceY) return true;
+    if (step === 14) return false;
+    if (await retreatFromNearbyMob(action, player, visited, rejected)) continue;
+    const here = feet(player);
+    const volume = await action('get_blocks', { center: here, size, format: 'json' });
+    if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+    const targets = quarrySurfaceLandings(volume.cells, surfaceY, here[1] + Math.floor(size[1] / 2));
+    if (!targets.length) return false;
+    visited.push(here);
+    if (!await stepOut(action, player, visited, undefined, 'elevation', rejected,
+      undefined, undefined, 35, { volume, exactTargets: targets })) return false;
+  }
+  return false;
+}
+
 export async function leaveQuarry(action, stairs, {
   chooseEscape, waitForCoaching, prepareQuarryCompanion, releaseQuarryCompanion,
 } = {}) {
@@ -2842,6 +2868,7 @@ export async function leaveQuarry(action, stairs, {
       landed = await climbQuarry(action, pos, chooseEscape, entry[1]);
       surfaced = !landed && await reachedSurface();
     }
+    if (!landed && !surfaced) surfaced = await seekAlternateQuarrySurface(action, entry[1]);
     if (!landed && !surfaced) throw new ExpeditionStall('Could not find a safe way back up the quarry stairs');
     // Mushroom may be asleep well above the bottom. Check from each settled
     // stair without letting the wake attempt step away from the known route.

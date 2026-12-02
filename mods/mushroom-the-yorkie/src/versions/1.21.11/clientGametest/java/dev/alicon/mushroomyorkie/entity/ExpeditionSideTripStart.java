@@ -31,11 +31,11 @@ final class ExpeditionSideTripStart {
 			var registry = level.registryAccess().lookupOrThrow(Registries.STRUCTURE);
 			var villages = HolderSet.direct(registry.getOrThrow(BuiltinStructures.VILLAGE_PLAINS),
 					registry.getOrThrow(BuiltinStructures.VILLAGE_TAIGA));
-			var located = level.getChunkSource().getGenerator().findNearestMapStructure(level, villages, spawn, 48, false);
-			var village = located == null ? level.findNearestMapStructure(StructureTags.VILLAGE, spawn, 32, false)
+			var located = level.getChunkSource().getGenerator().findNearestMapStructure(level, villages, spawn, 96, false);
+			var village = located == null ? level.findNearestMapStructure(StructureTags.VILLAGE, spawn, 128, false)
 					: located.getFirst();
-			if (village == null) return new Origin(spawn, null);
-			for (int radius : new int[] {16, 24, 8}) {
+			if (village == null) return new Origin(spawn, null, "no generated village in the search area");
+			for (int radius : new int[] {16, 24, 8, 32, 4}) {
 				int startingSide = Math.floorMod(level.getSeed(), SIDES.length);
 				for (int step = 0; step < SIDES.length; step++) {
 					var side = SIDES[(startingSide + step) % SIDES.length];
@@ -43,16 +43,16 @@ final class ExpeditionSideTripStart {
 					var feet = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, column);
 					if (dryNaturalGround(level, feet)) {
 						owner.teleportTo(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5);
-						return new Origin(feet, village);
+						return new Origin(feet, village, null);
 					}
 				}
 			}
-			return new Origin(spawn, null);
+			return new Origin(spawn, null, "no dry landing near village " + village.toShortString());
 		});
 		if (origin.village() != null) {
 			context.waitFor(client -> client.player.blockPosition().equals(origin.player()) && client.player.onGround());
 		}
-		String receipt = origin.village() == null ? "wilderness " + origin.player().toShortString()
+		String receipt = origin.village() == null ? "wilderness " + origin.player().toShortString() + " — " + origin.fallback()
 				: "village " + origin.village().toShortString() + " start " + origin.player().toShortString();
 		Files.writeString(status.resolveSibling("side-trip-origin"), receipt);
 		System.out.println("Expedition side trip origin: " + receipt);
@@ -69,5 +69,5 @@ final class ExpeditionSideTripStart {
 				&& level.getFluidState(feet).isEmpty() && level.getFluidState(feet.above()).isEmpty();
 	}
 
-	private record Origin(BlockPos player, BlockPos village) { }
+	private record Origin(BlockPos player, BlockPos village, String fallback) { }
 }
