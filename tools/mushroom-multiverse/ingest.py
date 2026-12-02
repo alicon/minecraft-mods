@@ -87,6 +87,7 @@ def qa_workspaces(tmp_root):
 def reports(tmp_root=Path("/private/tmp")):
     locations = {
         REPO/"build/playtest-reports",
+        QA_HOME/"mac-java-reports",
         PROJECT/"minecraft-mods-git/build/playtest-reports",
         PROJECT/"minecraft-mods-bedrock-realm-expedition/build/playtest-reports",
     }
@@ -205,6 +206,7 @@ def import_report(db,path):
     log = path/"playtest.log"
     restored = path/"restored-checkpoint.json"
     launch = path/"campaign-launch"
+    archived_end = path/"archived-end-start.json"
     build = path/"source-build.txt"
     status_file = path/"status"
     snaps = list(path.glob("*.png")) + list((path/"progress-screenshots").glob("*.png"))
@@ -212,7 +214,7 @@ def import_report(db,path):
         return
     manifests = list(path.glob("campaign-checkpoint-*/restore.json"))
     closed = path / "assisted-save-closed"
-    stamp = "v9:" + modified([log,restored,launch,build,status_file,closed,path/"verification-fixture",*snaps,*manifests])
+    stamp = "v9:" + modified([log,restored,launch,archived_end,build,status_file,closed,path/"verification-fixture",*snaps,*manifests])
     if marked(db,str(path),stamp):
         return
     log_text = tail(log)
@@ -225,7 +227,9 @@ def import_report(db,path):
     archived = name.startswith("archive-")
     stage_policy = re.search(r"Stage ([\w-]+), policy ([\w-]+)",first)
     revision = re.search(r"(?i)(?:revision|commit)\s+([0-9a-f]{7,40})",read(build))
-    mode = "Restored" if restored.is_file() else "Fresh" if re.search(r"mode\s*=\s*fresh",read(launch)) else "Unclassified"
+    launch_text = read(launch)
+    mode = ("Restored" if restored.is_file() or archived_end.is_file() or re.search(r"^mode=restore$", launch_text, re.M)
+            else "Fresh" if re.search(r"^mode=fresh$", launch_text, re.M) else "Unclassified")
     final = clean(read(status_file,100)).strip().lower()
     status = final if final in ENDINGS else ("archive" if archived else "evidence")
     source = source_for(platform)
@@ -264,7 +268,8 @@ def import_report(db,path):
     highlights = [clean(m,280) for _,c,m in matched_lines if c.strip()!="Status" and IMPORTANT.search(m)]
     body = "\n".join(([failure] if failure else []) + highlights[-10:])
     meta = {"status":status,"mode":mode,"started":start,"rewinds":int(restored.is_file()),"checkpoints":cps,
-            "policy":stage_policy[2] if stage_policy else "", "stage":stage_policy[1] if stage_policy else "",
+            "policy":stage_policy[2] if stage_policy else "",
+            "stage":stage_policy[1] if stage_policy else "end-return" if archived_end.is_file() else "",
             "revision":revision[1][:10] if revision else "", "snapshot":archived, "loops":loops,
             "loop_repeats":sum(count-1 for count in repeats.values() if count>1), "lineages":sorted(lineage),
             "player_status":last_player_status(matched_lines)}

@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from ingest import import_gamedir_workspaces, import_fix_receipts, import_mac_bedrock_reports, import_switch_reports, import_workers
 from quests import describe, local_quest, store_quest, worker_quest
-from telemetry import requested_mac_capture, assisted_java_client, classify, last_gameplay, save, stationary_activity, switch_clients, windows_clients
+from telemetry import requested_mac_capture, assisted_java_client, classify, last_gameplay, mac_clients, save, stationary_activity, switch_clients, windows_clients
 from timeline_data import stamp, timeline_window
 
 NOW = 1800000000
@@ -19,6 +19,35 @@ SWITCH = "Switch · Bedrock"
 
 
 class TimelineTest(unittest.TestCase):
+    def test_mac_end_replay_uses_published_report_when_checkout_is_unavailable(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            root = home / "Documents" / "end-checkout"
+            shared = home / "mac-java-reports"
+            report = shared / "expedition-survival.end-replay"
+            report.mkdir(parents=True)
+            (report / "source-root").write_text(str(root) + "\n")
+            (report / "start").touch()
+            (report / "status").write_text("ready")
+            (report / "archived-end-start.json").write_text('{"dragonHealth":172}')
+            (report / "playtest.log").write_text(
+                f"[{stamp(NOW - 20)}] Objective | Defeat the dragon and return with Mushroom.\n"
+                f"[{stamp(NOW - 4)}] Action | Struck the perched dragon.\n")
+            sibling = shared / "expedition-survival.other"
+            sibling.mkdir()
+            (sibling / "source-root").write_text(str(root.with_name("another-checkout")))
+            (sibling / "start").touch()
+            line = f"S /test/jdk/bin/java -Dmushroom.expedition.survivalTest=true -Dfabric.dli.config={root}/.gradle/loom-cache/test"
+            with patch("telemetry.QA_HOME", home), patch("telemetry.subprocess.run") as ps:
+                ps.return_value.stdout = line
+                runs, complete = mac_clients(NOW)
+            self.assertTrue(complete)
+            self.assertEqual(list(runs), [report.name])
+            self.assertEqual(runs[report.name][1], "active")
+            self.assertEqual(runs[report.name][3], {
+                "kind": "side", "objective": "Defeat the dragon and return with Mushroom.",
+            })
+
     def test_incident_projection_keeps_native_proof_link_and_live_review_owner(self):
         with TemporaryDirectory() as directory, connect(":memory:") as db, \
                 patch("timeline_data.time.time", return_value=NOW), patch("timeline_data.QA_HOME", Path(directory)):

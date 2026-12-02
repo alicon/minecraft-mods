@@ -239,9 +239,10 @@ dialog::backdrop { background:#060806c9; }
 .quest-tooltip p { font-size:.82rem; margin:.35rem 0; }
 .quest-progress-note { color:var(--muted); }
 .quest-tooltip .quest-run-id { color:var(--muted); font-size:.7rem; overflow-wrap:anywhere; }
-.quest-arc { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.22rem .7rem;
+.quest-arc { columns:2; column-gap:.7rem;
   margin:.7rem 0 0; padding:0; list-style:none; }
-.quest-arc li { display:flex; align-items:baseline; gap:.37rem; min-width:0; font-size:.75rem; }
+.quest-arc li { display:flex; align-items:baseline; gap:.37rem; min-width:0; font-size:.75rem;
+  break-inside:avoid; margin-block-end:.22rem; }
 .quest-arc i { flex:none; width:.48rem; height:.48rem; border-radius:50%; background:#685446; }
 .quest-arc .reached i { background:#9cbe87; }
 .quest-arc .current { color:#d3ecbf; font-weight:700; }

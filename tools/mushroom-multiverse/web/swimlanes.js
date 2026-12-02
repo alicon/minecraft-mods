@@ -246,8 +246,7 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
           class:index===quest.index?"current":quest.index!=null&&index<quest.index?"reached":"pending",
           "aria-current":index===quest.index?"step":null},
           el("i",{"aria-hidden":"true"}),milestone,
-          index===quest.start&&index!==quest.index?el("small",{},"Start"):null,
-          index===quest.index?el("small",{},"Here"):null)))
+          index===quest.start&&index!==quest.index?el("small",{},"Start"):null)))
       ].filter(Boolean));
     }
     questTooltip.hidden=false;

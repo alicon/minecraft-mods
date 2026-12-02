@@ -291,6 +291,23 @@ def store_windows_frame(db, run, frame):
         WINDOWS, title, "Rendered by this Windows Java client.", run, GITHUB + "/issues/158", asset)
 
 
+def latest_mac_report(root):
+    candidates = []
+    shared = QA_HOME / "mac-java-reports"
+    with suppress(OSError):
+        candidates.extend(report for report in shared.glob("expedition-survival.*")
+                          if read(report / "source-root", 4096).strip() == str(root))
+    with suppress(OSError):
+        candidates.extend((root / "build/playtest-reports").glob("expedition-survival.*"))
+    reports = []
+    for report in candidates:
+        for marker in (report / "start", report / "status"):
+            with suppress(OSError):
+                reports.append((marker.stat().st_mtime_ns, report))
+                break
+    return max(reports, key=lambda entry: entry[0], default=(0, None))[1]
+
+
 def mac_clients(sampled):
     output = subprocess.run(["/bin/ps","-ww","-axo","state=,command="],text=True,
                             capture_output=True,timeout=5,check=True).stdout
@@ -304,15 +321,8 @@ def mac_clients(sampled):
                 roots[root].add(line.split()[0][0])
     results = assisted_java_client(output.splitlines(), sampled)
     for root, states in roots.items():
-        try:
-            reports = []
-            for item in (root / "build/playtest-reports").glob("expedition-survival.*"):
-                for marker in (item / "start", item / "status"):
-                    with suppress(OSError):
-                        reports.append((marker.stat().st_mtime_ns, item))
-                        break
-            report = max(reports, key=lambda entry: entry[0])[1]
-        except (OSError, ValueError):
+        report = latest_mac_report(root)
+        if report is None:
             state = "held" if states == {"T"} else "starting"
             results[root.name] = (sampled, state, "Java client detected · awaiting its Survival report")
             continue

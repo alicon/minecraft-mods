@@ -73,6 +73,10 @@ then use Live to follow new samples again. Captures and failures open their
 evidence and review thread.
 
 The Mac and Windows Java sampler records observations about every 45 seconds.
+The standalone Mac Java launcher publishes reports under
+`MushroomQA/mac-java-reports` and leaves a link in the checkout. The sampler
+matches each report to its running checkout. A restored End fight appears as
+a Side quest with its reported gameplay objective.
 Active play comes from recent movement or a successful gameplay action. An
 explicit QA hold takes precedence. A running client with no recent gameplay is
 reported as stalled after the two-minute observation window. Live status expires

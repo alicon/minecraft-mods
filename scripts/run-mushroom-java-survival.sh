@@ -58,7 +58,18 @@ if [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" = 1 ] && [ "${MUSHROOM_EXPEDITION_C
   exec "$expedition_node" tools/playtest-harness/src/expedition-recovery.mjs "$expedition_jar"
 fi
 mkdir -p build/playtest-reports
-expedition_report=$(mktemp -d "$PWD/build/playtest-reports/expedition-survival.XXXXXX")
+expedition_reports=$(pwd -P)/build/playtest-reports
+expedition_qa_home="$HOME/Library/Application Support/MushroomQA"
+if [ "$(uname -s)" = Darwin ] && [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" != 1 ] &&
+  [ -d "$expedition_qa_home/multiverse" ]; then
+  # A background sampler may be unable to traverse a checkout in Documents.
+  mkdir -p "$expedition_qa_home/mac-java-reports"
+  expedition_report=$(mktemp -d "$expedition_qa_home/mac-java-reports/expedition-survival.XXXXXX")
+  pwd -P > "$expedition_report/source-root"
+  ln -s "$expedition_report" "$expedition_reports/${expedition_report##*/}"
+else
+  expedition_report=$(mktemp -d "$expedition_reports/expedition-survival.XXXXXX")
+fi
 echo "$expedition_report"
 touch "$expedition_report/start"
 expedition_archive_revision='$Format:%H$'
@@ -78,7 +89,7 @@ export MUSHROOM_EXPEDITION_SEED="${MUSHROOM_EXPEDITION_SEED:-1}"
 export MUSHROOM_EXPEDITION_SPAWN_RADIUS="${MUSHROOM_EXPEDITION_SPAWN_RADIUS:-0}"
 if [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ]; then
   printf 'mode=assisted\nstage=assisted\n' > "$expedition_report/campaign-launch"
-elif [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" = 1 ]; then
+else
   expedition_mode=fresh
   if [ -n "${MUSHROOM_EXPEDITION_RESTORE_MANIFEST:-}" ]; then expedition_mode=restore; fi
   printf 'mode=%s\nstage=%s\nreason=%s\ndrill=%s\n' "$expedition_mode" "$MUSHROOM_EXPEDITION_STAGE" \
