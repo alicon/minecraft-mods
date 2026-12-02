@@ -193,7 +193,8 @@ async function completePortalCast(action, site, lighter, { companionUuid, onCast
 }
 
 export async function prepareNetherPortal(action, craft, camp, {
-  companionUuid, chooseRoute, parkCompanion, recallCompanion, readPortalScent, rememberedScent, ruinOnly = false, casting, onCastingPrepared,
+  companionUuid, chooseRoute, parkCompanion, recallCompanion, readPortalScent, rememberedScent, ruinOnly = false,
+  preferNaturalCasting = false, casting, onCastingPrepared,
 } = {}) {
   if (casting) {
     const { site, prepared } = casting;
@@ -548,6 +549,25 @@ export async function prepareNetherPortal(action, craft, camp, {
         .filter(pos => !mined.has(String(pos)) && Math.abs(pos[1] - here[1]) <= 8)
         .sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
     }
+    const scoutSurfaceLava = async () => {
+      if (!hasWaterAndPick || !(player.gameTime >= nextLavaScout) || !player.onGround || player.inWater) {
+        return undefined;
+      }
+      if (preferNaturalCasting && (!(player.timeOfDay < 9500) || player.health < 16 || player.food < 14
+          || player.threats?.some(threat => threat.distance <= 12))) return undefined;
+      nextLavaScout = player.gameTime + 240;
+      const radius = 28;
+      const center = [here[0], here[1] + radius - 6, here[2]];
+      const scan = await action('scan_blocks', { blocks: ['minecraft:lava'], center, radius, max: 96 });
+      const surface = scan?.matches.flatMap(match => match.positions)
+        .filter(pos => Math.abs(pos[1] - here[1]) <= 6 && distance(pos, player.position) >= 10);
+      if (!(surface?.length >= 10)) return undefined;
+      // The sighting is a bearing only. stepOut still chooses dry footing.
+      const bearing = surface.sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_pool_scout', from: here, bearing }));
+      return bearing;
+    };
+    if (!destination && preferNaturalCasting) destination = await scoutSurfaceLava();
     let waterHorizon;
     if (!destination) {
       const radius = 32;
@@ -572,20 +592,7 @@ export async function prepareNetherPortal(action, craft, camp, {
         waterHorizon = water?.matches?.flatMap(match => match.positions);
       }
     }
-    if (!destination && hasWaterAndPick && player.gameTime >= nextLavaScout && player.onGround && !player.inWater) {
-      nextLavaScout = player.gameTime + 240;
-      const radius = 28;
-      const center = [here[0], here[1] + radius - 6, here[2]];
-      const scan = await action('scan_blocks', { blocks: ['minecraft:lava'], center, radius, max: 96 });
-      const surface = scan?.matches.flatMap(match => match.positions)
-        .filter(pos => Math.abs(pos[1] - here[1]) <= 6 && distance(pos, player.position) >= 10);
-      if (surface?.length >= 10) {
-        // The sighting is a bearing only. stepOut still chooses dry footing.
-        destination = surface.sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
-        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_pool_scout',
-          from: here, bearing: destination }));
-      }
-    }
+    if (!destination && !preferNaturalCasting) destination = await scoutSurfaceLava();
     if (!destination && rememberedScent && attempt < 16) {
       const remaining = Math.hypot(here[0] - rememberedScent[0], here[2] - rememberedScent[2]);
       if (remaining > 8 && remaining <= 80) destination = [rememberedScent[0], here[1], rememberedScent[2]];
