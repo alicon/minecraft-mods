@@ -306,7 +306,8 @@ def select_incident(state, receipts, now):
         latest_steps = [step['step'] for step in item['latest'].get('steps', [])]
         shape = hashlib.sha256(json.dumps([item['fingerprint'], latest_steps]).encode()).hexdigest()[:16]
         candidate = previous.get('candidate') or {}
-        if (candidate.get('state') in {'candidate unavailable', 'investigated', 'native investigation'}
+        legacy = candidate.get('state') == 'candidate verified offline' and not candidate.get('handoff')
+        if ((legacy or candidate.get('state') in {'candidate unavailable', 'investigated', 'native investigation'})
                 and staged_at > previous.get('started_at', 0)):
             return item, shape, previous.get('review'), None
         if previous.get('retry_at', 0) > now:
@@ -397,7 +398,8 @@ def process_incident(home, meta, snapshot, item, shape, existing_plan, path, now
     result = {'shape': shape, 'started_at': int(now), 'state': 'reviewing', 'owner': 'Astra',
               'next_action': 'Reviewing the failed transition', 'recovery': recovery,
               'retry_at': int(now) + MAX_REVIEW_RETRY}
-    if probe is not None:
+    probe = software_probe(home, item) if probe is None else probe
+    if probe:
         result['probe'] = probe
     write_json(path, result)
     result['replay'] = replay(home, item)

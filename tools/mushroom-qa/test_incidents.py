@@ -132,7 +132,8 @@ class IncidentsTest(unittest.TestCase):
                 native = stack.enter_context(patch.object(
                     incident_worker, 'native_recovery', return_value='Existing runner is active'))
                 stack.enter_context(patch.object(incident_worker, 'software_probe',
-                                                  return_value={'server_failure': 'New context'}))
+                                                  side_effect=[{}, {'server_failure': 'New context'},
+                                                               {'server_failure': 'New context'}]))
                 stack.enter_context(patch.object(incident_worker, 'try_candidate', return_value={
                     'state': 'investigated', 'reason': 'No supported code change'}))
                 reviewer = stack.enter_context(patch.object(incident_worker, 'assess', return_value=plan))
