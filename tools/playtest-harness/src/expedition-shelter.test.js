@@ -170,6 +170,34 @@ test('an open door that blocks the walker at its hinge can be crossed on centere
   assert.equal(open, false);
 });
 
+test('a low door header stops auto-jump but allows a level return from a village path', async () => {
+  const { enterShelter } = await import('./expedition-shelter.mjs');
+  const door = [71, 71, 55];
+  const incoming = { x: 71.48, y: 70.9375, z: 55.51 };
+  const player = { onGround: true, position: incoming, crosshair: { pos: door } };
+  let closedFromInside = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'go_to': return { arrived: false,
+        reason: 'blocked by minecraft:acacia_log at 71,73,55 (above head (blocks jumping)); break it or go around' };
+      case 'observe': return player;
+      case 'move':
+        assert.equal(args.back, true);
+        assert.equal(args.jump, undefined);
+        player.position = { x: 71.5, y: 71, z: 56.1 };
+        return {};
+      case 'look': return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, door);
+        closedFromInside = player.position.z >= 56;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await enterShelter(action, { door, inside: [71, 71, 56] }));
+  assert.equal(closedFromInside, true);
+});
+
 test('the savanna door exit clears an open hinge when the player is barely off center', async () => {
   const { leaveShelter } = await import('./expedition-shelter.mjs');
   const door = [-1, 107, 35];

@@ -116,9 +116,12 @@ export function shelterExitBeside(cells, [x, y, z], table) {
 }
 
 async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
+  const [x, y, z] = door;
   const walk = async () => {
     const result = await action('go_to', { pos, stopDistance, maxTicks });
-    const couldBeDoorway = result?.reason?.includes('_door at') || result?.reason?.startsWith('timed out');
+    const reason = result?.reason ?? '';
+    const couldBeDoorway = reason.includes('_door at') || reason.startsWith('timed out')
+      || reason.includes(` at ${x},${y + 2},${z} (above head (blocks jumping))`);
     return result?.arrived || (couldBeDoorway && await walkCenteredDoorway(action, door, pos));
   };
   return Boolean(await walk() || (await useShelterDoor(action, door) && await walk()));
@@ -143,8 +146,8 @@ async function walkCenteredDoorway(action, [doorX, height, doorZ], [targetX, , t
     const dx = acrossX ? Math.sign(targetX - doorX) * 0.42 : doorX + 0.5 + offset - x;
     const dz = acrossX ? doorZ + 0.5 + offset - z : Math.sign(targetZ - doorZ) * 0.42;
     const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
-    // Backward pulses avoid the bridge auto-jumping on a level threshold.
-    if (y < height) await action('move', { forward: true, yaw, ticks: 6, jump: true });
+    // Backward pulses avoid auto-jumping under the header, including from a dirt path.
+    if (height - y > 0.5) await action('move', { forward: true, yaw, ticks: 6, jump: true });
     else await action('move', { back: true, yaw: (yaw + 180) % 360, ticks: 4 });
   }
   return false;
