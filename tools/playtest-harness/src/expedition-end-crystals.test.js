@@ -107,6 +107,31 @@ test('the crystal run takes a dry route away from an incoming dragon fireball be
   assert.deepEqual(changes, [false, true]);
 });
 
+test('a fighter in dragon breath swims toward observed support when the dry route is flooded', async () => {
+  const { retreatFromDragonThreat } = await import('./expedition-end-crystals.mjs');
+  const player = { inWorld: true, inWater: true, onGround: false,
+    position: { x: 10.69, y: 59.8, z: 4.12 } };
+  const blocks = [];
+  for (let x = 8; x <= 12; x++) {
+    blocks.push({ x, y: 58, z: 4, b: 'minecraft:end_stone' },
+      { x, y: 59, z: 4, b: 'minecraft:water' });
+  }
+  const actions = [];
+  const action = async (name, args) => {
+    if (name === 'set_reflexes') return { interruptOnDamage: args?.interruptOnDamage ?? true };
+    if (name === 'get_blocks') return { cells: blocks };
+    if (name === 'move') {
+      actions.push(args);
+      return { completed: true };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await retreatFromDragonThreat(action, player, [{ pos: [13.56, 59, 4.7] }]), true);
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].forward && actions[0].jump, true);
+  assert.ok(actions[0].yaw > 45 && actions[0].yaw < 135, 'Expected a swim west away from the breath');
+});
+
 test('an Enderman hit interrupts crystal work until the player is protected by water', async () => {
   const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
   const bucket = { id: 'minecraft:water_bucket', slot: 3, count: 1 };

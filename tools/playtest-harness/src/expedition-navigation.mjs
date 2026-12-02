@@ -548,7 +548,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     return risk;
   };
   const hazards = Array.isArray(avoid?.[0]) ? avoid : avoid ? [avoid] : [];
-  const clearance = tile => Math.min(...hazards.map(hazard => distance(hazard, tile)));
+  const clearance = ([x, y, z]) => Math.min(...hazards.map(hazard => distance(hazard, [x + 0.5, y, z + 0.5])));
   const rock = id => /:(?:stone|andesite|diorite|granite|deepslate|tuff)$/.test(id ?? '');
   const hasOverheadCover = (x, y, z) => [2, 3, 4, 5, 6].some(height => {
     const above = block(x, y + height, z);
