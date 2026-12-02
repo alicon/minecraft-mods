@@ -1,7 +1,12 @@
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 import sqlite3
+import tempfile
+import time
 import unittest
 
 import approvals
+import mission
 
 
 class PermissionTests(unittest.TestCase):
@@ -41,3 +46,79 @@ class PermissionTests(unittest.TestCase):
         self.db.execute("UPDATE approvals SET expires='2000'")
         self.assertFalse(approvals.claim(self.db, self.request)['acquired'])
         self.assertEqual(approvals.listing(self.db)['items'][0]['state'], 'expired')
+
+    def test_two_executors_and_restart_consume_one_grant(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'decisions.sqlite3'
+
+            def connect():
+                db = sqlite3.connect(path, timeout=5)
+                db.row_factory = sqlite3.Row
+                return db
+
+            db = connect()
+            with db:
+                approvals.submit(db, self.request)
+                approvals.decide(db, {'id': self.request['id'], 'state': 'approved'}, 'owner')
+            db.close()
+
+            def acquire(_):
+                db = connect()
+                try:
+                    with db:
+                        return approvals.claim(db, self.request)['acquired']
+                finally:
+                    db.close()
+
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                self.assertCountEqual(workers.map(acquire, range(2)), [True, False])
+            self.assertFalse(acquire(3))
+
+    def test_budget_executor_waits_for_owner_and_rejects_stale_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            (home / 'multiverse').mkdir()
+            db = sqlite3.connect(home / 'multiverse/audit.sqlite3')
+            self.addCleanup(db.close)
+            db.row_factory = sqlite3.Row
+            now = time.time()
+            plan = dict(request_id='test-job', objective='Disposable guest rejoin', platforms=['Mac · Java'],
+                        scenarios=['guest-rejoin'], duration_seconds=3600, max_attempts=3,
+                        required_passes=1, priority_seconds=0)
+            mission.submit(home, plan, 'test', now)
+
+            def apply():
+                approvals.execute_approved_budgets(home, time.time())
+                return mission.inspect_job(home, 'test-job')['effective_max_attempts']
+
+            def request(key, cap):
+                with db:
+                    return approvals.request_budget(db, home, dict(id=key, job_id='test-job', max_attempts=cap,
+                                                                  reason='Need another disposable attempt',
+                                                                  agent='test runner'))
+
+            def decide(key, state):
+                with db:
+                    approvals.decide(db, dict(id=key, state=state), 'owner')
+
+            request('approved-1', 5)
+            request('stale-cap', 6)
+            request('denied-cap', 8)
+            self.assertEqual(apply(), 3)
+            decide('denied-cap', 'denied')
+            self.assertEqual(apply(), 3)
+            decide('approved-1', 'approved')
+            self.assertEqual(apply(), 5)
+            decide('stale-cap', 'approved')
+            self.assertEqual(apply(), 5)
+            self.assertEqual(approvals.get(db, 'approved-1')['state'], 'claimed')
+            self.assertEqual(request('approved-1', 5)['state'], 'claimed')
+            with self.assertRaises(ValueError):
+                request('approved-1', 8)
+
+            consumed = request('lost-claim', 7)
+            decide('lost-claim', 'approved')
+            with db:
+                self.assertTrue(approvals.claim(db, {key: consumed[key] for key in ('id', *approvals.FIELDS)})['acquired'])
+            self.assertEqual(apply(), 5)
+            self.assertEqual(mission.inspect_job(home, 'test-job')['plan']['max_attempts'], 3)

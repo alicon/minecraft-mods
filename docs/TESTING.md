@@ -159,8 +159,10 @@ harnessed dog and gives each player a lead.
 Use the normal controls to attach and release the owner's lead, then let the
 guest attach a lead, walk Mushroom, and release it. The world reports
 `MUSHROOM_LEAD_HANDOFF_VERIFIED` when the same living dog has completed those
-steps with the original owner. Save and reopen the world, then rejoin with both
-accounts to check `MUSHROOM_LEAD_REOPEN_VERIFIED`. Record both devices, client
+steps with the original owner. Keep the owner connected while the guest leaves
+and rejoins to check `MUSHROOM_LEAD_GUEST_REJOIN_VERIFIED`. Save and reopen the
+world, then rejoin with both accounts to check `MUSHROOM_LEAD_REOPEN_VERIFIED`.
+Record both devices, client
 versions and the join route alongside the result. The proof records the guest's
 member role and the input modes reported at the lead actions and guest walk.
 
@@ -1312,6 +1314,15 @@ interaction ticks and requires them to be within 15 ticks. After saving the
 world, the server disconnects the owner, who reconnects and verifies the vest
 in the client. The server checks the same dog, owner, vest, harness, and guest
 lead. Look for `Daycare concurrent use passed` and `Daycare owner rejoin passed`.
+
+For a guest reconnect, also set `MUSHROOM_DAYCARE_GUEST_REJOIN=1` on the first
+client. After the owner reconnect check, the fixture saves the world, drops
+the guest connection, and uses the client to reconnect. The server confirms
+the same Survival guest returns to its saved location while the owner
+connection stays open. It checks the original living Yorkie, owner, harness,
+and vest. The guest opens its inventory through native input and captures
+`daycare-guest-rejoined`. Look for `Daycare guest rejoin passed` and successful
+exit from both clients.
 
 For an extended run, prefix the first command with `MUSHROOM_DAYCARE_SOAK_SECONDS=1800`. The guest keeps walking and feeds the dog when hungry while the owner stays connected and the clock advances in the test arena. The log records the elapsed seconds and ticks, moves with the dog, treats, and dawns. Every walk checks the original dog, owner, harness and lead.
 

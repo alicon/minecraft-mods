@@ -30,6 +30,9 @@ TOOLS = {
     "edit_qa_job": ("Pause, resume or temporarily prioritize a durable QA job.",
         {"id": TEXT, "request_id": TEXT, "action": {"enum":["pause","resume","prioritize"]},
          "priority_seconds": INTEGER}, ["id","request_id","action","priority_seconds"]),
+    "request_qa_budget": ("Ask the owner to increase the attempt allowance for a disposable QA job.",
+        {"id":TEXT, "job_id":TEXT, "max_attempts":INTEGER, "agent":TEXT, "reason":TEXT},
+        ["id","job_id","max_attempts","agent","reason"]),
     "request_permission": ("Ask the operator for one specific out-of-policy action. Reuse the ID on retry. A materially changed action requires a new request.",
         dict.fromkeys(("id", *approvals.FIELDS), TEXT), ["id", *approvals.FIELDS]),
     "get_permission": ("Read the decision for an exact permission request.", {"id":TEXT}, ["id"]),
@@ -70,7 +73,7 @@ TOOLS = {
                      {},[]),
 }
 JOB_WRITES = {"submit_qa_job", "edit_qa_job"}
-WRITES = JOB_WRITES | {"request_permission", "report_bug", "report_fix", "assign_qa_scenario", "add_feedback","set_review_state","export_audit", "request_harness_action"}
+WRITES = JOB_WRITES | {"request_qa_budget", "request_permission", "report_bug", "report_fix", "assign_qa_scenario", "add_feedback","set_review_state","export_audit", "request_harness_action"}
 
 
 def control_enabled():
@@ -94,6 +97,8 @@ def run_tool(name, args):
     if name == "get_qa_scenarios":
         return scenario_catalog(args.get("platform", ""), args.get("seed"), args.get("scenario"))
     with connect() as db:
+        if name == "request_qa_budget":
+            return approvals.request_budget(db, QA_HOME, args)
         if name == "request_permission":
             return approvals.submit(db, args)
         if name == "get_permission":

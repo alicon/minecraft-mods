@@ -83,6 +83,10 @@ def verified_local_case(scenarios, outcomes):
                  and outcomes.get(scenario["id"], {}).get("status") == "passed"), None)
 
 
+def scenario_digest(scenario):
+    return hashlib.sha256(json.dumps(scenario, sort_keys=True).encode()).hexdigest()
+
+
 def advance(state, index, scenario, report, now):
     outcomes = state.setdefault("outcomes", {})
     old = outcomes.get(scenario["id"], {})
@@ -95,6 +99,7 @@ def advance(state, index, scenario, report, now):
         "run": report["run"], "status": report["status"], "reason": report["reason"],
         "failures": failures, "retry_at": retry_at,
         "last_pass": now if report["status"] == "passed" else old.get("last_pass", 0),
+        "tested_catalog_sha256": (report.get("dispatch") or {}).get("catalog_sha256"),
     }
     state["next"] = index + 1
     return state
@@ -136,7 +141,7 @@ def run_case(config, scenario, runtime, directory, dispatch=None):
     if dispatch:
         report["dispatch"] = dispatch
         report["scenario_id"] = scenario["id"]
-        report["config_sha256"] = hashlib.sha256(json.dumps(scenario, sort_keys=True).encode()).hexdigest()
+        report["config_sha256"] = scenario_digest(scenario)
     seed_tag = directory.name.rsplit("-", 1)[-1]
     if seed_tag.startswith("s") and seed_tag[1:].isdigit() and scenario.get("assignment_id"):
         report["assignment_id"] = scenario["assignment_id"]
@@ -217,7 +222,8 @@ def mission_dispatch(config, runtime, state, now, make_run, local_only):
             return None
         keys = ("status", "reason", "route", "platform", "input", "world", "elapsed_seconds",
                 "observed_client_version", "addon_sha256", "config_sha256", "variation_seed",
-                "save_and_quit_verified", "server_stop_verified")
+                "save_and_quit_verified", "server_stop_verified", "verified_gameplay_seconds",
+                "longest_verified_play_seconds")
         return dict({key: result[key] for key in keys if key in result}, path=str(path),
                     sha256=hashlib.sha256(raw).hexdigest())
 
@@ -234,8 +240,10 @@ def mission_dispatch(config, runtime, state, now, make_run, local_only):
         if outcomes.get(case["id"], {}).get("retry_at", 0) <= now
         or outcomes.get(case["id"], {}).get("status") == "passed"
     }
+    catalogs = {case["id"]: scenario_digest(case) for case in cases}
     assignment = mission.claim_attempt(home, platform, eligible, make_run, now)
     if assignment:
+        assignment["catalog_sha256"] = catalogs[assignment["scenario"]]
         return assignment["scenario"], assignment, reconcile
     if (home / "meta-supervisor/application-paused").exists():
         return None, None, None
@@ -243,9 +251,15 @@ def mission_dispatch(config, runtime, state, now, make_run, local_only):
     # continuous stream of companion checks.
     ready = [name for name in eligible if outcomes.get(name, {}).get("retry_at", 0) <= now]
     if ready:
-        selected = min(ready, key=lambda name: (outcomes.get(name, {}).get("last_pass", 0), name))
-        return selected, {"selection": "Oldest verified coverage", "deferred_scenarios":
-                          sorted(set(eligible) - {selected})}, None
+        def changed(name):
+            previous = outcomes.get(name, {}).get("tested_catalog_sha256")
+            return previous is not None and previous != catalogs[name]
+
+        selected = min(ready, key=lambda name: (not changed(name), outcomes.get(name, {}).get("last_pass", 0), name))
+        return selected, {
+            "selection": "Reviewed fixture changed" if changed(selected) else "Oldest verified coverage",
+            "catalog_sha256": catalogs[selected], "deferred_scenarios": sorted(set(ready) - {selected}),
+        }, None
     return None, None, None
 
 

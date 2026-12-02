@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Run a pinned two-client Java guest rejoin assignment under the QA application."""
+
+import argparse
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import re
+import signal
+import socket
+import subprocess
+import time
+import uuid
+
+from control import APPLICATION_PAUSE
+import mission
+from supervisor import QA_HOME, read_json, write_json
+
+PLATFORM = 'Mac · Java'
+CASE = 'guest-rejoin'
+PORT = 57341
+READY = 'Daycare ready for DaycareGuest at 127.0.0.1:57341'
+PROOF = re.compile(
+    r'Daycare guest rejoin passed: dog=([a-f0-9-]{36}) owner=([a-f0-9-]{36}) '
+    r'guest=([a-f0-9-]{36}) route=loopback-dedicated-server'
+)
+TASK = ':mushroom-the-yorkie:runClientGameTest'
+VERSION = '1.21.11'
+RUNTIME_SECONDS = 480
+
+
+def pinned_workspace(path, revision):
+    for args, expected in ((['rev-parse', 'HEAD'], revision), (['status', '--porcelain', '--untracked-files=no'], '')):
+        result = subprocess.run(['/usr/bin/git', '-C', str(path), *args], text=True,
+                                capture_output=True, timeout=15)
+        if result.returncode or result.stdout.strip() != expected:
+            return False
+    return True
+
+
+def port_owned():
+    with socket.socket() as port:
+        port.settimeout(2)
+        return port.connect_ex(('127.0.0.1', PORT)) == 0
+
+
+def log_text(path):
+    try:
+        return path.read_text(errors='replace')
+    except FileNotFoundError:
+        return ''
+
+
+def start_client(checkout, log, env, lease, owner=False):
+    command = ['./gradlew', '--no-daemon', '--offline', TASK, f'-Ptarget_minecraft_version={VERSION}',
+               '-Pclient_game_tests']
+    if owner:
+        command.append('-Pyorkie_daycare_owner_test')
+    with log.open('xb') as out:
+        return subprocess.Popen(command, cwd=checkout, env=env, stdout=out, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, start_new_session=True, pass_fds=(lease.fileno(),))
+
+
+def terminate(process):
+    if process.poll() is not None:
+        return
+    os.killpg(process.pid, signal.SIGTERM)
+    try:
+        process.wait(timeout=12)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=8)
+
+
+def run_clients(root, config, lease):
+    env = dict(os.environ, JAVA_HOME=config['java_home'], MUSHROOM_DAYCARE_ACTIVE_OWNER='1',
+               MUSHROOM_DAYCARE_GUEST_REJOIN='1', MUSHROOM_DAYCARE_SOAK_SECONDS='0')
+    guest_log, owner_log = root / 'guest.log', root / 'owner.log'
+    children = []
+    guest = owner = None
+    deadline = time.monotonic() + RUNTIME_SECONDS
+    try:
+        guest = start_client(config['guest_checkout'], guest_log, env, lease)
+        children.append(guest)
+        while guest.poll() is None and READY not in log_text(guest_log) and time.monotonic() < deadline:
+            time.sleep(0.5)
+        if guest.poll() is not None or READY not in log_text(guest_log):
+            return 'blocked', 'Guest client did not start the disposable Java server.', {}
+        owner = start_client(config['owner_checkout'], owner_log, env, lease, owner=True)
+        children.append(owner)
+        for process in children:
+            process.wait(timeout=max(0.01, deadline - time.monotonic()))
+        guest_output, owner_output = log_text(guest_log), log_text(owner_log)
+        markers = PROOF.findall(guest_output)
+        if (guest.returncode, owner.returncode) == (0, 0) and len(markers) == 1:
+            dog, dog_owner, guest_id = markers[0]
+            if dog_owner != guest_id and 'Daycare owner rejoin passed' in guest_output:
+                return 'passed', 'Both Java clients exited successfully after native owner and guest rejoin.', {
+                    'original_dog': dog, 'owner': dog_owner, 'guest': guest_id,
+                }
+        failure = guest_output + owner_output
+        if 'AssertionError' in failure:
+            return 'failed', 'A native Java daycare assertion failed. See both client logs.', {}
+        return 'blocked', 'The paired Java clients exited without the required rejoin proof.', {}
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return 'blocked', f'Paired Java fixture stopped with {type(error).__name__}.', {}
+    finally:
+        for process in reversed(children):
+            terminate(process)
+
+
+def read_receipt(root, run, job, scenario):
+    if Path(run).name != run or scenario != CASE:
+        return None
+    path = root / run / 'receipt.json'
+    result = read_json(path)
+    if (result.get('run'), result.get('job_id'), result.get('disposable')) != (run, job, True):
+        return None
+    if result.get('status') not in ('passed', 'failed', 'blocked'):
+        return None
+    return dict(result, path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
+
+def tick(home):
+    config = read_json(home / 'meta-supervisor/config.json').get('java_daycare')
+    if not isinstance(config, dict):
+        return
+    root = home / 'java-daycare'
+    root.mkdir(mode=0o700, exist_ok=True)
+
+    def status(state, reason):
+        write_json(root / 'status.json', {'state': state, 'reason': reason, 'observed': time.time()})
+
+    with (root / 'runner.lock').open('a') as lease:
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        if port_owned():
+            status('deferred', 'The dedicated Java fixture port is busy.')
+            return
+        def recover():
+            mission.recover_attempts(home, PLATFORM, lambda *keys: read_receipt(root, *keys), time.time())
+        recover()
+        pool = read_json(home / 'dads-beast/pool-state.json').get('mac', {})
+        if pool.get('avail_gib', 0) < 6 or pool.get('memory_pressure', 5) >= 4:
+            status('deferred', 'Waiting for Mac capacity for two native Java clients.')
+            return
+        if any((home / path).exists() for path in (APPLICATION_PAUSE, 'dads-beast/paused')):
+            status('paused', 'The operator paused Java QA dispatch.')
+            return
+        revision = config.get('revision', '')
+        if not re.fullmatch(r'[a-f0-9]{40}', revision):
+            status('blocked', 'The native Java fixture needs a pinned revision.')
+            return
+        guest = Path(config.get('guest_checkout', '')).resolve()
+        owner = Path(config.get('owner_checkout', '')).resolve()
+        if (guest == owner or not (Path(config.get('java_home', '')) / 'bin/java').is_file()
+                or not all(pinned_workspace(path, revision) for path in (guest, owner))):
+            status('blocked', 'The two pinned client checkouts or JDK are unavailable to the application.')
+            return
+        attempt = mission.claim_attempt(home, PLATFORM, {CASE: RUNTIME_SECONDS + 30},
+                                        lambda _: 'daycare-' + uuid.uuid4().hex, time.time())
+        if not attempt:
+            status('ready', 'Waiting for a guest rejoin assignment that fits the remaining window.')
+            return
+        status('running', attempt['run'])
+        directory = root / attempt['run']
+        directory.mkdir(mode=0o700)
+        started = time.monotonic()
+        status_name, reason, proof = run_clients(directory, config, lease)
+        write_json(directory / 'receipt.json', {
+            **attempt, **proof, 'status': status_name, 'reason': reason, 'disposable': True,
+            'revision': revision, 'client_version': VERSION, 'platform': PLATFORM,
+            'input': 'Fabric native client GameTest keyboard and Use bindings',
+            'route': 'Two separate Java clients on a loopback dedicated test server',
+            'save_lineage': attempt['run'], 'elapsed_seconds': round(time.monotonic() - started, 2),
+            'guest_log': str(directory / 'guest.log'), 'owner_log': str(directory / 'owner.log'),
+        })
+        recover()
+        status(status_name, reason)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--qa-home', type=Path, default=QA_HOME)
+    args = parser.parse_args()
+    tick(args.qa_home)
+
+
+if __name__ == '__main__':
+    main()

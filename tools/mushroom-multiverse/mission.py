@@ -15,6 +15,8 @@ SCENARIOS = ('guest-rejoin', 'local', 'causeway', 'causeway-candidate', 'compani
              'companion-stay', 'companion-rescue')
 JOB_FIELDS = ('request_id', 'objective', 'platforms', 'scenarios', 'duration_seconds',
               'max_attempts', 'required_passes', 'priority_seconds')
+BUDGET_BOUNDARY = 'QA job attempt allowance'
+BUDGET_ACTION = 'Raise the attempt allowance for this disposable QA job'
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY, plan TEXT NOT NULL, source TEXT NOT NULL, state TEXT NOT NULL,
@@ -103,12 +105,16 @@ def describe(db, row, now):
     for attempt in attempts:
         attempt['evidence'] = json.loads(attempt['evidence']) if attempt['evidence'] else None
     result['attempts'] = attempts
+    result['effective_max_attempts'] = attempt_allowance(db, key, result['plan'])
     result['resource_use'] = {
         'attempts': len(attempts),
         'passed': sum(attempt['state'] == 'passed' for attempt in attempts),
         'runner_seconds': round(sum((attempt['evidence'] or {}).get('elapsed_seconds', 0) for attempt in attempts), 1),
-        'verified_gameplay_seconds': sum((attempt['evidence'] or {}).get('verified_gameplay_seconds', 0)
-                                         for attempt in attempts),
+        'verified_gameplay_seconds': round(sum((attempt['evidence'] or {}).get('verified_gameplay_seconds', 0)
+                                               for attempt in attempts), 1),
+        'longest_verified_play_seconds': round(max(
+            ((attempt['evidence'] or {}).get('longest_verified_play_seconds', 0) for attempt in attempts),
+            default=0), 1),
     }
     result['next_action'] = {
         'queued': 'Wait for an eligible disposable runner and its lease.',
@@ -184,10 +190,19 @@ def edit(home, data, now=None):
 
 def expire(home, now):
     with ledger(home, write=True) as db:
-        for row in db.execute(
-                "SELECT id FROM jobs WHERE state IN ('queued','running','paused') AND deadline<=?", (now,)):
+        ended = db.execute("SELECT * FROM jobs WHERE state IN ('queued','running','paused') AND deadline<=?",
+                           (now,)).fetchall()
+        for row in ended:
             db.execute("UPDATE jobs SET state='expired' WHERE id=?", (row['id'],))
             record(db, row['id'], now, 'expired', {'next': 'Standing mission'})
+        priorities = db.execute("SELECT id,priority_until FROM jobs WHERE priority_until>created AND priority_until<=?",
+                                (now,)).fetchall()
+        for row in priorities:
+            key = f"priority-expired:{row['id']}:{row['priority_until']}"
+            if db.execute('SELECT 1 FROM job_events WHERE request_id=?', (key,)).fetchone() is None:
+                record(db, row['id'], now, 'priority_expired', {
+                    'expired_at': row['priority_until'], 'next': 'Use standing mission priority',
+                }, key)
 
 
 def inspect_job(home, key, now=None):
@@ -249,7 +264,7 @@ def close_attempt(db, attempt, now, evidence):
     plan = json.loads(row['plan'])
     if outcomes.get('passed', 0) >= plan['required_passes']:
         next_state = 'passed'
-    elif sum(outcomes.values()) >= plan['max_attempts']:
+    elif sum(outcomes.values()) >= attempt_allowance(db, key, plan):
         next_state = 'attempts_exhausted'
     elif row['deadline'] <= now:
         next_state = 'expired'
@@ -270,3 +285,40 @@ def recover_attempts(home, platform, receipt_for, now):
         for attempt in rows:
             evidence = receipt_for(attempt['run'], attempt['job_id'], attempt['scenario'])
             close_attempt(db, attempt, now, evidence)
+
+
+def attempt_allowance(db, key, plan):
+    latest = db.execute("""SELECT detail FROM job_events WHERE job_id=? AND kind='budget_raised'
+        ORDER BY sequence DESC LIMIT 1""", (key,)).fetchone()
+    return json.loads(latest['detail'])['max_attempts'] if latest else plan['max_attempts']
+
+
+def budget_scope(home, key, cap):
+    """Bind a request to the current job policy and exact attempt allowance."""
+    with ledger(home) as db:
+        row = lookup(db, key)
+        plan = json.loads(row['plan'])
+        current = attempt_allowance(db, key, plan)
+        if row['state'] not in ('queued', 'running', 'paused') or row['deadline'] <= time.time():
+            raise ControlError('This job has ended.', 409)
+        integer(cap, current + 1, 12, 'Proposed attempt limit')
+        return {'job_id': key, 'policy_version': plan['policy_version'], 'previous': current, 'max_attempts': cap}
+
+
+def apply_budget(home, scope, grant_id, now):
+    # A grant is consumed separately before this write. An interruption between
+    # the two databases leaves a consumed grant and no side effect.
+    key = scope['job_id']
+    event_id = f'budget-grant:{grant_id}'
+    with ledger(home, write=True) as db:
+        row = lookup(db, key)
+        if db.execute('SELECT 1 FROM job_events WHERE request_id=?', (event_id,)).fetchone():
+            return 'applied'
+        plan = json.loads(row['plan'])
+        if (row['state'] not in ('queued', 'running', 'paused') or row['deadline'] <= now
+                or scope['policy_version'] != plan['policy_version'] or not plan['disposable_only']
+                or scope['previous'] != attempt_allowance(db, key, plan)):
+            return 'stale'
+        integer(scope['max_attempts'], scope['previous'] + 1, 12, 'Approved attempt limit')
+        record(db, key, now, 'budget_raised', {**scope, 'approval_id': grant_id}, event_id)
+        return 'applied'

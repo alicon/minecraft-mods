@@ -25,14 +25,15 @@ test('the official Bedrock lead fixture cannot certify an operator guest', async
     let raw = JSON.stringify(state);
     let load;
     let tick;
+    let players = [owner, guest];
     vm.runInNewContext(source.replace(/^import .*;$/m, ''), {
       GameMode: { Survival: 'Survival' },
       PlayerPermissionLevel: { Member: member, Operator: operator },
       console: { warn: line => messages.push(line) },
       system: { runInterval: callback => { tick = callback; return 1; }, clearRun: () => {} },
       world: {
-        afterEvents: { worldLoad: { subscribe: callback => { load = callback; } }, playerSpawn: { subscribe: () => {} } },
-        getAllPlayers: () => [owner, guest],
+        afterEvents: { worldLoad: { subscribe: callback => { load = callback; } }, playerSpawn: { subscribe: () => {} }, playerLeave: { subscribe: () => {} } },
+        getAllPlayers: () => players,
         getEntity: () => dog,
         getDynamicProperty: () => raw,
         setDynamicProperty: (_key, state) => { raw = state; },
@@ -62,6 +63,23 @@ test('the official Bedrock lead fixture cannot certify an operator guest', async
     assert.equal(proof.guestLeadInput, 'Touch');
     assert.equal(proof.guestWalkInput, 'Touch');
     assert.equal(JSON.parse(raw).phase, 'complete');
+    const rejoined = () => messages.filter(line => line.startsWith('MUSHROOM_LEAD_GUEST_REJOIN_VERIFIED '));
+    await tick();
+    assert.equal(rejoined().length, 0);
+    players = [owner];
+    await tick();
+    players = [];
+    await tick();
+    players = [owner, guest];
+    await tick();
+    assert.equal(rejoined().length, 0);
+    players = [owner];
+    await tick();
+    players = [owner, guest];
+    await tick();
+    await tick();
+    assert.equal(rejoined().length, 1);
+    assert.equal(JSON.parse(rejoined()[0].split(' ').at(-1)).dog, state.dog);
     load();
     await tick();
     assert.ok(messages.some(line => line.startsWith('MUSHROOM_LEAD_REOPEN_VERIFIED ')));

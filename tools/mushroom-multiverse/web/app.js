@@ -183,7 +183,7 @@ function jobsView(snapshot) {
       el("p",{},pretty(job.state),job.priority_active?` · Priority until ${date(job.priority_until*1000)}`:""),
       el("small",{},`${job.id} · ${plan.policy_version}`),
       el("p",{},plan.platforms.join(", ")," · ",plan.scenarios.join(", ")),
-      el("p",{},`${use.attempts}/${plan.max_attempts} attempts · ${use.passed}/${plan.required_passes} passes · ${use.runner_seconds}s recorded runner time · ${use.verified_gameplay_seconds}s verified play`),
+      el("p",{},`${use.attempts}/${job.effective_max_attempts} attempts · ${use.passed}/${plan.required_passes} passes · ${use.runner_seconds}s recorded runner time · ${use.verified_gameplay_seconds}s verified play · ${use.longest_verified_play_seconds}s longest verified span`),
       el("p",{},job.next_action," Deadline ",date(job.deadline*1000),"."),
       snapshot.can_manage&&["queued","running","paused"].includes(job.state)&&el("div",{class:"actions"},
         job.state==="paused"?button("Resume",()=>change("resume")):button("Pause",()=>change("pause")),

@@ -26,10 +26,28 @@ def coordinates(screen):
 
 class LaneSmoke(LocalSmoke):
     last_native_action = 0
+    previous_play_sample = None
+    current_play_span = 0.0
 
     def observe(self, observation):
         if observation == "in_game" and self.current.stat().st_mtime - self.last_native_action <= 8:
             observation = "play"
+        if observation != "play":
+            self.previous_play_sample = None
+            self.current_play_span = 0.0
+        else:
+            stamp = self.current.stat().st_mtime
+            previous = self.previous_play_sample
+            self.previous_play_sample = stamp
+            if previous is not None and stamp > previous:
+                gap = stamp - previous
+                if gap > 8:
+                    self.current_play_span = 0.0
+                else:
+                    self.current_play_span += gap
+                    self.report["verified_gameplay_seconds"] = self.report.get("verified_gameplay_seconds", 0) + gap
+                    self.report["longest_verified_play_seconds"] = max(
+                        self.report.get("longest_verified_play_seconds", 0), self.current_play_span)
         super().observe(observation)
 
     def record(self, state, response):

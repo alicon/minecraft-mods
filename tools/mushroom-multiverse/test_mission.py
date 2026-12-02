@@ -69,6 +69,10 @@ class MissionTest(unittest.TestCase):
         self.assertIsNone(self.claim('no-time-left', 900))
         mission.expire(self.home, 1210)
         self.assertEqual(self.read(1211)['state'], 'expired')
+        mission.expire(self.home, 1212)
+        priorities = [event for event in self.read(1212)['events'] if event['kind'] == 'priority_expired']
+        self.assertEqual(len(priorities), 1)
+        self.assertEqual(priorities[0]['detail']['expired_at'], 170)
 
     def test_concurrent_claim_only_persists_one_attempt(self):
         mission.submit(self.home, self.plan, 'test', 10)

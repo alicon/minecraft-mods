@@ -1,6 +1,10 @@
 """Durable, immutable requests for a single scoped operator decision."""
 import re
 from datetime import datetime, timedelta, timezone
+import json
+import sqlite3
+
+import mission
 
 FIELDS = ('agent', 'action', 'scope', 'boundary', 'reason')
 
@@ -80,3 +84,49 @@ def claim(db, request):
     changed = db.execute("""UPDATE approvals SET state='claimed'
         WHERE id=? AND state='approved' AND expires>?""", (key, clock().isoformat())).rowcount
     return {'acquired': changed == 1, 'request': get(db, key)}
+
+
+def request_budget(db, home, data):
+    if not isinstance(data, dict) or set(data) != {'id', 'job_id', 'max_attempts', 'reason', 'agent'}:
+        raise ValueError('Supply job ID, requested attempts, agent and reason.')
+    if not all(isinstance(data[key], str) for key in ('id', 'job_id', 'reason', 'agent')):
+        raise ValueError('Use text for the permission ID, job ID, agent and reason.')
+    table(db)
+    existing = db.execute('SELECT * FROM approvals WHERE id=?', (data['id'],)).fetchone()
+    if existing and existing['boundary'] == mission.BUDGET_BOUNDARY:
+        scope = json.loads(existing['scope'])
+        if (scope['job_id'], scope['max_attempts'], existing['agent'], existing['reason']) != (
+                data['job_id'], data['max_attempts'], data['agent'], data['reason']):
+            raise ValueError('A different request already uses this ID.')
+        return get(db, data['id'])
+    scope = mission.budget_scope(home, data['job_id'], data['max_attempts'])
+    return submit(db, dict(id=data['id'], agent=data['agent'], reason=data['reason'],
+                           scope=json.dumps(scope, sort_keys=True), action=mission.BUDGET_ACTION,
+                           boundary=mission.BUDGET_BOUNDARY))
+
+
+def execute_approved_budgets(home, now):
+    """Execute only the job-budget operation this worker owns."""
+    path = home / 'multiverse/audit.sqlite3'
+    if not path.is_file():
+        return
+    db = sqlite3.connect(path, timeout=5)
+    db.row_factory = sqlite3.Row
+    try:
+        table(db)
+        rows = db.execute("""SELECT * FROM approvals WHERE state='approved'
+            AND action=? AND boundary=?""", (mission.BUDGET_ACTION, mission.BUDGET_BOUNDARY)).fetchall()
+        for row in rows:
+            request = {key: row[key] for key in ('id', *FIELDS)}
+            try:
+                scope = json.loads(row['scope'])
+                if scope != mission.budget_scope(home, scope['job_id'], scope['max_attempts']):
+                    continue
+            except (ValueError, KeyError, TypeError):
+                continue
+            with db:
+                authorized = claim(db, request)['acquired']
+            if authorized:
+                mission.apply_budget(home, scope, request['id'], now)
+    finally:
+        db.close()

@@ -20,6 +20,8 @@ let running = false;
 let loadedCompletedWorld = false;
 let reopened = false;
 let waitingForDogSince;
+let guestAbsentWithOwner = false;
+let guestRejoined = false;
 
 function log(marker, state, dog) {
   const line = marker + " " + JSON.stringify({
@@ -80,8 +82,14 @@ async function prepare(owner, guest) {
 
 async function observePair() {
   const players = world.getAllPlayers();
-  if (players.length !== 2 || players.some(player => player.getGameMode() !== GameMode.Survival)) return;
   const state = readState();
+  if (state.phase === "complete" && !loadedCompletedWorld) {
+    const onlyOwner = players.length === 1 && players[0].id === state.owner
+      && players[0].getGameMode() === GameMode.Survival;
+    if (onlyOwner) guestAbsentWithOwner = true;
+    else if (!players.some(player => player.id === state.owner)) guestAbsentWithOwner = false;
+  }
+  if (players.length !== 2 || players.some(player => player.getGameMode() !== GameMode.Survival)) return;
   const owner = players.find(player => player.id === state.owner) ?? (state.phase ? undefined : players[0]);
   const guest = players.find(player => state.phase ? player.id === state.guest : player.id !== owner?.id);
   if (!owner || !guest) return;
@@ -140,10 +148,14 @@ async function observePair() {
       if (!lead.isLeashed) {
         state.phase = "complete";
         log("MUSHROOM_LEAD_HANDOFF_VERIFIED", state, dog);
-        owner.sendMessage("Save and reopen this world. Both players should join again to verify the original dog.");
+        owner.sendMessage("Stay connected while the guest leaves and rejoins. Then save and reopen the world.");
       }
       break;
     case "complete":
+      if (guestAbsentWithOwner && !guestRejoined) {
+        guestRejoined = true;
+        log("MUSHROOM_LEAD_GUEST_REJOIN_VERIFIED", state, dog);
+      }
       if (loadedCompletedWorld && !reopened) {
         reopened = true;
         log("MUSHROOM_LEAD_REOPEN_VERIFIED", state, dog);
@@ -155,6 +167,8 @@ async function observePair() {
 
 world.afterEvents.worldLoad.subscribe(() => {
   loadedCompletedWorld = readState().phase === "complete";
+  guestAbsentWithOwner = false;
+  guestRejoined = false;
   console.warn("MUSHROOM_LEAD_CLIENT_WORLD_READY");
   const interval = system.runInterval(async () => {
     if (running) return;
@@ -177,4 +191,8 @@ world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
     writeState({ owner: player.id });
     player.sendMessage("Waiting for a second Survival player in this disposable lead test.");
   }
+});
+
+world.afterEvents.playerLeave.subscribe(({ playerId }) => {
+  if (playerId === readState().owner) guestAbsentWithOwner = false;
 });

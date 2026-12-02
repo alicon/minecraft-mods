@@ -191,6 +191,18 @@ interval evidence.
 Enable job dispatch for the installed Switch supervisor by setting
 `mission_jobs: true` in its reviewed configuration. Job attempts select existing
 disposable cases under the same hardware lease as the standing rotation. The
-rotation prefers cases with older verified passes. A job can ask for another
-platform or case such as guest rejoin before it has a dispatcher. Its plan then
-waits for an eligible runner and eventually expires if none becomes available.
+rotation prefers changed reviewed fixtures and cases with older verified passes.
+The Mac Java coordinator can dispatch `guest-rejoin` when `java_daycare` in
+`meta-supervisor/config.json` supplies two distinct clean, pinned
+`guest_checkout` and `owner_checkout` paths, their shared Git `revision` and
+the installed `java_home`. Keep these checkouts accessible to the launchd
+service, for example inside `MushroomQA/java-daycare`. Its receipt pins the
+revision and records both client logs. A plan waits for an eligible runner and
+expires if it reaches the deadline without enough passes.
+
+For an owner-controlled attempt allowance change, use `request_qa_budget` with
+the job ID and proposed limit. The Permissions queue shows the current allowance,
+proposed allowance and policy version. The application claims an approval once
+and applies it only to that same active job and allowance. The interpreted
+plan remains in history. A crash after the claim leaves the grant consumed,
+so a runner cannot repeat an uncertain operation on startup.

@@ -114,8 +114,7 @@ def check_plan(checkout):
 
 def replay_check(home, root, checkout, test, runner):
     """Run only the coordinator-selected entry point inside the disposable root."""
-    scratch = root / "scratch"
-    scratch.mkdir(exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix="replay-", dir=root))
     env = {"PATH": "/usr/bin:/bin", "HOME": str(scratch), "TMPDIR": str(scratch),
            "PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_NOSYSTEM": "1"}
     permissions = ""
@@ -137,7 +136,7 @@ def replay_check(home, root, checkout, test, runner):
         args = [str(node), "--test", str(test)]
     profile = ("(version 1) (allow default) (deny network*) (deny file-write*) "
                f"(deny file-read* (subpath {json.dumps(str(Path.home()))})) "
-               f"(allow file-write* (subpath {json.dumps(str(root))}))" + permissions)
+               f"(allow file-write* (subpath {json.dumps(str(scratch))}))" + permissions)
     return subprocess.run(["/usr/bin/sandbox-exec", "-p", profile, *args], cwd=checkout, env=env,
                           capture_output=True, timeout=190)
 
@@ -197,11 +196,14 @@ def produce_candidate(home, item, receipt, implement, log):
         log("Reproducing the reported assertion on the pinned base")
         red = replay_check(home, root, baseline, test, runner)
         output = red.stdout + red.stderr
+        write_artifact(receipt.with_suffix(".baseline.log"), output)
         if red.returncode != 1 or expected.encode() not in output or b"AssertionError" not in output:
             return {"state": "candidate unverified", "reason": "The pinned base did not fail at the submitted assertion",
                     "revision": revision}
         log("Rerunning the same focused check on the candidate")
-        if replay_check(home, root, checkout, test, runner).returncode:
+        green = replay_check(home, root, checkout, test, runner)
+        write_artifact(receipt.with_suffix(".candidate.log"), green.stdout + green.stderr)
+        if green.returncode:
             return {"state": "candidate failed", "reason": "The candidate did not pass its regression", "revision": revision}
         branch = f"codex/qa-incident-{item['id']}"
         title = f"QA candidate for {item['scenario']}"[:160]
