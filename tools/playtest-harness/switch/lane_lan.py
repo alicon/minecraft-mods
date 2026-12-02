@@ -10,8 +10,9 @@ import time
 
 from lane_scenarios import assert_idle, gameplay_receipt, leave_owned
 from local_smoke import WORLD_ROW_SEARCH, focused_world_crop, play_tabs
-from realm_smoke import (Blocked, ScreenTimeout, classify_screen, contains, guardian_disconnect, has_hud, is_title,
-                         nethernet_disconnect)
+from realm_smoke import (
+    Blocked, ScreenTimeout, classify_screen, contains, guardian_disconnect, has_hud, is_title, nethernet_disconnect,
+)
 
 
 # Leave more than the native four-block follow start distance beyond the
@@ -263,7 +264,7 @@ def join_companion_world(runner, check_pause, log=None):
         if guardian_disconnect(joined):
             runner.record("disposable-lan-guardian-disconnect", joined)
             if retry:
-                raise Blocked("Minecraft reported Microsoft services error Guardian on the final disposable LAN join.")
+                raise Blocked("Microsoft Guardian authentication failed on the final disposable LAN join.")
         else:
             runner.record("disposable-lan-nethernet-disconnect" if nethernet_disconnect(joined)
                           else "disposable-lan-returned-to-worlds", joined)

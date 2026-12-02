@@ -5,7 +5,7 @@ import time
 from PIL import Image
 
 from realm_smoke import (
-    Blocked, classify_screen, contains, eshop_unavailable, is_title, nethernet_disconnect,
+    Blocked, classify_screen, contains, eshop_unavailable, guardian_disconnect, is_title, nethernet_disconnect,
     switch_home, user_picker, wait_for_controller,
 )
 
@@ -142,21 +142,23 @@ def dismiss_eshop_unavailable(runner):
 
 def native_relaunch(runner, screen):
     """Keep the same controller connected from HOME through relaunch."""
-    if not (expired_host(screen) or nethernet_disconnect(screen)):
-        raise RigBlocked("Cannot relaunch without verifying Minecraft's expired-host or NetherNet dialog.")
+    guardian = guardian_disconnect(screen)
+    if not (expired_host(screen) or nethernet_disconnect(screen) or guardian):
+        raise RigBlocked("Cannot relaunch without verifying Minecraft's expired-host, NetherNet, or Guardian dialog.")
     try:
         wait_for_controller(runner.args.controller_host, stable_samples=3)
     except Blocked as error:
         raise RigBlocked(str(error)) from error
-    runner.record("expired-host-relaunch", screen)
+    prefix = "guardian" if guardian else "expired-host"
+    runner.record(f"{prefix}-relaunch", screen)
     for duration in (.25, .35):
         runner.control.press("home", duration=duration)
         screen = wait_for_screen(runner, open_software_home, 4)
-        runner.record("expired-host-home", screen)
+        runner.record(f"{prefix}-home", screen)
         if open_software_home(screen):
             break
-        if not (expired_host(screen) or nethernet_disconnect(screen) or quick_menu(screen)):
-            raise RigBlocked("The Switch left the expired-host screen without showing the Minecraft HOME tile.")
+        if not (expired_host(screen) or nethernet_disconnect(screen) or guardian_disconnect(screen) or quick_menu(screen)):
+            raise RigBlocked("The Switch left the disconnect screen without showing the Minecraft HOME tile.")
     else:
         raise RigBlocked("The ESP32 USB handshake succeeded, but Nintendo HOME did not open.")
 

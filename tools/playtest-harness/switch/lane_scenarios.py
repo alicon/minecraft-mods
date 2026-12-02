@@ -42,16 +42,14 @@ class LaneSmoke(LocalSmoke):
         self.observe("play")
 
 
-def back_to_menu_focused(path):
+def back_to_menu_focused(path, *, guardian=False):
     """Confirm the white selection outline on the left button of the 720p disconnect dialog."""
     with Image.open(path) as frame:
         if frame.size != (1280, 720):
             return False
         rgb = frame.convert("RGB")
-        return any(
-            all(min(rgb.getpixel((x, y))) > 225 for x in (165, 222, 320, 420, 458))
-            for y in range(465, 470)
-        )
+        samples = (315, 370, 470, 570, 620) if guardian else (165, 222, 320, 420, 458)
+        return any(all(min(rgb.getpixel((x, y))) > 225 for x in samples) for y in range(465, 470))
 
 
 def assert_idle(runner):
@@ -86,7 +84,7 @@ def assert_idle(runner):
             guardian = guardian_disconnect(screen)
             if not dismissed_disconnect:
                 runner.record("return-from-guardian" if guardian else "return-from-disconnect", screen)
-                action = "b" if nethernet or guardian or not back_to_menu_focused(runner.current) else "a"
+                action = "a" if not nethernet and back_to_menu_focused(runner.current, guardian=guardian) else "b"
                 runner.control.press(action, duration=.30)
                 dismissed_disconnect = True
                 deadline = time.monotonic() + (5 if nethernet else 9)
@@ -96,7 +94,7 @@ def assert_idle(runner):
                     runner.control.press("b", duration=.40)
                     retried_nethernet = True
                     deadline = time.monotonic() + 6
-                elif expired_host(screen) or nethernet:
+                elif expired_host(screen) or nethernet or guardian:
                     return native_relaunch(runner, screen)
                 else:
                     raise RigBlocked("Minecraft stayed on its disconnect screen without verifying an expired host.")
