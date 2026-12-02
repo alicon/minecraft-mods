@@ -486,7 +486,12 @@ class SwitchSupervisor(unittest.TestCase):
             runner.observable_console.return_value = text
             runner.recover.return_value = text
             runner.worlds_screen.side_effect = lambda screen: screen == MENU
-            runner.gameplay_screen.return_value = MENU
+            def wait(predicate, _seconds, _description):
+                self.assertFalse(predicate(""))
+                self.assertTrue(predicate(MENU))
+                return MENU
+
+            runner.wait.side_effect = wait
             runner.select_worlds_tab.side_effect = lambda screen: LocalSmoke.select_worlds_tab(runner, screen)
             frame = Image.new("RGB", (1280, 720), "#333333")
             draw = ImageDraw.Draw(frame)

@@ -95,7 +95,8 @@ class LocalSmoke(RigProbe):
             check_pause()
             self.control.press("l", duration=.16)
             time.sleep(.55)
-            screen = self.gameplay_screen()
+            screen = self.wait(lambda response: self.worlds_screen(response) or realms_screen(response, self.current),
+                               9, "a verified Play tab after the shoulder press")
         if self.worlds_screen(screen):
             return screen
         self.record("worlds-tab-unverified", screen)
