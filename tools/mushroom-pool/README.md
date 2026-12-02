@@ -92,4 +92,4 @@ and removes its generated Gradle cache after a normal exit.
 Its per-task status and history record the current scenario, the seed, and
 the native result. `pool-state.json` reports assigned side quest slots and
 the subset currently in a ready client. A worker starting the next scenario
-still holds its slot.
+and a managed expedition waiting to resume both hold their slots.

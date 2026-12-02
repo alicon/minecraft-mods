@@ -286,6 +286,7 @@ def inspect_and_reap_mac(cfg):
     active = 0
     starting = 0
     held = 0
+    pool_held = 0
     ratchet_live = 0
     frontier_live = 0
     used_ports = set()
@@ -352,6 +353,8 @@ def inspect_and_reap_mac(cfg):
 
         if (listening or has_java) and st == "held":
             held += 1
+            if not (report / "keep-held").is_file():
+                pool_held += 1
         elif (listening or has_java) and st in {"ready", "resuming"}:
             active += 1
             if is_promoted or (report / "restored-checkpoint.json").is_file():
@@ -421,6 +424,7 @@ def inspect_and_reap_mac(cfg):
         "active_count": active,
         "starting_count": starting,
         "held_count": held,
+        "pool_held_count": pool_held,
         "ratchet_live": ratchet_live,
         "frontier_live": frontier_live,
         "next_port": next_port,
@@ -480,6 +484,7 @@ $sideQuests = @()
 $active = 0
 $starting = 0
 $held = 0
+$poolHeld = 0
 $ratchetLive = 0
 $frontierLive = 0
 
@@ -618,7 +623,10 @@ foreach ($item in Get-ChildItem $qa -Directory -Filter 'expedition-*-client-*') 
         }}
         continue
     }}
-    if ($listening -and $st -eq 'held') {{ $held += 1 }}
+    if ($listening -and $st -eq 'held') {{
+        $held += 1
+        if ($isScheduled -and !(Test-Path (Join-Path $report.FullName 'keep-held'))) {{ $poolHeld += 1 }}
+    }}
     elseif ($listening -and $st -in @('ready','resuming')) {{
         $active += 1
         if ($isPromotedSlot -or (Test-Path (Join-Path $report.FullName 'restored-checkpoint.json'))) {{
@@ -709,6 +717,7 @@ foreach ($p in $usedPorts) {{ if ($p -ge $maxPort -and $p -lt 29500) {{ $maxPort
     active_count = $active
     starting_count = $starting
     held_count = $held
+    pool_held_count = $poolHeld
     ratchet_live = $ratchetLive
     frontier_live = $frontierLive
     next_port = $maxPort
@@ -1599,13 +1608,15 @@ def main():
         win_min_free = float(cfg.get("windows_min_free_gib", 6.5))
         win_min_commit = float(cfg.get("windows_min_commit_headroom_gib", 3.2))
 
+        side_plan = windows_side_quest_plan(cfg, win_target)
         win_in_flight = win.get("active_count", 0) + win.get("starting_count", 0)
+        if side_plan:
+            win_in_flight += win.get("pool_held_count", 0)
         win_ratchet_live = int(win.get("ratchet_live", 0))
         win_frontier_live = int(win.get("frontier_live", 0))
         win_frontier_target = int(cfg.get("frontier_slots", max(1, win_ratchet_target - 2)))
         win_rev = win.get("latest_revision") or ""
         managed = managed_feeding_request() if not dispatch_paused else None
-        side_plan = windows_side_quest_plan(cfg, win_target)
         side_quests = win.get("side_quests") or []
         side_live = len(side_quests)
         # A side quest worker rebuilding its next disposable world already owns
@@ -1715,6 +1726,8 @@ def main():
         mac_min_avail = float(cfg.get("mac_min_avail_gib", 5.5))
 
         mac_in_flight = mac.get("active_count", 0) + mac.get("starting_count", 0)
+        if side_plan:
+            mac_in_flight += mac.get("pool_held_count", 0)
         mac_ratchet_live = int(mac.get("ratchet_live", 0))
         mac_frontier_live = int(mac.get("frontier_live", 0))
         mac_frontier_target = int(cfg.get("mac_frontier_slots", max(1, mac_ratchet_target - 1)))
@@ -1803,6 +1816,7 @@ def main():
                 "windows_assigned": side_live,
                 "windows_playing": sum(quest["playing"] for quest in win.get("side_quests") or []),
                 "pool_target": win_target + mac_target,
+                "in_flight": {"mac": mac_in_flight, "windows": win_in_flight},
             }
         state_pending = STATE_PATH.with_suffix(".json.pending")
         state_pending.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
