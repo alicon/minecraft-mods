@@ -1344,7 +1344,8 @@ async function prepareCamp(action, craft, table, bed) {
   const wanted = /:(?:stone|coal_ore|\w+_log)$/;
   let madeFurnace = false;
   for (let job = 0; job < 30; job++) {
-    const player = await action('observe');
+    const player = await action('observe') ?? await action('observe');
+    if (!player) return;
     if (player.timeOfDay >= CAMP_WORK_END || player.timeOfDay < 0 || player.health < 12) break;
     const inventory = await action('get_inventory');
     const pickaxe = inventory.slots.find(stack => stack.id === PICKAXE);

@@ -156,6 +156,56 @@ test('a nearby house gives the Survival run a bed from a full block or lowered p
     () => assert.fail('No animal scouting needed')), { bed, door, entrance });
 });
 
+test('a missed observation after crafting the furnace does not lose the new camp', async () => {
+  const { prepareAdoptionCamp } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const bedItem = 'minecraft:white_bed';
+  const slots = ['white_wool', 'oak_planks', 'crafting_table', 'white_bed', 'cobblestone']
+    .map((item, slot) => ({ id: `minecraft:${item}`, slot, count: 8 }));
+  const player = { position: { x: 0.5, y: 64, z: 0.5 }, health: 20, food: 20, timeOfDay: 5900 };
+  const blocks = [-3, -2, -1, 0, 1, 2, 3].flatMap(x => [-3, -2, -1, 0, 1, 2, 3]
+    .map(z => cell(x, 63, z, 'grass_block')));
+  const placed = {};
+  const crafted = [];
+  const moves = [];
+  let selected;
+  let observationsAfterFurnace = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots };
+      case 'select_slot':
+        selected = slots[args.slot].id;
+        return { mainHand: { id: selected } };
+      case 'observe':
+        if (!crafted.includes('minecraft:furnace')) return player;
+        return ++observationsAfterFurnace === 1 ? null : { ...player, timeOfDay: 12000 };
+      case 'get_blocks': return { cells: blocks };
+      case 'look':
+      case 'stop': return {};
+      case 'place_block': {
+        const [x, y, z] = args.pos;
+        placed[selected] = args.pos;
+        blocks.push({ x, y, z, b: selected });
+        if (selected === bedItem) blocks.push({ x: x + 1, y, z, b: selected });
+        return { placed: true, blockAtPos: selected };
+      }
+      case 'interact_block':
+        assert.deepEqual(args.pos, placed[table]);
+        return { screenOpened: 'CraftingScreen' };
+      case 'go_to':
+        moves.push(args.pos);
+        return { arrived: true };
+      default: assert.fail(`Unexpected ${name}`);
+    }
+  };
+  const camp = await prepareAdoptionCamp(action, async item => crafted.push(item),
+    () => assert.fail('No animal scouting needed'));
+  assert.deepEqual(camp, { table: placed[table], bed: placed[bedItem] });
+  assert.deepEqual(crafted, [bedItem, 'minecraft:furnace']);
+  assert.equal(observationsAfterFurnace, 2);
+  assert.deepEqual(moves, [camp.bed]);
+});
+
 test('an open door that blocks the walker at its hinge can be crossed on centered footing', async () => {
   const { enterShelter } = await import('./expedition-shelter.mjs');
   const player = { onGround: true, position: { x: 0.7, y: 64, z: 0.29 }, crosshair: { pos: door } };
