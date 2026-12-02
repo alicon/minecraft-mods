@@ -51,7 +51,7 @@ Each game or mod supplies scenario setup, a gameplay driver or policy, and asser
 
 Open software incidents retain a scheduled QA follow-up after their first review. The worker inspects incident evidence, asks for another strategy when it finds materially different evidence, and checks whether the native runner can retry. A Windows Bedrock server incident can request one focused replay of the recorded case and seed on the same bundle. The runner returns to its regular rotation afterward. The dashboard displays the next actor and the scheduled QA check. **Needs you** is reserved for a verified operator step.
 
-The incident installer stages pinned revisions of the complete repository in a QA-owned Git store. Sol edits a disposable worktree of the incident's staged revision. The coordinator replays the submitted focused Python or Node regression on a clean worktree of that revision and on the candidate. A patch that fails at the expected assertion on the baseline and passes on the candidate earns a local PR handoff with a Git bundle, patch, exact commits, and test receipt. Astra reviews the patch in a separate read-only session. The handoff records native verification as pending until there is gameplay evidence for the candidate build. The incident worker prepares the handoff locally for the integrating QA agent.
+The incident installer stages pinned revisions of the complete repository in a QA-owned Git store. Sol edits a disposable worktree of the incident's staged revision. The coordinator replays the submitted focused Python or Node regression on a clean worktree of that revision and on the candidate. A patch that fails at the expected assertion on the baseline and passes on the candidate earns a local handoff with a Git bundle, patch, exact commits, and test receipt. Astra reviews the patch in a separate read-only session. When the app has a verification recipe for that change, it schedules the reviewed build for native evaluation automatically. A candidate outside the supported recipes remains available for integration with its review and test receipts.
 
 After the Bedrock server guest crosshair stall, the app can test a bounded reposition policy. The model receives the prior failure and proposes distances within the allowed range. If the model is unavailable, the app uses its own geometry. The app replaces just the reposition step in a copy of the exact failure bundle. The add-on and gameplay assertions stay byte-for-byte identical. The independent comparison requires the original failure on the same seed, a candidate pass, a second guest seed, and an owner-path check. The app can then update the Bedrock server lane's QA bundle. It restores the prior bundle if the same controller failure returns on two distinct seeds. Read plans, trial logs, and receipts under `MushroomQA/background-bedrock/canaries/`. This lane uses simulated players on the official Bedrock Dedicated Server.
 
@@ -59,8 +59,9 @@ The Java feeding recipe uses the same staged rendered-client scenario on the
 pinned baseline and reviewed Git bundle. It permits a bounded change to the
 two animal spawn offsets or a disposable setup profile that disables incidental
 structure scenting, with an offline setup regression. The profile is applied only
-in the feeding launcher and its installed hash is recorded on each host. The health,
-portion, owner-position, and chase assertions stay fixed. It reproduces the fixture failure on its
+by the Gradle feeding task after Loom prepares the disposable run directory.
+The task records the applied profile hash on each host. The health, portion,
+owner-position, and chase assertions stay fixed. The app reproduces the fixture failure on its
 recorded seed and requires passes on that seed and a second seed on both Mac
 and Windows. The app publishes a SHA-256-verified snapshot to the Windows pool
 and waits for a slot within the pool's existing capacity limits. It uses the
@@ -75,6 +76,15 @@ Read the revision, archive, fixture, launcher and bridge digests in
 The regular Survival campaign and retail Bedrock device runners choose their
 builds separately.
 
+On the retail Switch, the rescue comparison uses native controller input on
+the disposable LAN fixture. It reproduces late pickup on the recorded seed,
+then qualifies a short wait for the server to acknowledge the pickup on that
+seed and a second one. Save & Quit and server shutdown must verify before the
+app selects the change for regular rescue. The release records the original
+timing, client build, fixture, add-on, and verifier digests. Two matching
+timeouts on distinct seeds restore the original timing. Read the comparison
+under `MushroomQA/switch-supervisor/native-comparisons/` and each retail
+receipt under `MushroomQA/switch-evidence/`.
 
 ## Mac Java test windows
 
