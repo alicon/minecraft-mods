@@ -110,8 +110,9 @@ def has_hud(screen):
 
 
 def inventory_open(screen):
-    return contains(screen, "Crafting") and any(
-        contains(screen, label) for label in ("Recipe Book", "All recipes")
+    return contains(screen, "Crafting") and (
+        any(contains(screen, label) for label in ("Recipe Book", "All recipes"))
+        or all(contains(screen, label) for label in ("Equipment", "Exit"))
     )
 
 
@@ -134,10 +135,10 @@ def user_picker(screen):
 
 
 def classify_screen(screen, name=""):
-    if name == "player-died" or player_died(screen):
-        return "dead"
     if needs_controller(screen) or is_grip_order(screen):
         return "controller"
+    if name == "player-died" or player_died(screen):
+        return "dead"
     if any(contains(screen, label) for label in ("Disconnected from host", "Disconnected from Server")):
         return "disconnected"
     if any(contains(screen, label) for label in ("Connecting to multiplayer game", "Loading resources")):
@@ -152,7 +153,7 @@ def classify_screen(screen, name=""):
         return "menu"
     if name.startswith("inventory-") or (name.startswith("y-") and contains(screen, "All recipes")):
         return "play"
-    if has_hud(screen) or contains(screen, "All recipes"):
+    if has_hud(screen) or inventory_open(screen) or contains(screen, "All recipes"):
         return "in_game"
     return "unverified"
 
@@ -278,11 +279,11 @@ class Smoke:
         except OSError:
             pass  # Local evidence is still available if the dashboard receipt cannot be written.
 
-    def gameplay_screen(self):
+    def gameplay_screen(self, *, allow_death=False):
         response = self.screen()
         if needs_controller(response) or is_grip_order(response):
             response = self.recover_controller(response)
-        if player_died(response):
+        if player_died(response) and not allow_death:
             self.record("player-died", response)
             raise Blocked("The test player died. Check the fixture spawn and difficulty.")
         return response
@@ -297,7 +298,7 @@ class Smoke:
                 self.control.press("a")
             time.sleep(.8)
             response = self.screen()
-            if classify_screen(response) in {"menu", "in_game", "joining"}:
+            if classify_screen(response) in {"menu", "in_game", "joining", "dead", "disconnected"}:
                 self.record("controller-reassigned", response)
                 return response
         self.record("controller-reassignment-blocked", response)
@@ -323,11 +324,11 @@ class Smoke:
             # The live dashboard is optional. The native evidence is already saved.
             pass
 
-    def wait(self, predicate, seconds, description):
+    def wait(self, predicate, seconds, description, *, allow_death=False):
         deadline = time.monotonic() + seconds
         response = ""
         while time.monotonic() < deadline:
-            response = self.gameplay_screen()
+            response = self.gameplay_screen(allow_death=True) if allow_death else self.gameplay_screen()
             if predicate(response):
                 return response
             time.sleep(.35)

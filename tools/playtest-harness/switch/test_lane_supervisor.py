@@ -17,7 +17,7 @@ from lane_recovery import (
 from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned, verify_local
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
 from local_smoke import LocalSmoke
-from realm_smoke import Blocked, Smoke, inventory_open, screen_reader
+from realm_smoke import Blocked, Smoke, classify_screen, inventory_open, screen_reader
 
 
 LOCAL = {"id": "local"}
@@ -30,6 +30,9 @@ CLOSE = "Close the software you are currently\nusing?\nCancel\nClose\n" + HOME_O
 HOME_CLOSED = "Minecraft for Nintendo Switch\nStart"
 PICKER = "Who is using the software?\nOK"
 INVENTORY = "2L\nZR\nAll recipes\nCrafting\nFiecipe Book\nExit"
+MISREAD_INVENTORY = "Fiecipe Book\nEquipment\nCrafting\nB\nExit"
+DEAD = "YOU DIED!\nRESPAWN\nGame menu"
+CONTROLLER = "Game controller required\nEach player requires a Pro Controller"
 
 
 class SwitchSupervisor(unittest.TestCase):
@@ -220,16 +223,44 @@ class SwitchSupervisor(unittest.TestCase):
 
     def test_owned_lan_cleanup_leaves_the_misread_inventory_before_saving(self):
         runner = Mock(report={})
-        runner.wait.return_value = INVENTORY
+        runner.wait.return_value = MISREAD_INVENTORY
         runner.worlds_screen.return_value = False
         runner.close_inventory.return_value = "Position: 1, 2, 3\nInventory\nCrafting"
-        self.assertTrue(inventory_open(INVENTORY))
+        self.assertTrue(inventory_open(MISREAD_INVENTORY))
         self.assertFalse(inventory_open("Position: 1, 2, 3\nInventory\nCrafting"))
         with self.assertRaisesRegex(ValueError, "original error"):
             with leave_owned(runner):
                 raise ValueError("original error")
-        self.assertEqual(runner.method_calls[-3::2], [call.close_inventory(INVENTORY), call.leave_local()])
+        self.assertEqual(runner.method_calls[-3::2], [call.close_inventory(MISREAD_INVENTORY), call.leave_local()])
         self.assertTrue(runner.report["save_and_quit_verified"])
+
+    @patch("realm_smoke.time.sleep")
+    def test_controller_reassignment_exposes_the_death_screen(self, _sleep):
+        runner = Mock()
+        runner.screen.return_value = DEAD
+        self.assertEqual(classify_screen(CONTROLLER + "\n" + DEAD), "controller")
+        self.assertEqual(Smoke.recover_controller(runner, CONTROLLER), DEAD)
+        runner.control.press.assert_called_once_with("a")
+
+    def test_death_cleanup_opens_pause_without_respawning_the_owned_player(self):
+        runner = Mock(report={})
+        runner.wait.side_effect = [DEAD, "Game is paused\nSave & Quit"]
+        runner.worlds_screen.return_value = False
+        with self.assertRaisesRegex(Blocked, "player died"):
+            with leave_owned(runner):
+                raise Blocked("player died")
+        runner.control.press.assert_called_once_with("plus", duration=.30)
+        runner.leave_local.assert_called_once()
+        self.assertTrue(runner.report["save_and_quit_verified"])
+
+    def test_idle_check_does_not_operate_a_world_without_ownership(self):
+        runner = Mock()
+        runner.observable_console.return_value = DEAD
+        runner.recover.return_value = DEAD
+        runner.worlds_screen.return_value = False
+        with self.assertRaisesRegex(RigBlocked, "unverified world"):
+            assert_idle(runner)
+        runner.control.press.assert_not_called()
 
     def test_local_open_with_failed_first_observation_still_attempts_save_and_quit(self):
         runner = Mock(report={})

@@ -166,7 +166,8 @@ def tick(config, runtime):
     now = time.time()
     rig = state.get("rig", {})
     if rig.get("retry_at", 0) > now:
-        report_state("cooldown", rig["reason"], retry_at=rig["retry_at"], failure_scope="rig")
+        report_state("cooldown", rig["reason"], retry_at=rig["retry_at"], failure_scope="rig",
+                     attempts=rig.get("attempts"))
         return
     selected = select_scenario(config["scenarios"], state, now)
     if selected is None:
@@ -183,10 +184,12 @@ def tick(config, runtime):
                      scenario=scenario["scenario"])
         result = run_case(config, scenario, runtime, directory)
         if result.get("failure_scope") == "rig":
-            state["rig"] = {"reason": result["reason"], "retry_at": time.time() + 60}
+            attempts = rig.get("attempts", 0) + 1 if rig.get("reason") == result["reason"] else 1
+            delay = min(900, 60 * 2 ** min(attempts - 1, 4))
+            state["rig"] = {"reason": result["reason"], "retry_at": time.time() + delay, "attempts": attempts}
             atomic_json(scheduler_path, state)
             report_state("cooldown", result["reason"], run=result["run"],
-                         retry_at=state["rig"]["retry_at"], failure_scope="rig")
+                         retry_at=state["rig"]["retry_at"], failure_scope="rig", attempts=attempts)
         elif result["status"] != "held":
             state.pop("rig", None)
             atomic_json(scheduler_path, advance(state, index, scenario, result, time.time()))
