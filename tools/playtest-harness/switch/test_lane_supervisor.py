@@ -11,7 +11,7 @@ from unittest.mock import Mock, call, patch
 
 from PIL import Image, ImageDraw
 
-from lane_companion import check_feed, use_on_mushroom, verify_stay, walk
+from lane_companion import aim_at_mushroom, check_feed, use_on_mushroom, verify_stay, walk
 from lane_lan import ServiceNotReady, advertised_proxy, focused_causeway, join_companion_world, starting_bank
 from lane_recovery import (
     RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
@@ -172,6 +172,16 @@ class SwitchSupervisor(unittest.TestCase):
         check_feed(before, after)
         with self.assertRaisesRegex(AssertionError, "one piece used"):
             check_feed(before, {**after, "food": 1})
+
+    def test_aim_accepts_the_original_dog_after_the_last_turn(self):
+        start = {"tick": 8551, "dog": "original", "aim": None,
+                 "rotation": {"x": 33., "y": -90.}, "head": {"x": 15.5, "y": 106.52, "z": 268.5},
+                 "dogPosition": {"x": 16.54, "y": 105, "z": 268.5}}
+        aimed = {**start, "tick": 8756, "aim": "original"}
+        samples = [{**start, "tick": tick} for tick in range(8556, 8631, 5)] + [aimed]
+        runner = Mock()
+        self.assertEqual(aim_at_mushroom(runner, start, Mock(side_effect=samples), Mock()), aimed)
+        self.assertEqual(runner.control.press.call_count, 16)
 
     @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6, 10, 11])
     @patch("lane_companion.aim_at_mushroom")

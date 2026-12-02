@@ -45,9 +45,11 @@ def mushroom_angles(state):
 
 
 def aim_at_mushroom(runner, state, sample, check_pause):
-    for _ in range(16):
+    for turns_remaining in range(16, -1, -1):
         if state["aim"] == state["dog"]:
             return state
+        if not turns_remaining:
+            break
         check_pause()
         yaw, pitch = mushroom_angles(state)
         turn = (yaw - state["rotation"]["y"] + 180) % 360 - 180
