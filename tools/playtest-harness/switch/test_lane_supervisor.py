@@ -279,6 +279,20 @@ class SwitchSupervisor(unittest.TestCase):
                                                          "Mushroom Suitch Expedition Of (companion's world"]}
             self.assertTrue(focused_causeway(runner, crop))
 
+    @patch("local_smoke.time.sleep")
+    @patch("local_smoke.focused_world_crop")
+    def test_cold_worlds_navigation_reaches_rows_below_create(self, crop, _sleep):
+        runner = Mock()
+        runner.directory = Path("/unused")
+        runner.args.world = "Disposable QA world"
+        runner.args.world_ocr = []
+        runner.until_visible.return_value = MENU
+        runner.read_detail.return_value = {"lines": ["Disposable QA world"]}
+        crop.side_effect = lambda *args: runner.control.press.call_count == 5
+        LocalSmoke.select_copy(runner)
+        self.assertEqual(runner.control.press.call_args_list, [call("down")] * 5)
+        runner.activate_world.assert_called_once()
+
     def test_worlds_tab_stays_verifiable_when_create_button_scrolls_out(self):
         with tempfile.TemporaryDirectory() as folder:
             runner = Mock()

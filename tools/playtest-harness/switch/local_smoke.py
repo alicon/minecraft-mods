@@ -20,9 +20,10 @@ from switch_checkpoint import publish
 from switch_rig import Capture, Controller, rig_lock
 
 
-# Down from the toolbar restores the last focused local world. An upward
-# scan from that row visits the recent local copies and the LAN listings.
-WORLD_ROW_SEARCH = ("down",) * 2 + ("up",) * 20 + ("down",) * 3 + ("up",) * 10
+# A cold launch starts on Back above the tabs and Create button. Descend
+# into the actual list before sweeping back from the previous row. Every
+# activation still requires the focused row to match the disposable world.
+WORLD_ROW_SEARCH = ("down",) * 6 + ("up",) * 20 + ("down",) * 12
 
 
 def focused_world_crop(path, output, *, full_width=False):
