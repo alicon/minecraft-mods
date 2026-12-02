@@ -3282,7 +3282,11 @@ export async function shelterUnderRangedFire(action, player, {
   assert.ok((await breakVisible(action, plan.cap))?.broken, 'Could not reopen the emergency dugout');
   for (const { landing, clear } of plan.exit) {
     for (const block of clear) {
-      assert.ok((await breakVisible(action, block))?.broken, 'Could not clear the emergency exit stair');
+      if ((await breakVisible(action, block))?.broken) continue;
+      // Snow can fall away after the preceding cut removes its support.
+      const current = await action('get_blocks', { center: block, size: [1, 1, 1], format: 'json' });
+      assert.ok(current?.cells?.length === 0 && !current.stats?.unloadedChunks,
+        'Could not clear the emergency exit stair');
     }
     const moved = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 35 });
     assert.ok(moved?.arrived && await settle(landing), 'Could not climb the emergency exit stair');

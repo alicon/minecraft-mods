@@ -2138,6 +2138,62 @@ test('the emergency dugout clears the short grass that hides its first dirt bloc
   assert.deepEqual(attempted, [surface, floor]);
 });
 
+test('a dugout stair still works after snow falls away with its support', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const surface = [-29, 70, -29];
+  const unsupportedSnow = [-28, 70, -29];
+  const terrain = new Map([[String(unsupportedSnow), cell(...unsupportedSnow, 'snow')]]);
+  for (let x = -33; x <= -25; x++) {
+    for (let z = -33; z <= -25; z++) {
+      for (let y = 65; y < 70; y++) terrain.set(String([x, y, z]), cell(x, y, z, 'dirt'));
+    }
+  }
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 100,
+    position: { x: -28.5, y: 70, z: -28.5 } };
+  const walks = [];
+  let aim;
+  let covered = false;
+  let checkedSnow = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks':
+        if (args.size.every(side => side === 1)) {
+          assert.deepEqual(args.center, unsupportedSnow);
+          checkedSnow = true;
+          return { cells: [] };
+        }
+        return { cells: [...terrain.values()] };
+      case 'get_inventory': return { mainHand: { id: 'minecraft:dirt' },
+        slots: [{ id: 'minecraft:dirt', count: 4, slot: 0 }] };
+      case 'select_slot': return { mainHand: { id: 'minecraft:dirt' } };
+      case 'look': aim = args.at; return {};
+      case 'observe': {
+        const block = terrain.get(String(aim));
+        return { ...player, crosshair: block ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
+      }
+      case 'break_block': {
+        const [x, y, z] = args.pos;
+        assert.ok(terrain.delete(String(args.pos)));
+        if (!covered && x === surface[0] && z === surface[2]) player.position.y = y;
+        if (String(args.pos) === '-28,69,-29') terrain.delete(String(unsupportedSnow));
+        return { broken: true };
+      }
+      case 'place_block':
+        covered = true;
+        terrain.set(String(args.pos), cell(...args.pos, 'dirt'));
+        return { blockAtPos: 'minecraft:dirt' };
+      case 'go_to':
+        walks.push(args.pos);
+        player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await shelterUnderRangedFire(action, player), true);
+  assert.equal(checkedSnow, true);
+  assert.deepEqual(walks, [[-28, 68, -29], [-27, 69, -29], [-26, 70, -29]]);
+});
+
 test('a creeper at fourteen blocks diverts the next scouting walk before the fuse', async () => {
   const { retreatFromNearbyMob } = await import('./expedition-home.mjs');
   const player = { position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 5_850, health: 16,

@@ -259,6 +259,32 @@ test('a village door that closes again is retried from the same threshold', asyn
   assert.equal(toggles, 2);
 });
 
+test('a low village doorway retries the door when the header masks a blocked exit', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  const door = [-1056, 68, -538];
+  const entrance = [-1058, 67, -538];
+  const player = { onGround: true, position: { x: -1055.5125, y: 68, z: -537.5 }, crosshair: { pos: door } };
+  let toggles = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'look': return {};
+      case 'move':
+        if (toggles === 2) player.position = { x: -1057.5, y: 67, z: -537.5 };
+        return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, door);
+        toggles++;
+        return { success: true };
+      case 'go_to': return { arrived: false,
+        reason: 'blocked by minecraft:mossy_cobblestone at -1056,70,-538 (above head (blocks jumping))' };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await leaveShelter(action, { door, entrance }), true);
+  assert.equal(toggles, 2);
+});
+
 test('a player halfway through a doorway settles before retrying a timed-out walk', async () => {
   const { leaveShelter } = await import('./expedition-shelter.mjs');
   let observations = 0;
