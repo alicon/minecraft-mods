@@ -26,6 +26,7 @@ from realm_smoke import Blocked, ScreenTimeout, Smoke, classify_screen, inventor
 LOCAL = {"id": "local"}
 CAUSEWAY = {"id": "causeway"}
 MENU = "Play\nWorlds\nCreate new world"
+REALMS_TAB = "PLAY\nWorlds (17)\nRealms\nServers\nYour Realms\nRealm Hub"
 EXPIRED = ("Disconnected from host.\nThe world you're connecting to is no longer active.\n"
            "Back to menu\nReconnect")
 NETHERNET_DISCONNECT = (
@@ -46,6 +47,29 @@ CONTROLLER = "Game controller required\nEach player requires a Pro Controller"
 
 
 class SwitchSupervisor(unittest.TestCase):
+    @patch("lane_scenarios.time.sleep")
+    def test_idle_navigates_from_the_verified_realms_tab_to_worlds(self, _sleep):
+        runner = Mock()
+        runner.observable_console.return_value = REALMS_TAB
+        runner.recover.return_value = REALMS_TAB
+        runner.worlds_screen.side_effect = lambda screen: screen == MENU
+        runner.screen.return_value = MENU
+        runner.select_worlds_tab.return_value = MENU
+        self.assertEqual(assert_idle(runner), MENU)
+        runner.select_worlds_tab.assert_called_once_with(REALMS_TAB)
+
+    @patch("local_smoke.time.sleep")
+    def test_worlds_tab_control_is_bounded_to_the_verified_play_menu(self, _sleep):
+        runner = Mock()
+        runner.worlds_screen.side_effect = lambda screen: screen == MENU
+        runner.gameplay_screen.return_value = MENU
+        self.assertEqual(LocalSmoke.select_worlds_tab(runner, REALMS_TAB), MENU)
+        runner.control.press.assert_called_once_with("l", duration=.18)
+        runner.control.reset_mock()
+        with self.assertRaisesRegex(Blocked, "did not return to Worlds"):
+            LocalSmoke.select_worlds_tab(runner, "unrecognized screen")
+        runner.control.press.assert_not_called()
+
     def test_eshop_dialog_requires_matching_code_and_buttons(self):
         self.assertEqual(classify_screen(ESHOP), "eshop_unavailable")
         for text in (ESHOP.replace("2622-1502", "2622-1503"), ESHOP.replace("Details", "")):

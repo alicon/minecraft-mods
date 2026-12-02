@@ -8,7 +8,7 @@ import subprocess
 import time
 
 from lane_scenarios import assert_idle, gameplay_receipt, leave_owned
-from local_smoke import WORLD_ROW_SEARCH, focused_world_crop
+from local_smoke import WORLD_ROW_SEARCH, focused_world_crop, play_tabs
 from realm_smoke import Blocked, ScreenTimeout, contains, has_hud, is_title, nethernet_disconnect
 
 
@@ -161,7 +161,9 @@ def select_causeway(runner, check_pause, *, retry=False, join_progressed=None):
     if is_title(response):
         check_pause()
         runner.control.press("a")
-        runner.wait(runner.worlds_screen, 25, "Worlds after Play")
+        response = runner.wait(lambda screen: runner.worlds_screen(screen) or play_tabs(screen),
+                               25, "the tabs after Play")
+        runner.select_worlds_tab(response, check_pause)
     suffix = "-retry" if retry else ""
     crop = runner.directory / f"focused-lan-row{suffix}.jpg"
     navigation = runner.directory / f"lan-navigation{suffix}"

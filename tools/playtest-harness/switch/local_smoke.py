@@ -12,7 +12,7 @@ import time
 from PIL import Image
 
 from realm_smoke import (
-    Blocked, contains, has_hud, has_quit, has_tabs, is_title, local_worlds,
+    Blocked, classify_screen, contains, has_hud, has_quit, has_tabs, is_title, local_worlds,
     matches_world, preflight, screen_reader,
 )
 from rig_probe import RigProbe
@@ -59,6 +59,10 @@ def paused(screen):
     )
 
 
+def play_tabs(screen):
+    return contains(screen, "Play") and has_tabs(screen) and classify_screen(screen) == "menu"
+
+
 class LocalSmoke(RigProbe):
     def worlds_screen(self, screen):
         if local_worlds(screen):
@@ -75,6 +79,21 @@ class LocalSmoke(RigProbe):
                 all(min(rgb.getpixel((x, y))) > 230 for x in (204, 222, 241, 260))
                 for y in (134, 135, 136)
             )
+
+    def select_worlds_tab(self, screen, check_pause=lambda: None):
+        for _ in range(2):
+            if self.worlds_screen(screen):
+                return screen
+            if not play_tabs(screen):
+                break
+            check_pause()
+            self.control.press("l", duration=.18)
+            time.sleep(.55)
+            screen = self.gameplay_screen()
+        if self.worlds_screen(screen):
+            return screen
+        self.record("worlds-tab-unverified", screen)
+        raise Blocked("The verified Play tabs did not return to Worlds.")
 
     def activate_world(self, focused, check_pause, *, join_progressed=None):
         for attempt in range(3):
@@ -96,12 +115,15 @@ class LocalSmoke(RigProbe):
 
     def select_copy(self, check_pause=lambda: None):
         response = self.wait(
-            lambda screen: self.worlds_screen(screen) or is_title(screen), 25, "the local Worlds menu",
+            lambda screen: self.worlds_screen(screen) or is_title(screen) or play_tabs(screen),
+            25, "the local Worlds menu",
         )
         if is_title(response):
             check_pause()
             self.control.press("a")
-            self.wait(self.worlds_screen, 25, "local Worlds after Play")
+            response = self.wait(lambda screen: self.worlds_screen(screen) or play_tabs(screen),
+                                 25, "the tabs after Play")
+        self.select_worlds_tab(response, check_pause)
         crop = self.directory / "focused-row.jpg"
 
         def focused():
@@ -156,7 +178,7 @@ class LocalSmoke(RigProbe):
 
     def run(self):
         response = self.recover(self.observable_console())
-        if not (self.worlds_screen(response) or is_title(response)):
+        if not (self.worlds_screen(response) or is_title(response) or play_tabs(response)):
             raise Blocked("Local smoke requires title or Worlds after controller recovery")
         for iteration in range(1, 3):
             self.select_copy()
