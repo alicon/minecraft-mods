@@ -110,8 +110,17 @@ def worker_quest(row):
         **(source.get("launch") or {}),
     }
     log = "\n".join([row.get("controller") or "", *(row.get("latest") or [])])
-    return describe(launch, log, restored=source.get("restored"), saved=source.get("saved") or (),
-                    finished=row.get("status") == "finished")
+    quest = describe(launch, log, restored=source.get("restored"), saved=source.get("saved") or (),
+                     finished=row.get("status") == "finished")
+    rotation = source.get("rotation")
+    if quest["kind"] == "side" and isinstance(rotation, dict):
+        passed, at, outcome, stage = (rotation.get(key) for key in ("passed", "at", "outcome", "stage"))
+        if (type(passed) is int and passed >= 0 and type(at) is int and at > 0
+                and outcome in ("passed", "failed", "timeout") and isinstance(stage, str)
+                and re.fullmatch(r"[a-z0-9-]{1,40}", stage)):
+            quest["rotation"] = {"passed": passed, "at": at, "outcome": outcome,
+                                 "scenario": SIDE_OBJECTIVES.get(stage, stage.replace("-", " ").capitalize())}
+    return quest
 
 
 def read_campaign(path):

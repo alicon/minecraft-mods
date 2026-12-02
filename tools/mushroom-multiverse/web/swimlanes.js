@@ -30,6 +30,9 @@ const time = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"}
 const calendar = new Intl.DateTimeFormat(undefined,{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
 const seconds = value => Date.parse(value)/1000;
 const format = (formatter,stamp) => formatter.format(new Date(stamp*1000));
+const loadingNextRun = run => run.state === "starting" && Boolean(run.quest?.rotation);
+const resultLabel = outcome => ({passed:"passed",failed:"failed",timeout:"timed out"})[outcome];
+const passCount = passed => passed + (passed === 1 ? " pass" : " passes");
 
 export function bugSummary(el,bugs,browse) {
   const by=bugs?.by_type || {};
@@ -179,10 +182,13 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
   function laneRow(lane) {
     const expanded=lane.single || expandedTypes.has(lane.platform);
     const counts={};
-    for (const {state} of lane.runs) counts[state]=(counts[state] || 0)+1;
+    for (const run of lane.runs) {
+      const state=loadingNextRun(run) ? "loading_next" : run.state;
+      counts[state]=(counts[state] || 0)+1;
+    }
     const fresh=lane.observed && data.now-lane.observed<=150;
     const liveLabels={active:"active",stationary:"in place",no_progress:"with no recent progress seen",attention:"stalled · QA",overdue:"overdue · QA",
-      blocked:"blocked",held:"held",starting:"starting",assisted:"assisted",in_game:"in game",rig_in_use:"rig in use"};
+      blocked:"blocked",held:"held",starting:"starting",loading_next:"loading next run",assisted:"assisted",in_game:"in game",rig_in_use:"rig in use"};
     const pieces=live?Object.entries(liveLabels).filter(([state])=>counts[state])
       .map(([state,label])=>counts[state]+" "+label)
       :[lane.runs.length?lane.runs.length+" in view":""].filter(Boolean);
@@ -232,6 +238,11 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
       el("p",{},quest.objective || "This run has no recorded objective."),
       el("p",{class:"quest-progress-note"},run.reason),
       el("p",{class:"quest-run-id"},run.run_id));
+    if (quest.rotation) {
+      const {passed, outcome, at, scenario}=quest.rotation;
+      questTooltip.append(el("p",{class:"quest-progress-note"},
+        `${passCount(passed)} on this worker. ${scenario} ${resultLabel(outcome)} at ${format(time,at)}.`));
+    }
     if (run.recovery) {
       const {age, deadline, since, count, latest_attempt: attempt, review}=run.recovery;
       questTooltip.append(
@@ -262,10 +273,11 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
   }
   function hideQuest() { questTooltip.hidden=true; }
   function runRow(run) {
-    const baseState=activityLabels[run.state] || run.state;
+    const baseState=loadingNextRun(run) ? "Loading next run" : activityLabels[run.state] || run.state;
     const recovery=run.recovery;
     const runState=recovery ? (recovery.overdue ? "Overdue" : "Stalled")+" · "+duration(recovery.age) : baseState;
     const quest=run.quest || {};
+    const rotation=quest.rotation;
     const questLabel=quest.kind==="main"?"Main quest":quest.kind==="side"?"Side quest":"Quest not reported";
     const milestone=quest.kind==="main" && quest.mode!=="assisted" ?
       data.milestones?.[quest.index] || "Milestone unverified" : quest.objective;
@@ -285,7 +297,9 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
           (recovery.review ? "Astra reviewed" : "Awaiting review")+" · "+attemptsLabel(recovery.count)),
         recovery?.latest_attempt && el("span",{class:"swim-recovery swim-truncate"},recovery.latest_attempt.title),
         el("span",{class:"quest-label "+(quest.kind || "unknown")},el("strong",{},questLabel),
-          milestone && el("span",{class:"swim-truncate"},"· ",milestone)));
+          milestone && el("span",{class:"swim-truncate"},"· ",milestone)),
+        rotation && el("span",{class:"quest-rotation swim-truncate"},
+          `${passCount(rotation.passed)} · Last ${resultLabel(rotation.outcome)} ${format(time,rotation.at)}`));
     if (quest.percent!=null) {
       const fill=el("i",{});
       fill.style.width=quest.percent+"%";
