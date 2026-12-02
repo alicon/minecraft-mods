@@ -2,14 +2,18 @@
 set -euo pipefail
 
 run=${SSH_ORIGINAL_COMMAND:-${1:-}}
-run_pattern='^supervised-causeway-[0-9]{8}T[0-9]{12}Z$'
+run_pattern='^supervised-causeway(-candidate)?-[0-9]{8}T[0-9]{12}Z$'
 if [[ ! $run =~ $run_pattern ]]; then
     echo 'Expected a generated disposable causeway run ID.' >&2
     exit 2
 fi
 root="$HOME/.local/share/MushroomQA/switch-lane"
-if [[ ! -e "$root/causeway-template/worlds" ]]; then
-    echo "Missing the reviewed causeway template at $root/causeway-template." >&2
+template="$root/causeway-template"
+if [[ $run == supervised-causeway-candidate-* ]]; then
+    template="$root/causeway-candidate-template"
+fi
+if [[ ! -e "$template/worlds" ]]; then
+    echo "Missing the reviewed causeway template at $template." >&2
     exit 2
 fi
 mkdir -p "$root/runs" "$root/reclaim"
@@ -32,7 +36,7 @@ done
 directory="$root/runs/$run"
 mkdir "$directory"
 touch "$directory/.lane-copy"
-cp -a "$root/causeway-template/." "$directory/"
+cp -a "$template/." "$directory/"
 cd "$directory"
 exec timeout --signal=TERM --kill-after=12s 275s /usr/bin/qemu-x86_64-static \
     /usr/x86_64-linux-gnu/lib/ld-linux-x86-64.so.2 \

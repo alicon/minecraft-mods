@@ -131,7 +131,9 @@ class SwitchSupervisor(unittest.TestCase):
         script = Path(__file__).with_name("lane_server.sh")
         with tempfile.TemporaryDirectory() as folder:
             genuine = "supervised-causeway-20261201T214153970833Z"
+            candidate = "supervised-causeway-candidate-20261201T214153970833Z"
             for run, expected in ((genuine, "Missing the reviewed causeway template"),
+                                  (candidate, "causeway-candidate-template"),
                                   (genuine + "/../../", "Expected a generated disposable causeway run ID")):
                 env = {**os.environ, "HOME": folder, "SSH_ORIGINAL_COMMAND": run}
                 result = subprocess.run(["bash", str(script)], capture_output=True, env=env, text=True, timeout=4)

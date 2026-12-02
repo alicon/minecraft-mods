@@ -8,6 +8,8 @@ The local scenario opens the named retail Switch QA copy, proves inventory and c
 
 The installed files and logs live in `~/Library/Application Support/MushroomQA/switch-supervisor`. The launch definition lives in `~/Library/LaunchAgents/com.alicon.mushroom-switch-supervisor.plist`. The LAN route uses the existing Lima guest, Pi discovery relay and Mac Bedrock proxy. A LAN failure backs off independently.
 
+For an A/B causeway run, `causeway` copies the reviewed baseline template and `causeway-candidate` copies a separate candidate template. Both use the same native route and save checks. Set `lan.addon_sha256` to the digest of the package installed in the selected template so each receipt identifies its build.
+
 Request manual use by creating the `paused` file in the supervisor directory. Wait until `status.json` reports `held` and no process holds the sibling `switch-input.lock`. Remove `paused` to resume. Other QA drivers may claim the shared `switch-input.lock` directly. The supervisor defers without consuming a retry when another driver holds it.
 
 ## Status and evidence
