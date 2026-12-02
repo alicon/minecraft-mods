@@ -1,0 +1,26 @@
+{
+  "format_version": "1.26.60",
+  "minecraft:item": {
+    "description": {
+      "identifier": "mushroom_yorkie:mushroom_t_shirt",
+      "menu_category": {
+        "category": "equipment"
+      }
+    },
+    "components": {
+      "minecraft:icon": {
+        "textures": {
+          "default": "mushroom_yorkie_mushroom_t_shirt"
+        }
+      },
+      "minecraft:display_name": {
+        "value": "item.mushroom_yorkie:mushroom_t_shirt.name"
+      },
+      "minecraft:max_stack_size": 1,
+      "minecraft:wearable": {
+        "slot": "slot.armor.chest",
+        "protection": 0
+      }
+    }
+  }
+}

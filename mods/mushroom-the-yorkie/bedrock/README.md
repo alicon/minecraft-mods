@@ -35,6 +35,14 @@ In Creative, take off while Mushroom is following and nearby. He trails behind y
 
 If you leave a sitting Mushroom more than 32 blocks behind on foot, he can get up and come after you when there is a walkable route through loaded terrain. Close the daycare door or tie his lead to a fence to keep him there.
 
+## Player outfits
+
+Use a crafting table to make the Hot Pink Swim Top and Swim Bottoms from pink
+wool, the Striped Winter Hoodie from blue and white wool, and the Mushroom
+T-Shirt from white wool and a red mushroom. Look in the Equipment category in
+Creative. Wear tops in the chest slot and swim bottoms in the leg slot. Outfits
+use the normal equipment slots and give zero armor protection.
+
 ## The Field Guide and squirrels
 
 Adoption gives the owner Mushroom's Field Guide. A book and string make a

@@ -1,0 +1,29 @@
+{
+  "format_version": "1.21.30",
+  "minecraft:recipe_shaped": {
+    "description": {
+      "identifier": "mushroom_yorkie:hot_pink_swim_bottoms"
+    },
+    "tags": [
+      "crafting_table"
+    ],
+    "pattern": [
+      "PPP",
+      "P P"
+    ],
+    "key": {
+      "P": {
+        "item": "minecraft:pink_wool"
+      }
+    },
+    "result": {
+      "item": "mushroom_yorkie:hot_pink_swim_bottoms",
+      "count": 1
+    },
+    "unlock": [
+      {
+        "item": "minecraft:pink_wool"
+      }
+    ]
+  }
+}

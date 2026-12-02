@@ -1,0 +1,33 @@
+{
+  "format_version": "1.21.30",
+  "minecraft:recipe_shaped": {
+    "description": {
+      "identifier": "mushroom_yorkie:striped_winter_hoodie"
+    },
+    "tags": [
+      "crafting_table"
+    ],
+    "pattern": [
+      "B B",
+      "WWW",
+      "BBB"
+    ],
+    "key": {
+      "B": {
+        "item": "minecraft:blue_wool"
+      },
+      "W": {
+        "item": "minecraft:white_wool"
+      }
+    },
+    "result": {
+      "item": "mushroom_yorkie:striped_winter_hoodie",
+      "count": 1
+    },
+    "unlock": [
+      {
+        "item": "minecraft:blue_wool"
+      }
+    ]
+  }
+}

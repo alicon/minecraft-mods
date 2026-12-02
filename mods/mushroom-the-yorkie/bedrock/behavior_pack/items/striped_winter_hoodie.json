@@ -1,0 +1,26 @@
+{
+  "format_version": "1.26.60",
+  "minecraft:item": {
+    "description": {
+      "identifier": "mushroom_yorkie:striped_winter_hoodie",
+      "menu_category": {
+        "category": "equipment"
+      }
+    },
+    "components": {
+      "minecraft:icon": {
+        "textures": {
+          "default": "mushroom_yorkie_striped_winter_hoodie"
+        }
+      },
+      "minecraft:display_name": {
+        "value": "item.mushroom_yorkie:striped_winter_hoodie.name"
+      },
+      "minecraft:max_stack_size": 1,
+      "minecraft:wearable": {
+        "slot": "slot.armor.chest",
+        "protection": 0
+      }
+    }
+  }
+}

@@ -24,6 +24,7 @@ PROBE_SOURCE = Path(__file__).with_name("fixtures") / "mushroom-bedrock-smoke.js
 PLAYER_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-player-probe.js")
 ADOPTION_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-adoption-probe.js")
 EGG_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-egg-probe.js")
+CLOTHING_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-clothing.js")
 STAY_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-stay-probe.js")
 EXPEDITION_TRAVEL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-travel.js")
 EXPEDITION_PORTAL_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-nether-portal.js")
@@ -136,6 +137,7 @@ def main():
     parser.add_argument("--verify-fetch", action="store_true", help="run an opt-in simulated-player fetch test")
     parser.add_argument("--verify-adoption", action="store_true", help="run an opt-in simulated-player sleep adoption test")
     parser.add_argument("--verify-egg-adoption", action="store_true", help="check repeated Creative and Survival egg use")
+    parser.add_argument("--verify-clothing", action="store_true", help="check outfit slots and zero protection with two Survival players")
     parser.add_argument("--verify-stay-walk", action="store_true", help="check open and closed daycare exits and tethering")
     parser.add_argument("--verify-expedition-travel", action="store_true", help="check same-dog dimension travel and sitting")
     parser.add_argument("--verify-expedition-vest", action="store_true", help="check vest ownership, protection and saved wear")
@@ -208,7 +210,7 @@ def main():
         if args.verify_care_persistence:
             exercise_world(server_dir, "MUSHROOM_TEST_CARE_PERSISTED")
         if any((args.verify_fetch, args.verify_adoption, args.verify_egg_adoption,
-                args.verify_stay_walk, args.verify_expedition_travel, args.verify_expedition_vest,
+                args.verify_clothing, args.verify_stay_walk, args.verify_expedition_travel, args.verify_expedition_vest,
                 args.verify_expedition_camp, args.verify_expedition_trail, args.verify_expedition_dragon,
                 args.verify_flight, args.verify_woodland,
                 args.verify_parity, args.play_seconds)):
@@ -230,6 +232,9 @@ def main():
             if args.verify_egg_adoption:
                 shutil.copyfile(EGG_PROBE_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_EGG_PASS")
+            if args.verify_clothing:
+                shutil.copyfile(CLOTHING_PROBE_SOURCE, probe)
+                exercise_world(server_dir, "MUSHROOM_CLOTHING_PASS")
             if args.verify_stay_walk:
                 shutil.copyfile(STAY_PROBE_SOURCE, probe)
                 exercise_world(server_dir, "MUSHROOM_STAY_WALK_PASS")

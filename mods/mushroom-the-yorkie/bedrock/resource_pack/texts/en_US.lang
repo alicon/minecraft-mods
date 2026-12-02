@@ -48,3 +48,7 @@ mushroom.camp.unsafe=Put the camp mat on clear, safe ground.
 mushroom.camp.marked=Mushroom will remember this camp.
 mushroom.camp.retreat=Mushroom is looking for safe ground.
 mushroom.camp.trail_unsafe=Mushroom won't cross here. Make the trail safer or take another route.
+item.mushroom_yorkie:hot_pink_swim_top.name=Hot Pink Swim Top
+item.mushroom_yorkie:hot_pink_swim_bottoms.name=Hot Pink Swim Bottoms
+item.mushroom_yorkie:striped_winter_hoodie.name=Striped Winter Hoodie
+item.mushroom_yorkie:mushroom_t_shirt.name=Mushroom T-Shirt
