@@ -9,7 +9,7 @@ from unittest.mock import Mock, call, patch
 
 from PIL import Image, ImageDraw
 
-from lane_companion import check_feed
+from lane_companion import check_feed, walk
 from lane_lan import focused_causeway, starting_bank
 from lane_recovery import (
     RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
@@ -110,6 +110,30 @@ class SwitchSupervisor(unittest.TestCase):
         state = advance({}, 0, bridge, {"run": "a", "status": "passed", "reason": "Same dog crossed"}, 100)
         self.assertIsNone(select_scenario([bridge], state, 3699))
         self.assertEqual(select_scenario([bridge], state, 3700), (0, bridge))
+
+    @patch("lane_companion.time.sleep")
+    def test_stay_walk_restores_heading_and_centers_before_backing_away(self, _sleep):
+        runner = Mock()
+        origin = {"x": 15.5, "y": 105, "z": 268.5}
+        states = [
+            {"tick": 1, "position": origin, "rotation": {"y": -167.6}},
+            {"tick": 2, "position": {**origin, "z": 269.1}, "rotation": {"y": -94}},
+            {"tick": 3, "position": origin, "rotation": {"y": -94}},
+            {"tick": 4, "position": {**origin, "x": 10.2}, "rotation": {"y": -94}},
+        ]
+        sample = Mock(side_effect=states[1:])
+        self.assertEqual(walk(runner, states[0], 10.25, origin, sample, Mock()), states[-1])
+        self.assertEqual([c.args[0] for c in runner.control.press.call_args_list],
+                         ["look-right", "strafe-left", "back"])
+        self.assertEqual(sample.call_args_list, [call(1), call(2), call(3)])
+
+    def test_stay_walk_stops_before_moving_outside_the_safe_lane(self):
+        runner = Mock()
+        origin = {"x": 15.5, "y": 105, "z": 268.5}
+        outside = {"position": {**origin, "z": 271.2}, "tick": 2, "rotation": {"y": -90}}
+        with self.assertRaisesRegex(Blocked, "left the safe lane"):
+            walk(runner, outside, 10.25, origin, Mock(), Mock())
+        runner.control.press.assert_not_called()
 
     def test_feed_requires_healing_and_one_consumed_piece(self):
         before = {"maxHealth": 20, "dogHealth": 7, "food": 3, "sitting": True}

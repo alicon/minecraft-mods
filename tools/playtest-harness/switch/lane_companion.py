@@ -60,13 +60,28 @@ def use_on_mushroom(runner, before, sample, check_pause, effect):
     return latest
 
 
-def walk(runner, state, x, sample, check_pause):
-    for _ in range(12):
+def walk(runner, state, x, origin, sample, check_pause):
+    """Reach an X coordinate on the stay fixture's raised center lane."""
+    for _ in range(24):
         check_pause()
-        remaining = x - state["position"]["x"]
-        if abs(remaining) <= .38:
+        pos = state["position"]
+        lane_offset = pos["z"] - origin["z"]
+        if pos["y"] < origin["y"] - .75 or abs(lane_offset) > 2.5:
+            raise Blocked("The controller left the safe lane while checking Mushroom's stay.")
+        remaining = x - pos["x"]
+        if abs(remaining) <= .38 and abs(lane_offset) <= .45:
             return state
-        runner.control.press("forward" if remaining > 0 else "back", duration=max(.11, min(.7, abs(remaining) / 4.5)))
+        # Aiming at Mushroom can turn the player perpendicular to the lane.
+        # Face east before either of the stick axes can move the player.
+        turn = (-90 - state["rotation"]["y"] + 180) % 360 - 180
+        if abs(turn) > 12:
+            runner.control.press("look-right" if turn > 0 else "look-left",
+                                 duration=max(.06, min(.40, abs(turn) / 175)))
+        elif abs(lane_offset) > .45:
+            runner.control.press("strafe-left" if lane_offset > 0 else "strafe-right", duration=.16)
+        else:
+            runner.control.press("forward" if remaining > 0 else "back",
+                                 duration=max(.11, min(.55, abs(remaining) / 4.5)))
         time.sleep(.14)
         state = sample(state["tick"])
     raise Blocked("The controller did not reach the marked spot for checking Mushroom.")
@@ -128,9 +143,10 @@ def verify_stay(runner, start, sample, check_pause):
         raise AssertionError("An empty-hand Use reached Mushroom but he did not sit.")
     runner.report["seated"] = seated
     gameplay_receipt(runner, "mushroom-sits", runner.gameplay_screen())
-    home = start["position"]["x"]
+    origin = start["position"]
+    home = origin["x"]
     away = home - (5.25 + start["seed"] % 3)
-    left = walk(runner, seated, away, sample, check_pause)
+    left = walk(runner, seated, away, origin, sample, check_pause)
     until_tick = left["tick"] + 35
     while left["tick"] < until_tick:
         if not left["sitting"] or separation(left["dogPosition"], seated["dogPosition"]) > .7:
@@ -138,11 +154,11 @@ def verify_stay(runner, start, sample, check_pause):
         left = sample(left["tick"])
     runner.report["stayed"] = left
     gameplay_receipt(runner, "mushroom-stays-while-owner-leaves", runner.gameplay_screen())
-    back = walk(runner, left, home, sample, check_pause)
+    back = walk(runner, left, home, origin, sample, check_pause)
     released = use_on_mushroom(runner, back, sample, check_pause, lambda s: not s["sitting"])
     if released["sitting"]:
         raise AssertionError("The second empty-hand Use reached Mushroom but he did not stand.")
-    left = walk(runner, released, away, sample, check_pause)
+    left = walk(runner, released, away, origin, sample, check_pause)
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         if (not left["sitting"] and separation(left["dogPosition"], left["position"]) <= 4.5
