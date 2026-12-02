@@ -336,7 +336,13 @@ def select_incident(state, receipts, now):
         if ((legacy or candidate.get('state') in {'candidate unavailable', 'investigated', 'native investigation'})
                 and staged_at > previous.get('started_at', 0)):
             return item, shape, previous.get('review'), None
-        if previous.get('retry_at', 0) > now:
+        due = previous.get('retry_at', 0)
+        if (native_feeding_failure(item) and previous.get('state') == 'candidate_ready'
+                and candidate.get('handoff') and not previous.get('last_followup_at')):
+            with suppress(OSError):
+                ready = (receipts / f'{item["id"]}.pr.json').stat().st_mtime
+                due = min(due, ready + NATIVE_CANDIDATE_REVIEW_DELAY)
+        if due > now:
             continue
         if (not previous or previous.get('shape') != shape or previous.get('state') in {'deferred', 'reviewing'}
                 or previous.get('state') == 'operator_needed' and not item['latest'].get('operator_step')):
