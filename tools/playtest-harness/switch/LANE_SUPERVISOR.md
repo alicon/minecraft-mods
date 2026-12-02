@@ -25,6 +25,7 @@ Request manual use by creating the `paused` file in the supervisor directory. Wa
 - The shared `switch-session.json` identifies the PID, run and latest console observation. It is valid only while the same PID holds `switch-input.lock` and the native observation remains fresh. Verified input extends active play for eight seconds while HDMI still shows the in-world state.
 - Each `switch-evidence/supervised-…` directory contains `report.json` and `lane-result.json`. A product assertion yields `failed`. A hardware, connection or world-selection failure yields `blocked` with the reason and a frame when available.
 - During console recovery, the supervisor can dismiss the Nintendo eShop 2622-1502 dialog with B once the controller is connected and HDMI confirms the dialog. If using Back to menu from Minecraft's NetherNet disconnect brings the eShop dialog back, the supervisor checks that the disconnect is still visible before relaunching. It requires Minecraft's title or Worlds before it starts a scenario.
+- When the installed verifier changes, the app can use the archived late-pickup receipt from a previously qualified rescue to start a fresh baseline, candidate and guard comparison on the same fixture. It uses the newly verified timing after those native runs qualify it.
 
 
 The companion rotation also supports `companion-rescue`. This case takes the
@@ -62,8 +63,10 @@ with the existing timing, then tries up to 30 server ticks of settling on that
 seed and a second seed. Settling uses read-only observations and sends no
 extra controller input. The dog, inventory, health and cleanup checks are
 unchanged. An interrupted aiming setup gets one retry after clean exit.
-The timing applies to the pinned disposable rescue fixture only
-after both native passes. Two matching controller timeouts on distinct seeds
+The guest records the digest of the exact fixture script staged for each run.
+The source run, baseline, candidate, and second-seed check must share that
+digest. The selected timing applies only when the next world's fixture still
+matches. Two matching controller timeouts on distinct seeds
 restore the previous timing. Product failures remain visible as product
 failures. The app stores the release and its native provenance in
 `switch-supervisor/rescue-controller-release.json`.
