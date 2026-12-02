@@ -128,7 +128,8 @@ $reports = @(foreach ($work in Get-ChildItem $qa -Directory -Filter 'expedition-
         (Test-Path $gameLog) -and [bool](Get-Content $gameLog -Tail 30 |
             Select-String -Pattern '^BUILD FAILED\b|^> Task .*:runClientGameTest FAILED\b' |
             Select-Object -First 1)
-    $runState = if (Test-Path $status) { (Get-Content $status -Raw).Trim() }
+    $runState = if (Test-Path (Join-Path $report.FullName 'retired-for-capacity')) { 'stopped' }
+        elseif (Test-Path $status) { (Get-Content $status -Raw).Trim() }
         elseif ((Test-Path $clientExit) -or $terminalBuildFailure) { 'launch_failed' } else { 'starting' }
     $frame = if ($includeTimeline -and $listeners.Contains($port) -and $null -ne $traceAge) {
         Get-TimelineCapture $report $traceAge $runState $log
