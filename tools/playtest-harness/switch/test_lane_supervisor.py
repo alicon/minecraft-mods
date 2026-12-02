@@ -286,7 +286,7 @@ class SwitchSupervisor(unittest.TestCase):
         runner.directory = Path("/unused")
         runner.args.world = "Disposable QA world"
         runner.args.world_ocr = []
-        runner.until_visible.return_value = MENU
+        runner.wait.return_value = MENU
         runner.read_detail.return_value = {"lines": ["Disposable QA world"]}
         crop.side_effect = lambda *args: runner.control.press.call_count == 5
         LocalSmoke.select_copy(runner)

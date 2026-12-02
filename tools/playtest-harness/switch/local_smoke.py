@@ -93,13 +93,13 @@ class LocalSmoke(RigProbe):
         raise Blocked("Worlds stayed on the verified row after three bounded A presses")
 
     def select_copy(self, check_pause=lambda: None):
-        response = self.until_visible(
-            lambda screen: (self.worlds_screen(screen) or is_title(screen)), "the local Worlds menu", 25,
+        response = self.wait(
+            lambda screen: self.worlds_screen(screen) or is_title(screen), 25, "the local Worlds menu",
         )
         if is_title(response):
             check_pause()
             self.control.press("a")
-            self.until_visible(self.worlds_screen, "local Worlds after Play")
+            self.wait(self.worlds_screen, 25, "local Worlds after Play")
         crop = self.directory / "focused-row.jpg"
 
         def focused():
