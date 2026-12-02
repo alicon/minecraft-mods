@@ -195,6 +195,44 @@ class PoolSupervisorTest(unittest.TestCase):
                 spawn.assert_called_once_with(revision, "rules", 28502, 14721,
                                               feeding_snapshot=digest, managed_feeding=True)
 
+    def test_completed_trial_keeps_one_vacancy_until_the_comparison_advances(self):
+        revision, digest = "1" * 40, "a" * 64
+        key = f"{revision}:14721:{digest}"
+        request = {"revision": revision, "seed": 14721, "sha256": digest, "expires_at": 3000}
+        windows = {
+            "active_count": 1, "starting_count": 0, "free_gib": 12, "commit_headroom_gib": 40,
+            "next_port": 28502, "latest_revision": "abcdef1", "live_scheduled_ports": [],
+        }
+        config = {"mac_target_active": 0, "windows_target_active": 2}
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            root = home / "dads-beast"
+            root.mkdir()
+            (root / "native-feeding-request.json").write_text(json.dumps(request))
+            (root / "ledger").write_text(json.dumps({"windows_native_feeding": {key: {"port": 28501}}}))
+            (root / f"win-28501-rules-staged-feeding-{revision}.log").write_text("MushroomQA-Pool-28501 submitted.")
+            evaluation = home / "meta-supervisor/native-evaluations/comparison/evaluation.json"
+            evaluation.parent.mkdir(parents=True)
+            receipt = {"revision": revision, "archive_sha256": digest, "seed": 14721}
+            with patch.multiple(pool, BEAST_DIR=root, LOCK_PATH=root / "lock", STATE_PATH=root / "state",
+                                HISTORY_PATH=root / "ledger", LOG_DIR=root), \
+                    patch.object(pool, "inspect_and_reap_mac", return_value={}), \
+                    patch.object(pool, "inspect_and_reap_windows", return_value=windows), \
+                    patch.object(pool, "load_config", return_value=config), \
+                    patch.object(pool, "spawn_windows_client", return_value={"port": 28502}) as spawn, \
+                    patch.object(pool, "refresh_windows_checkpoint"), \
+                    patch.object(pool.time, "time", return_value=1000), redirect_stdout(io.StringIO()):
+                evaluation.write_text(json.dumps({"state": "awaiting_windows", "windows_request": request}))
+                pool.main()
+                spawn.assert_not_called()
+                evaluation.write_text(json.dumps({"state": "awaiting_windows", "windows_trials": {"baseline": receipt}}))
+                pool.main()
+                spawn.assert_not_called()
+                self.assertFalse(pool.feeding_needs_reserved_slot(request, pool.load_ledger(), [28501]))
+                evaluation.write_text(json.dumps({"state": "promoted", "windows_trials": {"guard": receipt}}))
+                pool.main()
+                spawn.assert_called_once()
+
     def test_explicit_promotion_skip_only_applies_to_the_repeated_dog_and_milestone(self):
         shoreline = {"dog": "shore-dog", "phase": "iron", "hasWaterBucket": True, "earnedIronPickaxe": True,
                      "dir": "shore-save", "mtime": 5}

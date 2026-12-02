@@ -70,4 +70,6 @@ fresh campaign below the frontier to yield at its next attempt boundary.
 The campaign uses its normal save and exit flow. The pool records the worker
 and verification snapshot before placing the request, so an ambiguous
 response can be retried against the same campaign. Hardware memory and
-concurrency limits still govern the verification launch.
+concurrency limits still govern the verification launch. The pool holds one
+vacancy for the comparison while the app gathers the receipt and stages the
+next trial. The reservation ends when the comparison reaches a verdict.

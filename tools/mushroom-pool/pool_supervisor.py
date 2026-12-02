@@ -466,6 +466,7 @@ foreach ($task in (Get-ScheduledTask -TaskName 'MushroomQA-Pool-*' -ErrorAction 
         $null = $scheduledPorts.Add($port)
     }}
 }}
+$liveScheduledPorts = @($scheduledPorts)
 
 $retired = @()
 $completedPromotions = @()
@@ -689,6 +690,7 @@ foreach ($p in $usedPorts) {{ if ($p -ge $maxPort -and $p -lt 29500) {{ $maxPort
     frontier_live = $frontierLive
     next_port = $maxPort
     retired = $retired
+    live_scheduled_ports = $liveScheduledPorts
     yieldable_campaigns = @($yieldableCampaigns | Sort-Object rank, worker)
     completed_promotions = @($completedPromotions | Sort-Object finished_at -Descending | Select-Object -First 60)
     checkpoints = $checkpoints
@@ -1212,6 +1214,31 @@ def managed_feeding_request():
     return None
 
 
+def feeding_needs_reserved_slot(request, ledger, live_ports):
+    """Keep one window available while the app advances a native comparison."""
+    identity = native_feeding_identity(request)
+    if not identity:
+        return False
+    revision, digest, seed = identity
+    key = f"{revision}:{seed}:{digest}"
+    registered = ledger.get("windows_native_feeding", {}).get(key, {})
+    if isinstance(registered, dict) and registered.get("port") in live_ports:
+        return False
+    evaluations = BEAST_DIR.parent / "meta-supervisor/native-evaluations"
+    for path in evaluations.glob("*/evaluation.json"):
+        with suppress(OSError, ValueError):
+            job = json.loads(path.read_text())
+            if not isinstance(job, dict) or job.get("state") != "awaiting_windows":
+                continue
+            pending = job.get("windows_request") or {}
+            if native_feeding_identity(pending) == identity:
+                return True
+            if any((receipt.get("revision"), receipt.get("archive_sha256"), receipt.get("seed")) == identity
+                   for receipt in (job.get("windows_trials") or {}).values()):
+                return True
+    return False
+
+
 def request_windows_campaign_yield(worker, run, request_key):
     """Ask the exact scheduler-owned campaign to stop after its normal save."""
     match = re.fullmatch(r"expedition-[a-f0-9]{7,40}-client-(\d+)", worker)
@@ -1497,6 +1524,9 @@ def main():
                            else launch_windows_native_feeding(cfg.get("windows_native_feeding_once"), ledger, next_port))
                 if feeding:
                     launched.append(feeding)
+                elif feeding_needs_reserved_slot(managed, ledger, win.get("live_scheduled_ports") or []):
+                    slots -= 1
+                    win["feeding_slot_reserved"] = True
             priority = launch_priority_checkpoint(
                 cfg.get("windows_priority_checkpoint_once"), win_rev, win_checkpoints, ledger,
                 next_port + len(launched), host="windows",
