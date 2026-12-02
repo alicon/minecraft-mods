@@ -80,7 +80,9 @@ struct Word: Encodable {
             let frame = try await SCScreenshotManager.captureImage(
                 contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config)
             let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
+            // The accurate recognizer can spend the whole probe compiling its model.
+            // Menus and the coordinate HUD have short labels and fixed lettering.
+            request.recognitionLevel = .fast
             request.usesCPUOnly = true
             request.usesLanguageCorrection = false
             request.recognitionLanguages = ["en-US"]
