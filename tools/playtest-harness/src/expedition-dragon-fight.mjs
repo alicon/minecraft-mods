@@ -540,7 +540,10 @@ export async function fightEndDragon(action, report, progress = {},
       if (moved && approach.waiting) await report('perch_flank', { target: approach.target });
       continue;
     }
-    if (dragon && !dragon.perched && shots && player.health >= 14 && player.gameTime >= nextShot
+    // After a melee opening, get clear of the fountain before committing to a full bow draw.
+    const fountainRange = Math.hypot(player.position.x - fx - 0.5, player.position.z - fz - 0.5);
+    if (dragon && !dragon.perched && shots && fountainRange >= archerRadius - 3
+        && player.health >= 14 && player.gameTime >= nextShot
         && dragon.distance >= 12 && dragon.distance <= 58
         && !endermanNearby) {
       const shot = await shootFlyingDragon(action, player, dragon);

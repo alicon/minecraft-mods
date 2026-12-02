@@ -205,6 +205,36 @@ test('an interrupted bow draw leaves the last arrow available for a later pass',
   await assert.rejects(fightEndDragon(action, () => {}, {}, { shootWhileFlying: true }), error => error === retried);
 });
 
+test('the pilot steps out from the fountain before drawing on the airborne dragon', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const bow = { id: 'minecraft:bow', slot: 1 };
+  const slots = [{ id: 'minecraft:diamond_sword', slot: 0 }, bow, { id: 'minecraft:arrow', count: 10, slot: 9 }];
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true,
+    mainHand: bow, health: 20, food: 20, pitch: 50, gameTime: 200, position: { x: 1.683, y: 61, z: -2.652 } };
+  const dragon = { uuid: 'original', health: 114.75, perched: false, distance: 21,
+    parts: [{ id: 56, name: 'head', center: [1.7, 78, -15] }] };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const ground = Array.from({ length: 19 }, (_, x) => Array.from({ length: 24 }, (_, z) =>
+    ({ x: x - 6, y: 60, z: z - 16, b: 'minecraft:end_stone' }))).flat();
+  const retreated = new Error('Walked to the outside of the fountain');
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+      positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
+    if (name === 'get_entities') return { entities: args.type === 'minecraft:ender_dragon' ? [dragon] : [] };
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'look') return args;
+    if (name === 'go_to') {
+      assert.ok(Math.hypot(args.pos[0], args.pos[2]) > Math.hypot(player.position.x - 0.5, player.position.z - 0.5),
+        'The exit should lead outward from the fountain');
+      throw retreated;
+    }
+    assert.fail(`Unexpected ${name} while still beside the fountain`);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { shootWhileFlying: true }), error => error === retreated);
+});
+
 test('a real Enderman hit interrupts the duel for a water refuge', async () => {
   const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
   const sword = { id: 'minecraft:diamond_sword', slot: 0 };
