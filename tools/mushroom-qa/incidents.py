@@ -241,6 +241,7 @@ def incident_summary(state, receipts):
         operator = item['latest'].get('operator_step')
         if not operator and review.get('state') == 'operator_needed':
             review = {}
+        handoff = (review.get('candidate') or {}).get('handoff')
         result.append({**{key: item[key] for key in ('id', 'platform', 'scenario', 'kind', 'attempts', 'first_at')},
                        'state': 'resolved' if resolved else 'operator_needed' if operator else review.get('state', 'queued'),
                        'owner': item['owner'] if resolved else review.get('owner', 'QA supervisor'),
@@ -253,5 +254,8 @@ def incident_summary(state, receipts):
                        **({'recovery': review['recovery']} if review.get('recovery') else {}),
                        **({'review': {k: review['review'][k] for k in ('diagnosis', 'proof')}} if review.get('review') else {}),
                        **({'candidate': review['candidate']['reason']} if review.get('candidate') else {}),
+                       **({'candidate_handoff': {key: handoff[key] for key in
+                           ('branch', 'candidate_revision', 'test', 'native_verification', 'review') if key in handoff}}
+                          if handoff else {}),
                        **({'proof_run': item['verification']['run'], 'resolved_at': item['resolved_at']} if resolved else {})})
     return result

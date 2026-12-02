@@ -1,15 +1,15 @@
 from datetime import datetime, timezone
 from contextlib import ExitStack
 import hashlib
-import io
 import json
 from pathlib import Path
-import tarfile
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import incident_worker
+from incident_candidates import CHECK_FILE, git, stage_sources
 from incidents import incident_summary, update_incidents
 from supervisor import write_json
 
@@ -198,32 +198,51 @@ class IncidentsTest(unittest.TestCase):
             self.assertEqual(json.loads(request.read_text()),
                              {'case': 'guest-walk', 'seed': 304, 'bundle_sha256': bundle})
 
-    def test_isolated_candidate_must_fail_on_baseline_and_pass_with_fix(self):
+    def test_full_worktree_can_fix_product_javascript_and_produce_a_verifiable_handoff(self):
         with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
-            source = home / 'meta-supervisor/incident-sources'
-            source.mkdir(parents=True)
-            subtree = 'tools/mushroom-qa/mac-bedrock'
-            original = b'def transition():\n    return False\n'
-            archive = io.BytesIO()
-            with tarfile.open(fileobj=archive, mode='w') as bundle:
-                metadata = tarfile.TarInfo(subtree + '/runner.py')
-                metadata.size = len(original)
-                bundle.addfile(metadata, io.BytesIO(original))
-            contents = archive.getvalue()
-            (source / 'mac-bedrock.tar').write_bytes(contents)
-            write_json(source / 'revisions.json', {
-                MAC: {'revision': 'fixture', 'sha256': hashlib.sha256(contents).hexdigest()},
-            })
+            root = Path(tmp).resolve()
+            home = root / 'qa'
+            home.mkdir()
+            (home / 'meta-supervisor').mkdir()
+            repo = root / 'source'
+            repo.mkdir()
+            git(repo, 'init', '--quiet')
+            product = Path('mods/mushroom-the-yorkie/bedrock/behavior_pack/scripts')
+            (repo / product).mkdir(parents=True)
+            (repo / product / 'care.mjs').write_text('export const aligned = false;\n')
+            (repo / 'README.md').write_text('Complete repository fixture.\n')
+            git(repo, 'add', '.')
+            git(repo, '-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid',
+                'commit', '--quiet', '-m', 'Incident baseline')
+            base = git(repo, 'rev-parse', 'HEAD', text=True).stdout.strip()
+            node = Path.home() / 'Library/Application Support/MushroomQA/mac-runtime/bin/node'
+            if node.is_file():
+                runtime = home / 'mac-runtime/bin'
+                runtime.mkdir(parents=True)
+                (runtime / 'node').symlink_to(node)
+            elif not shutil.which('node'):
+                self.skipTest('Node runtime is unavailable')
+            stage_sources(home / 'meta-supervisor', repo)
+            test = product / 'care.test.mjs'
             def implementation(_argv, _output, _takes_argument, _prompt, checkout, _timeout):
-                (checkout / subtree / 'runner.py').write_text('def transition():\n    return True\n')
-                (checkout / subtree / 'test_regression.py').write_text(
-                    'import unittest\nfrom runner import transition\n'
-                    'class Regression(unittest.TestCase):\n'
-                    '    def test_transition(self):\n        self.assertTrue(transition())\n')
+                assert (checkout / '.git').is_file()
+                assert (checkout / 'README.md').is_file()
+                (checkout / product / 'care.mjs').write_text('export const aligned = true;\n')
+                (checkout / test).write_text(
+                    "import {test} from 'node:test';\n"
+                    "import assert from 'node:assert/strict';\n"
+                    "import {aligned} from './care.mjs';\n"
+                    "test('doghouse position', () => assert.ok(aligned, 'the doghouse anchor must be aligned'));\n")
+                write_json(checkout / CHECK_FILE, {'test': str(test), 'failure': 'the doghouse anchor must be aligned'})
                 return 'Implemented a regression', None
+            receipt = home / 'receipt.json'
             with patch.object(incident_worker, 'run_provider', side_effect=implementation):
-                result = incident_worker.try_candidate(home, {'platform': MAC, 'history': [],
-                    'kind': 'Harness transition'}, {}, home / 'receipt.json')
-            self.assertEqual(result['state'], 'candidate verified offline')
-            self.assertIn('test_regression.py', (home / 'receipt.patch').read_text())
+                result = incident_worker.try_candidate(home, {'id': 'a' * 16, 'platform': 'Windows · Bedrock server',
+                    'history': [], 'kind': 'Product assertion', 'scenario': 'Doghouse rest'}, {}, receipt)
+            self.assertEqual(result['state'], 'candidate verified offline', result)
+            handoff = json.loads(receipt.with_suffix('.pr.json').read_text())
+            self.assertEqual((handoff['base_revision'], handoff['test']), (base, str(test)))
+            self.assertEqual(handoff['native_verification'], 'pending')
+            self.assertIn(str(product / 'care.mjs'), receipt.with_suffix('.patch').read_text())
+            git(repo, 'bundle', 'verify', str(receipt.with_suffix('.bundle')))
+            self.assertEqual((repo / product / 'care.mjs').read_text(), 'export const aligned = false;\n')

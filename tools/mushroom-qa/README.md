@@ -32,6 +32,8 @@ Each game or mod supplies scenario setup, a gameplay driver or policy, and asser
 
 Open software incidents retain a scheduled QA follow-up after their first review. The worker inspects incident evidence, asks for another strategy when it finds materially different evidence, and checks whether the native runner can retry. A Windows Bedrock server incident can request one focused replay of the recorded case and seed on the same bundle. The runner returns to its regular rotation afterward. The dashboard displays the next actor and the scheduled QA check. **Needs you** is reserved for a verified operator step.
 
+The incident installer stages pinned revisions of the complete repository in a QA-owned Git store. Sol edits a disposable worktree of the incident's staged revision. The coordinator replays the submitted focused Python or Node regression on a clean worktree of that revision and on the candidate. A patch that fails at the expected assertion on the baseline and passes on the candidate earns a local PR handoff with a Git bundle, patch, exact commits, and test receipt. Astra reviews the patch in a separate read-only session. The handoff records native verification as pending until there is gameplay evidence for the candidate build. The incident worker prepares the handoff locally for the integrating QA agent.
+
 
 ## Mac Java test windows
 

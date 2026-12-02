@@ -88,7 +88,13 @@ export function createIncidentQueue({el,api,openRecord,timeNode}) {
           item.review?.diagnosis && [el("dt",{},"Astra’s finding"),el("dd",{},item.review.diagnosis)],
           item.group!=="addressed" && item.review?.proof &&
             [el("dt",{},"What will verify it"),el("dd",{},item.review.proof)],
-          item.candidate && [el("dt",{},"Offline result"),el("dd",{},item.candidate)]),
+          item.candidate && [el("dt",{},"Offline result"),el("dd",{},item.candidate)],
+          item.candidate_handoff && [
+            el("dt",{},"Local PR branch"),el("dd",{},item.candidate_handoff.branch," · ",item.candidate_handoff.candidate_revision.slice(0,10)),
+            el("dt",{},"Regression"),el("dd",{},item.candidate_handoff.test),
+            el("dt",{},"Independent review"),el("dd",{},item.candidate_handoff.review?.reason || "Queued for Astra"),
+            el("dt",{},"Gameplay verification"),el("dd",{},item.candidate_handoff.native_verification),
+          ]),
         item.record_id && el("button",{type:"button",class:"secondary",onclick:()=>openRecord(item.record_id)},
           item.group==="addressed" ? "Open verified run" : "Open latest run"),
         item.history?.length>0 && el("details",{class:"qa-history"},el("summary",{},"Recent attempts"),
