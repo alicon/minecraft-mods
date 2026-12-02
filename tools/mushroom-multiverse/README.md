@@ -48,6 +48,46 @@ Example client configuration:
 }
 ```
 
+## Agent QA reports and scenario selection
+
+The same contract is available through local MCP and the authenticated web API.
+Use `search_audit` or `GET /api/records` to find the evidence record IDs. The
+HTTP write requests use JSON and the header `X-Multiverse: qa`.
+
+| MCP tool | HTTP | Fields |
+| --- | --- | --- |
+| `report_bug` | `POST /api/qa/bugs` | `agent`, `fingerprint`, `area`, `title`, `expected`, `actual`, `evidence` |
+| `report_fix` | `POST /api/qa/fixes` | `agent`, `bug_id`, `commit`, `artifact`, `summary`, `baseline`, `replay` |
+| `get_qa_credit` | `GET /api/qa/credit?agent=...` | `agent` |
+| `get_qa_scenarios` | `GET /api/qa/scenarios` | Optional `platform`, `seed` and `scenario` |
+| `assign_qa_scenario` | `POST /api/qa/assignments` | `agent`, `platform`, `scenario`, `seed` |
+| `get_qa_assignments` | `GET /api/qa/assignments?platform=...` | `platform` |
+
+Use a short, stable agent label and a shared fingerprint such as
+`companion-feed.one-meal-heals-original-dog`. Reuse the fingerprint across
+lanes. The first reporter receives discovery credit. An additional independent
+run adds one observation. Retries reuse the existing IDs and attribution.
+The area is `Game and pack` or `Test harness`. Agent labels are declared by
+the caller on authenticated connections.
+
+Fix submissions require the full Git commit, replay artifact SHA-256, and
+two distinct evidence records on the same platform. A fix earns credit when the
+imported harness receipts show the same assertion failing and passing on the
+same scenario and variation, with distinct baseline and fixed artifacts.
+When structured proof is missing or cannot be matched, the submission is
+recorded as pending. Repeat it with the same keys after evidence is imported
+or submit a new replay. A verified fix counts once in Bugs squashed, and
+subsequent platform verifications add coverage.
+
+The scenario catalog records player goals, expected outcomes, and terrain,
+equipment, and training combinations. A seed with a platform picks a
+repeatable scenario and variant from the adapters available on that lane.
+Every lane can receive assignments. The inbox is an agent handoff and a
+persistent replay plan. Agents with a runnable adapter can use its entry point
+in a disposable world. Agents can stage unadapted plans themselves and use
+`report_bug` with the resulting evidence. Keep active campaign saves in their
+current world when picking up assigned work.
+
 ## Runner control
 
 `GET /api/control` returns the versioned runner inventory, capacity, and the last 20 requests. `POST /api/control/actions` accepts `request_id`, `target`, and `action` and returns a queued receipt. Use a fresh request ID for a new action and reuse it when retrying the same request. The coordinator applies one pending action per runner. A browser POST requires the existing owner-only Cloudflare Access identity, the same-origin browser `Origin`, `X-Multiverse: control`, and a JSON body. The private LAN link can read the inventory.
@@ -95,7 +135,7 @@ window, `get_overview` for totals, `get_screenshot` for image content,
 the audit JSON to a private temporary file.
 
 The QA harness source lives here. On the Mac, copy the Python modules,
-`lessons.json` and `web/` into
+`lessons.json`, `scenarios.json` and `web/` into
 `~/Library/Application Support/MushroomQA/multiverse`. That runtime copy lets
 the LaunchAgents read the code without requiring Documents folder access.
 Keep the audit database, captures and local access configuration in the

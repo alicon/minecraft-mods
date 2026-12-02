@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "companion-feed",
+      "title": "Feed an injured Mushroom",
+      "player_goal": "Get close to Mushroom and give him one meal before continuing.",
+      "checks": ["The original Mushroom heals, exactly one meal is spent, and his stay order stays as it was."],
+      "lanes": {
+        "Switch · Bedrock": {"adapter": "switch:feed", "variants": ["deck"]},
+        "Mac · Java": {"adapter": "java:feeding", "variants": ["camp"]},
+        "Windows · Bedrock server": {"adapter": "background-bedrock:survival-feed", "variants": ["camp"]}
+      },
+      "variations": [
+        {"id": "deck", "terrain": "grassy deck", "equipment": "three cooked beef", "training": "newly tamed", "seed_controls": "starting health"},
+        {"id": "camp", "terrain": "survival camp", "equipment": "adapter-provided meal", "training": "owned"}
+      ]
+    },
+    {
+      "id": "companion-stay",
+      "title": "Tell Mushroom to stay, then follow",
+      "player_goal": "Park Mushroom at a safe spot, walk away, come back, and ask him to follow.",
+      "checks": ["Keep the same dog and the original stay position. Verify he actually follows after release."],
+      "lanes": {"Switch · Bedrock": {"adapter": "switch:stay", "variants": ["deck"]}},
+      "variations": [
+        {"id": "deck", "terrain": "grassy deck", "equipment": "empty hands", "training": "newly tamed", "seed_controls": "distance walked before release"}
+      ]
+    },
+    {
+      "id": "mountain-rescue",
+      "title": "Get Mushroom off the mountain",
+      "player_goal": "Bring Mushroom and a lost supply sack down from an icy shelf to the campfire.",
+      "checks": ["Record the dog's route, identity, and health at the ledge and after regrouping.", "Compare stay-and-recall with taking a longer walkable route together."],
+      "inspired_by": "https://www.minecraft.net/en-us/article/-caves---cliffs-part-ii--prep-guide",
+      "lanes": {},
+      "variations": [
+        {"id": "powder-snow", "terrain": "powder snow beside a narrow ledge", "equipment": "leather boots, wool and two meals", "training": "newly tamed"},
+        {"id": "icy-switchback", "terrain": "icy switchbacks and an exposed drop", "equipment": "a lead, a stone pickaxe and no boots", "training": "fetch-trained"}
+      ]
+    },
+    {
+      "id": "river-treasure",
+      "title": "Bring river treasure back to camp",
+      "player_goal": "Recover a treasure bag across the river and get the same dog and the bag home before dark.",
+      "checks": ["Verify the original dog makes the crossing or can be recovered safely.", "Verify a guest cannot override an owner's parked-dog order."],
+      "inspired_by": "https://education.minecraft.net/lessonsupportfiles/Activities-Treasure-Island.pdf",
+      "lanes": {},
+      "variations": [
+        {"id": "current", "terrain": "river current and a gravel shallows route", "equipment": "boat and one dog meal", "training": "newly tamed"},
+        {"id": "mangrove", "terrain": "mangrove channels and an island", "equipment": "chest boat, lead and a shovel", "training": "fetch-trained; owner and guest"}
+      ]
+    },
+    {
+      "id": "quiet-city",
+      "title": "Bring supplies home from an Ancient City",
+      "player_goal": "Leave Mushroom in a safe alcove, retrieve supplies, and regroup at the exit.",
+      "checks": ["Verify he honors a stay order with a nearby moving threat.", "Verify release and travel back to safety with the original dog."],
+      "inspired_by": "https://www.minecraft.net/en-us/article/ancient-city",
+      "lanes": {},
+      "variations": [
+        {"id": "wool-path", "terrain": "wool path with an exposed corner", "equipment": "wool, shears and torches", "training": "newly tamed"},
+        {"id": "raised-ruins", "terrain": "broken ruins and a longer return route", "equipment": "limited wool, a lead and food", "training": "Sentry-trained"}
+      ]
+    }
+  ]
+}

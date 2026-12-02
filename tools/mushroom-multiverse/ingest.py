@@ -429,7 +429,7 @@ def import_switch_reports(db):
         if latest is None and report.get("status") not in {"ended","passed","blocked","failed"}:
             continue
         inputs = [path, *(item[1] for item in candidates)]
-        if marked(db, str(path), "v4:"+modified(inputs)):
+        if marked(db, str(path), "v5:"+modified(inputs)):
             continue
         run = path.parent.name
         at = file_time(path)
@@ -453,7 +453,16 @@ def import_switch_reports(db):
             summary = f'Physical Switch test · {clean(result["status"]).capitalize()}. {clean(result["reason"],750)}'
             # Keep the prior result's permalink when separating phases of the same run.
             key = legacy_key if legacy and (title,result_at) == tuple(legacy) else identity(run,"result",result_path.name)
-            put(db,key,"evidence",result_at,platform,title,summary,run,source,meta={"status":result["status"]})
+            metadata = {"status": result["status"]}
+            case, check = result.get("companion_case"), result.get("qa_check")
+            seed, artifact = result.get("variation_seed"), result.get("addon_sha256")
+            if (case == "feed" and check == "companion-feed.one-meal-heals-original-dog"
+                    and type(seed) is int and isinstance(artifact, str) and re.fullmatch(r"[0-9a-f]{64}", artifact)
+                    and result["status"] in {"failed", "passed"} and result.get("original_dog")
+                    and (result["status"] == "failed" or result.get("server_stop_verified"))):
+                metadata["qa_proof"] = {"scenario": "companion-feed", "check": check,
+                                        "variation": str(seed), "artifact": artifact, "result": result["status"]}
+            put(db,key,"evidence",result_at,platform,title,summary,run,source,meta=metadata)
             if result is verdict:
                 at, body = result_at, summary
         if death:

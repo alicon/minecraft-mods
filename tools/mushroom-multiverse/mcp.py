@@ -11,6 +11,8 @@ from server import overview
 from timeline_data import timeline_window
 from control import enqueue, status as control_status
 from incident_queue import incident_queue
+from qa_reports import DISCOVERY_FIELDS, FIX_FIELDS, agent_credit, report_bug, report_fix
+from scenarios import assign_scenario, scenario_assignments, scenario_catalog
 
 VERSIONS = {"2024-11-05","2025-03-26","2025-06-18","2025-11-25"}
 TEXT = {"type":"string"}
@@ -20,6 +22,17 @@ TOOLS = {
     "get_timeline": ("Read the shared QA timeline with live state or a historical wall-clock focus.",
                      {"focus":INTEGER,"minutes":INTEGER},[]),
     "get_harness_status": ("Read runner status, capacity, and queued control actions.", {}, []),
+    "report_bug": ("Record a gameplay or harness bug with an existing audit evidence key. Retries reuse the same credit.",
+                   dict.fromkeys(DISCOVERY_FIELDS, TEXT), list(DISCOVERY_FIELDS)),
+    "report_fix": ("Link a fix to a reported bug and two harness runs. Only a matching failed and passed assertion earns fix credit.",
+                   dict.fromkeys(FIX_FIELDS, TEXT), list(FIX_FIELDS)),
+    "get_qa_credit": ("Read one agent's discovery, observation and verified-fix totals.", {"agent":TEXT}, ["agent"]),
+    "get_qa_scenarios": ("Read shared QA scenarios, optionally selecting one runnable case for a platform and seed.",
+                         {"platform":TEXT,"seed":INTEGER,"scenario":TEXT}, []),
+    "assign_qa_scenario": ("Send a reproducible scenario plan to a lane's agent inbox.",
+                           {"platform":TEXT,"seed":INTEGER,"scenario":TEXT,"agent":TEXT},
+                           ["platform","seed","scenario","agent"]),
+    "get_qa_assignments": ("Read scenario plans assigned to a lane.", {"platform":TEXT}, ["platform"]),
     "get_incident_queue": ("Read queued QA incidents, verified recoveries, and live agent activity.", {}, []),
     "request_harness_action": ("Queue a runner action after explicit operator instruction. Read status for available actions.",
                                {"request_id": TEXT, "target": TEXT,
@@ -41,7 +54,7 @@ TOOLS = {
     "export_audit": ("Write the same full audit JSON that the browser downloads to a private local file.",
                      {},[]),
 }
-WRITES = {"add_feedback","set_review_state","export_audit", "request_harness_action"}
+WRITES = {"report_bug", "report_fix", "assign_qa_scenario", "add_feedback","set_review_state","export_audit", "request_harness_action"}
 
 
 def control_enabled():
@@ -54,7 +67,19 @@ def run_tool(name, args):
         if not control_enabled():
             raise ValueError('Runner controls are disabled for this MCP connection.')
         return enqueue(QA_HOME, args, 'operator-mcp')
+    if name == "get_qa_scenarios":
+        return scenario_catalog(args.get("platform", ""), args.get("seed"), args.get("scenario"))
     with connect() as db:
+        if name == "assign_qa_scenario":
+            return assign_scenario(db, args)
+        if name == "get_qa_assignments":
+            return scenario_assignments(db, args.get("platform"))
+        if name == "report_bug":
+            return report_bug(db, args)
+        if name == "report_fix":
+            return report_fix(db, args)
+        if name == "get_qa_credit":
+            return agent_credit(db, args.get("agent"))
         if name == "get_overview":
             return overview(db)
         if name == "get_timeline":
