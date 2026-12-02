@@ -10,7 +10,7 @@ from lane_recovery import (
     RigBlocked, closed_minecraft_home, dismiss_eshop_unavailable, expired_host, native_relaunch,
     resume_relaunch, user_picker,
 )
-from local_smoke import LocalSmoke, paused
+from local_smoke import LocalSmoke, paused, realms_screen
 from realm_smoke import (
     Blocked, classify_screen, contains, has_hud, inventory_open, is_title, nethernet_disconnect, player_died,
 )
@@ -68,6 +68,7 @@ def assert_idle(runner):
     dismissed_disconnect = False
     retried_nethernet = False
     waited_for_loading = False
+    returned_from_realms = False
     eshop_attempts = 0
     while True:
         phase = classify_screen(screen)
@@ -104,6 +105,13 @@ def assert_idle(runner):
         if runner.worlds_screen(screen) or is_title(screen):
             runner.args.recovery_profile.unlink(missing_ok=True)
             return screen
+        if not returned_from_realms and realms_screen(screen, runner.current):
+            runner.record("return-to-worlds-from-realms", screen)
+            runner.control.press("l", duration=.16)
+            returned_from_realms = True
+            deadline = time.monotonic() + 9
+            screen = runner.screen()
+            continue
         if phase == "dead":
             runner.record("unowned-death-screen", screen)
             raise RigBlocked("Minecraft is on a death screen in an unverified world. Return to Worlds to resume QA.")

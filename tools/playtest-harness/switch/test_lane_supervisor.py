@@ -19,7 +19,7 @@ from lane_recovery import (
 )
 from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned, verify_local
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
-from local_smoke import LocalSmoke
+from local_smoke import LocalSmoke, realms_screen
 from realm_smoke import Blocked, Smoke, classify_screen, inventory_open, screen_reader
 
 
@@ -467,6 +467,29 @@ class SwitchSupervisor(unittest.TestCase):
         with patch("lane_scenarios.back_to_menu_focused", return_value=True):
             self.assertEqual(assert_idle(runner), MENU)
         runner.control.press.assert_called_once_with("a", duration=.30)
+
+    def test_idle_returns_to_worlds_from_the_verified_realms_tab(self):
+        text = "Play\nWorlds (17)\nYour Realms (1)\nServers"
+        runner = Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner.current = root / "menu.png"
+            runner.args.recovery_profile = root / "recovery-profile.png"
+            runner.observable_console.return_value = text
+            runner.recover.return_value = text
+            runner.worlds_screen.side_effect = lambda screen: screen == MENU
+            runner.screen.return_value = MENU
+            frame = Image.new("RGB", (1280, 720), "#333333")
+            draw = ImageDraw.Draw(frame)
+            draw.line((200, 135, 264, 135), fill="white")
+            frame.save(runner.current)
+            self.assertFalse(realms_screen(text, runner.current))
+            draw.line((607, 135, 674, 135), fill="white")
+            frame.save(runner.current)
+
+            self.assertEqual(assert_idle(runner), MENU)
+        runner.control.press.assert_called_once_with("l", duration=.16)
+        runner.record.assert_called_once_with("return-to-worlds-from-realms", text)
 
     @patch("lane_lan.select_causeway")
     def test_lan_join_reselects_the_disposable_world_once_after_nethernet_error(self, select):
