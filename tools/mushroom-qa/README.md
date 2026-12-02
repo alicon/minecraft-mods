@@ -24,6 +24,23 @@ Run `python3 tools/mushroom-qa/mac-bedrock/install.py --help` for the fixture, p
 
 The LaunchAgent waits for 90 seconds of desktop idle time before testing and yields when it sees recent keyboard or mouse input. It checks the live client build, profile, and open save before sending in-world input. If Minecraft is closed, it uses the signed-in Blockintosh Play flow and verifies the profile and build before starting it. The check resets its own world from the fixture, confirms movement and inventory through the rendered client, then saves and verifies that the same coordinates return on reopen. It reports bounded retries and saves receipts under `MushroomQA/mac-bedrock/evidence/`. Multiverse imports those receipts and exposes pause, resume, and safe restart through the normal runner controls.
 
+### Background Bedrock gameplay
+
+The **Windows · Bedrock server** runner exercises the Mushroom add-on using
+simulated players on Dad's Beast WSL. It uses fresh disposable worlds and
+rotates companion follow, guest interference, feeding, and fetch. The Mac
+LaunchAgent can dispatch while its desktop is being used. Runner Control
+shows the latest state and supports pause, resume, and safe restart. Exact
+case, seed, pinned bundle digest, and console output are kept under
+`MushroomQA/background-bedrock/evidence`.
+
+On the Mac, package the intended Mushroom add-on and install it with
+`python3 tools/mushroom-qa/background-bedrock/install.py ADDON.mcaddon`.
+The installer uses the existing Dad's Beast SSH connection. Its Ubuntu
+WSL account needs the pinned official BDS 1.26.66.1 archive in
+`~/.cache/mushroomqa/bedrock-server-1.26.66.1.zip`. Rendered menus and
+retail-client behavior are covered by the device-specific runners.
+
 `providers.py research` accepts a prompt on stdin and prefers Codex. `providers.py hourly` prefers Antigravity Carbon. The `guidance` and `implementation` profiles prefer Codex Astra at high effort and Codex Sol at low effort, respectively. Profiles can fall back during quota, timeout, and response failures. These command-line profiles return advice. Routine launch, retry, pause, and ownership decisions stay in code.
 
 Configure another provider under `providers` with an `argv` array. The adapter reads the prompt from stdin and returns its answer on stdout. Set `prompt_argument` to true for a CLI that takes the prompt as its last argument. Add its name to the ordered list for its role in `profiles`. The existing hourly reviewer can call `advise(meta_directory, 'hourly', prompt, required_headings)` and keep deterministic triage available if model calls fail.
