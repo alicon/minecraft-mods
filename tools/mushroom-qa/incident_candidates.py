@@ -24,11 +24,36 @@ SOURCE_REFS = {
     "Mac · Java": "codex/antigravity-mushroom-recovery",
     "Windows · Java": "codex/antigravity-mushroom-recovery",
 }
+LIVE_ADAPTERS = {
+    "Switch · Bedrock": ("switch-supervisor/source", "tools/playtest-harness/switch", "lane_supervisor.py"),
+    "Mac · Bedrock": ("mac-bedrock", "tools/mushroom-qa/mac-bedrock", "runner.py"),
+    "Windows · Bedrock server": ("background-bedrock", "tools/mushroom-qa/background-bedrock", "runner.py"),
+}
 
 
 def git(directory, *args, **options):
     return subprocess.run([*GIT, "-C", str(directory), *args], capture_output=True,
                           timeout=90, check=True, **options)
+
+
+def live_source(home, repo, platform, head, pool):
+    if platform.endswith(" · Java"):
+        lane = platform.split(" · ", 1)[0].lower()
+        revision = (pool.get(lane) or {}).get("latest_revision", "")
+        if isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{7,40}", revision):
+            with suppress(subprocess.CalledProcessError):
+                checked = git(repo, "rev-parse", "--verify", f"{revision}^{{commit}}", text=True).stdout.strip()
+                return checked, "running pool snapshot"
+        return None
+    runtime, adapter, entry = LIVE_ADAPTERS[platform]
+    source = home.parent / runtime
+    if not (source / entry).is_file():
+        return None
+    paths = [path for path in sorted(source.glob("*.py")) if not path.name.startswith("test_")]
+    with suppress(OSError, subprocess.CalledProcessError):
+        if all(path.read_bytes() == git(repo, "show", f"{head}:{adapter}/{path.name}").stdout for path in paths):
+            return head, "installed adapter matches integration HEAD"
+    return None
 
 
 def stage_sources(home, repo):
@@ -41,13 +66,15 @@ def stage_sources(home, repo):
     fallback = git(repo, "rev-parse", "--verify", "HEAD", text=True).stdout.strip()
     git(mirror, "fetch", "--quiet", "--no-tags", str(repo), f"+{fallback}:refs/qa/installed-application")
     base_ref = default_remote_branch(repo)
+    pool = read_packet(home.parent / "dads-beast/pool-state.json")
     result = {}
     for platform, ref in SOURCE_REFS.items():
-        revision = fallback
-        source_ref = "HEAD"
-        with suppress(subprocess.CalledProcessError):
-            revision = git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}", text=True).stdout.strip()
-            source_ref = ref
+        deployed = live_source(home, repo, platform, fallback, pool)
+        revision, source_ref = deployed or (fallback, "HEAD")
+        if deployed is None:
+            with suppress(subprocess.CalledProcessError):
+                revision = git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}", text=True).stdout.strip()
+                source_ref = ref
         destination = "refs/qa/" + platform.lower().replace(" · ", "-").replace(" ", "-")
         git(mirror, "fetch", "--quiet", "--no-tags", str(repo), f"+{revision}:{destination}")
         result[platform] = {"revision": revision, "ref": source_ref, "ref_in_store": destination,

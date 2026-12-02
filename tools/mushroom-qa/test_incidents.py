@@ -199,6 +199,47 @@ class IncidentsTest(unittest.TestCase):
             self.assertEqual(json.loads(request.read_text()),
                              {'case': 'guest-walk', 'seed': 304, 'bundle_sha256': bundle})
 
+    def test_stage_uses_installed_adapter_and_actual_pool_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            repo = root / 'repo'
+            repo.mkdir()
+            git(repo, 'init', '--quiet')
+            runner = repo / 'tools/playtest-harness/switch/lane_supervisor.py'
+            runner.parent.mkdir(parents=True)
+
+            def commit(text):
+                runner.write_text(text)
+                git(repo, 'add', '.')
+                git(repo, '-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid',
+                    'commit', '--quiet', '-m', text)
+                return git(repo, 'rev-parse', 'HEAD', text=True).stdout.strip()
+
+            old = commit('old runner\n')
+            git(repo, 'branch', 'codex/switch-death-screen-recovery', old)
+            git(repo, 'branch', 'codex/antigravity-mushroom-recovery', old)
+            pool = commit('campaign pool\n')
+            head = commit('installed switch\n')
+            home = root / 'qa'
+            meta = home / 'meta-supervisor'
+            meta.mkdir(parents=True)
+            source = home / 'switch-supervisor/source'
+            source.mkdir(parents=True)
+            installed = source / runner.name
+            installed.write_bytes(runner.read_bytes())
+            state = home / 'dads-beast/pool-state.json'
+            state.parent.mkdir()
+            write_json(state, {'mac': {'latest_revision': pool[:7]}, 'windows': {'latest_revision': pool[:7]}})
+            manifest = meta / 'incident-sources/revisions.json'
+            stage_sources(meta, repo)
+            lanes = json.loads(manifest.read_text())
+            self.assertEqual(lanes['Switch · Bedrock']['revision'], head)
+            self.assertEqual(lanes['Mac · Java']['revision'], pool)
+            self.assertEqual(lanes['Windows · Java']['revision'], pool)
+            installed.write_text('local untracked change\n')
+            stage_sources(meta, repo)
+            self.assertEqual(json.loads(manifest.read_text())['Switch · Bedrock']['revision'], old)
+
     def test_full_worktree_can_fix_product_javascript_and_produce_a_verifiable_handoff(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
