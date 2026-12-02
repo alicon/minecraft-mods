@@ -446,6 +446,15 @@ class SwitchSupervisor(unittest.TestCase):
             LocalSmoke.activate_world(runner, lambda: False, Mock())
         runner.control.press.assert_called_once_with("a", duration=.27)
 
+    def test_world_activation_yields_to_a_fresh_lan_connection(self):
+        runner = Mock()
+        runner.gameplay_screen.return_value = MENU
+        runner.worlds_screen.return_value = True
+        focused = Mock(return_value=True)
+        LocalSmoke.activate_world(runner, focused, Mock(), join_progressed=Mock(side_effect=[False, True]))
+        runner.control.press.assert_called_once_with("a", duration=.27)
+        focused.assert_not_called()
+
     @patch("lane_scenarios.time.monotonic", side_effect=range(30))
     @patch("lane_scenarios.time.sleep")
     def test_idle_returns_to_menu_from_expired_host_dialog(self, _sleep, _clock):
@@ -467,7 +476,8 @@ class SwitchSupervisor(unittest.TestCase):
         runner.wait.side_effect = [NETHERNET_DISCONNECT, hud]
         pause = Mock()
         self.assertEqual(join_companion_world(runner, pause), hud)
-        self.assertEqual(select.call_args_list, [call(runner, pause, retry=False), call(runner, pause, retry=True)])
+        self.assertEqual([c.args for c in select.call_args_list], [(runner, pause)] * 2)
+        self.assertEqual([c.kwargs["retry"] for c in select.call_args_list], [False, True])
         self.assertTrue(runner.wait.call_args_list[0].args[0](NETHERNET_DISCONNECT))
         runner.record.assert_called_once_with("disposable-lan-nethernet-disconnect", NETHERNET_DISCONNECT)
         runner.control.press.assert_not_called()
@@ -483,23 +493,36 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(runner.record.call_count, 2)
 
     @patch("lane_lan.select_causeway")
-    def test_lan_join_reselects_after_a_server_disconnect_and_silent_worlds_return(self, select):
-        runner = Mock(directory=Path("disposable-evidence"))
+    def test_lan_join_reselects_after_a_fresh_server_disconnect_and_return_to_worlds(self, select):
+        runner = Mock()
         runner.worlds_screen.side_effect = lambda screen: screen == MENU
         hud = "Position: 15, 105, 268\nInventory"
-        disconnection = "Player disconnected: QA account"
-        screenshots = iter((MENU, hud))
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "bds.log"
+            log.write_text("Player disconnected: previous-attempt\n")
 
-        def wait(predicate, _seconds, _description):
-            screen = next(screenshots)
-            self.assertTrue(predicate(screen))
-            return screen
+            def activate(_runner, _pause, *, retry, join_progressed):
+                self.assertFalse(join_progressed())
+                if not retry:
+                    with log.open("a") as stream:
+                        stream.write("Player connected: current-attempt\n")
+                    self.assertTrue(join_progressed())
 
-        runner.wait.side_effect = wait
-        pause = Mock()
-        with patch("lane_lan.read_log", side_effect=["", disconnection, disconnection]):
-            self.assertEqual(join_companion_world(runner, pause), hud)
-        self.assertEqual(select.call_args_list, [call(runner, pause, retry=False), call(runner, pause, retry=True)])
+            def observe(predicate, _seconds, _description):
+                self.assertFalse(predicate(MENU))
+                if select.call_count == 2:
+                    self.assertTrue(predicate(hud))
+                    return hud
+                with log.open("a") as stream:
+                    stream.write("Player disconnected: current-attempt\n")
+                self.assertFalse(predicate("Loading..."))
+                self.assertTrue(predicate(MENU))
+                return MENU
+
+            select.side_effect = activate
+            runner.wait.side_effect = observe
+            self.assertEqual(join_companion_world(runner, Mock(), log), hud)
+        self.assertEqual(select.call_count, 2)
         runner.record.assert_called_once_with("disposable-lan-returned-to-worlds", MENU)
 
     @patch("lane_lan.read_log", return_value="")

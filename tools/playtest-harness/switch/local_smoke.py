@@ -76,14 +76,16 @@ class LocalSmoke(RigProbe):
                 for y in (134, 135, 136)
             )
 
-    def activate_world(self, focused, check_pause):
+    def activate_world(self, focused, check_pause, *, join_progressed=None):
         for attempt in range(3):
             check_pause()
+            if join_progressed and join_progressed():
+                return
             self.control.press("a", duration=.27)
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 screen = self.gameplay_screen()
-                if not self.worlds_screen(screen):
+                if (join_progressed and join_progressed()) or not self.worlds_screen(screen):
                     return
                 time.sleep(.35)
             if not focused():
