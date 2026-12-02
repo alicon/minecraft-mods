@@ -10,7 +10,8 @@ import time
 
 from lane_scenarios import assert_idle, gameplay_receipt, leave_owned
 from local_smoke import WORLD_ROW_SEARCH, focused_world_crop, play_tabs
-from realm_smoke import Blocked, ScreenTimeout, classify_screen, contains, has_hud, is_title, nethernet_disconnect
+from realm_smoke import (Blocked, ScreenTimeout, classify_screen, contains, guardian_disconnect, has_hud, is_title,
+                         nethernet_disconnect)
 
 
 # Leave more than the native four-block follow start distance beyond the
@@ -220,7 +221,7 @@ def join_companion_world(runner, check_pause, log=None):
         return fresh[-1] if fresh else None
 
     def entry_finished(screen):
-        return (has_hud(screen) or nethernet_disconnect(screen)
+        return (has_hud(screen) or nethernet_disconnect(screen) or guardian_disconnect(screen)
                 or (runner.worlds_screen(screen) and latest_connection_event() == "disconnected"))
 
     def wait_for_entry(predicate, description):
@@ -259,8 +260,13 @@ def join_companion_world(runner, check_pause, log=None):
             joined = wait_for_entry(entry_finished, "the LAN HUD after the QA pack download")
         if has_hud(joined):
             return joined
-        runner.record("disposable-lan-nethernet-disconnect" if nethernet_disconnect(joined)
-                      else "disposable-lan-returned-to-worlds", joined)
+        if guardian_disconnect(joined):
+            runner.record("disposable-lan-guardian-disconnect", joined)
+            if retry:
+                raise Blocked("Minecraft reported Microsoft services error Guardian on the final disposable LAN join.")
+        else:
+            runner.record("disposable-lan-nethernet-disconnect" if nethernet_disconnect(joined)
+                          else "disposable-lan-returned-to-worlds", joined)
         check_pause()
     raise Blocked("The client disconnected before gameplay on both verified disposable LAN joins.")
 

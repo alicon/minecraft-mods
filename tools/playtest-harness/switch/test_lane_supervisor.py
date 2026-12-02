@@ -34,6 +34,9 @@ NETHERNET_DISCONNECT = (
     '\nSearch help.Minecraft.net for "NetherNet" for more information.'
     '\nBack to menu\nReconnect\nShow details\nBack to menu\nSelect'
 )
+GUARDIAN = ('An error has occurred.\nYou need to authenticate to Microsoft services.'
+            '\nSearch help.Minecraft.net for "Guardian" for more information.'
+            '\nBack to menu\nShow details\nBack to menu\nSelect')
 ESHOP = ("MINECRAF\nError Code: 2622-1502\nSome Nintendo eShop services are currently\n"
          "unavailable.\nPlease try again later.\nClose\nDetails")
 HOME_OPEN = "Minecraft for Nintendo Switch\nPlaying\nClose Software\nContinue"
@@ -575,6 +578,21 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(select.call_count, 2)
         runner.record.assert_called_once_with("disposable-lan-returned-to-worlds", MENU)
 
+    @patch("lane_lan.select_causeway")
+    def test_lan_recognizes_and_retries_the_exact_guardian_dialog_once(self, select):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+
+        def observe(predicate, _seconds, _description):
+            self.assertTrue(predicate(GUARDIAN))
+            return GUARDIAN
+
+        runner.wait.side_effect = observe
+        with self.assertRaisesRegex(Blocked, "Guardian.*final"):
+            join_companion_world(runner, Mock())
+        self.assertEqual([call.kwargs["retry"] for call in select.call_args_list], [False, True])
+        runner.control.press.assert_not_called()
+
     @patch("lane_lan.read_log", side_effect=["", "Player connected: QA account"])
     @patch("lane_lan.select_causeway")
     def test_confirmed_lan_connection_stuck_on_loading_requests_a_fresh_server(self, select, _log):
@@ -750,6 +768,19 @@ class SwitchSupervisor(unittest.TestCase):
         with self.assertRaisesRegex(RigBlocked, "without verifying"):
             native_relaunch(runner, generic)
         runner.control.press.assert_not_called()
+
+    @patch("lane_scenarios.time.sleep")
+    @patch("lane_scenarios.native_relaunch")
+    def test_idle_uses_the_verified_guardian_back_button_and_returns_to_worlds(self, relaunch, _sleep):
+        runner = Mock()
+        runner.observable_console.return_value = GUARDIAN
+        runner.recover.return_value = GUARDIAN
+        runner.worlds_screen.side_effect = lambda screen: screen == MENU
+        runner.screen.return_value = MENU
+        self.assertEqual(assert_idle(runner), MENU)
+        runner.record.assert_called_once_with("return-from-guardian", GUARDIAN)
+        runner.control.press.assert_called_once_with("b", duration=.30)
+        relaunch.assert_not_called()
 
     @patch("lane_recovery.wait_for_controller")
     @patch("lane_recovery.wait_for_screen", side_effect=[HOME_OPEN, CLOSE, CLOSE, HOME_CLOSED, PICKER, PICKER, "", MENU])

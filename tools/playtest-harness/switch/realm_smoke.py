@@ -145,6 +145,12 @@ def nethernet_disconnect(screen):
             and any(contains(screen, marker) for marker in ("NetherNet", "connection to multiplayer services")))
 
 
+def guardian_disconnect(screen):
+    return all(contains(screen, label) for label in (
+        "authenticate to Microsoft services", "Guardian", "Back to menu",
+    ))
+
+
 def eshop_unavailable(screen):
     return all(contains(screen, label) for label in (
         "Error Code: 2622-1502", "Some Nintendo eShop services are currently",
@@ -159,7 +165,7 @@ def classify_screen(screen, name=""):
         return "controller"
     if name == "player-died" or player_died(screen):
         return "dead"
-    if nethernet_disconnect(screen) or any(
+    if nethernet_disconnect(screen) or guardian_disconnect(screen) or any(
             contains(screen, label) for label in ("Disconnected from host", "Disconnected from Server")):
         return "disconnected"
     if any(contains(screen, label) for label in ("Connecting to multiplayer game", "Loading resources", "Locating server", "Generating World")):
