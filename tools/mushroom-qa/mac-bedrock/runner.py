@@ -30,6 +30,10 @@ class OtherWorldOpen(Blocked):
     pass
 
 
+class UnreadableFrame(Blocked):
+    pass
+
+
 def utc():
     return datetime.now(timezone.utc).isoformat()
 
@@ -77,8 +81,8 @@ def exact_label(frame, text):
 
 
 def worlds_menu(frame):
-    return any(re.search(r"\bWorlds(?:\s*\(\d+\))?$", word["text"].strip(), re.I)
-               and word["y"] < 0.3 for word in frame)
+    return any(re.search(r"\bWorlds\b", word["text"], re.I)
+               and word["y"] < 0.29 and word["x"] < 0.35 for word in frame)
 
 
 def position(frame):
@@ -86,6 +90,10 @@ def position(frame):
         if match := POSITION.search(row["text"]):
             return tuple(map(int, match.groups()))
     return None
+
+
+def selected(frame, label):
+    return (exact_label(frame, label) or {}).get("selected", False)
 
 
 def stage_world(archive, world):
@@ -147,6 +155,7 @@ class Session:
         self.pid = None
         self.run = None
         self.out = None
+        self.sent_input = False
 
     def publish(self, status, reason, **detail):
         if status == "playing":
@@ -155,9 +164,28 @@ class Session:
                    scenario=SCENARIO, **({"run": self.run} if self.run else {}), **detail))
 
     def ui(self, mode, *args):
-        if mode in {"click", "key"} and self.attached() - {self.world}:
+        if mode not in {"key", "yield"}:
+            return executable(self.bin, mode, str(self.pid), *map(str, args))
+        if self.attached() - {self.world}:
             raise OtherWorldOpen("A different world is open in the retail client.")
-        return executable(self.bin, mode, str(self.pid), *map(str, args))
+        front = executable("/usr/bin/lsappinfo", "front", timeout=3)
+        details = executable("/usr/bin/lsappinfo", "info", "-only", "pid", front, timeout=3)
+        match = re.search(r"\bpid\s*=\s*(\d+)", details)
+        if not match or int(match[1]) == self.pid:
+            raise Blocked("The retail client is in the foreground. Waiting for it to return to the background.")
+        prefix = self.profile / "prefixes/metalsharp-fex"
+        if not (prefix / "drive_c").is_dir():
+            raise Blocked("The Blockintosh QA profile has no configured FEX runtime.")
+        wine = Path("/Applications/Blockintosh.app/Contents/Resources/backend/runtime/"
+                    "blockintosh-wine-5.0/Blockintosh Wine.app/Contents/MacOS")
+        binary = "Z:" + str(self.home / "mushroom-input.exe").replace("/", chr(92))
+        result = subprocess.run([wine / "wine", binary, mode, *map(str, args)], capture_output=True,
+                                text=True, timeout=10, env={**os.environ, "WINEPREFIX": str(prefix),
+                                "WINESERVER": str(wine / "wineserver"), "WINEDEBUG": "-all"})
+        if result.returncode:
+            raise Blocked(result.stderr.strip()[:200] or f"The Wine input helper rejected {mode}.")
+        self.sent_input = mode != "yield"
+        return result.stdout.strip()
 
     def frame(self, proof=None):
         path = self.out / ((proof or "latest") + ".jpg")
@@ -168,15 +196,15 @@ class Session:
         try:
             return json.loads(executable(sys.executable, str(self.home / "ocr.py"), str(path), timeout=8))
         except subprocess.TimeoutExpired as error:
-            raise Blocked("The Minecraft image was captured, but text recognition timed out.") from error
-
-    def click(self, word):
-        self.ui("click", word["x"], word["y"])
+            raise UnreadableFrame("The Minecraft image was captured, but text recognition timed out.") from error
 
     def waits_for(self, condition, message, seconds=10):
         stop = time.monotonic() + seconds
         while time.monotonic() < stop:
-            value = condition()
+            try:
+                value = condition()
+            except UnreadableFrame:
+                value = None
             if value:
                 return value
             time.sleep(0.5)
@@ -216,10 +244,27 @@ class Session:
                 raise
         self.waits_for(visible, "Waiting for Minecraft's visible window.", seconds=25)
 
+    def fixture_row(self, frame):
+        if not worlds_menu(frame):
+            return None
+        # The pixel Q can look like O or D to Tesseract. Every accepted
+        # spelling requires that the fixture alone has the name prefix on disk.
+        aliases = {TITLE.casefold(), "mushroom mac oa", "mushroom mac ofa", "mushroom mac da"}
+        rows = [row for row in frame if row["text"].casefold() in aliases]
+        if not rows or any(abs(row["x"] - rows[0]["x"]) > .035 or abs(row["y"] - rows[0]["y"]) > .025
+                           for row in rows):
+            return None
+        prefix = TITLE.rsplit(" ", 1)[0].casefold()
+        matches = [path.parent for path in self.world.parent.glob("*/levelname.txt")
+                   if path.read_text().strip().casefold().startswith(prefix)]
+        if matches != [self.world]:
+            return None
+        return rows[0]
+
     def enter(self):
         def world_row():
             frame = self.frame()
-            return exact_label(frame, TITLE) if worlds_menu(frame) else None
+            return self.fixture_row(frame)
 
         def title_play():
             frame = self.frame()
@@ -231,24 +276,56 @@ class Session:
                 # Back out to clear a scrolled list before seeking the named row.
                 self.ui("key", "escape")
             play = self.waits_for(title_play, "Minecraft must be on its main menu or local Worlds list.")
-            self.click(play)
+            for _ in range(4):
+                if (play or {}).get("selected"):
+                    break
+                self.ui("key", "up")
+                play = title_play()
+            if not (play or {}).get("selected"):
+                raise Blocked("Keyboard navigation could not verify focus on Play.")
+            self.ui("key", "enter")
+            self.waits_for(lambda: worlds_menu(self.frame()), "Targeted Play input did not open Worlds.", seconds=12)
             row = self.waits_for(world_row, "The exact disposable world is absent from the Worlds list.", seconds=12)
         if self.attached():
             raise Blocked("Another world opened before the test started.")
-        self.click(row)
+        # Bedrock's focus advances across both the play and edit buttons for
+        # each tile. Only Enter on a fresh frame that proves the named tile's
+        # play area has the keyboard outline.
+        focused = row.get("selected")
+        for key in ("tab", "down", "down", "right", "right", "right", "right"):
+            if focused:
+                break
+            self.ui("key", key)
+            row = world_row()
+            focused = row and row.get("selected")
+        if not focused:
+            raise Blocked("Keyboard navigation could not verify focus on the disposable world.")
+        if not ((self.fixture_row(self.frame("selected-world")) or {}).get("selected")):
+            raise Blocked("The disposable world lost keyboard focus before the test could open it.")
+        self.ui("key", "enter")
         self.waits_for(self.in_fixture, "The exact disposable save did not open.", seconds=24)
-        return self.waits_for(lambda: position(self.read_fixture()), "No coordinate HUD in the disposable world.", seconds=16)
+        self.publish("starting", "The disposable world is open. Waiting for the rendered coordinate HUD.")
+        return self.waits_for(lambda: position(self.read_fixture()), "No coordinate HUD in the disposable world.", seconds=110)
 
     def save(self):
         if not self.in_fixture():
             raise Blocked("Cannot save without the disposable world open.")
         if not exact_label(self.frame(), "Save & Quit"):
             self.ui("key", "escape")
-        button = self.waits_for(lambda: exact_label(self.read_fixture(), "Save & Quit"), "Save & Quit was not visible.")
-        self.click(button)
+        self.waits_for(lambda: exact_label(self.read_fixture(), "Save & Quit"), "Save & Quit was not visible.")
+        for key in ("down", "down", "down", "down", "down", "down"):
+            if selected(self.read_fixture(), "Save & Quit"):
+                break
+            self.ui("key", key)
+        if not selected(self.read_fixture("save-menu"), "Save & Quit"):
+            raise Blocked("Keyboard navigation could not verify focus on Save & Quit.")
+        self.ui("key", "enter")
         self.waits_for(lambda: not self.attached(), "The disposable save did not close.", seconds=22)
-        self.waits_for(lambda: exact_label(self.frame(), "Play") or any(
-            word["text"].casefold().startswith("worlds (") for word in self.frame()), "Minecraft did not return to the menu.")
+        def at_menu():
+            frame = self.frame()
+            return exact_label(frame, "Play") or worlds_menu(frame)
+
+        self.waits_for(at_menu, "Minecraft did not return to the menu.", seconds=30)
 
     def exercise(self):
         self.connect()
@@ -273,10 +350,11 @@ class Session:
         if moved == first:
             raise Blocked("Keyboard movement did not change the rendered coordinates.")
         self.read_fixture("movement")
-        self.ui("key", "e")
+        inventory_key = self.config.get("inventory_key", "c")
+        self.ui("key", inventory_key)
         self.waits_for(lambda: exact_label(self.read_fixture(), "Crafting"), "The Survival inventory did not open.")
         self.read_fixture("inventory")
-        self.ui("key", "e")
+        self.ui("key", inventory_key)
         moved = self.waits_for(lambda: position(self.read_fixture()), "The inventory did not return to gameplay.")
         self.save()
         restored = self.enter()
@@ -324,10 +402,16 @@ def tick(home):
                 if session.in_fixture():
                     session.read_fixture("failure")
                     session.save()
+    finally:
+        if session.sent_input:
+            with suppress(Blocked, OSError, subprocess.SubprocessError):
+                session.ui("yield")
     failures = previous.get("failures", 0) + 1 if status == "blocked" else 0
     retry = time.time() + (min(600, 25 * 2 ** min(failures, 5)) if failures else 120)
     result = dict(status=status, reason=reason, run=session.run, scenario=SCENARIO, observed_at=utc(),
-                  client=session.config["client"], fixture_sha256=session.config["fixture_sha256"], input="keyboard and mouse events addressed to the game process", route="local Worlds", **detail)
+                  client=session.config["client"], fixture_sha256=session.config["fixture_sha256"],
+                  input="Window-targeted Win32 keyboard messages while the Mac game is in the background",
+                  route="local Worlds", **detail)
     write_json(session.out / "mac-bedrock-result.json", result)
     write_json(home / "rotation.json", dict(failures=failures, retry_at=retry, result=result))
     session.publish(status, reason, retry_at=retry)

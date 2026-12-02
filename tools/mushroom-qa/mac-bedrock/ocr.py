@@ -2,7 +2,23 @@
 
 import json
 from pathlib import Path
+import re
 import sys
+
+
+def has_outline(grey, row, top, bottom, half_width):
+    x, y = row["x"], row["y"]
+    columns = [round(grey.width * (x + half_width * step / 4)) for step in range(-4, 5)]
+    if not all(0 <= column < grey.width for column in columns):
+        return False
+    pixels = grey.load()
+
+    def edge(low, high):
+        return any(all(pixels[column, line] >= 210 for column in columns)
+                   for line in range(max(0, int(grey.height * (y + low))),
+                                     min(grey.height, int(grey.height * (y + high)))))
+
+    return edge(*top) and edge(*bottom)
 
 
 def read_frame(frame):
@@ -12,18 +28,51 @@ def read_frame(frame):
     from tesserocr import PSM, RIL, PyTessBaseAPI
 
     with Image.open(frame) as source:
-        grey = source.convert("L")
-    # HUD text and bright or dark menu labels need different contrast.
-    variants = (
-        (grey, 1),
-        (grey.point(lambda level: 0 if level > 120 else 255), 2),
-        (grey.point(lambda level: 0 if level > 180 else 255), 2),
-    )
-    words = []
-    with PyTessBaseAPI(path=str(home / "tessdata"), lang="eng", psm=PSM.SPARSE_TEXT) as reader:
-        for image, scale in variants:
-            if scale > 1:
-                image = image.resize((image.width * scale, image.height * scale), Image.Resampling.NEAREST)
+        rgb = source.convert("RGB")
+    grey = rgb.convert("L")
+    with PyTessBaseAPI(path=str(home / "tessdata"), lang="eng") as reader:
+        # The native title has fixed relative button positions. Read it as
+        # single lines so nearby UI and the mountain panorama cannot merge.
+        def button(bounds, threshold=None, scale=1):
+            image = grey.crop(tuple(round(n * length) for n, length in zip(bounds, (grey.width, grey.height) * 2)))
+            if scale != 1:
+                image = image.resize((round(image.width * scale), round(image.height * scale)), Image.Resampling.LANCZOS)
+            if threshold is not None:
+                image = image.point(lambda level: 0 if level >= threshold else 255)
+            reader.SetPageSegMode(PSM.SINGLE_LINE)
+            reader.SetImage(ImageOps.expand(image, 12, fill=255))
+            return reader.GetUTF8Text().strip().casefold()
+
+        def marked(label, x, y, swatch):
+            r, g, b = rgb.getpixel((int(swatch * grey.width), int(y * grey.height)))
+            return {"text": label, "x": x, "y": y, "selected": g > 1.35 * max(r, b)}
+
+        # These known screens need only a few lines. Skip full-window OCR
+        # when any anchored read identifies the rendered UI.
+        title_play = button((.39, .502, .61, .569), 150)
+        if (title_play in {"play", "flay"}
+                and button((.40, .610, .60, .669)) == "settings"
+                and button((.752, .817, .90, .876)) in {"dressing room", "oressing foom", "dressing foom", "dressing foor"}):
+            return [marked("Play", .50, .535, .39)]
+
+        resume = button((.20, .334, .395, .389), 170)
+        if (resume in {"resume game", "fiesume game"}
+                and button((.20, .666, .395, .710), 170) == "save & quit"):
+            return [marked(label, .294, y, .14) for label, y in (("Resume Game", .36), ("Save & Quit", .689))]
+        hud = button((.0025, .213, .182, .25), 150, .6)
+        # This pinned GUI scale renders the slashed zero as @ in the stable crop.
+        if re.fullmatch(r"position:\s*-?\d+,\s*-?\d+,\s*@", hud):
+            return [{"text": hud.replace("@", "0"), "x": .09, "y": .23}]
+        hud = button((.0025, .213, .194, .25), 150, .6)
+        if re.fullmatch(r"position:\s*-?\d+,\s*-?\d+,\s*-?\d+", hud):
+            return [{"text": hud, "x": .09, "y": .23}]
+        loading = button((.405, .365, .595, .407))
+        if re.fullmatch(r"loading[. ]*", loading):
+            return [{"text": "Loading", "x": .50, "y": .386}]
+
+        words = []
+        reader.SetPageSegMode(PSM.SPARSE_TEXT)
+        for image in (grey, grey.point(lambda level: 0 if level > 180 else 255)):
             reader.SetImage(image)
             reader.Recognize()
             iterator = reader.GetIterator()
@@ -37,25 +86,12 @@ def read_frame(frame):
                     y = (box[1] + box[3]) / (2 * image.height)
                     if not any(label.casefold() == row["text"].casefold()
                                and abs(x - row["x"]) < .035 and abs(y - row["y"]) < .025 for row in words):
-                        words.append({"text": label, "x": x, "y": y})
+                        row = {"text": label, "x": x, "y": y}
+                        if label.casefold().startswith("mushroom mac "):
+                            row["selected"] = has_outline(grey, row, (-.054, -.037), (.070, .089), .055)
+                        words.append(row)
                 if not iterator.Next(RIL.TEXTLINE):
                     break
-        # The native title has fixed relative button positions. Read it as
-        # single lines so nearby UI and the mountain panorama cannot merge.
-        def button(bounds, threshold=None):
-            image = grey.crop(tuple(int(n * length) for n, length in zip(bounds, (grey.width, grey.height) * 2)))
-            if threshold is not None:
-                image = image.point(lambda level: 0 if level > threshold else 255)
-            reader.SetPageSegMode(PSM.SINGLE_LINE)
-            reader.SetImage(ImageOps.expand(image, 10, fill=255))
-            return reader.GetUTF8Text().strip().casefold()
-
-        title_play = button((.39, .502, .61, .569), 150)
-        if (title_play in {"play", "flay"}
-                and button((.40, .610, .60, .669)) == "settings"
-                and button((.752, .817, .90, .876)) in {"dressing room", "oressing foom", "dressing foom", "dressing foor"}):
-            words = [row for row in words if row["text"].casefold() != "play" or abs(row["y"] - .535) > .02]
-            words.append({"text": "Play", "x": .50, "y": .535})
     return words
 
 

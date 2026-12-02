@@ -57,7 +57,7 @@ class RunnerTest(unittest.TestCase):
             with self.assertRaisesRegex(runner.Blocked, "different world"):
                 runner.reset_world(directory / "good.mcworld", world)
 
-    def test_only_exact_world_label_can_be_clicked(self):
+    def test_world_title_does_not_match_a_copy(self):
         row = lambda text: {"text": text, "x": 0.2, "y": 0.2}
         frame = [row("Worlds (16)"), row("Mushroom Mac QA - Copy"), row("Mushroom Mac QA")]
         self.assertTrue(runner.worlds_menu(frame))
@@ -77,6 +77,32 @@ class RunnerTest(unittest.TestCase):
             status = json.loads((home / "status.json").read_text())
             self.assertEqual(status["status"], "blocked")
             self.assertIn("Accessibility", status["reason"])
+
+    def test_world_alias_requires_unique_fixture_prefix_on_disk(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            session = runner.Session(home, {"worlds": folder, "profile_directory": folder})
+            session.world.mkdir()
+            (session.world / "levelname.txt").write_text(runner.TITLE)
+            frame = [{"text": "F Worlds (17>", "x": .18, "y": .17},
+                     {"text": "Mushroom Mac OA", "x": .42, "y": .67},
+                     {"text": "Mushroom Mac DA", "x": .42, "y": .67}]
+            self.assertEqual(session.fixture_row(frame), frame[1])
+            neighbor = home / "other"
+            neighbor.mkdir()
+            (neighbor / "levelname.txt").write_text("Mushroom Mac QA Copy")
+            self.assertIsNone(session.fixture_row(frame))
+            frame[1]["text"] = runner.TITLE
+            self.assertIsNone(session.fixture_row(frame))
+
+    def test_world_is_never_opened_without_visible_focus(self):
+        session = runner.Session(Path("/example"), {"worlds": "/example", "profile_directory": "/example"})
+        tile = {"text": runner.TITLE, "x": .42, "y": .59, "selected": False}
+        with patch.object(session, "frame", return_value=[tile]), patch.object(session, "attached", return_value=set()), \
+                patch.object(session, "fixture_row", return_value=tile), patch.object(session, "ui") as keyboard:
+            with self.assertRaisesRegex(runner.Blocked, "could not verify focus"):
+                session.enter()
+        self.assertNotIn(("key", "enter"), [call.args for call in keyboard.call_args_list])
 
     def test_native_capture_and_ocr_are_independently_bounded(self):
         with TemporaryDirectory() as folder:
