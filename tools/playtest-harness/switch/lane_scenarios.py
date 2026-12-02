@@ -6,8 +6,9 @@ import time
 
 from PIL import Image
 
+from lane_recovery import RigBlocked, expired_host, native_relaunch, user_picker
 from local_smoke import LocalSmoke, paused
-from realm_smoke import Blocked, classify_screen, contains, has_hud, is_title
+from realm_smoke import Blocked, classify_screen, contains, has_hud, inventory_open, is_title
 
 _POSITION = re.compile(r"\b.osition\s*[:.]\s*(-?\d+)\s*[,.:]\s*(-?\d+)\s*[,.:]\s*(-?\d+)", re.I)
 
@@ -27,7 +28,7 @@ class LaneSmoke(LocalSmoke):
 
     def record(self, state, response):
         super().record(state, response)
-        if state.startswith("inventory-") and contains(response, "Recipe Book"):
+        if re.fullmatch(r"inventory-\d+", state) and inventory_open(response):
             self.prove_native_action()
 
     def prove_native_action(self):
@@ -51,13 +52,16 @@ def assert_idle(runner):
     screen = runner.observable_console()
     # Controller reassignment can reveal a game already open. Never play or
     # save an unknown world, even if the harness owns the hardware lock.
+    if user_picker(screen):
+        raise RigBlocked("Nintendo is waiting for the QA profile. Confirm it on the Switch user picker.")
     if has_hud(screen) or paused(screen):
         raise Blocked("Minecraft is already in an open world. The supervisor needs Worlds or the title.")
-    screen = runner.recover(screen)
+    if not expired_host(screen):
+        screen = runner.recover(screen)
     deadline = time.monotonic() + 9
     reassigned = False
     dismissed_disconnect = False
-    while time.monotonic() < deadline:
+    while True:
         if classify_screen(screen) == "disconnected" and contains(screen, "Back to menu"):
             if not dismissed_disconnect:
                 runner.record("return-from-disconnect", screen)
@@ -67,6 +71,10 @@ def assert_idle(runner):
                     runner.control.press("b", duration=.30)
                 dismissed_disconnect = True
                 deadline = time.monotonic() + 9
+            if time.monotonic() >= deadline:
+                if expired_host(screen):
+                    return native_relaunch(runner, screen)
+                raise RigBlocked("Minecraft stayed on its disconnect screen without verifying an expired host.")
             time.sleep(.35)
             screen = runner.screen()
             continue
@@ -78,11 +86,10 @@ def assert_idle(runner):
             screen = runner.recover_controller(screen)
             reassigned = True
             continue
+        if time.monotonic() >= deadline:
+            raise RigBlocked("HDMI did not show Minecraft Worlds or the title after recovery.")
         time.sleep(.35)
         screen = runner.screen()
-    if dismissed_disconnect:
-        raise Blocked("Minecraft did not return to its menu after leaving the disconnected host.")
-    raise Blocked("The console did not show Minecraft Worlds or the title nine seconds after recovery.")
 
 
 def gameplay_receipt(runner, name, screen):
@@ -94,8 +101,10 @@ def gameplay_receipt(runner, name, screen):
 def leave_owned(runner):
     def leave():
         screen = runner.gameplay_screen()
-        if contains(screen, "Crafting") and contains(screen, "Recipe Book"):
-            runner.control.press("b")
+        if inventory_open(screen):
+            screen = runner.close_inventory(screen)
+        if runner.worlds_screen(screen):
+            raise Blocked("Reached Worlds before Save & Quit could be verified.")
         runner.leave_local()
         runner.report["save_and_quit_verified"] = True
 

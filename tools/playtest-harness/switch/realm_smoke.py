@@ -109,6 +109,12 @@ def has_hud(screen):
     )
 
 
+def inventory_open(screen):
+    return contains(screen, "Crafting") and any(
+        contains(screen, label) for label in ("Recipe Book", "All recipes")
+    )
+
+
 def player_died(screen):
     return contains(screen, "You Died") and contains(screen, "Respawn")
 
@@ -123,6 +129,10 @@ def local_worlds(screen):
     )
 
 
+def user_picker(screen):
+    return contains(screen, "Who is using the software")
+
+
 def classify_screen(screen, name=""):
     if name == "player-died" or player_died(screen):
         return "dead"
@@ -132,6 +142,8 @@ def classify_screen(screen, name=""):
         return "disconnected"
     if any(contains(screen, label) for label in ("Connecting to multiplayer game", "Loading resources")):
         return "joining"
+    if user_picker(screen):
+        return "user_picker"
     if switch_home(screen):
         return "home"
     if has_tabs(screen) or local_worlds(screen) or is_title(screen) or has_quit(screen):
@@ -381,12 +393,24 @@ class Smoke:
     def verify_inventory(self, iteration):
         self.control.press("x")
         response = self.wait(
-            lambda s: contains(s, "Crafting") and contains(s, "Recipe Book"),
-            9, "the opened inventory",
+            inventory_open, 9, "the opened inventory",
         )
         self.record(f"inventory-{iteration}", response)
-        self.control.press("b")
-        self.wait(has_hud, 9, "game HUD after inventory")
+        if not has_hud(self.close_inventory(response)):
+            raise Blocked("Inventory opened, but the game HUD did not return")
+
+    def close_inventory(self, screen):
+        for _ in range(3):
+            if inventory_open(screen):
+                self.control.press("b", duration=.26)
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                screen = self.gameplay_screen()
+                if (has_hud(screen) or has_quit(screen) or local_worlds(screen)) and not inventory_open(screen):
+                    return screen
+                time.sleep(.3)
+        self.record("inventory-exit-unverified", screen)
+        raise Blocked("Controller could not verify exit from the inventory")
 
     def verify_guide(self, iteration):
         # The fixture login is staged facing empty space with only the guide in slot 1.
@@ -430,21 +454,27 @@ def controller_status(host):
         return json.load(response)
 
 
-def wait_for_controller(host):
+def wait_for_controller(host, *, stable_samples=1):
     deadline = time.monotonic() + 35
     last_status_error = None
+    consecutive = 0
     while time.monotonic() < deadline:
         try:
             status = controller_status(host)
         except (OSError, http.client.HTTPException, ValueError) as error:
             last_status_error = error
+            consecutive = 0
         else:
             last_status_error = None
             if (status.get("controller_slot_2_connected")
                     and status.get("usb_connected")
                     and status.get("dual_usb_secondary_report_mode_30")
                     and status.get("usb_reports_per_second", 0) > 0):
-                return
+                consecutive += 1
+                if consecutive >= stable_samples:
+                    return
+            else:
+                consecutive = 0
         time.sleep(.7)
     if last_status_error:
         raise Blocked(f"Could not read the ESP32 status while attaching slot 2: {last_status_error}")
