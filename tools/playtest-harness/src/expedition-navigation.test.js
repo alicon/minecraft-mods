@@ -2254,11 +2254,12 @@ test('retreat navigation rejects a route whose first step would approach the thr
   assert.deepEqual(dryWaypoint(floor, here, [], [-4, 64, 0], undefined, new Set(), threat), [0, 64, -1]);
 });
 
-test('a sheltered camp uses early daylight to craft supplies outside and closes its door on return', async () => {
+test('a sheltered camp crafts supplies without placing its workbench in the porch exit', async () => {
   const { prepareShelteredCamp } = await import('./expedition-home.mjs');
   const inside = [0, 64, 0];
   const door = [1, 64, 0];
   const entrance = [2, 64, 0];
+  const porchExit = [3, 63, 0];
   const table = [2, 64, 2];
   const bed = [-1, 64, 0];
   const slots = ['wooden_pickaxe', 'crafting_table', 'cobblestone', 'stick', 'mutton']
@@ -2272,7 +2273,7 @@ test('a sheltered camp uses early daylight to craft supplies outside and closes 
   const action = async (name, args) => {
     switch (name) {
       case 'observe': return { onGround: true, health: 20, timeOfDay, crosshair: { pos: crosshair },
-        position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 } };
+        position: { x: at[0] + (at === entrance ? 0.28 : 0.5), y: at[1], z: at[2] + 0.5 } };
       case 'get_inventory': return { slots };
       case 'go_to':
         if (!open && String(at) !== String(args.pos)) return { arrived: false };
@@ -2289,7 +2290,7 @@ test('a sheltered camp uses early daylight to craft supplies outside and closes 
         return { screenOpened: 'CraftingScreen' };
       case 'select_slot': return { mainHand: slots.find(item => item.slot === args.slot) };
       case 'get_blocks': return { cells: tablePlaced && String(args.center) === String(table)
-        ? [cell(...table, 'crafting_table')] : [cell(2, 63, 2, 'grass_block')] };
+        ? [cell(...table, 'crafting_table')] : [cell(...porchExit), cell(2, 63, 2)] };
       case 'place_block':
         assert.deepEqual(args.pos, table);
         assert.deepEqual(at, entrance);

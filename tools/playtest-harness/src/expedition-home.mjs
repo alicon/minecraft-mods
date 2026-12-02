@@ -2122,6 +2122,18 @@ async function forageBesideShelter(action, craft, { entrance, table }) {
   }
 }
 
+export async function placeCampWorkbench(action, { bed, door, entrance }, required = true) {
+  if (!door) return placeBeside(action, 'minecraft:crafting_table', { required });
+  const [x, y, z] = entrance;
+  const inside = [2 * door[0] - x, door[1], 2 * door[2] - z];
+  // Leave a full step in every direction at the porch, including its only
+  // walkable exit when the natural house has planters or rails on both sides.
+  const aroundEntrance = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]];
+  return placeBeside(action, 'minecraft:crafting_table', {
+    avoidColumns: [bed, door, entrance, inside, ...aroundEntrance], required,
+  });
+}
+
 export async function prepareShelteredCamp(action, craft, camp, { reportScouting } = {}) {
   const player = await action('observe');
   if (!player?.onGround || player.inWater || player.dead || player.health < 14 || player.timeOfDay >= 9000
@@ -2138,9 +2150,7 @@ export async function prepareShelteredCamp(action, craft, camp, { reportScouting
   try {
     await reportScouting?.('Use daylight to collect food and stone near the shelter.');
     if (canMakeStoneKit) {
-      camp.table ??= await placeBeside(action, 'minecraft:crafting_table', {
-        avoidColumns: [bed, door, entrance, inside], required: false,
-      });
+      camp.table ??= await placeCampWorkbench(action, camp, false);
     }
     if (forageFirst) await forageBesideShelter(action, craft, camp);
     if (canMakeStoneKit && camp.table) {

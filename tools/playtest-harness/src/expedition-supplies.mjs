@@ -9,7 +9,7 @@ import {
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
   descendExpeditionCanopy, ensurePlanks, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
-  placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, quarryMealNeedsCamp, recoverDroppedLoadout,
+  placeBeside, placeCampWorkbench, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, quarryMealNeedsCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, sleepOnOverworldRoute, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery,
   usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
@@ -1338,7 +1338,7 @@ async function playExpedition(start, stage, continued) {
     }
     await narrate('Objective', 'Make a stone pickaxe and furnace near camp.');
     if (!checkpoint.camp.table) {
-      checkpoint.camp.table = await placeBeside(action, 'minecraft:crafting_table');
+      checkpoint.camp.table = await placeCampWorkbench(action, checkpoint.camp);
       if (saveProgress) await writeCheckpoint(checkpoint);
     }
     await earnStoneKit(action, craft, checkpoint.camp, policy);
