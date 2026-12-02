@@ -52,3 +52,12 @@ updated restore manifest under the destination checkout's `build/playtest-report
 directory, then pass its path in `MUSHROOM_EXPEDITION_RESTORE_MANIFEST`.
 Windows reports expose the launch mode, rewind reason, native restore
 verification, and whether a failed save was archived.
+
+The Windows scheduler has a `windows_native_feeding_once` option for a staged
+native verification. Give it the full `revision`, ZIP `sha256`, and integer `seed`.
+Store the verified ZIP as `MushroomQA\native-canaries\expedition-<full-revision>.zip`.
+A feeding trial uses the next slot that passes the ordinary memory and concurrency
+checks. It starts a fresh checkout for the requested archive and keeps the regular
+campaign snapshot selection independent. Verify `feeding-fixture-build`,
+`campaign-launch`, rendered client output, and the original dog outcome before
+counting the result.

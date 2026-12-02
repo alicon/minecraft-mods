@@ -965,9 +965,24 @@ def make_seed(tag):
 
 
 def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
-                         *, shared_zones=()):
+                         *, shared_zones=(), feeding_snapshot=None):
     LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     mode_tag = f"ratchet-{promoted_cp['milestone']}" if promoted_cp else "fresh"
+    archive = f"expedition-{revision}.zip"
+    stage = "expedition"
+    launcher = "$p = Join-Path $qa 'run-native-qa.ps1'"
+    snapshot_checks = []
+    if feeding_snapshot:
+        mode_tag = "staged-feeding"
+        stage = "feeding"
+        archive = f"native-canaries\\{archive}"
+        launcher = "$p = Join-Path $work 'tools\\mushroom-pool\\run-native-qa.ps1'"
+        snapshot_checks = [
+            f"if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '{feeding_snapshot}') {{",
+            "    throw 'Windows native feeding snapshot failed verification'",
+            "}",
+            "if (Test-Path -LiteralPath $work) { throw 'The feeding trial requires a new disposable checkout' }",
+        ]
     log_path = LOG_DIR / f"win-{port}-{policy}-{mode_tag}-{revision}.log"
 
     prep_lines = [
@@ -980,9 +995,11 @@ def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt
         "    throw",
         "}",
         f"$work = Join-Path $qa 'expedition-{revision}-client-{port}'",
+        f"$archive = Join-Path $qa '{archive}'",
+        *snapshot_checks,
         "if (!(Test-Path (Join-Path $work 'gradlew.bat'))) {",
         "    New-Item -ItemType Directory -Force \"$work.pending\" | Out-Null",
-        f"    tar.exe -xf (Join-Path $qa 'expedition-{revision}.zip') -C \"$work.pending\"",
+        "    tar.exe -xf $archive -C \"$work.pending\"",
         "    if ($LASTEXITCODE -ne 0) { throw 'Snapshot extraction failed' }",
         "    Move-Item \"$work.pending\" $work",
         "}",
@@ -1020,10 +1037,10 @@ def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt
         seed_val = str(seed)
 
     prep_lines.extend([
-        "$p = Join-Path $qa 'run-native-qa.ps1'",
+        launcher,
         "Set-Location -LiteralPath $work",
         f'Write-Output "Windows worker PID=$PID port={port} mode={mode_tag}"',
-        f"& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $p -Revision '{revision}' -Stage 'expedition' -Policy '{policy}' -Port {port} -Seed '{seed_val}'",
+        f"& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $p -Revision '{revision}' -Stage '{stage}' -Policy '{policy}' -Port {port} -Seed '{seed_val}'",
         "exit $LASTEXITCODE",
     ])
     worker_script = base64.b64encode(("\n".join(prep_lines) + "\n").encode("utf-8")).decode("ascii")
@@ -1078,6 +1095,7 @@ Write-Output "$taskName submitted. Windows log is in $job\\worker.log"
         "source_checkpoint": promoted_cp["dir"] if promoted_cp else None,
         "log": str(log_path),
         "task": task,
+        **({"snapshot_sha256": feeding_snapshot} if feeding_snapshot else {}),
     }
 
 
@@ -1112,6 +1130,24 @@ def launch_priority_windows_seed(request, latest_revision, ledger, port):
     if key in dispatched:
         return None
     launch = spawn_windows_client(latest_revision, "rules", port, seed)
+    dispatched[key] = port
+    save_ledger(ledger)
+    return launch
+
+
+def launch_windows_native_feeding(request, ledger, port):
+    if not isinstance(request, dict):
+        return None
+    revision, digest, seed = (request.get(name) for name in ("revision", "sha256", "seed"))
+    if (not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision)
+            or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or type(seed) is not int or not -(2**63) <= seed < 2**63):
+        return None
+    key = f"{revision}:{seed}"
+    dispatched = ledger.setdefault("windows_native_feeding", {})
+    if key in dispatched:
+        return None
+    launch = spawn_windows_client(revision, "rules", port, seed, feeding_snapshot=digest)
     dispatched[key] = port
     save_ledger(ledger)
     return launch
@@ -1318,9 +1354,14 @@ def main():
                                        win["commit_headroom_gib"] - win_min_commit) // 2.2))
             slots = min(slots, mem_slots)
             next_port = int(win["next_port"])
+            if slots:
+                feeding = launch_windows_native_feeding(cfg.get("windows_native_feeding_once"), ledger, next_port)
+                if feeding:
+                    launched.append(feeding)
             priority = launch_priority_checkpoint(
-                cfg.get("windows_priority_checkpoint_once"), win_rev, win_checkpoints, ledger, next_port, host="windows",
-            ) if slots else None
+                cfg.get("windows_priority_checkpoint_once"), win_rev, win_checkpoints, ledger,
+                next_port + len(launched), host="windows",
+            ) if len(launched) < slots else None
             if priority:
                 launched.append(priority)
                 win_ratchet_live += 1
