@@ -1475,7 +1475,9 @@ async function playExpedition(start, stage, continued) {
       delete checkpoint.productiveQuarry;
       if (saveProgress) await writeCheckpoint(checkpoint);
     };
-    if (!checkpoint.firstIronHome) {
+    // Short iron scenarios verify the camp round trip. A full Survival
+    // campaign can work near the vein and return when care or supplies require it.
+    if (!full && !checkpoint.firstIronHome) {
       policy.bringFirstIronHome = async route => {
         await narrate('Objective', 'Bring the first mined iron back to camp with Mushroom.');
         await packNearbyMeals();
