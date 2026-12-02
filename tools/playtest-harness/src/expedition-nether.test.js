@@ -354,6 +354,25 @@ test('the natural casting retry looks for a lava pool before distant ruined fram
     { preferNaturalCasting: true }), error => error === noticedLava);
 });
 
+test('a night start without a bed looks for cover before spending the daylight scout budget', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const checkingCover = new Error('Surveying cover for the night');
+  const player = { inWorld: true, onGround: true, health: 20, food: 17, timeOfDay: 22600,
+    gameTime: 125200, dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 0.5 } };
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_blocks') return { cells: [] };
+    if (name === 'get_entities' && args.type) return {
+      entities: [{ uuid: 'original', health: 20, distance: 2, pos: [2, 64, 0] }],
+    };
+    if (name === 'get_entities' && args.radius === 12) throw checkingCover;
+    assert.fail(`Unexpected action before sheltered daylight: ${name}`);
+  };
+  await assert.rejects(prepareNetherPortal(action, () => assert.fail('No bed supplies'), undefined,
+    { preferNaturalCasting: true, companionUuid: 'original' }), error => error === checkingCover);
+});
+
 test('Nether pearl gathering skips a forest on a different elevation', async () => {
   const { gatherWarpedForestPearls } = await import('./expedition-pearls.mjs');
   const action = async name => {
