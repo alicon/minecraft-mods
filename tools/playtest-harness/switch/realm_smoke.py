@@ -157,6 +157,8 @@ def lan_disconnect_code(screen):
             return "guardian"
         if contains(screen, "Connection timed out.") and contains(screen, "for Kelp for more information"):
             return "kelp"
+        if contains(screen, "Disconnected from Server") and contains(screen, "Terracotta"):
+            return "terracotta"
     return None
 
 

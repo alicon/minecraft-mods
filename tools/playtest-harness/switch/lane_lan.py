@@ -273,7 +273,11 @@ def join_companion_world(runner, check_pause, log=None):
         if error_code:
             runner.record(f"disposable-lan-{error_code}-disconnect", joined)
             if retry:
-                issue = {"guardian": "Microsoft Guardian authentication failed", "kelp": "Minecraft timed out with Kelp"}
+                issue = {
+                    "guardian": "Microsoft Guardian authentication failed",
+                    "kelp": "Minecraft timed out with Kelp",
+                    "terracotta": "Minecraft lost its LAN connection with Terracotta",
+                }
                 raise Blocked(f"{issue[error_code]} on the final disposable LAN join.")
         else:
             runner.record("disposable-lan-nethernet-disconnect" if nethernet_disconnect(joined)

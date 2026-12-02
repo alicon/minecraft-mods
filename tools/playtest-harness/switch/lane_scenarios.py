@@ -48,8 +48,8 @@ def back_to_menu_focused(path, *, error_code=None):
         if frame.size != (1280, 720):
             return False
         rgb = frame.convert("RGB")
-        samples = (315, 370, 470, 570, 620) if error_code else (165, 222, 320, 420, 458)
-        top = 452 if error_code == "kelp" else 465
+        samples = (315, 370, 470, 570, 620) if error_code in ("guardian", "kelp") else (165, 222, 320, 420, 458)
+        top = {"kelp": 452, "terracotta": 478}.get(error_code, 465)
         return any(all(min(rgb.getpixel((x, y))) > 225 for x in samples) for y in range(top, top + 5))
 
 
@@ -144,9 +144,13 @@ def leave_owned(runner):
     def leave():
         screen = runner.wait(
             lambda s: (player_died(s) or has_hud(s) or paused(s) or inventory_open(s)
-                       or container_inventory_open(s) or runner.worlds_screen(s)),
+                       or container_inventory_open(s) or runner.worlds_screen(s)
+                       or classify_screen(s) == "disconnected"),
             25, "the owned world or Worlds before cleanup", allow_death=True,
         )
+        if classify_screen(screen) == "disconnected":
+            runner.record("owned-world-disconnected-before-save", screen)
+            raise Blocked("The disposable session disconnected before Save & Quit could be verified.")
         if player_died(screen):
             runner.record("owned-death-cleanup", screen)
             runner.control.press("plus", duration=.30)
