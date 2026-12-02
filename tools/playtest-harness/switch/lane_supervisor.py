@@ -52,7 +52,10 @@ def select_scenario(scenarios, state, now):
         if saved.get("retry_at", 0) <= now:
             eligible.append((index, scenario))
     for candidate in eligible:
-        if candidate[1].get("kind") == "companion" and not outcomes.get(candidate[1]["id"]):
+        scenario = candidate[1]
+        outcome = outcomes.get(scenario["id"], {})
+        if scenario.get("kind") == "companion" and (
+                not outcome or (scenario.get("assignment_id") and outcome.get("status") == "blocked")):
             return candidate
     for candidate in eligible:
         if candidate[1].get("kind") == "companion":

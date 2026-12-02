@@ -41,6 +41,14 @@ class SwitchSupervisor(unittest.TestCase):
         feed = {"id": "companion-feed", "kind": "companion"}
         self.assertEqual(select_scenario([CAUSEWAY, feed], {"next": 0}, 100), (1, feed))
 
+    def test_assigned_gameplay_retries_after_its_bounded_cooldown(self):
+        feed = {"id": "companion-feed", "kind": "companion"}
+        rescue = {"id": "companion-rescue", "kind": "companion", "assignment_id": "approved"}
+        rotation = {"outcomes": {feed["id"]: {"status": "passed"},
+                                 rescue["id"]: {"status": "blocked", "retry_at": 100}}}
+        self.assertEqual(select_scenario([feed, rescue], rotation, 99), (0, feed))
+        self.assertEqual(select_scenario([feed, rescue], rotation, 100), (1, rescue))
+
     def test_passing_regression_cools_down_between_runs(self):
         bridge = {**CAUSEWAY, "min_interval_seconds": 3600}
         state = advance({}, 0, bridge, {"run": "a", "status": "passed", "reason": "Same dog crossed"}, 100)
