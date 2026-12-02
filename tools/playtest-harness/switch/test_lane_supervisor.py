@@ -2,6 +2,7 @@ import fcntl
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, call, patch
@@ -16,7 +17,7 @@ from lane_recovery import (
 from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
 from local_smoke import LocalSmoke
-from realm_smoke import Blocked, Smoke, inventory_open
+from realm_smoke import Blocked, Smoke, inventory_open, screen_reader
 
 
 LOCAL = {"id": "local"}
@@ -254,6 +255,23 @@ class SwitchSupervisor(unittest.TestCase):
             self.assertIn('"retry_at": 160', result)
             self.assertNotIn('"outcomes"', result)
             self.assertIn("HDMI not ready", (root / "status.json").read_text())
+
+    @patch("realm_smoke._OCR_TIMEOUT", .35)
+    def test_screen_reader_restarts_after_a_stalled_request(self):
+        source = """
+import json, pathlib, sys, time
+blocked = pathlib.Path(sys.argv[1])
+if not blocked.exists():
+    blocked.touch()
+    time.sleep(30)
+for item in sys.stdin:
+    print(json.dumps(["Worlds", "Play"]), flush=True)
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder) / "started"
+            with screen_reader([sys.executable, "-u", "-c", source, str(marker)]) as recognize:
+                self.assertEqual(recognize(Path(folder) / "frame.jpg"), "Worlds\nPlay")
+                self.assertEqual(recognize(Path(folder) / "next.jpg"), "Worlds\nPlay")
 
     def test_native_coordinates_include_negative_values_and_known_ocr_variant(self):
         self.assertEqual(coordinates("Fosition: -29. 111, 268"), (-29, 111, 268))

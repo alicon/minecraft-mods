@@ -193,29 +193,52 @@ def publish_live(directory, report, pid, receipt=None):
             return
 
 
+_OCR_TIMEOUT = 8
+
+
 @contextmanager
 def screen_reader(executable, *, detailed=False):
-    with subprocess.Popen(executable, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
-        def recognize(path):
-            process.stdin.write(f"{path.resolve()}\n")
-            process.stdin.flush()
-            if not select.select([process.stdout], [], [], 65)[0]:
-                raise Blocked("The screen reader did not return a result")
-            line = process.stdout.readline()
-            if not line:
-                raise Blocked("The screen reader exited unexpectedly")
-            result = json.loads(line)
-            return result if detailed else "\n".join(result)
+    def start():
+        return subprocess.Popen(executable, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
-        try:
-            yield recognize
-        finally:
-            process.stdin.close()
+    def stop(process):
+        if process.poll() is None:
+            process.terminate()
             try:
-                process.wait(timeout=3)
+                process.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+        process.stdin.close()
+        process.stdout.close()
+
+    process = start()
+
+    def recognize(path):
+        nonlocal process
+        latest_error = None
+        for attempt in range(2):
+            try:
+                process.stdin.write(f"{path.resolve()}\n")
+                process.stdin.flush()
+                if not select.select([process.stdout], [], [], _OCR_TIMEOUT)[0]:
+                    raise TimeoutError("the reader did not respond")
+                line = process.stdout.readline()
+                if not line:
+                    raise EOFError("the reader exited")
+                result = json.loads(line)
+                return result if detailed else "\n".join(result)
+            except (OSError, EOFError, ValueError) as error:
+                latest_error = error
+                if attempt == 0:
+                    stop(process)
+                    process = start()
+        raise Blocked(f"The screen reader did not respond after restart: {latest_error}") from latest_error
+
+    try:
+        yield recognize
+    finally:
+        stop(process)
 
 
 class Smoke:
