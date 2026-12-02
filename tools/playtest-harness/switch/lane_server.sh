@@ -86,6 +86,6 @@ if [[ -n $case_id ]]; then
         cat "$probe"
     } > behavior_packs/bedrock_smoke_test/scripts/probe.js
 fi
-exec timeout --signal=TERM --kill-after=12s 275s /usr/bin/qemu-x86_64-static \
+exec timeout --signal=TERM --kill-after=12s 275s python3 "$root/lane_media.py" /usr/bin/qemu-x86_64-static \
     /usr/x86_64-linux-gnu/lib/ld-linux-x86-64.so.2 \
     --library-path /usr/x86_64-linux-gnu/lib ./bedrock_server

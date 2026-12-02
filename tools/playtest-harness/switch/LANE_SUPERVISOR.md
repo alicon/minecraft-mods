@@ -27,6 +27,7 @@ Request manual use by creating the `paused` file in the supervisor directory. Wa
 
 ## Status and evidence
 
+- Install `lane_media.py` beside `lane_server.sh` in the QA Linux guest. The helper binds the disposable server's guest-address UDP media ports on guest loopback so Lima can forward them to the Mac. The BDS log records each mapped port as `MUSHROOM_SWITCH_MEDIA_FORWARD`.
 - `status.json` contains `status`, `reason`, `observed_at` and, while applicable, `run`, `scenario` and `retry_at`. Times in `retry_at` use Unix seconds.
 - `rotation.json` holds `next` and each case's latest run, outcome, reason, failure count and next retry. Failed and blocked scenarios use a 30-second to 15-minute backoff. A passing result resets that scenario's backoff. Shared console failures use the separate `rig` entry with a one-minute retry and preserve both scenarios' backoff history. `failure_scope: "rig"` on a status or receipt identifies the shared retry.
 - The shared `switch-session.json` identifies the PID, run and latest console observation. It is valid only while the same PID holds `switch-input.lock` and the native observation remains fresh. Verified input extends active play for eight seconds while HDMI still shows the in-world state.
