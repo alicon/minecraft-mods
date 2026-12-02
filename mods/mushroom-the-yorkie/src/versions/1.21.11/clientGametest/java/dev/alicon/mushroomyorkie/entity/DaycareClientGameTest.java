@@ -1,5 +1,7 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Objects;
@@ -216,6 +218,17 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 			client.options.keyUse.setKey(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_R));
 			KeyMapping.resetMapping();
 		});
+		String readyFile = System.getenv("MUSHROOM_DAYCARE_SERVER_READY");
+		if (readyFile != null) {
+			System.out.println("Daycare owner client is waiting for the disposable server");
+			long deadline = System.nanoTime() + Duration.ofSeconds(240).toNanos();
+			while (!Files.isRegularFile(Path.of(readyFile))) {
+				if (System.nanoTime() >= deadline) {
+					throw new IllegalStateException("The disposable daycare server did not become ready");
+				}
+				context.waitTick();
+			}
+		}
 		connectClient(context);
 		context.waitFor(client -> client.player != null && client.screen == null);
 		var input = context.getInput();

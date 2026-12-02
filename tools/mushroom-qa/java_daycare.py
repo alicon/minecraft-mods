@@ -21,6 +21,7 @@ from supervisor import QA_HOME, read_json, write_json
 PLATFORM = 'Mac · Java'
 CASE = 'guest-rejoin'
 PORT = 57341
+OWNER_READY = 'Daycare owner client is waiting for the disposable server'
 READY = 'Daycare ready for DaycareGuest at 127.0.0.1:57341'
 PROOF = re.compile(
     r'Daycare guest rejoin passed: dog=([a-f0-9-]{36}) owner=([a-f0-9-]{36}) '
@@ -28,7 +29,7 @@ PROOF = re.compile(
 )
 TASK = ':mushroom-the-yorkie:runClientGameTest'
 VERSION = '1.21.11'
-RUNTIME_SECONDS = 480
+RUNTIME_SECONDS = 600
 
 
 def pinned_workspace(path, revision):
@@ -84,17 +85,30 @@ def run_clients(root, config, lease):
     children = []
     guest = owner = None
     deadline = time.monotonic() + RUNTIME_SECONDS
-    try:
-        guest = start_client(config['guest_checkout'], guest_log, env, lease)
-        children.append(guest)
-        while guest.poll() is None and READY not in log_text(guest_log) and time.monotonic() < deadline:
+    def ready(process, log, marker):
+        while process.poll() is None and time.monotonic() < deadline:
+            if marker in log_text(log):
+                return True
             time.sleep(0.5)
-        if guest.poll() is not None or READY not in log_text(guest_log):
-            return 'blocked', 'Guest client did not start the disposable Java server.', {}
+        return False
+
+    try:
+        ready_signal = root / 'server-ready'
+        env['MUSHROOM_DAYCARE_SERVER_READY'] = str(ready_signal)
         owner = start_client(config['owner_checkout'], owner_log, env, lease, owner=True)
         children.append(owner)
-        for process in children:
-            process.wait(timeout=max(0.01, deadline - time.monotonic()))
+        if not ready(owner, owner_log, OWNER_READY):
+            return 'blocked', 'The owner client did not become ready to join the disposable server.', {}
+        guest = start_client(config['guest_checkout'], guest_log, env, lease)
+        children.append(guest)
+        if not ready(guest, guest_log, READY):
+            return 'blocked', 'The guest client did not start the disposable Java server.', {}
+        ready_signal.touch(exist_ok=False)
+        guest.wait(timeout=max(0.01, deadline - time.monotonic()))
+        if guest.returncode:
+            terminate(owner)
+        else:
+            owner.wait(timeout=max(0.01, deadline - time.monotonic()))
         guest_output, owner_output = log_text(guest_log), log_text(owner_log)
         markers = PROOF.findall(guest_output)
         if (guest.returncode, owner.returncode) == (0, 0) and len(markers) == 1:
