@@ -227,11 +227,12 @@ def mission_dispatch(config, runtime, state, now, make_run, local_only):
         mission.recover_attempts(home, platform, receipt_for, time.time())
 
     reconcile()
+    outcomes = state.get("outcomes", {})
+    cases = [case for case in config["scenarios"] if not local_only or case["kind"] == "local"]
     eligible = {
-        scenario["id"]: scenario.get("timeout_seconds", 180) + 300
-        for scenario in config["scenarios"]
-        if (not local_only or scenario["kind"] == "local")
-        and state.get("outcomes", {}).get(scenario["id"], {}).get("retry_at", 0) <= now
+        case["id"]: case.get("timeout_seconds", 180) + 300 for case in cases
+        if outcomes.get(case["id"], {}).get("retry_at", 0) <= now
+        or outcomes.get(case["id"], {}).get("status") == "passed"
     }
     assignment = mission.claim_attempt(home, platform, eligible, make_run, now)
     if assignment:
@@ -240,9 +241,9 @@ def mission_dispatch(config, runtime, state, now, make_run, local_only):
         return None, None, None
     # A fixture with old or missing native proof needs time even during a
     # continuous stream of companion checks.
-    if eligible:
-        outcomes = state.get("outcomes", {})
-        selected = min(eligible, key=lambda name: (outcomes.get(name, {}).get("last_pass", 0), name))
+    ready = [name for name in eligible if outcomes.get(name, {}).get("retry_at", 0) <= now]
+    if ready:
+        selected = min(ready, key=lambda name: (outcomes.get(name, {}).get("last_pass", 0), name))
         return selected, {"selection": "Oldest verified coverage", "deferred_scenarios":
                           sorted(set(eligible) - {selected})}, None
     return None, None, None
