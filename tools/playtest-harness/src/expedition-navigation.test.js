@@ -7665,6 +7665,48 @@ test('an empty quarry at the main ore level opens a supported horizontal branch'
   assert.equal(quarryStep([...terrain, cell(3, 17, 0, 'lava')], landing, undefined, [entry], { level: true }), null);
 });
 
+test('an iron quarry branches toward the buried vein found in its native survey', async () => {
+  const { earnIronKit } = await import('./expedition-home.mjs');
+  const entry = [532, 17, -48];
+  const landing = [532, 16, -49];
+  const west = [531, 16, -49];
+  const east = [533, 16, -49];
+  const terrain = [cell(532, 15, -49, 'stone'), ...[west, east].flatMap(([x, , z]) =>
+    [15, 16, 17].map(y => cell(x, y, z, 'stone')))];
+  const observed = [...terrain, cell(527, 15, -47, 'iron_ore'), cell(527, 15, -46, 'iron_ore')];
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const reached = new Error('Recorded the supported step toward ore');
+  let at = landing;
+  let lookedAt;
+  const cut = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [pick], mainHand: pick };
+      case 'get_blocks': return { cells: args.size[0] === 11 ? observed : terrain };
+      case 'look': lookedAt = args.at; return {};
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 200, gameTime: 200,
+          position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
+          crosshair: { pos: lookedAt, block: 'minecraft:stone' } };
+      case 'break_block': cut.push(args.pos); return { broken: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, west);
+        at = west;
+        return { arrived: true, position: at };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(earnIronKit(action, () => assert.fail('No ore to smelt yet'), { bed: [490, 71, 53] }, {
+    resumeQuarry: [entry], resumeQuarryLanding: landing,
+    saveQuarry: async (route, target) => {
+      assert.deepEqual(route, [entry, landing]);
+      assert.deepEqual(target, west);
+      throw reached;
+    },
+  }), error => error === reached);
+  assert.deepEqual(cut, [[531, 17, -49], [531, 16, -49]]);
+});
+
 test('the first earned ingot funds a shield before scouting for the rest of the kit', async () => {
   const { earnIronKit } = await import('./expedition-home.mjs');
   const slots = [

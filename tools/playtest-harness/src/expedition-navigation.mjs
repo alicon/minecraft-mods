@@ -284,7 +284,7 @@ function quarryBlock(id, masonry) {
 }
 
 export function quarryStep(cells, [x, y, z], bed, walked,
-  { toward, rejected, protectedGround, masonry = false, level = false, waterBypass = false } = {}) {
+  { toward, rejected, protectedGround, masonry = false, level = false, waterBypass = false, preferIron = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = pos => blocks.get(String(pos));
   const candidates = [];
@@ -315,8 +315,16 @@ export function quarryStep(cells, [x, y, z], bed, walked,
       break;
     }
   }
+  const here = [x, y, z];
+  const vein = !toward && preferIron && candidates.length && cells
+    .filter(cell => /^minecraft:(?:deepslate_)?iron_ore$/.test(cell.b) && Math.abs(cell.y - y) <= 3)
+    .map(cell => [cell.x, cell.y, cell.z])
+    .filter(pos => !protectedGround?.has(String(pos)))
+    .sort((a, b) => distance(a, here) - distance(b, here))
+    .find(ore => candidates.some(step => distance(step.landing, ore) < distance(here, ore)));
+  const destination = toward ?? (vein || undefined);
   const headingAngle = explorationState ? explorationState.baseAngle + explorationState.attempt * GOLDEN_ANGLE : 0;
-  const direct = candidates.sort((a, b) => (toward ? distance(a.landing, toward) - distance(b.landing, toward) : 0)
+  const direct = candidates.sort((a, b) => (destination ? distance(a.landing, destination) - distance(b.landing, destination) : 0)
     || b.clear.length - a.clear.length
     || (explorationState
       ? ((b.landing[0] - x) * Math.cos(headingAngle) + (b.landing[2] - z) * Math.sin(headingAngle))
@@ -329,15 +337,14 @@ export function quarryStep(cells, [x, y, z], bed, walked,
   if (!water) return null;
 
   // Turn at this level only if the observed ground already shows a dry next stair.
-  const start = [x, y, z];
   const skipped = new Set(rejected);
   const inland = [2 * x - water.x, y, 2 * z - water.z];
   for (let turn = 0; turn < CARDINAL.length; turn++) {
-    const side = quarryStep(cells, start, bed, walked, { toward: inland, rejected: skipped, protectedGround, level: true });
+    const side = quarryStep(cells, here, bed, walked, { toward: inland, rejected: skipped, protectedGround, level: true });
     if (!side) break;
     const opened = new Set(side.clear.map(String));
     const afterCut = cells.filter(cell => !opened.has(`${cell.x},${cell.y},${cell.z}`));
-    if (quarryStep(afterCut, side.landing, bed, [...walked, start], { rejected, protectedGround })) return side;
+    if (quarryStep(afterCut, side.landing, bed, [...walked, here], { rejected, protectedGround })) return side;
     skipped.add(String(side.landing));
   }
   return null;

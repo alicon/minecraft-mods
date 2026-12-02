@@ -2470,10 +2470,14 @@ export async function descendQuarry(action, player, bed, stairs, protectedGround
   }
   if (!player?.onGround || player.dead || player.inWater || player.health < 8) return 'unavailable';
   const start = feet(player);
-  const { cells } = await action('get_blocks', { center: start, size: [7, route?.masonry ? 9 : 7, 7], format: 'json' });
+  const size = route?.preferIron ? [11, 9, 11] : [7, route?.masonry ? 9 : 7, 7];
+  const volume = await action('get_blocks', { center: start, size, format: 'json' });
+  if (!volume?.cells) return 'unavailable';
+  const { cells } = volume;
   if (!route?.masonry && !cells.some(({ x, y, z, b }) =>
     x === start[0] && y === start[1] - 1 && z === start[2] && hasDrySupport(b))) return 'unavailable';
-  const step = quarryStep(cells, start, bed, stairs, { ...route, protectedGround });
+  const step = quarryStep(cells, start, bed, stairs,
+    { ...route, protectedGround, preferIron: route?.preferIron && !volume.stats?.unloadedChunks });
   if (!step) return 'unavailable';
   route?.rejected?.add(String(step.landing));
   const [tx, ty, tz] = step.landing;
@@ -4162,7 +4166,8 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
         }
       }
       const descent = await descendQuarry(action, player, bed, stairs, protectedGround,
-        { level: branchAtIronLevel, waterBypass: stairs.length > 0 && !atIronLevel });
+        { level: branchAtIronLevel, waterBypass: !opening && !atIronLevel,
+          preferIron: !opening && count(inventory, RAW_IRON) < requiredOre });
       if (Array.isArray(descent)) {
         if (opening) await policy.reportScouting?.('Started a supported staircase after scouting for exposed iron.');
         if (branchAtIronLevel && branchSteps === 0) {
