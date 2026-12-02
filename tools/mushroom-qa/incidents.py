@@ -213,7 +213,7 @@ def adapter_events(home, now):
             # Switch recovery proof includes play, followed by return out of the tested world.
             proof = platform != 'Switch · Bedrock' or switch_recovery_proof(report, seen_steps)
             seed = evidence_seed(report.get('variation_seed', report.get('seed')))
-            check = report.get('qa_check') or report.get('companion_case') or report.get('case')
+            check = report.get('companion_case') or report.get('case') or report.get('qa_check')
             event = {'platform': platform, 'scenario': scenario, 'run': run, 'at': int(at), 'status': status,
                      'seed': seed, 'check': check,
                      'reason': reason, 'report': str(path.relative_to(home)), 'steps': trace[-10:],
@@ -227,11 +227,12 @@ def adapter_events(home, now):
                            reason='Verified Save & Quit back to Worlds')
             rig = report.get('failure_scope') == 'rig'
             primary = reason.split(' Save & Quit verification also failed.')[0]
+            assertion = status == 'failed' and not rig and (platform.startswith('Switch')
+                or (platform == 'Windows · Bedrock server' and check and ' failed during ' in primary))
             yield dict(event, key=f'{platform}|{run}|primary',
                        transition=signature(primary), scope='rig' if rig else 'scenario',
                        operator_step=operator_step(primary),
-                       kind='Product assertion' if status == 'failed' and platform.startswith('Switch') and not rig
-                       else 'Harness transition')
+                       kind='Product assertion' if assertion else 'Harness transition')
             if cleanup:
                 yield dict(event, key=f'{platform}|{run}|cleanup', reason=cleanup,
                            transition='save and return to worlds', scope='cleanup', kind='Harness transition')

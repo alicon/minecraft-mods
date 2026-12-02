@@ -535,6 +535,8 @@ def import_background_scenario_reports(db):
         assignment = assignment_reference(db, result.get("assignment_id"), lane)
         if result.get("status") not in {"passed", "failed", "blocked"}:
             continue
+        if marked(db, str(path), "background-v1:" + modified([path])):
+            continue
         at = timestamp(result.get("observed_at"), file_time(path))
         title = clean(result.get("scenario"), 180)
         put(db, identity(path.parent.name, "background-scenario"), "evidence", at, "Bedrock server", title,
