@@ -120,10 +120,25 @@ class LocalSmoke(RigProbe):
         self.record("world-focus-unverified", response)
         raise Blocked("Could not verify the focused disposable world row")
 
+    def open_pause_for_exit(self):
+        screen = self.gameplay_screen()
+        for attempt in range(3):
+            if paused(screen):
+                return
+            if has_hud(screen):
+                self.control.press("plus", duration=.28)
+            try:
+                self.wait(paused, 4 if attempt < 2 else 8, "local pause menu")
+                return
+            except Blocked:
+                screen = self.gameplay_screen()
+                if paused(screen):
+                    return
+                if not has_hud(screen) or attempt == 2:
+                    raise
+
     def leave_local(self):
-        if not paused(self.gameplay_screen()):
-            self.control.press("plus")
-        self.wait(paused, 12, "local pause menu")
+        self.open_pause_for_exit()
         for _ in range(5):
             response = self.wait(paused, 8, "the local pause menu while moving focus")
             if quit_focused(self.current):

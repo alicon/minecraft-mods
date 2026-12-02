@@ -134,14 +134,20 @@ def user_picker(screen):
     return contains(screen, "Who is using the software")
 
 
+def nethernet_disconnect(screen):
+    return (contains(screen, "Multiplayer Connection Failed") and contains(screen, "Back to menu")
+            and any(contains(screen, marker) for marker in ("NetherNet", "connection to multiplayer services")))
+
+
 def classify_screen(screen, name=""):
     if needs_controller(screen) or is_grip_order(screen):
         return "controller"
     if name == "player-died" or player_died(screen):
         return "dead"
-    if any(contains(screen, label) for label in ("Disconnected from host", "Disconnected from Server")):
+    if nethernet_disconnect(screen) or any(
+            contains(screen, label) for label in ("Disconnected from host", "Disconnected from Server")):
         return "disconnected"
-    if any(contains(screen, label) for label in ("Connecting to multiplayer game", "Loading resources", "Locating server")):
+    if any(contains(screen, label) for label in ("Connecting to multiplayer game", "Loading resources", "Locating server", "Generating World")):
         return "joining"
     if user_picker(screen):
         return "user_picker"

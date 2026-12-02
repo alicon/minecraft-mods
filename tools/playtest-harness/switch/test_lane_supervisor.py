@@ -26,6 +26,11 @@ CAUSEWAY = {"id": "causeway"}
 MENU = "Play\nWorlds\nCreate new world"
 EXPIRED = ("Disconnected from host.\nThe world you're connecting to is no longer active.\n"
            "Back to menu\nReconnect")
+NETHERNET_DISCONNECT = (
+    'Multiplayer Connection Failed\nYour client is having trouble establishing a connection to multiplayer services.'
+    '\nSearch help.Minecraft.net for "NetherNet" for more information.'
+    '\nBack to menu\nReconnect\nShow details\nBack to menu\nSelect'
+)
 HOME_OPEN = "Minecraft for Nintendo Switch\nPlaying\nClose Software\nContinue"
 CLOSE = "Close the software you are currently\nusing?\nCancel\nClose\n" + HOME_OPEN
 HOME_CLOSED = "Minecraft for Nintendo Switch\nStart"
@@ -132,6 +137,37 @@ class SwitchSupervisor(unittest.TestCase):
         with patch("lane_scenarios.back_to_menu_focused", return_value=True):
             self.assertEqual(assert_idle(runner), MENU)
         runner.control.press.assert_called_once_with("a", duration=.30)
+
+    @patch("lane_scenarios.time.monotonic", side_effect=range(30))
+    @patch("lane_scenarios.time.sleep")
+    def test_nethernet_dialog_returns_to_menu_without_reconnecting(self, _sleep, _clock):
+        runner = Mock()
+        runner.observable_console.return_value = NETHERNET_DISCONNECT
+        runner.recover.return_value = NETHERNET_DISCONNECT
+        runner.screen.return_value = MENU
+        runner.worlds_screen.side_effect = lambda screen: screen == MENU
+        self.assertEqual(classify_screen(NETHERNET_DISCONNECT), "disconnected")
+        self.assertEqual(assert_idle(runner), MENU)
+        runner.control.press.assert_called_once_with("b", duration=.30)
+
+    @patch("lane_scenarios.time.sleep")
+    @patch("lane_scenarios.time.monotonic", side_effect=range(0, 240, 20))
+    def test_idle_gives_visible_world_loading_time_to_finish(self, _clock, _sleep):
+        loading = "Minecraft\nGenerating World\nLoading Fiesources"
+        runner = Mock()
+        runner.observable_console.return_value = loading
+        runner.recover.return_value = loading
+        runner.worlds_screen.side_effect = lambda screen: screen == MENU
+        runner.screen.return_value = MENU
+        self.assertEqual(assert_idle(runner), MENU)
+        runner.control.press.assert_not_called()
+
+    def test_exit_retries_pause_when_a_fresh_frame_still_shows_gameplay(self):
+        runner = Mock()
+        runner.gameplay_screen.return_value = "Position: 9, 105, 268\nInventory\nCrafting"
+        runner.wait.side_effect = [Blocked("Timed out waiting for local pause menu"), "pause"]
+        LocalSmoke.open_pause_for_exit(runner)
+        self.assertEqual(runner.control.press.call_args_list, [call("plus", duration=.28)] * 2)
 
     def test_disconnect_back_button_must_have_the_left_focus_outline(self):
         with tempfile.TemporaryDirectory() as folder:

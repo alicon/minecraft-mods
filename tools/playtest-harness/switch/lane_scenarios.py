@@ -10,7 +10,9 @@ from lane_recovery import (
     RigBlocked, closed_minecraft_home, expired_host, native_relaunch, resume_relaunch, user_picker,
 )
 from local_smoke import LocalSmoke, paused
-from realm_smoke import Blocked, classify_screen, contains, has_hud, inventory_open, is_title, player_died
+from realm_smoke import (
+    Blocked, classify_screen, contains, has_hud, inventory_open, is_title, nethernet_disconnect, player_died,
+)
 
 _POSITION = re.compile(r"\b.osition\s*[:.]\s*(-?\d+)\s*[,.:]\s*(-?\d+)\s*[,.:]\s*(-?\d+)", re.I)
 
@@ -63,37 +65,51 @@ def assert_idle(runner):
     deadline = time.monotonic() + 9
     reassigned = False
     dismissed_disconnect = False
+    retried_nethernet = False
+    waited_for_loading = False
     while True:
-        if classify_screen(screen) == "disconnected" and contains(screen, "Back to menu"):
+        phase = classify_screen(screen)
+        if phase == "disconnected" and contains(screen, "Back to menu"):
+            nethernet = nethernet_disconnect(screen)
             if not dismissed_disconnect:
                 runner.record("return-from-disconnect", screen)
-                if back_to_menu_focused(runner.current):
-                    runner.control.press("a", duration=.30)
-                else:
-                    runner.control.press("b", duration=.30)
+                action = "a" if not nethernet and back_to_menu_focused(runner.current) else "b"
+                runner.control.press(action, duration=.30)
                 dismissed_disconnect = True
-                deadline = time.monotonic() + 9
+                deadline = time.monotonic() + (5 if nethernet else 9)
             if time.monotonic() >= deadline:
-                if expired_host(screen):
+                if nethernet and not retried_nethernet:
+                    runner.record("retry-back-from-nethernet", screen)
+                    runner.control.press("b", duration=.40)
+                    retried_nethernet = True
+                    deadline = time.monotonic() + 6
+                elif expired_host(screen) or nethernet:
                     return native_relaunch(runner, screen)
-                raise RigBlocked("Minecraft stayed on its disconnect screen without verifying an expired host.")
+                else:
+                    raise RigBlocked("Minecraft stayed on its disconnect screen without verifying an expired host.")
             time.sleep(.35)
             screen = runner.screen()
             continue
         if runner.worlds_screen(screen) or is_title(screen):
             runner.args.recovery_profile.unlink(missing_ok=True)
             return screen
-        if classify_screen(screen) == "dead":
+        if phase == "dead":
             runner.record("unowned-death-screen", screen)
             raise RigBlocked("Minecraft is on a death screen in an unverified world. Return to Worlds to resume QA.")
         if has_hud(screen) or paused(screen) or inventory_open(screen):
             raise Blocked("Minecraft is already in an open world. The supervisor needs Worlds or the title.")
-        if not reassigned and classify_screen(screen) == "controller":
+        if not reassigned and phase == "controller":
             screen = runner.recover_controller(screen)
             reassigned = True
             continue
+        if phase == "joining" and not waited_for_loading:
+            runner.record("waiting-for-minecraft-loading", screen)
+            deadline = time.monotonic() + 45
+            waited_for_loading = True
         if time.monotonic() >= deadline:
-            raise RigBlocked("HDMI did not show Minecraft Worlds or the title after recovery.")
+            reason = ("Minecraft was still loading after 45 seconds."
+                      if phase == "joining" else "HDMI did not show Minecraft Worlds or the title after recovery.")
+            raise RigBlocked(reason)
         time.sleep(.35)
         screen = runner.screen()
 
