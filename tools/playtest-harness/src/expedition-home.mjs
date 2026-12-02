@@ -721,11 +721,14 @@ async function surveyOpenWater(action, [x, y, z]) {
   return [...cells.values()];
 }
 
-export async function swimToDryGround(action, player, leaveShelf = false, toward) {
+export async function swimToDryGround(action, player, leaveShelf = false, toward, { openWaterYaw } = {}) {
   const shelf = leaveShelf ? String(feet(player)) : undefined;
+  const pulseLimit = Number.isFinite(openWaterYaw) ? 2_400 : 48;
   let bank;
   let widerCells;
-  for (let pulse = 0; pulse <= 48; pulse++) {
+  let chartOrigin;
+  let distanceInOpenWater = 0;
+  for (let pulse = 0; pulse <= pulseLimit; pulse++) {
     if (!player?.inWorld || player.dead || player.health <= 0) return false;
     const center = feet(player);
     const standing = player.onGround && !player.inWater;
@@ -733,7 +736,7 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
     const overWater = standing && await standingOverWater(action, center);
     const fromShore = standing && !overWater && String(center) === shelf;
     if (standing && !fromShore && !overWater) return true;
-    if (pulse === 48) return false;
+    if (pulse === pulseLimit) return false;
     if (fromShore || overWater || player.inWater) {
       const volume = await action('get_blocks', { center, size: [35, 13, 35], format: 'json' });
       const cells = volume && !volume.stats?.unloadedChunks ? volume.cells : undefined;
@@ -749,9 +752,13 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
         if (!route?.waypoint) {
           // From open water the bank can be out of the ordinary walking view.
           // Chart one wider area while the player has air, then reuse it as we swim.
-          widerCells ??= await surveyOpenWater(action, center);
-          route = waterExitWaypoint(widerCells, center, center[1] + 6, { toward, bank });
-          if (!route?.waypoint) route = waterExitWaypoint(widerCells, center, center[1] + 6);
+          if (!widerCells || (Number.isFinite(openWaterYaw)
+              && Math.hypot(center[0] - chartOrigin[0], center[2] - chartOrigin[2]) >= 32)) {
+            widerCells = await surveyOpenWater(action, center);
+            chartOrigin = center;
+          }
+          const chart = waterExitWaypoint(widerCells, center, center[1] + 6, { toward, bank });
+          route = chart?.waypoint ? chart : waterExitWaypoint(widerCells, center, center[1] + 6) ?? route;
         }
       }
       if (route?.bank) bank = route.bank;
@@ -762,6 +769,19 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
         const dz = waypoint[1] + 0.5 - player.position.z;
         const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
         await action('move', { yaw, forward: true, jump: player.inWater, ticks: 14 });
+      } else if (Number.isFinite(openWaterYaw) && route && player.inWater && player.air >= 270
+          && player.position.y >= route.surface - 0.6 && player.health >= 8) {
+        // Hold a bearing through breathing water until a surveyed bank becomes reachable.
+        await action('move', { yaw: openWaterYaw, forward: true, jump: true, ticks: 14 });
+        const advanced = await action('observe');
+        if (!advanced?.position) return false;
+        distanceInOpenWater += Math.hypot(advanced.position.x - player.position.x, advanced.position.z - player.position.z);
+        if (pulse % 24 === 23) {
+          if (distanceInOpenWater < 3) return false;
+          distanceInOpenWater = 0;
+        }
+        player = advanced;
+        continue;
       } else {
         await action('move', { jump: true, ticks: 18 });
       }
@@ -2106,7 +2126,8 @@ async function useNativeBed(action, bed) {
   return (await action('observe'))?.screen === 'InBedChatScreen';
 }
 
-export async function adoptAtNight(action, { bed, door, entrance }, craft, { fallen, confirmReplacement } = {}) {
+export async function adoptAtNight(action, { bed, door, entrance }, craft,
+    { fallen, priorDog, confirmReplacement } = {}) {
   if (!door && !fallen) await provisionCampBeforeSleep(action, craft, bed);
   await action('look', { pitch: 4 });
 
@@ -2119,10 +2140,12 @@ export async function adoptAtNight(action, { bed, door, entrance }, craft, { fal
     }
     assert.ok(player.inWorld && !player.dead && player.health > 4, 'Lost a safe position beside the bed');
     const dogs = await action('get_entities', { type: DOG, radius: FEEDING_SEARCH_RADIUS });
-    const pup = fallen ? ownedReplacement(dogs, fallen, await confirmReplacement?.(fallen))
-      : dogs?.entities.find(entity => entity.name === 'Mushroom');
+    const expected = priorDog ?? fallen;
+    const original = priorDog && dogs?.entities.find(entity => entity.uuid === priorDog && entity.health > 0);
+    const pup = original || (expected ? ownedReplacement(dogs, expected, await confirmReplacement?.(expected))
+      : dogs?.entities.find(entity => entity.name === 'Mushroom'));
     const inventory = pup && !player.screen ? await action('get_inventory') : null;
-    if (inventory?.slots.some(stack => stack.id === 'mushroom_yorkie:field_guide')) {
+    if (inventory && (priorDog || inventory.slots.some(stack => stack.id === FIELD_GUIDE))) {
       assert.ok(pup.uuid, 'Rebuild the expedition bridge with companion identity support');
       if (door) assert.ok(await leaveShelter(action, { door, entrance }), 'Could not leave the sheltered bed through its door');
       return pup.uuid;

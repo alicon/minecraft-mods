@@ -10,13 +10,13 @@ import {
   ensurePlanks, hold, ironOreAlreadyEarned, joinCompanionOnForagingFooting, lookAlongWalk, packCampChestMeals, packRecoveryMeal,
   placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, quarryMealNeedsCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
-  settleOnDryStep, sleepNearby, stepOffStarterCanopy, stepOut, stockQuarryProvisions, timberScoutingRecovery,
+  settleOnDryStep, sleepNearby, stepOffStarterCanopy, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery,
   usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
 import { canopyLanding, configureExploration, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import {
   CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, END_SAVE_PHASES, ExpeditionOwnerDeath, ExpeditionStall,
-  isRewindableFailure, readExpeditionDeath,
+  isRewindableFailure, readExpeditionDeath, retoolOverworldCheckpoint,
 } from './expedition-checkpoint.mjs';
 import { recoverWorkbench } from './expedition-workbench.mjs';
 import { defendCompanion } from './expedition-companion.mjs';
@@ -30,7 +30,8 @@ import { fillExpeditionBuckets, prepareEndCombatKit, prepareFortressCombatKit } 
 import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom } from './expedition-end-entry.mjs';
 import { earnEnderPearls } from './expedition-pearls.mjs';
 import {
-  campOutboundTrail, companionRegroupTrail, groundedScoutingTrail, navigateToStronghold, observedTimberAnchor, restockQuarryWood,
+  campOutboundTrail, companionRegroupTrail, groundedScoutingTrail, lastCompanionSighting,
+  navigateToStronghold, observedTimberAnchor, restockQuarryWood,
   returnToCampWithCompanion, scoutByEye,
 } from './expedition-eye-route.mjs';
 import { COMPANION_WEARABLES, craftLootedIron, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
@@ -188,6 +189,14 @@ function confirmedCompanionDeath(uuid) {
     if (error.code === 'ENOENT') return '';
     throw error;
   });
+}
+
+function confirmReplacement(uuid) {
+  return readFile(join(dirname(statusFile), `companion-replacement-${uuid}`), 'utf8')
+    .then(value => value.trim()).catch(error => {
+      if (error.code === 'ENOENT') return '';
+      throw error;
+    });
 }
 
 async function action(name, args = {}) {
@@ -759,22 +768,30 @@ async function runExpedition(start, stage) {
     try {
       return await playExpedition(start, stage, continued);
     } catch (error) {
-      if (!(error instanceof ExpeditionCompanionDeath)) throw error;
       const checkpoint = expeditionCheckpoint;
+      if (!(error instanceof ExpeditionCompanionDeath)) {
+        const next = await planFieldRecovery(error, checkpoint, stage);
+        if (!next) throw error;
+        ({ start, continued } = next);
+        continue;
+      }
       const fallen = checkpoint.dog;
       companion = undefined;
       companionEmergency = false;
       await narrate('Result', error.message);
       await narrate('Objective', 'Find a safe bed and sleep to meet a replacement Mushroom in this world.');
       const trace = await readFile(join(dirname(statusFile), 'actions.jsonl'), 'utf8');
-      const replacement = await replaceFallenMushroom(action, craft, checkpoint, trace, {
-        report: message => narrate('Decision', message),
-        confirmReplacement: dog => readFile(join(dirname(statusFile), `companion-replacement-${dog}`), 'utf8')
-          .then(value => value.trim()).catch(error => {
-            if (error.code === 'ENOENT') return '';
-            throw error;
-          }),
-      });
+      let replacement;
+      try {
+        replacement = await replaceFallenMushroom(action, craft, checkpoint, trace, {
+          report: message => narrate('Decision', message), confirmReplacement,
+        });
+      } catch (recoveryError) {
+        const next = await planFieldRecovery(recoveryError, checkpoint, stage);
+        if (!next) throw recoveryError;
+        ({ start, continued } = next);
+        continue;
+      }
       const player = await action('observe');
       checkpoint.dog = replacement.uuid;
       checkpoint.fedDog = false;
@@ -795,6 +812,25 @@ async function runExpedition(start, stage) {
       continued = checkpoint;
     }
   }
+}
+
+async function planFieldRecovery(error, checkpoint, stage) {
+  if (stage !== 'expedition' || !checkpoint) return null;
+  // Read the player directly. Companion defense may have interrupted the abandoned route.
+  const start = await playerAction('observe');
+  const next = retoolOverworldCheckpoint(error, checkpoint, start);
+  if (!next) return null;
+  const trace = await readFile(join(dirname(statusFile), 'actions.jsonl'), 'utf8');
+  next.fieldRecovery.lastSight = lastCompanionSighting(trace, checkpoint.dog) ?? next.fieldRecovery.lastSight;
+  companion = undefined;
+  companionEmergency = false;
+  expeditionCheckpoint = next;
+  await action('stop', { closeScreen: true });
+  if (saveProgress) await writeCheckpoint(next);
+  await narrate('Decision', `Change tactics in the same world: ${error.message}. Scout new ground and set up a field camp.`);
+  console.log(JSON.stringify({ at: new Date().toISOString(), action: 'field_recovery_started',
+    dog: checkpoint.dog, ...next.fieldRecovery }));
+  return { start, continued: next };
 }
 
 async function playExpedition(start, stage, continued) {
@@ -1046,6 +1082,13 @@ async function playExpedition(start, stage, continued) {
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
   if (full) expeditionCheckpoint = checkpoint;
+  if (checkpoint.fieldRecovery) {
+    configureExploration({
+      seed: process.env.MUSHROOM_EXPEDITION_SEED ?? '1',
+      attempt: rewindAttempt + checkpoint.fieldRecovery.attempts,
+      failedZones: [...persistedFailedZones, ...checkpoint.fieldRecovery.failedZones],
+    });
+  }
   const productiveQuarry = checkpoint.productiveQuarry;
   assert.ok(checkpoint.portalSite === undefined || (full && blockPosition(checkpoint.portalSite)),
     'Invalid recorded portal site');
@@ -1067,8 +1110,33 @@ async function playExpedition(start, stage, continued) {
     && String(productiveQuarry.trail.at(-1)) === String(productiveQuarry.stairs[0])), 'Invalid productive quarry route');
   await action('set_reflexes', { chargeRanged: false });
   if (checkpoint.phase === 'starter') {
+    if (checkpoint.fieldRecovery) {
+      companion = undefined;
+      const { attempts, lastSight } = checkpoint.fieldRecovery;
+      let player = await action('observe');
+      if (player.inWater) {
+        const openWaterYaw = (attempts * 137.508) % 360 - 180;
+        await narrate('Decision', 'Swim along a steady bearing and keep checking for a shore.');
+        if (!await swimToDryGround(action, player, false, lastSight?.map(Math.floor), { openWaterYaw })) {
+          throw new ExpeditionStall('The current swimming route did not reach a shore');
+        }
+        player = await action('observe');
+      }
+      if (player.onGround && !player.threats?.some(threat => threat.distance <= 8)) {
+        const { x, y, z } = player.position;
+        const nearbySighting = lastSight && Math.hypot(lastSight[0] - x, lastSight[2] - z) <= 32
+          && Math.abs(lastSight[1] - y) <= 6 ? lastSight.map(Math.floor) : undefined;
+        await stepOut(action, player, [[x, y, z].map(Math.floor)], nearbySighting, 'surface');
+        player = await action('observe');
+      }
+      start = player;
+    }
     await narrate('Objective', 'Collect wood and make the starter tools.');
     await gatherStarterTools(start, { chooseTimberRoute: policy.chooseTimberRoute });
+    if (checkpoint.fieldRecovery && start.food <= 12) {
+      await narrate('Objective', 'Find food nearby before taking another long route.');
+      await forageExpeditionMeal(action, { minimum: 2 });
+    }
     const { x, y, z } = (await action('observe')).position;
     checkpoint.timberSite = [x, y, z].map(Math.floor);
     // Take the bed materials before leaving the timber area for sheep.
@@ -1117,9 +1185,16 @@ async function playExpedition(start, stage, continued) {
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
   if (checkpoint.phase === 'adoption') {
-    await narrate('Objective', 'Sleep at camp, meet Mushroom, and feed him.');
-    checkpoint.dog = await adoptAtNight(action, checkpoint.camp, craft);
+    const priorDog = checkpoint.fieldRecovery ? checkpoint.dog : undefined;
+    await narrate('Objective', priorDog
+      ? 'Search and use the new camp bed to reunite with Mushroom or meet an owned replacement.'
+      : 'Sleep at camp, meet Mushroom, and feed him.');
+    checkpoint.dog = await adoptAtNight(action, checkpoint.camp, craft, { priorDog, confirmReplacement });
     companion = checkpoint.dog;
+    if (checkpoint.fieldRecovery) {
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'field_recovery_camp_reached',
+        oldDog: priorDog, dog: companion, bed: checkpoint.camp.bed, attempts: checkpoint.fieldRecovery.attempts }));
+    }
     checkpoint.fedDog = await feedMushroom(checkpoint.dog, checkpoint.camp.bed, stage === 'adoption' ? 120 : 24);
     if (checkpoint.fedDog) checkpoint.lastDogMealAt = (await action('observe')).gameTime;
     checkpoint.phase = 'stone';

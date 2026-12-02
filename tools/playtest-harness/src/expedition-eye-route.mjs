@@ -345,6 +345,18 @@ export function companionRegroupTrail(trace, uuid) {
   return trail;
 }
 
+export function lastCompanionSighting(trace, uuid) {
+  if (!uuid) return undefined;
+  let last;
+  for (const { action, observation } of completeActionRows(trace)) {
+    if (action === 'get_entities') {
+      const dog = observation?.entities?.find(entity => entity.uuid === uuid && entity.health > 0);
+      if (dog?.pos?.length === 3 && dog.pos.every(Number.isFinite)) last = dog.pos;
+    }
+  }
+  return last;
+}
+
 export async function returnToCampWithCompanion(action, uuid, bed, trail = [], {
   report, regroupTrail = [], quarryTrail, optionalDestination,
 } = {}) {
