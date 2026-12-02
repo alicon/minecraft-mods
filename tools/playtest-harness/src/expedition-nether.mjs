@@ -160,7 +160,7 @@ async function feedPortalCompanion(action, { uuid, pos }) {
 }
 
 export async function prepareNetherPortal(action, craft, camp, {
-  companionUuid, chooseRoute, readPortalScent, ruinOnly = false,
+  companionUuid, chooseRoute, readPortalScent, rememberedScent, ruinOnly = false,
 } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
@@ -375,6 +375,10 @@ export async function prepareNetherPortal(action, craft, camp, {
         console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_pool_scout',
           from: here, bearing: destination }));
       }
+    }
+    if (!destination && rememberedScent && attempt < 16) {
+      const remaining = Math.hypot(here[0] - rememberedScent[0], here[2] - rememberedScent[2]);
+      if (remaining > 8 && remaining <= 80) destination = [rememberedScent[0], here[1], rememberedScent[2]];
     }
     visited.push(here);
     if (!destination) {

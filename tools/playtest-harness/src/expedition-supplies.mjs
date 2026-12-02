@@ -28,7 +28,7 @@ import { clearGeneratedCrystals, readCrystalProgress, shootEndCrystal } from './
 import { fightEndDragon, recallAndExitEnd, recallEndCompanion } from './expedition-dragon-fight.mjs';
 import { fillExpeditionBuckets, prepareEndCombatKit, prepareFortressCombatKit } from './expedition-end-kit.mjs';
 import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom } from './expedition-end-entry.mjs';
-import { earnEnderPearls } from './expedition-pearls.mjs';
+import { earnEnderPearls, gatherWarpedForestPearls } from './expedition-pearls.mjs';
 import {
   campOutboundTrail, companionRegroupTrail, groundedScoutingTrail, navigateToStronghold, observedTimberAnchor, restockQuarryWood,
   returnToCampWithCompanion, scoutByEye,
@@ -114,6 +114,7 @@ let session;
 let id = 0;
 let lastPlayer;
 let companion;
+let lastScentSample = -Infinity;
 let checkedCompanionAt = -Infinity;
 let companionEmergency = false;
 let campaignCheckpoint;
@@ -193,6 +194,7 @@ function confirmedCompanionDeath(uuid) {
 async function action(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
   const result = await playerAction(name, args);
+  if (name === 'get_entities' && result?.entities) await rememberSurfaceScent(result.entities);
   if (name === 'observe' && result?.dimension === OVERWORLD && companion
       && ['stone', 'iron'].includes(expeditionCheckpoint?.phase)) {
     const death = await confirmedCompanionDeath(companion);
@@ -201,6 +203,31 @@ async function action(name, args = {}) {
   if (name === 'observe' && companion && await checkCompanion(result)) return playerAction('observe');
   if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);
   return result;
+}
+
+async function rememberSurfaceScent(entities) {
+  if (!expeditionCheckpoint || !companion || lastPlayer?.dimension !== OVERWORLD
+      || lastPlayer.gameTime - lastScentSample < 80
+      || !['adoption', 'stone', 'iron'].includes(expeditionCheckpoint.phase)) return;
+  const dog = entities.find(entity => entity.uuid === companion && entity.health > 8
+    && entity.distance >= 4 && entity.distance <= 14 && !entity.sitting && !entity.sleeping);
+  if (!dog) return;
+  lastScentSample = lastPlayer.gameTime;
+  const active = await Promise.all(['portal', 'village'].map(readScentNotice));
+  const kind = active[0] ? 'portal' : active[1] ? 'village' : undefined;
+  const { x, y, z } = lastPlayer.position;
+  if (!kind || Math.abs(dog.pos[1] - y) > 3) return;
+  const dx = dog.pos[0] - x;
+  const dz = dog.pos[2] - z;
+  const length = Math.hypot(dx, dz);
+  if (length < 4) return;
+  const toward = [x + dx * 52 / length, y, z + dz * 52 / length].map(Math.floor);
+  expeditionCheckpoint.scentBearings ??= {};
+  const previous = expeditionCheckpoint.scentBearings[kind];
+  if (previous && Math.hypot(previous[0] - toward[0], previous[2] - toward[2]) < 12) return;
+  expeditionCheckpoint.scentBearings[kind] = toward;
+  console.log(JSON.stringify({ at: new Date().toISOString(), action: 'remembered_structure_scent',
+    kind, dog: companion, from: [x, y, z].map(Math.floor), toward }));
 }
 
 action.reportStationary = (activity, gameTime) => {
@@ -1055,6 +1082,9 @@ async function playExpedition(start, stage, continued) {
     || (full && blockPosition(checkpoint.portalSite) && blockPosition(checkpoint.earlyPortalOpening)),
   'Invalid archived ruined portal opening');
   assert.ok(checkpoint.timberTrail === undefined || campTrail(checkpoint.timberTrail), 'Invalid recorded timber trail');
+  assert.ok(checkpoint.scentBearings === undefined || (checkpoint.scentBearings
+    && Object.entries(checkpoint.scentBearings).every(([kind, position]) =>
+      ['portal', 'village'].includes(kind) && blockPosition(position))), 'Invalid recorded scent bearings');
   const recordEquipped = async item => {
     checkpoint.equipment ??= [];
     checkpoint.equipment.push(item);
@@ -1615,6 +1645,7 @@ async function playExpedition(start, stage, continued) {
         await narrate('Objective', 'Scout for a ruined portal with Mushroom before mining iron.');
         const ruin = await prepareNetherPortal(action, craft, checkpoint.camp, {
           companionUuid: checkpoint.dog, chooseRoute: policy.choosePortalScoutRoute, readPortalScent, ruinOnly: true,
+          rememberedScent: checkpoint.scentBearings?.portal,
         });
         if (ruin) {
           await stageNetherPortal(action, checkpoint.dog, ruin.frame.landing);
@@ -1654,7 +1685,8 @@ async function playExpedition(start, stage, continued) {
   }
   if (checkpoint.fedDog === false) {
     await narrate('Objective', 'Find a meal for the original Mushroom.');
-    assert.ok(await forageExpeditionMeal(action), 'Could not earn a meal for the original dog');
+    assert.ok(await forageExpeditionMeal(action, { toward: checkpoint.scentBearings?.village }),
+      'Could not earn a meal for the original dog');
     const player = await action('observe');
     const position = [player.position.x, player.position.y, player.position.z].map(Math.floor);
     assert.ok(await feedMushroom(checkpoint.dog, position), 'Could not feed the original dog before finishing');
@@ -1691,6 +1723,7 @@ async function playExpedition(start, stage, continued) {
         companionUuid: checkpoint.dog,
         chooseRoute: policy.choosePortalScoutRoute,
         readPortalScent: full ? readPortalScent : undefined,
+        rememberedScent: checkpoint.scentBearings?.portal,
       });
     };
     if (full && checkpoint.phase === 'iron') {
@@ -1731,7 +1764,14 @@ async function playExpedition(start, stage, continued) {
     await narrate('Objective', huntBlazes
       ? 'Find a fortress, shelter Mushroom, and earn blaze rods for the stronghold supply.'
       : 'Make a dry Nether round trip with Mushroom.');
-    const work = huntBlazes ? exit => bringBlazeRods(checkpoint.dog, exit, powderNeeded) : undefined;
+    const work = huntBlazes ? async exit => {
+      await bringBlazeRods(checkpoint.dog, exit, powderNeeded);
+      if (findStronghold) {
+        await gatherWarpedForestPearls(action, checkpoint.dog, STRONGHOLD_EYES, (kind, observation) => {
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: `nether_pearl_${kind}`, observation }));
+        });
+      }
+    } : undefined;
     await netherRoundTrip(action, checkpoint.dog, hold, preparePortal, start.dimension, work);
     if (huntBlazes) {
       checkpoint.phase = 'nether-returned';

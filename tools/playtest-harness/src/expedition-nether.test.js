@@ -222,6 +222,39 @@ test('a bounded ruin scout returns to the iron route if the ruin cannot be repai
   assert.ok(surveys > 1);
 });
 
+test('portal scouting uses a remembered bearing when no structure is visible', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const sawMove = new Error('Reached the first step along the remembered bearing');
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, food: 20,
+      dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 0.5 } };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_blocks') return { cells: Array.from({ length: 19 }, (_, index) =>
+      ({ x: index - 9, y: 63, z: 0, b: 'minecraft:stone' })) };
+    if (name === 'scan_blocks') return { matches: [] };
+    if (name === 'go_to') {
+      assert.ok(args.pos[0] < 0 && args.pos[1] === 64);
+      throw sawMove;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(prepareNetherPortal(action, () => assert.fail('No known frame'), undefined,
+    { rememberedScent: [-50, 79, 0], chooseRoute: () => assert.fail('The remembered bearing should guide the first step') }),
+  error => error === sawMove);
+});
+
+test('Nether pearl gathering skips a forest on a different elevation', async () => {
+  const { gatherWarpedForestPearls } = await import('./expedition-pearls.mjs');
+  const action = async name => {
+    if (name === 'observe') return { dimension: 'minecraft:the_nether', onGround: true, health: 20, position: { y: 64 } };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:stone_sword', maxDamage: 131, damage: 1, count: 1 }] };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:warped_nylium',
+      positions: Array.from({ length: 12 }, (_, x) => [x, 74, 0]) }] };
+    assert.fail('Scouting must not leave the return landing for this forest');
+  };
+  await gatherWarpedForestPearls(action, 'original', 20);
+});
+
 test('a ruin scout repairs and lights the opening using only recovered chest supplies', async () => {
   const { lightNetherPortal, prepareNetherPortal } = await import('./expedition-nether.mjs');
   const chest = [2, 0, 3];

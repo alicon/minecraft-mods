@@ -15,6 +15,7 @@ final class ExpeditionScentNotice {
 	private static final String NOTICE_PREFIX = "message.mushroom_yorkie.scent_";
 	private static final Map<String, String> NOTICE_FILES = Map.of(
 			"structure.mushroom_yorkie.ruined_portal", "portal-scent-notice",
+			"structure.mushroom_yorkie.village", "village-scent-notice",
 			"structure.mushroom_yorkie.fortress", "fortress-scent-notice"
 	);
 	private final Path status;
