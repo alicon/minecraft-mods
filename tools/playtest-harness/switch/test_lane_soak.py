@@ -1,7 +1,10 @@
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import sys
+import tempfile
 import unittest
 
-from lane_soak import audit
+from lane_soak import audit, run_receipts
 
 
 START = datetime(2026, 12, 2, tzinfo=timezone.utc)
@@ -20,6 +23,16 @@ def case(minute, *, status="passed", local=False, cleanup=True, movement=False):
 
 
 class SwitchSoak(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "Mac evidence directory creation time")
+    def test_pinned_request_timestamp_does_not_count_as_console_time(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            run = root / "supervised-companion-rescue-20200101T000000000000Z-s82509"
+            run.mkdir()
+            dispatched = datetime.fromtimestamp(run.stat().st_birthtime, tz=timezone.utc)
+            [(started, _, _, _)] = list(run_receipts(root))
+            self.assertEqual(started, dispatched)
+
     def test_full_24_hours_can_include_a_reproduced_product_failure(self):
         runs = [case(0, local=True), case(1, status="failed", movement=True)]
         runs.extend(case(minute) for minute in range(2, 24 * 60 + 1))

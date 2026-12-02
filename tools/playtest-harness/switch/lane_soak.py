@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
+import subprocess
 
 TARGET = timedelta(hours=24)
 # Launchd starts a new case every 12 seconds. Allow one missed dispatch.
@@ -34,6 +35,11 @@ def run_receipts(evidence):
         if not stamp:
             continue
         started = datetime.strptime(stamp.group(), "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
+        # Pinned comparisons reserve the run name while queued. The Mac
+        # supervisor creates its evidence directory only when it takes the rig.
+        born = getattr(directory.stat(), "st_birthtime", None)
+        if born is not None:
+            started = max(started, datetime.fromtimestamp(born, tz=timezone.utc))
         try:
             report = json.loads((directory / "lane-result.json").read_text())
             finished = datetime.fromisoformat(report["finished_utc"])
@@ -107,16 +113,34 @@ def audit(receipts, interruptions, now, active_run):
     }
 
 
+def live_run(runtime, now):
+    """Check the observed run against the process currently holding the rig."""
+    try:
+        status = json.loads((runtime / "status.json").read_text())
+        session = json.loads((runtime.parent / "switch-session.json").read_text())
+        run, pid = session["run"], session["pid"]
+        observed = datetime.fromtimestamp(session["observed_at"], tz=timezone.utc)
+        if (status["status"] != "running" or status.get("run") != run or type(pid) is not int
+                or not timedelta(0) <= now - observed <= MAX_HANDOFF):
+            return None
+        holders = subprocess.run(
+            ["/usr/sbin/lsof", "-a", "-p", str(pid), "-F", "p", str(runtime.parent / "switch-input.lock")],
+            capture_output=True, text=True, timeout=3,
+        )
+        return run if f"p{pid}" in holders.stdout.splitlines() else None
+    except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired):
+        return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runtime", type=Path, help="Switch supervisor directory")
     parser.add_argument("evidence", type=Path, help="Switch evidence directory")
-    parser.add_argument("--active-run", help="Current run after verifying the supervisor PID and rig lock")
     args = parser.parse_args()
-    result = audit(
-        list(run_receipts(args.evidence)), list(interruption_log(args.runtime / "supervisor.log")),
-        datetime.now(timezone.utc), args.active_run,
-    )
+    runs = list(run_receipts(args.evidence))
+    interruptions = list(interruption_log(args.runtime / "supervisor.log"))
+    now = datetime.now(timezone.utc)
+    result = audit(runs, interruptions, now, live_run(args.runtime, now))
     print(json.dumps(result, indent=2))
 
 
