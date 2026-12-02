@@ -45,9 +45,9 @@ function average(samples, field) {
 
 function generatedTrip(queue, revision, serial, active) {
   const tuning = queue.tuning ??= { scope: INITIAL_SCOPE, samples: {} };
-  // Keep a longer probe in parallel even while the other lanes calibrate an easier scope.
-  const atScope = active.filter(quest => quest.scope === tuning.scope).length;
-  const longerProbe = atScope >= 2 && !active.some(quest => quest.scope > tuning.scope);
+  // Two workers can cover the current estimate and keep a longer probe in play.
+  const longerProbe = active.some(quest => quest.scope === tuning.scope)
+    && !active.some(quest => quest.scope > tuning.scope);
   const scope = longerProbe ? Math.min(Math.max(tuning.scope + 1, 2), scopes.length - 1) : tuning.scope;
   const recent = tuning.samples[scope] ?? [];
   const prior = recent.some(run => run.outcome === 'passed') ? recent : Object.values(tuning.samples).flat();

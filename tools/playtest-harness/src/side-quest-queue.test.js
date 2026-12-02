@@ -56,7 +56,9 @@ test('measured Survival play scales scope across workers without counting failed
   assert.equal(starter.target_seconds, TARGET_SOLVE_SECONDS);
   assert.ok(starter.timeout_minutes > 60);
   finishQuest(queue, starter.token, 'failed');
-  assert.equal(attempt().stage, 'iron');
+  const nextStarter = attempt();
+  assert.equal(nextStarter.stage, 'iron');
+  finishQuest(queue, nextStarter.token, 'failed');
   const resolve = (quest, outcome, active_seconds) =>
     finishQuest(queue, quest.token, outcome, { elapsed_seconds: active_seconds + 90, active_seconds });
   let probe = attempt();
@@ -89,7 +91,7 @@ test('round-trip calibration stays at the closer scope when adjacent scopes stra
   assert.equal(claimQuest(queue, options, 0).stage, 'iron');
 });
 
-test('the continuous pool keeps a longer probe and varies its natural starting terrain', async () => {
+test('a pair of available workers keeps one longer probe and varies its natural starting terrain', async () => {
   const { emptyQueue, claimQuest, finishQuest } = await import('./side-quest-queue.mjs');
   const queue = emptyQueue();
   const options = { revision: 'natural-site', stages: [], seeds: [], adaptive: true };
@@ -99,6 +101,7 @@ test('the continuous pool keeps a longer probe and varies its natural starting t
   quest = claim();
   finishQuest(queue, quest.token, 'failed', { active_seconds: 180, elapsed_seconds: 180 });
   const roster = [claim(), claim(), claim()];
-  assert.deepEqual(roster.map(q => q.stage), ['stone', 'stone', 'nether']);
+  assert.deepEqual(roster.map(q => q.stage), ['stone', 'nether', 'stone']);
+  assert.equal(roster[1].origin, 'village');
   assert.deepEqual(new Set(roster.map(q => q.origin)), new Set(['village', 'wilderness']));
 });
