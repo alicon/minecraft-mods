@@ -87,6 +87,7 @@ def qa_workspaces(tmp_root):
 
 def reports(tmp_root=Path("/private/tmp")):
     locations = {
+        QA/"mac-java-reports",
         REPO/"build/playtest-reports",
         PROJECT/"minecraft-mods-git/build/playtest-reports",
         PROJECT/"minecraft-mods-bedrock-realm-expedition/build/playtest-reports",
@@ -203,6 +204,38 @@ def preserve_assisted_save(db, report, platform, verified):
                          file_time(closed), dict(verified, title=prior["title"]), prior["milestone"])
 
 
+def assignment_reference(db, key, platform):
+    if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{24}", key):
+        return {}
+    row = db.execute("SELECT 1 FROM records WHERE id=? AND kind='qa-assignment' AND platform=?",
+                     (key, platform)).fetchone()
+    return {"assignment_id": key} if row else {}
+
+
+def import_java_feeding_proof(db, path, platform, at, source):
+    build = read(path / "feeding-fixture-build", 140).split()
+    if (len(build) != 2 or not re.fullmatch(r"[a-f0-9]{40}", build[0])
+            or not re.fullmatch(r"[a-f0-9]{64}", build[1])):
+        return
+    log = tail(path / "game.log")
+    seed = re.search(r"Expedition Survival ready: seed=(-?\d+) world=", log)
+    if not seed or not re.search(r"^stage=feeding$", read(path / "campaign-launch"), re.M):
+        return
+    if "Expedition native feeding passed:" in log and "BUILD SUCCESSFUL" in log:
+        status, body = "passed", "The client verified the chase, the original dog's healing, and exactly one meal used."
+    elif "AssertionError: Feeding fixture never observed Mushroom chasing the sheep" in log and "BUILD FAILED" in log:
+        status, body = "failed", "The feeding fixture never observed Mushroom chasing the sheep."
+    else:
+        return
+    check = "companion-feed.staged-sheep-chase"
+    assignment = assignment_reference(db, read(path / "qa-assignment", 40).strip(), platform)
+    put(db, identity(path.name, check), "evidence", at, platform, "Native Java feeding scenario", body,
+        path.name, source, meta={**assignment, "status": status, "qa_proof": {"scenario": "companion-feed", "check": check,
+        "artifact": build[1], "revision": build[0], "variation": seed[1], "result": status}})
+    store_quest(db, platform, path.name, int(datetime.fromisoformat(at).timestamp()),
+                {"kind":"side", "objective":"Recall and feed Mushroom at camp"})
+
+
 def import_report(db,path):
     log = path/"playtest.log"
     restored = path/"restored-checkpoint.json"
@@ -214,7 +247,10 @@ def import_report(db,path):
         return
     manifests = list(path.glob("campaign-checkpoint-*/restore.json"))
     closed = path / "assisted-save-closed"
-    stamp = "v9:" + modified([log,restored,launch,build,status_file,closed,path/"verification-fixture",*snaps,*manifests])
+    proof_build = path / "feeding-fixture-build"
+    proof_paths = [proof_build, path / "game.log", path / "qa-assignment"] if proof_build.is_file() else []
+    stamp = "v9:" + modified([log,restored,launch,build,status_file,closed,path/"verification-fixture",
+                              *snaps,*manifests,*proof_paths])
     if marked(db,str(path),stamp):
         return
     log_text = tail(log)
@@ -231,6 +267,8 @@ def import_report(db,path):
     final = clean(read(status_file,100)).strip().lower()
     status = final if final in ENDINGS else ("archive" if archived else "evidence")
     source = source_for(platform)
+    if proof_paths:
+        import_java_feeding_proof(db, path, platform, at, source)
     cps = len(manifests)
     recovery = read_json(restored)
     candidates = [recovery] + [read_json(item) for item in manifests[-12:]]
@@ -429,7 +467,7 @@ def import_switch_reports(db):
         if latest is None and report.get("status") not in {"ended","passed","blocked","failed"}:
             continue
         inputs = [path, *(item[1] for item in candidates)]
-        if marked(db, str(path), "v4:"+modified(inputs)):
+        if marked(db, str(path), "v6:"+modified(inputs)):
             continue
         run = path.parent.name
         at = file_time(path)
@@ -453,7 +491,16 @@ def import_switch_reports(db):
             summary = f'Physical Switch test · {clean(result["status"]).capitalize()}. {clean(result["reason"],750)}'
             # Keep the prior result's permalink when separating phases of the same run.
             key = legacy_key if legacy and (title,result_at) == tuple(legacy) else identity(run,"result",result_path.name)
-            put(db,key,"evidence",result_at,platform,title,summary,run,source,meta={"status":result["status"]})
+            metadata = {"status": result["status"], **assignment_reference(db, result.get("assignment_id"), platform)}
+            case, check = result.get("companion_case"), result.get("qa_check")
+            seed, artifact = result.get("variation_seed"), result.get("addon_sha256")
+            if (case == "feed" and check == "companion-feed.one-meal-heals-original-dog"
+                    and type(seed) is int and isinstance(artifact, str) and re.fullmatch(r"[0-9a-f]{64}", artifact)
+                    and result["status"] in {"failed", "passed"} and result.get("original_dog")
+                    and (result["status"] == "failed" or result.get("server_stop_verified"))):
+                metadata["qa_proof"] = {"scenario": "companion-feed", "check": check,
+                                        "variation": str(seed), "artifact": artifact, "result": result["status"]}
+            put(db,key,"evidence",result_at,platform,title,summary,run,source,meta=metadata)
             if result is verdict:
                 at, body = result_at, summary
         if death:
@@ -466,6 +513,23 @@ def import_switch_reports(db):
                     run,source,store_image(image))
         put(db,identity("run",run),"run",at,platform,scenario,body,run,source,
             meta={"status":verdict["status"],"started":began})
+
+def import_background_scenario_reports(db):
+    lane = "Windows · Bedrock server"
+    for path in (QA / "background-bedrock/evidence").glob("*/result.json"):
+        result = read_json(path)
+        if not isinstance(result, dict) or result.get("platform") != lane or result.get("run") != path.parent.name:
+            continue
+        assignment = assignment_reference(db, result.get("assignment_id"), lane)
+        if not assignment or result.get("status") not in {"passed", "failed", "blocked"}:
+            continue
+        at = timestamp(result.get("observed_at"), file_time(path))
+        title = clean(result.get("scenario"), 180)
+        put(db, identity(path.parent.name, "background-scenario"), "evidence", at, "Bedrock server", title,
+            clean(result.get("reason"), 800), path.parent.name, source_for("Bedrock server"),
+            meta={**assignment, "status": result["status"], "seed": result.get("seed"),
+                  "artifact": result.get("bundle_sha256"), "input": "Simulated Bedrock players"})
+
 
 def import_mac_bedrock_reports(db):
     platform = "Mac · Bedrock"
@@ -798,6 +862,7 @@ def main():
         import_workers(db)
         import_switch_reports(db)
         import_mac_bedrock_reports(db)
+        import_background_scenario_reports(db)
         import_lessons(db)
         import_verified_fixes(db)
         db.commit()

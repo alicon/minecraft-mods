@@ -14,6 +14,8 @@ from access_origin import Access
 from audit import QA_HOME, ROOT, SOURCE, bug_counts, connect, decode, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
 from control import ControlError, enqueue, status as control_status
 from incident_queue import incident_queue
+from qa_reports import agent_credit, report_bug, report_fix
+from scenarios import assign_scenario, scenario_assignments, scenario_catalog
 from timeline_data import PLATFORMS, timeline_window
 
 WEB = SOURCE/"web"
@@ -119,6 +121,17 @@ class AuditHTTP(BaseHTTPRequestHandler):
         with connect() as db:
             if route == "api/overview":
                 result = overview(db)
+            elif route in {"api/qa/credit", "api/qa/scenarios", "api/qa/assignments"}:
+                try:
+                    if route.endswith("credit"):
+                        result = agent_credit(db, fields.get("agent"))
+                    elif route.endswith("assignments"):
+                        result = scenario_assignments(db, fields.get("platform"))
+                    else:
+                        result = scenario_catalog(fields.get("platform", ""), fields.get("seed"), fields.get("scenario"))
+                except ValueError as error:
+                    self.json({"error": str(error)}, 400)
+                    return
             elif route == "api/incidents":
                 result = incident_queue(db)
             elif route == "api/timeline":
@@ -156,6 +169,9 @@ class AuditHTTP(BaseHTTPRequestHandler):
         if route == "api/control/actions":
             self.control_action()
             return
+        if route in {"api/qa/bugs", "api/qa/fixes", "api/qa/assignments"}:
+            self.qa_report(route)
+            return
         if route not in {"api/feedback","api/feedback/resolve"}:
             if route is not None:
                 self.json({"error":"Route unavailable"},404)
@@ -178,6 +194,24 @@ class AuditHTTP(BaseHTTPRequestHandler):
             self.json({"error":str(error)},400)
             return
         self.json(result,201)
+
+    def qa_report(self, route):
+        if self.headers.get_content_type() != "application/json" or self.headers.get("X-Multiverse") != "qa":
+            self.json({"error": "Invalid QA submission headers."}, 400)
+            return
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 12000:
+                raise ValueError("Invalid QA submission size.")
+            data = json.loads(self.rfile.read(size))
+            with connect() as db:
+                handler = {"api/qa/bugs": report_bug, "api/qa/fixes": report_fix,
+                           "api/qa/assignments": assign_scenario}[route]
+                result = handler(db, data)
+        except (ValueError, TypeError) as error:
+            self.json({"error": str(error)}, 400)
+            return
+        self.json(result)
 
     def control_action(self):
         origin = self.server.cloudflare
