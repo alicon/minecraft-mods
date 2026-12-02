@@ -312,18 +312,31 @@ def latest_mac_report(root):
     return max(reports, key=lambda entry: entry[0], default=(0, None))[1]
 
 
+def mac_java_commands():
+    processes = subprocess.run(["/usr/bin/pgrep", "-x", "java"], text=True, capture_output=True, timeout=5)
+    if processes.returncode == 1:
+        return []
+    processes.check_returncode()
+    pids = ",".join(processes.stdout.split())
+    details = subprocess.run(["/bin/ps", "-ww", "-p", pids, "-o", "state=,command="],
+                             text=True, capture_output=True, timeout=5)
+    if details.returncode == 1 and not details.stdout.strip() and not details.stderr.strip():
+        return []  # All selected processes exited before ps read them.
+    details.check_returncode()
+    return details.stdout.splitlines()
+
+
 def mac_clients(sampled):
-    output = subprocess.run(["/bin/ps","-ww","-axo","state=,command="],text=True,
-                            capture_output=True,timeout=5,check=True).stdout
+    commands = mac_java_commands()
     roots = defaultdict(set)
-    for line in output.splitlines():
+    for line in commands:
         if not re.match(r"^\s*[A-Z][^ ]*\s+/.+?/bin/java\s",line) or "-Dmushroom.expedition.survivalTest=true" not in line:
             continue
         if match := re.search(r"-Dfabric.dli.config=(.+?)/\.gradle/loom-cache/",line):
             root = Path(match[1])
             if root.is_absolute():
                 roots[root].add(line.split()[0][0])
-    results = assisted_java_client(output.splitlines(), sampled)
+    results = assisted_java_client(commands, sampled)
     for root, states in roots.items():
         report = latest_mac_report(root)
         if report is None:

@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from audit import SCHEMA, bug_counts, connect, detail, identity, put, records
 from datetime import datetime, timezone
@@ -22,6 +22,19 @@ SWITCH = "Switch · Bedrock"
 
 
 class TimelineTest(unittest.TestCase):
+    def test_mac_sampler_reads_command_lines_only_for_java_processes(self):
+        with patch("telemetry.subprocess.run") as process:
+            process.side_effect = [
+                subprocess.CompletedProcess([], 0, stdout="123\n456\n", stderr=""),
+                subprocess.CompletedProcess([], 0, stdout="S /opt/jdk/bin/java GradleDaemon\n", stderr=""),
+            ]
+            self.assertEqual(mac_clients(NOW), ({}, True))
+            self.assertEqual(process.call_args_list, [
+                call(["/usr/bin/pgrep", "-x", "java"], text=True, capture_output=True, timeout=5),
+                call(["/bin/ps", "-ww", "-p", "123,456", "-o", "state=,command="],
+                     text=True, capture_output=True, timeout=5),
+            ])
+
     def test_git_import_uses_github_when_the_background_checkout_times_out(self):
         from ingest import import_git
 
@@ -146,8 +159,7 @@ class TimelineTest(unittest.TestCase):
             (sibling / "source-root").write_text(str(root.with_name("another-checkout")))
             (sibling / "start").touch()
             line = f"S /test/jdk/bin/java -Dmushroom.expedition.survivalTest=true -Dfabric.dli.config={root}/.gradle/loom-cache/test"
-            with patch("telemetry.QA_HOME", home), patch("telemetry.subprocess.run") as ps:
-                ps.return_value.stdout = line
+            with patch("telemetry.QA_HOME", home), patch("telemetry.mac_java_commands", return_value=[line]):
                 runs, complete = mac_clients(NOW)
             self.assertTrue(complete)
             self.assertEqual(list(runs), [report.name])
@@ -786,9 +798,8 @@ class TimelineTest(unittest.TestCase):
                 f"S /opt/jdk/bin/java -Dfabric.dli.main=net.fabricmc.loader.impl.launch.knot.KnotClient --gameDir {active_ws / 'profile'} --quickPlaySingleplayer Codex\n"
                 f"T /opt/jdk/bin/java -Dfabric.dli.main=net.fabricmc.loader.impl.launch.knot.KnotClient --gameDir {paused_ws / 'profile'} --quickPlaySingleplayer Codex\n"
             )
-            with patch("telemetry.subprocess.run") as ps_mock, \
+            with patch("telemetry.mac_java_commands", return_value=ps_out.splitlines()), \
                     patch("telemetry.QA_HOME", root / "empty-qa"):
-                ps_mock.return_value.stdout = ps_out
                 runs, complete = mac_clients(NOW)
             self.assertTrue(complete)
             self.assertIn("issue158-ranged-loot-restore.wKj9PIoh", runs)
@@ -808,11 +819,9 @@ class TimelineTest(unittest.TestCase):
             (newer / "start").touch()
             os.utime(older / "status", (NOW - 10, NOW - 10))
             os.utime(newer / "start", (NOW, NOW))
-            with patch("telemetry.subprocess.run") as ps_mock, patch("telemetry.QA_HOME", root):
-                ps_mock.return_value.stdout = (
-                    f"S /opt/jdk/bin/java -Dmushroom.expedition.survivalTest=true "
-                    f"-Dfabric.dli.config={root}/.gradle/loom-cache/launch.cfg KnotClient\n"
-                )
+            line = (f"S /opt/jdk/bin/java -Dmushroom.expedition.survivalTest=true "
+                    f"-Dfabric.dli.config={root}/.gradle/loom-cache/launch.cfg KnotClient")
+            with patch("telemetry.mac_java_commands", return_value=[line]), patch("telemetry.QA_HOME", root):
                 runs, complete = mac_clients(NOW)
         self.assertTrue(complete)
         self.assertEqual(list(runs), [newer.name])
