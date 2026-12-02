@@ -11,7 +11,7 @@ from unittest.mock import Mock, call, patch
 
 from PIL import Image, ImageDraw
 
-from lane_companion import aim_at_mushroom, check_feed, use_on_mushroom, verify_stay, walk
+from lane_companion import aim_at_mushroom, check_feed, mushroom_angles, use_on_mushroom, verify_stay, walk
 from lane_lan import ServiceNotReady, advertised_proxy, focused_causeway, join_companion_world, starting_bank
 from lane_recovery import (
     RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
@@ -182,6 +182,29 @@ class SwitchSupervisor(unittest.TestCase):
         runner = Mock()
         self.assertEqual(aim_at_mushroom(runner, start, Mock(side_effect=samples), Mock()), aimed)
         self.assertEqual(runner.control.press.call_count, 16)
+
+    @patch("lane_companion.time.sleep")
+    def test_calibrated_turn_holds_aim_on_a_seated_mushroom(self, settle):
+        pose = {"x": 23.8, "y": -83.5}
+        start = {"tick": 9046, "dog": "original", "aim": None, "rotation": pose.copy(),
+                 "head": {"x": 14.54, "y": 106.52, "z": 268.61},
+                 "dogPosition": {"x": 16.64, "y": 105, "z": 268.5}}
+        yaw, pitch = mushroom_angles(start)
+        runner = Mock()
+
+        def press(action, *, duration):
+            axis = "y" if action in ("look-left", "look-right") else "x"
+            pose[axis] += duration * (120 if action in ("look-right", "look-down") else -120)
+
+        def sample(tick):
+            aimed = abs(pose["y"] - yaw) <= 7 and abs(pose["x"] - pitch) <= 11
+            return {**start, "tick": tick + 5, "rotation": pose.copy(), "aim": "original" if aimed else None}
+
+        runner.control.press.side_effect = press
+        aimed = aim_at_mushroom(runner, start, sample, Mock())
+        self.assertEqual(aimed["aim"], "original")
+        self.assertLessEqual(runner.control.press.call_count, 3)
+        self.assertEqual(settle.call_count, runner.control.press.call_count)
 
     @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6, 10, 11])
     @patch("lane_companion.aim_at_mushroom")

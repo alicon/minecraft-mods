@@ -10,6 +10,7 @@ from realm_smoke import Blocked
 
 
 LOOK_YAW_DEGREES_PER_SECOND = 175
+LOOK_PITCH_DEGREES_PER_SECOND = 160
 
 
 def separation(first, second):
@@ -55,11 +56,12 @@ def aim_at_mushroom(runner, state, sample, check_pause):
         turn = (yaw - state["rotation"]["y"] + 180) % 360 - 180
         tilt = pitch - state["rotation"]["x"]
         if abs(turn) > abs(tilt):
-            direction, degrees = ("look-right" if turn > 0 else "look-left"), abs(turn)
+            turn_horizontally(runner, turn)
         else:
-            direction, degrees = ("look-down" if tilt > 0 else "look-up"), abs(tilt)
-        duration = max(.07, min(.45, degrees / 34))
-        runner.control.press(direction, duration=duration)
+            runner.control.press("look-down" if tilt > 0 else "look-up",
+                                 duration=max(.06, min(.40, abs(tilt) / LOOK_PITCH_DEGREES_PER_SECOND)))
+        # The probe logs every five ticks. Let the pulse settle before using its ray.
+        time.sleep(.12)
         state = sample(state["tick"])
     raise Blocked("The controller could not aim at the original Mushroom.")
 
@@ -71,7 +73,7 @@ def center_release_aim(runner, state, sample, check_pause):
         return state
     check_pause()
     runner.control.press("look-down" if tilt > 0 else "look-up",
-                         duration=max(.06, min(.14, abs(tilt) / 160)))
+                         duration=max(.06, min(.14, abs(tilt) / LOOK_PITCH_DEGREES_PER_SECOND)))
     return sample(state["tick"])
 
 
