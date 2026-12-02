@@ -6,7 +6,7 @@ import os
 import sqlite3
 import time
 
-from control import APPLICATION_PAUSE, ControlError, REQUEST_ID
+from control import APPLICATION_PAUSE, ControlError, REQUEST_ID, read_state
 
 POLICY = 'disposable-qa-v1'
 MISSION = 'Find gameplay defects and verify improvements to the Mushroom QA harness.'
@@ -156,7 +156,7 @@ def list_jobs(home, now=None):
     with ledger(home) as db:
         rows = db.execute('SELECT * FROM jobs ORDER BY created DESC LIMIT 20').fetchall()
         return {'mission': MISSION, 'policy_version': POLICY, 'platforms': PLATFORMS, 'scenarios': SCENARIOS,
-                'jobs': [describe(db, row, now) for row in rows]}
+                'jobs': [describe(db, row, now) for row in rows], 'repairs': repair_evidence(home)}
 
 
 def edit(home, data, now=None):
@@ -322,3 +322,36 @@ def apply_budget(home, scope, grant_id, now):
         integer(scope['max_attempts'], scope['previous'] + 1, 12, 'Approved attempt limit')
         record(db, key, now, 'budget_raised', {**scope, 'approval_id': grant_id}, event_id)
         return 'applied'
+
+
+def repair_evidence(home):
+    """Read bounded native comparisons from the workers that own promotion."""
+    java = home / 'meta-supervisor/native-evaluations'
+    server = home / 'background-bedrock/canaries'
+    switch = home / 'switch-supervisor'
+    paths = sorted(java.glob('*/evaluation.json'))[-20:]
+    paths += sorted(server.glob('*/result.json'))[-20:]
+    paths.append(switch / 'rescue-controller-release.json')
+    evaluations = []
+    for path in paths:
+        data = read_state(path)
+        if not data:
+            continue
+        trials = {}
+        for key in ('results', 'trials', 'windows_trials'):
+            group = data.get(key)
+            if not isinstance(group, dict):
+                continue
+            for label, trial in group.items():
+                if isinstance(trial, dict):
+                    trials[f'Windows {label}' if key == 'windows_trials' else label] = {
+                        name: trial[name] for name in ('outcome', 'run', 'seed', 'report', 'assertion')
+                        if name in trial
+                    }
+        evaluations.append({
+            'state': data.get('state'), 'recipe': data.get('recipe') or data.get('version'),
+            'source_run': data.get('failure_run') or data.get('source_run') or data.get('trigger'),
+            'baseline': data.get('baseline'), 'candidate': data.get('candidate'),
+            'reason': data.get('reason'), 'trials': trials, 'record': str(path.relative_to(home)),
+        })
+    return evaluations

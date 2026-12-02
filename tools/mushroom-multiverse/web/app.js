@@ -15,7 +15,7 @@ const views = {
 };
 const kinds = {run:"Run",event:"Milestone / action",failure:"Failure / stall",rewind:"Rewind",screenshot:"Screenshot",
   evidence:"Evidence",harness:"Harness change",guidance:"Hourly review",lesson:"Lesson",bugfix:"🐛 Bug fix"};
-const state = {view:"overview",q:"",kind:"",platform:"",run:"",order:"newest",offset:0,record:null,request:0};
+const state = {view:"overview",job:"",q:"",kind:"",platform:"",run:"",order:"newest",offset:0,record:null,request:0};
 let stats, swimlanes, incidentQueue;
 
 function el(tag, attributes = {}, ...children) {
@@ -61,7 +61,7 @@ async function api(path, data) {
   return value;
 }
 function navigate(view, filters = {}) {
-  Object.assign(state,{view,q:"",kind:views[view][1],platform:"",run:"",order:view==="harness"?"oldest":"newest",offset:0},filters);
+  Object.assign(state,{view,job:"",q:"",kind:views[view][1],platform:"",run:"",order:view==="harness"?"oldest":"newest",offset:0},filters);
   search.value = state.q;
   history.pushState(null,"","#"+view);
   render();
@@ -141,7 +141,7 @@ function jobsView(snapshot) {
     el("select",{name,multiple:"",required:"",size:Math.min(values.length,4)},
       values.map(value=>el("option",{value},value))));
   let pending;
-  const form=snapshot.can_manage&&el("form",{class:"lane",onsubmit:async event=>{
+  const form=snapshot.can_manage&&!snapshot.focused&&el("form",{class:"lane",onsubmit:async event=>{
     event.preventDefault();
     const data=new FormData(event.currentTarget);
     const plan={objective:data.get("objective"),platforms:data.getAll("platforms"),scenarios:data.getAll("scenarios")};
@@ -181,7 +181,7 @@ function jobsView(snapshot) {
     return el("article",{class:"lane"},
       el("h3",{},plan.objective),
       el("p",{},pretty(job.state),job.priority_active?` · Priority until ${date(job.priority_until*1000)}`:""),
-      el("small",{},`${job.id} · ${plan.policy_version}`),
+      el("small",{},el("a",{href:"#job-"+job.id},job.id)," · ",plan.policy_version),
       el("p",{},plan.platforms.join(", ")," · ",plan.scenarios.join(", ")),
       el("p",{},`${use.attempts}/${job.effective_max_attempts} attempts · ${use.passed}/${plan.required_passes} passes · ${use.runner_seconds}s recorded runner time · ${use.verified_gameplay_seconds}s verified play · ${use.longest_verified_play_seconds}s longest verified span`),
       el("p",{},job.next_action," Deadline ",date(job.deadline*1000),"."),
@@ -190,14 +190,28 @@ function jobsView(snapshot) {
         expiry,button("Set priority",()=>{if(expiry.reportValidity())change("prioritize",Number(expiry.value))},"secondary")),
       job.attempts.length>0&&el("details",{},el("summary",{},"Native attempts"),
         el("ul",{},job.attempts.map(attempt=>el("li",{},attempt.scenario," · ",pretty(attempt.state)," · ",attempt.run,
-          attempt.evidence&&el("p",{},attempt.evidence.reason," · ",attempt.evidence.route," · ",attempt.evidence.input),
+          attempt.evidence&&el("p",{},attempt.evidence.reason),
+          attempt.evidence&&el("dl",{class:"runner-details"},
+            Object.entries({"Platform":attempt.platform,"Client":attempt.evidence.client_version||attempt.evidence.observed_client_version,
+              "Build":attempt.evidence.revision||attempt.evidence.addon_sha256||attempt.evidence.config_sha256,
+              "Save":attempt.evidence.save_lineage||attempt.evidence.world,"Input":attempt.evidence.input,
+              "Join route":attempt.evidence.route,"Receipt SHA-256":attempt.evidence.sha256})
+              .filter(([,value])=>value).flatMap(([label,value])=>[el("dt",{},label),el("dd",{},value)])),
           attempt.evidence&&el("code",{},attempt.evidence.path))))),
       el("details",{},el("summary",{},"Decisions"),
         el("ol",{},job.events.map(event=>el("li",{},el("strong",{},pretty(event.kind)),
           " · ",date(event.at*1000),event.kind!=="accepted"&&el("pre",{},JSON.stringify(event.detail,null,2)))))));
   });
+  const repairs=snapshot.repairs?.map(repair=>el("li",{},
+    el("strong",{},repair.recipe," · ",pretty(repair.state)),
+    repair.source_run&&el("p",{},"Source run ",repair.source_run),
+    repair.reason&&el("p",{},repair.reason),
+    el("code",{},repair.record),
+    Object.keys(repair.trials).length>0&&el("ul",{},Object.entries(repair.trials).map(([name,trial])=>
+      el("li",{},name," · ",pretty(trial.outcome),trial.run?" · "+trial.run:"")))));
   return [el("div",{class:"heading-row"},el("h2",{},"QA jobs"),button("Refresh",render,"secondary")),
-    el("p",{},snapshot.mission),form,message,...jobs];
+    snapshot.mission&&el("p",{},snapshot.mission),snapshot.focused&&el("a",{href:"#jobs"},"All QA jobs"),form,message,...jobs,
+    repairs?.length>0&&el("details",{class:"lane"},el("summary",{},"Native harness comparisons"),el("ul",{},repairs))];
 }
 
 function controlView(snapshot) {
@@ -267,9 +281,10 @@ async function render() {
     swimlanes?.dispose();
     swimlanes=null;
     if (state.view==="jobs"&&!state.q) {
-      const snapshot=await api("qa/jobs");
+      const snapshot=await api("qa/jobs"+(state.job?"?"+new URLSearchParams({id:state.job}):""));
       if (request!==state.request) return;
-      content.replaceChildren(...jobsView(snapshot).filter(Boolean));
+      const view=state.job?{jobs:[snapshot],focused:true,can_manage:snapshot.can_manage}:snapshot;
+      content.replaceChildren(...jobsView(view).filter(Boolean));
       return;
     }
     if (state.view==="approvals"&&!state.q) {
@@ -562,7 +577,8 @@ function restoreHash() {
   const hash=location.hash.slice(1);
   if (hash.startsWith("record-")) { showRecord(hash.slice(7));return; }
   if(dialog.open) dialog.close();
-  Object.assign(state,{view:views[hash]?hash:"timeline",q:"",platform:"",kind:views[hash]?.[1]||"",run:"",order:hash==="harness"?"oldest":"newest",offset:0});
+  const job=/^job-([A-Za-z0-9_-]{1,80})$/.exec(hash)?.[1]||"";
+  Object.assign(state,{view:job?"jobs":views[hash]?hash:"timeline",job,q:"",platform:"",kind:views[hash]?.[1]||"",run:"",order:hash==="harness"?"oldest":"newest",offset:0});
   search.value="";
   render();
 }

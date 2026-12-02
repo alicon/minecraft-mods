@@ -7,6 +7,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -65,7 +66,10 @@ def start_client(checkout, log, env, lease, owner=False):
 def terminate(process):
     if process.poll() is not None:
         return
-    os.killpg(process.pid, signal.SIGTERM)
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
     try:
         process.wait(timeout=12)
     except subprocess.TimeoutExpired:
@@ -108,6 +112,22 @@ def run_clients(root, config, lease):
     finally:
         for process in reversed(children):
             terminate(process)
+
+
+def preserve_client_evidence(root, config, started_at):
+    evidence = {}
+    for role in ('guest', 'owner'):
+        paths = [root / f'{role}.log']
+        screenshots = Path(config[f'{role}_checkout']) / (
+            'mods/mushroom-the-yorkie/build/run/clientGameTest/screenshots')
+        for image in screenshots.glob('*daycare*.png'):
+            if image.stat().st_mtime < started_at:
+                continue
+            destination = root / f'{role}-{image.name}'
+            shutil.copyfile(image, destination)
+            paths.append(destination)
+        evidence[role] = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths if path.is_file()}
+    return evidence
 
 
 def read_receipt(root, run, job, scenario):
@@ -169,6 +189,7 @@ def tick(home):
         directory = root / attempt['run']
         directory.mkdir(mode=0o700)
         started = time.monotonic()
+        started_at = time.time()
         status_name, reason, proof = run_clients(directory, config, lease)
         write_json(directory / 'receipt.json', {
             **attempt, **proof, 'status': status_name, 'reason': reason, 'disposable': True,
@@ -177,6 +198,7 @@ def tick(home):
             'route': 'Two separate Java clients on a loopback dedicated test server',
             'save_lineage': attempt['run'], 'elapsed_seconds': round(time.monotonic() - started, 2),
             'guest_log': str(directory / 'guest.log'), 'owner_log': str(directory / 'owner.log'),
+            'client_evidence': preserve_client_evidence(directory, config, started_at),
         })
         recover()
         status(status_name, reason)
