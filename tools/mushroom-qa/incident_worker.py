@@ -138,6 +138,13 @@ def software_probe(home, item):
     return {}
 
 
+def model_json(output):
+    text = output.strip()
+    if text.startswith('```'):
+        text = '\n'.join(text.splitlines()[1:-1])
+    return json.loads(text)
+
+
 def assess(home, item, replay_result, *, activity=None, probe=None, prior=None):
     evidence = {'platform': item['platform'], 'kind': item['kind'], 'scenario': item['scenario'],
                 'attempts': item['attempts'], 'history': item['history'][-3:], 'replay': replay_result}
@@ -172,10 +179,7 @@ def assess(home, item, replay_result, *, activity=None, probe=None, prior=None):
                     break
     provider, output = advise(home / 'meta-supervisor', 'incident', prompt, timeout=125, images=images,
                               on_event=activity.provider_event if activity else None)
-    text = output.strip()
-    if text.startswith('```'):
-        text = '\n'.join(text.splitlines()[1:-1])
-    plan = json.loads(text)
+    plan = model_json(output)
     if not isinstance(plan, dict) or plan.get('action') not in ('retry_native', 'investigate'):
         raise ValueError('Invalid Astra incident action')
     fields = {}
@@ -231,7 +235,9 @@ def queue_windows_reproduction(home, item):
 
 def try_candidate(home, item, plan, path, *, activity=None, probe=None):
     """Give Sol a full worktree; let the coordinator verify and package the patch."""
-    log = activity.log if activity else lambda _message: None
+    def log(message):
+        if activity:
+            activity.log(message, owner='QA worker', stage='Verifying the candidate')
     excerpt = PRIVATE.sub('[local detail]', json.dumps(item['history'][-2:], ensure_ascii=False))
     prompt = (
         'Implement a focused candidate for this Minecraft QA incident in the supplied disposable repository worktree. '
@@ -253,7 +259,9 @@ def try_candidate(home, item, plan, path, *, activity=None, probe=None):
         argv = [cli, 'exec', '--ignore-user-config', '--ephemeral', '-C', str(checkout), '-s', 'workspace-write',
                 '-c', 'sandbox_workspace_write.network_access=false', '-m', model, '-o', str(output), '-']
         if activity:
-            activity.log('Starting the implementation agent in the isolated checkout')
+            owner = 'Sol' if model.endswith('-sol') else 'Implementation agent'
+            activity.log('Starting the implementation agent in the isolated checkout',
+                         owner=owner, stage='Implementing a candidate')
             argv.insert(2, '--json')
             _, error = run_provider(argv, output, False, prompt, checkout, 220, on_event=activity.provider_event)
         else:
@@ -281,7 +289,7 @@ def review_candidate(home, path, candidate, activity):
         + json.dumps(handoff, ensure_ascii=False) + '\n' + evidence
     )
     _, output = advise(home / 'meta-supervisor', 'incident', prompt, timeout=100, on_event=activity.provider_event)
-    review = json.loads(output)
+    review = model_json(output)
     if not isinstance(review, dict) or review.get('decision') not in {'needs_changes', 'ready_for_native'}:
         raise ValueError('Invalid candidate review decision')
     fields = {}
@@ -371,6 +379,12 @@ def follow_up(home, meta, snapshot, item, shape, path, now, reviewer, activity, 
             activity.log('Independent candidate review is still queued')
         review = candidate['handoff'].get('review', {})
         if review.get('decision') == 'needs_changes':
+            if not previous.get('revision_attempts'):
+                plan = dict(previous.get('review', {}), action='investigate', required_changes=review['reason'])
+                activity.log('Returning the requested changes to the implementation agent', owner='QA worker')
+                process_incident(home, meta, snapshot, item, shape, plan, path, now, reviewer, activity,
+                                 probe=previous.get('probe'), revision_attempts=1)
+                return
             previous['next_action'] = 'Revise the proposed patch. ' + review['reason']
         elif review.get('decision') == 'ready_for_native':
             previous['next_action'] = 'Stage the exact candidate for native verification. ' + review['native_check']
@@ -392,12 +406,14 @@ def follow_up(home, meta, snapshot, item, shape, path, now, reviewer, activity, 
 
 
 def process_incident(home, meta, snapshot, item, shape, existing_plan, path, now, reviewer, activity,
-                     *, prior=None, probe=None):
+                     *, prior=None, probe=None, revision_attempts=0):
     activity.log('Claimed the incident and replaying recorded failures', owner='QA worker', stage='Replaying evidence')
     recovery = native_recovery(item, snapshot, now)
     result = {'shape': shape, 'started_at': int(now), 'state': 'reviewing', 'owner': 'Astra',
               'next_action': 'Reviewing the failed transition', 'recovery': recovery,
               'retry_at': int(now) + MAX_REVIEW_RETRY}
+    if revision_attempts:
+        result['revision_attempts'] = revision_attempts
     probe = software_probe(home, item) if probe is None else probe
     if probe:
         result['probe'] = probe

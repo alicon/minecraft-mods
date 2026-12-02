@@ -247,3 +247,14 @@ class IncidentsTest(unittest.TestCase):
             self.assertIn(str(product / 'care.mjs'), receipt.with_suffix('.patch').read_text())
             git(repo, 'bundle', 'verify', str(receipt.with_suffix('.bundle')))
             self.assertEqual((repo / product / 'care.mjs').read_text(), 'export const aligned = false;\n')
+            activity = incident_worker.Activity(receipt, NOW)
+            verdict = {'decision': 'ready_for_native', 'reason': 'The focused check distinguishes the two anchors.',
+                       'native_check': 'Reopen a disposable Bedrock world and observe the doghouse mattress.'}
+            with patch.object(incident_worker, 'advise', return_value=('codex-guidance', json.dumps(verdict))) as reviewer:
+                incident_worker.review_candidate(home, receipt, result, activity)
+                incident_worker.review_candidate(home, receipt, result, activity)
+                reviewer.assert_called_once()
+                self.assertEqual(reviewer.call_args.args[1], 'incident')
+            reviewed = json.loads(receipt.with_suffix('.pr.json').read_text())
+            self.assertEqual(reviewed['review'], verdict)
+            self.assertEqual(reviewed['native_verification'], 'pending')

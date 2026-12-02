@@ -75,6 +75,12 @@ def incident_queue(db, home=QA_HOME, now=None):
         elif state == "candidate_ready":
             group, label = "queued", "Candidate needs a gameplay retest"
             next_actor = "QA worker and " + item["platform"] + " runner"
+            if handoff := item.get("candidate_handoff"):
+                decision = (handoff.get("review") or {}).get("decision")
+                if not decision:
+                    label, next_actor = "Independent candidate review queued", "Astra"
+                elif decision == "needs_changes":
+                    label, next_actor = "Candidate changes requested", "QA worker"
         elif state == "verifying":
             group, label = "queued", "Gameplay verification queued"
             next_actor = item["platform"] + " runner"
