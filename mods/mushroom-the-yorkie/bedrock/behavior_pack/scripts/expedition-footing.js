@@ -72,6 +72,43 @@ export function dryTrailRecovery(dimension, location, handlerLocation) {
     .sort((a, b) => distanceSquared(a, handlerLocation) - distanceSquared(b, handlerLocation))[0];
 }
 
+export function dryCausewayEntrance(dimension, location, handler, { dx, dz }) {
+  const center = point => ({
+    x: Math.floor(point.x) + 0.5, y: Math.floor(point.y), z: Math.floor(point.z) + 0.5,
+  });
+  const start = center(location);
+  const target = center(handler);
+  const along = dx ? "x" : "z";
+  const across = dx ? "z" : "x";
+  const direction = dx || dz;
+  const remaining = (target[along] - start[along]) * direction;
+  if (start.y !== target.y || remaining < 2 || remaining > 12
+    || !dryCampFooting(dimension, start) || !dryCampFooting(dimension, target)) return [];
+  if (!isWaterStep(dimension, { ...start, [along]: start[along] + direction })) return [];
+  const lateral = Math.sign(target[across] - start[across]);
+  const path = [];
+  const width = Math.min(4, Math.abs(target[across] - start[across]));
+  for (let offset = 1; offset <= width; offset++) {
+    const entrance = { ...start, [across]: start[across] + offset * lateral };
+    if (!dryCampFooting(dimension, entrance)) break;
+    path.push(entrance);
+    let connected = true;
+    for (let step = 1; step <= remaining; step++) {
+      if (!dryCampFooting(dimension, { ...entrance, [along]: entrance[along] + step * direction })) {
+        connected = false;
+        break;
+      }
+    }
+    if (connected) return [...path, { ...entrance, [along]: entrance[along] + direction }];
+  }
+  return [];
+}
+
+function isWaterStep(dimension, point) {
+  const isWater = block => block?.typeId === "minecraft:water" || block?.typeId === "minecraft:flowing_water";
+  return isWater(blockAt(dimension, point)) || isWater(blockAt(dimension, { ...point, y: point.y - 1 }));
+}
+
 export function findRetreat(dimension, location, camp, clouds, attacker) {
   const start = { x: Math.floor(location.x) + 0.5, y: Math.floor(location.y), z: Math.floor(location.z) + 0.5 };
   const isRefuge = point => isRetreatRefuge(dimension, clouds, attacker, point);

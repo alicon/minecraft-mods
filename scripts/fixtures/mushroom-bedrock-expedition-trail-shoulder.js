@@ -44,6 +44,28 @@ async function verifyNearbyWaterEdge(fill, dog, owner) {
   console.warn("MUSHROOM_EXPEDITION_WATER_EDGE_RESUME_PASS " + dog.id);
 }
 
+async function verifyWestboundEntrance(fill, dog, owner) {
+  fill(6, 3, 9, 13, "minecraft:water");
+  fill(6, 8, 9, 9);
+  // Reopen the dry trail hold at the off-axis east-bank footing captured on Switch.
+  dog.teleport(at(10.93, 5.9));
+  owner.teleport(at(4.02, 8.5));
+  dog.triggerEvent("mushroom_yorkie:home_trail");
+  for (let tick = 0; tick < 180; tick++) {
+    if (dog.location.y < START.y - 0.02 || dog.isInWater) {
+      throw new Error("Mushroom left the dry westbound route: " + JSON.stringify(dog.location));
+    }
+    if (dog.location.x < at(6, 0).x) {
+      console.warn("MUSHROOM_EXPEDITION_WESTBOUND_ENTRANCE_PASS " + dog.id);
+      return;
+    }
+    await system.waitTicks(1);
+  }
+  throw new Error("Mushroom stayed on the wrong bank beside the westbound entrance: " + JSON.stringify({
+    position: dog.location, home: dog.getProperty(HOME),
+  }));
+}
+
 world.afterEvents.worldLoad.subscribe(async () => {
   try {
     const dimension = world.getDimension("overworld");
@@ -78,6 +100,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
     await waitFor(dog, () => dog.getProperty(HOME) === "idle" && dog.location.x >= at(9.5, 8.5).x,
       "Mushroom did not take the supported trail after the drop was filled", 120);
     await verifyNearbyWaterEdge(fill, dog, owner);
+    await verifyWestboundEntrance(fill, dog, owner);
     if (dog.id !== id || dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId !== owner.id
       || dog.getComponent("minecraft:health")?.currentValue <= 0) {
       throw new Error("The original living dog or owner record changed on the trail");
