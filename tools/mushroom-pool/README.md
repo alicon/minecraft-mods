@@ -26,10 +26,11 @@ on a launch. Confirm the native report reached `ready` before counting it.
 The pool runs the Rules controller on both hosts. Each fresh launch gets its
 own seed, including workers launched in the same scheduling cycle.
 
-Keep the Mac Java worker target at the intended steady-state size during
-temporary memory pressure. A target of zero pauses that lane. The pool
-retries on its next check and starts a replacement when the Mac reports
-normal pressure and can cover the memory reserve plus one worker.
+Set `mac_target_active` to `null` for memory-based capacity. A positive
+number sets a fixed ceiling, and zero pauses the lane. During temporary
+memory pressure, keep the target in place. The pool retries when pressure is
+normal and available memory covers the reserve plus allowances for pending
+starts and the next worker. Startup limits control how fast the pool grows.
 
 The current capacity evidence lives in `scale-results.json`. Its tick and
 observation timings come from read-only samples against concurrently loaded

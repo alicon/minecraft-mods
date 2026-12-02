@@ -158,7 +158,7 @@ function controlView(snapshot) {
   function condition(lane) {
     const tone=["healthy","waiting","attention","idle"].includes(lane.tone)?lane.tone:"idle";
     return [el("span",{class:`runner-status ${tone}`},lane.status_label||"Awaiting observation"),
-      lane.target!=null&&el("small",{},`${lane.active} active · ${lane.starting} starting · target ${lane.target}`),
+      Object.hasOwn(lane,"target")&&el("small",{},`${lane.active} active · ${lane.starting} starting · ${lane.target==null?"memory-based capacity":"target "+lane.target}`),
       lane.next_revision&&el("small",{},`Next worker build ${lane.next_revision}`),
       lane.scenario&&el("small",{},lane.scenario),
       lane.retry_at&&el("small",{},`Next retry ${date(lane.retry_at*1000)}${lane.retry_scenario ? ` · ${lane.retry_scenario}` : ""}`),

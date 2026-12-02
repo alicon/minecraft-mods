@@ -38,6 +38,16 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual((status['state'], requested), ('paused', False))
         self.assertIn('target is zero', status['reason'])
 
+    def test_adaptive_java_lane_reports_headroom_for_another_start(self):
+        sample = {'active_count': 2, 'starting_count': 0, 'latest_revision': 'abc1234',
+                  'memory_pressure': 1, 'avail_gib': 10}
+        config = {'mac_target_active': None}
+        ready, requested = supervisor.java_status('mac', sample, config, 1)
+        self.assertEqual((ready['target'], ready['state'], requested), (None, 'refilling', True))
+        waiting, requested = supervisor.java_status('mac', dict(sample, starting_count=1), config, 1)
+        self.assertEqual((waiting['state'], requested), ('capacity_limited', False))
+        self.assertIn('10.5 GiB', waiting['reason'])
+
     def test_switch_pause_and_cooldown_preserve_runner_ownership(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(supervisor, 'request_job') as dispatch:
             root = Path(tmp)

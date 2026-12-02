@@ -443,6 +443,26 @@ class PoolSupervisorTest(unittest.TestCase):
                 pool.main()
                 spawn.assert_called_once()
 
+    def test_adaptive_mac_lane_can_grow_past_one_worker_and_reserves_pending_starts(self):
+        mac = {"avail_gib": 10, "memory_pressure": 1, "latest_revision": "test",
+               "active_count": 2, "starting_count": 0, "next_port": 29686}
+        launch = {"host": "mac", "port": 29686}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(pool, BEAST_DIR=root, LOCK_PATH=root / "lock", STATE_PATH=root / "state",
+                                HISTORY_PATH=root / "ledger"), \
+                    patch.object(pool, "inspect_and_reap_mac", return_value=mac), \
+                    patch.object(pool, "inspect_and_reap_windows", return_value={"inspection_error": "offline"}), \
+                    patch.object(pool, "load_config", return_value={"mac_target_active": None}), \
+                    patch.object(pool, "spawn_mac_client", return_value=launch) as spawn, redirect_stdout(io.StringIO()):
+                pool.main()
+                self.assertEqual(json.loads((root / "state").read_text())["launched"], [launch])
+                mac["starting_count"] = 1
+                pool.main()
+                mac.update(starting_count=0, avail_gib=16, memory_pressure=2)
+                pool.main()
+                spawn.assert_called_once()
+
     def test_windows_spends_the_next_available_slot_on_the_requested_checkpoint(self):
         revision = "4d1b0ee"
         checkpoint = {"name": "campaign-checkpoint-42-100", "seed": "11", "dog": "original",

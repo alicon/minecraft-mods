@@ -1767,13 +1767,15 @@ def main():
                     launched.append(spawn_windows_client(win_rev, "rules", port, seed))
 
         # 2. Mac worker pool ramp & frontier ratcheting
-        mac_target = int(cfg.get("mac_target_active", 2))
+        mac_target = cfg.get("mac_target_active", 2)
+        mac_target = int(mac_target) if mac_target is not None else None
         mac_ratchet_target = int(cfg.get("mac_ratchet_slots", 2))
         mac_max_starting = int(cfg.get("mac_max_starting", 2))
         mac_max_per_tick = int(cfg.get("mac_max_launches_per_tick", 2))
         mac_min_avail = float(cfg.get("mac_min_avail_gib", 5.5))
 
-        mac_in_flight = mac.get("active_count", 0) + mac.get("starting_count", 0)
+        mac_starting = mac.get("starting_count", 0)
+        mac_in_flight = mac.get("active_count", 0) + mac_starting
         if side_plan:
             mac_in_flight += mac.get("pool_held_count", 0)
         mac_ratchet_live = int(mac.get("ratchet_live", 0))
@@ -1781,22 +1783,19 @@ def main():
         mac_frontier_target = int(cfg.get("mac_frontier_slots", max(1, mac_ratchet_target - 1)))
         mac_rev = mac.get("latest_revision") or ""
 
-        if (
-            not dispatch_paused
-            and mac_rev
-            and mac["avail_gib"] >= mac_min_avail
-            and mac["memory_pressure"] <= 1
-            and mac["starting_count"] < mac_max_starting
-            and mac_in_flight < mac_target
-        ):
-            slots = min(mac_max_per_tick, mac_target - mac_in_flight, mac_max_starting - mac["starting_count"])
-            mem_slots = max(0, int((mac["avail_gib"] - mac_min_avail) // 2.5))
-            slots = min(slots, mem_slots)
+        mac_memory_slots = 0
+        if not dispatch_paused and mac_rev and mac["memory_pressure"] <= 1:
+            # A starting JVM has not yet claimed its full memory allowance.
+            mac_memory_slots = max(0, int((mac["avail_gib"] - mac_min_avail) // 2.5) - mac_starting)
+        slots = min(mac_max_per_tick, mac_max_starting - mac_starting, mac_memory_slots)
+        if mac_target is not None:
+            slots = min(slots, mac_target - mac_in_flight)
+        if slots > 0:
             next_port = int(mac["next_port"])
 
             priority = launch_priority_checkpoint(
                 cfg.get("mac_priority_checkpoint_once"), mac_rev, mac_checkpoints, ledger, next_port, host="mac",
-            ) if slots else None
+            )
             if priority:
                 launched.append(priority)
                 mac_ratchet_live += 1
@@ -1859,13 +1858,13 @@ def main():
             "launched": launched,
         }
         if side_plan:
+            mac_managed = mac_in_flight - mac.get("external_active_count", 0)
             summary["side_quest_allocation"] = {
                 "windows_target": side_target,
                 "windows_assigned": side_live,
                 "windows_playing": sum(quest["playing"] for quest in win.get("side_quests") or []),
-                "pool_target": win_target + mac_target,
-                "in_flight": {"mac": mac_in_flight - mac.get("external_active_count", 0),
-                              "windows": win_in_flight},
+                "pool_target": win_target + (mac_target if mac_target is not None else mac_managed + mac_memory_slots),
+                "in_flight": {"mac": mac_managed, "windows": win_in_flight},
             }
         state_pending = STATE_PATH.with_suffix(".json.pending")
         state_pending.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
