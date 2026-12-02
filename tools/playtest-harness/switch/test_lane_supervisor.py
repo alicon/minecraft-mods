@@ -936,6 +936,24 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(runner.method_calls[-3::2], [call.close_inventory(MISREAD_INVENTORY), call.leave_local()])
         self.assertTrue(runner.report["save_and_quit_verified"])
 
+    def test_owned_world_cleanup_closes_the_container_without_hiding_the_gameplay_failure(self):
+        runner = Mock(report={})
+        container = "Unknown\nInventory\nTake Half\nI Take\nQuick Move\nExit"
+        hud = "Position: 1, 2, 3\nInventory"
+        runner.wait.side_effect = lambda predicate, *_args, **_kwargs: container if predicate(container) else None
+        runner.gameplay_screen.return_value = hud
+        runner.worlds_screen.return_value = False
+        runner.close_inventory.side_effect = lambda screen: Smoke.close_inventory(runner, screen)
+        self.assertEqual(classify_screen(container), "in_game")
+        self.assertFalse(inventory_open(container))
+        with self.assertRaisesRegex(AssertionError, "feeding failed"):
+            with leave_owned(runner):
+                raise AssertionError("feeding failed")
+        runner.control.press.assert_called_once_with("b", duration=.26)
+        runner.record.assert_called_once_with("owned-container-inventory-cleanup", container)
+        runner.leave_local.assert_called_once()
+        self.assertTrue(runner.report["save_and_quit_verified"])
+
     @patch("realm_smoke.time.sleep")
     def test_controller_reassignment_exposes_the_death_screen(self, _sleep):
         runner = Mock()
