@@ -37,7 +37,12 @@ if ($checkpoints -and $env:MUSHROOM_EXPEDITION_CHECKPOINT_CHILD -ne '1') {
 }
 
 $token = [Guid]::NewGuid().ToString('N').Substring(0, 8)
-$run = Join-Path $root ("build\playtest-reports\expedition-survival.win-{0}-{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $token)
+$reportRoot = Join-Path $root 'build\playtest-reports'
+if ($env:MUSHROOM_EXPEDITION_REPORT_ROOT) {
+    $reportRoot = $env:MUSHROOM_EXPEDITION_REPORT_ROOT
+    if (![IO.Path]::IsPathRooted($reportRoot)) { throw 'Use an absolute native report path.' }
+}
+$run = Join-Path $reportRoot ("expedition-survival.win-{0}-{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $token)
 New-Item -ItemType Directory -Force $run | Out-Null
 Write-Output "Report: $run"
 $start = New-Item -ItemType File (Join-Path $run 'start')
@@ -45,6 +50,19 @@ Set-Content -Encoding ascii (Join-Path $run 'source-build.txt') "Revision $env:M
 $env:MUSHROOM_EXPEDITION_STATUS = Join-Path $run 'status'
 if ($assisted) {
     Set-Content -Encoding ascii (Join-Path $run 'campaign-launch') @('mode=assisted', 'stage=assisted')
+} elseif ($env:MUSHROOM_EXPEDITION_STAGE -eq 'feeding') {
+    Set-Content -Encoding ascii (Join-Path $run 'campaign-launch') @('mode=staged', 'stage=feeding')
+    $revision = '$Format:%H$'
+    $fixturePath = 'mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionFeedingClientScenario.java'
+    if ($revision -notmatch '^[0-9a-f]{40}$') {
+        if ((Get-Command git.exe -ErrorAction SilentlyContinue) -and !(git.exe status --porcelain -- $fixturePath 2>$null) -and $LASTEXITCODE -eq 0) {
+            $revision = git.exe rev-parse HEAD
+        }
+    }
+    if ($revision -match '^[0-9a-f]{40}$') {
+        $fixtureDigest = (Get-FileHash -LiteralPath (Join-Path $root $fixturePath) -Algorithm SHA256).Hash.ToLowerInvariant()
+        Set-Content -Encoding ascii (Join-Path $run 'feeding-fixture-build') "$revision $fixtureDigest"
+    }
 } elseif ($checkpoints) {
     $mode = if ($env:MUSHROOM_EXPEDITION_RESTORE_MANIFEST) { 'restore' } else { 'fresh' }
     $drill = if ($env:MUSHROOM_EXPEDITION_RECOVERY_DRILL) { $env:MUSHROOM_EXPEDITION_RECOVERY_DRILL } else { $env:MUSHROOM_EXPEDITION_CHECKPOINT_DRILL }

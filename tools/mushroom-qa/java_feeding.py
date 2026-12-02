@@ -68,7 +68,7 @@ def proof(report, *, seed=None, revision=None, digest=None, code=None):
             or digest is not None and build[1] != digest
             or 'mode=staged' not in launch or 'stage=feeding' not in launch):
         return None
-    log = text(report / 'game.log')
+    log = '\n'.join(text(report / name) for name in ('game.log', 'game-stderr.log'))
     ready = READY.findall(log)
     if len(ready) != 1 or (seed is not None and int(ready[0][0]) != seed):
         return None

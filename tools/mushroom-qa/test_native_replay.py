@@ -42,6 +42,12 @@ class NativeFeedingTest(unittest.TestCase):
         (report / 'feeding-companion').write_text(OWNER)
         self.assertIsNone(feeding.proof(report))
 
+    def test_windows_split_native_logs_prove_the_same_fixture_failure(self):
+        report = self.report(f'AssertionError: {feeding.CHASE_MISSING}')
+        (report / 'game-stderr.log').write_text('BUILD FAILED in 3s\n')
+        self.assertEqual(feeding.proof(report, code=1)['failure_kind'], 'fixture')
+        self.assertIsNone(feeding.proof(report, code=0))
+
     def test_reports_distinguish_fixture_failure_product_assertion_and_incomplete_log(self):
         baseline = self.report(f'AssertionError: {feeding.CHASE_MISSING}\nBUILD FAILED in 3s')
         game = self.report(f'AssertionError: {feeding.FAILED_ASSERTIONS[1]}\nBUILD FAILED in 3s',

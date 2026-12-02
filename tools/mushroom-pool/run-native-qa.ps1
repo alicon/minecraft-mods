@@ -1,6 +1,6 @@
 param(
     [string] $Revision = 'af2b96d',
-    [ValidateSet('adoption','expedition')] [string] $Stage = 'adoption',
+    [ValidateSet('adoption','expedition','feeding')] [string] $Stage = 'adoption',
     [ValidateSet('rules','jev')] [string] $Policy = 'rules',
     [ValidateRange(1024,65535)] [int] $Port = 27970,
     [string] $Seed = '6001596423589271935',
@@ -42,6 +42,7 @@ if (Test-Path -LiteralPath $nativeLauncher) {
     exit $LASTEXITCODE
 }
 
+if ($Stage -eq 'feeding') { throw 'This snapshot does not include the pinned native Survival launcher.' }
 $run = Join-Path $work ('build\playtest-reports\expedition-survival.win-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Force $run | Out-Null
 Write-Output "Report: $run"
