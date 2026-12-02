@@ -101,6 +101,19 @@ class RunnerTest(unittest.TestCase):
                 session.ui("key", "w")
         send.assert_not_called()
 
+    def test_operator_world_wait_does_not_back_off_future_attempts(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            runner.write_json(home / "config.json", {
+                "worlds": tmp, "profile_directory": tmp, "fixture": str(home / "unused"),
+            })
+            with patch("runner.executable", return_value="true true"), patch("runner.stage_world"), \
+                    patch.object(runner.Session, "exercise", side_effect=runner.OtherWorldOpen):
+                runner.tick(home)
+            self.assertIn("Another Bedrock world is open", runner.read_json(home / "status.json")["reason"])
+            self.assertFalse((home / "rotation.json").exists())
+            self.assertFalse(list((home / "evidence").iterdir()))
+
     def test_unchanged_or_mismatched_position_cannot_pass(self):
         fixture = {"worlds": "/example", "profile_directory": "/example", "fixture": "/example/fixture.mcworld"}
         for reopened, failure in (((1, 2, 3), "did not change"), ((9, 2, 3), "differed"),

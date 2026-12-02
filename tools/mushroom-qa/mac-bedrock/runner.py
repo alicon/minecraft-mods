@@ -25,6 +25,10 @@ class Blocked(RuntimeError):
     pass
 
 
+class OtherWorldOpen(Blocked):
+    pass
+
+
 def utc():
     return datetime.now(timezone.utc).isoformat()
 
@@ -151,7 +155,7 @@ class Session:
 
     def ui(self, mode, *args):
         if mode in {"click", "key"} and self.attached() - {self.world}:
-            raise Blocked("A different world is open in the retail client.")
+            raise OtherWorldOpen("A different world is open in the retail client.")
         return executable(self.bin, mode, str(self.pid), *map(str, args))
 
     def frame(self, proof=None):
@@ -197,7 +201,7 @@ class Session:
             self.pid = self.waits_for(client_pid, "Blockintosh did not open the retail client. Check its sign-in and launch status.", seconds=80)
         worlds = self.attached()
         if worlds and worlds != {self.world}:
-            raise Blocked("A different local world is open. Waiting for the player to leave it.")
+            raise OtherWorldOpen("A different local world is open. Waiting for the player to leave it.")
         def visible():
             try:
                 return self.frame()
@@ -303,6 +307,11 @@ def tick(home):
         session.publish("starting", "Opening the disposable Mushroom QA save.")
         detail = session.exercise()
         status, reason = "passed", "Retail Survival movement, inventory, and saved position verified after reopen."
+    except OtherWorldOpen:
+        with suppress(OSError):
+            session.out.rmdir()
+        session.publish("blocked", "Another Bedrock world is open. QA retries after you return to the menu.")
+        return
     except (Blocked, OSError, ValueError, subprocess.SubprocessError) as error:
         reason = str(error)[:240]
         if session.pid:
