@@ -28,6 +28,7 @@ FAILURE = re.compile(r"\b(?:Run (?:held|stopped)|stalled|Mushroom (?:died|was sl
 SECRET = re.compile(r"(?i)(?:/Users/[^\s)<>'\x22]+|/private/tmp/[^\s)<>'\x22]+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:bearer|api[_-]?key|token|password)\s*[:=]\s*[^\s,)]+)")
 DOG_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",re.I)
 ENDINGS = {"failed", "held", "stopped", "finished", "error", "ready", "resuming", "starting"}
+REPLAN = "Change tactics in the same world: "
 
 def clean(value, limit=10000):
     return SECRET.sub("[local detail]", str(value or ""))[:limit]
@@ -135,9 +136,10 @@ def add_image(db, path, platform, run, source):
 
 def event(db, run, platform, at, category, message, source):
     message = clean(message, 1700)
-    if category == "Status" or not IMPORTANT.search(message):
+    replanned = category == "Decision" and message.startswith(REPLAN)
+    if category == "Status" or (not replanned and not IMPORTANT.search(message)):
         return
-    kind = "failure" if FAILURE.search(message) else "event"
+    kind = "failure" if not replanned and FAILURE.search(message) else "event"
     put(db,identity(run,at,category,message),kind,at,platform,message,category,run,source)
 
 def last_player_status(lines):
@@ -268,6 +270,11 @@ def import_report(db,path):
             "revision":revision[1][:10] if revision else "", "snapshot":archived, "loops":loops,
             "loop_repeats":sum(count-1 for count in repeats.values() if count>1), "lineages":sorted(lineage),
             "player_status":last_player_status(matched_lines)}
+    replans = [{"at": timestamp(when, at), "reason": clean(message.removeprefix(REPLAN).removesuffix(
+                ". Scout new ground and set up a field camp."), 250)}
+               for when, category, message in matched_lines if category.strip() == "Decision" and message.startswith(REPLAN)]
+    if replans:
+        meta["field_replans"] = replans[-8:]
     continuation = recovery.get("continuation") if isinstance(recovery, dict) else None
     if isinstance(continuation, dict) and isinstance(continuation.get("source_run"), str):
         previous = identity("run", continuation["source_run"])

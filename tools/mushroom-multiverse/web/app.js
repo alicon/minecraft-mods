@@ -390,6 +390,9 @@ function runOverview(record) {
         el("a",{href:"#record-"+item.id,onclick:event=>{event.preventDefault();openRecord(item.id)}},stopLabels[item.title] || item.title),
         el("small",{class:"issue-time"}," · ",timeNode(item.at, record.at)))))
         : !(problem && bedrockReport) && el("p",{},problem ? "No specific cause was recorded." : "No failure was recorded in the available evidence.")),
+    meta.field_replans?.length && el("section",{class:"run-recovery"},el("h3",{},"Changed tactics in the same world"),
+      el("ul",{},meta.field_replans.map(replan=>el("li",{},stopLabels[replan.reason] || replan.reason,
+        el("small",{class:"issue-time"}," · ",timeNode(replan.at,record.at)))))),
     recovery && el("section",{class:"run-recovery"},el("h3",{},"Recovery"),
       el("p",{},recovery.review
         ? ["Astra reviewed this run · ",timeNode(recovery.review.at)," · ",
