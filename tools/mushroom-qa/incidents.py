@@ -50,7 +50,15 @@ def operator_step(reason):
 
 
 def report_events(home, now):
-    for report in (home / 'mac-java-reports').glob('expedition-survival.*/feeding-fixture-build'):
+    standalone = (home / 'mac-java-reports').glob('expedition-survival.*/feeding-fixture-build')
+    monitored = (home / 'meta-supervisor/native-evaluations').glob('*/monitor-*/reports/*/feeding-fixture-build')
+    yield from feeding_events(home, now, standalone)
+    yield from feeding_events(home, now, monitored)
+    yield from adapter_events(home, now)
+
+
+def feeding_events(home, now, reports):
+    for report in reports:
         try:
             at = int(report.with_name('game.log').stat().st_mtime)
         except OSError:
@@ -68,6 +76,9 @@ def report_events(home, now):
                'proof': passed, 'native_trial': verdict,
                'kind': 'Product assertion' if verdict.get('failure_kind') == 'gameplay' else 'Harness transition',
                'report': str(report.relative_to(home)), 'steps': []}
+
+
+def adapter_events(home, now):
     for platform, (directory, prefix, filename) in RUNNERS.items():
         for path in (home / directory).glob(f'{prefix}*/{filename}'):
             try:

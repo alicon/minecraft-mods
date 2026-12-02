@@ -87,7 +87,10 @@ def pin_pair(meta, proposal, job, scratch):
     new = git(repo, 'show', f'{candidate}:{feeding.FIXTURE}').stdout
     if feeding.sha(old) != job['baseline_fixture']:
         raise ValueError('The recorded fixture digest differs from the pinned baseline')
-    return repo, feeding.offsets_only(old, new)
+    offsets = feeding.offsets_only(old, new)
+    git(meta / 'incident-sources/repo.git', 'fetch', '--quiet', '--no-tags', str(repo),
+        f'+{candidate}:refs/qa/native/{job["incident"]}/{candidate}')
+    return repo, offsets
 
 
 def proposal_data_branch(job):
@@ -144,7 +147,8 @@ def promote(home, job, path, now):
         old = read_packet(release)
         if old.get('job') == str(path.relative_to(home)):
             job.update(state='promoted', monitored_at=old.get('at', now))
-        elif old.get('active') not in (None, job['baseline']):
+        elif (old.get('active') not in (None, job['baseline'])
+              and old.get('rolled_back_revision') != job['baseline']):
             job.update(state='superseded', reason='A different Java feeding recipe is active')
         else:
             write_json(release, {'active': job['candidate'], 'previous': old.get('active'),
@@ -227,7 +231,7 @@ def monitor(home, meta, directory, now, lease):
             with application_control(home):
                 if read_packet(release) == active:
                     write_json(release, dict(active, active=active['previous'] or job['baseline'],
-                                            rolled_back_at=now))
+                                            rolled_back_at=now, rolled_back_revision=job['candidate']))
                     job.update(state='rolled_back', reason='The native fixture failure returned on two seeds')
     write_json(path, job)
 

@@ -84,7 +84,8 @@ def proof(report, *, seed=None, revision=None, digest=None, code=None):
     if not checks and verdicts == ['FAILED'] and code != 0:
         matched = [message for message in FAILED_ASSERTIONS if f'AssertionError: {message}' in log]
         if len(matched) == 1:
-            kind = 'fixture' if matched[0] == CHASE_MISSING else 'gameplay'
+            kind = ('fixture' if matched[0] == CHASE_MISSING else
+                    'controller' if matched[0] in FAILED_ASSERTIONS[2:] else 'gameplay')
             return dict(fixed, outcome='failed', assertion=matched[0], failure_kind=kind)
     return None
 

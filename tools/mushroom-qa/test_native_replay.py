@@ -46,11 +46,17 @@ class NativeFeedingTest(unittest.TestCase):
         baseline = self.report(f'AssertionError: {feeding.CHASE_MISSING}\nBUILD FAILED in 3s')
         game = self.report(f'AssertionError: {feeding.FAILED_ASSERTIONS[1]}\nBUILD FAILED in 3s',
                            'expedition-survival.product')
+        controller = self.report(f'AssertionError: {feeding.FAILED_ASSERTIONS[3]}\nBUILD FAILED in 3s',
+                                 'expedition-survival.controller')
+        monitored = self.home / 'meta-supervisor/native-evaluations/job/monitor-abc/reports'
+        monitored.mkdir(parents=True)
+        controller.rename(monitored / controller.name)
         self.report('BUILD FAILED in 5s', 'expedition-survival.setup')
         reports = {row['run']: row for row in report_events(self.home, int((baseline / 'game.log').stat().st_mtime))}
-        self.assertEqual(set(reports), {baseline.name, game.name})
+        self.assertEqual(set(reports), {baseline.name, game.name, controller.name})
         self.assertEqual(reports[baseline.name]['kind'], 'Harness transition')
         self.assertEqual(reports[game.name]['kind'], 'Product assertion')
+        self.assertEqual(reports[controller.name]['native_trial']['failure_kind'], 'controller')
         self.assertEqual(reports[baseline.name]['native_trial']['revision'], BASE)
 
     def test_candidate_can_move_animals_without_rewriting_native_assertions(self):
@@ -123,6 +129,13 @@ class NativeStateTest(unittest.TestCase):
             replay.monitor(self.home, self.meta, self.directory, verify_at, 0)
         self.assertEqual(read_json(release)['active'], BASE)
         self.assertEqual(read_json(self.path)['state'], 'rolled_back')
+        revision = 'e' * 40
+        next_job = dict(self.state, baseline=FIX, candidate=revision, state='verified')
+        next_file = self.directory / f'{INCIDENT}-{revision}' / 'evaluation.json'
+        next_file.parent.mkdir()
+        replay.promote(self.home, next_job, next_file, verify_at + 1)
+        replacement = read_json(release)
+        self.assertEqual((replacement['active'], replacement['previous']), (revision, BASE))
 
 
 if __name__ == '__main__':
