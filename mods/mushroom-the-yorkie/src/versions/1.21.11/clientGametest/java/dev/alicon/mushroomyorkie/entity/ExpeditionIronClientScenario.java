@@ -182,8 +182,9 @@ final class ExpeditionIronClientScenario {
 			}
 			var copper = copperStair ? List.of(start.east(), start.east().below()) : List.<BlockPos>of();
 			for (BlockPos pos : copper) level.setBlockAndUpdate(pos, Blocks.COPPER_ORE.defaultBlockState());
+			// Keep the ore away from the open edge so a random drop cannot bounce into the void.
 			var ores = List.of(start.offset(1, -1, 2), start.offset(1, 0, 2), start.offset(1, 1, 2),
-					start.offset(2, -1, 2), start.offset(2, 0, 2), start.offset(3, -1, 1), start.offset(3, 0, 1));
+					start.offset(2, -1, 2), start.offset(2, 0, 2), start.offset(3, -1, 2), start.offset(3, 0, 2));
 			for (BlockPos ore : ores) level.setBlockAndUpdate(ore, Blocks.IRON_ORE.defaultBlockState());
 			level.setDayTime(1_000);
 			owner.teleportTo(start.getX() + 0.69, start.getY(), start.getZ() + 0.5);
