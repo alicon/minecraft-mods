@@ -203,6 +203,18 @@ def classify_rescue(stage, request, result):
     return 'unverified'
 
 
+def retry_rescue_setup(request_dir, request, result):
+    interrupted = request_dir.with_name(request_dir.name + '-setup-retry')
+    if (interrupted.exists() or result.get('run') != request['run']
+            or result.get('variation_seed') != request['seed'] or result.get('status') != 'blocked'
+            or result.get('reason') != 'The controller could not aim at the original Mushroom.'
+            or result.get('disposable') is not True or result.get('after')
+            or result.get('save_and_quit_verified') is not True or result.get('server_stop_verified') is not True):
+        return False
+    request_dir.rename(interrupted)
+    return True
+
+
 def release_path(runtime):
     return runtime / 'rescue-controller-release.json'
 
@@ -326,6 +338,9 @@ def tick(home):
                 break
             evidence = packet.get('native', {})
             verdict = classify(stage, request, evidence) if packet.get('request') == request else 'unverified'
+            if (recipe == RESCUE_RECIPE and verdict == 'unverified' and packet.get('request') == request
+                    and retry_rescue_setup(request_dir, request, evidence)):
+                break
             stages[stage] = {'verdict': verdict, 'run': request['run'], 'reason': evidence.get('reason', ''),
                              **({'seed': request['seed']} if recipe == RESCUE_RECIPE else {})}
             if verdict != ('reproduced' if stage == 'baseline' else 'passed'):

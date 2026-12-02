@@ -169,6 +169,18 @@ class SwitchComparisonTest(unittest.TestCase):
                         escort_across_ice(runner, start, sample, Mock())
             self.assertEqual(runner.control.press.call_count, 18)
 
+    def test_aiming_interruption_retries_without_counting_as_a_rescue_baseline(self):
+        stage = self.plan.parent / 'baseline'
+        stage.mkdir()
+        request = {'run': 'actual-run', 'seed': 82509}
+        result = {'run': 'actual-run', 'variation_seed': 82509, 'disposable': True, 'status': 'blocked',
+                  'reason': 'The controller could not aim at the original Mushroom.',
+                  'server_stop_verified': True, 'save_and_quit_verified': True}
+        self.assertTrue(trial.retry_rescue_setup(stage, request, result))
+        self.assertTrue(stage.with_name('baseline-setup-retry').is_dir())
+        stage.mkdir()
+        self.assertFalse(trial.retry_rescue_setup(stage, request, result))
+
     @patch('lane_supervisor.lane_trial.execute', return_value={'status': 'passed', 'reason': 'done'})
     @patch('lane_supervisor.rig_lock')
     def test_native_runner_dispatches_comparison_only_under_shared_rig_lock(self, lock, run):
