@@ -1,6 +1,7 @@
 """Versioned QA control contract shared by HTTP, stdio MCP, and the supervisor."""
 
 from contextlib import contextmanager
+import fcntl
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -20,6 +21,8 @@ REQUEST_ID = re.compile(r'[A-Za-z0-9_-]{1,80}')
 RUNNER_ID = re.compile(r'[a-z][a-z0-9-]{0,39}')
 SERVICE_LABEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9.-]{1,119}')
 PENDING = ('queued', 'draining')
+APPLICATION_PAUSE = 'meta-supervisor/application-paused'
+APPLICATION_PAUSE_OWNER = 'mushroom-qa-application'
 COMMAND_DEADLINE = 300
 COORDINATOR_STALE_SECONDS = 120
 SCHEMA = '''CREATE TABLE IF NOT EXISTS commands (
@@ -34,6 +37,15 @@ class ControlError(ValueError):
     def __init__(self, message, code=400):
         super().__init__(message)
         self.code = code
+
+
+@contextmanager
+def application_control(home):
+    directory = home / 'meta-supervisor'
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / 'application-control.lock').open('a') as lease:
+        fcntl.flock(lease, fcntl.LOCK_EX)
+        yield
 
 
 def read_state(path):
@@ -220,7 +232,11 @@ def apply_command(home, row, now, inspect_job, start_job):
         return 'failed', 'Timed out waiting for the runner to finish.'
     if action == 'check':
         return 'applied', 'The coordinator checked the runners.'
+    if action in ('resume', 'restart') and (home / APPLICATION_PAUSE).exists():
+        return 'failed', 'Start the Mushroom QA application loop before resuming this runner.'
     if action == 'pause':
+        if marker_is(pause, APPLICATION_PAUSE_OWNER):
+            pause.write_text('operator-pause')
         mark_pause(pause, 'operator-pause')
         return 'applied', 'Paused automatic dispatch. Existing work can finish safely.'
     if action == 'resume':
@@ -255,7 +271,8 @@ def process_commands(home, now, *, inspect_job, start_job):
         rows = db.execute("SELECT * FROM commands WHERE state IN ('queued','draining') ORDER BY created").fetchall()
         for row in rows:
             try:
-                state, detail = apply_command(home, row, now, inspect_job, start_job)
+                with application_control(home):
+                    state, detail = apply_command(home, row, now, inspect_job, start_job)
             except OSError:
                 state, detail = 'failed', 'Cannot apply the local runner control.'
             if state != row['state'] or detail != row['detail']:

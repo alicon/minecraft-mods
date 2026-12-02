@@ -1,8 +1,8 @@
 # Minecraft QA supervisor
 
-The Mac LaunchAgent checks the Java pool and native device runners every 30 seconds. Java worker lifecycles, checkpoint retries, and memory limits continue to belong to `mushroom-pool`. The Switch runner owns its hardware lease, scenario rotation, recovery, and device evidence. A native Bedrock app that is open at a menu does not count as an unattended runner.
+Mushroom QA owns a persistent Mac LaunchAgent that checks the Java pool and native device runners every 30 seconds. It also starts the evidence-driven incident worker when the coordinator is healthy. Java worker lifecycles, checkpoint retries, and memory limits belong to `mushroom-pool`. The Switch runner owns its hardware lease, scenario rotation, recovery, and device evidence.
 
-Run `python3 tools/mushroom-qa/install.py` on the Mac. The installed service and its status live in `~/Library/Application Support/MushroomQA/meta-supervisor`. Read `status.json` for available capacity, blockers, dispatch attempts, native observations, and time since the Java frontier advanced. Use `supervisor.py --preview` for a read-only dispatch check. Put a file named `paused` in that directory to suspend top-level dispatch requests. The game-specific runners retain their own pause controls.
+Run `python3 tools/mushroom-qa/install.py` on the Mac. The service records its heartbeat and worker processes in `~/Library/Application Support/MushroomQA/meta-supervisor/application-status.json`. Read `status.json` for capacity, blockers, dispatch attempts, native observations, and time since the Java frontier advanced. Use `supervisor.py --preview` for a read-only dispatch check.
 
 ## Mac companion and menu bar
 
@@ -12,7 +12,9 @@ Run `python3 tools/mushroom-qa/install-menu.py --dmg ~/Downloads/Mushroom\ QA.dm
 
 **Start Multiverse at login** changes the web app’s next-login behavior. Start and Stop apply to the current session and leave the gameplay runners and telemetry collection active. The companion reads the local supervisor status even while the site is stopped.
 
-The coordinator and the menu app start through per-user LaunchAgents in `~/Library/LaunchAgents`. After a reboot, macOS loads them when this account signs in. The Mac must be awake. The coordinator runs the installed Python program every 30 seconds and wakes a runner when it sees a stale heartbeat or an open worker slot. The Java pool, Switch, and Mac Bedrock jobs own their gameplay and retry schedules. The menu starts and stops the LAN server, Access origin, and tunnel together. Turning off the login option moves those three launch plists to `MushroomQA/menu-bar/web-agent-plists`; the menu can still start them on demand.
+Opening Mushroom QA connects to the service or starts it if needed. Both use per-user LaunchAgents in `~/Library/LaunchAgents`. After a reboot, macOS loads them when this account signs in and the Mac is awake. **Pause QA loop** suspends new automatic dispatch and investigations while current work finishes. This setting persists across login and app restarts. **Start QA loop** releases the application's pause and preserves individual device holds. The same controls are available through `application.py disable` and `application.py enable` in the installed service directory.
+
+The web controls start and stop the LAN server, Access origin, and tunnel together. Turning off the web login option moves those three launch plists to `MushroomQA/menu-bar/web-agent-plists`. The menu can still start them on demand.
 
 To connect a new native runner, add a named entry to `config.json` under `adapters`. Specify its LaunchAgent `job`, a `status_file` relative to MushroomQA, and optionally `pause_file` and `stale_seconds`. The adapter publishes `status`, `reason`, and `observed_at` as an ISO timestamp, with optional `run` and `scenario`. The adapter owns its clients and disposable saves. A stale heartbeat triggers a bounded wake-up of the adapter, and an already running device adapter keeps its lease. Add a unique lowercase `control_id` and a `pause_file` named `paused` within MushroomQA to include the adapter in the operator API. Its runner should check that marker before starting a test.
 

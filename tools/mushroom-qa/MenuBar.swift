@@ -24,8 +24,15 @@ struct WebState: Decodable, Sendable {
     let available: Bool
 }
 
+struct QALoopState: Decodable, Sendable {
+    let available: Bool
+    let enabled: Bool
+    let statusLabel: String
+}
+
 struct Fleet: Decodable, Sendable {
     let web: WebState
+    let qa: QALoopState?
     let runners: [Runner]
     let runnerError: String?
 }
@@ -41,8 +48,6 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
     private let menu = NSMenu()
     private let dog = Bundle.main.url(forResource: "Mushroom", withExtension: "png").flatMap(NSImage.init(contentsOf:))
     private let script = Bundle.main.url(forResource: "menu", withExtension: "py")
-    private let runtime = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/MushroomQA/meta-supervisor")
     @Published private(set) var snapshot: Fleet?
     @Published private(set) var problem: String?
     @Published private(set) var working = false
@@ -74,7 +79,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         mainMenu.addItem(app)
         NSApp.mainMenu = mainMenu
         render()
-        update("snapshot")
+        update("qa-open")
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.update("snapshot") }
         }
@@ -147,6 +152,7 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         let overall = problem == nil && snapshot?.runnerError == nil ?
             (["attention", "waiting", "idle", "healthy"].first { tones.contains($0) } ?? "idle") : "attention"
         let webLabel = web?.statusLabel ?? "Checking status"
+        let qa = snapshot?.qa
         let faults = checks.filter { $0.tone == "attention" }.count
         item.button?.image = icon(overall)
         let summary = "Mushroom QA · Multiverse \(webLabel.lowercased()) · \(faults) need attention"
@@ -168,6 +174,9 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
         login.state = web?.atLogin.map { $0 ? .on : .off } ?? .mixed
         if let problem { row(problem) }
         menu.addItem(.separator())
+        row("QA loop · \(qa?.statusLabel ?? "Checking status")")
+        row(qa?.enabled == true ? "Pause QA Loop" : "Start QA Loop",
+            command: qa?.enabled == true ? "qa-stop" : "qa-start", enabled: !working && qa?.available == true)
         row("QA runners")
         if let error = snapshot?.runnerError { row(error) }
         for runner in snapshot?.runners ?? [] {
@@ -206,8 +215,8 @@ final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, Obs
 
     private func update(_ command: String) {
         guard !working else { return }
-        guard let script, FileManager.default.fileExists(atPath: runtime.appendingPathComponent("status.json").path) else {
-            problem = "The Mushroom QA coordinator hasn’t reported from this Mac."
+        guard let script else {
+            problem = "The Mushroom QA helper is unavailable."
             render()
             return
         }
@@ -283,9 +292,17 @@ struct MushroomSettings: View {
                     .disabled(model.working || web?.available != true)
                 }
             }
+            Section("QA Loop") {
+                let qa = model.snapshot?.qa
+                LabeledContent("Unattended testing", value: qa?.statusLabel ?? "Checking…")
+                Button(qa?.enabled == true ? "Pause QA Loop" : "Start QA Loop") {
+                    model.run(qa?.enabled == true ? "qa-stop" : "qa-start")
+                }
+                .disabled(model.working || qa?.available != true)
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 320)
+        .frame(width: 460, height: 410)
     }
 }
 

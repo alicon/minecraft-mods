@@ -8,10 +8,10 @@ import subprocess
 import sys
 import tempfile
 
-from supervisor import QA_HOME, write_json
+from application import LABEL
+from supervisor import QA_HOME, inspect_job, write_json
 from incident_candidates import stage_sources
 
-LABEL = 'com.alicon.mushroom-qa-supervisor'
 INCIDENT_LABEL = 'com.alicon.mushroom-qa-incidents'
 
 
@@ -21,25 +21,57 @@ def install_file(path, content):
     os.replace(pending.name, path)
 
 
-def install_job(agents, home, label, script, log):
-    plist = agents / f'{label}.plist'
-    install_file(plist, plistlib.dumps({
-        'Label': label,
-        'ProgramArguments': ['/usr/bin/python3', str(home / script)],
-        'WorkingDirectory': str(home), 'RunAtLoad': True, 'StartInterval': 30,
-        'StandardOutPath': str(home / f'{log}.log'), 'StandardErrorPath': str(home / f'{log}.err'),
-    }))
+def application_plist(home):
+    return plistlib.dumps({
+        'Label': LABEL,
+        'ProgramArguments': ['/usr/bin/python3', '-B', str(home / 'application.py')],
+        'WorkingDirectory': str(home), 'RunAtLoad': True, 'KeepAlive': True, 'ThrottleInterval': 15,
+        'ExitTimeOut': 360,
+        'StandardOutPath': str(home / 'application.log'), 'StandardErrorPath': str(home / 'application.err'),
+    })
+
+
+def install_job(agents, home):
     domain = f'gui/{os.getuid()}'
-    service = f'{domain}/{label}'
-    check = subprocess.run(['/bin/launchctl', 'print', service], capture_output=True)
-    command = ['kickstart', service] if check.returncode == 0 else ['bootstrap', domain, str(plist)]
-    subprocess.run(['/bin/launchctl', *command], timeout=15, check=True)
+    plist = agents / f'{LABEL}.plist'
+    old_jobs = [(label, agents / f'{label}.plist', inspect_job(label)) for label in (LABEL, INCIDENT_LABEL)]
+    if old_jobs[1][2]:
+        raise RuntimeError('The current incident agent is still finishing its work.')
+    installed = application_plist(home)
+    if plist.is_file() and plist.read_bytes() == installed and old_jobs[1][2] is None:
+        if old_jobs[0][2] is None:
+            subprocess.run(['/bin/launchctl', 'bootstrap', domain, str(plist)], timeout=15, check=True)
+        return
+    prior = {path: path.read_bytes() for _, path, _ in old_jobs if path.is_file()}
+    unloaded = []
+    try:
+        for label, path, previous in reversed(old_jobs):
+            if previous is not None:
+                subprocess.run(['/bin/launchctl', 'bootout', f'{domain}/{label}'], timeout=15, check=True)
+                unloaded.append((label, path))
+        install_file(plist, installed)
+        subprocess.run(['/bin/launchctl', 'bootstrap', domain, str(plist)], timeout=15, check=True)
+    except (OSError, subprocess.SubprocessError):
+        for path, content in prior.items():
+            install_file(path, content)
+        if plist not in prior:
+            plist.unlink(missing_ok=True)
+        for label, path in unloaded:
+            if path.is_file():
+                subprocess.run(['/bin/launchctl', 'bootstrap', domain, str(path)], timeout=15, check=True)
+        raise
+    legacy = agents / f'{INCIDENT_LABEL}.plist'
+    if legacy.is_file():
+        os.replace(legacy, home / 'standalone-incidents.plist')
 
 
 def main():
     home = QA_HOME / 'meta-supervisor'
     home.mkdir(parents=True, exist_ok=True)
-    for name in ('supervisor.py', 'providers.py', 'assisted_watchdog.py', 'incidents.py', 'incident_candidates.py', 'incident_worker.py'):
+    if inspect_job(INCIDENT_LABEL):
+        raise RuntimeError('The current incident agent is still finishing its work.')
+    for name in ('application.py', 'supervisor.py', 'providers.py', 'assisted_watchdog.py',
+                 'incidents.py', 'incident_candidates.py', 'incident_worker.py'):
         install_file(home / name, Path(__file__).with_name(name).read_bytes())
     with tempfile.TemporaryDirectory(dir=home) as directory:
         executable = Path(directory) / 'quit-background-java'
@@ -55,13 +87,12 @@ def main():
 
     agents = Path.home() / 'Library/LaunchAgents'
     agents.mkdir(parents=True, exist_ok=True)
-    install_job(agents, home, LABEL, 'supervisor.py', 'supervisor')
-    install_job(agents, home, INCIDENT_LABEL, 'incident_worker.py', 'incidents')
+    install_job(agents, home)
     print(home)
 
 
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, subprocess.SubprocessError) as error:
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

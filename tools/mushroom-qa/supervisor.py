@@ -16,12 +16,12 @@ from assisted_watchdog import watchdog
 from incidents import incident_summary, update_incidents
 
 try:
-    from control import process_commands
+    from control import APPLICATION_PAUSE, process_commands
 except ModuleNotFoundError:
     # In a checkout the API contract lives beside the HTTP and MCP adapters.
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-multiverse'))
-    from control import process_commands
+    from control import APPLICATION_PAUSE, process_commands
 
 QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 JAVA_JOB = 'com.alicon.mushroom-qa-pool'
@@ -264,7 +264,8 @@ def main():
         state_file = state_home / 'status.json'
         if not args.preview:
             process_commands(args.qa_home, time.time(), inspect_job=inspect_job, start_job=start_job)
-        act = not (args.preview or (state_home / 'paused').exists())
+        act = not (args.preview or (state_home / 'paused').exists()
+                   or (args.qa_home / APPLICATION_PAUSE).exists())
         retirement = []
         if act:
             try:

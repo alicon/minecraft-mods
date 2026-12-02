@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read fleet health and control the three local Multiverse web services."""
+"""Read fleet health and manage the QA loop and Multiverse web services."""
 
 import argparse
 import fcntl
@@ -9,17 +9,55 @@ from pathlib import Path
 import plistlib
 import socket
 import sqlite3
+import subprocess
 import sys
+import time
 
-from supervisor import QA_HOME, inspect_job, job_target, launchctl, start_job
+from supervisor import QA_HOME, epoch, inspect_job, job_target, launchctl, read_json, start_job
 
 try:
-    from control import status
+    from control import APPLICATION_PAUSE, status
 except ModuleNotFoundError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mushroom-multiverse"))
-    from control import status
+    from control import APPLICATION_PAUSE, status
 
 WEB_JOBS = tuple(f"com.alicon.mushroom-multiverse-{part}" for part in ("web", "origin", "tunnel"))
+QA_JOB = 'com.alicon.mushroom-qa-supervisor'
+
+
+def qa_loop(home, agents, action="snapshot"):
+    executable = home / 'meta-supervisor/application.py'
+    plist = agents / f'{QA_JOB}.plist'
+    available = False
+    if executable.is_file() and plist.is_file() and not plist.is_symlink():
+        with plist.open('rb') as source:
+            configuration = plistlib.load(source)
+        available = configuration.get('Label') == QA_JOB and str(executable) in configuration.get('ProgramArguments', [])
+    if not available:
+        return {'available': False, 'enabled': False, 'status_label': 'Setup needed'}
+    paused = home / APPLICATION_PAUSE
+    if action == 'qa-stop':
+        subprocess.run([sys.executable, '-B', str(executable), '--qa-home', str(home), 'disable'],
+                       timeout=10, check=True)
+    if action == 'qa-start':
+        subprocess.run([sys.executable, '-B', str(executable), '--qa-home', str(home), 'enable'],
+                       timeout=10, check=True)
+    if action in ('qa-open', 'qa-start'):
+        loaded = inspect_job(QA_JOB)
+        if loaded is None:
+            result = launchctl('bootstrap', f'gui/{os.getuid()}', str(plist))
+            if result is None or result.returncode:
+                raise RuntimeError('Could not load the Mushroom QA application loop.')
+        elif not loaded and not start_job(QA_JOB):
+            raise RuntimeError('Could not start the Mushroom QA application loop.')
+    report = read_json(home / 'meta-supervisor/application-status.json')
+    observed = epoch(report.get('observed_at'))
+    enabled = not paused.exists()
+    running = inspect_job(QA_JOB) is True and observed and time.time() - observed < 60
+    label = 'Running' if running else 'Starting'
+    if not enabled:
+        label = 'Finishing current QA work' if running and report.get('workers', {}).get('agent') else 'Paused'
+    return {'available': True, 'enabled': enabled, 'status_label': label}
 
 
 class WebServices:
@@ -111,7 +149,8 @@ def responding(port):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("snapshot", "start", "stop", "login-on", "login-off"))
+    parser.add_argument("action", choices=("snapshot", "start", "stop", "login-on", "login-off",
+                                           "qa-open", "qa-start", "qa-stop"))
     args = parser.parse_args()
     services = WebServices(QA_HOME, Path.home() / "Library/LaunchAgents")
     if args.action == "snapshot":
@@ -121,13 +160,16 @@ def main():
         except (OSError, sqlite3.Error):
             runners = []
             error = "QA runner status unavailable"
-        print(json.dumps({"web": services.status(), "runners": runners, "runner_error": error}))
+        print(json.dumps({"web": services.status(), "runners": runners, "runner_error": error,
+                          "qa": qa_loop(QA_HOME, services.agents)}))
         return
     lock = QA_HOME / "menu-bar/services.lock"
     lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with lock.open("a") as lease:
         fcntl.flock(lease, fcntl.LOCK_EX)
-        if args.action == "start":
+        if args.action.startswith("qa-"):
+            qa_loop(QA_HOME, services.agents, args.action)
+        elif args.action == "start":
             services.start()
         elif args.action == "stop":
             services.stop()
@@ -138,5 +180,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, RuntimeError) as error:
+    except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(str(error))
