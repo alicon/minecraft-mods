@@ -13,7 +13,8 @@ from PIL import Image, ImageDraw
 
 from lane_companion import aim_at_mushroom, check_feed, mushroom_angles, use_on_mushroom, verify_companion, verify_stay, walk
 from lane_lan import (GameplayLanDisconnect, ServiceNotReady, StalledLanJoin, advertised_proxy, await_log,
-                      focused_causeway, join_companion_world, joined_lan, lan_state_sampler, starting_bank)
+                      companion_state, focused_causeway, join_companion_world, joined_lan, lan_state_sampler,
+                      starting_bank)
 from lane_recovery import (
     RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
     launch_minecraft, native_relaunch, resume_relaunch, select_previous_profile,
@@ -651,6 +652,32 @@ class SwitchSupervisor(unittest.TestCase):
                 join_companion_world(runner, Mock(), log)
         self.assertEqual(select.call_count, 2)
 
+    @patch("lane_lan.time.sleep")
+    @patch("lane_lan.time.monotonic", side_effect=[0, 0, 1])
+    @patch("lane_lan.read_log")
+    def test_state_sampler_waits_for_a_sample_after_the_new_lan_connection(self, read, _clock, sleep):
+        prefix = "MUSHROOM_CLIENT_PORTAL_STATE "
+        old_session = f'Player connected: QA\n{prefix}{{"tick": 255}}\nPlayer disconnected: QA\n'
+        rejoined = old_session + "Player connected: QA\n"
+        read.side_effect = [rejoined, rejoined + f'{prefix}{{"tick": 275}}\n']
+        self.assertEqual(companion_state(Path("bds.log"), Mock(), after=250), {"tick": 275})
+        sleep.assert_called_once()
+
+    def test_join_failure_keeps_the_ready_servers_fixture_fingerprint(self):
+        fingerprint = "a" * 64
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            log = directory / "bds.log"
+            log.write_text(f"MUSHROOM_SWITCH_COMPANION_PROBE_SHA256 {fingerprint}\n")
+            runner = Mock(directory=directory, report={})
+            with patch("lane_lan.lan") as service, patch(
+                    "lane_lan.join_companion_world", side_effect=Blocked("both joins failed")):
+                service.return_value.__enter__.return_value = log
+                with self.assertRaisesRegex(Blocked, "both joins failed"):
+                    with joined_lan(runner, Mock()):
+                        self.fail("failed join must not enter gameplay")
+            self.assertEqual(runner.report["fixture_probe_sha256"], fingerprint)
+
     def test_stalled_join_closes_the_disposable_server_before_copying_the_same_seed(self):
         events = []
 
@@ -1255,7 +1282,7 @@ for item in sys.stdin:
                     args = Mock(companion_case="rescue", rescue_settle_ticks=30, rescue_release="verified",
                                 rescue_probe_sha256=expected, lan={"server_version": "1.26.66.1",
                                                                   "addon_sha256": "f" * 64})
-                    runner = Mock(args=args, report={})
+                    runner = Mock(args=args, report={"fixture_probe_sha256": "a" * 64})
                     with self.assertRaisesRegex(Blocked, "Stop before driving the client"):
                         verify_companion(runner, Mock())
                     self.assertEqual(args.rescue_settle_ticks, ticks)

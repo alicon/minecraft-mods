@@ -177,6 +177,27 @@ class SwitchComparisonTest(unittest.TestCase):
         self.assertEqual(plan['trials']['guard']['verdict'], 'fixture-changed')
         self.assertFalse(trial.release_path(self.runtime).exists())
 
+    def test_early_lan_failure_keeps_the_original_reason_when_fixture_is_unobserved(self):
+        self.config['scenarios'].append({
+            **self.config['scenarios'][0], 'id': 'companion-rescue', 'kind': 'companion', 'companion_case': 'rescue',
+        })
+        trial.write(self.runtime / 'config.json', self.config)
+        pin = trial.pin(self.config, self.source, trial.RESCUE_RECIPE)
+        trial.write(self.plan, {'id': 'trial-178', 'recipe': trial.RESCUE_RECIPE, 'state': 'running',
+                                'seed': 82509, 'pin': pin, 'fixture_probe_sha256': 'f' * 64,
+                                'source_run': 'archived-rescue'})
+        trial.tick(self.home)
+        directory, request = trial.pending(self.runtime)
+        reason = 'The client disconnected before gameplay on both verified disposable LAN joins.'
+        trial.write(directory / 'result.json', {'request': request, 'native': {
+            'run': request['run'], 'status': 'blocked', 'reason': reason,
+        }})
+        trial.tick(self.home)
+        comparison = trial.read(self.plan)
+        self.assertEqual(comparison['state'], 'withheld')
+        self.assertEqual(comparison['trials']['baseline']['reason'], reason)
+        self.assertEqual(comparison['trials']['baseline']['verdict'], 'unverified')
+
     def test_settling_observes_late_pickup_without_issuing_another_input(self):
         for ticks in (0, 30):
             start = {'tick': 0, 'position': {'x': 15.5, 'y': 105, 'z': 268.5}, 'rotation': {'y': -90},

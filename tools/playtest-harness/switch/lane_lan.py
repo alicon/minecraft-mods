@@ -212,13 +212,12 @@ def companion_state(log, check_pause, after=-1, *, prefix="MUSHROOM_CLIENT_PORTA
     deadline = time.monotonic() + (24 if after < 0 else 6)
     while time.monotonic() < deadline:
         check_pause()
-        connected = False
         for line in reversed(read_log(log).splitlines()):
             if "MUSHROOM_SWITCH_COMPANION_SETUP_ERROR " in line:
                 raise Blocked(line.split("MUSHROOM_SWITCH_COMPANION_SETUP_ERROR ", 1)[1])
-            if "Player connected:" in line or "Player Spawned:" in line:
-                connected = True
-            if after >= 0 and not connected and "Player disconnected:" in line:
+            if "Player connected:" in line:
+                break  # Earlier samples belong to the previous LAN session.
+            if "Player disconnected:" in line:
                 raise GameplayLanDisconnect("The disposable LAN server lost the player during gameplay.")
             if prefix in line:
                 state = json.loads(line.split(prefix, 1)[1])
@@ -348,7 +347,11 @@ def replacement_server_run(run):
 def joined_lan(runner, check_pause):
     server_run = runner.directory.name
     for attempt in range(2):
+        runner.report.pop("fixture_probe_sha256", None)
         with lan(runner, check_pause, server_run=server_run) as log:
+            probe = companion_probe_digest(log)
+            if probe:
+                runner.report["fixture_probe_sha256"] = probe
             try:
                 joined = join_companion_world(runner, check_pause, log)
             except StalledLanJoin:

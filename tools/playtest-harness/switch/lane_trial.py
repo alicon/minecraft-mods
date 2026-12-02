@@ -393,7 +393,8 @@ def tick(home):
             evidence = packet.get('native', {})
             verdict = classify(stage, request, evidence) if packet.get('request') == request else 'unverified'
             reason = evidence.get('reason', '')
-            if recipe == RESCUE_RECIPE and evidence.get('fixture_probe_sha256') != plan.get('fixture_probe_sha256'):
+            probe = evidence.get('fixture_probe_sha256')
+            if recipe == RESCUE_RECIPE and probe and probe != plan.get('fixture_probe_sha256'):
                 verdict = 'fixture-changed'
                 reason = 'The guest rescue fixture did not match the source run.'
             if (recipe == RESCUE_RECIPE and verdict == 'unverified' and packet.get('request') == request

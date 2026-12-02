@@ -3,7 +3,7 @@
 import math
 import time
 
-from lane_lan import companion_probe_digest, joined_lan, lan_state_sampler
+from lane_lan import joined_lan, lan_state_sampler
 from lane_scenarios import gameplay_receipt, leave_owned
 from lane_trial import RESCUE_TIMEOUT, SETTLE_TICKS
 from realm_smoke import Blocked
@@ -330,9 +330,7 @@ def verify_companion(runner, check_pause):
         if release:
             runner.report["rescue_release"] = release
     with joined_lan(runner, check_pause) as (log, _):
-        probe = companion_probe_digest(log)
-        if probe:
-            runner.report["fixture_probe_sha256"] = probe
+        probe = runner.report.get("fixture_probe_sha256")
         if case == "rescue" and release and (not probe or probe != getattr(runner.args, "rescue_probe_sha256", None)):
             runner.args.rescue_settle_ticks = runner.report["rescue_settle_ticks"] = 0
             runner.report.pop("rescue_release")
