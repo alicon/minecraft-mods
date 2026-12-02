@@ -117,14 +117,24 @@ export function shelterExitBeside(cells, [x, y, z], table) {
 
 async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
   const [x, y, z] = door;
+  let blockedByThisDoor = false;
   const walk = async () => {
     const result = await action('go_to', { pos, stopDistance, maxTicks });
     const reason = result?.reason ?? '';
+    blockedByThisDoor = reason.includes(`_door at ${x},${y},${z} (`)
+      || reason.includes(`_door at ${x},${y + 1},${z} (`);
     const couldBeDoorway = reason.includes('_door at') || reason.startsWith('timed out')
       || reason.includes(` at ${x},${y + 2},${z} (above head (blocks jumping))`);
     return result?.arrived || (couldBeDoorway && await walkCenteredDoorway(action, door, pos));
   };
-  return Boolean(await walk() || (await useShelterDoor(action, door) && await walk()));
+  if (await walk()) return true;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!await useShelterDoor(action, door)) return false;
+    if (await walk()) return true;
+    // Give another attempt only when the same door still blocks the threshold.
+    if (!blockedByThisDoor) break;
+  }
+  return false;
 }
 
 async function walkCenteredDoorway(action, [doorX, height, doorZ], [targetX, , targetZ]) {

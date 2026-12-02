@@ -232,6 +232,33 @@ test('the savanna door exit clears an open hinge when the player is barely off c
   assert.equal(await leaveShelter(action, { door, entrance: [-1, 107, 36] }), true);
 });
 
+test('a village door that closes again is retried from the same threshold', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  const door = [71, 71, 55];
+  const entrance = [71, 71, 54];
+  const player = { onGround: true, position: { x: 71.5, y: 71, z: 56.3 }, crosshair: { pos: door } };
+  let toggles = 0;
+  let open = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'look': return {};
+      case 'move': return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, door);
+        open = ++toggles === 2;
+        return { success: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, entrance);
+        if (open) return { arrived: true };
+        return { arrived: false, reason: 'blocked by minecraft:acacia_door at 71,71,55 (feet); break it or go around' };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await leaveShelter(action, { door, entrance }), true);
+  assert.equal(toggles, 2);
+});
+
 test('a player halfway through a doorway settles before retrying a timed-out walk', async () => {
   const { leaveShelter } = await import('./expedition-shelter.mjs');
   let observations = 0;
