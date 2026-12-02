@@ -41,6 +41,7 @@ function photo(record, attrs = {}) {
   return el("img",{src:"./assets/"+record.image,alt:record.title,...attrs});
 }
 function link(url, label) {
+  if (/^#record-[a-f0-9]{24}$/.test(url || "")) return el("a",{href:url},label);
   return /^https:\/\/github\.com\/alicon\/minecraft-mods(?:\/|$)/.test(url || "")
     ? el("a",{href:url,target:"_blank",rel:"noreferrer"},label) : null;
 }

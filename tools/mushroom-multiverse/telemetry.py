@@ -398,6 +398,8 @@ def switch_clients(sampled):
         if (isinstance(observed_at,(int,float)) and 0 <= sampled - observed_at <= PLAY_IDLE
                 and isinstance(observation,str)):
             result = SWITCH_OBSERVATIONS.get(observation,result)
+            if observation == "controller" and session["run"].startswith("supervised-"):
+                result = "starting", "Assigning the Switch controller"
         return {session["run"]: (sampled, *result, quest)}, True
     if rig_busy or bool(esp and esp.get("controller_client_connected")):
         return {"switch-controller": (sampled, "rig_in_use", "Controller session detected · gameplay unverified",

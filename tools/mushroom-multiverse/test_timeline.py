@@ -118,6 +118,18 @@ class TimelineTest(unittest.TestCase):
         runs, _ = switch_clients(NOW)
         self.assertEqual(runs["switch-controller"][1],"rig_in_use")
 
+    @patch("telemetry.urllib.request.build_opener", side_effect=OSError)
+    @patch("telemetry.switch_rig_locked", return_value=True)
+    @patch("telemetry.switch_session")
+    def test_managed_switch_reports_controller_reassignment_as_startup(self, session, _locked, _opener):
+        session.return_value = {"run":"supervised-causeway-20261202T013630567484Z",
+                                "observation":"controller","observed_at":NOW - 3}
+        runs, _ = switch_clients(NOW)
+        self.assertEqual(next(iter(runs.values()))[1:3], ("starting", "Assigning the Switch controller"))
+        session.return_value["run"] = "manual-switch-test"
+        runs, _ = switch_clients(NOW)
+        self.assertEqual(next(iter(runs.values()))[1], "blocked")
+
     @patch("telemetry.read", return_value='{"status":"failed", "scenario":"Prior Switch test"}')
     @patch("telemetry.switch_rig_locked", return_value=False)
     @patch("telemetry.urllib.request.build_opener")
