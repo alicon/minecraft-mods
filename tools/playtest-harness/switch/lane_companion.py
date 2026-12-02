@@ -11,6 +11,8 @@ from realm_smoke import Blocked
 
 LOOK_YAW_DEGREES_PER_SECOND = 175
 LOOK_PITCH_DEGREES_PER_SECOND = 160
+AIM_RANGE = 3
+AIM_RANGE_WAIT_SECONDS = 12
 
 
 def separation(first, second):
@@ -45,12 +47,33 @@ def mushroom_angles(state):
     return yaw, pitch
 
 
+def within_aim_range(state):
+    head, dog = state["head"], state["dogPosition"]
+    return math.hypot(dog["x"] - head["x"], dog["z"] - head["z"]) <= AIM_RANGE
+
+
 def aim_at_mushroom(runner, state, sample, check_pause):
+    range_deadline = None
     for turns_remaining in range(16, -1, -1):
         if state["aim"] == state["dog"]:
             return state
         if not turns_remaining:
             break
+        if not within_aim_range(state):
+            # The fixture's ray is three blocks long. Give a wandering dog time
+            # to return without spending the camera corrections out of reach.
+            if range_deadline is None:
+                range_deadline = time.monotonic() + AIM_RANGE_WAIT_SECONDS
+            wait = {"start_tick": state["tick"]}
+            runner.report.setdefault("companion_aim_range_waits", []).append(wait)
+            while state["aim"] != state["dog"] and not within_aim_range(state):
+                check_pause()
+                if time.monotonic() >= range_deadline:
+                    raise Blocked("The controller could not aim at the original Mushroom.")
+                state = sample(state["tick"])
+            wait["return_tick"] = state["tick"]
+            if state["aim"] == state["dog"]:
+                return state
         check_pause()
         yaw, pitch = mushroom_angles(state)
         turn = (yaw - state["rotation"]["y"] + 180) % 360 - 180

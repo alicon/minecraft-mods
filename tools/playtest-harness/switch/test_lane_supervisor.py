@@ -184,6 +184,34 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(runner.control.press.call_count, 16)
 
     @patch("lane_companion.time.sleep")
+    def test_aim_waits_for_the_original_dog_to_return_before_turning(self, _settle):
+        start = {"tick": 8796, "dog": "original", "aim": None, "rotation": {"x": 33., "y": -90.},
+                 "head": {"x": 15.5, "y": 106.52, "z": 268.5},
+                 "dogPosition": {"x": 18.4, "y": 105, "z": 270.1}}
+        outside = {**start, "tick": 8916}
+        close = {**start, "tick": 8956, "dogPosition": {"x": 14.49, "y": 105, "z": 268.84}}
+        aimed = {**close, "tick": 8961, "aim": "original"}
+        runner = Mock(report={})
+        sample = Mock(side_effect=[outside, close, aimed])
+
+        self.assertEqual(aim_at_mushroom(runner, start, sample, Mock()), aimed)
+        self.assertEqual(runner.control.press.call_count, 1)
+        self.assertEqual(runner.report["companion_aim_range_waits"], [{"start_tick": 8796, "return_tick": 8956}])
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 0, 12])
+    def test_aim_expires_when_the_dog_stays_out_of_reach(self, _clock):
+        start = {"tick": 8796, "dog": "original", "aim": None, "rotation": {"x": 33., "y": -90.},
+                 "head": {"x": 15.5, "y": 106.52, "z": 268.5},
+                 "dogPosition": {"x": 18.4, "y": 105, "z": 270.1}}
+        runner = Mock(report={})
+        sample = Mock(return_value={**start, "tick": 8801})
+
+        with self.assertRaisesRegex(Blocked, "could not aim at the original Mushroom"):
+            aim_at_mushroom(runner, start, sample, Mock())
+        runner.control.press.assert_not_called()
+        sample.assert_called_once_with(8796)
+
+    @patch("lane_companion.time.sleep")
     def test_calibrated_turn_holds_aim_on_a_seated_mushroom(self, settle):
         pose = {"x": 23.8, "y": -83.5}
         start = {"tick": 9046, "dog": "original", "aim": None, "rotation": pose.copy(),
