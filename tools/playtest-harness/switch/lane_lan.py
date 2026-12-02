@@ -300,7 +300,7 @@ def join_companion_world(runner, check_pause, log=None):
                     return error.screen
                 raise
 
-    nethernet_before_entry = 0
+    nethernet_events = []
     for retry in (False, True):
         before_join = len(connection_events())
         waited_after_spawn = False
@@ -326,13 +326,15 @@ def join_companion_world(runner, check_pause, log=None):
                 raise Blocked(f"{issue[error_code]} on the final disposable LAN join.")
         elif nethernet_disconnect(joined):
             runner.record("disposable-lan-nethernet-disconnect", joined)
-            if log is not None and latest_connection_event() is None:
-                nethernet_before_entry += 1
+            if log is not None:
+                nethernet_events.append(latest_connection_event())
         else:
             runner.record("disposable-lan-returned-to-worlds", joined)
         check_pause()
-    if nethernet_before_entry == 2:
-        raise StalledLanJoin("NetherNet reported a disconnect on both joins before the disposable server saw the player.")
+    if len(nethernet_events) == 2:
+        phase = ("before the disposable server saw the player" if all(event is None for event in nethernet_events)
+                 else "before the Switch reached gameplay")
+        raise StalledLanJoin(f"NetherNet reported a disconnect on both joins {phase}.")
     raise Blocked("The client disconnected before gameplay on both verified disposable LAN joins.")
 
 

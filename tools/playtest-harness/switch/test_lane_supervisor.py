@@ -652,6 +652,27 @@ class SwitchSupervisor(unittest.TestCase):
                 join_companion_world(runner, Mock(), log)
         self.assertEqual(select.call_count, 2)
 
+    @patch("lane_lan.select_causeway")
+    def test_two_nethernet_dialogs_request_a_fresh_route_after_brief_server_admission(self, select):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+        runner.wait.return_value = NETHERNET_DISCONNECT
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "bds.log"
+            log.write_text("disposable server started\n")
+
+            def activate(_runner, _pause, *, retry, join_progressed):
+                self.assertFalse(join_progressed())
+                if retry:
+                    with log.open("a") as stream:
+                        stream.write("Player connected: QA\nPlayer disconnected: QA\n")
+                    self.assertTrue(join_progressed())
+
+            select.side_effect = activate
+            with self.assertRaisesRegex(StalledLanJoin, "both joins before the Switch reached gameplay"):
+                join_companion_world(runner, Mock(), log)
+        self.assertEqual([c.kwargs["retry"] for c in select.call_args_list], [False, True])
+
     @patch("lane_lan.time.sleep")
     @patch("lane_lan.time.monotonic", side_effect=[0, 0, 1])
     @patch("lane_lan.read_log")
