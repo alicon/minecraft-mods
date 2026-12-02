@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from lane_lan import verify_causeway
 from lane_companion import verify_companion
 from lane_recovery import RigBlocked
+import lane_trial
 from lane_scenarios import LaneSmoke, assert_idle, verify_local
 from realm_smoke import Blocked, preflight, screen_reader
 from switch_rig import Capture, Controller, rig_lock
@@ -184,6 +185,18 @@ def tick(config, runtime):
     if rig.get("retry_at", 0) > now:
         report_state("cooldown", rig["reason"], retry_at=rig["retry_at"], failure_scope="rig",
                      attempts=rig.get("attempts"))
+        return
+    comparison = lane_trial.pending(runtime)
+    if comparison:
+        request_dir, request = comparison
+        with rig_lock():
+            report_state("running", "Claimed the rig for a pinned disposable comparison.",
+                         run=request["run"], scenario="Compare dry causeway behavior")
+            result = lane_trial.execute(config, runtime, Path(__file__).resolve().parent,
+                                        request_dir, request, run_case)
+            report_state(result["status"], result["reason"], run=request["run"],
+                         scenario=result.get("scenario", "Compare dry causeway behavior"),
+                         failure_scope=result.get("failure_scope"))
         return
     selected = select_scenario(config["scenarios"], state, now)
     if selected is None:

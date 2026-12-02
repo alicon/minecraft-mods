@@ -20,6 +20,7 @@ PHASES = {
     'agent': 'incident_worker.py',
     'bedrock_canary': 'bedrock_canary.py',
     'native_replay': 'native_replay.py',
+    'switch_comparison': 'lane_trial.py',
 }
 INTERVAL = 30
 MISSION = 'Keep finding gameplay bugs and verify improvements to the Minecraft QA harness.'
@@ -79,7 +80,7 @@ class Application:
                         continue
                     if phase != 'coordinator' and (paused or self.exits.get('coordinator', {}).get('code') != 0):
                         continue
-                    if phase in ('bedrock_canary', 'native_replay') and not (self.meta / module).is_file():
+                    if phase in ('bedrock_canary', 'native_replay', 'switch_comparison') and not (self.meta / module).is_file():
                         continue
                     self.due[phase] = now + INTERVAL
                     try:

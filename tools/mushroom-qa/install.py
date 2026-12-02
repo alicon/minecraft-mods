@@ -82,6 +82,8 @@ def main():
     contract = Path(__file__).resolve().parents[1] / 'mushroom-multiverse/control.py'
     install_file(home / 'control.py', contract.read_bytes())
     repo = Path(__file__).resolve().parents[2]
+    switch = repo / 'tools/playtest-harness/switch/lane_trial.py'
+    install_file(home / switch.name, switch.read_bytes())
     install_file(home / 'native-java-launcher.sh', (repo / 'scripts/run-mushroom-java-survival.sh').read_bytes())
     stage_sources(home, repo)
     config = home / 'config.json'

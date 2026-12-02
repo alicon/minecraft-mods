@@ -30,3 +30,20 @@ dropped cooked supplies. The test stages the terrain and inventory, observes
 the companion from the server, and uses the retail Switch for feeding,
 steering, and collecting the supplies. The run records the supply pickup and
 the original dog's arrival. Its seed varies starting health and the spare tool.
+
+## Native comparisons requested by Mushroom QA
+
+The app can queue a dry causeway comparison in `switch-supervisor/native-comparisons`.
+The Switch supervisor executes each request under the same scheduler and rig locks as
+ordinary play. It uses its configured disposable causeway slots. The app records the
+console version, Switch verifier and OCR digests, the common configuration digest,
+and the declared baseline and candidate pack digests. A completed native receipt is
+reused after a coordinator restart. An interrupted run without a receipt is withheld.
+
+The first supported comparison measures the west–east–west causeway regression.
+It requires the baseline to reproduce the westbound following failure, then requires
+the candidate and a fresh-world repeat to complete both directions with the original
+dog at full health. Each counted run must verify Save & Quit and a clean server stop.
+An infrastructure failure or a different starting bank withholds the comparison.
+The comparison is evidence for a Bedrock product change and does not authorize an
+add-on deployment or modify the regular rotation.
