@@ -83,7 +83,8 @@ The scenario catalog records player goals, expected outcomes, and terrain,
 equipment, and training combinations. A seed with a platform picks a
 repeatable scenario and variant from the adapters available on that lane.
 Every lane can receive assignments. The inbox is an agent handoff and a
-persistent replay plan. Agents with a runnable adapter can use its entry point
+persistent replay plan. When a runner imports a result, `latest_result`
+identifies its audit record, run, and outcome. Agents with a runnable adapter can use its entry point
 in a disposable world. Agents can stage unadapted plans themselves and use
 `report_bug` with the resulting evidence. Keep active campaign saves in their
 current world when picking up assigned work.
