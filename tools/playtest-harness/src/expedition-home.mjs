@@ -1493,7 +1493,11 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
         const remaining = count(await action('get_inventory'), meal);
         if (remaining === mealCount - 1) {
           if (fed?.success) return true;
-          continue;
+          // A missing bridge reply can arrive after the interaction took effect.
+          // Check the original dog before spending another meal.
+          const updated = await action('get_entities', { type: DOG, radius: FEEDING_SEARCH_RADIUS });
+          const original = updated?.entities.find(entity => entity.uuid === uuid);
+          return Number.isFinite(dog.health) && original?.health > dog.health;
         }
         assert.equal(remaining, mealCount, 'A single feeding changed the raw meal count unexpectedly');
       } else if (!inPlace && hit?.type === 'miss' && attempt + 1 < attempts
