@@ -85,7 +85,6 @@ if [ ! -f "$expedition_report/source-build.txt" ] && git rev-parse --is-inside-w
   } > "$expedition_report/source-build.txt"
 fi
 if [ "$MUSHROOM_EXPEDITION_STAGE" = feeding ]; then
-  printf 'mode=staged\nstage=feeding\n' > "$expedition_report/campaign-launch"
   feeding_fixture=mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionFeedingClientScenario.java
   if git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
     && [ -z "$(git status --porcelain -- "$feeding_fixture")" ]; then
@@ -101,7 +100,11 @@ if [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ]; then
   printf 'mode=assisted\nstage=assisted\n' > "$expedition_report/campaign-launch"
 else
   expedition_mode=fresh
-  if [ -n "${MUSHROOM_EXPEDITION_RESTORE_MANIFEST:-}" ]; then expedition_mode=restore; fi
+  if [ -n "${MUSHROOM_EXPEDITION_RESTORE_MANIFEST:-}" ]; then
+    expedition_mode=restore
+  elif [ "$MUSHROOM_EXPEDITION_STAGE" = feeding ]; then
+    expedition_mode=staged
+  fi
   printf 'mode=%s\nstage=%s\nreason=%s\ndrill=%s\n' "$expedition_mode" "$MUSHROOM_EXPEDITION_STAGE" \
     "${MUSHROOM_EXPEDITION_RECOVERY_REASON:-}" "${MUSHROOM_EXPEDITION_RECOVERY_DRILL:-${MUSHROOM_EXPEDITION_CHECKPOINT_DRILL:-}}" \
     > "$expedition_report/campaign-launch"
