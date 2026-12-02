@@ -1,10 +1,13 @@
 from datetime import datetime, timedelta, timezone
+import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
-from lane_soak import audit, run_receipts
+from lane_soak import audit, live_run, run_receipts
 
 
 START = datetime(2026, 12, 2, tzinfo=timezone.utc)
@@ -32,6 +35,35 @@ class SwitchSoak(unittest.TestCase):
             dispatched = datetime.fromtimestamp(run.stat().st_birthtime, tz=timezone.utc)
             [(started, _, _, _)] = list(run_receipts(root))
             self.assertEqual(started, dispatched)
+
+    @patch("lane_soak.subprocess.run")
+    def test_live_lan_startup_uses_fresh_service_output_with_the_same_rig_owner(self, lsof):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            runtime = root / "runtime"
+            runtime.mkdir()
+            evidence = root / "evidence"
+            run = "supervised-active"
+            directory = evidence / run
+            directory.mkdir(parents=True)
+            now = START + timedelta(seconds=50)
+            (runtime / "status.json").write_text(json.dumps({
+                "status": "running", "run": run, "observed_at": START.isoformat(),
+            }))
+            (root / "switch-session.json").write_text(json.dumps({
+                "pid": 120, "run": run, "observed_at": (START + timedelta(seconds=2)).timestamp(),
+            }))
+            log = directory / "bds.log"
+            log.write_text("Fixture ready")
+            fresh = (now - timedelta(seconds=5)).timestamp()
+            os.utime(log, (fresh, fresh))
+            lsof.return_value = Mock(stdout="p120\n")
+            self.assertEqual(live_run(runtime, evidence, now), run)
+
+            lsof.return_value = Mock(stdout="")
+            self.assertIsNone(live_run(runtime, evidence, now))
+            lsof.return_value = Mock(stdout="p120\n")
+            self.assertIsNone(live_run(runtime, evidence, now + timedelta(seconds=40)))
 
     def test_full_24_hours_can_include_a_reproduced_product_failure(self):
         runs = [case(0, local=True), case(1, status="failed", movement=True)]

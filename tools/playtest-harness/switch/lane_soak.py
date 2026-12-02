@@ -113,16 +113,36 @@ def audit(receipts, interruptions, now, active_run):
     }
 
 
-def live_run(runtime, now):
-    """Check the observed run against the process currently holding the rig."""
+def live_run(runtime, evidence, now):
+    """Match a fresh console or LAN startup observation to the rig owner."""
     try:
         status = json.loads((runtime / "status.json").read_text())
         session = json.loads((runtime.parent / "switch-session.json").read_text())
         run, pid = session["run"], session["pid"]
-        observed = datetime.fromtimestamp(session["observed_at"], tz=timezone.utc)
-        if (status["status"] != "running" or status.get("run") != run or type(pid) is not int
-                or not timedelta(0) <= now - observed <= MAX_HANDOFF):
+        if status["status"] != "running" or status.get("run") != run or type(pid) is not int:
             return None
+        started = datetime.fromisoformat(status["observed_at"])
+        observed = datetime.fromtimestamp(session["observed_at"], tz=timezone.utc)
+        if not started <= observed <= now:
+            return None
+
+        # A LAN case can spend more than one handoff interval setting up
+        # the server and proxy between HDMI snapshots. Only the active run's
+        # own files can extend this check, and it still needs the same live PID.
+        fresh = now - observed <= MAX_HANDOFF
+        if not fresh:
+            directory = evidence / run
+            for name in ("bds.log", "lan-proxy.log"):
+                try:
+                    updated = datetime.fromtimestamp((directory / name).stat().st_mtime, tz=timezone.utc)
+                except FileNotFoundError:
+                    continue
+                if observed <= updated <= now and now - updated <= MAX_HANDOFF:
+                    fresh = True
+                    break
+        if not fresh:
+            return None
+
         holders = subprocess.run(
             ["/usr/sbin/lsof", "-a", "-p", str(pid), "-F", "p", str(runtime.parent / "switch-input.lock")],
             capture_output=True, text=True, timeout=3,
@@ -140,7 +160,7 @@ def main():
     runs = list(run_receipts(args.evidence))
     interruptions = list(interruption_log(args.runtime / "supervisor.log"))
     now = datetime.now(timezone.utc)
-    result = audit(runs, interruptions, now, live_run(args.runtime, now))
+    result = audit(runs, interruptions, now, live_run(args.runtime, args.evidence, now))
     print(json.dumps(result, indent=2))
 
 
