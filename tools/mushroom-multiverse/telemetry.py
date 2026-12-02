@@ -36,6 +36,7 @@ STATIONARY_ACTIVITY = {
 }
 MAC, WINDOWS = "Mac · Java", "Windows · Java"
 MAC_BEDROCK, SWITCH_BEDROCK = "Mac · Bedrock", "Switch · Bedrock"
+BEDROCK_SERVER = "Bedrock server"
 SWITCH_ESP32_URL = "http://192.168.0.106/api/status"
 SWITCH_OBSERVATION_TTL = 30
 SWITCH_OBSERVATIONS = {
@@ -489,6 +490,35 @@ def switch_clients(sampled):
                 {"kind":"unknown", "objective":"The test objective hasn’t been reported."})}, True
     return {}, True
 
+def bedrock_server_clients(sampled):
+    lane = QA_HOME / "background-bedrock"
+    status = read_json(lane / "status.json")
+    if not isinstance(status, dict):
+        return {}, False
+    run = status.get("run")
+    began = epoch(status.get("observed_at"))
+    if (status.get("status") != "running" or not isinstance(run, str)
+            or not re.fullmatch(r"bedrock-server-\d{8}T\d{12}Z", run)
+            or not 0 <= sampled - began <= PLAY_IDLE):
+        return {}, True
+    log = lane / "evidence" / run / "server.log"
+    if not log.is_file() or time.time() - log.stat().st_mtime > PLAY_IDLE:
+        return {}, True
+    owner = subprocess.run(["/usr/sbin/lsof", "-nP", "-Fa", str(log)],
+                           text=True, capture_output=True, timeout=3)
+    if owner.returncode not in (0, 1):
+        return {}, False
+    if not {"aw", "au"}.intersection(owner.stdout.splitlines()):
+        return {}, True
+    recent = tail(log, 24000)
+    if "Quit correctly" in recent or "MUSHROOM_PLAY_PASS " in recent or "MUSHROOM_TEST_FAIL " in recent:
+        return {}, True
+    playing = "MUSHROOM_PLAY_ACTION " in recent or "MUSHROOM_PLAY_RESULT " in recent
+    label = "Simulated players observed in Bedrock Dedicated Server" if playing else "Starting disposable Bedrock server test"
+    quest = {"kind": "side", "objective": clean(status.get("scenario"), 180)}
+    return {run: (began, "active" if playing else "starting", label, quest)}, True
+
+
 def persistent_no_progress(db, platform, run, sampled):
     previous = sampled
     for row in db.execute("""
@@ -541,6 +571,7 @@ def main():
         (WINDOWS, windows_clients),
         (MAC_BEDROCK, mac_bedrock_clients),
         (SWITCH_BEDROCK, switch_clients),
+        (BEDROCK_SERVER, bedrock_server_clients),
     )
     for platform, read_clients in samplers:
         sampled = int(time.time())

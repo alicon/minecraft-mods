@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from ingest import import_gamedir_workspaces, import_fix_receipts, import_mac_bedrock_reports, import_report, import_switch_reports, import_workers
 from incident_queue import incident_queue
 from quests import describe, local_quest, store_quest, worker_quest
-from telemetry import requested_mac_capture, assisted_java_client, classify, last_gameplay, mac_clients, save, stationary_activity, switch_clients, windows_clients
+from telemetry import requested_mac_capture, assisted_java_client, bedrock_server_clients, classify, last_gameplay, mac_clients, save, stationary_activity, switch_clients, windows_clients
 from timeline_data import stamp, timeline_window
 
 NOW = 1800000000
@@ -21,6 +21,35 @@ SWITCH = "Switch · Bedrock"
 
 
 class TimelineTest(unittest.TestCase):
+    def test_server_lane_requires_owned_native_simulated_gameplay(self):
+        with TemporaryDirectory() as directory, connect(":memory:") as db:
+            db.executescript(SCHEMA)
+            lane = Path(directory) / "background-bedrock"
+            run = "bedrock-server-20261202T141928941101Z"
+            log = lane / "evidence" / run / "server.log"
+            log.parent.mkdir(parents=True)
+            (lane / "status.json").write_text(json.dumps({
+                "status": "running", "observed_at": NOW, "run": run, "scenario": "Guest walking",
+            }))
+            log.write_text("Server started.\nMUSHROOM_PLAY_ACTION {}\n")
+            os.utime(log, (NOW, NOW))
+            with patch("telemetry.QA_HOME", Path(directory)), patch("telemetry.time.time", return_value=NOW), \
+                    patch("telemetry.subprocess.run") as owner:
+                owner.return_value.returncode = 0
+                owner.return_value.stdout = "p123\nar\n"
+                self.assertEqual(bedrock_server_clients(NOW), ({}, True))
+                owner.return_value.returncode = 0
+                owner.return_value.stdout = "p123\naw\n"
+                runs, complete = bedrock_server_clients(NOW)
+                self.assertEqual(runs[run][1], "active")
+                save(db, "Bedrock server", NOW, runs, complete)
+                current = next(lane for lane in timeline_window(db)["lanes"]
+                               if lane["platform"] == "Bedrock server")
+                self.assertEqual(current["runs"][0]["quest"]["objective"], "Guest walking")
+                log.write_text("MUSHROOM_PLAY_ACTION {}\nQuit correctly\n")
+                os.utime(log, (NOW, NOW))
+                self.assertEqual(bedrock_server_clients(NOW), ({}, True))
+
     def test_incident_queue_distinguishes_live_agent_offline_candidate_and_verified_proof(self):
         with TemporaryDirectory() as directory, connect(":memory:") as db:
             db.executescript(SCHEMA)
@@ -390,7 +419,7 @@ class TimelineTest(unittest.TestCase):
                              {"playing": "active", "waiting": "no_progress"})
             historic = timeline_window(db, focus=NOW - 40)
             self.assertIn("ended", [r["run_id"] for r in historic["lanes"][0]["runs"]])
-            switch = historic["lanes"][-1]
+            switch = next(lane for lane in historic["lanes"] if lane["platform"] == SWITCH)
             self.assertTrue(switch["single"])
             self.assertIsNone(switch["observed"])
             self.assertEqual(switch["captures"][0]["id"], shot)

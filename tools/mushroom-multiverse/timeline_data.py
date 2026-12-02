@@ -7,7 +7,7 @@ import time
 from audit import QA_HOME, SAMPLE_TTL, STALL_TIMEOUT, bug_counts, decode, identity, saved_campaigns, stall_recovery, stall_since
 from quests import MILESTONES
 
-PLATFORMS = ("Mac · Java", "Windows · Java", "Mac · Bedrock", "Switch · Bedrock")
+PLATFORMS = ("Mac · Java", "Windows · Java", "Mac · Bedrock", "Switch · Bedrock", "Bedrock server")
 OBSERVED = {"active", "stationary", "no_progress", "attention", "blocked", "held", "starting",
             "assisted", "in_game", "rig_in_use"}
 
@@ -214,7 +214,8 @@ def timeline_window(db, *, focus=None, minutes=120):
         lanes.append({"platform":platform,"single":platform=="Switch · Bedrock","observed":health.get(platform),
                       "runs":runs,"events":lane_events[-70:],"captures":shots[-24:],
                       **({'supervision':supervision[platform]} if platform in supervision else {})})
-    oldest = db.execute("""SELECT min(at) FROM records WHERE platform IN (?,?,?,?)
+    platform_slots = ",".join("?" for _ in PLATFORMS)
+    oldest = db.execute(f"""SELECT min(at) FROM records WHERE platform IN ({platform_slots})
         AND kind IN ('run','screenshot','failure','rewind','evidence','bugfix')""", PLATFORMS).fetchone()[0]
     return {"now":current,"start":start,"end":end,"live":live,"oldest":epoch(oldest),"lanes":lanes,
             "milestones":[label for _, label in MILESTONES],"bugs":bug_counts(db),
