@@ -126,7 +126,8 @@ def software_probe(home, item):
                     continue
                 with suppress(ValueError, AttributeError):
                     event = json.loads(failure)
-                    failure = str(event.get('error', '')).partition(' {')[0]
+                    failure = str(event.get('error', ''))
+                failure = failure.partition(' {')[0]
                 return {'server_failure': PRIVATE.sub('[local detail]', failure)[:240],
                         'bystander_recorded': 'MUSHROOM_PLAY_BYSTANDER ' in contents}
     if item['scope'] == 'run' and item['platform'].endswith('Java'):
