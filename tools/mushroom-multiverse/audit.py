@@ -124,15 +124,16 @@ def run_summary(db, platform, run, meta):
         title = f"{prefix} {title[0].lower()}{title[1:]}"
     return f"{platform} · {title}", quest
 
-def saved_campaigns(db):
-    rows = db.execute("""
+def saved_campaigns(db, *, recent=False):
+    order = "saved_at DESC,best DESC" if recent else "best DESC,saved_at DESC"
+    rows = db.execute(f"""
         WITH ranked AS (
           SELECT c.*, max(milestone) OVER (PARTITION BY campaign) AS best,
                  row_number() OVER (PARTITION BY campaign ORDER BY saved_at DESC,c.id) AS latest
           FROM campaign_saves c JOIN records r ON r.id=c.run_record
         )
         SELECT campaign,run_record,title,saved_at,best FROM ranked
-        WHERE latest=1 ORDER BY best DESC,saved_at DESC LIMIT 5
+        WHERE latest=1 ORDER BY {order},campaign LIMIT 5
     """)
     return [dict(row, milestone=MILESTONES[row["best"]][1],
                  percent=round(100 * row["best"] / (len(MILESTONES) - 1))) for row in rows]
@@ -282,14 +283,34 @@ def detail(db, key):
             "SELECT * FROM records WHERE run_id=? AND id!=? ORDER BY at DESC LIMIT 200",
             (result["run_id"],key))]
     if result["kind"]=="run" and result["meta"].get("lineages"):
-        result["related_runs"] = [decode(row) for row in db.execute("""
+        related = db.execute("""
             SELECT DISTINCT r.* FROM records r, json_each(r.meta, '$.lineages') candidate
             WHERE r.kind='run' AND r.id!=? AND candidate.value IN (SELECT value FROM json_each(?))
             ORDER BY r.at DESC LIMIT 24
-        """,(key,json.dumps(result["meta"]["lineages"])))]
+        """,(key,json.dumps(result["meta"]["lineages"])))
+        result["related_runs"] = [related_attempt(db, decode(attempt)) for attempt in related]
     result["feedback"] = [dict(row) for row in db.execute(
         "SELECT * FROM feedback WHERE record_id=? ORDER BY id", (key,))]
     return result
+
+
+def related_attempt(db, attempt):
+    args = (attempt["platform"], attempt["run_id"])
+    reason = db.execute("""
+        SELECT id,title FROM records WHERE platform=? AND run_id=? AND kind='failure'
+        ORDER BY title LIKE 'Run stopped. %' DESC,
+                 title IN ('gameplay-stall', 'owner-death', 'companion-loss'),
+                 coalesce(json_extract(meta, '$.terminal'),0) DESC, at DESC, id LIMIT 1
+    """, args).fetchone()
+    if reason:
+        attempt["stop_reason"] = {"id": reason["id"], "title": reason["title"].removeprefix("Run stopped. ")}
+    sample = db.execute("""
+        SELECT state,seen,reason FROM activity WHERE platform=? AND run_id=?
+        ORDER BY seen DESC LIMIT 1
+    """, args).fetchone()
+    if sample and 0 <= datetime.now(UTC).timestamp() - sample["seen"] <= SAMPLE_TTL:
+        attempt["observation"] = {"state": sample["state"], "reason": sample["reason"]}
+    return attempt
 
 def submit_feedback(db, *, key, kind, body, author, role, parent=None):
     body = str(body).strip()

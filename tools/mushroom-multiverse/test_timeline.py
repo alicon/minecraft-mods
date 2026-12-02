@@ -1,4 +1,5 @@
 import json
+import fcntl
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,6 +10,7 @@ from audit import SCHEMA, bug_counts, connect, detail, identity, put, records
 from datetime import datetime, timezone
 
 from ingest import import_gamedir_workspaces, import_fix_receipts, import_mac_bedrock_reports, import_switch_reports, import_workers
+from incident_queue import incident_queue
 from quests import describe, local_quest, store_quest, worker_quest
 from telemetry import requested_mac_capture, assisted_java_client, classify, last_gameplay, save, stationary_activity, switch_clients, windows_clients
 from timeline_data import stamp, timeline_window
@@ -19,6 +21,36 @@ SWITCH = "Switch · Bedrock"
 
 
 class TimelineTest(unittest.TestCase):
+    def test_incident_queue_distinguishes_live_agent_offline_candidate_and_verified_proof(self):
+        with TemporaryDirectory() as directory, connect(":memory:") as db:
+            db.executescript(SCHEMA)
+            home = Path(directory)
+            meta = home / "meta-supervisor"
+            receipts = meta / "incident-receipts"
+            receipts.mkdir(parents=True)
+            active = "a" * 16
+            put(db, "proof", "run", stamp(NOW - 8000), SWITCH, "Native verified", "", "proof-run")
+            (meta / "status.json").write_text(json.dumps({"incidents": [
+                {"id": active, "platform": MAC, "state": "reviewing", "owner": "Astra"},
+                {"id": "b" * 16, "platform": MAC, "state": "investigating", "owner": "QA worker"},
+                {"id": "c" * 16, "platform": SWITCH, "state": "candidate_ready"},
+                {"id": "d" * 16, "platform": SWITCH, "state": "resolved", "resolved_at": NOW - 8000, "proof_run": "proof-run"},
+            ]}))
+            (receipts / (active + ".activity.json")).write_text(json.dumps({
+                "pid": os.getpid(), "started_at": NOW - 30, "owner": "Astra", "stage": "Reviewing evidence",
+                "events": [{"at": NOW - 20, "owner": "Astra", "message": "Agent session started"}],
+            }))
+            with (meta / "incident-worker.lock").open("wb") as lock:
+                self.assertEqual(incident_queue(db, home, NOW)["items"][0]["group"], "queued")
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                live, waiting, candidate, verified = incident_queue(db, home, NOW)["items"]
+                self.assertEqual((live["group"], live["owner"]), ("active", "Astra"))
+                self.assertEqual(live["activity"][0]["message"], "Agent session started")
+                self.assertEqual(waiting["group"], "waiting")
+                self.assertNotIn("owner", waiting)
+                self.assertEqual(candidate["group"], "waiting")
+                self.assertEqual((verified["group"], verified["record_id"]), ("addressed", "proof"))
+
     def test_incident_projection_keeps_native_proof_link_and_live_review_owner(self):
         with TemporaryDirectory() as directory, connect(":memory:") as db, \
                 patch("timeline_data.time.time", return_value=NOW), patch("timeline_data.QA_HOME", Path(directory)):

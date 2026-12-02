@@ -3,6 +3,7 @@
 
 import argparse
 import fcntl
+import json
 import os
 from pathlib import Path
 import shutil
@@ -57,16 +58,49 @@ def commands(config, sandbox):
     return available
 
 
-def run_provider(argv, output, takes_argument, prompt, workdir, timeout):
+def communicate_events(process, prompt, timeout, on_event):
+    deadline = time.monotonic() + timeout
+    offset = 0
+    while True:
+        try:
+            stdout, stderr = process.communicate(prompt, timeout=max(0, min(.5, deadline - time.monotonic())))
+        except subprocess.TimeoutExpired as error:
+            if time.monotonic() >= deadline:
+                raise
+            prompt = None
+            data = error.output or b''
+            end = data.rfind(b'\n') + 1
+            finished = False
+        else:
+            data = stdout.encode()
+            end = len(data)
+            finished = True
+        for line in data[offset:end].splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict):
+                on_event(event)
+        offset = max(offset, end)
+        if finished:
+            return stdout, stderr
+
+
+def run_provider(argv, output, takes_argument, prompt, workdir, timeout, *, on_event=None):
     # agy print mode expects a prompt argument. Codex reads its prompt on stdin.
     if takes_argument:
         argv = [*argv, prompt]
         prompt = None
     try:
         with subprocess.Popen(argv, cwd=workdir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, text=True, start_new_session=True) as process:
+                              stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',
+                              start_new_session=True) as process:
             try:
-                stdout, stderr = process.communicate(prompt, timeout=timeout)
+                if on_event:
+                    stdout, stderr = communicate_events(process, prompt, timeout, on_event)
+                else:
+                    stdout, stderr = process.communicate(prompt, timeout=timeout)
             except subprocess.TimeoutExpired:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
@@ -83,7 +117,7 @@ def run_provider(argv, output, takes_argument, prompt, workdir, timeout):
         return None, 'unavailable'
 
 
-def advise(home, kind, prompt, headings=(), *, timeout=125, images=()):
+def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=None):
     home.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=home) as temporary:
         state_path = home / 'providers.json'
@@ -106,7 +140,12 @@ def advise(home, kind, prompt, headings=(), *, timeout=125, images=()):
                 argv, output, takes_argument = available[name]
                 if images and name == 'codex-guidance' and argv[-1] == '-':
                     argv = [*argv[:-1], *(part for path in images for part in ('--image', str(path))), '-']
-                answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout)
+                if on_event and name == 'codex-guidance' and argv[1:2] == ['exec']:
+                    argv = [*argv[:2], '--json', *argv[2:]]
+                    answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout,
+                                                 on_event=on_event)
+                else:
+                    answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout)
                 if not error and (not answer or not all(heading in answer.splitlines() for heading in headings)):
                     error = 'invalid_response'
                 now = int(time.time())

@@ -10,6 +10,7 @@ from audit import QA_HOME, ROOT, connect, detail, export_audit, initialize, reco
 from server import overview
 from timeline_data import timeline_window
 from control import enqueue, status as control_status
+from incident_queue import incident_queue
 
 VERSIONS = {"2024-11-05","2025-03-26","2025-06-18","2025-11-25"}
 TEXT = {"type":"string"}
@@ -19,6 +20,7 @@ TOOLS = {
     "get_timeline": ("Read the shared QA timeline with live state or a historical wall-clock focus.",
                      {"focus":INTEGER,"minutes":INTEGER},[]),
     "get_harness_status": ("Read runner status, capacity, and queued control actions.", {}, []),
+    "get_incident_queue": ("Read queued QA incidents, verified recoveries, and live agent activity.", {}, []),
     "request_harness_action": ("Queue a runner action after explicit operator instruction. Read status for available actions.",
                                {"request_id": TEXT, "target": TEXT,
                                 "action": {"enum": ["check", "pause", "resume", "restart"]}},
@@ -57,6 +59,8 @@ def run_tool(name, args):
             return overview(db)
         if name == "get_timeline":
             return timeline_window(db,focus=args.get("focus"),minutes=args.get("minutes",120))
+        if name == "get_incident_queue":
+            return incident_queue(db)
         if name == "search_audit":
             return records(db,offset=max(0,min(100_000,int(args.get("offset",0)))),oldest=args.get("order")=="oldest",
                            **{field:str(args.get(field,""))[:240] for field in ("q","kind","platform","run")})

@@ -1,4 +1,5 @@
 import { activityLabels, attemptsLabel, bugSummary, createSwimlanes, duration } from "./swimlanes.js";
+import { createIncidentQueue } from "./incident-queue.js";
 
 const tabs = document.querySelector("#tabs");
 const content = document.querySelector("#content");
@@ -10,12 +11,12 @@ const clock = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"
 const views = {
   overview:["Overview",""], timeline:["Expedition timeline",""], failures:["Failures and rewinds","failure"],
   harness:["Harness history","harness"], control:["Runner control",""], guidance:["Hourly guidance","guidance"],
-  lessons:["Lessons learned","lesson"], reviews:["Review queue",""]
+  lessons:["Lessons learned","lesson"], reviews:["Review queue",""], incidents:["QA work queue",""]
 };
 const kinds = {run:"Run",event:"Milestone / action",failure:"Failure / stall",rewind:"Rewind",screenshot:"Screenshot",
   evidence:"Evidence",harness:"Harness change",guidance:"Hourly review",lesson:"Lesson",bugfix:"🐛 Bug fix"};
 const state = {view:"overview",q:"",kind:"",platform:"",run:"",order:"newest",offset:0,record:null,request:0};
-let stats, swimlanes;
+let stats, swimlanes, incidentQueue;
 
 function el(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
@@ -187,6 +188,8 @@ function refreshControl(fn, delay=5000) {
 }
 async function render() {
   const request = ++state.request;
+  incidentQueue?.dispose();
+  incidentQueue=null;
   for (const a of tabs.querySelectorAll("[data-view]")) {
     if (a.dataset.view===state.view && !state.q) a.setAttribute("aria-current","page");
     else a.removeAttribute("aria-current");
@@ -196,6 +199,11 @@ async function render() {
     if (request!==state.request) return;
     swimlanes?.dispose();
     swimlanes=null;
+    if (state.view==="incidents"&&!state.q) {
+      incidentQueue=createIncidentQueue({el,api,openRecord,timeNode});
+      content.replaceChildren(incidentQueue.element);
+      return;
+    }
     if (state.view==="timeline"&&!state.q&&!state.kind&&!state.run) {
       swimlanes=createSwimlanes({el,api,openRecord,photo,focused:state.platform,
         browseBugs:()=>navigate("timeline",{kind:"bugfix"})});
@@ -278,6 +286,41 @@ function thread(entry, replies) {
     el("p",{class:"prose"},entry.body),replies.map(reply=>el("div",{class:"reply"},
       el("div",{class:"record-meta"},reply.author,reply.role,timeNode(reply.at)),el("p",{class:"prose"},reply.body))),controls,replyToggle);
 }
+const stoppedStates = {failed:"Stopped",blocked:"Blocked",stopped:"Stopped",error:"Runner error"};
+const stopLabels = {"gameplay-stall":"Gameplay stalled","owner-death":"Player death recorded",
+  "companion-loss":"Lost contact with Mushroom",
+  "The player could not find a dry route back to the expedition bed":"Rules couldn’t route the player back to bed"};
+
+function linkedAttempts(attempts) {
+  const reasons = new Map();
+  const rows = attempts.map(item=>{
+    const status = item.meta.status;
+    const terminal = stoppedStates[status];
+    const observed = item.observation?.state;
+    const label = terminal || (["passed","finished"].includes(status) ?
+      (item.meta.verified_closed_save ? "Archived" : "Finished") :
+      activityLabels[observed] || "No recent activity");
+    const reason = item.stop_reason && (stopLabels[item.stop_reason.title] || item.stop_reason.title);
+    const ending = terminal && (reason || "Cause unavailable");
+    if (ending) reasons.set(ending,(reasons.get(ending)||0)+1);
+    return el("li",{},el("button",{type:"button",class:"campaign-attempt secondary",onclick:()=>openRecord(item.id)},
+      el("span",{class:"campaign-attempt-meta"},el("strong",{class:terminal?"campaign-stopped":""},label),
+        item.platform,timeNode(item.at)),
+      el("span",{},ending || item.observation?.reason || item.meta.workspace_findings?.objective || item.run_id),
+      item.meta.rewind_reason && el("small",{class:"muted"},"Reopen reason · ",item.meta.rewind_reason),
+      item.meta.rewinds>0 && el("small",{class:"muted"},item.meta.rewinds,
+        item.meta.rewinds===1?" verified reopen":" verified reopens")));
+  });
+  const breakdown = [...reasons].sort((first,second)=>second[1]-first[1]);
+  return el("section",{class:"campaign-attempts"},el("h3",{},"Other attempts with this Mushroom"),
+    el("p",{class:"tagline"},attempts.length," recent attempts linked by the same dog identity."),
+    breakdown.length>0 && el("div",{class:"campaign-breakdown"},el("h4",{},"Why attempts stopped"),
+      el("ul",{},breakdown.map(([reason,count])=>el("li",{},
+        el("span",{},reason),el("strong",{},count),
+        el("meter",{min:0,max:attempts.length,value:count,"aria-label":reason}))))),
+    el("ol",{class:"campaign-attempt-list"},rows));
+}
+
 function runOverview(record) {
   const meta = record.meta || {};
   const quest = record.quest || {};
@@ -309,8 +352,6 @@ function runOverview(record) {
   const bedrockReport = record.platform?.includes("Bedrock") && resultLabels[meta.status] && report;
   const problem = ["blocked","failed","stopped","error"].includes(meta.status);
   const shownIssues = issues.filter((item,i) => issues.findIndex(other => other.title === item.title) === i);
-  const issueTitles = {"gameplay-stall":"Gameplay stalled","owner-death":"Player death recorded",
-    "companion-loss":"Lost contact with Mushroom"};
   const milestones = [];
   if (index && !progress.length) {
     if (quest.mode === "assisted") milestones.push("Reported expedition stage · "+index+".");
@@ -346,7 +387,7 @@ function runOverview(record) {
     el("section",{class:"run-issues"},el("h3",{},"Issues"),
       problem && bedrockReport && el("p",{},report),
       shownIssues.length ? el("ul",{},shownIssues.map(item=>el("li",{},
-        el("a",{href:"#record-"+item.id,onclick:event=>{event.preventDefault();openRecord(item.id)}},issueTitles[item.title] || item.title),
+        el("a",{href:"#record-"+item.id,onclick:event=>{event.preventDefault();openRecord(item.id)}},stopLabels[item.title] || item.title),
         el("small",{class:"issue-time"}," · ",timeNode(item.at, record.at)))))
         : !(problem && bedrockReport) && el("p",{},problem ? "No specific cause was recorded." : "No failure was recorded in the available evidence.")),
     recovery && el("section",{class:"run-recovery"},el("h3",{},"Recovery"),
@@ -393,9 +434,7 @@ async function showRecord(key,resetScroll = true) {
       el("div",{class:"actions"},
         prior && button("Open the archived source run",()=>openRecord(prior.id),"secondary"),
         continuations.map(item=>button("Open resumed attempt · "+date(item.at),()=>openRecord(item.id),"secondary"))));
-    const related=record.related_runs?.length ? el("section",{},el("h3",{},"Other attempts with this Mushroom"),
-      el("p",{class:"tagline"},"Linked by the original dog identity recorded in save or restore manifests."),
-      timeline(record.related_runs)) : null;
+    const related=record.related_runs?.length ? linkedAttempts(record.related_runs) : null;
     const track=historyItems.length?el("section",{},el("h3",{},"Related timeline"),
       gallery(historyItems.filter(item=>item.image).slice(0,6)),timeline(historyItems.filter(item=>!item.image).slice(0,35))):null;
     const trace=el("div",{},photo(record,{class:"main-image"}),

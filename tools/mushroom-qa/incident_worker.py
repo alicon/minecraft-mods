@@ -35,6 +35,44 @@ QA_SOURCES = {
 PRIVATE = re.compile(r"(?i)(?:/Users/[^\s]+|/private/tmp/[^\s]+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:bearer|password|token|api[_-]?key)\s*[:=]\s*[^\s,]+)")
 
 
+class Activity:
+    """Publish bounded operator-facing events without storing model or tool payloads."""
+
+    def __init__(self, receipt, started_at):
+        self.path = receipt.with_suffix('.activity.json')
+        self.data = {'pid': os.getpid(), 'started_at': started_at, 'events': []}
+
+    def log(self, message, *, owner=None, stage=None):
+        if owner:
+            self.data['owner'] = owner
+        if stage:
+            self.data['stage'] = stage
+        events = self.data['events']
+        events.append({'at': time.time(), 'owner': self.data['owner'], 'message': message})
+        del events[:-60]
+        write_json(self.path, self.data)
+
+    def provider_event(self, event):
+        event_type = event.get('type')
+        item = event.get('item')
+        item_type = item.get('type') if isinstance(item, dict) else None
+        if event_type == 'turn.started':
+            self.log('Agent session started')
+        elif item_type == 'command_execution' and event_type == 'item.started':
+            self.log('Started a tool command')
+        elif item_type == 'command_execution' and event_type == 'item.completed':
+            status = 'passed' if item.get('exit_code') == 0 else 'returned an error'
+            self.log(f'Tool command {status}')
+        elif item_type == 'file_change' and event_type == 'item.completed':
+            self.log('Recorded changes in the isolated checkout')
+        elif event_type == 'turn.completed':
+            self.log('Agent session completed')
+
+    def finish(self):
+        self.data['finished_at'] = time.time()
+        write_json(self.path, self.data)
+
+
 def replay(home, item):
     """Reconstruct the failed transition from independent immutable receipts."""
     evidence = []
@@ -68,7 +106,7 @@ def replay(home, item):
     return {'reproduced': reproduced, 'receipts': evidence}
 
 
-def assess(home, item, replay_result):
+def assess(home, item, replay_result, *, activity=None):
     evidence = {'platform': item['platform'], 'kind': item['kind'], 'scenario': item['scenario'],
                 'attempts': item['attempts'], 'history': item['history'][-3:], 'replay': replay_result}
     packet = PRIVATE.sub('[local detail]', json.dumps(evidence, ensure_ascii=False))
@@ -95,7 +133,8 @@ def assess(home, item, replay_result):
                 if image.parent == folder and image.is_file() and image.stat().st_size <= 2_000_000:
                     images.append(image)
                     break
-    provider, output = advise(home / 'meta-supervisor', 'incident', prompt, timeout=125, images=images)
+    provider, output = advise(home / 'meta-supervisor', 'incident', prompt, timeout=125, images=images,
+                              on_event=activity.provider_event if activity else None)
     text = output.strip()
     if text.startswith('```'):
         text = '\n'.join(text.splitlines()[1:-1])
@@ -130,7 +169,7 @@ def native_recovery(item, snapshot, now):
     return 'Existing scheduler will retry when the runner is available'
 
 
-def try_candidate(home, item, plan, path):
+def try_candidate(home, item, plan, path, *, activity=None):
     """Let QA test a harness candidate in a disposable checkout of the relevant runner."""
     source = QA_SOURCES.get(item['platform'])
     source_home = home / 'meta-supervisor/incident-sources'
@@ -142,6 +181,8 @@ def try_candidate(home, item, plan, path):
     archive = (source_home / (Path(subtree).name + '.tar')).read_bytes()
     if hashlib.sha256(archive).hexdigest() != installed['sha256']:
         return {'state': 'candidate deferred', 'reason': 'Wait for the staged runner source to finish updating'}
+    if activity:
+        activity.log('Preparing the isolated runner and checking the baseline')
     with tempfile.TemporaryDirectory(prefix='mushroom-qa-candidate-') as working:
         root = Path(working).resolve()
         checkout = root / 'source'
@@ -183,7 +224,12 @@ def try_candidate(home, item, plan, path):
         output = root / 'implementation.txt'
         argv = [cli, 'exec', '--ignore-user-config', '--ephemeral', '-C', str(checkout), '-s', 'workspace-write',
                 '-c', 'sandbox_workspace_write.network_access=false', '-m', model, '-o', str(output), '-']
-        _, error = run_provider(argv, output, False, prompt, checkout, 220)
+        if activity:
+            activity.log('Starting the implementation agent in the isolated checkout')
+            argv.insert(2, '--json')
+            _, error = run_provider(argv, output, False, prompt, checkout, 220, on_event=activity.provider_event)
+        else:
+            _, error = run_provider(argv, output, False, prompt, checkout, 220)
         if error:
             return {'state': 'candidate deferred', 'reason': f'Isolated QA implementation {error}'}
         command(['/usr/bin/git', 'add', '--all', '--', subtree], check=True)
@@ -192,6 +238,8 @@ def try_candidate(home, item, plan, path):
             return {'state': 'investigated', 'reason': 'The QA worker found no supported code change'}
         if any(not name.endswith('.py') for name in names) or not any(Path(name).name.startswith('test_') for name in names):
             return {'state': 'candidate discarded', 'reason': 'Candidate lacked an in-scope Python regression test'}
+        if activity:
+            activity.log('Running the updated runner tests')
         after = command(check, env=env)
         if after.returncode:
             return {'state': 'candidate failed', 'reason': 'Candidate did not pass the isolated runner tests'}
@@ -203,6 +251,8 @@ def try_candidate(home, item, plan, path):
             if Path(name).name.startswith('test_') and (checkout / name).is_file():
                 (baseline / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(checkout / name, baseline / name)
+        if activity:
+            activity.log('Checking that the regression fails on the original code')
         broken = subprocess.run(check, cwd=baseline, env=env, timeout=60, capture_output=True)
         if b'FAILED (failures=' not in broken.stderr:
             return {'state': 'candidate unverified', 'reason': 'Candidate tests did not reproduce the failure on the baseline'}
@@ -257,42 +307,68 @@ def run_once(home, now=None, *, reviewer=assess):
             write_json(path, {'shape': shape, 'started_at': int(now), 'state': 'operator_needed',
                 'owner': 'Operator', 'next_action': item['latest']['operator_step']})
             return
-        recovery = native_recovery(item, snapshot, now)
-        result = {'shape': shape, 'started_at': int(now), 'state': 'reviewing', 'owner': 'Astra',
-                  'next_action': 'Reviewing the failed transition', 'recovery': recovery,
-                  'retry_at': int(now) + MAX_REVIEW_RETRY}
-        write_json(path, result)
-        result['replay'] = replay(home, item)
+        activity = Activity(path, int(now))
         try:
-            plan = existing_plan or reviewer(home, item, result['replay'])
-        except (RuntimeError, ValueError, OSError):
-            result.update(state='deferred', owner='QA worker',
-                          next_action='Waiting for Astra capacity; ' + recovery)
+            process_incident(home, meta, snapshot, item, shape, existing_plan, path, now, reviewer, activity)
+        finally:
+            activity.finish()
+
+
+def process_incident(home, meta, snapshot, item, shape, existing_plan, path, now, reviewer, activity):
+    activity.log('Claimed the incident and replaying recorded failures', owner='QA worker', stage='Replaying evidence')
+    recovery = native_recovery(item, snapshot, now)
+    result = {'shape': shape, 'started_at': int(now), 'state': 'reviewing', 'owner': 'Astra',
+              'next_action': 'Reviewing the failed transition', 'recovery': recovery,
+              'retry_at': int(now) + MAX_REVIEW_RETRY}
+    write_json(path, result)
+    result['replay'] = replay(home, item)
+    try:
+        activity.log('Reviewing the failed transition and choosing the next check', owner='Astra', stage='Reviewing evidence')
+        if existing_plan:
+            plan = existing_plan
+        elif reviewer is assess:
+            plan = assess(home, item, result['replay'], activity=activity)
         else:
-            current = read_packet(meta / 'incidents.json').get('incidents', {}).get(item['id'], {})
-            if current.get('state') == 'resolved':
-                result.update(state='verified', owner='QA supervisor', review=plan,
-                              next_action='Native proof arrived while Astra reviewed')
-            elif (meta / 'paused').exists():
-                result.update(state='deferred', owner='QA supervisor', review=plan,
-                              next_action='Coordinator is paused')
+            plan = reviewer(home, item, result['replay'])
+    except (RuntimeError, ValueError, OSError):
+        result.update(state='deferred', owner='QA worker',
+                      next_action='Waiting for Astra capacity; ' + recovery)
+    else:
+        current = read_packet(meta / 'incidents.json').get('incidents', {}).get(item['id'], {})
+        if current.get('state') == 'resolved':
+            result.update(state='verified', owner='QA supervisor', review=plan,
+                          next_action='Native proof arrived while Astra reviewed')
+        elif (meta / 'paused').exists():
+            result.update(state='deferred', owner='QA supervisor', review=plan,
+                          next_action='Coordinator is paused')
+        else:
+            result.update(state='verifying' if plan['action'] == 'retry_native' else 'investigating',
+                          owner='QA worker', review=plan, next_action=plan['next_action'])
+            if plan['action'] == 'retry_native':
+                result['recovery'] = native_recovery(item, read_packet(meta / 'status.json'), time.time())
             else:
-                result.update(state='verifying' if plan['action'] == 'retry_native' else 'investigating',
-                              owner='QA worker', review=plan, next_action=plan['next_action'])
-                if plan['action'] == 'retry_native':
-                    result['recovery'] = native_recovery(item, read_packet(meta / 'status.json'), time.time())
-                else:
-                    write_json(path, result)
-                    try:
-                        result['candidate'] = try_candidate(home, item, plan, path)
-                    except subprocess.CalledProcessError as error:
-                        result['candidate'] = {'state': 'candidate unavailable',
-                            'reason': f'Isolated {Path(error.cmd[0]).name} exited {error.returncode}'}
-                    except (OSError, subprocess.SubprocessError, ValueError) as error:
-                        result['candidate'] = {'state': 'candidate unavailable', 'reason': type(error).__name__}
-                    if result['candidate']['state'] == 'candidate verified offline':
-                        result['state'] = 'candidate_ready'
-        write_json(path, result)
+                write_json(path, result)
+                activity.log('Checking whether an isolated regression can prove a fix',
+                             owner='QA worker', stage='Testing a candidate')
+                try:
+                    result['candidate'] = try_candidate(home, item, plan, path, activity=activity)
+                except subprocess.CalledProcessError as error:
+                    result['candidate'] = {'state': 'candidate unavailable',
+                        'reason': f'Isolated {Path(error.cmd[0]).name} exited {error.returncode}'}
+                except (OSError, subprocess.SubprocessError, ValueError) as error:
+                    result['candidate'] = {'state': 'candidate unavailable', 'reason': type(error).__name__}
+                if result['candidate']['state'] == 'candidate verified offline':
+                    result['state'] = 'candidate_ready'
+    write_json(path, result)
+    outcomes = {
+        'deferred': 'Review deferred. The queue retains the incident.',
+        'verified': 'Native proof arrived and verified recovery.',
+        'verifying': 'Handed off to the native runner for verification.',
+        'candidate_ready': 'Candidate passed offline. Native verification is pending.',
+        'investigating': 'Investigation ended. The incident remains open.',
+    }
+    activity.log(outcomes[result['state']])
+
 
 
 if __name__ == '__main__':

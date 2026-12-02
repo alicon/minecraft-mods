@@ -110,6 +110,10 @@ class IncidentsTest(unittest.TestCase):
             self.assertEqual(summary['owner'], 'QA worker')
             self.assertEqual(len(called), 1)
             start_job.assert_called_with('com.alicon.mushroom-mac-bedrock')
+            log = json.loads((meta / 'incident-receipts' / (called[0] + '.activity.json')).read_text())
+            self.assertIn('finished_at', log)
+            self.assertEqual([event['owner'] for event in log['events']], ['QA worker', 'Astra', 'Astra'])
+            self.assertIn('native runner', log['events'][-1]['message'])
 
     def test_isolated_candidate_must_fail_on_baseline_and_pass_with_fix(self):
         with tempfile.TemporaryDirectory() as tmp:

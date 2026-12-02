@@ -55,15 +55,17 @@ def supervisor_lanes(current):
     return lanes
 
 
-def qa_incidents(db, current):
+def qa_incidents(db, current, *, home=None, include_history=False):
+    home = QA_HOME if home is None else home
     try:
-        state = json.loads((QA_HOME / 'meta-supervisor/status.json').read_text())
+        state = json.loads((home / 'meta-supervisor/status.json').read_text())
         items = [item for item in state.get('incidents', []) if isinstance(item, dict)]
     except (OSError, ValueError, AttributeError, TypeError):
         return []
     active = [item for item in items if item.get('state') != 'resolved']
-    resolved = [item for item in items if item.get('state') == 'resolved'
-                and 0 <= current - item['resolved_at'] < 7200][:3]
+    resolved = [item for item in items if item.get('state') == 'resolved']
+    if not include_history:
+        resolved = [item for item in resolved if 0 <= current - item['resolved_at'] < 7200][:3]
     for item in (*active, *resolved):
         run = item.get('proof_run') or item.get('run')
         row = db.execute("SELECT id FROM records WHERE platform=? AND run_id=? AND kind='run' ORDER BY at DESC LIMIT 1",
@@ -216,4 +218,6 @@ def timeline_window(db, *, focus=None, minutes=120):
         AND kind IN ('run','screenshot','failure','rewind','evidence','bugfix')""", PLATFORMS).fetchone()[0]
     return {"now":current,"start":start,"end":end,"live":live,"oldest":epoch(oldest),"lanes":lanes,
             "milestones":[label for _, label in MILESTONES],"bugs":bug_counts(db),
-            "campaigns":saved_campaigns(db) if live else [], "incidents":qa_incidents(db,current) if live else []}
+            "campaigns":saved_campaigns(db) if live else [],
+            "recent_campaigns":saved_campaigns(db, recent=True) if live else [],
+            "incidents":qa_incidents(db,current) if live else []}

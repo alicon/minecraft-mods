@@ -47,10 +47,10 @@ export function bugSummary(el,bugs,browse) {
 export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:initialFocus=""}) {
   const expandedTypes=new Set(initialFocus?[initialFocus]:[]);
   let live=true, data=null, oldest=0, pending=null, disposed=false;
+  let campaignOrder="recent";
   let left=Math.floor(Date.now()/1000)-HISTORY, right=left+HISTORY, focus=right, label=165;
   let programScroll=null, request=0, lastRequest="", layoutWidth=0;
   let updatedAt=null, updateStarted=null, updateFailed=false;
-  let previousIncidents="";
   const viewport=el("div",{class:"swim-scroll",tabindex:"0","aria-label":"Timeline, scroll left for earlier activity"});
   const board=el("div",{class:"swim-board"});
   const status=el("span",{class:"swim-mode","aria-live":"polite"},"Connecting to QA");
@@ -62,7 +62,13 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
   const note=el("p",{class:"swim-note",role:"status"});
   const questSummary=el("div",{class:"quest-summary","aria-label":"Quest progress in this view"});
   const savedCampaigns=el("div",{class:"swim-saved-campaigns","aria-label":"Saved campaigns",hidden:""});
-  const incidentPanel=el("section",{class:"swim-incidents","aria-label":"QA incidents",hidden:""});
+  const savedCampaignRows=el("div",{class:"saved-campaign-rows"});
+  savedCampaigns.append(el("strong",{},"Saved campaigns"),
+    el("label",{},"Sort by ",el("select",{onchange:event=>{
+      campaignOrder=event.currentTarget.value;
+      drawCampaigns();
+    }},el("option",{value:"recent"},"Recently saved"),el("option",{value:"furthest"},"Furthest progress"))),
+    savedCampaignRows);
   const bugPanel=el("div",{class:"swim-bugs"});
   const questTooltip=el("aside",{class:"quest-tooltip",id:"swim-quest-tooltip",role:"tooltip",hidden:""});
   viewport.append(board);
@@ -70,7 +76,7 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
     el("div",{class:"swim-top"},el("div",{},el("h2",{},"Expedition timeline"),
       el("div",{class:"swim-status"},status,refresh)),
        el("div",{class:"swim-controls"},moveBack,moveNext,goLive)),
-    questSummary,savedCampaigns,incidentPanel,viewport,note,questTooltip,bugPanel,
+    questSummary,savedCampaigns,viewport,note,questTooltip,bugPanel,
     el("div",{class:"swim-bottom"},
       el("div",{class:"swim-legend"},...Object.keys(symbols).map(state=>el("span",{},statusMark(el,state),activityLabels[state]))),
       el("img",{class:"swim-mushroom",src:"./media/last-walk-home.jpg",alt:"",loading:"lazy"})));
@@ -334,43 +340,17 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
       browseBugs && el("button",{type:"button",class:"bug-link",onclick:browseBugs},
         "🐛 ",data.bugs?.total ?? 0," verified fixes"),
     ].filter(Boolean));
-    const campaigns=data.campaigns || [];
+    drawCampaigns();
+    bugPanel.replaceChildren(bugSummary(el,data.bugs,browseBugs));
+  }
+  function drawCampaigns() {
+    const campaigns=(campaignOrder==="recent" ? data.recent_campaigns ?? data.campaigns : data.campaigns) || [];
     savedCampaigns.hidden=!campaigns.length;
     const focusedCampaign=document.activeElement?.dataset.savedCampaign;
-    savedCampaigns.replaceChildren(el("strong",{},"Saved campaigns"), ...campaigns.map(campaign=>
+    savedCampaignRows.replaceChildren(...campaigns.map(campaign=>
       el("button",{type:"button",class:"secondary","data-saved-campaign":campaign.campaign,
         onclick:()=>openRecord(campaign.run_record)},campaign.title+" · "+campaign.percent+"% · "+campaign.milestone)));
     if(focusedCampaign) savedCampaigns.querySelector(`[data-saved-campaign="${CSS.escape(focusedCampaign)}"]`)?.focus({preventScroll:true});
-    drawIncidents(data.incidents || []);
-    bugPanel.replaceChildren(bugSummary(el,data.bugs,browseBugs));
-  }
-  function drawIncidents(items) {
-    incidentPanel.hidden=!items.length;
-    const content=JSON.stringify(items);
-    if(content===previousIncidents) return;
-    previousIncidents=content;
-    const open=new Set([...incidentPanel.querySelectorAll("details[open]")].map(row=>row.dataset.incident));
-    const labels={resolved:"Recovered",queued:"Review queued",reviewing:"Astra reviewing",deferred:"Review deferred",operator_needed:"Action needed",
-      verifying:"Verifying recovery",investigating:"QA investigating",candidate_ready:"Candidate verified offline"};
-    const count=items.filter(item=>item.state!=="resolved").length;
-    incidentPanel.replaceChildren(el("h3",{},"QA incidents",count ? " · "+count+" open" : ""),
-      ...items.map(item=>{
-        const detail=el("details",{"data-incident":item.id},
-          el("summary",{},el("strong",{},item.platform)," · ",labels[item.state] || "QA investigating"," · ",item.scenario),
-          el("p",{},item.reason),
-          el("p",{class:"muted"},item.owner," · ",attemptsLabel(item.attempts)," · Since ",format(time,item.first_at)),
-          el("p",{},item.next_action),
-          item.recovery && item.state!=="resolved" && el("p",{class:"muted"},item.recovery),
-          item.review?.diagnosis && el("p",{},"Astra · ",item.review.diagnosis),
-          item.review?.proof && item.state!=="resolved" && el("p",{},"Verification · ",item.review.proof),
-          item.candidate && el("p",{},item.candidate),
-          item.history?.length && el("ul",{},...item.history.map(entry=>
-            el("li",{},format(time,entry.at)," · ",entry.reason))),
-          item.record_id && el("button",{type:"button",class:"secondary",onclick:()=>openRecord(item.record_id)},
-            item.state==="resolved"?"Open verified run":"Open latest run"));
-        detail.open=open.has(item.id);
-        return detail;
-      }));
   }
   async function load(force=false) {
     if(disposed || !viewport.isConnected) return;

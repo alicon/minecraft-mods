@@ -13,11 +13,13 @@ from urllib.parse import parse_qs, urlsplit
 from access_origin import Access
 from audit import QA_HOME, ROOT, SOURCE, bug_counts, connect, decode, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
 from control import ControlError, enqueue, status as control_status
+from incident_queue import incident_queue
 from timeline_data import PLATFORMS, timeline_window
 
 WEB = SOURCE/"web"
 TOKEN = ROOT/"lan-token"
 STATIC = {"": "index.html","app.js":"app.js","style.css":"style.css","swimlanes.js":"swimlanes.js",
+          "incident-queue.js":"incident-queue.js",
           "favicon.png":"favicon.png",
           "media/treat-truce.jpg":"media/treat-truce.jpg",
           "media/last-walk-home.jpg":"media/last-walk-home.jpg",
@@ -117,6 +119,8 @@ class AuditHTTP(BaseHTTPRequestHandler):
         with connect() as db:
             if route == "api/overview":
                 result = overview(db)
+            elif route == "api/incidents":
+                result = incident_queue(db)
             elif route == "api/timeline":
                 try:
                     result = timeline_window(db,focus=int(fields["focus"]) if fields.get("focus") else None,
