@@ -7,7 +7,18 @@ import re
 import time
 
 from audit import QA_HOME
-from timeline_data import qa_incidents
+from timeline_data import epoch, qa_incidents
+
+
+def active_server_replay(home, now):
+    try:
+        status = json.loads((home / "background-bedrock/status.json").read_text())
+    except (OSError, ValueError):
+        return None
+    if (isinstance(status, dict) and status.get("status") == "running"
+            and 0 <= now - epoch(status.get("observed_at")) <= 315):
+        return status.get("incident_id")
+    return None
 
 
 def worker_activity(meta, incident_id, now):
@@ -43,27 +54,41 @@ def incident_queue(db, home=QA_HOME, now=None):
     now = time.time() if now is None else now
     meta = home / "meta-supervisor"
     items = qa_incidents(db, now, home=home, include_history=True)
+    server_replay = active_server_replay(home, now)
     for item in items:
         activity = worker_activity(meta, item["id"], now)
         state = item.get("state")
+        next_actor = None
         if state == "resolved":
             group, label = "addressed", "Native recovery verified"
         elif activity.get("live"):
             group, label = "active", activity["stage"]
             item["owner"] = activity["owner"]
-        elif state == "candidate_ready":
-            group, label = "waiting", "Offline candidate · native verification pending"
-        elif state == "verifying":
-            group, label = "waiting", "Awaiting a native result"
+            next_actor = activity["owner"]
         elif state == "operator_needed":
             group, label = "waiting", "Operator action needed"
+            next_actor = "You"
+        elif item["id"] == server_replay and item["platform"] == "Windows · Bedrock server":
+            group, label = "active", "Replaying the reported test case"
+            next_actor = item["platform"] + " runner"
+            item["owner"] = next_actor
+        elif state == "candidate_ready":
+            group, label = "queued", "Candidate needs a gameplay retest"
+            next_actor = "QA worker and " + item["platform"] + " runner"
+        elif state == "verifying":
+            group, label = "queued", "Gameplay verification queued"
+            next_actor = item["platform"] + " runner"
         elif state == "investigating":
-            group, label = "waiting", "Awaiting new evidence"
+            group, label = "queued", "Evidence follow-up queued"
+            next_actor = "QA worker"
         elif state == "deferred":
-            group, label = "queued", "Review deferred"
+            group, label = "queued", "Review retry scheduled"
+            next_actor = "QA incident worker"
         else:
-            group, label = "queued", "Awaiting agent pickup"
-        item.update(group=group, label=label, activity=activity.get("events", []))
+            group, label = "queued", "Ready for review"
+            next_actor = "QA incident worker"
+        item.update(group=group, label=label, activity=activity.get("events", []), next_actor=next_actor,
+                    activity_live=bool(activity.get("live")))
         if state != "resolved" and group != "active":
             item.pop("owner", None)
     return {"items": items}

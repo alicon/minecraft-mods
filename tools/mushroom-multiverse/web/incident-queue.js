@@ -1,7 +1,7 @@
 const groups = [
-  ["active","Working now","An agent has claimed the incident"],
-  ["queued","Queued","Waiting for an agent to pick it up"],
-  ["waiting","Waiting","Needs evidence, a device run, or an operator"],
+  ["active","Working now","An agent or test runner has claimed it"],
+  ["queued","QA queue","Reviews, follow-ups, and gameplay checks"],
+  ["waiting","Needs you","Sign-in, permissions, or physical steps"],
   ["addressed","Addressed","Recovery verified on the target"],
 ];
 
@@ -44,8 +44,8 @@ export function createIncidentQueue({el,api,openRecord,timeNode}) {
     const rows = byGroup.get(selectedGroup);
     const item = rows.find(row=>row.id===selectedId) || rows[0];
     selectedId = item?.id;
-    const listKey = JSON.stringify([selectedGroup,selectedId,rows.map(({id,platform,scenario,label,owner})=>
-      [id,platform,scenario,label,owner])]);
+    const listKey = JSON.stringify([selectedGroup,selectedId,rows.map(({id,platform,scenario,label,next_actor})=>
+      [id,platform,scenario,label,next_actor])]);
     if (listKey!==lastList) {
       lastList = listKey;
       const focusId = list.contains(document.activeElement) ? document.activeElement.dataset.incident : null;
@@ -57,9 +57,9 @@ export function createIncidentQueue({el,api,openRecord,timeNode}) {
             if (window.matchMedia("(max-width: 760px)").matches) inspector.scrollIntoView({block:"start"});
           }},
           el("span",{class:"qa-item-platform"},row.platform),el("strong",{},row.scenario),
-          el("small",{},row.owner ? row.owner+" · "+row.label : row.label)))
-        : [el("p",{class:"empty"},"No "+({active:"agents are working on incidents right now",
-          queued:"incidents are queued",waiting:"incidents are waiting",addressed:"verified recoveries in recent history"})[selectedGroup]+".")]));
+          el("small",{},row.next_actor ? row.label+" · "+row.next_actor : row.label)))
+        : [el("p",{class:"empty"},({active:"No agents are working on incidents right now.",
+          queued:"No incidents are queued.",waiting:"Nothing needs your action.",addressed:"No verified recoveries in recent history."})[selectedGroup])]));
       if (focusId) list.querySelector('[data-incident="'+CSS.escape(focusId)+'"]')?.focus({preventScroll:true});
     }
     inspector.hidden = !item;
@@ -74,7 +74,13 @@ export function createIncidentQueue({el,api,openRecord,timeNode}) {
         el("h3",{},item.scenario),
         el("p",{class:"muted"},item.platform," · ",item.attempts,item.attempts===1?" attempt":" attempts"),
         el("dl",{class:"qa-facts"},
+          item.next_actor && [el("dt",{},"Next action by"),el("dd",{},item.next_actor)],
+          item.group==="queued" && item.next_check_at && [el("dt",{},"Next QA check"),
+            el("dd",{},item.next_check_at*1000>Date.now()
+              ? timeNode(new Date(item.next_check_at*1000).toISOString(),Date.now())
+              : "Due for the next worker cycle")],
           el("dt",{},"What happened"),el("dd",{},item.reason),
+          item.observed_server_failure && [el("dt",{},"Server log"),el("dd",{},item.observed_server_failure)],
           item.group==="addressed" ? el("dt",{},"Verified") : el("dt",{},"Next step"),
           el("dd",{},item.group==="addressed" && item.resolved_at ?
             timeNode(new Date(item.resolved_at*1000).toISOString()) : item.next_action,
@@ -89,8 +95,8 @@ export function createIncidentQueue({el,api,openRecord,timeNode}) {
           el("ul",{},item.history.map(entry=>el("li",{},entry.at && timeNode(new Date(entry.at*1000).toISOString())," · ",entry.reason)))));
     }
     log.hidden = false;
-    logStatus.textContent = item.group==="active" ? "● Live" : activity.length ? "Last agent session" : "";
-    logStatus.classList.toggle("active",item.group==="active");
+    logStatus.textContent = item.activity_live ? "● Live" : activity.length ? "Recent agent activity" : "";
+    logStatus.classList.toggle("active",item.activity_live);
     const feedKey = JSON.stringify([item.id,activity]);
     if (feedKey!==lastFeed) {
       lastFeed = feedKey;

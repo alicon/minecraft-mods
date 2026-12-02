@@ -238,12 +238,18 @@ def incident_summary(state, receipts):
     for item in sorted(state['incidents'].values(), key=lambda rule: rule['last_at'], reverse=True):
         review = read_packet(receipts / (item['id'] + '.json'))
         resolved = item['state'] == 'resolved'
+        operator = item['latest'].get('operator_step')
+        if not operator and review.get('state') == 'operator_needed':
+            review = {}
         result.append({**{key: item[key] for key in ('id', 'platform', 'scenario', 'kind', 'attempts', 'first_at')},
-                       'state': 'resolved' if resolved else review.get('state', 'queued'),
+                       'state': 'resolved' if resolved else 'operator_needed' if operator else review.get('state', 'queued'),
                        'owner': item['owner'] if resolved else review.get('owner', 'QA supervisor'),
                        'reason': item['latest']['reason'], 'run': item['latest']['run'],
-                       'next_action': item['next_action'] if resolved else review.get('next_action', 'Astra review queued'),
+                       'next_action': item['next_action'] if resolved else operator or review.get('next_action', 'Review the failed transition'),
                        'history': [{key: entry[key] for key in ('run', 'at', 'reason')} for entry in item['history'][-3:]],
+                       **({'next_check_at': review['retry_at']} if not resolved and not operator and review.get('retry_at') else {}),
+                       **({'observed_server_failure': review['probe']['server_failure']}
+                          if review.get('probe', {}).get('server_failure') else {}),
                        **({'recovery': review['recovery']} if review.get('recovery') else {}),
                        **({'review': {k: review['review'][k] for k in ('diagnosis', 'proof')}} if review.get('review') else {}),
                        **({'candidate': review['candidate']['reason']} if review.get('candidate') else {}),

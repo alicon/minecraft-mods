@@ -30,6 +30,8 @@ Configure another provider under `providers` with an `argv` array. The adapter r
 
 Each game or mod supplies scenario setup, a gameplay driver or policy, and assertions based on observed outcomes. Creative, Survival, device, and multiplayer scenarios can share a runner when they use the same ownership and status contract. A strategy model can choose a focused experiment. An implementation model can work on the gameplay driver in an isolated candidate checkout, with its own disposable world and pinned build. Run the candidate and compare independent evidence before promoting it. The control API handles lifecycle on the installed version while that development proceeds.
 
+Open software incidents retain a scheduled QA follow-up after their first review. The worker inspects incident evidence, asks for another strategy when it finds materially different evidence, and checks whether the native runner can retry. A Windows Bedrock server incident can request one focused replay of the recorded case and seed on the same bundle. The runner returns to its regular rotation afterward. The dashboard displays the next actor and the scheduled QA check. **Needs you** is reserved for a verified operator step.
+
 
 ## Mac Java test windows
 

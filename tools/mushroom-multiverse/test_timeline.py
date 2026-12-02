@@ -35,6 +35,8 @@ class TimelineTest(unittest.TestCase):
                 {"id": "b" * 16, "platform": MAC, "state": "investigating", "owner": "QA worker"},
                 {"id": "c" * 16, "platform": SWITCH, "state": "candidate_ready"},
                 {"id": "d" * 16, "platform": SWITCH, "state": "resolved", "resolved_at": NOW - 8000, "proof_run": "proof-run"},
+                {"id": "e" * 16, "platform": MAC, "state": "verifying", "next_check_at": NOW + 60},
+                {"id": "f" * 16, "platform": SWITCH, "state": "operator_needed"},
             ]}))
             (receipts / (active + ".activity.json")).write_text(json.dumps({
                 "pid": os.getpid(), "started_at": NOW - 30, "owner": "Astra", "stage": "Reviewing evidence",
@@ -43,12 +45,15 @@ class TimelineTest(unittest.TestCase):
             with (meta / "incident-worker.lock").open("wb") as lock:
                 self.assertEqual(incident_queue(db, home, NOW)["items"][0]["group"], "queued")
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                live, waiting, candidate, verified = incident_queue(db, home, NOW)["items"]
+                live, followup, candidate, native, operator, verified = incident_queue(db, home, NOW)["items"]
                 self.assertEqual((live["group"], live["owner"]), ("active", "Astra"))
                 self.assertEqual(live["activity"][0]["message"], "Agent session started")
-                self.assertEqual(waiting["group"], "waiting")
-                self.assertNotIn("owner", waiting)
-                self.assertEqual(candidate["group"], "waiting")
+                self.assertEqual((followup["group"], followup["next_actor"]), ("queued", "QA worker"))
+                self.assertNotIn("owner", followup)
+                self.assertEqual(candidate["group"], "queued")
+                self.assertEqual((native["group"], native["next_actor"], native["next_check_at"]),
+                                 ("queued", MAC + " runner", NOW + 60))
+                self.assertEqual((operator["group"], operator["next_actor"]), ("waiting", "You"))
                 self.assertEqual((verified["group"], verified["record_id"]), ("addressed", "proof"))
 
     def test_incident_projection_keeps_native_proof_link_and_live_review_owner(self):

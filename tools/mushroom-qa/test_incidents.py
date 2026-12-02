@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from contextlib import ExitStack
 import hashlib
 import io
 import json
@@ -114,6 +115,88 @@ class IncidentsTest(unittest.TestCase):
             self.assertIn('finished_at', log)
             self.assertEqual([event['owner'] for event in log['events']], ['QA worker', 'Astra', 'Astra'])
             self.assertIn('native runner', log['events'][-1]['message'])
+
+    def test_software_followup_rechecks_without_repeating_review_on_the_same_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            meta = home / 'meta-supervisor'
+            meta.mkdir()
+            events = [outcome(MAC, 'r1', NOW - 10), outcome(MAC, 'r2', NOW - 9)]
+            state = update_incidents(home, {}, {}, NOW, reports=events, java={})
+            write_json(meta / 'incidents.json', state)
+            item = next(iter(state['incidents'].values()))
+            path = meta / 'incident-receipts' / (item['id'] + '.json')
+            plan = {'diagnosis': 'Blocked join', 'proof': 'Exact fixture loaded',
+                    'next_action': 'Reproduce the failed join', 'action': 'investigate'}
+            with ExitStack() as stack:
+                native = stack.enter_context(patch.object(
+                    incident_worker, 'native_recovery', return_value='Existing runner is active'))
+                stack.enter_context(patch.object(incident_worker, 'software_probe',
+                                                  return_value={'server_failure': 'New context'}))
+                stack.enter_context(patch.object(incident_worker, 'try_candidate', return_value={
+                    'state': 'investigated', 'reason': 'No supported code change'}))
+                reviewer = stack.enter_context(patch.object(incident_worker, 'assess', return_value=plan))
+                for tick in (NOW, NOW + 1, NOW + 900, NOW + 1800):
+                    incident_worker.run_once(home, tick, reviewer=reviewer)
+                self.assertEqual(reviewer.call_count, 2)
+                self.assertEqual(native.call_count, 3)
+                receipt = json.loads(path.read_text())
+                self.assertEqual(receipt['retry_at'], NOW + 2700)
+                self.assertEqual(receipt['followups'], 1)
+                summary = incident_summary(state, path.parent)[0]
+                self.assertEqual(summary['next_check_at'], NOW + 2700)
+                self.assertEqual(summary['observed_server_failure'], 'New context')
+
+    def test_operator_step_bypasses_software_followup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            meta = home / 'meta-supervisor'
+            meta.mkdir()
+            event = dict(outcome(SWITCH, 'r1', NOW - 1, scope='rig'),
+                         operator_step='Return the Switch to Minecraft Worlds', deadline=True)
+            state = update_incidents(home, {}, {}, NOW, reports=[event], java={})
+            write_json(meta / 'incidents.json', state)
+            receipts = meta / 'incident-receipts'
+            self.assertEqual(incident_summary(state, receipts)[0]['state'], 'operator_needed')
+            with patch.object(incident_worker, 'native_recovery') as native:
+                incident_worker.run_once(home, NOW)
+                incident_worker.run_once(home, NOW + 900)
+                native.assert_not_called()
+            self.assertNotIn('next_check_at', incident_summary(state, receipts)[0])
+
+    def test_server_probe_reads_the_actual_assertion_instead_of_the_scenario_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            report = home / 'evidence' / 'r1' / 'result.json'
+            report.parent.mkdir(parents=True)
+            item = {'platform': 'Windows · Bedrock server', 'scope': 'scenario',
+                    'latest': {'report': str(report.relative_to(home))}}
+            log = report.with_name('server.log')
+            log.write_text('[Scripting] MUSHROOM_TEST_FAIL Error: Mushroom slept off the mattress\n')
+            self.assertEqual(incident_worker.software_probe(home, item)['server_failure'],
+                             'Error: Mushroom slept off the mattress')
+            log.write_text('[Scripting] MUSHROOM_PLAY_BYSTANDER {}\n'
+                           '[Scripting] MUSHROOM_TEST_FAIL {"error":"input: crosshair blocked {\"target\":1}"}\n'
+                           .replace('{"target":1}', '{\\"target\\":1}'))
+            self.assertEqual(incident_worker.software_probe(home, item),
+                             {'server_failure': 'input: crosshair blocked', 'bystander_recorded': True})
+
+    def test_windows_followup_requests_one_replay_of_the_owned_pinned_case(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            lane = home / 'background-bedrock'
+            report = lane / 'evidence' / 'r1' / 'result.json'
+            report.parent.mkdir(parents=True)
+            bundle = 'a' * 64
+            write_json(lane / 'config.json', {'bundle_sha256': bundle})
+            write_json(report, {'run': 'r1', 'case': 'guest-walk', 'seed': 304, 'bundle_sha256': bundle})
+            item = {'id': 'a' * 16, 'platform': 'Windows · Bedrock server',
+                    'latest': {'run': 'r1', 'report': str(report.relative_to(home))}}
+            self.assertTrue(incident_worker.queue_windows_reproduction(home, item))
+            self.assertFalse(incident_worker.queue_windows_reproduction(home, item))
+            request = lane / 'incident-requests' / (item['id'] + '.json')
+            self.assertEqual(json.loads(request.read_text()),
+                             {'case': 'guest-walk', 'seed': 304, 'bundle_sha256': bundle})
 
     def test_isolated_candidate_must_fail_on_baseline_and_pass_with_fix(self):
         with tempfile.TemporaryDirectory() as tmp:
