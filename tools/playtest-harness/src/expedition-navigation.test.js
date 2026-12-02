@@ -4591,15 +4591,52 @@ test('paired travel regroups with the dog on the bank even when the swimmer is a
     dimension: 'minecraft:overworld', position: { x: 475.55, y: 65, z: 63.5 } };
   let views = 0;
   const dry = { ...dog, distance: 1.5, pos: [475.5, 64, 63.5] };
+  const overhang = { ...dog, distance: 1.6, pos: [474.99, 64, 63.5] };
   const action = async (name, args) => {
     if (name === 'observe') return player;
     if (name === 'get_inventory') return { slots: [] };
-    if (name === 'get_entities') return { entities: [++views > 2 ? dry : dog] };
+    if (name === 'get_entities') {
+      views++;
+      return { entities: [views <= 2 ? dog : views === 4 ? overhang : dry] };
+    }
     if (name === 'get_blocks') return { cells: args.center[2] === 64
-      ? [cell(476, 62, 64, 'water')] : [cell(475, 63, 63, 'dirt')] };
+      ? [cell(476, 62, 64, 'water')] : args.center[0] === 475 ? [cell(475, 63, 63, 'dirt')] : [] };
     assert.fail(name);
   };
   assert.deepEqual(await regroupExpeditionCompanion(action, dog.uuid, dog.pos, [], { waitForBank: true }), dry);
+  assert.ok(views >= 7, 'The first dry sample and adjacent overhang do not finish the regroup');
+});
+
+test('paired travel takes the two dry steps down to the swimming dog', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const landings = [[0, 66, 1], [0, 64, 2]];
+  const ground = [
+    cell(0, 67, 0), cell(0, 65, 1), cell(0, 63, 2), cell(1, 62, 2, 'water'),
+  ];
+  const swimmer = { uuid: 'original', health: 12, pos: [1.3, 62.5, 2.5], sitting: false, sleeping: false };
+  const reunited = { ...swimmer, pos: [0.5, 64, 2.5], distance: 0 };
+  let owner = [0, 68, 0];
+  const walked = [];
+  const action = async (name, args) => {
+    const [x, y, z] = owner;
+    if (name === 'observe') return { inWorld: true, onGround: true, health: 20, timeOfDay: 4500,
+      dimension: 'minecraft:overworld', position: { x: x + 0.5, y, z: z + 0.5 }, threats: [] };
+    if (name === 'get_entities') return { entities: [walked.length === 2 ? reunited : {
+      ...swimmer, distance: Math.hypot(x - 0.8, y - 62.5, z - 2),
+    }] };
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_blocks') return { cells: ground.filter(({ x, y, z }) => [x, y, z].every((value, axis) =>
+      Math.abs(value - args.center[axis]) <= Math.floor(args.size[axis] / 2))) };
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, landings[walked.length]);
+      owner = args.pos;
+      walked.push(owner);
+      return { arrived: true, position: owner };
+    }
+    assert.fail(name);
+  };
+  assert.deepEqual(await regroupExpeditionCompanion(action, swimmer.uuid, swimmer.pos, [], { waitForBank: true }), reunited);
+  assert.deepEqual(walked, landings);
 });
 
 test('regrouping routes around an inlet to dry footing near the swimming dog', async () => {
