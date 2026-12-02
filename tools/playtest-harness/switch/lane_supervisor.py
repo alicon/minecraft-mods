@@ -146,9 +146,10 @@ def run_case(config, scenario, runtime, directory):
     try:
         check_pause()
         preflight(config["controller_host"])
+        reader = [config["ocr"], "--observe"]
         with Capture(config["capture_host"], directory, ssh_config=config.get("capture_ssh_config")) as capture, \
                 Controller(config["controller_host"], 2) as control, \
-                screen_reader([config["ocr"], "--observe"], detailed=True) as recognize:
+                screen_reader(reader, detailed=True, alternate=[*reader, "--accelerated"]) as recognize:
             runner = LaneSmoke(args, control, capture, recognize, report)
             with issue_timeout(210):
                 assert_idle(runner)

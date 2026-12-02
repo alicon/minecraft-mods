@@ -235,9 +235,9 @@ _OCR_STARTUP_TIMEOUT = 18
 
 
 @contextmanager
-def screen_reader(executable, *, detailed=False):
-    def start():
-        return subprocess.Popen(executable, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def screen_reader(executable, *, detailed=False, alternate=None):
+    def start(command):
+        return subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
     def stop(process):
         if process.poll() is None:
@@ -250,11 +250,12 @@ def screen_reader(executable, *, detailed=False):
         process.stdin.close()
         process.stdout.close()
 
-    process = start()
+    command = executable
+    process = start(command)
     answered = False
 
-    def recognize(path):
-        nonlocal process, answered
+    def recognize(path, *, refresh=None):
+        nonlocal process, command, answered
         latest_error = None
         for attempt in range(2):
             try:
@@ -274,8 +275,12 @@ def screen_reader(executable, *, detailed=False):
                 latest_error = error
                 if attempt == 0:
                     stop(process)
-                    process = start()
+                    if alternate is not None:
+                        command = alternate if command == executable else executable
+                    process = start(command)
                     answered = False
+                    if refresh is not None:
+                        refresh()
         raise Blocked(f"The screen reader did not respond after restart: {latest_error}") from latest_error
 
     try:

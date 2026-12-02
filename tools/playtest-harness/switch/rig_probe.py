@@ -33,7 +33,7 @@ class RigProbe(Smoke):
         super().__init__(args, control, capture, args.report_dir, self.read_screen, report)
 
     def read_screen(self, image):
-        observation = self.read_detail(image)
+        observation = self.read_detail(image, refresh=lambda: self.capture.frame(image))
         self.black = observation["black"]
         return "\n".join(observation["lines"])
 

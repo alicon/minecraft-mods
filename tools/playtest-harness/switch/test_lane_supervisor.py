@@ -12,7 +12,7 @@ from unittest.mock import Mock, call, patch
 from PIL import Image, ImageDraw
 
 from lane_companion import aim_at_mushroom, check_feed, mushroom_angles, use_on_mushroom, verify_companion, verify_stay, walk
-from lane_lan import (ServiceNotReady, StalledLanJoin, advertised_proxy, focused_causeway, join_companion_world,
+from lane_lan import (ServiceNotReady, StalledLanJoin, advertised_proxy, await_log, focused_causeway, join_companion_world,
                       joined_lan, starting_bank)
 from lane_recovery import (
     RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
@@ -717,6 +717,31 @@ class SwitchSupervisor(unittest.TestCase):
         runner.wait.assert_called_once()
         select.assert_called_once()
 
+    @patch("lane_lan.time.sleep")
+    @patch("lane_lan.time.monotonic", side_effect=[0, 48, 49])
+    @patch("lane_lan.read_log")
+    def test_server_startup_grace_requires_real_progress_and_stays_bounded(self, read_log, _clock, sleep):
+        log = Path("bds.log")
+        process = Mock()
+        process.poll.return_value = None
+        progress = "Signed in to signaling service successfully"
+        marker = "MUSHROOM_SWITCH_COMPANION_READY feed"
+        read_log.side_effect = [progress, f"{progress}\n{marker}"]
+        await_log(process, log, marker, "Bedrock", 48, Mock(), grace_marker=progress, grace_seconds=20)
+        sleep.assert_called_once()
+        self.assertEqual(read_log.call_count, 2)
+
+    @patch("lane_lan.time.sleep")
+    @patch("lane_lan.time.monotonic", side_effect=[0, 48])
+    @patch("lane_lan.read_log", return_value="Starting Server")
+    def test_server_startup_timeout_does_not_extend_without_progress(self, _read_log, _clock, sleep):
+        process = Mock()
+        process.poll.return_value = None
+        with self.assertRaisesRegex(ServiceNotReady, "48 seconds"):
+            await_log(process, Path("bds.log"), "MUSHROOM_SWITCH_COMPANION_READY feed", "Bedrock", 48, Mock(),
+                      grace_marker="Signed in to signaling service successfully", grace_seconds=20)
+        sleep.assert_not_called()
+
     def test_proxy_reopens_once_and_keeps_the_first_attempt_log(self):
         entries = []
 
@@ -1064,6 +1089,21 @@ for item in sys.stdin:
             with screen_reader([sys.executable, "-u", "-c", source, str(marker)]) as recognize:
                 self.assertEqual(recognize(Path(folder) / "frame.jpg"), "Worlds\nPlay")
                 self.assertEqual(recognize(Path(folder) / "next.jpg"), "Worlds\nPlay")
+
+    @patch("realm_smoke.select.select")
+    @patch("realm_smoke.subprocess.Popen")
+    def test_screen_reader_uses_a_fresh_frame_and_alternate_backend_after_timeout(self, start, ready):
+        cpu, accelerated = Mock(), Mock()
+        accelerated.stdout.readline.return_value = '["Worlds"]\n'
+        start.side_effect = [cpu, accelerated]
+        ready.side_effect = [([], [], []), ([accelerated.stdout], [], [])]
+        refresh = Mock()
+        command = ["read-screen", "--observe"]
+        with screen_reader(command, alternate=[*command, "--accelerated"]) as recognize:
+            self.assertEqual(recognize(Path("live.jpg"), refresh=refresh), "Worlds")
+        self.assertEqual([invocation.args[0] for invocation in start.call_args_list],
+                         [command, [*command, "--accelerated"]])
+        refresh.assert_called_once_with()
 
     @patch("realm_smoke.select.select")
     @patch("realm_smoke.subprocess.Popen")

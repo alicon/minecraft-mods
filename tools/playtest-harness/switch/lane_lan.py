@@ -83,9 +83,9 @@ class StalledLanJoin(Blocked):
     """The verified LAN server accepted a client that stayed on Loading."""
 
 
-def await_log(process, log, marker, description, seconds, check_pause):
+def await_log(process, log, marker, description, seconds, check_pause, *, grace_marker=None, grace_seconds=0):
     deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
+    while True:
         check_pause()
         value = read_log(log)
         if process.poll() is not None:
@@ -93,7 +93,14 @@ def await_log(process, log, marker, description, seconds, check_pause):
             raise ServiceNotReady(f"{description} exited with {process.returncode}: {last[0]}")
         if marker in value:
             return
-        time.sleep(.35)
+        now = time.monotonic()
+        if now >= deadline:
+            if not grace_marker or grace_marker not in value:
+                break
+            deadline += grace_seconds
+            seconds += grace_seconds
+            grace_marker = None
+        time.sleep(max(0, min(.35, deadline - now)))
     raise ServiceNotReady(f"{description} did not report {marker!r} in {seconds} seconds. See {log.name}.")
 
 
@@ -139,7 +146,8 @@ def lan(runner, check_pause, *, server_run=None):
         ))
         await_log(relay, logs["relay"], "Switch discovery relay ready", "Pi LAN relay", 8, check_pause)
         await_log(server, logs["bds"], config.get("ready_marker", "MUSHROOM_CLIENT_IRON_PORTAL_WORLD_READY"),
-                  "Bedrock Dedicated Server", 48, check_pause)
+                  "Bedrock Dedicated Server", 48, check_pause,
+                  grace_marker="Signed in to signaling service successfully", grace_seconds=20)
         stack.enter_context(advertised_proxy(
             config["proxy"], logs["lan-proxy"], runner.directory / "lan-proxy-attempt-1.log", check_pause,
         ))
