@@ -120,6 +120,16 @@ def worker_quest(row):
                 and re.fullmatch(r"[a-z0-9-]{1,40}", stage)):
             quest["rotation"] = {"passed": passed, "at": at, "outcome": outcome,
                                  "scenario": SIDE_OBJECTIVES.get(stage, stage.replace("-", " ").capitalize())}
+    pace = source.get("pace")
+    if quest["kind"] == "side" and isinstance(pace, dict):
+        target, active, average, samples = (pace.get(key) for key in
+                                            ("target_seconds", "active_seconds", "avg_solve_seconds", "solve_samples"))
+        if type(target) is int and target > 0 and type(samples) is int and samples >= 0:
+            quest["pace"] = {
+                "target_seconds": target, "solve_samples": samples,
+                "active_seconds": active if type(active) is int and active >= 0 else None,
+                "avg_solve_seconds": average if type(average) is int and average > 0 and samples else None,
+            }
     return quest
 
 

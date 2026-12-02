@@ -4,8 +4,13 @@ import { fileURLToPath } from 'node:url';
 
 const PASS_LIMIT = 5;
 const FAILURE_LIMIT = 3;
-// The Windows launcher kills its owned process tree after twelve minutes.
 export const CLAIM_MS = 30 * 60_000;
+export const TARGET_SOLVE_SECONDS = 60 * 60;
+const TRIP_TIMEOUT_MINUTES = 115;
+const INITIAL_SCOPE = 1;
+const scopes = ['stone', 'iron', 'nether', 'nether-powder', 'stronghold'];
+const labels = ['Overworld camp and stone kit', 'Overworld iron expedition', 'Nether round trip',
+  'Fortress blaze expedition', 'Stronghold search'];
 const terrain = ['bridge', 'steps', 'tunnel', 'turn'];
 
 export function emptyQueue() {
@@ -32,7 +37,65 @@ function generatedTrail(revision, serial) {
   };
 }
 
-export function claimQuest(queue, { revision, stages, seeds }, now) {
+function average(samples, field) {
+  const passed = samples.filter(run => run.outcome === 'passed');
+  if (!passed.length) return null;
+  return Math.round(passed.reduce((sum, run) => sum + run[field], 0) / passed.length);
+}
+
+function generatedTrip(queue, revision, serial, active) {
+  const tuning = queue.tuning ??= { scope: INITIAL_SCOPE, samples: {} };
+  // A second pair can sample the next scope while the initial pair supplies a baseline.
+  const bootstrap = Object.keys(tuning.samples).length === 0;
+  const atScope = active.filter(quest => quest.scope === tuning.scope).length;
+  const scope = bootstrap && atScope >= 2 ? Math.min(tuning.scope + 1, scopes.length - 1) : tuning.scope;
+  const recent = tuning.samples[scope] ?? [];
+  const prior = recent.some(run => run.outcome === 'passed') ? recent : Object.values(tuning.samples).flat();
+  const seed = createHash('sha256').update(revision + '/survival-trip/' + serial).digest().readBigInt64LE();
+  return {
+    id: 'trip-' + serial,
+    stage: scopes[scope],
+    seed: seed.toString(),
+    scope,
+    label: labels[scope],
+    target_seconds: TARGET_SOLVE_SECONDS,
+    timeout_minutes: TRIP_TIMEOUT_MINUTES,
+    avg_solve_seconds: average(prior, 'active_seconds'),
+    avg_play_session_seconds: average(prior, 'elapsed_seconds'),
+    solve_samples: prior.filter(run => run.outcome === 'passed').length,
+  };
+}
+
+function recordTrip(queue, scope, outcome, timing) {
+  if (!['passed', 'timeout', 'failed'].includes(outcome)
+    || !Number.isFinite(timing?.active_seconds) || !Number.isFinite(timing?.elapsed_seconds)
+    || timing.active_seconds <= 0 || timing.active_seconds > timing.elapsed_seconds) return;
+  const tuning = queue.tuning;
+  const recent = tuning.samples[scope] ??= [];
+  recent.push({ outcome, active_seconds: timing.active_seconds, elapsed_seconds: timing.elapsed_seconds });
+  if (recent.length > 8) recent.shift();
+  if (tuning.scope !== scope || recent.length < 2) return;
+
+  const latest = recent.slice(-2);
+  if (latest.every(run => run.outcome !== 'passed')) {
+    tuning.scope = Math.max(0, scope - 1);
+    return;
+  }
+  const solve = average(recent, 'active_seconds');
+  if (!latest.every(run => run.outcome === 'passed')) return;
+  const direction = solve < TARGET_SOLVE_SECONDS * 0.75 ? 1 : solve > TARGET_SOLVE_SECONDS * 1.25 ? -1 : 0;
+  const neighbor = scope + direction;
+  if (!direction || neighbor < 0 || neighbor >= scopes.length) return;
+  const neighborSamples = tuning.samples[neighbor] ?? [];
+  const neighborSolve = average(neighborSamples, 'active_seconds');
+  if (neighborSolve !== null && Math.abs(neighborSolve - TARGET_SOLVE_SECONDS) >= Math.abs(solve - TARGET_SOLVE_SECONDS)) return;
+  const neighborRecentlyFailed = neighborSamples.length >= 2 && neighborSamples.slice(-2).every(run => run.outcome !== 'passed');
+  // A difficult objective gets occasional fresh seeds after enough successful easier runs.
+  if (direction > 0 && neighborRecentlyFailed && recent.filter(run => run.outcome === 'passed').length < 5) return;
+  tuning.scope = neighbor;
+}
+
+export function claimQuest(queue, { revision, stages, seeds, adaptive }, now) {
   for (const [token, active] of Object.entries(queue.active)) {
     if (active.expires <= now) finishQuest(queue, token, 'unknown');
   }
@@ -54,16 +117,18 @@ export function claimQuest(queue, { revision, stages, seeds }, now) {
     id: known.stage,
     stage: known.stage,
     seed: String(seeds[load(known) % seeds.length]),
-  } : generatedTrail(revision, serial);
-  queue.active[serial] = { stage: quest.stage, expires: now + CLAIM_MS };
+  } : adaptive ? generatedTrip(queue, revision, serial, active) : generatedTrail(revision, serial);
+  const lease = quest.timeout_minutes ? (quest.timeout_minutes + 15) * 60_000 : CLAIM_MS;
+  queue.active[serial] = { stage: quest.stage, scope: quest.scope, expires: now + lease };
   return { ...quest, token: serial };
 }
 
-export function finishQuest(queue, token, outcome) {
+export function finishQuest(queue, token, outcome, timing) {
   const active = queue.active[token];
   if (!active) return false;
   delete queue.active[token];
-  if (active.stage !== 'scouted-trail') {
+  if (active.scope !== undefined) recordTrip(queue, active.scope, outcome, timing);
+  else if (active.stage !== 'scouted-trail') {
     const counts = queue.cases[active.stage] ??= { passed: 0, failures: 0, unknown: 0 };
     const key = outcome === 'passed' ? 'passed' : outcome === 'unknown' ? 'unknown' : 'failures';
     counts[key]++;
@@ -81,11 +146,13 @@ function transact(path, command, args) {
   }
   let result;
   if (command === 'claim') {
-    const [revision, stages, seeds] = args;
-    result = claimQuest(queue, { revision, stages: stages === '-' ? [] : stages.split(','), seeds: seeds.split(',') }, Date.now());
+    const [revision, stages, seeds, mode] = args;
+    result = claimQuest(queue, {
+      revision, stages: stages === '-' ? [] : stages.split(','), seeds: seeds.split(','), adaptive: mode === 'adaptive',
+    }, Date.now());
   } else if (command === 'finish') {
-    const [token, outcome] = args;
-    result = finishQuest(queue, token, outcome);
+    const [token, outcome, active, elapsed] = args;
+    result = finishQuest(queue, token, outcome, { active_seconds: Number(active), elapsed_seconds: Number(elapsed) });
   } else {
     throw new Error('Unknown side quest queue command ' + command);
   }

@@ -57,6 +57,10 @@ class PoolSupervisorTest(unittest.TestCase):
             replacement["progress"]["passed"] = 1
             pool.advance_windows_side_quest_rotation(plan, [older[1], replacement])
             self.assertIn("MushroomQA-Pool-29160", remote.call_args.kwargs["input"])
+            remote.reset_mock()
+            replacement["progress"].update(passed=0, active_seconds=60)
+            pool.advance_windows_side_quest_rotation({**plan, "adaptive_trips": True}, [older[1], replacement])
+            self.assertIn("MushroomQA-Pool-29160", remote.call_args.kwargs["input"])
 
     def test_side_quest_yield_retries_the_same_campaign_before_counting_it(self):
         plan = {"revision": "a" * 40, "sha256": "b" * 64, "seed": 14723}

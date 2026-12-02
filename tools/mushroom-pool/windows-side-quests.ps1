@@ -9,6 +9,7 @@ $env:MUSHROOM_EXPEDITION_BRIDGE_PORT = [string]$port
 $env:MUSHROOM_EXPEDITION_POLICY = 'rules'
 $env:MUSHROOM_EXPEDITION_SPAWN_RADIUS = '0'
 $env:MUSHROOM_EXPEDITION_CHECKPOINTS = '0'
+$env:MUSHROOM_EXPEDITION_TIMING = '1'
 Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue
 
 $sharedGradleHome = if ($env:GRADLE_USER_HOME) { $env:GRADLE_USER_HOME } else { Join-Path $env:USERPROFILE '.gradle' }
@@ -50,6 +51,9 @@ function Publish-SideQuestStatus($state) {
         last_result = $lastResult; gradle_cache = 'private'; native_cache = 'private'
         revision = $revision; playlist = $stages; startup_spacing_seconds = $startupSpacing
         scenario_id = $quest.id; scenario_label = $scenarioLabel
+        active_seconds = $timing.active_seconds; elapsed_seconds = $timing.elapsed_seconds
+        target_seconds = $quest.target_seconds; avg_solve_seconds = $quest.avg_solve_seconds
+        avg_play_session_seconds = $quest.avg_play_session_seconds; solve_samples = $quest.solve_samples
     }
     $temp = "$statusPath.pending"
     [IO.File]::WriteAllText($temp, ($receipt | ConvertTo-Json -Depth 4 -Compress))
@@ -106,8 +110,16 @@ function Get-CurrentSideQuestReport($started) {
         Sort-Object CreationTimeUtc -Descending | Select-Object -First 1
 }
 
-# Finish the last attempt well before the scheduler's twelve-hour limit.
-$until = [DateTime]::UtcNow.AddHours(11)
+function Read-SideQuestTiming($report) {
+    if (!$report) { return }
+    $path = Join-Path $report.FullName 'side-quest-timing.json'
+    try { return [IO.File]::ReadAllText($path) | ConvertFrom-Json }
+    catch [IO.IOException] { return }
+}
+
+# Allow even a long attempt to finish before Task Scheduler enforces its twelve-hour limit.
+$until = [DateTime]::UtcNow.AddHours(12).AddMinutes(-120)
+$queueMode = if ($adaptiveTrips) { 'adaptive' } else { 'trail' }
 $child = $null
 try {
     while ([DateTime]::UtcNow -lt $until -and !(Test-Path -LiteralPath $stopPath)) {
@@ -117,11 +129,14 @@ try {
         }
         $iteration += 1
         $playlist = if ($stages.Count) { $stages -join ',' } else { '-' }
-        $quest = Invoke-SideQuestQueue claim $revision $playlist ($seeds -join ',')
+        $quest = Invoke-SideQuestQueue claim $revision $playlist ($seeds -join ',') $queueMode
+        $timing = $null
         $stage = $quest.stage
         $seed = $quest.seed
         $scenario = $quest | ConvertTo-Json -Depth 8 -Compress
-        $scenarioLabel = if ($quest.route) { ($quest.route | ForEach-Object { $_.kind }) -join ', ' } else { $null }
+        $scenarioLabel = if ($quest.label) { $quest.label }
+            elseif ($quest.route) { ($quest.route | ForEach-Object { $_.kind }) -join ', ' }
+        $env:MUSHROOM_EXPEDITION_SIDE_TRIP = if ($quest.target_seconds) { '1' } else { '0' }
         if ($quest.route) { $env:MUSHROOM_EXPEDITION_TRAIL = $scenario }
         else { Remove-Item Env:MUSHROOM_EXPEDITION_TRAIL -ErrorAction SilentlyContinue }
         $env:MUSHROOM_EXPEDITION_STAGE = $stage
@@ -133,7 +148,8 @@ try {
         $arguments = '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}" -BridgeJar "{1}"' -f $nativeLauncher, $bridge
         $child = Start-Process powershell.exe -ArgumentList $arguments -WorkingDirectory $work -NoNewWindow -PassThru
         $null = $child.Handle
-        $deadline = $started.AddMinutes(12)
+        $budget = if ($quest.timeout_minutes) { [int]$quest.timeout_minutes } else { 12 }
+        $deadline = $started.AddMinutes($budget)
         $report = $null
         while (!$report -and !$child.HasExited -and [DateTime]::UtcNow -lt $deadline) {
             $report = Get-CurrentSideQuestReport $started
@@ -145,8 +161,13 @@ try {
                 [IO.File]::WriteAllLines((Join-Path $report.FullName 'campaign-launch'), @('mode=staged', "stage=$stage"))
             }
         }
-        $remaining = [Math]::Max(0, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds)
-        $timedOut = !$child.WaitForExit($remaining)
+        while (!$child.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+            $remaining = [Math]::Max(0, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+            if ($child.WaitForExit([Math]::Min(25000, $remaining))) { break }
+            $timing = Read-SideQuestTiming $report
+            Publish-SideQuestStatus 'running'
+        }
+        $timedOut = !$child.HasExited
         if ($timedOut) {
             & taskkill.exe /PID $child.Id /T /F 2>&1 | Out-Null
             if (!$child.WaitForExit(15000)) { throw 'Timed out waiting for the owned side quest launcher to exit.' }
@@ -157,15 +178,17 @@ try {
         if ($report -and !(Test-Path -LiteralPath (Join-Path $report.FullName 'side-quest-scenario.json'))) {
             [IO.File]::WriteAllText((Join-Path $report.FullName 'side-quest-scenario.json'), $scenario)
         }
+        $timing = Read-SideQuestTiming $report
         $lastResult = [ordered]@{
             at = [DateTime]::UtcNow.ToString('o'); stage = $stage; seed = $seed; outcome = $outcome
             run = $report.Name; exit_code = $child.ExitCode
             scenario_id = $quest.id; scenario_label = $scenarioLabel; revision = $revision
+            elapsed_seconds = $timing.elapsed_seconds; active_seconds = $timing.active_seconds
         }
         $line = $lastResult | ConvertTo-Json -Compress
         [IO.File]::AppendAllText($historyPath, $line + "`n")
         Write-Output $line
-        if (!(Invoke-SideQuestQueue finish $quest.token $outcome)) {
+        if (!(Invoke-SideQuestQueue finish $quest.token $outcome ([int]$timing.active_seconds) ([int]$timing.elapsed_seconds))) {
             throw "The side quest queue lost reservation $($quest.token)."
         }
         if ($outcome -eq 'passed') { $passed += 1; $failures = 0 }

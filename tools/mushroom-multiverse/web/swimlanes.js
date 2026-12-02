@@ -243,6 +243,12 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
       questTooltip.append(el("p",{class:"quest-progress-note"},
         `${passCount(passed)} on this worker. ${scenario} ${resultLabel(outcome)} at ${format(time,at)}.`));
     }
+    if (quest.pace) {
+      const {target_seconds, avg_solve_seconds, solve_samples}=quest.pace;
+      questTooltip.append(el("p",{class:"quest-progress-note"},
+        avg_solve_seconds == null ? `Target ${duration(target_seconds)} of active play. Calibrating solve time.` :
+          `Average solve ${duration(avg_solve_seconds)} across ${solve_samples} verified runs. Target ${duration(target_seconds)}.`));
+    }
     if (run.recovery) {
       const {age, deadline, since, count, latest_attempt: attempt, review}=run.recovery;
       questTooltip.append(
@@ -278,6 +284,7 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
     const runState=recovery ? (recovery.overdue ? "Overdue" : "Stalled")+" · "+duration(recovery.age) : baseState;
     const quest=run.quest || {};
     const rotation=quest.rotation;
+    const pace=quest.pace;
     const questLabel=quest.kind==="main"?"Main quest":quest.kind==="side"?"Side quest":"Quest not reported";
     const milestone=quest.kind==="main" && quest.mode!=="assisted" ?
       data.milestones?.[quest.index] || "Milestone unverified" : quest.objective;
@@ -298,6 +305,8 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
         recovery?.latest_attempt && el("span",{class:"swim-recovery swim-truncate"},recovery.latest_attempt.title),
         el("span",{class:"quest-label "+(quest.kind || "unknown")},el("strong",{},questLabel),
           milestone && el("span",{class:"swim-truncate"},"· ",milestone)),
+        pace && el("span",{class:"quest-rotation swim-truncate"},
+          `${pace.active_seconds == null ? "Calibrating" : duration(pace.active_seconds) + " active"} · ${duration(pace.target_seconds)} target`),
         rotation && el("span",{class:"quest-rotation swim-truncate"},
           `${passCount(rotation.passed)} · Last ${resultLabel(rotation.outcome)} ${format(time,rotation.at)}`));
     if (quest.percent!=null) {

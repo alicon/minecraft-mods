@@ -45,3 +45,46 @@ test('failed cases get a bounded reproduction budget and expired claims cannot o
   assert.equal(finishQuest(restored, pending[0].token, 'passed'), false);
   assert.equal(claimQuest(emptyQueue(), { ...options, revision: 'def' }, 0).stage, 'quarry-iron');
 });
+
+test('measured Survival play scales scope across workers without counting failed startup', async () => {
+  const { emptyQueue, claimQuest, finishQuest, TARGET_SOLVE_SECONDS } = await import('./side-quest-queue.mjs');
+  const queue = emptyQueue();
+  const options = { revision: 'hour-scale', stages: [], seeds: [], adaptive: true };
+  const attempt = () => claimQuest(queue, options, 0);
+  const starter = attempt();
+  assert.equal(starter.stage, 'iron');
+  assert.equal(starter.target_seconds, TARGET_SOLVE_SECONDS);
+  assert.ok(starter.timeout_minutes > 60);
+  finishQuest(queue, starter.token, 'failed');
+  assert.equal(attempt().stage, 'iron');
+  const resolve = (quest, outcome, active_seconds) =>
+    finishQuest(queue, quest.token, outcome, { elapsed_seconds: active_seconds + 90, active_seconds });
+  let probe = attempt();
+  resolve(probe, 'passed', 1900);
+  probe = attempt();
+  resolve(probe, 'passed', 1800);
+  const larger = attempt();
+  assert.equal(larger.stage, 'nether');
+  assert.equal(larger.avg_solve_seconds, 1850);
+  resolve(larger, 'timeout', 4600);
+  resolve(attempt(), 'failed', 3100);
+  assert.equal(attempt().stage, 'iron');
+});
+
+test('round-trip calibration stays at the closer scope when adjacent scopes straddle an hour', async () => {
+  const { emptyQueue, claimQuest, finishQuest } = await import('./side-quest-queue.mjs');
+  const queue = emptyQueue();
+  const options = { revision: 'hour-fit', stages: [], seeds: [], adaptive: true };
+  const solve = seconds => {
+    const quest = claimQuest(queue, options, 0);
+    finishQuest(queue, quest.token, 'passed', { active_seconds: seconds, elapsed_seconds: seconds });
+    return quest.stage;
+  };
+  assert.equal(solve(2300), 'iron');
+  assert.equal(solve(2300), 'iron');
+  assert.equal(solve(6000), 'nether');
+  assert.equal(solve(6100), 'nether');
+  assert.equal(solve(2400), 'iron');
+  assert.equal(solve(2400), 'iron');
+  assert.equal(claimQuest(queue, options, 0).stage, 'iron');
+});

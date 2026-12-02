@@ -1108,6 +1108,7 @@ def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt
             f"$port = {port}",
             f"$stages = @({stages})",
             f"$seeds = @({seeds})",
+            "$adaptiveTrips = $" + ("true" if side_quests.get("adaptive_trips") else "false"),
             Path(__file__).with_name("windows-side-quests.ps1").read_text(encoding="utf-8"),
         ])
     else:
@@ -1361,6 +1362,7 @@ def windows_side_quest_plan(cfg, win_target):
     supported = {"feeding", "camp-return", "field-sleep", "quarry-care", "quarry-wake", "quarry-iron",
                  "portal", "equipment", "shelter", "defense"}
     if (type(slots) is not int or not 0 < slots < win_target
+            or type(plan.get("adaptive_trips", False)) is not bool
             or not isinstance(stages, list)
             or any(not isinstance(stage, str) or stage not in supported for stage in stages)
             or not isinstance(seeds, list) or not seeds
@@ -1373,7 +1375,11 @@ def advance_windows_side_quest_rotation(plan, workers):
     if len(workers) < plan["slots"] or any(worker.get("draining") for worker in workers):
         return
     progress = [worker.get("progress") or {} for worker in workers]
-    if any(not receipt.get("revision") or (receipt["revision"] == plan["revision"] and not receipt.get("passed"))
+    def replacement_is_playing(receipt):
+        return receipt.get("passed") or (plan.get("adaptive_trips") and (receipt.get("active_seconds") or 0) >= 60)
+
+    if any(not receipt.get("revision")
+           or (receipt["revision"] == plan["revision"] and not replacement_is_playing(receipt))
            for receipt in progress):
         return
     old = next((worker for worker, receipt in zip(workers, progress)

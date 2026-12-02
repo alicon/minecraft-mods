@@ -40,6 +40,7 @@ import { COMPANION_WEARABLES, MAT, craftLootedIron, equipCarriedCompanionGear, m
   wakeQuarryCompanion } from './expedition-gear.mjs';
 import { shelterExitBeside } from './expedition-shelter.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
+import { SideQuestTiming } from './side-quest-timing.mjs';
 import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
 import { portalSiteBlock } from './expedition-portal-site.mjs';
 import { NETHER, OVERWORLD, lightNetherPortal, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
@@ -76,6 +77,18 @@ const coachingFile = join(dirname(statusFile), 'coach.txt');
 const checkpointFile = join(dirname(statusFile), 'controller-checkpoint.json');
 const deathFile = join(dirname(statusFile), 'last-owner-death');
 const playtestLog = join(dirname(statusFile), 'playtest.log');
+const sideTrip = process.env.MUSHROOM_EXPEDITION_SIDE_TRIP === '1';
+const sideQuestTiming = process.env.MUSHROOM_EXPEDITION_TIMING === '1' ? new SideQuestTiming() : null;
+let nextTimingReport = 0;
+
+async function publishQuestTiming(now, force = false) {
+  if (!sideQuestTiming || (!force && now < nextTimingReport)) return;
+  const sample = sideQuestTiming.snapshot(now);
+  if (!sample) return;
+  const timingFile = join(dirname(statusFile), 'side-quest-timing.json');
+  await replaceFile(timingFile, JSON.stringify(sample));
+  nextTimingReport = now + 20_000;
+}
 const live = process.env.MUSHROOM_EXPEDITION_LIVE === '1';
 const recoverOwner = live || process.env.MUSHROOM_EXPEDITION_RECOVER_OWNER === '1';
 const campaignSaves = process.env.MUSHROOM_EXPEDITION_CHECKPOINTS === '1';
@@ -106,7 +119,7 @@ const rewindMemoryFile = process.env.MUSHROOM_EXPEDITION_REWIND_MEMORY;
 const persistedFailedZones = rewindMemoryFile ? await readFile(rewindMemoryFile, 'utf8')
   .then(raw => JSON.parse(raw).failedZones ?? [])
   .catch(() => []) : [];
-if ((process.env.MUSHROOM_EXPEDITION_STAGE ?? 'adoption') === 'expedition' || rewindAttempt > 0 || persistedFailedZones.length > 0) {
+if ((process.env.MUSHROOM_EXPEDITION_STAGE ?? 'adoption') === 'expedition' || sideTrip || rewindAttempt > 0 || persistedFailedZones.length > 0) {
   configureExploration({
     seed: process.env.MUSHROOM_EXPEDITION_SEED ?? '1',
     attempt: rewindAttempt,
@@ -281,8 +294,17 @@ async function playerAction(name, args = {}) {
   let result;
   let observation;
   for (let attempt = 0; attempt < 2; attempt++) {
+    const sentAt = performance.now();
     result = await rpc('tools/call', { name, arguments: args });
     observation = result.structuredContent ?? result.content;
+    const receivedAt = performance.now();
+    if (sideQuestTiming) {
+      if (name === 'observe' && !result.isError && observation?.inWorld && !observation.dead) {
+        sideQuestTiming.enterWorld(receivedAt);
+      }
+      sideQuestTiming.record(name, sentAt, receivedAt, !result.isError);
+      await publishQuestTiming(receivedAt);
+    }
     console.log(JSON.stringify({ at: new Date().toISOString(), action: name, args, observation, ok: !result.isError }));
     const delay = observation?.retryAfterMs;
     if (attempt === 1 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
@@ -695,10 +717,12 @@ try {
   } else if (stage === 'quarry-care') {
     await runQuarryCare();
   } else await runExpedition(start, stage);
+  await publishQuestTiming(performance.now(), true);
   await narrate('Result', 'The controller finished its stage. The game test is checking the outcome.');
   await reportStatus('finished');
 } catch (error) {
   if (launchOwner && await readFile(ownerFile, 'utf8') !== launchOwner) throw error;
+  await publishQuestTiming(performance.now(), true).catch(() => {});
   // The native test records a death before it closes the loopback bridge.
   const nativeDeath = await readExpeditionDeath(marker =>
     readFile(join(dirname(statusFile), marker), 'utf8').catch(() => undefined));
@@ -886,7 +910,8 @@ async function runExpedition(start, stage) {
 }
 
 async function planFieldRecovery(error, checkpoint, stage) {
-  if (stage !== 'expedition' || !checkpoint) return null;
+  if ((!sideTrip && stage !== 'expedition') || !checkpoint) return null;
+  if (sideTrip && (checkpoint.fieldRecovery?.attempts ?? 0) >= 2) return null;
   // Read the player directly. Companion defense may have interrupted the abandoned route.
   const start = await playerAction('observe');
   const next = retoolOverworldCheckpoint(error, checkpoint, start);
