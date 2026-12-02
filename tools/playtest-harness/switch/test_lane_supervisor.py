@@ -849,6 +849,7 @@ class SwitchSupervisor(unittest.TestCase):
             self.assertNotIn('"outcomes"', result)
             self.assertIn("HDMI not ready", (root / "status.json").read_text())
 
+    @patch("realm_smoke._OCR_STARTUP_TIMEOUT", .35)
     @patch("realm_smoke._OCR_TIMEOUT", .35)
     def test_screen_reader_restarts_after_a_stalled_request(self):
         source = """
@@ -865,6 +866,18 @@ for item in sys.stdin:
             with screen_reader([sys.executable, "-u", "-c", source, str(marker)]) as recognize:
                 self.assertEqual(recognize(Path(folder) / "frame.jpg"), "Worlds\nPlay")
                 self.assertEqual(recognize(Path(folder) / "next.jpg"), "Worlds\nPlay")
+
+    @patch("realm_smoke.select.select")
+    @patch("realm_smoke.subprocess.Popen")
+    def test_screen_reader_uses_cold_budget_again_after_a_warm_request_stalls(self, start, ready):
+        first, restarted = Mock(), Mock()
+        first.stdout.readline.return_value = restarted.stdout.readline.return_value = '["Worlds"]\n'
+        start.side_effect = [first, restarted]
+        ready.side_effect = [([first.stdout], [], []), ([], [], []), ([restarted.stdout], [], [])]
+        with screen_reader(["read-screen"]) as recognize:
+            self.assertEqual(recognize(Path("first.jpg")), "Worlds")
+            self.assertEqual(recognize(Path("second.jpg")), "Worlds")
+        self.assertEqual([c.args[3] for c in ready.call_args_list], [18, 8, 18])
 
     def test_native_coordinates_include_negative_values_and_known_ocr_variant(self):
         self.assertEqual(coordinates("Fosition: -29. 111, 268"), (-29, 111, 268))

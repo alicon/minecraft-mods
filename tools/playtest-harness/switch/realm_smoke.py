@@ -216,6 +216,7 @@ def publish_live(directory, report, pid, receipt=None):
 
 
 _OCR_TIMEOUT = 8
+_OCR_STARTUP_TIMEOUT = 18
 
 
 @contextmanager
@@ -235,26 +236,31 @@ def screen_reader(executable, *, detailed=False):
         process.stdout.close()
 
     process = start()
+    answered = False
 
     def recognize(path):
-        nonlocal process
+        nonlocal process, answered
         latest_error = None
         for attempt in range(2):
             try:
                 process.stdin.write(f"{path.resolve()}\n")
                 process.stdin.flush()
-                if not select.select([process.stdout], [], [], _OCR_TIMEOUT)[0]:
+                # Vision initializes lazily, so the first frame can cost more than a warm read.
+                timeout = _OCR_TIMEOUT if answered else _OCR_STARTUP_TIMEOUT
+                if not select.select([process.stdout], [], [], timeout)[0]:
                     raise TimeoutError("the reader did not respond")
                 line = process.stdout.readline()
                 if not line:
                     raise EOFError("the reader exited")
                 result = json.loads(line)
+                answered = True
                 return result if detailed else "\n".join(result)
             except (OSError, EOFError, ValueError) as error:
                 latest_error = error
                 if attempt == 0:
                     stop(process)
                     process = start()
+                    answered = False
         raise Blocked(f"The screen reader did not respond after restart: {latest_error}") from latest_error
 
     try:
