@@ -2321,7 +2321,24 @@ async function collectMineDrop(action, item, bed, protectedGround) {
   await approach();
 }
 
-export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set()) {
+async function uncoverObservedStone(action, player, bed, volume, stone, hit, protectedGround) {
+  if (!safeCompanionWait(player) || volume.stats?.unloadedChunks || !hit?.pos
+      || !/^minecraft:(?:dirt|grass_block|dirt_path|coarse_dirt|podzol)$/.test(hit.block ?? '')) return false;
+  const [x, y, z] = hit.pos;
+  const [px, py, pz] = feet(player);
+  if (x !== stone[0] || z !== stone[2] || y <= stone[1] || y > stone[1] + 2 || y < py - 1
+      || (x === px && z === pz) || protectedGround.has(String(hit.pos))
+      || (y <= bed[1] && Math.max(Math.abs(x - bed[0]), Math.abs(z - bed[2])) <= 2)) return false;
+  if (volume.cells.some(cell => Math.abs(cell.y - y) <= 2 && Math.max(Math.abs(cell.x - x), Math.abs(cell.z - z)) <= 1
+      && /^minecraft:(?:water|lava|powder_snow|sand|red_sand|gravel)$/.test(cell.b))) return false;
+  const nearby = await action('get_entities', { type: DOG, radius: 6 });
+  if (!nearby?.entities || nearby.entities.some(dog => Math.floor(dog.pos[0]) === x && Math.floor(dog.pos[2]) === z
+      && Math.abs(Math.floor(dog.pos[1]) - y) <= 2)) return false;
+  return (await breakVisible(action, hit.pos))?.broken === true;
+}
+
+export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set(),
+  { uncoverShallowStone = false } = {}) {
   const player = await action('observe');
   assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'The quarry became unsafe for the player');
   const [px, py, pz] = feet(player);
@@ -2336,13 +2353,13 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
         || fire.some(pool => Math.abs(pool.y - y) <= 1
           && Math.max(Math.abs(pool.x - x), Math.abs(pool.z - z)) <= 1)) return [];
     const reach = Math.hypot(x + 0.5 - player.position.x, y + 0.5 - player.position.y - 1.62, z + 0.5 - player.position.z);
-    return reach <= 4.15 ? [{ pos, reach }] : [];
+    return reach <= 4.15 ? [{ pos, reach, block: b }] : [];
   }).sort((a, b) => a.reach - b.reach);
   if (!targets.length) return false;
   const safeOre = new Set(targets.map(({ pos }) => String(pos)));
   const sumDrops = stock => [...drops].reduce((total, item) => total + count(stock, item), 0);
   const before = sumDrops(await action('get_inventory'));
-  for (const { pos } of targets.slice(0, 12)) {
+  for (const { pos, block } of targets.slice(0, 12)) {
     const [x, y, z] = pos;
     const supportAbove = `${x},${y + 1},${z}`;
     const hit = await aimAtBlock(action, { at: pos });
@@ -2364,6 +2381,12 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
         result = await breakVisible(action, pos, { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
           pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI });
       }
+    }
+    if (!result && uncoverShallowStone && block === 'minecraft:stone'
+        && await uncoverObservedStone(action, player, bed, volume, pos, hit, protectedGround)) {
+      minedAt = pos;
+      result = await breakVisible(action, pos);
+      if (!result) return false; // Re-survey before cutting a second cover block.
     }
     if (/took damage from (?:lava|.*fire)/i.test(result?.reason ?? '')) {
       await moveAwayFromFire(action, fire);
@@ -3651,7 +3674,7 @@ export async function earnStoneKit(action, craft, { table, bed },
     if (inventory.mainHand?.id !== miningPick.id || durability(inventory.mainHand) <= (miningPick.id === PICKAXE ? 5 : 8)) {
       await hold(action, miningPick.id);
     }
-    if (await mineVisible(action, bed, mined, ore, drops, protectedGround)) {
+    if (await mineVisible(action, bed, mined, ore, drops, protectedGround, { uncoverShallowStone: true })) {
       missedStone = 0;
       continue;
     }

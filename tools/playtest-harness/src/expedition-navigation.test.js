@@ -2552,6 +2552,44 @@ test('quarry pickup still counts cobblestone that enters inventory before the wa
     new Set(['minecraft:stone']), new Set(['minecraft:cobblestone'])), true);
 });
 
+test('the starter quarry removes the observed soil cap over nearby stone', async () => {
+  const { mineVisible } = await import('./expedition-home.mjs');
+  const home = [71, 71, 57];
+  const stone = [107, 64, 28];
+  const cap = [107, 65, 28];
+  const pick = { id: 'minecraft:wooden_pickaxe', slot: 0, count: 1, maxDamage: 59 };
+  const shovel = { id: 'minecraft:wooden_shovel', slot: 1, count: 1, maxDamage: 59 };
+  let selected = 0;
+  let aimed;
+  const broken = [];
+  let collected = false;
+  const actions = async (name, args) => {
+    switch (name) {
+      case 'observe': {
+        const pos = !broken.length && aimed && String(aimed) === String(stone) ? cap : aimed;
+        return { inWorld: true, onGround: true, health: 20, position: { x: 107.5, y: 64, z: 27.5 },
+          crosshair: pos && { pos, block: String(pos) === String(cap) ? 'minecraft:dirt' : 'minecraft:stone' } };
+      }
+      case 'get_blocks': return { cells: [cell(107, 63, 27, 'stone'), cell(...cap, 'dirt'), cell(...stone, 'stone')] };
+      case 'get_inventory':
+        return { slots: [pick, shovel, ...(collected ? [{ id: 'minecraft:cobblestone', count: 1 }] : [])],
+          mainHand: [pick, shovel][selected], selectedSlot: selected };
+      case 'look': aimed = args.at; return {};
+      case 'select_slot': selected = args.slot; return { mainHand: [pick, shovel][selected] };
+      case 'break_block':
+        broken.push(args.pos);
+        return { broken: true };
+      case 'get_entities': return { entities: args.type === 'item'
+        ? [{ id: 17, item: { id: 'minecraft:cobblestone', count: 1 }, pos: [107.5, 64, 28.5], distance: 1 }] : [] };
+      case 'go_to': collected = true; return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await mineVisible(actions, home, new Set(),
+    new Set(['minecraft:stone']), new Set(['minecraft:cobblestone']), new Set(), { uncoverShallowStone: true }));
+  assert.deepEqual(broken, [cap, stone]);
+});
+
 test('the stone kit retrieves cobblestone one step below through observed dry headroom', async () => {
   const { mineVisible } = await import('./expedition-home.mjs');
   const stone = [1, 63, 0];
