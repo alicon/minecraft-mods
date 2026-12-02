@@ -20,14 +20,15 @@ FIXTURE = 'scripts/fixtures/mushroom-bedrock-autoplay.js'
 CASE = 'guest-walk'
 FAILURE = 'input: could not interact at the crosshair'
 DIGEST = re.compile(r'[0-9a-f]{64}')
-VERSION = 'crosshair-wide-v2'
-PREVIOUS_VERSION = 'crosshair-arc-v1'
+VERSION = 'crosshair-far-side-v3'
+PREVIOUS_VERSION = 'crosshair-wide-v2'
 MIN_SECONDS = 45
 REPOSITION = (
     '          const offset = sideSteps++ === 1 ? -2 : 1.4;\n'
     '          actor.moveToLocation({ x: from.x - dz * offset / length, y: from.y, z: from.z + dx * offset / length });'
 )
 DEFAULT_PLAN = {'ahead': 0.85, 'offsets': [1.6, -1.6, 1.9]}
+FAR_SIDE = {'route': 'far-side', 'offsets': [1.8, 1.0, -1.1], 'depths': [0.65, -1.5, -1.35]}
 
 
 def controller(plan):
@@ -58,10 +59,27 @@ def propose(baseline, candidate, plan=DEFAULT_PLAN):
         fixture = original.read(FIXTURE).decode()
         if fixture.count(REPOSITION) != 1:
             raise ValueError('The pinned input controller does not match this experiment')
+        if plan.get('route') == 'far-side':
+            if any(plan.get(key) != value for key, value in FAR_SIDE.items()):
+                raise ValueError('The far-side controller does not match its tested movement bounds')
+            anchor = '  let sideSteps = 0;'
+            if fixture.count(anchor) != 1:
+                raise ValueError('The pinned input controller does not expose its retry state')
+            fixture = fixture.replace(anchor, anchor + '\n  let bearing;')
+            reposition = (
+                '          bearing ??= { x: dx / length, z: dz / length };\n'
+                '          const step = sideSteps++;\n'
+                f'          const offset = {json.dumps(plan["offsets"])}[step];\n'
+                f'          const ahead = {json.dumps(plan["depths"])}[step];\n'
+                '          actor.moveToLocation({ x: target.x - (bearing.x * ahead + bearing.z * offset),\n'
+                '            y: from.y, z: target.z - (bearing.z * ahead - bearing.x * offset) });'
+            )
+        else:
+            reposition = controller(plan)
+        fixture = fixture.replace(REPOSITION, reposition)
         with ZipFile(candidate, 'x') as archive:
             for entry in original.infolist():
-                content = (fixture.replace(REPOSITION, controller(plan)).encode() if entry.filename == FIXTURE
-                           else original.read(entry))
+                content = fixture.encode() if entry.filename == FIXTURE else original.read(entry)
                 archive.writestr(entry, content)
 
 
@@ -135,7 +153,10 @@ def rollback_if_regressed(lane, config):
                     and result.get('status') == 'failed' and FAILURE in result.get('reason', '')}
     if len(failed_seeds) < 2:
         return False
-    record = lane / 'canaries' / f'{VERSION}-{baseline[:12]}' / 'result.json'
+    receipt = canary.get('record', '')
+    if not re.fullmatch(r'[a-z][a-z0-9-]{0,80}', receipt):
+        return False
+    record = lane / 'canaries' / receipt / 'result.json'
     result = read_json(record)
     if result.get('baseline') != baseline or result.get('candidate') != active:
         return False
@@ -174,6 +195,11 @@ def choose_plan(home, directory, prior):
     path = directory / 'plan.json'
     if path.is_file():
         return read_json(path)
+    if (prior.get('version') == PREVIOUS_VERSION
+            and prior.get('results', {}).get('candidate', {}).get('outcome') == 'reproduced'):
+        plan = {'source': 'far-side geometry after a wide-angle failure', **FAR_SIDE}
+        write_json(path, plan)
+        return plan
     fallback = {'source': 'geometry', **DEFAULT_PLAN}
     write_json(path, fallback)
     if prior.get('results', {}).get('candidate', {}).get('outcome') != 'reproduced':

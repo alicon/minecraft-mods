@@ -2,10 +2,12 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from bedrock_canary import (
-    ARC, CASE, FAILURE, FIXTURE, REPOSITION, VERSION, advance, controller, proof, propose, rollback_if_regressed, sha,
+    ARC, CASE, FAILURE, FAR_SIDE, FIXTURE, REPOSITION, VERSION,
+    advance, choose_plan, controller, proof, propose, rollback_if_regressed, sha,
 )
 
 
@@ -14,7 +16,7 @@ class BedrockCanaryTest(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.baseline, self.candidate = (Path(scratch.name) / name for name in ('baseline.zip', 'candidate.zip'))
-        self.fixture = f'before\n{REPOSITION}\nafter'.encode()
+        self.fixture = f'before\n  let sideSteps = 0;\n{REPOSITION}\nafter'.encode()
         self.addon = b'same product build'
         with ZipFile(self.baseline, 'w') as archive:
             archive.writestr(FIXTURE, self.fixture)
@@ -24,7 +26,7 @@ class BedrockCanaryTest(unittest.TestCase):
     def test_candidate_changes_only_input_reposition(self):
         propose(self.baseline, self.candidate)
         with ZipFile(self.candidate) as archive:
-            self.assertEqual(archive.read(FIXTURE), f'before\n{ARC}\nafter'.encode())
+            self.assertEqual(archive.read(FIXTURE), self.fixture.replace(REPOSITION.encode(), ARC.encode()))
             self.assertEqual(archive.read('mushroom.mcaddon'), self.addon)
             self.assertEqual(archive.read('scripts/smoke-mushroom-bedrock.py'), b'same scorer')
         with self.assertRaisesRegex(ValueError, 'does not match'):
@@ -38,6 +40,27 @@ class BedrockCanaryTest(unittest.TestCase):
         ):
             with self.subTest(plan=plan), self.assertRaises(ValueError):
                 controller(plan)
+
+    def test_far_side_route_keeps_the_original_approach_bearing(self):
+        propose(self.baseline, self.candidate, FAR_SIDE)
+        with ZipFile(self.candidate) as archive:
+            source = archive.read(FIXTURE).decode()
+            self.assertIn('let bearing;', source)
+            self.assertIn('bearing ??= { x: dx / length, z: dz / length };', source)
+            self.assertIn('const ahead = [0.65, -1.5, -1.35][step];', source)
+            self.assertEqual(archive.read('mushroom.mcaddon'), self.addon)
+
+    def test_app_can_reuse_agent_proposal_after_restart(self):
+        prior = {'seed': 336, 'results': {'candidate': {'outcome': 'reproduced'}}}
+        root = self.baseline.parent
+        directory = root / 'canary'
+        with patch('bedrock_canary.advise', return_value=(
+            'test-agent', '{"ahead": 0.8, "offsets": [1.6, -1.7, 2]}',
+        )) as agent:
+            decision = choose_plan(root, directory, prior)
+            self.assertEqual(decision['source'], 'test-agent')
+            self.assertEqual(choose_plan(root, directory, prior), decision)
+            self.assertEqual(agent.call_count, 1)
 
     def test_native_evidence_is_bound_to_seed_and_archive(self):
         build = {'case': 'guest-walk', 'seed': 332, 'seconds': 45, 'sha256': sha(self.addon),
