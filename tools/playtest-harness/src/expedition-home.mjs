@@ -893,6 +893,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       const deferred = deferredAnimals.get(entity.id);
       // A different route can reach a closer approach even if the animal stayed put.
       return !deferred || entity.distance <= deferred.distance - 12
+        || (deferred.heightGap !== undefined && Math.abs(player.position.y - entity.pos[1]) <= deferred.heightGap - 2)
         || Math.hypot(...entity.pos.map((value, axis) => value - deferred.pos[axis])) >= 8;
     };
     const nearby = await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
@@ -917,6 +918,17 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       triedAnimals.set(target.id, round);
       const earns = target === sheep ? item => WOOL.test(item) || item === MUTTON : item => item === BACKUP_MEAT[target.type];
       if (await hunt(action, target, earns)) continue;
+      const heightGap = player.position.y - target.pos[1];
+      if (target === sheep && heightGap > 2
+          && nearby.entities.some(entity => entity.id !== sheep.id && canPursue(entity, 8))) {
+        const afterHunt = await action('observe');
+        if (afterHunt?.onGround && afterHunt.position.y > player.position.y - 2) {
+          deferredAnimals.set(sheep.id, { pos: sheep.pos, distance: sheep.distance, heightGap });
+          sheepSighting = undefined;
+          await reportScouting?.('Could not reach the sheep below the ledge. Looking for another flock.');
+          continue;
+        }
+      }
     }
     const mixed = craft && inventory.slots.filter(stack => WOOL.test(stack.id)).reduce((total, stack) => total + stack.count, 0) >= 3;
     const flower = mixed && (meal || player.food > 12) && target === sheep

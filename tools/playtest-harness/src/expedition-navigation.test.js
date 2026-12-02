@@ -956,6 +956,37 @@ test('the wool scout keeps the flock bearing briefly when the next scan loses si
   assert.equal(walks, 3);
 });
 
+test('the wool scout switches flocks after an unsuccessful hunt below a ledge', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const lower = { id: 71, type: 'minecraft:sheep', pos: [4.5, 60, 0.5], distance: 5.66 };
+  const other = { id: 70, type: 'minecraft:sheep', pos: [-28.5, 64, 0.5], distance: 29 };
+  const floor = Array.from({ length: 23 }, (_, i) => cell(i - 11, 63, 0));
+  let surveyingLowerSheep = false;
+  let reachedOtherApproach = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: reachedOtherApproach ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 20,
+        position: { x: 0.5, y: 64, z: 0.5 } };
+      case 'get_entities':
+        surveyingLowerSheep = args.type === 'minecraft:sheep';
+        return { entities: surveyingLowerSheep ? [lower] : [lower, other] };
+      case 'get_blocks': {
+        if (!surveyingLowerSheep) return { cells: floor };
+        surveyingLowerSheep = false;
+        return { cells: [cell(0, 63, 0)] };
+      }
+      case 'look': return {};
+      case 'go_to':
+        assert.ok(args.pos[0] < 0, 'Look for another flock when the lower sheep could not be reached');
+        reachedOtherApproach = true;
+        return { arrived: true, position: args.pos };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, () => assert.fail('The player is on dry ground')), 'white');
+});
+
 test('an empty early-game food reserve can reroute the search toward a distant pig', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const player = { inWorld: true, health: 20, food: 6, position: { x: 0.5, y: 64, z: 0.5 } };
