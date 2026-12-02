@@ -113,7 +113,7 @@ def assess(home, item, replay_result):
 
 def native_recovery(item, snapshot, now):
     lane = snapshot.get('lanes', {}).get(item['platform'], {})
-    if snapshot.get('paused') or lane.get('state') in {'paused', 'held', 'capacity_limited', 'at_capacity'}:
+    if snapshot.get('paused') or lane.get('state') in {'paused', 'held', 'waiting_for_idle', 'capacity_limited', 'at_capacity'}:
         return 'Native runner will continue when it is eligible'
     if item['scope'] == 'run':
         return 'Existing Java owner retains the run and its recovery policy'
@@ -216,15 +216,21 @@ def try_candidate(home, item, plan, path):
 
 
 def select_incident(state, receipts, now):
+    staged_at = 0
+    with suppress(OSError):
+        staged_at = (receipts.parent / 'incident-sources/revisions.json').stat().st_mtime
     for item in sorted(state.get('incidents', {}).values(), key=lambda row: row['first_at']):
         if item['state'] == 'resolved':
             continue
         previous = read_packet(receipts / f'{item["id"]}.json')
         latest_steps = [step['step'] for step in item['latest'].get('steps', [])]
         shape = hashlib.sha256(json.dumps([item['fingerprint'], latest_steps]).encode()).hexdigest()[:16]
+        candidate = previous.get('candidate') or {}
+        if candidate.get('state') == 'candidate unavailable' and staged_at > previous.get('started_at', 0):
+            return item, shape, previous.get('review')
         if not previous or (previous.get('retry_at', 0) <= now and (
                 previous.get('shape') != shape or previous.get('state') in {'deferred', 'reviewing'})):
-            return item, shape
+            return item, shape, None
     return None
 
 
@@ -245,7 +251,7 @@ def run_once(home, now=None, *, reviewer=assess):
         claim = select_incident(state, receipts, now)
         if claim is None:
             return
-        item, shape = claim
+        item, shape, existing_plan = claim
         path = receipts / f'{item["id"]}.json'
         recovery = native_recovery(item, snapshot, now)
         result = {'shape': shape, 'started_at': int(now), 'state': 'reviewing', 'owner': 'Astra',
@@ -254,7 +260,7 @@ def run_once(home, now=None, *, reviewer=assess):
         write_json(path, result)
         result['replay'] = replay(home, item)
         try:
-            plan = reviewer(home, item, result['replay'])
+            plan = existing_plan or reviewer(home, item, result['replay'])
         except (RuntimeError, ValueError, OSError):
             result.update(state='deferred', owner='QA worker',
                           next_action='Waiting for Astra capacity; ' + recovery)

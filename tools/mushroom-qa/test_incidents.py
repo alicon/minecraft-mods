@@ -1,6 +1,9 @@
 from datetime import datetime, timezone
+import hashlib
+import io
 import json
 from pathlib import Path
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -107,3 +110,33 @@ class IncidentsTest(unittest.TestCase):
             self.assertEqual(summary['owner'], 'QA worker')
             self.assertEqual(len(called), 1)
             start_job.assert_called_with('com.alicon.mushroom-mac-bedrock')
+
+    def test_isolated_candidate_must_fail_on_baseline_and_pass_with_fix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            source = home / 'meta-supervisor/incident-sources'
+            source.mkdir(parents=True)
+            subtree = 'tools/mushroom-qa/mac-bedrock'
+            original = b'def transition():\n    return False\n'
+            archive = io.BytesIO()
+            with tarfile.open(fileobj=archive, mode='w') as bundle:
+                metadata = tarfile.TarInfo(subtree + '/runner.py')
+                metadata.size = len(original)
+                bundle.addfile(metadata, io.BytesIO(original))
+            contents = archive.getvalue()
+            (source / 'mac-bedrock.tar').write_bytes(contents)
+            write_json(source / 'revisions.json', {
+                MAC: {'revision': 'fixture', 'sha256': hashlib.sha256(contents).hexdigest()},
+            })
+            def implementation(_argv, _output, _takes_argument, _prompt, checkout, _timeout):
+                (checkout / subtree / 'runner.py').write_text('def transition():\n    return True\n')
+                (checkout / subtree / 'test_regression.py').write_text(
+                    'import unittest\nfrom runner import transition\n'
+                    'class Regression(unittest.TestCase):\n'
+                    '    def test_transition(self):\n        self.assertTrue(transition())\n')
+                return 'Implemented a regression', None
+            with patch.object(incident_worker, 'run_provider', side_effect=implementation):
+                result = incident_worker.try_candidate(home, {'platform': MAC, 'history': [],
+                    'kind': 'Harness transition'}, {}, home / 'receipt.json')
+            self.assertEqual(result['state'], 'candidate verified offline')
+            self.assertIn('test_regression.py', (home / 'receipt.patch').read_text())

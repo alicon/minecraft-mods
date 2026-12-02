@@ -117,8 +117,8 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
 
     # The timer starts once per owned run and persists across supervisor restarts.
     running = {label: lane for label, lane in lanes.items() if label in RUNNERS
-               and (lane.get('state') in {'running', 'starting', 'ready'}
-                    or lane.get('previous_state') in {'running', 'starting', 'ready'}) and lane.get('run')}
+               and (lane.get('state') in {'running', 'starting', 'ready', 'playing'}
+                    or lane.get('previous_state') in {'running', 'starting', 'ready', 'playing'}) and lane.get('run')}
     for label, lane in running.items():
         run = lane['run']
         key = f'{label}|{run}'
@@ -144,7 +144,7 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
     active = {f'{label}|{lane["run"]}' for label, lane in running.items()} | live.keys()
     for label in (*RUNNERS, 'Mac · Java', 'Windows · Java'):
         lane = lanes.get(label, {})
-        if lane.get('state') in {None, 'unmanaged', 'paused', 'held', 'capacity_limited'}:
+        if lane.get('state') in {None, 'unmanaged', 'paused', 'held', 'waiting_for_idle', 'capacity_limited'}:
             continue
         key = f'{label}|no-native-play'
         active.add(key)

@@ -40,7 +40,7 @@ def install_job(agents, home, label, script, log):
 def install_incident_sources(home):
     sources = home / 'incident-sources'
     sources.mkdir(exist_ok=True)
-    repo = Path(__file__).resolve().parent
+    repo = Path(__file__).resolve().parents[2]
     revisions = {}
     for platform, (ref, subtree, _) in QA_SOURCES.items():
         commit = subprocess.run(['/usr/bin/git', '-C', str(repo), 'rev-parse', '--verify', ref],
