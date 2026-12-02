@@ -39,7 +39,7 @@ function Publish-SideQuestStatus($state) {
     $receipt = [ordered]@{
         at = [DateTime]::UtcNow.ToString('o'); state = $state; stage = $stage; seed = $seed
         port = $port; iteration = $iteration; passed = $passed; failures = $failures
-        last_result = $lastResult; gradle_cache = 'private'
+        last_result = $lastResult; gradle_cache = 'private'; revision = $revision
     }
     $temp = "$statusPath.pending"
     [IO.File]::WriteAllText($temp, ($receipt | ConvertTo-Json -Depth 4 -Compress))
