@@ -402,6 +402,21 @@ test('an empty bucket can use clear water already in reach beside the fountain',
     undefined);
 });
 
+test('a clear inner source can rearm a stranded player while the dragon is at range', async () => {
+  const { chooseEndWater } = await import('./expedition-dragon-fight.mjs');
+  const player = { position: { x: -19.5, y: 61, z: -12.606 } };
+  const fountain = [0, 59, 0];
+  const source = [-8, 61, -3];
+  const scan = { waterSourcesOnly: true, matches: [{ name: 'minecraft:water', positions: [source] }] };
+  assert.equal(chooseEndWater(scan, player, fountain, new Set(), { allowReachableInner: true }), undefined);
+  assert.deepEqual(chooseEndWater(scan, player, fountain, new Set(), { allowClearInnerApproach: true }), source);
+  assert.equal(chooseEndWater(scan, player, fountain, new Set(), { allowClearInnerApproach: true,
+    clouds: [{ pos: [-14, 61, -8], radius: 4 }] }), undefined);
+  const outer = [7, 61, 17];
+  scan.matches[0].positions.push(outer);
+  assert.deepEqual(chooseEndWater(scan, player, fountain, new Set(), { allowClearInnerApproach: true }), outer);
+});
+
 test('an unarmed pilot backs out of a clear perch to rearm after spending the last bucket', async () => {
   const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
   const sword = { id: 'minecraft:iron_sword', slot: 0 };

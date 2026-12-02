@@ -245,7 +245,8 @@ function endWaterInReach([wx, wy, wz], { position: { x, y, z } }) {
   return Math.hypot(wx + 0.5 - x, wy + 0.5 - y - 1.62, wz + 0.5 - z) <= 4.15;
 }
 
-export function chooseEndWater(scan, player, fountain, triedWater, { allowReachableInner = false, clouds = [] } = {}) {
+export function chooseEndWater(scan, player, fountain, triedWater,
+  { allowReachableInner = false, allowClearInnerApproach = false, clouds = [] } = {}) {
   const positions = scan?.matches?.find(group => group.name === 'minecraft:water')?.positions ?? [];
   const { x, y, z } = player.position;
   const reachable = ([wx, wy, wz]) => Math.hypot(wx + 0.5 - x, wz + 0.5 - z) + 3 * Math.abs(wy - y);
@@ -259,7 +260,9 @@ export function chooseEndWater(scan, player, fountain, triedWater, { allowReacha
     const nearby = candidates.find(pos => endWaterInReach(pos, player) && !breathBlocksWalk(player, pos, clouds));
     if (nearby) return nearby;
   }
-  return outside;
+  if (outside || !allowClearInnerApproach) return outside;
+  return candidates.find(pos => Math.hypot(pos[0] - fountain[0], pos[2] - fountain[2]) >= 8
+    && !breathBlocksWalk(player, pos, clouds));
 }
 
 export async function fightEndDragon(action, report, progress = {},
@@ -468,11 +471,13 @@ export async function fightEndDragon(action, report, progress = {},
         }
         const waterThreat = player.threats?.some(threat => threat.distance < 6
           && (threat.type !== ENDERMAN || threat.id === endermanAttacker && player.gameTime < refugeUntil));
+        const clearInnerApproach = dragon && !dragon.perched && dragon.distance >= 18 && player.health >= 16;
         if (!waterThreat && !waterTarget && player.gameTime >= nextWaterSearch && player.health >= 14) {
           const water = await action('scan_blocks', { blocks: ['water'], radius: 28, max: 256, waterSourcesOnly: true });
           const visible = water?.matches?.find(group => group.name === 'minecraft:water')?.positions ?? [];
           if (water?.waterSourcesOnly) for (const pos of visible) knownWater.set(String(pos), pos);
-          const options = { allowReachableInner: !dragon?.perched, clouds };
+          const options = { allowReachableInner: !dragon?.perched, allowClearInnerApproach: clearInnerApproach,
+            clouds: approachClouds };
           waterTarget = chooseEndWater(water, player, fountain, triedWater, options);
           waterTarget ??= chooseEndWater({ waterSourcesOnly: true, matches: [
             { name: 'minecraft:water', positions: [...knownWater.values()] },
@@ -480,7 +485,9 @@ export async function fightEndDragon(action, report, progress = {},
           waterSteps = 0;
           nextWaterSearch = player.gameTime + 80;
         }
-        if (!waterThreat && waterTarget && !breathBlocksWalk(player, waterTarget, clouds)) {
+        if (!waterThreat && waterTarget && !breathBlocksWalk(player, waterTarget, approachClouds)
+            && (clearInnerApproach || endWaterInReach(waterTarget, player)
+              || Math.hypot(waterTarget[0] - fx, waterTarget[2] - fz) >= 10)) {
           const water = waterTarget;
           if (endWaterInReach(water, player)) {
             if (await refillEndBucket(action, inventory, water)) {
