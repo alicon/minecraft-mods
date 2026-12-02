@@ -18,6 +18,7 @@ from control import APPLICATION_PAUSE, application_control
 TRIALS = ('baseline', 'candidate', 'guard')
 TERMINAL = {'promoted', 'withheld', 'superseded', 'rolled_back'}
 GUARD_INTERVAL = 6 * 60 * 60
+CONFIRM_REGRESSION_INTERVAL = 60
 
 
 def recipe(item):
@@ -196,13 +197,17 @@ def monitor(home, meta, directory, now, lease):
     if path.parent.parent != directory.resolve() or path.name != 'evaluation.json':
         return
     job = read_packet(path)
+    observations = job.get('monitoring', [])
+    recent = observations[-1] if observations else {}
+    interval = (CONFIRM_REGRESSION_INTERVAL
+                if recent.get('outcome') == 'failed' and recent.get('failure_kind') == 'fixture'
+                else GUARD_INTERVAL)
     if (job.get('state') != 'promoted' or active.get('active') != job.get('candidate')
-            or now < job.get('monitored_at', 0) + GUARD_INTERVAL):
+            or now < job.get('monitored_at', 0) + interval):
         return
     proposal = path.with_name(job['incident'] + '.pr.json')
     if not still_reviewed(read_packet(proposal), job):
         return
-    observations = job.get('monitoring', [])
     index = job.get('monitor_count', 0)
     seed = (job['seed'] + index + 2 + 2**63) % 2**64 - 2**63
     folder = Path(tempfile.mkdtemp(prefix='monitor-', dir=path.parent))

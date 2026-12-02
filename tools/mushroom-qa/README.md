@@ -60,8 +60,9 @@ pinned baseline and reviewed Git bundle. It permits changes to the two animal
 spawn offsets and an offline regression. The health, portion, owner-position,
 and chase assertions stay fixed. It reproduces the fixture failure on its
 recorded seed, requires a pass on that seed and a second seed, then selects the
-candidate for recurring Mac Java feeding checks. Two matching fixture failures
-on distinct seeds roll that selection back. Setup failures and product
+candidate for recurring Mac Java feeding checks. The first observed fixture
+regression triggers a prompt replay on another seed. Two matching fixture
+failures on distinct seeds roll the selection back. Setup failures and product
 assertions have separate verdicts. Read the exact revision, fixture, launcher,
 and bridge digests in `meta-supervisor/native-evaluations/`, alongside the
 private native logs and selected feeding release. The regular Survival

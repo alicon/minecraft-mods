@@ -117,7 +117,10 @@ class NativeStateTest(unittest.TestCase):
         with patch.object(replay, 'run_variant', side_effect=regression):
             replay.monitor(self.home, self.meta, self.directory, START + replay.GUARD_INTERVAL, 0)
             self.assertEqual(read_json(release)['active'], FIX)
-            replay.monitor(self.home, self.meta, self.directory, START + 2 * replay.GUARD_INTERVAL, 0)
+            verify_at = START + replay.GUARD_INTERVAL + replay.CONFIRM_REGRESSION_INTERVAL
+            replay.monitor(self.home, self.meta, self.directory, verify_at - 1, 0)
+            self.assertEqual(read_json(release)['active'], FIX)
+            replay.monitor(self.home, self.meta, self.directory, verify_at, 0)
         self.assertEqual(read_json(release)['active'], BASE)
         self.assertEqual(read_json(self.path)['state'], 'rolled_back')
 
