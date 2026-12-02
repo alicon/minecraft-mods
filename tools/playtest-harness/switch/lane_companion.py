@@ -17,6 +17,15 @@ def separation(first, second):
                      tuple(second[axis] for axis in ("x", "y", "z")))
 
 
+def east_turn(state):
+    return (-90 - state["rotation"]["y"] + 180) % 360 - 180
+
+
+def turn_horizontally(runner, degrees):
+    runner.control.press("look-right" if degrees > 0 else "look-left",
+                         duration=max(.06, min(.40, abs(degrees) / LOOK_YAW_DEGREES_PER_SECOND)))
+
+
 def check_feed(before, after):
     expected = min(before["maxHealth"], before["dogHealth"] + 4)
     if (after["dogHealth"] != expected or after["food"] != before["food"] - 1
@@ -132,10 +141,9 @@ def walk(runner, state, x, origin, sample, check_pause):
             return state
         # Aiming at Mushroom can turn the player perpendicular to the lane.
         # Face east before either of the stick axes can move the player.
-        turn = (-90 - state["rotation"]["y"] + 180) % 360 - 180
+        turn = east_turn(state)
         if abs(turn) > 12:
-            runner.control.press("look-right" if turn > 0 else "look-left",
-                                 duration=max(.06, min(.40, abs(turn) / LOOK_YAW_DEGREES_PER_SECOND)))
+            turn_horizontally(runner, turn)
         elif abs(lane_offset) > .45:
             runner.control.press("strafe-left" if lane_offset > 0 else "strafe-right", duration=.16)
         else:
@@ -149,15 +157,25 @@ def walk(runner, state, x, origin, sample, check_pause):
 def escort_across_ice(runner, start, sample, check_pause):
     state = start
     goal = start["position"]["x"] - 9
+    # Feeding can leave the camera pointed almost 180 degrees away from the ledge.
+    for turns_remaining in range(12, -1, -1):
+        check_pause()
+        turn = east_turn(state)
+        if abs(turn) <= 7:
+            break
+        if not turns_remaining:
+            raise Blocked("The controller could not face the rescue ledge after feeding Mushroom.")
+        turn_horizontally(runner, turn)
+        state = sample(state["tick"])
+
     for _ in range(18):
         check_pause()
         if state["position"]["y"] < start["position"]["y"] - 1:
             raise Blocked("The player slipped off the ledge while steering.")
-        turn = (-90 - state["rotation"]["y"] + 180) % 360 - 180
+        turn = east_turn(state)
         lane_offset = state["position"]["z"] - start["position"]["z"]
         if abs(turn) > 7:
-            runner.control.press("look-right" if turn > 0 else "look-left",
-                                 duration=max(.06, min(.40, abs(turn) / LOOK_YAW_DEGREES_PER_SECOND)))
+            turn_horizontally(runner, turn)
         elif abs(lane_offset) > .35:
             runner.control.press("strafe-left" if lane_offset > 0 else "strafe-right", duration=.12)
         elif not state["supplies"]:
