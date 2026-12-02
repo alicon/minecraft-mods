@@ -9,6 +9,9 @@ from lane_trial import RESCUE_TIMEOUT
 from realm_smoke import Blocked
 
 
+LOOK_YAW_DEGREES_PER_SECOND = 175
+
+
 def separation(first, second):
     return math.dist(tuple(first[axis] for axis in ("x", "y", "z")),
                      tuple(second[axis] for axis in ("x", "y", "z")))
@@ -132,7 +135,7 @@ def walk(runner, state, x, origin, sample, check_pause):
         turn = (-90 - state["rotation"]["y"] + 180) % 360 - 180
         if abs(turn) > 12:
             runner.control.press("look-right" if turn > 0 else "look-left",
-                                 duration=max(.06, min(.40, abs(turn) / 175)))
+                                 duration=max(.06, min(.40, abs(turn) / LOOK_YAW_DEGREES_PER_SECOND)))
         elif abs(lane_offset) > .45:
             runner.control.press("strafe-left" if lane_offset > 0 else "strafe-right", duration=.16)
         else:
@@ -154,7 +157,7 @@ def escort_across_ice(runner, start, sample, check_pause):
         lane_offset = state["position"]["z"] - start["position"]["z"]
         if abs(turn) > 7:
             runner.control.press("look-right" if turn > 0 else "look-left",
-                                 duration=max(.08, min(.4, abs(turn) / 34)))
+                                 duration=max(.06, min(.40, abs(turn) / LOOK_YAW_DEGREES_PER_SECOND)))
         elif abs(lane_offset) > .35:
             runner.control.press("strafe-left" if lane_offset > 0 else "strafe-right", duration=.12)
         elif not state["supplies"]:

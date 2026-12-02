@@ -169,6 +169,31 @@ class SwitchComparisonTest(unittest.TestCase):
                         escort_across_ice(runner, start, sample, Mock())
             self.assertEqual(runner.control.press.call_count, 18)
 
+    def test_rescue_turns_back_to_the_ledge_after_feeding_behind_the_player(self):
+        start = {'tick': 9151, 'position': {'x': 15.5, 'y': 105, 'z': 268.5}, 'rotation': {'y': 94.8},
+                 'supplies': False, 'dogHealth': 10, 'dogPosition': {'x': 8.5, 'y': 105, 'z': 268.5}}
+        x, yaw = start['position']['x'], start['rotation']['y']
+        runner = Mock(args=SimpleNamespace(rescue_settle_ticks=0), report={})
+
+        def press(action, *, duration):
+            nonlocal x, yaw
+            if action in ('look-right', 'look-left'):
+                degrees = duration * (175 if action == 'look-right' else -175)
+                yaw = (yaw + degrees + 180) % 360 - 180
+            elif action == 'back':
+                self.assertLessEqual(abs(yaw + 90), 7)
+                x -= .85
+
+        def sample(after):
+            return {**start, 'tick': after + 5, 'position': {**start['position'], 'x': x},
+                    'rotation': {'y': yaw}, 'supplies': x <= 8.5}
+
+        runner.control.press.side_effect = press
+        with patch('lane_companion.gameplay_receipt'):
+            escort_across_ice(runner, start, sample, Mock())
+        self.assertTrue(runner.report['supplies_recovered']['supplies'])
+        self.assertLess(runner.control.press.call_count, 18)
+
     @patch('lane_companion.time.monotonic', side_effect=[0, 1, 15])
     def test_rescue_follow_timeout_preserves_verified_supply_pickup_and_movement(self, _clock):
         start = {'tick': 9041, 'position': {'x': 15.5, 'y': 105, 'z': 268.5}, 'rotation': {'y': -90},
