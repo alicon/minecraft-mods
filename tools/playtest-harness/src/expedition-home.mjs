@@ -3177,7 +3177,8 @@ async function extendDryCausewayTowardSwimmer(action, shore, dog) {
   return Boolean(advanced?.arrived);
 }
 
-export async function regroupExpeditionCompanion(action, uuid, lastPosition, trail = [], { quarryTrail = [] } = {}) {
+export async function regroupExpeditionCompanion(action, uuid, lastPosition, trail = [],
+  { quarryTrail = [], waitForBank = false } = {}) {
   const distanceFrom = (first, second) => Math.hypot(...first.map((value, axis) => value - second[axis]));
   const findDog = async () => (await action('get_entities', { type: DOG, radius: 128 }))?.entities
     .find(entity => entity.uuid === uuid && entity.health > 0);
@@ -3194,6 +3195,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let triedRest = false;
   let triedRecallFood = false;
   let lastCompanionFooting;
+  let swimmingDuringRegroup = false;
   const shoreWaits = [];
   let causewaySteps = 0;
   let nightRetreats = 0;
@@ -3215,7 +3217,8 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       resumeEarly: async current => {
         const seen = await findDog();
         return !seen || seen.health < 9 || seen.recentlyHurt
-          || (seen.distance <= 6 && Math.abs(seen.pos[1] - current.position.y) <= 3);
+          || (seen.distance <= 6 && Math.abs(seen.pos[1] - current.position.y) <= 3
+            && (!waitForBank || await companionWaterAtFeet(action, seen.pos) === false));
       },
     });
     blocked = 0;
@@ -3233,8 +3236,11 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
         'Could not reach a dry bank before regrouping with Mushroom');
       continue;
     }
-    if (dog?.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3) return dog;
-    if (!triedRecallFood && player.dimension === 'minecraft:overworld' && safeCompanionWait(player)
+    const close = dog?.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3;
+    const nearbyFooting = waitForBank && close ? await companionWaterAtFeet(action, dog.pos) : undefined;
+    if (nearbyFooting === true) swimmingDuringRegroup = true;
+    if (close && (!swimmingDuringRegroup || nearbyFooting === false)) return dog;
+    if (!triedRecallFood && nearbyFooting !== true && player.dimension === 'minecraft:overworld' && safeCompanionWait(player)
         && dog?.health >= 9 && !dog.recentlyHurt && dog.distance <= 14
         && Math.abs(dog.pos[1] - player.position.y) <= 4) {
       triedRecallFood = true;
@@ -3261,9 +3267,10 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
         && distanceFrom(previousBank, dog.pos) - distanceFrom(stance, dog.pos) >= (stance[1] < previousBank[1] ? 1 : 2);
       const footing = `${dog.pos.map(Math.floor)}:${shoreWaits.length}`;
       if ((!previousBank || improvedBank) && footing !== lastCompanionFooting) {
-        const swimming = await companionWaterAtFeet(action, dog.pos);
+        const swimming = nearbyFooting ?? await companionWaterAtFeet(action, dog.pos);
         if (swimming !== undefined) lastCompanionFooting = footing;
         if (swimming) {
+          swimmingDuringRegroup ||= waitForBank;
           shoreWaits.push(stance);
           console.log(JSON.stringify({ at: new Date().toISOString(), action: 'regroup_wait_for_bank',
             dog: uuid, position: dog.pos, health: dog.health, owner: stance }));

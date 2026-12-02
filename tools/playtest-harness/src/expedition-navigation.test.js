@@ -4583,6 +4583,25 @@ test('regrouping routes to feeding range when a nearby lower dog tile is isolate
   assert.notDeepEqual(owner, dog.pos.map(Math.floor));
 });
 
+test('paired travel regroups with the dog on the bank even when the swimmer is already close', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', health: 12, distance: 2.6, pos: [476.02, 62.84, 64.49],
+    sitting: false, sleeping: false };
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 3000,
+    dimension: 'minecraft:overworld', position: { x: 475.55, y: 65, z: 63.5 } };
+  let views = 0;
+  const dry = { ...dog, distance: 1.5, pos: [475.5, 64, 63.5] };
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [] };
+    if (name === 'get_entities') return { entities: [++views > 2 ? dry : dog] };
+    if (name === 'get_blocks') return { cells: args.center[2] === 64
+      ? [cell(476, 62, 64, 'water')] : [cell(475, 63, 63, 'dirt')] };
+    assert.fail(name);
+  };
+  assert.deepEqual(await regroupExpeditionCompanion(action, dog.uuid, dog.pos, [], { waitForBank: true }), dry);
+});
+
 test('regrouping routes around an inlet to dry footing near the swimming dog', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', pos: [0.5, 63.5, 20.5], health: 12 };

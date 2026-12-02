@@ -614,6 +614,27 @@ test('arriving at the bed checks for a dog that stalled during the last walk', a
   assert.ok(returned.owner.position.x <= 4.5);
 });
 
+test('paired return waits for Mushroom to climb out of water beside the destination', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const bed = [475, 65, 63];
+  const owner = { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20,
+    timeOfDay: 3000, gameTime: 3000, position: { x: 475.55, y: 65, z: 63.5 } };
+  const swimmer = { uuid: 'original', health: 12, distance: 2.6, pos: [476.02, 62.84, 64.49],
+    sitting: false, sleeping: false };
+  const dogOnBank = { ...swimmer, distance: 1, pos: [475.5, 65, 62.5] };
+  let seen = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return owner;
+    if (name === 'get_entities') return { entities: [++seen > 3 ? dogOnBank : swimmer] };
+    if (name === 'get_blocks') return { cells: args.center[2] === 64
+      ? [cell(476, 62, 64, 'water')] : [cell(475, 64, 62, 'grass_block')] };
+    if (name === 'get_inventory') return { slots: [] };
+    assert.fail(name);
+  };
+  const together = await returnToCampWithCompanion(action, swimmer.uuid, bed, [], { report() {} });
+  assert.deepEqual(together.dog, dogOnBank);
+});
+
 test('the camp return joins an injured Mushroom on lower dry footing before searching for food', async () => {
   const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
   const landing = [50, 97, 213];
@@ -658,6 +679,7 @@ test('a hungry injured Mushroom without a meal brings the safe camp walk forward
       if (name === 'get_entities') return { entities: [dog] };
       if (name === 'get_inventory') return { slots: [] };
       if (name === 'get_blocks') {
+        if (args.size[0] === 1) return { cells: [cell(43, 71, 227, 'grass_block')] };
         if (threats.length) {
           assert.equal(leaving, false);
           throw keptCover;
