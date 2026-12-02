@@ -2020,6 +2020,7 @@ export async function prepareShelteredCamp(action, craft, camp, { reportScouting
       || player.threats?.some(threat => threat.distance <= 8)) return;
   const stock = await action('get_inventory');
   const needFood = dogMealCount(stock) < 2;
+  const forageFirst = needFood && player.food <= 10;
   const canMakeStoneKit = (!count(stock, STONE_PICKAXE) || !count(stock, FURNACE)) && count(stock, PICKAXE)
     && (camp.table || count(stock, 'minecraft:crafting_table'));
   if (!needFood && !canMakeStoneKit) return;
@@ -2032,9 +2033,12 @@ export async function prepareShelteredCamp(action, craft, camp, { reportScouting
       camp.table ??= await placeBeside(action, 'minecraft:crafting_table', {
         avoidColumns: [bed, door, entrance, inside], required: false,
       });
-      if (camp.table) await earnStoneKit(action, craft, camp, { beforeNight: true, surfaceOnly: true, returnPoint: entrance });
     }
-    if (needFood) await forageBesideShelter(action, craft, camp);
+    if (forageFirst) await forageBesideShelter(action, craft, camp);
+    if (canMakeStoneKit && camp.table) {
+      await earnStoneKit(action, craft, camp, { beforeNight: true, surfaceOnly: true, returnPoint: entrance });
+    }
+    if (needFood && !forageFirst) await forageBesideShelter(action, craft, camp);
   } finally {
     const visited = [];
     const rejected = new Set();
