@@ -97,6 +97,21 @@ class NativeStateTest(unittest.TestCase):
         replay.step(self.home, self.meta, self.proposal, self.state, self.path, now, 0, run=run)
         self.state = read_json(self.path)
 
+    def test_pending_review_waits_without_interrupting_the_native_queue(self):
+        write_json(self.meta / 'incidents.json', {'incidents': {INCIDENT: {
+            'platform': 'Mac · Java', 'latest': {'native_trial': {
+                'recipe': feeding.RECIPE, 'assertion': feeding.CHASE_MISSING, 'failure_kind': 'fixture',
+                'revision': BASE, 'seed': 14721, 'fixture_sha256': FIXTURE, 'run': 'baseline',
+            }},
+        }}})
+        reviewed = read_json(self.proposal)
+        pending = {**reviewed, 'review': None}
+        write_json(self.proposal, pending)
+        self.assertIsNone(replay.read_job(self.meta, self.proposal))
+        self.assertFalse(replay.still_reviewed(pending, self.state))
+        write_json(self.proposal, reviewed)
+        self.assertEqual(replay.read_job(self.meta, self.proposal)['candidate'], FIX)
+
     def test_comparison_recovers_from_runner_failure_and_promotes_after_guard(self):
         def red(_home, _meta, _proposal, _job, stage, _folder, _lease, guard_seed=None):
             self.assertEqual((stage, guard_seed), ('baseline', None))

@@ -41,7 +41,7 @@ def read_job(meta, path):
     sources = [recipe({'platform': item.get('platform'), 'latest': event}) for event in evidence]
     source = next((item for item in sources if item and item['revision'] == artifact.get('base_revision')), None)
     if (source and INCIDENT_ID.fullmatch(ident) and feeding.REVISION.fullmatch(candidate)
-            and artifact.get('review', {}).get('decision') == 'ready_for_native'
+            and review_ready(artifact)
             and artifact.get('base_revision') == source['revision']
             and artifact.get('branch') == f'codex/qa-incident-{ident}'
             and feeding.DIGEST.fullmatch(artifact.get('patch_sha256', ''))):
@@ -51,8 +51,13 @@ def read_job(meta, path):
     return None
 
 
+def review_ready(artifact):
+    review = artifact.get('review')
+    return isinstance(review, dict) and review.get('decision') == 'ready_for_native'
+
+
 def still_reviewed(artifact, job):
-    return (artifact.get('review', {}).get('decision') == 'ready_for_native'
+    return (review_ready(artifact)
             and artifact.get('base_revision') == job.get('baseline')
             and artifact.get('candidate_revision') == job.get('candidate')
             and artifact.get('branch') == f'codex/qa-incident-{job["incident"]}'
