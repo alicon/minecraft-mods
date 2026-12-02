@@ -29,3 +29,49 @@ Configure another provider under `providers` with an `argv` array. The adapter r
 ## Gameplay experimentation
 
 Each game or mod supplies scenario setup, a gameplay driver or policy, and assertions based on observed outcomes. Creative, Survival, device, and multiplayer scenarios can share a runner when they use the same ownership and status contract. A strategy model can choose a focused experiment. An implementation model can work on the gameplay driver in an isolated candidate checkout, with its own disposable world and pinned build. Run the candidate and compare independent evidence before promoting it. The control API handles lifecycle on the installed version while that development proceeds.
+
+
+## Mac Java test windows
+
+The managed Mac Java pool and the Java Survival launcher load the QA-only
+background agent from the Mac runtime when it is installed. This keeps native
+game windows visible without giving them focus or confining the pointer.
+For a separate disposable Java launch, use the same agent options as the
+Survival launcher. Existing clients pick up the behavior on their next launch.
+
+### Controller silence
+
+The Mac supervisor checks disposable assisted expedition clients with a stale
+controller trace. After ten minutes without controller work, it requests a
+normal quit and verifies the closed save. It requires the run’s dedicated QA
+profile and loopback bridge. Connected controllers and foreground Java clients
+are excluded. An assisted run can opt out with a `keep-open` file in the
+workspace. The world archive and the dashboard record are keyed by run ID.
+
+The managed native Survival harness also treats ten minutes without a controller
+heartbeat in a ready world as a controller failure. Its normal archive and
+checkpoint-recovery path handles the result.
+
+### Assisted Java jobs
+
+Use the regular native Survival launcher from an isolated checkout with
+`MUSHROOM_EXPEDITION_STAGE=assisted`, an absolute
+`MUSHROOM_EXPEDITION_ASSISTED_DRIVER`, and
+`MUSHROOM_EXPEDITION_RESTORE_MANIFEST`. The manifest references a closed save
+under that checkout's playtest reports and records the seed, owner, original
+Mushroom, and dog position. The `continuation` specifies the player and dog
+dimensions separately and records `empty_inventory` when the player respawned
+with no gear. For other saves include the exact native inventory manifest.
+
+Jobs import `assistedAction` from `expedition-assisted-controller.mjs`. The
+runner serializes input, owns the bridge credentials, and bounds job runtime
+with `MUSHROOM_EXPEDITION_ASSISTED_SECONDS` (300 seconds by default). A job exit
+goes through native save and close. If the runner itself disappears, the
+native client closes after its 30-second lease expires and verifies the
+archive before publishing the close receipt.
+
+Multiverse keeps saved campaign milestones by seed, owner, and original dog.
+A closed restart can become the latest saved attempt while the campaign keeps
+its highest verified milestone. Fault-injection reports can be marked
+`verification-fixture` so they remain evidence without becoming the selected
+campaign save.

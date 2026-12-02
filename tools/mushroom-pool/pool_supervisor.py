@@ -1116,6 +1116,11 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
         "MUSHROOM_EXPEDITION_RATCHET_FALLBACK": "1",
     }
 
+    background_jar = MAC_RUNTIME / "mushroom-background.jar"
+    if background_jar.is_file():
+        env["JAVA_TOOL_OPTIONS"] = ('--add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED '
+                                    f'-javaagent:"{background_jar}"')
+
     if promoted_cp:
         src_cp = Path(promoted_cp["dir"]).resolve()
         dst_cp = (work / "build/playtest-reports/promoted-seed" / promoted_cp["name"])

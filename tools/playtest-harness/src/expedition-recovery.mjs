@@ -134,6 +134,7 @@ async function chooseRestore(allowOlder) {
 }
 
 const recoveryMarkers = new Map([
+  ["controller-timeout", "Controller heartbeat timed out"],
   ...EXPEDITION_DEATH_MARKERS,
   ['gameplay-stall', 'Gameplay stall'],
 ]);

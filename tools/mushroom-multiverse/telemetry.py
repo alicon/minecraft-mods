@@ -1,19 +1,23 @@
 """Sample owned QA clients without making in-game inputs."""
+import base64
 from collections import defaultdict
 from contextlib import suppress
 from datetime import datetime, timezone
 import fcntl
+import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import sqlite3
 import subprocess
+import tempfile
 import time
 import urllib.request
 
-from audit import QA_HOME, connect, identity, initialize, put
-from ingest import GITHUB, STAMP, clean, read, read_json, tail
+from audit import QA_HOME, ROOT, connect, identity, initialize, put
+from ingest import GITHUB, STAMP, add_image, clean, read, read_json, tail
 from quests import campaign_quest, describe, local_quest, store_quest, worker_quest
 from timeline_data import SAMPLE_TTL, epoch
 
@@ -232,6 +236,61 @@ def assisted_java_client(processes, sampled):
         results[run] = (began or sampled, state, reason, quest)
     return results
 
+CAPTURE_EVENT = re.compile(r"\b(adopted|reunited|portal lit|entered the (?:Nether|End)|checkpoint saved|dragon defeated)\b", re.I)
+
+
+def requested_mac_capture(report, sampled, began, state, log):
+    if state != "active" or sampled - began < 60:
+        return None
+    directory = report / "progress-screenshots"
+    last = max(directory.glob("*.png"), key=lambda path: path.stat().st_mtime, default=None)
+    age = sampled - int(last.stat().st_mtime) if last else sampled - began
+    # A later milestone can interrupt the timer once the previous frame is at least a minute old.
+    event = next((m for line in reversed(log.splitlines()) if (m := STAMP.fullmatch(line))
+                  and m[2].strip() in {"Result", "Milestone", "Verification"} and CAPTURE_EVENT.search(m[3])), None)
+    moment = event and 0 <= sampled - epoch(event[1]) <= min(60, age)
+    if (moment and age >= 60) or (age >= 240) or last is None:
+        pending = report / "campaign-progress-view"
+        if not pending.exists():
+            label = f"90-timeline-{'milestone' if moment else 'gameplay'}-{sampled}"
+            with tempfile.NamedTemporaryFile(mode="w", dir=report, delete=False) as out:
+                out.write(label + "\n")
+            try:
+                with suppress(FileExistsError):
+                    os.link(out.name, pending)
+            finally:
+                Path(out.name).unlink()
+    return last
+
+
+def store_windows_frame(db, run, frame):
+    if not isinstance(frame, dict) or not re.fullmatch(r"expedition-survival\.[a-zA-Z0-9.-]+", run):
+        return
+    encoded = frame.get("jpeg")
+    at = epoch(frame.get("at"))
+    if not isinstance(encoded, str) or len(encoded) > 350_000 or not at:
+        return
+    try:
+        jpeg = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        return
+    if not jpeg.startswith(b"\xff\xd8\xff") or not jpeg.endswith(b"\xff\xd9"):
+        return
+    asset = hashlib.sha256(jpeg).hexdigest()[:32] + ".jpg"
+    key = identity("image", run, asset)
+    if db.execute("SELECT 1 FROM records WHERE id=?", (key,)).fetchone():
+        return
+    target = ROOT / "assets" / asset
+    if not target.exists():
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
+            out.write(jpeg)
+        os.replace(out.name, target)
+    title = "Milestone capture" if frame.get("milestone") is True else "Gameplay capture"
+    put(db, key, "screenshot",
+        datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="seconds"),
+        WINDOWS, title, "Rendered by this Windows Java client.", run, GITHUB + "/issues/158", asset)
+
+
 def mac_clients(sampled):
     output = subprocess.run(["/bin/ps","-ww","-axo","state=,command="],text=True,
                             capture_output=True,timeout=5,check=True).stdout
@@ -273,7 +332,12 @@ def mac_clients(sampled):
         began = first_stamp(first_line) or int(report.stat().st_mtime)
         state, reason = classify(status,play,sampled,min((age for _, age in traces), default=None),
                                  stationary_activity(actions,sampled), began=began)
-        results[report.name] = (began,state,reason,local_quest(report, first_line + "\n" + recent_log, status))
+        quest = local_quest(report, first_line + "\n" + recent_log, status)
+        capture = None
+        if status == "ready":
+            with suppress(OSError):
+                capture = requested_mac_capture(report, sampled, began, state, recent_log)
+        results[report.name] = (began, state, reason, quest, capture)
     return results, True
 
 def windows_clients(sampled):
@@ -295,7 +359,7 @@ def windows_clients(sampled):
         age = min(720,max(0,int(age))) if isinstance(age,(int,float)) else 0
         began = first_stamp(row.get("controller") or "") or play or (sampled - age)
         state, reason = classify(status,play,sampled,row.get("action_age_seconds"),stationary_activity(actions,sampled), began=began)
-        results[row["run"]] = (began,state,reason,worker_quest(row))
+        results[row["run"]] = (began,state,reason,worker_quest(row),row.get("timeline_capture"))
     return results, True
 
 def mac_bedrock_processes():
@@ -426,6 +490,11 @@ def save(db, platform, sampled, runs, complete):
         began, state, reason = sample[:3]
         if len(sample) > 3:
             store_quest(db, platform, run, sampled, sample[3])
+        if len(sample) > 4 and sample[4]:
+            if platform == MAC:
+                add_image(db, sample[4], MAC, run, GITHUB + "/issues/158")
+            if platform == WINDOWS:
+                store_windows_frame(db, run, sample[4])
         if state == "no_progress" and persistent_no_progress(db, platform, run, sampled):
             state, reason = "attention", "Successive samples show no gameplay progress for five minutes · check the current objective"
         rows.append((platform,run,sampled,began,state,reason))
@@ -457,6 +526,7 @@ def main():
         try:
             runs, complete = read_clients(sampled)
             with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
                 save(db,platform,sampled,runs,complete)
             print(f"{platform}: {len(runs)} observed clients; complete={complete}",flush=True)
         except (OSError, ValueError, KeyError, sqlite3.OperationalError, subprocess.SubprocessError) as error:

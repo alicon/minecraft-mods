@@ -103,3 +103,20 @@ runtime directory. `MUSHROOM_MULTIVERSE_STATE` selects a different state
 directory for local tests. On upgrade, restart the web and origin jobs.
 Schedule `telemetry.py` as `com.alicon.mushroom-multiverse-telemetry` with
 `StartInterval` of 45 seconds and the same runtime copy as the web job.
+
+
+### Recording a Java stall recovery
+
+A continuously sampled Java stall turns red after 30 minutes. Verified
+gameplay during a recovery restarts the clock. A review or a failed retry
+does not restart it. The hourly QA diagnostic includes overdue run IDs,
+attempt counts and the most recent recorded outcome.
+
+The timeline counts verified checkpoint reopens and recorded recovery
+attempts for the exact run. Assisted actions can submit evidence in the
+dashboard runtime's `remediation/` directory using a JSON object with
+`platform`, `run`, and an `attempts` array. Each attempt has a stable `id`,
+an ISO 8601 `at`, a short `title`, and an evidence-based `outcome`. Set
+`resumed` to true only for an outcome that confirms in-game activity
+resumed. An imported strategy shows as an Astra review only when the
+run ID appears in the triage evidence attached to that published strategy.

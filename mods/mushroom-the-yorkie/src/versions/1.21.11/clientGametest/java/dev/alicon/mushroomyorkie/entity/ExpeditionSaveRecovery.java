@@ -14,6 +14,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContex
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldBuilder;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.stats.Stats;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.EntityType;
@@ -25,17 +26,19 @@ import net.minecraft.world.level.block.Blocks;
 
 record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, JsonObject camp,
 		JsonObject ironProgress, JsonObject reunion, JsonObject provision, JsonObject campaign, JsonObject inventory,
-		ChunkPos dogChunk) {
+		ChunkPos dogChunk, JsonObject continuation) {
 	static ExpeditionSaveRecovery fromManifest(Path status, String stage) {
 		String manifest = System.getenv("MUSHROOM_EXPEDITION_RESTORE_MANIFEST");
 		if (manifest == null) return null;
 		if (!"adoption".equals(stage) && !"stone".equals(stage) && !"iron".equals(stage) && !"nether".equals(stage) && !"nether-powder".equals(stage)
-				&& !"stronghold".equals(stage) && !"expedition".equals(stage) && !"end-return".equals(stage) && !"reunion".equals(stage)) {
+				&& !"stronghold".equals(stage) && !"assisted".equals(stage) && !"expedition".equals(stage) && !"end-return".equals(stage) && !"reunion".equals(stage)) {
 			throw new AssertionError("The selected stage does not accept an archived save");
 		}
 		try {
 			var recovery = ExpeditionSaveRecovery.read(Path.of(manifest), status);
-			if (recovery.campaign() != null && !stage.equals(recovery.campaign().get("stage").getAsString())
+			if ("assisted".equals(stage) != (recovery.continuation() != null)
+					|| recovery.continuation() != null && (recovery.dogChunk() == null || recovery.dog() == null)
+					|| recovery.campaign() != null && !stage.equals(recovery.campaign().get("stage").getAsString())
 					|| recovery.provision() != null && ("end-return".equals(stage) || "reunion".equals(stage))
 					|| recovery.campaign() == null && recovery.provision() == null
 						&& ("adoption".equals(stage) || "stone".equals(stage))) {
@@ -71,7 +74,8 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 				UUID.fromString(json.get("owner").getAsString()),
 				provision == null ? UUID.fromString(json.get("dog").getAsString()) : null,
 				json.getAsJsonObject("camp"), json.getAsJsonObject("ironProgress"), json.getAsJsonObject("reunion"), provision,
-				json.getAsJsonObject("campaign"), json.getAsJsonObject("inventory"), dogChunk);
+				json.getAsJsonObject("campaign"), json.getAsJsonObject("inventory"), dogChunk,
+				json.getAsJsonObject("continuation"));
 	}
 
 	TestSingleplayerContext openCopy(TestWorldBuilder builder) throws IOException {
@@ -102,7 +106,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			throws IOException {
 		var server = world.getServer();
 		boolean endPhase = campaign != null && ExpeditionCampaignCheckpoint.END_PHASES.contains(campaign.get("phase").getAsString());
-		var targetDim = endPhase ? Level.END : Level.OVERWORLD;
+		var targetDim = continuation != null ? dimension("dog_dimension") : endPhase ? Level.END : Level.OVERWORLD;
 		boolean forced = dogChunk != null && dog != null && server.computeOnServer(minecraft -> {
 			var level = minecraft.getLevel(targetDim);
 			return level != null && level.getEntity(dog) == null && level.setChunkForced(dogChunk.x, dogChunk.z, true);
@@ -127,7 +131,12 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			}
 		}
 		var checkpoint = new JsonObject();
-		if (campaign != null) {
+		if (continuation != null) {
+			checkpoint.add("continuation", continuation);
+			checkpoint.addProperty("seed", Long.toString(seed));
+			checkpoint.addProperty("owner", owner.toString());
+			checkpoint.addProperty("dog", dog.toString());
+		} else if (campaign != null) {
 			checkpoint.add("campaign", campaign);
 		} else if (provision != null) {
 			checkpoint.add("provision", provision);
@@ -171,12 +180,23 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			var player = server.getPlayerList().getPlayer(loadedOwner);
 			var overworld = server.overworld();
 			boolean endPhase = campaign != null && ExpeditionCampaignCheckpoint.END_PHASES.contains(campaign.get("phase").getAsString());
-			var expectedDim = endPhase ? Level.END : Level.OVERWORLD;
-			var level = server.getLevel(expectedDim);
+			var expectedDim = continuation != null ? dimension("player_dimension") : endPhase ? Level.END : Level.OVERWORLD;
+			var level = server.getLevel(continuation != null ? dimension("dog_dimension") : expectedDim);
 			if (!owner.equals(loadedOwner) || player == null || !player.isAlive() || level == null
 					|| player.level().dimension() != expectedDim || overworld.getSeed() != seed
 					|| !server.getWorldData().getLevelName().equals("Codex Expedition Survival")) {
 				throw new AssertionError("The expedition archive reopened with an unexpected world or owner");
+			}
+			if (continuation != null) {
+				boolean inventoryMatches = inventory != null
+						? ExpeditionCampaignCheckpoint.inventory(player).equals(inventory)
+						: continuation.has("empty_inventory") && continuation.get("empty_inventory").getAsBoolean()
+						  && player.getInventory().isEmpty();
+				if (!inventoryMatches || !(level.getEntity(dog) instanceof MushroomYorkieEntity mushroom)
+						|| !mushroom.isAlive() || !mushroom.isTame() || !mushroom.isOwnedBy(player)) {
+					throw new AssertionError("Expected the saved inventory and original living Mushroom in the recorded dimension");
+				}
+				return;
 			}
 			if (campaign != null) {
 				String phase = campaign.get("phase").getAsString();
@@ -215,6 +235,15 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 				throw new AssertionError("The archived Survival save did not reopen with its original owner, camp, stone kit, and living Mushroom");
 			}
 		});
+	}
+
+	private ResourceKey<Level> dimension(String field) {
+		return switch (continuation.get(field).getAsString()) {
+			case "minecraft:overworld" -> Level.OVERWORLD;
+			case "minecraft:the_nether" -> Level.NETHER;
+			case "minecraft:the_end" -> Level.END;
+			default -> throw new IllegalArgumentException("Unknown saved dimension in " + field);
+		};
 	}
 
 	private BlockPos position(String key) {

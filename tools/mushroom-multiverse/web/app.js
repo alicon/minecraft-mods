@@ -1,4 +1,4 @@
-import { bugSummary, createSwimlanes } from "./swimlanes.js";
+import { activityLabels, attemptsLabel, bugSummary, createSwimlanes, duration } from "./swimlanes.js";
 
 const tabs = document.querySelector("#tabs");
 const content = document.querySelector("#content");
@@ -6,6 +6,7 @@ const search = document.querySelector("#search");
 const dialog = document.querySelector("#detail");
 const detailContent = document.querySelector("#detail-content");
 const formatter = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
+const clock = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"});
 const views = {
   overview:["Overview",""], timeline:["Expedition timeline",""], failures:["Failures and rewinds","failure"],
   harness:["Harness history","harness"], control:["Runner control",""], guidance:["Hourly guidance","guidance"],
@@ -32,7 +33,12 @@ function date(value) {
   const time = new Date(value);
   return value && Number.isFinite(time.getTime()) ? formatter.format(time) : "Time unavailable";
 }
-function timeNode(at) { return el("time",{datetime:at},date(at)); }
+function timeNode(at, reference) {
+  const local = new Date(at);
+  const full = date(at);
+  const sameDay = reference && Number.isFinite(local.getTime()) && local.toDateString() === new Date(reference).toDateString();
+  return el("time",{datetime:at,title:sameDay ? full : null},sameDay ? clock.format(local) : full);
+}
 function num(x) { return Number(x ?? 0).toLocaleString(); }
 function pretty(value) { return String(value ?? "").replaceAll("_"," "); }
 function compact(value) { return String(value ?? "").replace(/<!--.*?-->/gs,"").replaceAll("**","").trim(); }
@@ -272,6 +278,95 @@ function thread(entry, replies) {
     el("p",{class:"prose"},entry.body),replies.map(reply=>el("div",{class:"reply"},
       el("div",{class:"record-meta"},reply.author,reply.role,timeNode(reply.at)),el("p",{class:"prose"},reply.body))),controls,replyToggle);
 }
+function runOverview(record) {
+  const meta = record.meta || {};
+  const quest = record.quest || {};
+  const {activity, recovery, start, index, issues = []} = record.run_detail || {};
+  const {respawn, objective, progress = []} = meta.workspace_findings || {};
+  const report = compact(record.body);
+  const resultLabels = {passed:"Passed", blocked:"Blocked", failed:"Failed", stopped:"Stopped",
+    finished:"Finished", error:"Runner error", held:"On hold", ready:"Runner reported ready",
+    starting:"Starting", resuming:"Resuming", ended:"Ended"};
+  const harnessFailure = activity?.reason?.startsWith("Controller trace silent");
+  const closed = recovery?.disposition?.closed || meta.verified_closed_save;
+  const runtime = activity && (closed ? "Archived and closed"
+    : harnessFailure ? (recovery?.overdue ? "Harness failure · overdue" : "Harness failure · controller silent")
+    : activityLabels[activity.state] || pretty(activity.state));
+  const qaStall = activity?.fresh && activity.state === "attention" && record.platform?.endsWith("Java");
+  const reason = activity?.reason?.replace(/ · check the (worker|current objective)$/, "");
+  const observed = activity && el("p",{class:"run-observation"},
+    activity.fresh && activity.state !== "ended" ? "Latest runner sample · " : "Last runner sample · ",
+    timeNode(activity.at));
+  const dimension = {"minecraft:overworld":"the Overworld", "minecraft:the_nether":"the Nether",
+    "minecraft:the_end":"the End"}[respawn?.dimension];
+  const playerStatus = meta.player_status;
+  const health = respawn && (typeof respawn.max_health === "number"
+    ? `${respawn.health}/${respawn.max_health} health` : `${respawn.health} health`);
+  const terminal = ["passed","failed","blocked","stopped","error","finished","ended"].includes(meta.status);
+  const primaryState = closed ? "Archived and closed" : terminal ? resultLabels[meta.status]
+    : (activity?.fresh || activity?.state === "ended") ? runtime
+    : activity ? "No recent runner signal" : resultLabels[meta.status] || "Run state unavailable";
+  const bedrockReport = record.platform?.includes("Bedrock") && resultLabels[meta.status] && report;
+  const problem = ["blocked","failed","stopped","error"].includes(meta.status);
+  const shownIssues = issues.filter((item,i) => issues.findIndex(other => other.title === item.title) === i);
+  const issueTitles = {"gameplay-stall":"Gameplay stalled","owner-death":"Player death recorded",
+    "companion-loss":"Lost contact with Mushroom"};
+  const milestones = [];
+  if (index && !progress.length) {
+    if (quest.mode === "assisted") milestones.push("Reported expedition stage · "+index+".");
+    else if (start && quest.advanced === 0) milestones.push("Remained at "+index+". No new expedition milestone was recorded.");
+    else if (start && quest.advanced > 0) milestones.push(start+" → "+index+" · "+num(quest.advanced)+" milestones advanced.");
+    else milestones.push("Furthest recorded milestone · "+index+". Starting milestone unavailable.");
+  }
+  if (typeof meta.checkpoints === "number") {
+    milestones.push(meta.checkpoints ? num(meta.checkpoints)+" checkpoint saves recorded for this run." : "No checkpoint saves recorded for this run.");
+  }
+  if (meta.rewinds > 0) milestones.push(num(meta.rewinds)+(meta.rewinds === 1 ? " verified checkpoint reopen." : " verified checkpoint reopens."));
+  milestones.push(...progress);
+
+  return el("div",{class:"run-overview"},
+    el("section",{},el("h3",{},"State"),
+      el("p",{},el("strong",{},primaryState)),
+      activity && runtime !== primaryState && el("p",{},runtime),
+      reason && reason !== runtime && el("p",{},reason),
+      meta.assisted_exit && el("p",{},({
+        completed:"The assisted job completed and the native client verified the closed save.",
+        "controller-exited":"The assisted controller exited. The runner closed and saved the world.",
+        deadline:"The assisted job reached its time limit. The runner closed and saved the world.",
+        "runner-expired":"The runner stopped reporting. Minecraft closed and verified the save independently."
+      })[meta.assisted_exit]),
+      qaStall && recovery && el("p",{class:recovery.overdue?"recovery-overdue":"run-owner"},
+        duration(recovery.age)+" stalled · "+duration(recovery.deadline-recovery.since)+" timeout"),
+      qaStall && el("p",{class:"run-owner"},"Gameplay QA owns the recovery. No action is needed from you."),
+      observed,
+      respawn && el("p",{},`Last player capture · Respawned${dimension ? " in "+dimension : ""} with ${health}${respawn.inventory_empty ? " and an empty inventory" : ""}.`),
+      respawn && el("p",{class:"run-observation"},timeNode(respawn.at)),
+      !respawn && playerStatus && el("p",{},"Last player status · ",playerStatus.text),
+      !respawn && playerStatus && el("p",{class:"run-observation"},timeNode(playerStatus.at))),
+    el("section",{class:"run-issues"},el("h3",{},"Issues"),
+      problem && bedrockReport && el("p",{},report),
+      shownIssues.length ? el("ul",{},shownIssues.map(item=>el("li",{},
+        el("a",{href:"#record-"+item.id,onclick:event=>{event.preventDefault();openRecord(item.id)}},issueTitles[item.title] || item.title),
+        el("small",{class:"issue-time"}," · ",timeNode(item.at, record.at)))))
+        : !(problem && bedrockReport) && el("p",{},problem ? "No specific cause was recorded." : "No failure was recorded in the available evidence.")),
+    recovery && el("section",{class:"run-recovery"},el("h3",{},"Recovery"),
+      el("p",{},recovery.review
+        ? ["Astra reviewed this run · ",timeNode(recovery.review.at)," · ",
+            el("a",{href:"#record-"+recovery.review.guidance,
+              onclick:event=>{event.preventDefault();openRecord(recovery.review.guidance)}},"Read Astra’s plan")]
+        : "Awaiting an Astra review for this run."),
+      recovery.disposition && el("p",{},el("strong",{},recovery.disposition.title)," · ",recovery.disposition.body),
+      el("p",{},el("strong",{},attemptsLabel(recovery.count))),
+      recovery.attempts.length ? el("ol",{},recovery.attempts.map(attempt=>el("li",{},
+        el("a",{href:"#record-"+attempt.id,onclick:event=>{event.preventDefault();openRecord(attempt.id)}},attempt.title),
+        el("small",{class:"issue-time"}," · ",timeNode(attempt.at, activity.at)),
+        el("p",{},attempt.body)))) : el("p",{},"No recovery attempt has been recorded for this run.")),
+    el("section",{},el("h3",{},"Progress"),
+      !objective && quest.objective && el("p",{},quest.objective),
+      bedrockReport && meta.status === "passed" && el("p",{},report),
+      milestones.length ? el("ul",{},milestones.map(message=>el("li",{},message)))
+        : !(bedrockReport && meta.status === "passed") && el("p",{},"No completed milestone was recorded.")));
+}
 async function showRecord(key,resetScroll = true) {
   state.record=key;
   if (!dialog.open) dialog.showModal();
@@ -280,38 +375,49 @@ async function showRecord(key,resetScroll = true) {
     const record=await api("record/"+key);
     if (state.record!==key) return;
     const metadata=record.meta || {};
-    const questions=record.kind==="failure" || record.kind==="run" || record.kind==="rewind";
+    const isRun=record.kind==="run";
     const historyItems=record.timeline || [];
     const threads=(record.feedback||[]).filter(entry=>!entry.parent);
     const evidence=Object.entries(metadata.evidence || {});
     const refs=el("div",{class:"actions"},evidence.length>1
       ? evidence.map(([platform,url])=>link(url,(platform==="Project"?"Harness":platform)+" evidence"))
-      : link(record.source,"Open source evidence"),record.run_id&&button("Filter timeline to this run",()=>{
+      : link(record.source,isRun?"Open project issue":"Open source evidence"),record.run_id&&button("Filter timeline to this run",()=>{
       dialog.close();navigate("timeline",{kind:"",run:record.run_id});
     },"secondary"));
-    const review=el("section",{},el("h3",{},"Review this evidence"),
-      questions&&el("ul",{class:"prompt-list"},["What was the last confirmed state before the stall?",
-        "What changed on the next attempt, and how can we tell it helped?",
-        "Did this test advance the run, verify a product behavior, or repeat an earlier failure?"].map(text=>el("li",{},text))),
+    const review=el("details",{class:"run-evidence",open:!isRun || threads.length ? "" : null},
+      el("summary",{},threads.length ? "Feedback · "+num(threads.length) : "Leave feedback"),
       threads.map(entry=>thread(entry,record.feedback.filter(reply=>reply.parent===entry.id))),reviewForm(key));
+    const prior = record.resumed_from;
+    const continuations = record.continuations || [];
+    const campaign = (prior || continuations.length) && el("section",{},el("h3",{},"Campaign attempts"),
+      el("div",{class:"actions"},
+        prior && button("Open the archived source run",()=>openRecord(prior.id),"secondary"),
+        continuations.map(item=>button("Open resumed attempt · "+date(item.at),()=>openRecord(item.id),"secondary"))));
     const related=record.related_runs?.length ? el("section",{},el("h3",{},"Other attempts with this Mushroom"),
       el("p",{class:"tagline"},"Linked by the original dog identity recorded in save or restore manifests."),
       timeline(record.related_runs)) : null;
     const track=historyItems.length?el("section",{},el("h3",{},"Related timeline"),
       gallery(historyItems.filter(item=>item.image).slice(0,6)),timeline(historyItems.filter(item=>!item.image).slice(0,35))):null;
+    const trace=el("div",{},photo(record,{class:"main-image"}),
+      record.body && el("p",{class:"prose"},compact(record.body)),
+      metadata.takeaway&&el("p",{class:"callout"},metadata.takeaway),
+      metadata.loops?.length && el("section",{},el("h3",{},"Repeated trace messages"),
+        el("ul",{class:"prompt-list"},metadata.loops.map(row=>el("li",{},num(row.observations)+"× "+row.message)))));
     detailContent.replaceChildren(el("div",{class:"detail-bar"},el("strong",{},labelFor(record)),button("Close",()=>dialog.close(),"secondary")),
-      el("div",{class:"detail-body"},recordMeta(record),el("h2",{id:"detail-heading"},record.display_title || record.title),
-        record.kind==="run" && el("div",{class:"run-identity"},
-          el("p",{},record.quest?.objective || "This run has no recorded objective."),
-          el("small",{},record.run_id)),
-        photo(record,{class:"main-image"}),el("p",{class:"prose"},compact(record.body)),
-        metadata.takeaway&&el("p",{class:"callout"},metadata.takeaway),
-        metadata.loops?.length && el("section",{},el("h3",{},"Repeated decisions and outcomes"),
-          el("p",{class:"tagline"},"Counts show identical messages in the sampled log tail. Check the surrounding actions before attributing a stall."),
-          el("ul",{class:"prompt-list"},metadata.loops.map(row=>el("li",{},num(row.observations)+"× "+row.message)))),
-        refs,review,related,track));
-    if (resetScroll) dialog.scrollTop=0;
+      el("div",{class:"detail-body"},
+        isRun ? el("div",{class:"record-meta"},metadata.workspace_findings?.objective && el("span",{},record.platform),
+          record.quest?.mode === "assisted" && el("span",{},"Assisted playtest"),timeNode(record.at)) : recordMeta(record),
+        el("h2",{id:"detail-heading"},metadata.workspace_findings?.objective || record.display_title || record.title),
+        isRun && runOverview(record),
+        isRun ? el("details",{class:"run-evidence"},el("summary",{},"Run trace and captures"),
+          el("p",{class:"run-id"},record.run_id),trace) : trace,
+        refs,campaign,related,track,review));
+    if (resetScroll) {
+      detailContent.querySelector(".detail-bar button").focus({preventScroll:true});
+      dialog.scrollTop=0;
+    }
   } catch(error) {
+    if (state.record!==key) return;
     detailContent.replaceChildren(el("div",{class:"detail-body"},el("p",{role:"alert"},error.message),button("Close",()=>dialog.close())));
   }
 }

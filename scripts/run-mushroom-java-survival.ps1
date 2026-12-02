@@ -14,6 +14,15 @@ Set-Location -LiteralPath $root
 if (!$env:MUSHROOM_EXPEDITION_STAGE) { $env:MUSHROOM_EXPEDITION_STAGE = 'adoption' }
 if (!$env:MUSHROOM_EXPEDITION_SEED) { $env:MUSHROOM_EXPEDITION_SEED = '1' }
 if (!$env:MUSHROOM_EXPEDITION_SPAWN_RADIUS) { $env:MUSHROOM_EXPEDITION_SPAWN_RADIUS = '0' }
+$assisted = $env:MUSHROOM_EXPEDITION_STAGE -eq 'assisted'
+if ($assisted) {
+    if (!$env:MUSHROOM_EXPEDITION_ASSISTED_DRIVER -or ![IO.Path]::IsPathRooted($env:MUSHROOM_EXPEDITION_ASSISTED_DRIVER) -or
+        !(Test-Path -LiteralPath $env:MUSHROOM_EXPEDITION_ASSISTED_DRIVER -PathType Leaf) -or
+        !$env:MUSHROOM_EXPEDITION_RESTORE_MANIFEST -or !(Test-Path -LiteralPath $env:MUSHROOM_EXPEDITION_RESTORE_MANIFEST -PathType Leaf)) {
+        throw 'An assisted job requires an absolute script path and a closed save manifest.'
+    }
+    $env:MUSHROOM_EXPEDITION_CHECKPOINTS = '0'
+}
 $checkpoints = $env:MUSHROOM_EXPEDITION_CHECKPOINTS -eq '1'
 if (!$env:MUSHROOM_EXPEDITION_RECOVER_OWNER -and $checkpoints -and $env:MUSHROOM_EXPEDITION_STAGE -eq 'expedition' `
         -and !$env:MUSHROOM_EXPEDITION_RECOVERY_DRILL -and !$env:MUSHROOM_EXPEDITION_CHECKPOINT_DRILL) {
@@ -34,7 +43,9 @@ Write-Output "Report: $run"
 $start = New-Item -ItemType File (Join-Path $run 'start')
 Set-Content -Encoding ascii (Join-Path $run 'source-build.txt') "Revision $env:MUSHROOM_EXPEDITION_REVISION, $env:COMPUTERNAME, Windows native client"
 $env:MUSHROOM_EXPEDITION_STATUS = Join-Path $run 'status'
-if ($checkpoints) {
+if ($assisted) {
+    Set-Content -Encoding ascii (Join-Path $run 'campaign-launch') @('mode=assisted', 'stage=assisted')
+} elseif ($checkpoints) {
     $mode = if ($env:MUSHROOM_EXPEDITION_RESTORE_MANIFEST) { 'restore' } else { 'fresh' }
     $drill = if ($env:MUSHROOM_EXPEDITION_RECOVERY_DRILL) { $env:MUSHROOM_EXPEDITION_RECOVERY_DRILL } else { $env:MUSHROOM_EXPEDITION_CHECKPOINT_DRILL }
     Set-Content -Encoding ascii (Join-Path $run 'campaign-launch') @(
@@ -44,6 +55,10 @@ if ($checkpoints) {
 
 $client = $null
 $controller = $null
+$owner = "windows-$PID"
+$ownerFile = Join-Path $run 'controller-owner'
+$env:MUSHROOM_EXPEDITION_CONTROLLER_OWNER = $owner
+Set-Content -NoNewline -Encoding ascii $ownerFile $owner
 $key = $env:OPENROUTER_API_KEY
 Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue
 try {
@@ -60,13 +75,9 @@ try {
     }
     $controllerExit = 0
     if (Test-Path -LiteralPath $status) {
-        $owner = "windows-$PID"
-        $ownerFile = Join-Path $run 'controller-owner'
-        $env:MUSHROOM_EXPEDITION_CONTROLLER_OWNER = $owner
-        Set-Content -NoNewline -Encoding ascii $ownerFile $owner
         $env:OPENROUTER_API_KEY = $key
         try {
-            if ($env:MUSHROOM_EXPEDITION_LIVE -eq '1' -or $env:MUSHROOM_EXPEDITION_RECOVER_OWNER -eq '1') {
+            if ($assisted -or $env:MUSHROOM_EXPEDITION_LIVE -eq '1' -or $env:MUSHROOM_EXPEDITION_RECOVER_OWNER -eq '1') {
                 $controller = Start-Process $node -ArgumentList 'tools/playtest-harness/src/expedition-live-controller.mjs' `
                     -WorkingDirectory $root -NoNewWindow -PassThru
             } else {
@@ -109,7 +120,12 @@ if ($screens.Count) {
     $destination = (New-Item -ItemType Directory (Join-Path $run 'screenshots')).FullName
     foreach ($file in $screens) { Copy-Item -LiteralPath $file.FullName -Destination $destination }
 }
-if ($clientExit -ne 0 -or $controllerExit -ne 0) {
+if ($assisted) {
+    if (!(Test-Path (Join-Path $run 'assisted-save-closed')) -or !(Test-Path (Join-Path $run 'saved-world\level.dat'))) {
+        throw "The native client did not confirm a closed assisted save. See $run"
+    }
+    Add-Content -Encoding UTF8 (Join-Path $run 'playtest.log') "[$([DateTime]::UtcNow.ToString('o'))] Archive | Preserved the closed Survival save in saved-world."
+} elseif ($clientExit -ne 0 -or $controllerExit -ne 0) {
     $save = Join-Path $runtime 'saves\Codex Expedition Survival'
     $level = Join-Path $save 'level.dat'
     if ((Test-Path -LiteralPath $status) -and (Test-Path -LiteralPath $level)) {
@@ -121,9 +137,9 @@ if ($clientExit -ne 0 -or $controllerExit -ne 0) {
         Move-Item -LiteralPath $pending -Destination (Join-Path $run 'saved-world')
         Add-Content -Encoding UTF8 (Join-Path $run 'playtest.log') "[$([DateTime]::UtcNow.ToString('o'))] Archive | Preserved the closed Survival save in saved-world."
     }
-    if ($clientExit -ne 0) { exit $clientExit }
-    exit $controllerExit
 }
+if ($clientExit -ne 0) { exit $clientExit }
+if ($controllerExit -ne 0) { exit $controllerExit }
 if (!(Test-Path -LiteralPath $status) -or (Get-Content -Raw $status) -ne 'finished') {
     throw "The native client exited before finishing the expedition. See $run"
 }

@@ -18,11 +18,33 @@ expedition_node=${MUSHROOM_EXPEDITION_NODE:-node}
 command -v "$expedition_node" >/dev/null
 export MUSHROOM_EXPEDITION_STAGE="${MUSHROOM_EXPEDITION_STAGE:-adoption}"
 case "$MUSHROOM_EXPEDITION_STAGE" in
-  adoption|stone|iron|nether|nether-powder|stronghold|expedition|reunion|end-kit|defense|feeding|portal|portal-cast|nether-supplies|nether-distant-supplies|ender-supplies|shelter|field-sleep|camp-return|equipment|end-entry|generated-end-entry|end-camp|end-camp-route|end-crystal|generated-end-crystals|end-return|eye-route|stronghold-approach|quarry-tools|quarry-iron|quarry-care|quarry-wake) ;;
+  assisted|adoption|stone|iron|nether|nether-powder|stronghold|expedition|reunion|end-kit|defense|feeding|portal|portal-cast|nether-supplies|nether-distant-supplies|ender-supplies|shelter|field-sleep|camp-return|equipment|end-entry|generated-end-entry|end-camp|end-camp-route|end-crystal|generated-end-crystals|end-return|eye-route|stronghold-approach|quarry-tools|quarry-iron|quarry-care|quarry-wake) ;;
   *) echo "Unknown MUSHROOM_EXPEDITION_STAGE: $MUSHROOM_EXPEDITION_STAGE" >&2; exit 2 ;;
 esac
 
 cd "$(dirname "$0")/.."
+if [ "$(uname -s)" = Darwin ]; then
+  expedition_background="$HOME/Library/Application Support/MushroomQA/mac-runtime/mushroom-background.jar"
+  case "${JAVA_TOOL_OPTIONS:-}" in
+    *mushroom-background.jar*) ;;
+    *)
+      if [ -r "$expedition_background" ]; then
+        export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }--add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED -javaagent:\"$expedition_background\""
+      fi
+      ;;
+  esac
+fi
+if [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ]; then
+  case "${MUSHROOM_EXPEDITION_ASSISTED_DRIVER:-}" in
+    /*) [ -f "$MUSHROOM_EXPEDITION_ASSISTED_DRIVER" ] || exit 2 ;;
+    *) echo "Set MUSHROOM_EXPEDITION_ASSISTED_DRIVER to an absolute job script path" >&2; exit 2 ;;
+  esac
+  if [ ! -f "${MUSHROOM_EXPEDITION_RESTORE_MANIFEST:-}" ]; then
+    echo "An assisted job requires a closed save manifest." >&2
+    exit 2
+  fi
+  export MUSHROOM_EXPEDITION_CHECKPOINTS=0
+fi
 if [ -z "${MUSHROOM_EXPEDITION_RECOVER_OWNER:-}" ] && [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" = 1 ] \
   && [ "$MUSHROOM_EXPEDITION_STAGE" = expedition ] \
   && [ -z "${MUSHROOM_EXPEDITION_RECOVERY_DRILL:-${MUSHROOM_EXPEDITION_CHECKPOINT_DRILL:-}}" ]; then
@@ -54,7 +76,9 @@ fi
 export MUSHROOM_EXPEDITION_STATUS="$expedition_report/status"
 export MUSHROOM_EXPEDITION_SEED="${MUSHROOM_EXPEDITION_SEED:-1}"
 export MUSHROOM_EXPEDITION_SPAWN_RADIUS="${MUSHROOM_EXPEDITION_SPAWN_RADIUS:-0}"
-if [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" = 1 ]; then
+if [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ]; then
+  printf 'mode=assisted\nstage=assisted\n' > "$expedition_report/campaign-launch"
+elif [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" = 1 ]; then
   expedition_mode=fresh
   if [ -n "${MUSHROOM_EXPEDITION_RESTORE_MANIFEST:-}" ]; then expedition_mode=restore; fi
   printf 'mode=%s\nstage=%s\nreason=%s\ndrill=%s\n' "$expedition_mode" "$MUSHROOM_EXPEDITION_STAGE" \
@@ -62,6 +86,9 @@ if [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" = 1 ]; then
     > "$expedition_report/campaign-launch"
 fi
 
+expedition_owner="launcher-$$"
+expedition_owner_file="$expedition_report/controller-owner"
+printf '%s' "$expedition_owner" > "$expedition_owner_file"
 ./gradlew :mushroom-the-yorkie:runClientGameTest -Pclient_game_tests -Pyorkie_expedition_survival \
   "-Pyorkie_expedition_agent_jar=$expedition_jar" > "$expedition_report/game.log" 2>&1 &
 expedition_client=$!
@@ -72,10 +99,8 @@ while [ ! -f "$MUSHROOM_EXPEDITION_STATUS" ] && kill -0 "$expedition_client" 2>/
 done
 expedition_controller=0
 if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
-  expedition_owner="launcher-$$"
-  expedition_owner_file="$expedition_report/controller-owner"
-  printf '%s' "$expedition_owner" > "$expedition_owner_file"
-  if [ "${MUSHROOM_EXPEDITION_LIVE:-0}" = 1 ] || [ "${MUSHROOM_EXPEDITION_RECOVER_OWNER:-0}" = 1 ]; then
+  if [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ] || [ "${MUSHROOM_EXPEDITION_LIVE:-0}" = 1 ] \
+    || [ "${MUSHROOM_EXPEDITION_RECOVER_OWNER:-0}" = 1 ]; then
     MUSHROOM_EXPEDITION_CONTROLLER_OWNER="$expedition_owner" \
       "$expedition_node" tools/playtest-harness/src/expedition-live-controller.mjs || expedition_controller=$?
   else
@@ -100,7 +125,14 @@ if [ -d "$expedition_screens" ]; then
   find "$expedition_screens" -type f -name '*expedition-survival-*' -newer "$expedition_report/start" \
     -exec cp {} "$expedition_report/screenshots" \;
 fi
-if [ "$expedition_result" -ne 0 ]; then
+if [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ]; then
+  if [ ! -f "$expedition_report/assisted-save-closed" ] || [ ! -f "$expedition_report/saved-world/level.dat" ]; then
+    echo "The native client did not confirm a closed assisted save. See $expedition_report." >&2
+    exit 1
+  fi
+  printf '[%s] Archive | Preserved the closed Survival save in saved-world.\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$expedition_report/playtest.log"
+elif [ "$expedition_result" -ne 0 ]; then
   expedition_save='mods/mushroom-the-yorkie/build/run/clientGameTest/saves/Codex Expedition Survival'
   if [ -f "$expedition_save/level.dat" ]; then
     if cp -R "$expedition_save" "$expedition_report/saved-world-copy" &&
@@ -117,6 +149,7 @@ if [ "$expedition_result" -ne 0 ]; then
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$expedition_result" >> "$expedition_report/playtest.log"
   exit "$expedition_result"
 fi
+if [ "$expedition_result" -ne 0 ]; then exit "$expedition_result"; fi
 if [ "$expedition_controller" -ne 0 ] && [ "${MUSHROOM_EXPEDITION_LIVE:-0}" != 1 ] \
   && [ "$(cat "$expedition_owner_file")" = "$expedition_owner" ]; then
   exit "$expedition_controller"

@@ -4,13 +4,12 @@ from datetime import datetime, timezone
 import json
 import time
 
-from audit import QA_HOME, bug_counts, decode, identity
+from audit import QA_HOME, SAMPLE_TTL, STALL_TIMEOUT, bug_counts, decode, identity, saved_campaigns, stall_recovery, stall_since
 from quests import MILESTONES
 
 PLATFORMS = ("Mac · Java", "Windows · Java", "Mac · Bedrock", "Switch · Bedrock")
 OBSERVED = {"active", "stationary", "no_progress", "attention", "blocked", "held", "starting",
             "assisted", "in_game", "rig_in_use"}
-SAMPLE_TTL = 150
 
 
 def epoch(value):
@@ -39,6 +38,34 @@ def supervisor_lanes(current):
                 for label, lane in snapshot.get('lanes', {}).items() if isinstance(lane, dict)}
     except (OSError, ValueError, AttributeError):
         return {}
+
+
+def mark_overdue(db, platform, run, spans):
+    if not any(span["state"] == "attention" for span in spans):
+        return spans
+    resumed = [epoch(row[0]) for row in db.execute("""
+        SELECT at FROM records WHERE platform=? AND run_id=? AND at<=?
+          AND json_extract(meta,'$.remediation_type')='attempt' AND json_extract(meta,'$.resumed')=1
+        ORDER BY at
+    """, (platform, run, stamp(spans[-1]["end"])))]
+    result = []
+    for span in spans:
+        if span["state"] != "attention":
+            result.append(span)
+            continue
+        observed = span.pop("observed")
+        since = max(stall_since(db, platform, run, observed),
+                    max((at for at in resumed if at <= span["start"]), default=0))
+        cursor = span["start"]
+        boundaries = [at for at in resumed if cursor < at < span["end"]]
+        for point in (*boundaries, span["end"]):
+            overdue = min(point, max(cursor, since + STALL_TIMEOUT))
+            if cursor < overdue:
+                result.append(dict(span, start=cursor, end=overdue))
+            if overdue < point:
+                result.append(dict(span, start=overdue, end=point, state="overdue"))
+            since = cursor = point
+    return result
 
 
 def timeline_window(db, *, focus=None, minutes=120):
@@ -109,6 +136,8 @@ def timeline_window(db, *, focus=None, minutes=120):
                     span = {"start": span_start, "end": span_end, "state": item["state"]}
                     if span_reason:
                         span["reason"] = span_reason
+                    if platform.endswith("Java") and item["state"] == "attention":
+                        span["observed"] = item["seen"]
                     spans.append(span)
             status = latest["state"] if current_run else "recorded"
             reason = latest["reason"] if current_run else "Historical activity"
@@ -119,12 +148,22 @@ def timeline_window(db, *, focus=None, minutes=120):
                 continue
             status, reason = "recorded", "Historical run report"
             spans = [{"start":max(start,began),"end":min(end,finished),"state":"recorded"}]
+        recovery = None
+        if platform.endswith("Java"):
+            spans = mark_overdue(db, platform, run_id, spans)
+            if status == "attention":
+                recovery = stall_recovery(db, platform, run_id, latest["seen"], end)
+                if recovery["overdue"]:
+                    status = "overdue"
         key = run["id"] if run else identity("run", run_id)
         quest = quests.get((platform, run_id)) or {"kind":"unknown","objective":""}
         events = [item for item in evidence[platform] if item["run_id"] == run_id]
         grouped[platform].append({"id":key,"run_id":run_id,"title":run["title"] if run else run_id,
              "state":status,"reason":reason,"started":began,"end":min(end,finished),"spans":spans,
-             "policy":(run or {}).get("meta",{}).get("policy"),"events":events,"quest":quest})
+             "policy":(run or {}).get("meta",{}).get("policy"),"events":events,"quest":quest,
+             **({"recovery": {key: value for key, value in recovery.items() if key != "attempts"} |
+                {"latest_attempt": recovery["attempts"][0] if recovery["attempts"] else None}}
+                if recovery else {})})
 
     health = {row["key"].split(":", 1)[1]: int(row["value"]) for row in
               db.execute("SELECT key,value FROM metadata WHERE key LIKE 'telemetry:%'")}
@@ -136,11 +175,11 @@ def timeline_window(db, *, focus=None, minutes=120):
         lane_events = [item for item in evidence[platform] if item["kind"] in {"screenshot","failure","rewind","evidence","bugfix"}
                        and (not live or item["kind"]=="bugfix" or platform.endswith("Bedrock")
                             or not item["run_id"] or item["run_id"] in relevant)]
-        shots = [item for item in lane_events if item["image"]]
+        shots = [item for item in lane_events if item["kind"] == "screenshot" and item["run_id"] not in relevant]
         lanes.append({"platform":platform,"single":platform=="Switch · Bedrock","observed":health.get(platform),
                       "runs":runs,"events":lane_events[-70:],"captures":shots[-24:],
                       **({'supervision':supervision[platform]} if platform in supervision else {})})
     oldest = db.execute("""SELECT min(at) FROM records WHERE platform IN (?,?,?,?)
         AND kind IN ('run','screenshot','failure','rewind','evidence','bugfix')""", PLATFORMS).fetchone()[0]
     return {"now":current,"start":start,"end":end,"live":live,"oldest":epoch(oldest),"lanes":lanes,
-            "milestones":[label for _, label in MILESTONES],"bugs":bug_counts(db)}
+            "milestones":[label for _, label in MILESTONES],"bugs":bug_counts(db),"campaigns":saved_campaigns(db) if live else []}

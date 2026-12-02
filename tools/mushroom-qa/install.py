@@ -22,8 +22,13 @@ def install_file(path, content):
 def main():
     home = QA_HOME / 'meta-supervisor'
     home.mkdir(parents=True, exist_ok=True)
-    for name in ('supervisor.py', 'providers.py'):
+    for name in ('supervisor.py', 'providers.py', 'assisted_watchdog.py'):
         install_file(home / name, Path(__file__).with_name(name).read_bytes())
+    with tempfile.TemporaryDirectory(dir=home) as directory:
+        executable = Path(directory) / 'quit-background-java'
+        subprocess.run(['/usr/bin/xcrun', 'swiftc', str(Path(__file__).with_name('QuitBackgroundJava.swift')),
+                        '-o', str(executable)], timeout=60, check=True)
+        os.replace(executable, home / executable.name)
     contract = Path(__file__).resolve().parents[1] / 'mushroom-multiverse/control.py'
     install_file(home / 'control.py', contract.read_bytes())
     config = home / 'config.json'

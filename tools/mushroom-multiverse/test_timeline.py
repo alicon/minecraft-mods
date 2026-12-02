@@ -8,9 +8,9 @@ from unittest.mock import patch
 from audit import SCHEMA, bug_counts, connect, detail, identity, put, records
 from datetime import datetime, timezone
 
-from ingest import import_fix_receipts, import_mac_bedrock_reports, import_switch_reports, import_workers
+from ingest import import_gamedir_workspaces, import_fix_receipts, import_mac_bedrock_reports, import_switch_reports, import_workers
 from quests import describe, local_quest, store_quest, worker_quest
-from telemetry import assisted_java_client, classify, last_gameplay, save, stationary_activity, switch_clients, windows_clients
+from telemetry import requested_mac_capture, assisted_java_client, classify, last_gameplay, save, stationary_activity, switch_clients, windows_clients
 from timeline_data import stamp, timeline_window
 
 NOW = 1800000000
@@ -179,6 +179,59 @@ class TimelineTest(unittest.TestCase):
             self.assertIn("retreated and saved",run["body"])
             self.assertEqual(len([event for event in run["timeline"] if event["kind"]=="evidence"]),2)
 
+    def test_campaign_milestone_survives_new_attempt_and_no_live_client(self):
+        from ingest import record_campaign_save
+        with connect(":memory:") as db:
+            db.executescript(SCHEMA)
+            first, later = "original-fortress", "reopened-fortress"
+            receipt = {"seed": "2797461263257254930", "owner": "2654e3c3-150d-3857-a426-0b141796a4e0",
+                       "dog": "4d2ea8db-e3e5-4601-909b-22ac0b85532e", "title": "Fortress expedition"}
+            for run, when, index in ((first, NOW-240, 7), (later, NOW-60, 6)):
+                put(db, identity("run",run), "run", stamp(when), MAC, run, run_id=run)
+                record_campaign_save(db, identity("save",run), run, stamp(when), receipt, index)
+            data = timeline_window(db)
+            self.assertFalse(data["lanes"][0]["runs"])
+            self.assertEqual(len(data["campaigns"]), 1)
+            self.assertEqual(data["campaigns"][0]["run_record"], identity("run",later))
+            self.assertEqual(data["campaigns"][0]["percent"], 37)
+
+    def test_stall_timeout_and_count_follow_verified_attempts(self):
+        with connect(":memory:") as db, patch("timeline_data.time.time", return_value=NOW):
+            db.executescript(SCHEMA)
+            first = NOW - 3600
+            for at in range(first, NOW + 1, 60):
+                save(db, MAC, at, {"fortress": (first, "attention", "Controller quiet")}, True)
+
+            def visible_run(**options):
+                return timeline_window(db, **options)["lanes"][0]["runs"][0]
+
+            original = visible_run(minutes=15)
+            self.assertEqual(original["state"], "overdue")
+            self.assertEqual(original["recovery"]["since"], first)
+            self.assertEqual(original["spans"][0]["state"], "overdue")
+
+            put(db, identity("review"), "guidance", stamp(NOW - 1200), MAC, "Astra reviewed",
+                run_id="fortress", meta={"remediation_type": "review", "guidance": "plan"})
+            put(db, identity("retreat"), "evidence", stamp(NOW - 900), MAC, "Reached cover",
+                run_id="fortress", meta={"remediation_type": "attempt", "resumed": True})
+            put(db, identity("retry"), "evidence", stamp(NOW - 600), MAC, "Retry failed",
+                run_id="fortress", meta={"remediation_type": "attempt"})
+
+            corrected = visible_run(minutes=60)
+            self.assertEqual(corrected["state"], "attention")
+            self.assertEqual(corrected["recovery"]["since"], NOW - 900)
+            self.assertEqual(corrected["recovery"]["count"], 2)
+            self.assertEqual(corrected["recovery"]["latest_attempt"]["title"], "Retry failed")
+            self.assertEqual(corrected["recovery"]["review"]["guidance"], "plan")
+            self.assertEqual([(part["state"], part["start"], part["end"]) for part in corrected["spans"]], [
+                ("attention", first, first + 1800), ("overdue", first + 1800, NOW - 900),
+                ("attention", NOW - 900, NOW),
+            ])
+            prior = visible_run(focus=NOW - 1500, minutes=15)
+            self.assertTrue(prior["recovery"]["overdue"])
+            self.assertEqual(prior["recovery"]["count"], 0)
+            self.assertIsNone(prior["recovery"]["review"])
+
     def test_current_and_historical_views(self):
         with connect(":memory:") as db, patch("timeline_data.time.time", return_value=NOW):
             db.executescript(SCHEMA)
@@ -209,6 +262,13 @@ class TimelineTest(unittest.TestCase):
             self.assertIsNone(switch["observed"])
             self.assertEqual(switch["captures"][0]["id"], shot)
             self.assertEqual(switch["captures"][0]["at"], stamp(NOW - 300))
+            threaded_shot = identity("threaded-capture")
+            put(db, threaded_shot, "screenshot", stamp(NOW - 45), MAC, "Thread capture",
+                run_id="playing", image="thread.png")
+            mac = timeline_window(db)["lanes"][0]
+            self.assertFalse(mac["captures"])
+            self.assertEqual(next(run for run in mac["runs"] if run["run_id"] == "playing")
+                             ["events"][0]["id"], threaded_shot)
             self.assertEqual(db.execute("SELECT run_id FROM records WHERE id=?",
                                         (identity("run", "playing"),)).fetchone()[0], "playing")
 
@@ -482,6 +542,60 @@ class TimelineTest(unittest.TestCase):
         self.assertTrue(complete)
         self.assertEqual(list(runs), [newer.name])
         self.assertEqual(runs[newer.name][1], "starting")
+
+    def test_timed_and_event_captures_respect_per_run_cooldown(self):
+        with TemporaryDirectory() as directory:
+            report = Path(directory)
+            request = report / "campaign-progress-view"
+            self.assertIsNone(requested_mac_capture(report, NOW, NOW - 180, "starting", ""))
+            self.assertFalse(request.exists())
+            requested_mac_capture(report, NOW, NOW - 180, "active", "")
+            self.assertEqual(request.read_text().strip(), f"90-timeline-gameplay-{NOW}")
+            request.unlink()
+            captures = report / "progress-screenshots"
+            captures.mkdir()
+            frame = captures / "first.png"
+            frame.touch()
+            os.utime(frame, (NOW - 100, NOW - 100))
+            self.assertEqual(requested_mac_capture(report, NOW, NOW - 180, "active", ""), frame)
+            self.assertFalse(request.exists())
+            log = f"[{stamp(NOW - 20)}] Result | Player adopted Mushroom."
+            requested_mac_capture(report, NOW, NOW - 180, "active", log)
+            self.assertEqual(request.read_text().strip(), f"90-timeline-milestone-{NOW}")
+
+    def test_run_detail_keeps_player_outcome_separate_from_runner_activity(self):
+        with TemporaryDirectory() as directory, connect(":memory:") as db:
+            db.executescript(SCHEMA)
+            run = "issue158-fortress-replay"
+            workspace = Path(directory) / run
+            (workspace / "profile/saves").mkdir(parents=True)
+            actions = [
+                {"at": stamp(NOW - 60), "action": "fortress_covered_walk", "health": 20},
+                {"at": stamp(NOW - 50), "action": "salvage_gear_back_behind_cover", "health": 20},
+                {"at": stamp(NOW - 20), "action": "bulkhead_sortie_stopped", "health": 0, "reason": "Unsafe"},
+            ]
+            (workspace / "fortress-lane.jsonl").write_text("\n".join(map(json.dumps, actions)))
+            deaths = [{"timeMs": (NOW - 120) * 1000, "text": "Player0 was slain by Blaze"},
+                      {"timeMs": (NOW - 22) * 1000, "text": "Player0 was fireballed by Blaze"}]
+            (workspace / "first-death.json").write_text(json.dumps({"before": {"dead": True}, "deaths": deaths[:1]}))
+            (workspace / "second-death.json").write_text(json.dumps({"before": {"dead": True}, "deaths": deaths}))
+            after = {"inWorld": True, "dead": False, "health": 20, "maxHealth": 20, "dimension": "minecraft:overworld"}
+            respawn = workspace / "second-respawn.json"
+            respawn.write_text(json.dumps({"after": after, "inventory": []}))
+            os.utime(respawn, (NOW - 15, NOW - 15))
+            db.execute("INSERT INTO activity VALUES (?,?,?,?,?,?)",
+                       (MAC, run, NOW - 10, NOW - 180, "attention", "Controller trace silent"))
+            for _ in range(2):
+                import_gamedir_workspaces(db, Path(directory))
+            record = detail(db, identity("run", run))
+            self.assertEqual(record["run_detail"]["activity"]["state"], "attention")
+            self.assertEqual([item["title"] for item in record["run_detail"]["issues"]],
+                             ["Player was fireballed by Blaze", "Player was slain by Blaze"])
+            findings = record["meta"]["workspace_findings"]
+            self.assertTrue(findings["respawn"]["inventory_empty"])
+            self.assertEqual(findings["respawn"]["dimension"], "minecraft:overworld")
+            self.assertIn("Recovered dropped gear and brought it back behind cover.", findings["progress"])
+            self.assertIn("Blaze rod pickup is unverified.", findings["progress"])
 
     def test_reports_discovers_issue158_and_nested_checkout_playtest_reports(self):
         from ingest import reports

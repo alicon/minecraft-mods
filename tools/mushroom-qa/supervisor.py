@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 import time
 
+from assisted_watchdog import watchdog
+
 try:
     from control import process_commands
 except ModuleNotFoundError:
@@ -252,8 +254,17 @@ def main():
         state_file = state_home / 'status.json'
         if not args.preview:
             process_commands(args.qa_home, time.time(), inspect_job=inspect_job, start_job=start_job)
+        act = not (args.preview or (state_home / 'paused').exists())
+        retirement = []
+        if act:
+            try:
+                retirement = watchdog(args.qa_home, time.time())
+            except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
+                retirement = [{'status': 'inspection_error', 'reason': type(error).__name__}]
         result = reconcile(args.qa_home, read_json(state_file), read_json(state_home / 'config.json'),
-                           time.time(), act=not (args.preview or (state_home / 'paused').exists()))
+                           time.time(), act=act)
+        if retirement:
+            result['assisted_java_retirement'] = retirement
         if args.preview:
             print(json.dumps(result, indent=2))
         else:
