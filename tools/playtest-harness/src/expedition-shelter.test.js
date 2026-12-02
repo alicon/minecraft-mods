@@ -37,6 +37,24 @@ test('a savanna village house accepts full acacia wood below its bed and doorway
   assert.deepEqual(shelteredBed(house, bed), { bed, door, entrance, inside });
 });
 
+test('a generated desert house provides a bed on smooth sandstone under a cut sandstone ceiling', async () => {
+  const { shelteredBed } = await import('./expedition-shelter.mjs');
+  const bed = [139, 70, 166];
+  const door = [138, 70, 168];
+  const inside = [138, 70, 167];
+  const entrance = [138, 70, 169];
+  const shelter = [
+    cell(139, 70, 165, 'green_bed'), cell(...bed, 'green_bed'),
+    cell(139, 69, 166, 'smooth_sandstone'), cell(138, 69, 167, 'smooth_sandstone'),
+    cell(138, 69, 168, 'smooth_sandstone'), cell(138, 69, 169, 'smooth_sandstone'),
+    cell(...door, 'jungle_door'), cell(138, 71, 168, 'jungle_door'),
+    cell(139, 72, 166, 'smooth_sandstone_slab'), cell(138, 72, 167, 'smooth_sandstone_slab'),
+  ];
+  assert.deepEqual(shelteredBed(shelter, bed), { bed, door, inside, entrance });
+  for (const entry of shelter.filter(block => block.b.endsWith('_slab'))) entry.b = 'minecraft:cut_sandstone';
+  assert.deepEqual(shelteredBed(shelter, bed), { bed, door, inside, entrance });
+});
+
 test('village doorsteps give the shelter route a supported landing beyond the stairs', async () => {
   const { shelteredBed } = await import('./expedition-shelter.mjs');
   const interior = house.filter(c => !(c.x <= 0 && c.y === 63));

@@ -4,7 +4,7 @@ import { dryWaypoint, hasDrySupport, hasPlacedBed } from './expedition-navigatio
 const BEDS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray',
   'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'].map(color => `minecraft:${color}_bed`);
 const DOOR = /^minecraft:(?:oak|birch|spruce|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|bamboo)_door$/;
-const ROOF = /^minecraft:(?:cobblestone|stone_bricks|sandstone|terracotta|\w+_(?:planks|stairs|slab|log))$/;
+const ROOF = /^minecraft:(?:cobblestone|stone_bricks|(?:(?:cut|smooth|chiseled)_)?(?:red_)?sandstone|terracotta|\w+_(?:planks|stairs|slab|log))$/;
 const STAIRS = /^minecraft:\w+_stairs$/;
 const CARDINAL = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const distance = (from, to) => Math.hypot(...from.map((value, axis) => value - to[axis]));
