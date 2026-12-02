@@ -1,0 +1,247 @@
+"""Run one scheduled Switch scenario and persist a fair, bounded rotation."""
+
+import argparse
+from contextlib import contextmanager, suppress
+from datetime import datetime, timezone
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import time
+from types import SimpleNamespace
+
+from lane_lan import verify_causeway
+from lane_companion import verify_companion
+from lane_recovery import RigBlocked
+from lane_scenarios import LaneSmoke, assert_idle, verify_local
+from realm_smoke import Blocked, preflight, screen_reader
+from switch_rig import Capture, Controller, rig_lock
+
+SCENARIOS = {"local": verify_local, "causeway": verify_causeway, "companion": verify_companion}
+
+
+class OperatorHold(Blocked):
+    pass
+
+
+def atomic_json(path, value):
+    temporary = path.with_name(f".{path.name}.{os.getpid()}")
+    try:
+        temporary.write_text(json.dumps(value, indent=2) + "\n")
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def read_json(path):
+    with suppress(FileNotFoundError):
+        return json.loads(path.read_text())
+    return {}
+
+
+def select_scenario(scenarios, state, now):
+    start = state.get("next", 0) % len(scenarios)
+    outcomes = state.get("outcomes", {})
+    eligible = []
+    for offset in range(len(scenarios)):
+        index = (start + offset) % len(scenarios)
+        scenario = scenarios[index]
+        saved = outcomes.get(scenario["id"], {})
+        if saved.get("retry_at", 0) <= now:
+            eligible.append((index, scenario))
+    for candidate in eligible:
+        scenario = candidate[1]
+        outcome = outcomes.get(scenario["id"], {})
+        if scenario.get("kind") == "companion" and (
+                not outcome or (scenario.get("assignment_id") and outcome.get("status") == "blocked")):
+            return candidate
+    for candidate in eligible:
+        if candidate[1].get("kind") == "companion":
+            return candidate
+    return next(iter(eligible), None)
+
+
+def advance(state, index, scenario, report, now):
+    outcomes = state.setdefault("outcomes", {})
+    old = outcomes.get(scenario["id"], {})
+    failures = 0 if report["status"] == "passed" else old.get("failures", 0) + 1
+    # A blocked listing must not monopolize the rig. Each retry remains
+    # eligible later, with a bounded delay after consecutive problems.
+    retry_at = now + (min(900, 30 * (2 ** min(failures - 1, 5))) if failures
+                      else scenario.get("min_interval_seconds", 0))
+    outcomes[scenario["id"]] = {
+        "run": report["run"], "status": report["status"], "reason": report["reason"],
+        "failures": failures, "retry_at": retry_at,
+    }
+    state["next"] = index + 1
+    return state
+
+
+@contextmanager
+def issue_timeout(seconds):
+    def expired(_signal, _frame):
+        raise Blocked(f"The scenario reached its {seconds}-second deadline")
+
+    old = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
+
+
+@contextmanager
+def scheduled_tick(lock_file):
+    with lock_file.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+
+
+def run_case(config, scenario, runtime, directory):
+    report = {
+        "run": directory.name, "scenario": scenario["scenario"], "status": "running",
+        "world": scenario["world"], "route": scenario["route"], "platform": "Nintendo Switch",
+        "disposable": True, "observed_client_version": config["client_version"],
+        "input": "SwitchNet slot 2 over ESP32 Wi-Fi and dock USB",
+        "steps": [], "started": time.monotonic(),
+    }
+    seed_tag = directory.name.rsplit("-", 1)[-1]
+    if seed_tag.startswith("s") and seed_tag[1:].isdigit() and scenario.get("assignment_id"):
+        report["assignment_id"] = scenario["assignment_id"]
+    args = SimpleNamespace(report_dir=directory, controller_host=config["controller_host"],
+                           recovery_profile=runtime / "recovery-profile.png", qa_account=config.get("qa_account"),
+                           **scenario)
+    runner = None
+    before_scenario = True
+
+    def check_pause():
+        if (runtime / "paused").exists():
+            raise OperatorHold("The operator requested the rig. QA yielded at a safe point.")
+
+    try:
+        check_pause()
+        preflight(config["controller_host"])
+        with Capture(config["capture_host"], directory, ssh_config=config.get("capture_ssh_config")) as capture, \
+                Controller(config["controller_host"], 2) as control, \
+                screen_reader([config["ocr"], "--observe"], detailed=True) as recognize:
+            runner = LaneSmoke(args, control, capture, recognize, report)
+            with issue_timeout(210):
+                assert_idle(runner)
+            check_pause()
+            before_scenario = False
+            with issue_timeout(scenario.get("timeout_seconds", 180)):
+                report["reason"] = SCENARIOS[scenario["kind"]](runner, check_pause)
+                report["status"] = "passed"
+    except (Exception, KeyboardInterrupt) as error:
+        if isinstance(error, OperatorHold):
+            report["status"] = "held"
+        else:
+            report["status"] = "failed" if isinstance(error, AssertionError) else "blocked"
+        if isinstance(error, RigBlocked) or (before_scenario and report["status"] == "blocked"):
+            report["failure_scope"] = "rig"
+        report["reason"] = str(error) or type(error).__name__
+        if report.get("save_and_quit_error"):
+            if report["status"] == "held":
+                report["status"] = "blocked"
+            report["reason"] += " Save & Quit verification also failed. " + report["save_and_quit_error"]
+        if runner:
+            with suppress(OSError):
+                runner.record(report["status"], "")
+    finally:
+        report.pop("started")
+        report["finished_utc"] = datetime.now(timezone.utc).isoformat()
+        atomic_json(directory / "report.json", report)
+        atomic_json(directory / "lane-result.json", report)
+    return report
+
+
+def tick(config, runtime):
+    status_path = runtime / "status.json"
+    scheduler_path = runtime / "rotation.json"
+
+    def report_state(status, reason, **details):
+        stamp = datetime.now(timezone.utc).isoformat()
+        atomic_json(status_path, {"status": status, "reason": reason, "observed_at": stamp, **details})
+        print(stamp, status, reason, flush=True)
+
+    if (runtime / "paused").exists():
+        report_state("held", "The operator paused automatic Switch testing.")
+        return
+    space = shutil.disk_usage(runtime).free
+    if space < 2 * 1024**3:
+        report_state("blocked", f"Evidence storage has {space // 1024**2} MiB free. Testing needs 2048 MiB.")
+        return
+    state = read_json(scheduler_path)
+    now = time.time()
+    rig = state.get("rig", {})
+    if rig.get("retry_at", 0) > now:
+        report_state("cooldown", rig["reason"], retry_at=rig["retry_at"], failure_scope="rig",
+                     attempts=rig.get("attempts"))
+        return
+    selected = select_scenario(config["scenarios"], state, now)
+    if selected is None:
+        earliest = min(state["outcomes"][scenario["id"]]["retry_at"] for scenario in config["scenarios"])
+        report_state("cooldown", "All configured scenarios are waiting for their next bounded retry.",
+                     retry_at=earliest)
+        return
+    with rig_lock():
+        index, scenario = selected
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        run_id = f"supervised-{scenario['id']}-{stamp}"
+        seed = scenario.get("first_seed")
+        previous = state.get("outcomes", {}).get(scenario["id"], {})
+        if (scenario.get("kind") == "companion" and previous.get("status") not in {"passed", "failed"}
+                and type(seed) is int and 0 <= seed < 1_000_000_000):
+            run_id += f"-s{seed}"
+        directory = Path(config["evidence"]) / run_id
+        directory.mkdir(parents=True)
+        report_state("running", "Claimed the rig for a disposable scenario.", run=directory.name,
+                     scenario=scenario["scenario"])
+        result = run_case(config, scenario, runtime, directory)
+        if result.get("failure_scope") == "rig":
+            attempts = rig.get("attempts", 0) + 1 if rig.get("reason") == result["reason"] else 1
+            delay = min(900, 60 * 2 ** min(attempts - 1, 4))
+            state["rig"] = {"reason": result["reason"], "retry_at": time.time() + delay, "attempts": attempts}
+            atomic_json(scheduler_path, state)
+            report_state("cooldown", result["reason"], run=result["run"],
+                         retry_at=state["rig"]["retry_at"], failure_scope="rig", attempts=attempts)
+        elif result["status"] != "held":
+            state.pop("rig", None)
+            atomic_json(scheduler_path, advance(state, index, scenario, result, time.time()))
+            report_state(result["status"], result["reason"], run=result["run"], scenario=result["scenario"])
+        else:
+            report_state(result["status"], result["reason"], run=result["run"], scenario=result["scenario"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, required=True)
+    args = parser.parse_args()
+    runtime = args.config.parent
+    config = read_json(args.config)
+    if not config.get("scenarios"):
+        parser.error("Configure at least one disposable Switch scenario")
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    with scheduled_tick(runtime / "supervisor.lock") as acquired:
+        if not acquired:
+            return
+        try:
+            tick(config, runtime)
+        except RuntimeError as error:
+            if str(error) != "Another harness process holds the Switch":
+                raise
+            message = "Another owner holds the shared Switch rig lock."
+            atomic_json(runtime / "status.json", {"status":"held", "reason":message,
+                "observed_at":datetime.now(timezone.utc).isoformat()})
+            print(message, flush=True)
+
+
+if __name__ == "__main__":
+    main()

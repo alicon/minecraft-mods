@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+run=${SSH_ORIGINAL_COMMAND:-${1:-}}
+run_pattern='^supervised-(causeway(-candidate)?|companion-(feed|stay|rescue))-[0-9]{8}T[0-9]{12}Z(-s[0-9]{1,9})?$'
+if [[ ! $run =~ $run_pattern ]]; then
+    echo 'Expected a generated disposable causeway run ID.' >&2
+    exit 2
+fi
+root="$HOME/.local/share/MushroomQA/switch-lane"
+template="$root/causeway-template"
+case_id=""
+if [[ $run == supervised-companion-* ]]; then
+    case_id=${run#supervised-companion-}
+    case_id=${case_id%%-*}
+    template="$root/causeway-candidate-template"
+elif [[ $run == supervised-causeway-candidate-* ]]; then
+    template="$root/causeway-candidate-template"
+fi
+if [[ ! -e "$template/worlds" ]]; then
+    echo "Missing the reviewed causeway template at $template." >&2
+    exit 2
+fi
+mkdir -p "$root/runs" "$root/reclaim"
+exec 9>"$root/server.lock"
+if ! flock -n 9; then
+    echo 'Another owner is running the disposable causeway server.' >&2
+    exit 2
+fi
+
+# Retain the newest eight world copies. The Mac keeps the physical evidence
+# and server log for every dispatch, even after these scratch copies expire.
+mapfile -t old_runs < <(find "$root/runs" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r)
+for previous in "${old_runs[@]:7}"; do
+    if [[ $previous =~ $run_pattern && -f "$root/runs/$previous/.lane-copy" ]]; then
+        mv "$root/runs/$previous" "$root/reclaim/$previous"
+        rm -rf -- "$root/reclaim/$previous"
+    fi
+done
+
+directory="$root/runs/$run"
+mkdir "$directory"
+touch "$directory/.lane-copy"
+cp -a "$template/." "$directory/"
+cd "$directory"
+if [[ -n $case_id ]]; then
+    if [[ $run =~ -s([0-9]{1,9})$ ]]; then
+        seed=${BASH_REMATCH[1]}
+    else
+        seed=${run: -5:4}
+    fi
+    {
+        printf 'const SWITCH_COMPANION_CASE = "%s";\nconst SWITCH_COMPANION_SEED = %d;\n' "$case_id" "$((10#$seed))"
+        cat "$root/companion-probe.js"
+    } > behavior_packs/bedrock_smoke_test/scripts/probe.js
+fi
+exec timeout --signal=TERM --kill-after=12s 275s /usr/bin/qemu-x86_64-static \
+    /usr/x86_64-linux-gnu/lib/ld-linux-x86-64.so.2 \
+    --library-path /usr/x86_64-linux-gnu/lib ./bedrock_server

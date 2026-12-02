@@ -1,0 +1,175 @@
+"""Native scenarios for the docked Switch supervisor."""
+
+from contextlib import contextmanager
+import re
+import time
+
+from PIL import Image
+
+from lane_recovery import (
+    RigBlocked, closed_minecraft_home, expired_host, native_relaunch, resume_relaunch, user_picker,
+)
+from local_smoke import LocalSmoke, paused
+from realm_smoke import (
+    Blocked, classify_screen, contains, has_hud, inventory_open, is_title, nethernet_disconnect, player_died,
+)
+
+_POSITION = re.compile(r"\b.osition\s*[:.]\s*(-?\d+)\s*[,.:]\s*(-?\d+)\s*[,.:]\s*(-?\d+)", re.I)
+
+
+def coordinates(screen):
+    match = _POSITION.search(screen)
+    return tuple(map(int, match.groups())) if match else None
+
+
+class LaneSmoke(LocalSmoke):
+    last_native_action = 0
+
+    def observe(self, observation):
+        if observation == "in_game" and self.current.stat().st_mtime - self.last_native_action <= 8:
+            observation = "play"
+        super().observe(observation)
+
+    def record(self, state, response):
+        super().record(state, response)
+        if re.fullmatch(r"inventory-\d+", state) and inventory_open(response):
+            self.prove_native_action()
+
+    def prove_native_action(self):
+        self.last_native_action = self.current.stat().st_mtime
+        self.observe("play")
+
+
+def back_to_menu_focused(path):
+    """Confirm the white selection outline on the left button of the 720p disconnect dialog."""
+    with Image.open(path) as frame:
+        if frame.size != (1280, 720):
+            return False
+        rgb = frame.convert("RGB")
+        return any(
+            all(min(rgb.getpixel((x, y))) > 225 for x in (165, 222, 320, 420, 458))
+            for y in range(465, 470)
+        )
+
+
+def assert_idle(runner):
+    screen = runner.observable_console()
+    # Controller reassignment can reveal a game already open. Never play or
+    # save an unknown world, even if the harness owns the hardware lock.
+    if user_picker(screen) or closed_minecraft_home(screen):
+        return resume_relaunch(runner, screen)
+    if has_hud(screen) or paused(screen):
+        raise Blocked("Minecraft is already in an open world. The supervisor needs Worlds or the title.")
+    if not expired_host(screen):
+        screen = runner.recover(screen)
+    deadline = time.monotonic() + 9
+    reassigned = False
+    dismissed_disconnect = False
+    retried_nethernet = False
+    waited_for_loading = False
+    while True:
+        phase = classify_screen(screen)
+        if phase == "disconnected" and contains(screen, "Back to menu"):
+            nethernet = nethernet_disconnect(screen)
+            if not dismissed_disconnect:
+                runner.record("return-from-disconnect", screen)
+                action = "a" if not nethernet and back_to_menu_focused(runner.current) else "b"
+                runner.control.press(action, duration=.30)
+                dismissed_disconnect = True
+                deadline = time.monotonic() + (5 if nethernet else 9)
+            if time.monotonic() >= deadline:
+                if nethernet and not retried_nethernet:
+                    runner.record("retry-back-from-nethernet", screen)
+                    runner.control.press("b", duration=.40)
+                    retried_nethernet = True
+                    deadline = time.monotonic() + 6
+                elif expired_host(screen) or nethernet:
+                    return native_relaunch(runner, screen)
+                else:
+                    raise RigBlocked("Minecraft stayed on its disconnect screen without verifying an expired host.")
+            time.sleep(.35)
+            screen = runner.screen()
+            continue
+        if runner.worlds_screen(screen) or is_title(screen):
+            runner.args.recovery_profile.unlink(missing_ok=True)
+            return screen
+        if phase == "dead":
+            runner.record("unowned-death-screen", screen)
+            raise RigBlocked("Minecraft is on a death screen in an unverified world. Return to Worlds to resume QA.")
+        if has_hud(screen) or paused(screen) or inventory_open(screen):
+            raise Blocked("Minecraft is already in an open world. The supervisor needs Worlds or the title.")
+        if not reassigned and phase == "controller":
+            screen = runner.recover_controller(screen)
+            reassigned = True
+            continue
+        if phase == "joining" and not waited_for_loading:
+            runner.record("waiting-for-minecraft-loading", screen)
+            deadline = time.monotonic() + 45
+            waited_for_loading = True
+        if time.monotonic() >= deadline:
+            reason = ("Minecraft was still loading after 45 seconds."
+                      if phase == "joining" else "HDMI did not show Minecraft Worlds or the title after recovery.")
+            raise RigBlocked(reason)
+        time.sleep(.35)
+        screen = runner.screen()
+
+
+def gameplay_receipt(runner, name, screen):
+    runner.record(name, screen)
+    runner.prove_native_action()
+
+
+@contextmanager
+def leave_owned(runner):
+    def leave():
+        screen = runner.wait(
+            lambda s: player_died(s) or has_hud(s) or paused(s) or inventory_open(s) or runner.worlds_screen(s),
+            25, "the owned world or Worlds before cleanup", allow_death=True,
+        )
+        if player_died(screen):
+            runner.record("owned-death-cleanup", screen)
+            runner.control.press("plus", duration=.30)
+            screen = runner.wait(paused, 12, "the game menu from the owned world death screen", allow_death=True)
+        if inventory_open(screen):
+            screen = runner.close_inventory(screen)
+        if runner.worlds_screen(screen):
+            raise Blocked("Reached Worlds before Save & Quit could be verified.")
+        runner.leave_local()
+        runner.report["save_and_quit_verified"] = True
+
+    try:
+        yield
+    except (Exception, KeyboardInterrupt):
+        try:
+            leave()
+        except (Exception, KeyboardInterrupt) as error:
+            runner.report["save_and_quit_error"] = str(error) or type(error).__name__
+        raise
+    else:
+        leave()
+
+
+def verify_local(runner, check_pause):
+    runner.select_copy(check_pause)
+    with leave_owned(runner):
+        joined = runner.wait(has_hud, 75, "the disposable local world HUD")
+        runner.record("local-hud", joined)
+        runner.verify_inventory(1)
+        checks = runner.report["movement_checks"] = []
+        for action in ("forward", "back", "forward", "back"):
+            check_pause()
+            before = coordinates(runner.wait(has_hud, 8, "the HUD before controller movement"))
+            runner.control.press(action, duration=.40)
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                screen = runner.gameplay_screen()
+                after = coordinates(screen)
+                if before and after and before != after:
+                    checks.append({"action": action, "before": before, "after": after})
+                    gameplay_receipt(runner, f"movement-confirmed-{len(checks)}", screen)
+                    break
+        if not checks:
+            raise AssertionError("Native inventory opened, but no controller-driven coordinate change was observed")
+        check_pause()
+        runner.verify_inventory(2)
+    return f"HDMI verified {len(checks)} position changes, two inventory opens, and Save & Quit back to Worlds."
