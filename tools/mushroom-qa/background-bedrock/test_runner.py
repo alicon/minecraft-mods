@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from runner import LABEL, read_json, tick, verified_play, write_json
+from runner import LABEL, MIXED, MIXED_CASES, read_json, tick, verified_play, write_json
 
 PROOF = '''MUSHROOM_PLAY_BUILD {"case":"owner-walk","seed":119}
 [server] MUSHROOM_PLAY_RESULT {"case":"owner-walk","round":0}
@@ -16,6 +16,16 @@ Quit correctly
 
 
 class BackgroundBedrockTest(unittest.TestCase):
+    def test_generated_circuit_requires_every_goal_and_longer_active_play(self):
+        output = ['MUSHROOM_PLAY_BUILD {"case":null,"seed":33}', 'MUSHROOM_PLAY_OBSERVED_SECONDS 150',
+                  'MUSHROOM_PLAY_PASS {}', 'Quit correctly']
+        for case in sorted(MIXED_CASES):
+            output.append('MUSHROOM_PLAY_RESULT ' + json.dumps({"case": case}))
+        self.assertTrue(verified_play("\n".join(output), MIXED, 33))
+        self.assertFalse(verified_play("\n".join(output[:-1]), MIXED, 33))
+        output[1] = 'MUSHROOM_PLAY_OBSERVED_SECONDS 45'
+        self.assertFalse(verified_play("\n".join(output), MIXED, 33))
+
     def test_proof_requires_exact_case_seed_elapsed_and_clean_exit(self):
         self.assertTrue(verified_play(PROOF, "owner-walk", 119))
         self.assertFalse(verified_play(PROOF, "guest-walk", 119))
