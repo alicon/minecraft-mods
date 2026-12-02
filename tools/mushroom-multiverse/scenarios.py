@@ -71,6 +71,13 @@ def assign_scenario(db, data):
 def scenario_assignments(db, platform):
     if platform not in LANES:
         raise ValueError("Unknown gameplay platform.")
-    return [decode(row) for row in db.execute(
+    assignments = [decode(row) for row in db.execute(
         "SELECT * FROM records WHERE kind='qa-assignment' AND platform=? ORDER BY at DESC,id LIMIT 40",
         (platform,))]
+    for assignment in assignments:
+        outcome = db.execute(
+            "SELECT id,run_id,at,json_extract(meta,'$.status') AS status FROM records WHERE kind='evidence' "
+            "AND json_extract(meta,'$.assignment_id')=? ORDER BY at DESC,id LIMIT 1",
+            (assignment["id"],)).fetchone()
+        assignment["latest_result"] = dict(outcome) if outcome else None
+    return assignments

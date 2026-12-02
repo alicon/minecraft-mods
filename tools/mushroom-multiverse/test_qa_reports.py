@@ -94,7 +94,7 @@ class AgentCreditTest(unittest.TestCase):
         self.db.commit()
         second = assign_scenario(self.db, dict(assignment, agent="other-agent"))
         self.assertEqual(first, second)
-        self.assertEqual(scenario_assignments(self.db, "Mac · Bedrock"), [first])
+        self.assertEqual(scenario_assignments(self.db, "Mac · Bedrock"), [dict(first, latest_result=None)])
         self.assertEqual(first["meta"]["selection"]["scenario"], "quiet-city")
         self.assertIsNone(first["meta"]["selection"]["launch"])
 
