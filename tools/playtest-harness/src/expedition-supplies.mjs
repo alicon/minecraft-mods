@@ -78,21 +78,23 @@ const checkpointFile = join(dirname(statusFile), 'controller-checkpoint.json');
 const deathFile = join(dirname(statusFile), 'last-owner-death');
 const playtestLog = join(dirname(statusFile), 'playtest.log');
 const sideTrip = process.env.MUSHROOM_EXPEDITION_SIDE_TRIP === '1';
-const sideQuestTiming = process.env.MUSHROOM_EXPEDITION_TIMING === '1' ? new SideQuestTiming() : null;
+const timingEnabled = process.env.MUSHROOM_EXPEDITION_TIMING === '1';
+const timingFile = join(dirname(statusFile), 'side-quest-timing.json');
+const previousTiming = timingEnabled && sideTrip && resume ? JSON.parse(await readFile(timingFile, 'utf8')) : undefined;
+const sideQuestTiming = timingEnabled ? new SideQuestTiming(previousTiming) : null;
 let nextTimingReport = 0;
 
 async function publishQuestTiming(now, force = false) {
   if (!sideQuestTiming || (!force && now < nextTimingReport)) return;
   const sample = sideQuestTiming.snapshot(now);
   if (!sample) return;
-  const timingFile = join(dirname(statusFile), 'side-quest-timing.json');
-  await replaceFile(timingFile, JSON.stringify(sample));
+  await replaceFile(timingFile, JSON.stringify({ ...sample, recorded_at_millis: Date.now() }));
   nextTimingReport = now + 20_000;
 }
 const live = process.env.MUSHROOM_EXPEDITION_LIVE === '1';
 const recoverOwner = live || process.env.MUSHROOM_EXPEDITION_RECOVER_OWNER === '1';
 const campaignSaves = process.env.MUSHROOM_EXPEDITION_CHECKPOINTS === '1';
-const saveProgress = live || campaignSaves;
+const saveProgress = live || campaignSaves || (sideTrip && recoverOwner);
 const deathAtStart = recoverOwner ? await readFile(deathFile, 'utf8').catch(() => '') : '';
 const blockPosition = pos => Array.isArray(pos) && pos.length === 3 && pos.every(Number.isInteger);
 const campTrail = trail => Array.isArray(trail) && trail.length <= 256 && trail.every(blockPosition);

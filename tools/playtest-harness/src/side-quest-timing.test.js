@@ -37,3 +37,12 @@ test('a native routing reply that never moved cannot accumulate active time', as
   play.record('go_to', 9_000, 11_000, true, [324.2, 82, 461.52]);
   assert.deepEqual(play.snapshot(11_000), { elapsed_seconds: 11, active_seconds: 2 });
 });
+
+test('a native respawn keeps prior play time and excludes the reattachment gap', async () => {
+  const { SideQuestTiming } = await import('./side-quest-timing.mjs');
+  const play = new SideQuestTiming({ elapsed_seconds: 1500, active_seconds: 1192, recorded_at_millis: 40_000 });
+  assert.equal(play.snapshot(2_000), null);
+  play.enterWorld(3_000, { x: 6, y: 69, z: 111 }, 45_000);
+  play.record('go_to', 3_000, 9_000, true, [5, 69, 111]);
+  assert.deepEqual(play.snapshot(9_000), { elapsed_seconds: 1511, active_seconds: 1198 });
+});

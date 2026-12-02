@@ -52,6 +52,7 @@ try {
 async function runRules(trace, errors) {
   let death = await marker('last-owner-death');
   let resume = false;
+  let remainingRespawns = process.env.MUSHROOM_EXPEDITION_SIDE_TRIP === '1' ? 2 : Infinity;
   for (;;) {
     const env = { ...process.env };
     if (resume) env.MUSHROOM_EXPEDITION_RESUME = '1';
@@ -65,7 +66,7 @@ async function runRules(trace, errors) {
     });
     process.exitCode = code;
     if (!code) break;
-    const respawn = await waitForRespawn(death);
+    const respawn = remainingRespawns > 0 && await waitForRespawn(death);
     if (!respawn || !await canResume()) {
       if (!live && await readFile(status, 'utf8') === 'held' && await marker('controller-owner') === owner) {
         const failed = `${status}.${process.pid}.failed`;
@@ -76,5 +77,6 @@ async function runRules(trace, errors) {
     }
     death = respawn;
     resume = true;
+    remainingRespawns--;
   }
 }

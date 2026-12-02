@@ -10,9 +10,27 @@ export class SideQuestTiming {
   activeMs = 0;
   recentFooting = [];
   position;
+  elapsedBeforeStart = 0;
+  lastSnapshotAt;
 
-  enterWorld(now, position) {
-    this.start ??= now;
+  constructor(previous) {
+    if (!previous) return;
+    const { elapsed_seconds: elapsed, active_seconds: active, recorded_at_millis: recorded } = previous;
+    if (!Number.isFinite(active) || !Number.isFinite(elapsed) || active < 0 || elapsed < active) {
+      throw new Error('Cannot resume an invalid side quest clock');
+    }
+    this.activeMs = active * 1_000;
+    this.elapsedBeforeStart = elapsed * 1_000;
+    this.lastSnapshotAt = recorded;
+  }
+
+  enterWorld(now, position, wallNow = Date.now()) {
+    if (this.start === undefined) {
+      this.start = now;
+      if (Number.isFinite(this.lastSnapshotAt)) {
+        this.elapsedBeforeStart += Math.max(0, wallNow - this.lastSnapshotAt);
+      }
+    }
     if (position && [position.x, position.y, position.z].every(Number.isFinite)) {
       this.position = [position.x, position.y, position.z];
     }
@@ -39,7 +57,7 @@ export class SideQuestTiming {
 
   snapshot(now) {
     if (this.start === undefined) return null;
-    const elapsedMs = Math.max(0, now - this.start);
+    const elapsedMs = this.elapsedBeforeStart + Math.max(0, now - this.start);
     return {
       elapsed_seconds: Math.round(elapsedMs / 1000),
       active_seconds: Math.round(Math.min(this.activeMs, elapsedMs) / 1000),
