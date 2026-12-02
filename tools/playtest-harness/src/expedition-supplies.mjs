@@ -33,7 +33,7 @@ import {
   campOutboundTrail, companionRegroupTrail, groundedScoutingTrail, navigateToStronghold, observedTimberAnchor, restockQuarryWood,
   returnToCampWithCompanion, scoutByEye,
 } from './expedition-eye-route.mjs';
-import { COMPANION_WEARABLES, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
+import { COMPANION_WEARABLES, craftLootedIron, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
   prepareCompanionGear, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { castFixturePortal } from './expedition-portal-cast.mjs';
@@ -1622,6 +1622,10 @@ async function playExpedition(start, stage, continued) {
         }
       }
       if (checkpoint.phase === 'iron') {
+        if (visitNether && !checkpoint.returningAfterCare && !checkpoint.quarry?.length) {
+          const ingots = await craftLootedIron(action, craft, { packWorkbench: packFieldWorkbench });
+          if (ingots) await narrate('Result', `Converted nuggets recovered while scouting into ${ingots} iron ${ingots === 1 ? 'ingot' : 'ingots'}.`);
+        }
         if (!checkpoint.returningAfterCare) {
           if (policy.scoutNewGround) await policy.reportScouting('Leaving the previous quarry area to look for exposed iron.');
           await narrate('Objective', orePolicy.deferIronPickaxe ? 'Prepare the bucket, shield, and ignition for the Nether.'

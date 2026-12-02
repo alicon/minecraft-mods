@@ -154,6 +154,40 @@ export async function packFieldBed(action, craft, camp, uuid) {
 const safeInteractionFooting = player => player?.inWorld && !player.dead && player.onGround && !player.inWater
   && player.health >= 14 && !player.threats?.some(threat => threat.distance <= 8);
 
+export async function craftLootedIron(action, craft, { packWorkbench } = {}) {
+  const stock = await action('get_inventory');
+  const nugget = 'minecraft:iron_nugget';
+  const ingot = 'minecraft:iron_ingot';
+  const nuggetCount = count(stock, nugget);
+  const ingotCount = count(stock, ingot);
+  const amount = Math.floor(nuggetCount / 9);
+  if (!amount) return 0;
+  const player = await action('observe');
+  if (!safeInteractionFooting(player) || player.onFire || player.screen || player.food < 12) return 0;
+
+  let placed;
+  if (!await openNearbyExpeditionTable(action)) {
+    if (!count(stock, TABLE)) return 0;
+    placed = await placeBeside(action, TABLE, { required: false });
+    if (!placed) return 0;
+    if ((await action('interact_block', { pos: placed }))?.screenOpened !== 'CraftingScreen') {
+      await packWorkbench?.(placed);
+      return 0;
+    }
+  }
+  try {
+    await craft(ingot, amount);
+    const after = await action('get_inventory');
+    const earned = count(after, ingot) - ingotCount;
+    assert.ok(earned === amount && nuggetCount - count(after, nugget) === amount * 9,
+      'The crafting table did not convert the looted iron nuggets');
+  } finally {
+    await action('stop', { closeScreen: true });
+    if (placed) await packWorkbench?.(placed);
+  }
+  return amount;
+}
+
 export async function recallNearbySeatedCompanion(action, uuid, { coveredStep = false } = {}) {
   const findOriginal = async () => (await action('get_entities', { type: DOG, radius: 4 }))?.entities
     .find(dog => dog.uuid === uuid && dog.health > 0);

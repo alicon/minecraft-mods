@@ -15,6 +15,7 @@ const FLINT = 'minecraft:flint';
 const STEEL = 'minecraft:flint_and_steel';
 const FIRE_CHARGE = 'minecraft:fire_charge';
 const INGOT = 'minecraft:iron_ingot';
+const NUGGET = 'minecraft:iron_nugget';
 const GRAVEL = 'minecraft:gravel';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const AIR = /^(?:minecraft:)?(?:air|cave_air|void_air)$/;
@@ -113,7 +114,7 @@ export async function collectPortalLoot(action, pos) {
   const opened = await action('interact_block', { pos });
   if (opened?.screenOpened !== 'ContainerScreen') return false;
   try {
-    for (const item of [OBSIDIAN, STEEL, FIRE_CHARGE, FLINT, INGOT]) {
+    for (const item of [OBSIDIAN, STEEL, FIRE_CHARGE, FLINT, INGOT, NUGGET]) {
       const view = await action('get_container');
       if (view?.slots.some(slot => slot.section === 'container' && slot.id === item)) {
         await action('transfer_items', { to: 'player', item });

@@ -150,7 +150,7 @@ test('the Survival route loots obsidian and flint and crafts its own ignition', 
   const player = { inWorld: true, health: 20, food: 20, gameTime: 500, timeOfDay: 500, dimension: 'minecraft:overworld',
     position: { x: 0.5, y: 0, z: 3.5 }, crosshair: { pos: chest, block: 'minecraft:chest' } };
   const inventory = new Set(['minecraft:iron_ingot']);
-  const content = new Set(['minecraft:obsidian', 'minecraft:flint', 'minecraft:cobblestone']);
+  const content = new Set(['minecraft:obsidian', 'minecraft:flint', 'minecraft:iron_nugget', 'minecraft:cobblestone']);
   const actions = [];
   const action = async (name, args) => {
     switch (name) {
@@ -179,6 +179,7 @@ test('the Survival route loots obsidian and flint and crafts its own ignition', 
   const prepared = await prepareNetherPortal(action, craft);
   assert.equal(prepared.lighter, 'minecraft:flint_and_steel');
   assert.deepEqual(prepared.frame.missing, [[-1, 2, 0]]);
+  assert.ok(inventory.has('minecraft:iron_nugget'));
   assert.deepEqual([...content], ['minecraft:cobblestone']);
   assert.deepEqual(actions, ['stop', 'minecraft:flint_and_steel']);
 });
