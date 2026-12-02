@@ -133,7 +133,7 @@ class PoolSupervisorTest(unittest.TestCase):
             cmd = (f"123 S /jdk/bin/java -Dmushroom.expedition.survivalTest=true "
                    f"-Dfabric.dli.config={independent}/.gradle/loom-cache/config KnotClient")
             with patch.multiple(pool, MAC_POOL_ROOT=root, MAC_RUNTIME=root / "runtime"), \
-                    patch.object(pool.subprocess, "check_output", return_value=cmd), \
+                    patch.object(pool, "mac_java_process_rows", return_value=[cmd]), \
                     patch.object(pool, "mac_available_memory_gib", return_value=(12, 1)), \
                     patch.object(pool.os, "kill") as kill:
                 state = pool.inspect_and_reap_mac({})
