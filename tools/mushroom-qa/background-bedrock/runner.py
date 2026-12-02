@@ -120,13 +120,19 @@ def tick(home):
         reason = (f"{title} passed with {SECONDS}+ seconds of simulated play and clean shutdown."
                   if passed else f"{title} did not verify a complete server run. See {run}/server.log.")
         status = "passed" if passed else "blocked"
-        failure = re.search(r"MUSHROOM_TEST_FAIL (\{.*\})$", output, re.M)
+        failure = re.search(r"MUSHROOM_TEST_FAIL (.+)$", output, re.M)
         if not passed and failure:
-            status = "failed"
-            details = json.loads(failure[1])
-            first_error = str(details.get("error", "")).partition(" {")[0].rstrip(".")
-            if first_error:
-                reason = f"{title} failed during {details.get('phase', 'play')}. {first_error}."
+            try:
+                details = json.loads(failure[1])
+            except ValueError:
+                assertion = failure[1].removeprefix("Error: ").partition(" {")[0].rstrip(".")
+                reason = f"{title} blocked during server preflight. {assertion}."
+            else:
+                if isinstance(details, dict):
+                    status = "failed"
+                    first_error = str(details.get("error", "")).partition(" {")[0].rstrip(".")
+                    if first_error:
+                        reason = f"{title} failed during {details.get('phase', 'play')}. {first_error}."
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         status, reason = "blocked", f"Background Bedrock worker could not finish ({type(error).__name__})."
     result = publish(status, reason, run=run, scenario=title,

@@ -49,6 +49,22 @@ class BackgroundBedrockTest(unittest.TestCase):
             launch.assert_not_called()
             self.assertEqual(read_json(home / "status.json")["status"], "paused")
 
+    def test_server_preflight_preserves_the_failing_assertion(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            write_json(home / "config.json", {"bundle_sha256": "a" * 64})
+
+            def fail(_home, _bundle, _case, _seed, log):
+                log.write_text('[server] MUSHROOM_TEST_FAIL Error: Mushroom slept off the doghouse mattress: {"x":6}\n')
+                return 1
+
+            with patch("runner.run_remote", side_effect=fail):
+                tick(home)
+            report = read_json(home / "status.json")
+            self.assertEqual(report["status"], "blocked")
+            self.assertIn("blocked during server preflight", report["reason"])
+            self.assertIn("Mushroom slept off the doghouse mattress", report["reason"])
+
     def test_directed_incident_replays_once_and_preserves_regular_rotation(self):
         with TemporaryDirectory() as folder:
             home = Path(folder)
