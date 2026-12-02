@@ -47,3 +47,15 @@ dog at full health. Each counted run must verify Save & Quit and a clean server 
 An infrastructure failure or a different starting bank withholds the comparison.
 The comparison is evidence for a Bedrock product change and does not authorize an
 add-on deployment or modify the regular rotation.
+
+The application can propose a controller-only rescue timing change from a
+native timeout whose server trace subsequently records the original player's
+supply pickup. Through the usual hardware lease it replays the original seed
+with the existing timing, then tries up to 30 server ticks of settling on that
+seed and a second seed. Settling uses read-only observations and sends no
+extra controller input. The dog, inventory, health and cleanup checks are
+unchanged. The timing applies to the pinned disposable rescue fixture only
+after both native passes. Two matching controller timeouts on distinct seeds
+restore the previous timing. Product failures remain visible as product
+failures. The app stores the release and its native provenance in
+`switch-supervisor/rescue-controller-release.json`.

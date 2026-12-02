@@ -190,12 +190,14 @@ def tick(config, runtime):
     if comparison:
         request_dir, request = comparison
         with rig_lock():
+            label = ("Check Switch rescue controls" if request["recipe"] == lane_trial.RESCUE_RECIPE
+                     else "Compare dry causeway behavior")
             report_state("running", "Claimed the rig for a pinned disposable comparison.",
-                         run=request["run"], scenario="Compare dry causeway behavior")
+                         run=request["run"], scenario=label)
             result = lane_trial.execute(config, runtime, Path(__file__).resolve().parent,
                                         request_dir, request, run_case)
             report_state(result["status"], result["reason"], run=request["run"],
-                         scenario=result.get("scenario", "Compare dry causeway behavior"),
+                         scenario=result.get("scenario", label),
                          failure_scope=result.get("failure_scope"))
         return
     selected = select_scenario(config["scenarios"], state, now)
@@ -206,6 +208,7 @@ def tick(config, runtime):
         return
     with rig_lock():
         index, scenario = selected
+        scenario = lane_trial.select_rescue_policy(config, scenario, runtime, Path(__file__).parent)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         run_id = f"supervised-{scenario['id']}-{stamp}"
         seed = scenario.get("first_seed")

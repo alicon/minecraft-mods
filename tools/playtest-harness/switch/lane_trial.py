@@ -4,6 +4,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -11,7 +12,10 @@ import tempfile
 
 WESTBOUND_RECIPE = 'switch-dry-causeway-west-east-west-v1'
 RECIPE = 'switch-dry-causeway-round-trip-v2'
-RECIPES = frozenset((WESTBOUND_RECIPE, RECIPE))
+RESCUE_RECIPE = 'switch-companion-rescue-settle-v1'
+RESCUE_TIMEOUT = 'The player did not reach the lost supplies on the safe end of the ledge.'
+SETTLE_TICKS = 30
+RECIPES = frozenset((WESTBOUND_RECIPE, RECIPE, RESCUE_RECIPE))
 STAGES = ('baseline', 'candidate', 'guard')
 SCENARIOS = {'baseline': 'causeway', 'candidate': 'causeway-candidate', 'guard': 'causeway-candidate'}
 ID = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')
@@ -51,13 +55,22 @@ def verifier_sha(source):
 def fixture(config, scenario_id):
     scenario = next((s for s in config.get('scenarios', []) if s['id'] == scenario_id), {})
     addon = scenario.get('lan', {}).get('addon_sha256', '')
-    if (scenario.get('kind') != 'causeway' or scenario.get('route') != 'disposable Bedrock Dedicated Server over LAN'
+    kind = 'companion' if scenario_id == 'companion-rescue' else 'causeway'
+    if (scenario.get('kind') != kind or scenario.get('route') != 'disposable Bedrock Dedicated Server over LAN'
             or scenario.get('world') != 'Mushroom Switch Expedition QA (companion)' or not DIGEST.fullmatch(addon)):
-        raise ValueError('The configured comparison slot is not a disposable causeway.')
+        raise ValueError('The configured comparison slot is not the reviewed disposable world.')
+    if kind == 'companion' and scenario.get('companion_case') != 'rescue':
+        raise ValueError('The configured companion world is not the rescue fixture.')
     return scenario
 
 
-def pin(config, source):
+def pin(config, source, recipe=RECIPE):
+    common = {'client': config['client_version'], 'verifier_sha256': verifier_sha(source),
+              'ocr_sha256': digest(Path(config['ocr']).read_bytes())}
+    if recipe == RESCUE_RECIPE:
+        staged = fixture(config, 'companion-rescue')
+        return {**common, 'fixture_sha256': digest(json.dumps(staged, sort_keys=True).encode()),
+                'addon_sha256': staged['lan']['addon_sha256']}
     baseline, candidate = (fixture(config, name) for name in ('causeway', 'causeway-candidate'))
     if baseline['lan']['addon_sha256'] == candidate['lan']['addon_sha256']:
         raise ValueError('The configured baseline and candidate must have distinct pack digests.')
@@ -69,10 +82,17 @@ def pin(config, source):
 
     if contract(baseline) != contract(candidate):
         raise ValueError('The baseline and candidate did not use the same native test configuration.')
-    return {'client': config['client_version'], 'verifier_sha256': verifier_sha(source),
-            'ocr_sha256': digest(Path(config['ocr']).read_bytes()),
+    return {**common,
             'fixture_sha256': digest(json.dumps(contract(baseline), sort_keys=True).encode()),
             'baseline_pack': baseline['lan']['addon_sha256'], 'candidate_pack': candidate['lan']['addon_sha256']}
+
+
+def scenario_id(recipe, stage):
+    return 'companion-rescue' if recipe == RESCUE_RECIPE else SCENARIOS[stage]
+
+
+def rescue_seed(seed):
+    return type(seed) is int and 0 <= seed < 1_000_000_000
 
 
 def pending(runtime):
@@ -82,27 +102,37 @@ def pending(runtime):
         run = request.get('run', '')
         stage = request_path.parent.name
         comparison = request_path.parent.parent.name
+        recipe = request.get('recipe')
         if (ID.fullmatch(comparison) and request.get('id') == comparison and stage in STAGES
-                and request.get('recipe') in RECIPES and request.get('stage') == stage
-                and re.fullmatch(f'supervised-{SCENARIOS[stage]}-[0-9]{{8}}T[0-9]{{12}}Z', run)
+                and recipe in RECIPES and request.get('stage') == stage
                 and not (request_path.parent / 'result.json').is_file()):
-            return request_path.parent, request
+            prefix = f'supervised-{scenario_id(recipe, stage)}-[0-9]{{8}}T[0-9]{{12}}Z'
+            if recipe == RESCUE_RECIPE:
+                if not rescue_seed(request.get('seed')):
+                    continue
+                prefix += f'-s{request["seed"]}'
+            if re.fullmatch(prefix, run):
+                return request_path.parent, request
     return None
 
 
 def execute(config, runtime, source, request_dir, request, run_case):
     """Called only while the existing Switch supervisor owns the rig."""
     stage = request['stage']
+    recipe = request['recipe']
     directory = Path(config['evidence']) / request['run']
     try:
-        if request['pin'] != pin(config, source):
+        if request['pin'] != pin(config, source, recipe):
             raise ValueError('The installed native verifier or fixture slots changed after dispatch.')
         result = read(directory / 'lane-result.json')
         if not result:
             if directory.exists():
                 raise ValueError('The rig was interrupted before it recorded a native result.')
             directory.mkdir(parents=True)
-            result = run_case(config, fixture(config, SCENARIOS[stage]), runtime, directory)
+            scenario = fixture(config, scenario_id(recipe, stage))
+            if recipe == RESCUE_RECIPE:
+                scenario = dict(scenario, rescue_settle_ticks=0 if stage == 'baseline' else SETTLE_TICKS)
+            result = run_case(config, scenario, runtime, directory)
     except (KeyError, OSError, ValueError) as error:
         result = {'status': 'blocked', 'reason': str(error), 'run': request['run']}
     write(request_dir / 'result.json', {'request': request, 'native': result})
@@ -110,6 +140,8 @@ def execute(config, runtime, source, request_dir, request, run_case):
 
 
 def classify(stage, request, result):
+    if request['recipe'] == RESCUE_RECIPE:
+        return classify_rescue(stage, request, result)
     expected_pack = request['pin']['baseline_pack' if stage == 'baseline' else 'candidate_pack']
     clean = (result.get('run') == request['run'] and result.get('disposable') is True
              and result.get('platform') == 'Nintendo Switch' and result.get('starting_bank') == 'west'
@@ -132,16 +164,147 @@ def classify(stage, request, result):
     return 'unverified'
 
 
+def rescue_receipt(pin_data, result):
+    if (result.get('disposable') is not True or result.get('platform') != 'Nintendo Switch'
+            or result.get('companion_case') != 'rescue' or result.get('addon_sha256') != pin_data['addon_sha256']
+            or result.get('observed_client_version') != pin_data['client']
+            or result.get('save_and_quit_verified') is not True or result.get('server_stop_verified') is not True):
+        return False
+    before, after = result.get('before', {}), result.get('after', {})
+    dog, owner = result.get('original_dog'), before.get('owner')
+    return bool(dog and owner and before.get('dog') == after.get('dog') == dog
+                and after.get('owner') == owner and before.get('food') == 2 and after.get('food') == 1
+                and isinstance(before.get('dogHealth'), (float, int)) and before['dogHealth'] > 0
+                and after.get('dogHealth') == before['dogHealth'] + 4
+                and before.get('sitting') == after.get('sitting'))
+
+
+def classify_rescue(stage, request, result):
+    ticks = 0 if stage == 'baseline' else SETTLE_TICKS
+    if (result.get('run') != request['run'] or result.get('variation_seed') != request['seed']
+            or result.get('rescue_settle_ticks') != ticks or not rescue_receipt(request['pin'], result)):
+        return 'unverified'
+    if result.get('status') == 'blocked' and result.get('reason') == RESCUE_TIMEOUT:
+        return 'reproduced' if stage == 'baseline' else 'controller-failure'
+    if result.get('status') == 'failed':
+        return 'product-failure'
+    arrival = result.get('arrival', {})
+    after = result['after']
+    if (result.get('status') == 'passed' and arrival.get('supplies') is True
+            and arrival.get('dog') == after['dog'] and arrival.get('owner') == after['owner']):
+        try:
+            separation = math.dist([arrival['position'][axis] for axis in ('x', 'y', 'z')],
+                                   [arrival['dogPosition'][axis] for axis in ('x', 'y', 'z')])
+            if (separation < 4.5 and arrival['dogHealth'] >= after['dogHealth']
+                    and arrival['dogPosition']['y'] >= after['dogPosition']['y'] - 1):
+                return 'passed'
+        except (KeyError, TypeError):
+            pass
+    return 'unverified'
+
+
+def release_path(runtime):
+    return runtime / 'rescue-controller-release.json'
+
+
+def select_rescue_policy(config, scenario, runtime, source):
+    """Use the qualified timing only for future runs of the same disposable fixture."""
+    if scenario['id'] != 'companion-rescue':
+        return scenario
+    active = read(release_path(runtime))
+    if active.get('state') == 'promoted' and active.get('settle_ticks') == SETTLE_TICKS:
+        try:
+            if active['pin'] == pin(config, source, RESCUE_RECIPE):
+                return dict(scenario, rescue_settle_ticks=SETTLE_TICKS, rescue_release=active['comparison'])
+        except (KeyError, OSError, ValueError):
+            pass
+    return scenario
+
+
+def late_pickup(report_path, result):
+    marker = 'MUSHROOM_SWITCH_COMPANION_STATE '
+    try:
+        log = report_path.with_name('bds.log').read_text(errors='replace')
+        after = result['after']
+        for line in log.splitlines():
+            _, found, payload = line.partition(marker)
+            if not found:
+                continue
+            state = json.loads(payload)
+            if (state.get('scenario') == 'rescue' and state.get('seed') == result['variation_seed']
+                    and state.get('dog') == after['dog'] and state.get('owner') == after['owner']
+                    and state.get('supplies') is True and state.get('tick', 0) > after['tick']):
+                return state['tick']
+    except (KeyError, OSError, ValueError):
+        pass
+    return None
+
+
+def discover_rescue(runtime, root):
+    """Use a real late pickup to propose a bounded wait with no extra controller actions."""
+    config = read(runtime / 'config.json')
+    try:
+        pinned = pin(config, runtime / 'source', RESCUE_RECIPE)
+        evidence = Path(config['evidence'])
+    except (KeyError, OSError, ValueError):
+        return
+    active = read(release_path(runtime))
+    if active.get('pin') == pinned:
+        if active.get('state') == 'promoted':
+            monitor_rescue(runtime, evidence, active)
+        if active.get('state') in ('promoted', 'rolled_back'):
+            return
+    prior = [read(folder) for folder in root.glob('rescue-settle-*/comparison.json')]
+    same_fixture = [item for item in prior if item.get('pin') == pinned]
+    if len(same_fixture) >= 3 or any(item.get('state') in ('queued', 'running') for item in same_fixture):
+        return
+    for report_path in sorted(evidence.glob('supervised-companion-rescue-*/lane-result.json'), reverse=True)[:30]:
+        result = read(report_path)
+        seed = result.get('variation_seed')
+        if (result.get('status') != 'blocked' or result.get('reason') != RESCUE_TIMEOUT or not rescue_seed(seed)
+                or not rescue_receipt(pinned, result) or any(item.get('seed') == seed for item in same_fixture)):
+            continue
+        pickup = late_pickup(report_path, result)
+        if pickup:
+            ident = f'rescue-settle-{pinned["verifier_sha256"][:10]}-s{seed}'
+            write(root / ident / 'comparison.json', {'id': ident, 'recipe': RESCUE_RECIPE,
+                  'state': 'queued', 'change_kind': 'controller', 'seed': seed, 'pin': pinned,
+                  'source_run': result['run'], 'observed_pickup_tick': pickup})
+            return
+
+
+def monitor_rescue(runtime, evidence, active):
+    outcomes = []
+    for path in sorted(evidence.glob('supervised-companion-rescue-*/lane-result.json'), reverse=True)[:25]:
+        result = read(path)
+        if result.get('rescue_release') != active['comparison']:
+            continue
+        request = {'run': path.parent.name, 'seed': result.get('variation_seed'), 'pin': active['pin']}
+        verdict = classify_rescue('candidate', request, result)
+        if verdict == 'passed':
+            break
+        if verdict == 'controller-failure' and rescue_seed(request['seed']):
+            outcomes.append(request)
+        if len({row['seed'] for row in outcomes}) >= 2:
+            write(release_path(runtime), dict(active, state='rolled_back', settle_ticks=active['previous_ticks'],
+                                               regressions=outcomes))
+            return
+
+
 def tick(home):
     runtime = home / 'switch-supervisor'
     if (home / 'meta-supervisor/application-paused').exists() or (runtime / 'paused').exists():
         return
     root = runtime / 'native-comparisons'
+    discover_rescue(runtime, root)
     for plan_path in sorted(root.glob('*/comparison.json')):
         plan = read(plan_path)
         ident = plan_path.parent.name
         if (not ID.fullmatch(ident) or plan.get('id') != ident or plan.get('recipe') not in RECIPES
                 or plan.get('state') not in {'queued', 'running'}):
+            continue
+        recipe = plan['recipe']
+        if recipe == RESCUE_RECIPE and not rescue_seed(plan.get('seed')):
             continue
         stages = plan.setdefault('trials', {})
         for stage in STAGES:
@@ -151,8 +314,11 @@ def tick(home):
             packet = read(request_dir / 'result.json')
             if not request:
                 stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
-                request = {'id': ident, 'recipe': plan['recipe'], 'stage': stage, 'pin': plan['pin'],
-                           'run': f'supervised-{SCENARIOS[stage]}-{stamp}'}
+                request = {'id': ident, 'recipe': recipe, 'stage': stage, 'pin': plan['pin'],
+                           'run': f'supervised-{scenario_id(recipe, stage)}-{stamp}'}
+                if recipe == RESCUE_RECIPE:
+                    request['seed'] = (plan['seed'] + (stage == 'guard')) % 1_000_000_000
+                    request['run'] += f'-s{request["seed"]}'
                 write(request_path, request)
                 plan['state'] = 'running'
                 break
@@ -160,12 +326,20 @@ def tick(home):
                 break
             evidence = packet.get('native', {})
             verdict = classify(stage, request, evidence) if packet.get('request') == request else 'unverified'
-            stages[stage] = {'verdict': verdict, 'run': request['run'], 'reason': evidence.get('reason', '')}
+            stages[stage] = {'verdict': verdict, 'run': request['run'], 'reason': evidence.get('reason', ''),
+                             **({'seed': request['seed']} if recipe == RESCUE_RECIPE else {})}
             if verdict != ('reproduced' if stage == 'baseline' else 'passed'):
                 plan['state'] = 'withheld'
                 break
         else:
             plan['state'] = 'verified'
+            if recipe == RESCUE_RECIPE:
+                if (home / 'meta-supervisor/application-paused').exists() or (runtime / 'paused').exists():
+                    return
+                write(release_path(runtime), {'state': 'promoted', 'recipe': recipe, 'comparison': ident,
+                      'pin': plan['pin'], 'settle_ticks': SETTLE_TICKS, 'previous_ticks': 0,
+                      'source_run': plan['source_run'], 'trials': stages})
+                plan['state'] = 'promoted'
         write(plan_path, plan)
         return
 

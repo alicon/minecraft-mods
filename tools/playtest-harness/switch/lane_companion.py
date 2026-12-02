@@ -5,6 +5,7 @@ import time
 
 from lane_lan import companion_state, join_companion_world, lan
 from lane_scenarios import gameplay_receipt, leave_owned
+from lane_trial import RESCUE_TIMEOUT
 from realm_smoke import Blocked
 
 
@@ -90,8 +91,14 @@ def escort_across_ice(runner, start, sample, check_pause):
         else:
             break
         state = sample(state["tick"])
-    if not state["supplies"]:
-        raise Blocked("The player did not reach the lost supplies on the safe end of the ledge.")
+    settle_ticks = getattr(runner.args, "rescue_settle_ticks", 0)
+    until = state["tick"] + settle_ticks
+    while not state["supplies"] and state["tick"] < until:
+        state = sample(state["tick"])
+        if state["position"]["y"] < start["position"]["y"] - 1:
+            raise Blocked("The player slipped off the ledge while steering.")
+    if not state["supplies"] or state["tick"] > until:
+        raise Blocked(RESCUE_TIMEOUT)
 
     deadline = time.monotonic() + 14
     while time.monotonic() < deadline:
@@ -152,6 +159,11 @@ def verify_companion(runner, check_pause):
     runner.args.lan = dict(runner.args.lan, ready_marker="MUSHROOM_SWITCH_COMPANION_READY " + case)
     runner.report.update(companion_case=case, server_version=runner.args.lan["server_version"],
                          addon_sha256=runner.args.lan["addon_sha256"])
+    if case == "rescue":
+        runner.report["rescue_settle_ticks"] = getattr(runner.args, "rescue_settle_ticks", 0)
+        release = getattr(runner.args, "rescue_release", None)
+        if release:
+            runner.report["rescue_release"] = release
     with lan(runner, check_pause) as log:
         join_companion_world(runner, check_pause)
         with leave_owned(runner):

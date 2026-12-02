@@ -1,11 +1,14 @@
 from copy import deepcopy
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 import lane_trial as trial
+from lane_companion import escort_across_ice
 from lane_supervisor import tick as supervisor_tick
+from realm_smoke import Blocked
 
 
 class SwitchComparisonTest(unittest.TestCase):
@@ -98,6 +101,73 @@ class SwitchComparisonTest(unittest.TestCase):
         self.config['scenarios'][1]['timeout_seconds'] = 60
         with self.assertRaisesRegex(ValueError, 'same native test configuration'):
             trial.pin(self.config, self.source)
+
+    def rescue_result(self, request, *, passed):
+        position = {'x': 8.5, 'y': 105, 'z': 268.5}
+        before = {'dog': 'original', 'owner': 'player', 'food': 2, 'dogHealth': 6, 'sitting': False}
+        after = {**before, 'food': 1, 'dogHealth': 10, 'tick': 50, 'dogPosition': position}
+        return {'run': request['run'], 'disposable': True, 'platform': 'Nintendo Switch',
+                'companion_case': 'rescue', 'addon_sha256': request['pin']['addon_sha256'],
+                'observed_client_version': '26.62', 'save_and_quit_verified': True, 'server_stop_verified': True,
+                'original_dog': 'original', 'variation_seed': request['seed'], 'before': before, 'after': after,
+                'rescue_settle_ticks': 0 if request.get('stage') == 'baseline' else trial.SETTLE_TICKS,
+                'status': 'passed' if passed else 'blocked', 'reason': 'Rescued' if passed else trial.RESCUE_TIMEOUT,
+                'arrival': {**after, 'position': position, 'supplies': True} if passed else {}}
+
+    def test_realistic_late_pickup_enters_comparison_and_only_two_native_passes_select_the_policy(self):
+        self.plan.unlink()
+        case = {**self.config['scenarios'][0], 'id': 'companion-rescue', 'kind': 'companion',
+                'companion_case': 'rescue'}
+        self.config['scenarios'].append(case)
+        trial.write(self.runtime / 'config.json', self.config)
+        pin = trial.pin(self.config, self.source, trial.RESCUE_RECIPE)
+        original = 'supervised-companion-rescue-20261202T104748708011Z-s82509'
+        evidence = Path(self.config['evidence']) / original
+        source_result = self.rescue_result({'run': original, 'seed': 82509, 'stage': 'baseline', 'pin': pin}, passed=False)
+        trial.write(evidence / 'lane-result.json', source_result)
+        (evidence / 'bds.log').write_text('MUSHROOM_SWITCH_COMPANION_STATE '
+                                        '{"scenario":"rescue","seed":82509,"dog":"original","owner":"player",'
+                                        '"supplies":true,"tick":85}\n')
+        for stage, seed in zip(trial.STAGES, (82509, 82509, 82510)):
+            trial.tick(self.home)
+            directory, request = trial.pending(self.runtime)
+            self.assertEqual((request['stage'], request['seed']), (stage, seed))
+            self.assertEqual(trial.select_rescue_policy(self.config, case, self.runtime, self.source), case)
+            runner = Mock(return_value=self.rescue_result(request, passed=stage != 'baseline'))
+            trial.execute(self.config, self.runtime, self.source, directory, request, runner)
+            self.assertEqual(runner.call_args.args[1]['rescue_settle_ticks'], 0 if stage == 'baseline' else 30)
+        trial.tick(self.home)
+        release = trial.read(trial.release_path(self.runtime))
+        self.assertEqual(release['state'], 'promoted')
+        self.assertEqual(release['source_run'], original)
+        self.assertEqual(trial.select_rescue_policy(self.config, case, self.runtime, self.source)['rescue_settle_ticks'], 30)
+        for seconds, seed in ((1, 82511), (2, 82512)):
+            run = f'supervised-companion-rescue-20261202T11000{seconds}000000Z-s{seed}'
+            result = self.rescue_result({'run': run, 'seed': seed, 'pin': pin}, passed=False)
+            trial.write(Path(self.config['evidence']) / run / 'lane-result.json',
+                        {**result, 'rescue_release': release['comparison']})
+            trial.tick(self.home)
+            self.assertEqual(trial.read(trial.release_path(self.runtime))['state'],
+                             'promoted' if seconds == 1 else 'rolled_back')
+
+    def test_settling_observes_late_pickup_without_issuing_another_input(self):
+        for ticks in (0, 30):
+            start = {'tick': 0, 'position': {'x': 15.5, 'y': 105, 'z': 268.5}, 'rotation': {'y': -90},
+                     'supplies': False, 'dogHealth': 10, 'dogPosition': {'x': 8.5, 'y': 105, 'z': 268.5}}
+
+            def sample(after):
+                return {**start, 'tick': after + 5, 'supplies': after >= 90,
+                        'position': {**start['position'], 'x': 15.5 - (after + 5) * .08}}
+
+            runner = Mock(args=SimpleNamespace(rescue_settle_ticks=ticks), report={})
+            with patch('lane_companion.gameplay_receipt'):
+                if ticks:
+                    escort_across_ice(runner, start, sample, Mock())
+                    self.assertTrue(runner.report['arrival']['supplies'])
+                else:
+                    with self.assertRaisesRegex(Blocked, 'lost supplies'):
+                        escort_across_ice(runner, start, sample, Mock())
+            self.assertEqual(runner.control.press.call_count, 18)
 
     @patch('lane_supervisor.lane_trial.execute', return_value={'status': 'passed', 'reason': 'done'})
     @patch('lane_supervisor.rig_lock')
