@@ -1972,6 +1972,27 @@ test('an emergency dugout can use solid snow but rejects a powder snow wall', as
   assert.equal(planEmergencyDugout(powder, [0, 64, 0]), null);
 });
 
+test('a scout can take one supported step away from arrows to a usable dugout site', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const terrain = [];
+  for (let x = -4; x <= 4; x++) {
+    for (let z = -4; z <= 4; z++) {
+      for (let y = 60; y <= 63; y++) terrain.push(cell(x, y, z, x === 1 && y === 61 && z === 0 ? 'water' : 'stone'));
+    }
+  }
+  const owner = { inWorld: true, onGround: true, health: 9, position: { x: 0.5, y: 64, z: 0.5 },
+    threats: [{ id: 22, type: 'minecraft:skeleton', distance: 8 }] };
+  const checkedMove = new Error('Reached the sheltered step');
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: terrain };
+    if (name === 'get_entities') return { entities: [{ id: 22, pos: [8.5, 64, 0.5] }] };
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, [-1, 64, 0]);
+    throw checkedMove;
+  };
+  await assert.rejects(shelterUnderRangedFire(action, owner, { allowNearbySite: true }), error => error === checkedMove);
+});
+
 test('a zombie can interrupt the first dugout cut before shelter is retried from safe footing', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();
