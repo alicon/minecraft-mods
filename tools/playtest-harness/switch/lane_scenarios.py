@@ -68,16 +68,16 @@ def assert_idle(runner):
     dismissed_disconnect = False
     retried_nethernet = False
     waited_for_loading = False
-    dismissed_eshop = False
+    eshop_attempts = 0
     while True:
         phase = classify_screen(screen)
         if phase == "eshop_unavailable":
-            if dismissed_eshop:
+            if eshop_attempts >= (2 if dismissed_disconnect else 1):
                 raise RigBlocked("Nintendo eShop error 2622-1502 returned before Minecraft reached its menu.")
             screen = dismiss_eshop_unavailable(runner)
-            if nethernet_disconnect(screen):
+            eshop_attempts += 1
+            if dismissed_disconnect and nethernet_disconnect(screen):
                 return native_relaunch(runner, screen)
-            dismissed_eshop = True
             deadline = time.monotonic() + 20
             continue
         if phase == "disconnected" and contains(screen, "Back to menu"):

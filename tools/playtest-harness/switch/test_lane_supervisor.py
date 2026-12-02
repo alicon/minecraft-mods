@@ -51,14 +51,19 @@ class SwitchSupervisor(unittest.TestCase):
 
     @patch("lane_recovery.wait_for_controller")
     @patch("lane_recovery.time.sleep")
-    @patch("lane_recovery.raw_screen", side_effect=["", ESHOP, "", "MINECRAFT", NETHERNET_DISCONNECT])
+    @patch("lane_recovery.raw_screen", side_effect=[
+        "", ESHOP, "", "MINECRAFT", NETHERNET_DISCONNECT, ESHOP, NETHERNET_DISCONNECT,
+    ])
     @patch("lane_scenarios.native_relaunch", return_value=MENU)
-    def test_eshop_recovery_backs_out_and_relaunches_only_after_visible_disconnect(self, relaunch, *mocks):
+    def test_eshop_recovery_relaunches_if_back_to_menu_returns_to_the_modal(self, relaunch, *_):
         runner = Mock()
         runner.observable_console.return_value = ESHOP
         runner.recover.return_value = ESHOP
+        runner.screen.return_value = ESHOP
         self.assertEqual(assert_idle(runner), MENU)
-        runner.control.press.assert_called_once_with("b", duration=.27)
+        self.assertEqual(runner.control.press.call_args_list, [
+            call("b", duration=.27), call("b", duration=.30), call("b", duration=.27),
+        ])
         runner.record.assert_has_calls([
             call("eshop-unavailable", ESHOP), call("eshop-dialog-dismissed", NETHERNET_DISCONNECT),
         ])
