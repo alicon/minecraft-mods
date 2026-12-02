@@ -43,7 +43,7 @@ def read_frame(frame):
         # The native title has fixed relative button positions. Read it as
         # single lines so nearby UI and the mountain panorama cannot merge.
         def button(bounds, threshold=None):
-            image = grey.crop(tuple(round(n * length) for n, length in zip(bounds, (grey.width, grey.height) * 2)))
+            image = grey.crop(tuple(int(n * length) for n, length in zip(bounds, (grey.width, grey.height) * 2)))
             if threshold is not None:
                 image = image.point(lambda level: 0 if level > threshold else 255)
             reader.SetPageSegMode(PSM.SINGLE_LINE)
@@ -53,7 +53,7 @@ def read_frame(frame):
         title_play = button((.39, .502, .61, .569), 150)
         if (title_play in {"play", "flay"}
                 and button((.40, .610, .60, .669)) == "settings"
-                and button((.752, .817, .90, .876)) in {"dressing room", "oressing foom", "dressing foom"}):
+                and button((.752, .817, .90, .876)) in {"dressing room", "oressing foom", "dressing foom", "dressing foor"}):
             words = [row for row in words if row["text"].casefold() != "play" or abs(row["y"] - .535) > .02]
             words.append({"text": "Play", "x": .50, "y": .535})
     return words
