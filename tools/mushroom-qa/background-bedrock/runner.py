@@ -1,10 +1,12 @@
 """Run one background Bedrock gameplay case on Dad's Beast WSL."""
 
+from contextlib import closing
 from datetime import datetime, timezone
 import fcntl
 import json
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -80,6 +82,41 @@ def pending_incident(home, bundle):
     return None, {}
 
 
+def pending_scenario(home, bundle):
+    db_path = home.parent / "multiverse" / "audit.sqlite3"
+    try:
+        with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+            rows = db.execute("SELECT id,meta FROM records WHERE kind='qa-assignment' "
+                              "AND platform=? ORDER BY at,id", (LABEL,)).fetchall()
+    except sqlite3.Error:
+        return None, {}
+
+    requests = home / "scenario-runs"
+    for key, metadata in rows:
+        if not re.fullmatch(r"[a-f0-9]{24}", key):
+            continue
+        selection = json.loads(metadata).get("selection", {})
+        adapter = selection.get("launch")
+        if not isinstance(adapter, str) or not adapter.startswith("background-bedrock:"):
+            continue
+        case = adapter.removeprefix("background-bedrock:")
+        seed = selection.get("seed")
+        if case not in dict(CASES) or type(seed) is not int or not 0 <= seed < 1_000_000_000:
+            continue
+        path = requests / (key + ".json")
+        request = read_json(path)
+        if request.get("finished"):
+            continue
+        run = request.get("run")
+        if (isinstance(run, str) and re.fullmatch(r"bedrock-server-[\dTZ]+", run)
+                and (home / "evidence" / run / "result.json").is_file()):
+            write_json(path, dict(request, finished=True))
+            continue
+        requests.mkdir(exist_ok=True)
+        return path, {"scenario_id": selection["scenario"], "case": case, "seed": seed, "bundle_sha256": bundle}
+    return None, {}
+
+
 def tick(home):
     state_path = home / "status.json"
     rotation_path = home / "rotation.json"
@@ -101,18 +138,22 @@ def tick(home):
     seed = (119 + index) % 1_000_000_000
     bundle = read_json(home / "config.json")["bundle_sha256"]
     request_path, request = pending_incident(home, bundle)
+    reference = {"incident_id": request_path.stem} if request_path else {}
+    if request_path is None:
+        request_path, request = pending_scenario(home, bundle)
+        if request_path:
+            reference = {"assignment_id": request_path.stem, "scenario_id": request["scenario_id"]}
     if request_path:
         case, seed = request["case"], request["seed"]
         title = dict(CASES)[case]
     run = datetime.now(timezone.utc).strftime("bedrock-server-%Y%m%dT%H%M%S%fZ")
     directory = home / "evidence" / run
     directory.mkdir(parents=True)
-    incident = {"incident_id": request_path.stem} if request_path else {}
     if request_path:
         write_json(request_path, dict(request, run=run))
     log = directory / "server.log"
     publish("running", "Simulated players are exercising a disposable Bedrock Dedicated Server world.",
-            run=run, scenario=title, **incident)
+            run=run, scenario=title, **reference)
     try:
         code = run_remote(home, bundle, case, seed, log)
         output = log.read_text(errors="replace")
@@ -136,7 +177,7 @@ def tick(home):
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         status, reason = "blocked", f"Background Bedrock worker could not finish ({type(error).__name__})."
     result = publish(status, reason, run=run, scenario=title,
-                     platform=LABEL, case=case, seed=seed, bundle_sha256=bundle, **incident)
+                     platform=LABEL, case=case, seed=seed, bundle_sha256=bundle, **reference)
     write_json(directory / "result.json", result)
     if request_path:
         write_json(request_path, dict(request, run=run, finished=True))

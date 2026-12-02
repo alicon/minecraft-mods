@@ -1,9 +1,11 @@
+import json
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from runner import read_json, tick, verified_play, write_json
+from runner import LABEL, read_json, tick, verified_play, write_json
 
 PROOF = '''MUSHROOM_PLAY_BUILD {"case":"owner-walk","seed":119}
 [server] MUSHROOM_PLAY_RESULT {"case":"owner-walk","round":0}
@@ -89,3 +91,30 @@ class BackgroundBedrockTest(unittest.TestCase):
             with patch("runner.run_remote", return_value=0) as regularly_scheduled:
                 tick(home)
             self.assertEqual(regularly_scheduled.call_args.args[2:4], ("owner-walk", 119))
+
+    def test_directed_scenario_reads_multiverse_and_runs_once(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            home = root / "background-bedrock"
+            home.mkdir()
+            database = root / "multiverse"
+            database.mkdir()
+            key = "a" * 24
+            selection = {"scenario": "companion-feed", "launch": "background-bedrock:survival-feed", "seed": 14721}
+            with sqlite3.connect(database / "audit.sqlite3") as db:
+                db.execute("CREATE TABLE records (id,meta,kind,platform,at)")
+                db.execute("INSERT INTO records VALUES (?,?,?,?,?)",
+                           (key, json.dumps({"selection": selection}), "qa-assignment", LABEL, "today"))
+            write_json(home / "config.json", {"bundle_sha256": "a" * 64})
+
+            def replay(_home, _bundle, case, seed, log):
+                log.write_text(PROOF.replace("owner-walk", case).replace("119", str(seed)))
+                return 0
+
+            with patch("runner.run_remote", side_effect=replay) as worker:
+                tick(home)
+                self.assertEqual(worker.call_args.args[2:4], ("survival-feed", 14721))
+                result = read_json(home / "status.json")
+                self.assertEqual((result.get("status"), result.get("assignment_id")), ("passed", key))
+                tick(home)
+                self.assertEqual(worker.call_args.args[2:4], ("owner-walk", 119))
