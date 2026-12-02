@@ -1606,7 +1606,13 @@ def main():
         win_rev = win.get("latest_revision") or ""
         managed = managed_feeding_request() if not dispatch_paused else None
         side_plan = windows_side_quest_plan(cfg, win_target)
-        side_live = len(win.get("side_quests") or [])
+        side_quests = win.get("side_quests") or []
+        side_live = len(side_quests)
+        # A side quest worker rebuilding its next disposable world already owns
+        # its slot. Only the initial warmup is a new worker admission.
+        side_warmups = sum(not run["playing"] and bool((run.get("progress") or {}).get("passed"))
+                           for run in side_quests)
+        win_admission_starting = win.get("starting_count", 0) - side_warmups
         side_target = side_plan["slots"] if side_plan else 0
         main_live = win_in_flight - side_live
         main_target = win_target - side_target
@@ -1622,10 +1628,10 @@ def main():
             and win_rev
             and win["free_gib"] >= win_min_free
             and win["commit_headroom_gib"] >= win_min_commit
-            and win["starting_count"] < win_max_starting
+            and win_admission_starting < win_max_starting
             and win_in_flight < win_target
         ):
-            slots = min(win_max_per_tick, win_target - win_in_flight, win_max_starting - win["starting_count"])
+            slots = min(win_max_per_tick, win_target - win_in_flight, win_max_starting - win_admission_starting)
             mem_slots = max(0, int(min(win["free_gib"] - win_min_free,
                                        win["commit_headroom_gib"] - win_min_commit) // 2.2))
             slots = min(slots, mem_slots)

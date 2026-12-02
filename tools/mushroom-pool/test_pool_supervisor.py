@@ -54,6 +54,26 @@ class PoolSupervisorTest(unittest.TestCase):
         self.assertEqual(yield_run.call_args_list[0], yield_run.call_args_list[1])
         self.assertTrue(ledger["windows_side_quest_yield"][campaign["worker"]]["acknowledged"])
 
+    def test_warm_side_quest_workers_do_not_block_a_new_slot(self):
+        plan = {"revision": "a" * 40, "sha256": "b" * 64, "slots": 4, "seed": 14723,
+                "stages": ["feeding"], "seeds": [14723]}
+        win = {"free_gib": 12, "commit_headroom_gib": 16, "latest_revision": "20feb65",
+               "active_count": 2, "starting_count": 3, "next_port": 28900,
+               "side_quests": [{"playing": False, "progress": {"passed": 1}}] * 3}
+        cfg = {"windows_target_active": 6, "windows_max_starting": 3, "windows_side_quests": plan}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(pool, BEAST_DIR=root, LOCK_PATH=root / "lock", STATE_PATH=root / "state",
+                                HISTORY_PATH=root / "ledger"), \
+                    patch.object(pool, "inspect_and_reap_mac", return_value={}), \
+                    patch.object(pool, "inspect_and_reap_windows", return_value=win), \
+                    patch.object(pool, "load_config", return_value=cfg), \
+                    patch.object(pool, "refresh_windows_checkpoint"), \
+                    patch.object(pool, "spawn_windows_client", return_value={}) as spawn, redirect_stdout(io.StringIO()):
+                pool.main()
+                spawn.assert_called_once_with("a" * 40, "rules", 28900, 14723,
+                                              feeding_snapshot="b" * 64, managed_feeding=True, side_quests=plan)
+
     def test_mac_supervisor_leaves_an_independent_native_replay_running(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
