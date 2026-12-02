@@ -57,7 +57,7 @@ class RunnerTest(unittest.TestCase):
             with self.assertRaisesRegex(runner.Blocked, "different world"):
                 runner.reset_world(directory / "good.mcworld", world)
 
-    def test_only_exact_world_label_can_be_clicked(self):
+    def test_world_title_does_not_match_a_copy(self):
         row = lambda text: {"text": text, "x": 0.2, "y": 0.2}
         frame = [row("Worlds (16)"), row("Mushroom Mac QA - Copy"), row("Mushroom Mac QA")]
         self.assertTrue(runner.worlds_menu(frame))
@@ -78,6 +78,78 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(status["status"], "blocked")
             self.assertIn("Accessibility", status["reason"])
 
+    def test_world_alias_requires_unique_fixture_prefix_on_disk(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            session = runner.Session(home, {"worlds": folder, "profile_directory": folder})
+            session.world.mkdir()
+            (session.world / "levelname.txt").write_text(runner.TITLE)
+            frame = [{"text": "F Worlds (17>", "x": .18, "y": .17},
+                     {"text": "Mushroom Mac OA", "x": .42, "y": .67},
+                     {"text": "Mushroom Mac DA", "x": .42, "y": .67}]
+            self.assertEqual(session.fixture_row(frame), frame[1])
+            neighbor = home / "other"
+            neighbor.mkdir()
+            (neighbor / "levelname.txt").write_text("Mushroom Mac QA Copy")
+            self.assertIsNone(session.fixture_row(frame))
+            frame[1]["text"] = runner.TITLE
+            self.assertIsNone(session.fixture_row(frame))
+
+    def test_world_is_never_opened_without_visible_focus(self):
+        session = runner.Session(Path("/example"), {"worlds": "/example", "profile_directory": "/example"})
+        tile = {"text": runner.TITLE, "x": .42, "y": .59, "selected": False}
+        with patch.object(session, "frame", return_value=[tile]), patch.object(session, "attached", return_value=set()), \
+                patch.object(session, "fixture_row", return_value=tile), patch.object(session, "ui") as keyboard:
+            with self.assertRaisesRegex(runner.Blocked, "could not verify focus"):
+                session.enter()
+        self.assertNotIn(("key", "enter"), [call.args for call in keyboard.call_args_list])
+
+    def test_native_capture_and_ocr_are_independently_bounded(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            session = runner.Session(home, {"worlds": folder, "profile_directory": folder})
+            session.out = home
+            with patch.object(session, "ui") as capture, patch("runner.executable", return_value="[]") as ocr:
+                self.assertEqual(session.frame(), [])
+                capture.assert_called_once_with("capture", home / "latest.jpg")
+                self.assertEqual(ocr.call_args.kwargs["timeout"], 8)
+
+    def test_dispatch_is_independent_of_desktop_input(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            runner.write_json(home / "config.json", {
+                "worlds": tmp, "profile_directory": tmp, "fixture": str(home / "unused"),
+                "fixture_sha256": "fixture", "client": "Retail test client",
+            })
+            with patch("runner.executable", return_value="true true") as executable, \
+                    patch("runner.stage_world"), patch.object(runner.Session, "exercise", return_value={}) as exercise:
+                runner.tick(home)
+            exercise.assert_called_once()
+            self.assertEqual([args.args[-1] for args in executable.call_args_list], ["permissions"])
+            self.assertEqual(runner.read_json(home / "status.json")["status"], "passed")
+
+    def test_background_input_yields_when_a_different_save_is_open(self):
+        session = runner.Session(Path("/example"), {"worlds": "/example", "profile_directory": "/example"})
+        session.pid = 1234
+        with patch.object(session, "attached", return_value={Path("/example/personal")}), \
+                patch("runner.executable") as send:
+            with self.assertRaisesRegex(runner.Blocked, "different world"):
+                session.ui("key", "w")
+        send.assert_not_called()
+
+    def test_operator_world_wait_does_not_back_off_future_attempts(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            runner.write_json(home / "config.json", {
+                "worlds": tmp, "profile_directory": tmp, "fixture": str(home / "unused"),
+            })
+            with patch("runner.executable", return_value="true true"), patch("runner.stage_world"), \
+                    patch.object(runner.Session, "exercise", side_effect=runner.OtherWorldOpen):
+                runner.tick(home)
+            self.assertIn("Another Bedrock world is open", runner.read_json(home / "status.json")["reason"])
+            self.assertFalse((home / "rotation.json").exists())
+            self.assertFalse(list((home / "evidence").iterdir()))
+
     def test_unchanged_or_mismatched_position_cannot_pass(self):
         fixture = {"worlds": "/example", "profile_directory": "/example", "fixture": "/example/fixture.mcworld"}
         for reopened, failure in (((1, 2, 3), "did not change"), ((9, 2, 3), "differed"),
@@ -86,7 +158,8 @@ class RunnerTest(unittest.TestCase):
                     patch.object(runner.Session, "connect"), patch.object(runner.Session, "frame", return_value=[
                         {"text": "Worlds (1)", "x": 0.1, "y": 0.2}]), \
                     patch.object(runner.Session, "attached", return_value=set()), \
-                    patch.object(runner.Session, "ui"), patch.object(runner.Session, "publish"), \
+                    patch.object(runner.Session, "in_fixture", side_effect=[False, False, True, True, True, True]), \
+                    patch.object(runner.Session, "ui") as ui, patch.object(runner.Session, "publish"), \
                     patch.object(runner.Session, "enter", side_effect=[(1, 2, 3), reopened]), \
                     patch.object(runner.Session, "read_fixture", return_value=[
                         {"text": "Position: 1, 2, 3" if reopened == (1, 2, 3) else "Position: 5, 2, 3"},
@@ -98,6 +171,7 @@ class RunnerTest(unittest.TestCase):
                 else:
                     self.assertEqual(session.exercise()["reopened_position"], (5, 2, 3))
                     self.assertEqual(save.call_count, 2)
+                    self.assertNotIn("activate", [entry.args[0] for entry in ui.call_args_list])
 
 
 if __name__ == "__main__":

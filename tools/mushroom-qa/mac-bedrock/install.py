@@ -3,12 +3,16 @@
 
 import argparse
 import hashlib
+import io
+import json
 import os
 from pathlib import Path
 import plistlib
 import shutil
 import subprocess
 import tempfile
+from urllib.request import urlopen
+from zipfile import ZipFile
 from xml.etree import ElementTree
 
 from runner import FOLDER, read_json, stage_world, write_json
@@ -45,6 +49,55 @@ def install_app(source, home):
         stamp.write_text(digest)
 
 
+def install_ocr(home):
+    wheels = (
+        ("tesserocr", "2.10.0", "d18df246d9421aa472d3d45057a7533f860b5e8af81db842a518b52c24b92c85"),
+        ("cysignals", "1.12.5", "ea8988f1b6b9eaff7a30e47593e9856b1888fe881b1e10c9c3158ba3ea3c23d3"),
+        ("Pillow", "11.3.0", "7aee118e30a4cf54fdd873bd3a29de51e29105ab11f9aad8c32123f58c8f8081"),
+    )
+    stamp = home / "ocr-dependencies"
+    versions = "\n".join(f"{name}=={version}" for name, version, _ in wheels)
+    if stamp.is_file() and stamp.read_text() == versions:
+        return
+    with tempfile.TemporaryDirectory(dir=home) as scratch:
+        staging = Path(scratch)
+        for name, version, expected in wheels:
+            with urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=15) as response:
+                files = json.load(response)["urls"]
+            artifact = next(item for item in files if item["digests"]["sha256"] == expected)
+            with urlopen(artifact["url"], timeout=30) as response:
+                payload = response.read()
+            if hashlib.sha256(payload).hexdigest() != expected:
+                raise ValueError(f"{name} did not match its pinned wheel digest.")
+            with ZipFile(io.BytesIO(payload)) as archive:
+                archive.extractall(staging / "ocr-vendor")
+        with urlopen("https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata",
+                     timeout=20) as response:
+            model = response.read()
+        if hashlib.sha256(model).hexdigest() != "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2":
+            raise ValueError("The English model did not match its pinned digest.")
+        (staging / "tessdata").mkdir()
+        (staging / "tessdata/eng.traineddata").write_bytes(model)
+        for name in ("ocr-vendor", "tessdata"):
+            shutil.copytree(staging / name, home / name, dirs_exist_ok=True)
+    stamp.write_text(versions)
+
+
+def install_input(source, home, zig):
+    destination = home / "mushroom-input.exe"
+    stamp = home / "input-source-sha256"
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    if destination.is_file() and stamp.is_file() and stamp.read_text() == digest:
+        return
+    if not zig:
+        raise SystemExit("Pass --zig /path/to/zig to build the Windows keyboard helper (Zig 0.15.2 tested).")
+    with tempfile.TemporaryDirectory(dir=home) as directory:
+        executable = Path(directory) / destination.name
+        run(zig, "cc", "-target", "x86_64-windows-gnu", "-O2", source, "-o", executable, "-luser32", "-lkernel32")
+        os.replace(executable, destination)
+    stamp.write_text(digest)
+
+
 def install():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--worlds", required=True, type=Path, help="Minecraft Worlds directory for the intended Blockintosh profile")
@@ -52,6 +105,8 @@ def install():
     parser.add_argument("--game", required=True, type=Path, help="Pinned installed Blockintosh retail build")
     parser.add_argument("--profile-name", required=True, help="Profile label displayed in Blockintosh")
     parser.add_argument("--build-label", required=True, help="Build version displayed in Blockintosh")
+    parser.add_argument("--zig", default=shutil.which("zig"), help="Zig compiler for the Windows keyboard helper")
+    parser.add_argument("--inventory-key", choices=("c", "e"), default="c", help="Inventory binding for the QA keyboard layout")
     args = parser.parse_args()
     qa = Path.home() / "Library/Application Support/MushroomQA"
     profiles = qa.parent / "BedrockOnMacOS/profiles"
@@ -75,10 +130,13 @@ def install():
     write_json(home / "config.json", {"worlds": str(worlds), "profile_directory": str(profiles / profile),
                "game_directory": str(game),
                "fixture": str(fixture), "fixture_sha256": digest, "client": f"Minecraft for Windows {version} via Blockintosh",
-               "profile_name": args.profile_name, "build_label": args.build_label})
+               "profile_name": args.profile_name, "build_label": args.build_label, "inventory_key": args.inventory_key})
     source = Path(__file__).resolve().parent
+    install_input(source / "input.c", home, args.zig)
+    install_ocr(home)
     install_app(source / "Window.swift", home)
-    shutil.copyfile(source / "runner.py", home / "runner.py")
+    for name in ("runner.py", "ocr.py"):
+        shutil.copyfile(source / name, home / name)
     agents = Path.home() / "Library/LaunchAgents"
     plist = agents / (LABEL + ".plist")
     plist.write_bytes(plistlib.dumps({
