@@ -1304,15 +1304,19 @@ for item in sys.stdin:
     def test_causeway_waits_for_the_deferred_fixture_heading(self):
         initial = {"tick": 8901, "position": {"x": 15.5, "z": 268.5}, "rotation": {"y": 0},
                    "dog": "-8589934590", "playerDry": True, "dogDry": True}
-        aligned = {**initial, "tick": 8911, "rotation": {"y": -90}}
-        sample = Mock(side_effect=[initial, aligned])
-        self.assertEqual(sample_causeway_start(sample), (aligned, "west"))
-        self.assertEqual(sample.call_args_list, [call(), call(8901)])
+        unaligned_ticks = range(8901, 9061, 10)
+        unaligned = [{**initial, "tick": tick} for tick in unaligned_ticks]
+        aligned = {**initial, "tick": 9061, "rotation": {"y": -90}}
+        sample = Mock(side_effect=[*unaligned, aligned])
+        with patch("lane_lan.time.monotonic", side_effect=[step / 2 for step in range(17)]):
+            self.assertEqual(sample_causeway_start(sample), (aligned, "west"))
+        self.assertEqual(sample.call_args_list, [call(), *(call(tick) for tick in unaligned_ticks)])
 
-        sample = Mock(side_effect=[{**initial, "tick": tick} for tick in (8901, 8911, 8921, 8931)])
-        with self.assertRaisesRegex(Blocked, "did not stage the reviewed dry path"):
-            sample_causeway_start(sample)
-        self.assertEqual(sample.call_args_list, [call(), call(8901), call(8911), call(8921)])
+        sample = Mock(side_effect=unaligned[:2])
+        with patch("lane_lan.time.monotonic", side_effect=[0, 0, 18]):
+            with self.assertRaisesRegex(Blocked, "did not stage the reviewed dry path"):
+                sample_causeway_start(sample)
+        self.assertEqual(sample.call_args_list, [call(), call(8901)])
 
     def test_lan_server_only_accepts_the_scheduler_run_id_shape(self):
         script = Path(__file__).with_name("lane_server.sh")

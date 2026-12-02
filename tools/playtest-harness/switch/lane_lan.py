@@ -443,10 +443,9 @@ def starting_bank(state):
 
 def sample_causeway_start(sample):
     state = sample()
-    # The first sample can precede the fixture's deferred turn toward the span.
-    for _ in range(3):
-        if causeway_heading_ready(state):
-            break
+    # Retail clients have taken over eight seconds to report the fixture's turn.
+    heading_deadline = time.monotonic() + 18
+    while not causeway_heading_ready(state) and time.monotonic() < heading_deadline:
         state = sample(state["tick"])
     return state, starting_bank(state)
 
