@@ -10,8 +10,14 @@ $env:MUSHROOM_EXPEDITION_POLICY = 'rules'
 $env:MUSHROOM_EXPEDITION_SPAWN_RADIUS = '0'
 $env:MUSHROOM_EXPEDITION_CHECKPOINTS = '0'
 $env:MUSHROOM_EXPEDITION_TIMING = '1'
+$env:MUSHROOM_EXPEDITION_CLIENT_STARTUP_LOCK = Join-Path $qa 'side-quest-native-client-startup.lock'
 Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue
 
+$bridge = Join-Path $qa 'mc-agent-mcp-stay-pose-dev.jar'
+$bridgeHash = '8b48bfd000951d7d8603fc5be044d6d961ebb894469c0feb0f977966eb68c44b'
+if (!(Test-Path -LiteralPath $bridge) -or (Get-FileHash -LiteralPath $bridge -Algorithm SHA256).Hash -ne $bridgeHash) {
+    throw 'The pinned side quest bridge must report both sitting and sleeping poses.'
+}
 $sharedGradleHome = if ($env:GRADLE_USER_HOME) { $env:GRADLE_USER_HOME } else { Join-Path $env:USERPROFILE '.gradle' }
 $privateGradleHome = Join-Path $PSScriptRoot 'side-quest-gradle'
 # Give Loom and Gradle generated artifacts a single writer. Seed dependency
@@ -29,7 +35,6 @@ $nativeOption = '-Dorg.lwjgl.system.SharedLibraryExtractPath="{0}"' -f $privateN
 $env:JAVA_TOOL_OPTIONS = "$($env:JAVA_TOOL_OPTIONS) $nativeOption".Trim()
 
 $nativeLauncher = Join-Path $work 'scripts\run-mushroom-java-survival.ps1'
-$bridge = Join-Path $qa 'mc-agent-mcp-3285f04-sleep-dev.jar'
 $statusPath = Join-Path $PSScriptRoot 'side-quest-status.json'
 $historyPath = Join-Path $PSScriptRoot 'side-quest-history.jsonl'
 $stopPath = Join-Path $PSScriptRoot 'stop-side-quests'
@@ -54,6 +59,7 @@ function Publish-SideQuestStatus($state) {
         active_seconds = $timing.active_seconds; elapsed_seconds = $timing.elapsed_seconds
         target_seconds = $quest.target_seconds; avg_solve_seconds = $quest.avg_solve_seconds
         avg_play_session_seconds = $quest.avg_play_session_seconds; solve_samples = $quest.solve_samples
+        bridge_sha256 = $bridgeHash; serialized_startup = $true
     }
     $temp = "$statusPath.pending"
     [IO.File]::WriteAllText($temp, ($receipt | ConvertTo-Json -Depth 4 -Compress))
@@ -174,7 +180,11 @@ try {
         }
 
         if (!$report) { $report = Get-CurrentSideQuestReport $started }
-        $outcome = if ($timedOut) { 'timeout' } elseif ($child.ExitCode -eq 0 -and $report) { 'passed' } else { 'failed' }
+        $clientStartup = if ($report) {
+            $eventPath = Join-Path $report.FullName 'client-startup-lock'
+            if ([IO.File]::Exists($eventPath)) { [IO.File]::ReadAllText($eventPath) }
+        }
+        $outcome = if ($timedOut) { 'timeout' } elseif ($child.ExitCode -eq 0 -and $clientStartup) { 'passed' } else { 'failed' }
         if ($report -and !(Test-Path -LiteralPath (Join-Path $report.FullName 'side-quest-scenario.json'))) {
             [IO.File]::WriteAllText((Join-Path $report.FullName 'side-quest-scenario.json'), $scenario)
         }
@@ -184,6 +194,7 @@ try {
             run = $report.Name; exit_code = $child.ExitCode
             scenario_id = $quest.id; scenario_label = $scenarioLabel; revision = $revision
             elapsed_seconds = $timing.elapsed_seconds; active_seconds = $timing.active_seconds
+            native_startup_at = $clientStartup; bridge_sha256 = $bridgeHash
         }
         $line = $lastResult | ConvertTo-Json -Compress
         [IO.File]::AppendAllText($historyPath, $line + "`n")

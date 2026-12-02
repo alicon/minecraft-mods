@@ -1,4 +1,9 @@
+import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.time.Instant
+import java.util.concurrent.TimeUnit
 import groovy.json.JsonOutput
 
 ext {
@@ -73,6 +78,37 @@ if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie
 	tasks.named('runClientGameTest') {
 		systemProperty 'mushroom.expedition.survivalTest', 'true'
 		systemProperty 'fabric.addMods', agentJar.absolutePath
+		def startupLock = providers.environmentVariable('MUSHROOM_EXPEDITION_CLIENT_STARTUP_LOCK').getOrNull()
+		if (startupLock != null) {
+			def statusFile = providers.environmentVariable('MUSHROOM_EXPEDITION_STATUS').getOrNull()
+			if (statusFile == null || !Path.of(startupLock).isAbsolute() || !Path.of(statusFile).isAbsolute()) {
+				throw new GradleException('Side quest startup needs absolute lock and run status paths')
+			}
+			doFirst {
+				def ready = Path.of(statusFile)
+				if (Files.exists(ready)) throw new GradleException('Side quest startup requires a fresh run status')
+				def channel = FileChannel.open(Path.of(startupLock), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+				try {
+					long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(8)
+					while (channel.tryLock() == null) {
+						if (System.nanoTime() >= deadline) throw new GradleException('Side quest client startup lock timed out')
+						Thread.sleep(250)
+					}
+					Files.writeString(ready.resolveSibling('client-startup-lock'), Instant.now().toString())
+					// Dependencies can build in parallel. Only the native client launch waits for the previous world to be ready.
+					Thread.startDaemon('mushroom-client-startup-lock') {
+						try {
+							while (!Files.exists(ready)) Thread.sleep(250)
+						} finally {
+							channel.close()
+						}
+					}
+				} catch (Throwable failure) {
+					channel.close()
+					throw failure
+				}
+			}
+		}
 		def port = providers.environmentVariable('MUSHROOM_EXPEDITION_BRIDGE_PORT').getOrNull()
 		if (port != null) {
 			if (!port.isInteger() || port.toInteger() < 1024 || port.toInteger() > 65535) {
