@@ -870,6 +870,39 @@ test('the starter bed can use two solid tiles covered in snow layers', async () 
   assert.deepEqual(await placeBeside(action, bed), foot);
 });
 
+test('gravel placement requires a server block before the miner reuses the material', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const gravel = 'minecraft:gravel';
+  const pos = [2, 64, 0];
+  for (const { persisted, acknowledged } of [
+    { persisted: false, acknowledged: true },
+    { persisted: true, acknowledged: true },
+    { persisted: true, acknowledged: false },
+  ]) {
+    let carried = 2;
+    let placements = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [{ id: gravel, slot: 3, count: carried }] };
+        case 'select_slot': return { mainHand: { id: gravel } };
+        case 'observe': return { position: { x: 0.5, y: 64, z: 0.5 }, onGround: true };
+        case 'get_blocks':
+          return { cells: args.size[0] === 1 ? (persisted ? [cell(...pos, 'gravel')] : []) : [cell(2, 63, 0)] };
+        case 'place_block':
+          assert.deepEqual(args.pos, pos);
+          placements++;
+          carried--;
+          return { placed: acknowledged, blockAtPos: gravel };
+        case 'get_entities': return { entities: [] };
+        default: assert.fail(name);
+      }
+    };
+    if (persisted) assert.deepEqual(await placeBeside(action, gravel), pos);
+    else await assert.rejects(placeBeside(action, gravel), /without leaving a confirmed block/);
+    assert.equal(placements, 1);
+  }
+});
+
 test('a wool scout takes a checked canopy descent before walking farther along the leaves', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const terrain = [

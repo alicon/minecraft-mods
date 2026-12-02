@@ -1061,7 +1061,9 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
 
 export async function placeBeside(action, item, { avoidColumns = [], required = true } = {}) {
   const table = item === 'minecraft:crafting_table';
+  const gravel = item === 'minecraft:gravel';
   await hold(action, item);
+  const before = gravel ? count(await action('get_inventory'), item) : 0;
   let player = await action('observe');
   if (table && player.inWater) {
     // Drops can take the player off a bank just before setting up the table.
@@ -1083,17 +1085,19 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       await setTimeout(175);
     }
     const result = await action('place_block', { pos });
-    if (!result?.placed || result.blockAtPos !== item) continue;
-    if (!bed && !table) return pos;
-    // The integrated server can remove a client-predicted placement on the next tick.
+    if ((!result?.placed || result.blockAtPos !== item) && !gravel) continue;
+    if (!bed && !table && !gravel) return pos;
+    // The server can remove a predicted placement or start a falling block on the next tick.
     await setTimeout(300);
     const placed = await action('get_blocks', { center: pos, size: bed ? [3, 1, 3] : [1, 1, 1], format: 'json' });
     if (bed ? hasPlacedBed(placed.cells, pos, item) : placed?.cells?.some(block => block.b === item)) return pos;
 
     const { entities } = await action('get_entities', { type: 'item', radius: 8 });
-    const dropped = entities.find(entity => entity.item?.id === item);
+    const dropped = entities.find(entity => entity.item?.id === item && (!gravel
+      || entity.pos?.every((value, axis) => Math.abs(value - pos[axis] - 0.5) <= 1.5)));
     if (dropped) await action('go_to', { entityId: dropped.id, stopDistance: 0.3, maxTicks: 45 });
-    if (!count(await action('get_inventory'), item)) {
+    const remaining = count(await action('get_inventory'), item);
+    if (!remaining || (gravel && remaining < before)) {
       if (!required && table) return undefined;
       throw new Error(`Native placement consumed the ${item} without leaving a confirmed block at ${pos}`);
     }
