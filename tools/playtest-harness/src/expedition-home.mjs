@@ -61,6 +61,7 @@ const POLAR_BEAR_CLEARANCE = 18;
 const GOLDEN_CARROT = 'minecraft:golden_carrot';
 const BREAD = 'minecraft:bread';
 const MELON_SLICE = 'minecraft:melon_slice';
+const SHELTER_PROVISION_RADIUS = 16;
 const SWEET_BERRIES = 'minecraft:sweet_berries';
 const RAW_FISH = ['minecraft:cod', 'minecraft:salmon'];
 const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, 'minecraft:apple', SWEET_BERRIES, MELON_SLICE];
@@ -1588,10 +1589,11 @@ async function openForageFence(action, player, animal, reason, attempts) {
   return true;
 }
 
-async function foragePlants(action, player, visited, rejectedSteps, attempted, { stayNearby, keepCompanion }) {
+async function foragePlants(action, player, visited, rejectedSteps, attempted, { stayNearby, keepCompanion, shelterEntrance }) {
   if (player.dimension !== 'minecraft:overworld' || !safeCompanionWait(player)) return false;
   const here = feet(player);
-  const volume = await action('get_blocks', { center: here, size: [25, 11, 25], format: 'json' });
+  const width = shelterEntrance ? 2 * SHELTER_PROVISION_RADIUS + 1 : 25;
+  const volume = await action('get_blocks', { center: here, size: [width, 11, width], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
   const plants = volume.cells.filter(({ b, x, y, z }) => b === 'minecraft:sweet_berry_bush'
     || b === 'minecraft:melon' && (x !== here[0] || z !== here[2] || y !== here[1] - 1))
@@ -1599,14 +1601,17 @@ async function foragePlants(action, player, visited, rejectedSteps, attempted, {
       block: b,
       pos: [x, y, z], distance: Math.hypot(x + 0.5 - player.position.x, y - player.position.y, z + 0.5 - player.position.z),
     }))
-    .filter(({ pos, distance }) => distance <= (stayNearby ? 4 : 12) && !attempted.has(String(pos)))
+    .filter(({ pos, distance }) => !attempted.has(String(pos)) && (shelterEntrance
+      ? Math.hypot(...pos.map((coordinate, axis) => coordinate - shelterEntrance[axis])) <= SHELTER_PROVISION_RADIUS
+      : distance <= (stayNearby ? 4 : 12)))
     .sort((a, b) => a.distance - b.distance);
   const plant = plants[0];
   if (!plant) return false;
   if (plant.distance > 4) {
     visited.push(here);
+    const stayNear = shelterEntrance && { pos: shelterEntrance, distance: SHELTER_PROVISION_RADIUS };
     if (await stepOut(action, player, visited, plant.pos, 'surface', rejectedSteps, undefined, undefined,
-      22, { volume })) return true;
+      22, { volume, stayNear })) return true;
     attempted.add(String(plant.pos));
     return false;
   }
@@ -1622,7 +1627,7 @@ async function foragePlants(action, player, visited, rejectedSteps, attempted, {
 }
 
 async function seekExpeditionFood(action, player, visited, rejectedSteps, attempts, toward, sighting,
-  { stayNearby, keepCompanion } = {}) {
+  { stayNearby, keepCompanion, shelterEntrance } = {}) {
   const nearby = await action('get_entities', { radius: 32, max: 96 });
   const mealDrops = nearby?.entities.filter(entity => DOG_FOOD.includes(entity.item?.id) && !attempts.drops.has(entity.id));
   const heightGap = entity => entity.pos[1] - player.position.y;
@@ -1649,7 +1654,7 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
     .sort((a, b) => a.distance - b.distance + 2 * (Math.abs(heightGap(a)) - Math.abs(heightGap(b))))[0];
   let animal = reachableAnimal(nearby?.entities);
   if (!animal && !looseMeal && await foragePlants(action, player, visited, rejectedSteps, attempts.plants,
-    { stayNearby, keepCompanion })) return;
+    { stayNearby, keepCompanion, shelterEntrance })) return;
   if (!stayNearby && !looseMeal && !animal && (sighting || visited.length % 4 === 0)) {
     const scouting = await action('get_entities', { radius: 64, max: 128 });
     animal = reachableAnimal(scouting?.entities);
@@ -1978,6 +1983,20 @@ export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
   return { table, bed: bedPos };
 }
 
+async function forageBesideShelter(action, entrance) {
+  const visited = [];
+  const rejected = new Set();
+  const attempts = forageAttempts();
+  const canForage = player => safeCompanionWait(player) && player.timeOfDay < 10_500
+    && Math.hypot(...feet(player).map((coordinate, axis) => coordinate - entrance[axis])) <= SHELTER_PROVISION_RADIUS;
+  for (let step = 0; step < 8; step++) {
+    if (dogMealCount(await action('get_inventory')) >= 2) return;
+    const player = await action('observe');
+    if (!canForage(player) || await seekExpeditionFood(action, player, visited, rejected, attempts, undefined, undefined,
+      { stayNearby: async () => canForage(await action('observe')), shelterEntrance: entrance }) === false) return;
+  }
+}
+
 export async function prepareShelteredCamp(action, craft, camp, { reportScouting } = {}) {
   const player = await action('observe');
   if (!player?.onGround || player.inWater || player.dead || player.health < 14 || player.timeOfDay >= 9000
@@ -1992,18 +2011,13 @@ export async function prepareShelteredCamp(action, craft, camp, { reportScouting
   if (!await leaveShelter(action, camp)) return;
   try {
     await reportScouting?.('Use daylight to collect food and stone near the shelter.');
-    if (needFood) {
-      const nearby = await action('get_entities', { radius: 9, max: 48 });
-      const food = nearby?.entities.find(entity => (BACKUP_MEAT[entity.type] || entity.type === 'minecraft:sheep')
-        && entity.distance <= 5 && Math.abs(entity.pos[1] - entrance[1]) <= 2);
-      if (food) await hunt(action, food, item => item === (BACKUP_MEAT[food.type] ?? MUTTON));
-    }
     if (canMakeStoneKit) {
       camp.table ??= await placeBeside(action, 'minecraft:crafting_table', {
         avoidColumns: [bed, door, entrance, inside], required: false,
       });
       if (camp.table) await earnStoneKit(action, craft, camp, { beforeNight: true, surfaceOnly: true, returnPoint: entrance });
     }
+    if (needFood) await forageBesideShelter(action, entrance);
   } finally {
     const visited = [];
     const rejected = new Set();

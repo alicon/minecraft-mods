@@ -2202,6 +2202,51 @@ test('a sheltered camp uses early daylight to craft supplies outside and closes 
   assert.deepEqual(events, []);
 });
 
+test('a village camp harvests a nearby crop before bedtime and returns through its door', async () => {
+  const { prepareShelteredCamp } = await import('./expedition-home.mjs');
+  const inside = [0, 64, 0];
+  const camp = { bed: [-1, 64, 0], door: [1, 64, 0], entrance: [2, 64, 0] };
+  const melon = [8, 64, 0];
+  const slices = 'minecraft:melon_slice';
+  const floor = Array.from({ length: 10 }, (_, x) => cell(x, 63, 0));
+  const drop = { id: 21, item: { id: slices }, pos: [8.5, 64, 0.5], distance: 1 };
+  let at = inside;
+  let open = false;
+  let aimed;
+  let harvested = false;
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20, timeOfDay: 6000,
+          position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
+          crosshair: aimed && { pos: aimed, block: 'minecraft:melon' } };
+      case 'get_inventory': return { slots: collected ? [{ id: slices, count: 4 }] : [] };
+      case 'get_entities': return { entities: harvested && !collected ? [drop] : [] };
+      case 'get_blocks': return { cells: harvested ? floor : [...floor, cell(...melon, 'melon')] };
+      case 'go_to':
+        if (!open) return { arrived: false };
+        if (args.entityId === drop.id) collected = true;
+        else at = args.pos;
+        return { arrived: true, position: at };
+      case 'look': aimed = args.at; return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, melon);
+        harvested = true;
+        return { broken: true };
+      case 'interact_block':
+        assert.deepEqual(args.pos, camp.door);
+        open = !open;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  await prepareShelteredCamp(action, () => assert.fail('There is no workbench'), camp);
+  assert.ok(harvested && collected);
+  assert.deepEqual(at, inside);
+  assert.equal(open, false);
+});
+
 test('a stocked camp stays beside the bed instead of starting another timber trip before adoption', async () => {
   const { adoptAtNight } = await import('./expedition-home.mjs');
   const bed = [-268, 66, -148];
