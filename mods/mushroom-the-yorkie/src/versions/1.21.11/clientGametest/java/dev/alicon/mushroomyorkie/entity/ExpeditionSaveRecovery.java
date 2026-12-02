@@ -26,7 +26,7 @@ import net.minecraft.world.level.block.Blocks;
 
 record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, JsonObject camp,
 		JsonObject ironProgress, JsonObject reunion, JsonObject provision, JsonObject campaign, JsonObject inventory,
-		ChunkPos dogChunk, JsonObject continuation) {
+		ChunkPos dogChunk, JsonObject continuation, Long lastDogMealAt) {
 	static ExpeditionSaveRecovery fromManifest(Path status, String stage) {
 		String manifest = System.getenv("MUSHROOM_EXPEDITION_RESTORE_MANIFEST");
 		if (manifest == null) return null;
@@ -75,7 +75,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 				provision == null ? UUID.fromString(json.get("dog").getAsString()) : null,
 				json.getAsJsonObject("camp"), json.getAsJsonObject("ironProgress"), json.getAsJsonObject("reunion"), provision,
 				json.getAsJsonObject("campaign"), json.getAsJsonObject("inventory"), dogChunk,
-				json.getAsJsonObject("continuation"));
+				json.getAsJsonObject("continuation"), json.has("lastDogMealAt") ? json.get("lastDogMealAt").getAsLong() : null);
 	}
 
 	TestSingleplayerContext openCopy(TestWorldBuilder builder) throws IOException {
@@ -145,6 +145,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			checkpoint.addProperty("dog", dog.toString());
 			checkpoint.add("camp", camp);
 			if (ironProgress != null) checkpoint.add("ironProgress", ironProgress);
+			if (lastDogMealAt != null) checkpoint.addProperty("lastDogMealAt", lastDogMealAt);
 		}
 		Files.writeString(status.resolveSibling("restored-checkpoint.json"), checkpoint.toString());
 	}
@@ -230,6 +231,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 					|| player.getInventory().countItem(ModItems.FIELD_GUIDE) == 0
 					|| !level.getBlockState(position("bed")).is(BlockTags.BEDS)
 					|| !level.getBlockState(position("table")).is(Blocks.CRAFTING_TABLE)
+					|| lastDogMealAt != null && (lastDogMealAt < 0 || lastDogMealAt > overworld.getGameTime())
 					|| !(level.getEntity(dog) instanceof MushroomYorkieEntity mushroom)
 					|| !mushroom.isAlive() || !mushroom.isTame() || !mushroom.isOwnedBy(player)) {
 				throw new AssertionError("The archived Survival save did not reopen with its original owner, camp, stone kit, and living Mushroom");

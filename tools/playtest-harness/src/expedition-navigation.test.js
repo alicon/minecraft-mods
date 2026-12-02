@@ -4971,6 +4971,21 @@ test('a regroup that finally reaches the quarry stairs can finish the descent', 
   }
 });
 
+test('a healthy Mushroom does not send quarry play back to the same empty food search', async () => {
+  const { quarryMealRetryAllowed } = await import('./expedition-home.mjs');
+  const deferred = { x: 1426, z: -2070, retryAt: 31_600 };
+  const player = { position: { x: 1426, y: 68, z: -2068 }, gameTime: 32_000 };
+  const dog = { health: 18 };
+  const empty = { slots: [] };
+  assert.equal(quarryMealRetryAllowed(player, dog, empty, deferred), false);
+  const freshGround = { ...player, position: { x: 1438, y: 69, z: -2068 } };
+  assert.equal(quarryMealRetryAllowed(freshGround, dog, empty, deferred), true);
+  assert.equal(quarryMealRetryAllowed({ ...freshGround, gameTime: 31_000 }, dog, empty, deferred), false);
+  assert.equal(quarryMealRetryAllowed(player, { health: 10 }, empty, deferred), true);
+  const meal = { slots: [{ id: 'minecraft:cooked_beef', count: 1 }] };
+  assert.equal(quarryMealRetryAllowed(player, dog, meal, deferred), true);
+});
+
 test('a safe regroup keeps closing on the original dog after the first walking budget', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', pos: [76.5, 64, 0.5], health: 9 };

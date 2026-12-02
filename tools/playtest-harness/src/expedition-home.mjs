@@ -1984,6 +1984,12 @@ export function quarryMealNeedsCamp(owner, dog, { fieldWork = false } = {}) {
   return owner.timeOfDay >= 10_500 && !safeField;
 }
 
+export function quarryMealRetryAllowed(player, dog, inventory, deferred) {
+  if (!deferred || dog?.health < 12 || dog?.recentlyHurt || dogMealCount(inventory) > 0) return true;
+  const { x, z } = player.position;
+  return player.gameTime >= deferred.retryAt && Math.hypot(x - deferred.x, z - deferred.z) >= 12;
+}
+
 export async function prepareQuarryCareMeal(action, companionForage, alreadyFed, campBed) {
   if (dogMealCount(await action('get_inventory')) > 0) return;
   const { companionUuid } = companionForage;
@@ -4286,7 +4292,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     }
     if (policy.checkCompanion && player.gameTime >= nextCompanionCheck) {
       nextCompanionCheck = player.gameTime + 40;
-      const dogStatus = await policy.checkCompanion(player, !stairs.length);
+      const dogStatus = await policy.checkCompanion(player, !stairs.length, inventory);
       if (dogStatus === 'regrouped') continue;
       if (dogStatus === 'care') {
         const quarryEntrance = stairs[0];

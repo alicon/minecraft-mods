@@ -1,7 +1,10 @@
 function Get-EarnedCampChoices($root) {
     $choices = @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
         Where-Object Name -match '^expedition-survival\.win-\d{8}-\d{6}-[a-f0-9]{8}$' |
-        Sort-Object Name -Descending |
+        Sort-Object @{Expression={
+            $stamp = Get-Item -LiteralPath (Join-Path $_.FullName 'last-allocated') -ErrorAction SilentlyContinue
+            if ($stamp) { $stamp.LastWriteTimeUtc.Ticks } else { 0L }
+        }}, @{Expression='Name';Descending=$true} |
         Select-Object -First 12 |
         ForEach-Object {
             $manifest = Join-Path $_.FullName 'restore.json'
@@ -47,6 +50,9 @@ function Save-EarnedSideQuestCamp($root, $work, $report, $seed) {
             source = (Join-Path $target 'world'); source_run = $report.Name; seed = [string]$seed
             owner = $ready.Matches[0].Groups[2].Value; dog = $checkpoint.dog; camp = $checkpoint.camp
         }
+        if ($checkpoint.fedDog -eq $true -and $null -ne $checkpoint.lastDogMealAt -and $checkpoint.lastDogMealAt -ge 0) {
+            $manifest.lastDogMealAt = [long]$checkpoint.lastDogMealAt
+        }
         [IO.File]::WriteAllText((Join-Path $pending 'restore.json'), ($manifest | ConvertTo-Json -Depth 8 -Compress))
         [IO.Directory]::Move($pending, $target)
     } finally {
@@ -69,5 +75,6 @@ function Copy-EarnedCampForTrip($root, $work, $quest) {
     $manifest.source = $world
     $path = Join-Path $target 'restore.json'
     [IO.File]::WriteAllText($path, ($manifest | ConvertTo-Json -Depth 8 -Compress))
+    [IO.File]::WriteAllText((Join-Path $source 'last-allocated'), [DateTime]::UtcNow.ToString('o'))
     return $path
 }

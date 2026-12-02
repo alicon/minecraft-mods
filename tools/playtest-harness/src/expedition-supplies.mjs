@@ -9,7 +9,8 @@ import {
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
   descendExpeditionCanopy, ensurePlanks, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
-  placeBeside, placeCampWorkbench, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, quarryMealNeedsCamp, recoverDroppedLoadout,
+  placeBeside, placeCampWorkbench, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
+  quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, sleepOnOverworldRoute, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery,
   usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
@@ -1159,6 +1160,11 @@ async function playExpedition(start, stage, continued) {
     assert.ok(blockPosition(restored.camp?.bed) && blockPosition(restored.camp?.table));
     checkpoint = { owner: start.name, gameTime: start.gameTime, bridgeFingerprint, stage, phase: 'iron',
       camp: restored.camp, dog: restored.dog, fedDog: false };
+    if (restored.lastDogMealAt !== undefined) {
+      assert.ok(Number.isInteger(restored.lastDogMealAt) && restored.lastDogMealAt >= 0
+        && restored.lastDogMealAt <= start.gameTime, 'Invalid archived companion meal time');
+      Object.assign(checkpoint, { lastDogMealAt: restored.lastDogMealAt, fedDog: true });
+    }
     if (restored.ironProgress) {
       const { quarry, quarryLanding, lastDogMealAt, returningAfterCare, careReturnTrail, reenterQuarry } = restored.ironProgress;
       assert.ok(Number.isInteger(lastDogMealAt) && lastDogMealAt >= 0 && lastDogMealAt <= start.gameTime,
@@ -1447,7 +1453,7 @@ async function playExpedition(start, stage, continued) {
     let lastCompanionPosition;
     let reunionStairs = [...(checkpoint.quarry ?? [])];
     if (checkpoint.quarryLanding) reunionStairs.push(checkpoint.quarryLanding);
-    let retryDogMealAt = 0;
+    let deferredDogMeal;
     let lastCheckedRetreat = 0;
     const regroup = async () => {
       const trail = companionRegroupTrail(await recentActions(), checkpoint.dog);
@@ -1506,7 +1512,7 @@ async function playExpedition(start, stage, continued) {
       if (recalled) stationedAtQuarryEntrance = false;
       return recalled;
     };
-    policy.checkCompanion = async (player, canRegroup) => {
+    policy.checkCompanion = async (player, canRegroup, inventory) => {
       const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 32 });
       const dog = dogs?.entities.find(entity => entity.uuid === checkpoint.dog);
       if (dog?.health > 0) lastCompanionPosition = dog.pos;
@@ -1526,7 +1532,7 @@ async function playExpedition(start, stage, continued) {
       }
       const mealInterval = dog?.sitting ? DOG_MEAL_INTERVAL * 2 : DOG_MEAL_INTERVAL;
       const mealDue = player.gameTime - (checkpoint.lastDogMealAt ?? checkpoint.gameTime) >= mealInterval;
-      const canRetryMeal = dog?.health < 12 || player.gameTime >= retryDogMealAt;
+      const canRetryMeal = quarryMealRetryAllowed(player, dog, inventory, deferredDogMeal);
       if (dog?.health > 0 && (dog.health <= 8 || (mealDue && canRetryMeal))) return 'care';
       return null;
     };
@@ -1586,7 +1592,8 @@ async function playExpedition(start, stage, continued) {
         }
         const retryAt = mealOutcome;
         if (retryAt !== undefined) {
-          retryDogMealAt = retryAt;
+          const { x, z } = (await action('observe')).position;
+          deferredDogMeal = { x, z, retryAt };
           console.log(JSON.stringify({ at: new Date().toISOString(), action: 'quarry_dog_meal_deferred', dog: checkpoint.dog, retryAt }));
           await narrate('Decision', 'No food turned up nearby. Mushroom is safe, so I’ll try again after we move on.');
           return 'deferred';
@@ -1611,7 +1618,7 @@ async function playExpedition(start, stage, continued) {
       checkpoint.fedDog = true;
       const afterMeal = await action('observe');
       checkpoint.lastDogMealAt = afterMeal.gameTime;
-      retryDogMealAt = 0;
+      deferredDogMeal = undefined;
       const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 24 });
       const dog = dogs?.entities.find(entity => entity.uuid === checkpoint.dog);
       const returnToCamp = quarryMealNeedsCamp(afterMeal, dog, { fieldWork: full });
