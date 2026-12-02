@@ -78,6 +78,16 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(status["status"], "blocked")
             self.assertIn("Accessibility", status["reason"])
 
+    def test_native_capture_and_ocr_are_independently_bounded(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            session = runner.Session(home, {"worlds": folder, "profile_directory": folder})
+            session.out = home
+            with patch.object(session, "ui") as capture, patch("runner.executable", return_value="[]") as ocr:
+                self.assertEqual(session.frame(), [])
+                capture.assert_called_once_with("capture", home / "latest.jpg")
+                self.assertEqual(ocr.call_args.kwargs["timeout"], 8)
+
     def test_dispatch_is_independent_of_desktop_input(self):
         with TemporaryDirectory() as tmp:
             home = Path(tmp)

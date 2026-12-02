@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import struct
+import sys
 import subprocess
 import tempfile
 import time
@@ -76,7 +77,7 @@ def exact_label(frame, text):
 
 
 def worlds_menu(frame):
-    return any(re.fullmatch(r"Worlds(?:\s*\(\d+\))?", word["text"].strip(), re.I)
+    return any(re.search(r"\bWorlds(?:\s*\(\d+\))?$", word["text"].strip(), re.I)
                and word["y"] < 0.3 for word in frame)
 
 
@@ -159,11 +160,15 @@ class Session:
         return executable(self.bin, mode, str(self.pid), *map(str, args))
 
     def frame(self, proof=None):
+        path = self.out / ((proof or "latest") + ".jpg")
         try:
-            data = self.ui("read", *((self.out / (proof + ".jpg"),) if proof else ()))
+            self.ui("capture", path)
         except subprocess.TimeoutExpired as error:
-            raise Blocked("The native Minecraft window did not return a capture and text check in time.") from error
-        return json.loads(data)
+            raise Blocked("The retail Minecraft window capture did not return in time.") from error
+        try:
+            return json.loads(executable(sys.executable, str(self.home / "ocr.py"), str(path), timeout=8))
+        except subprocess.TimeoutExpired as error:
+            raise Blocked("The Minecraft image was captured, but text recognition timed out.") from error
 
     def click(self, word):
         self.ui("click", word["x"], word["y"])

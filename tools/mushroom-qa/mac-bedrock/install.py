@@ -3,12 +3,16 @@
 
 import argparse
 import hashlib
+import io
+import json
 import os
 from pathlib import Path
 import plistlib
 import shutil
 import subprocess
 import tempfile
+from urllib.request import urlopen
+from zipfile import ZipFile
 from xml.etree import ElementTree
 
 from runner import FOLDER, read_json, stage_world, write_json
@@ -45,6 +49,40 @@ def install_app(source, home):
         stamp.write_text(digest)
 
 
+def install_ocr(home):
+    wheels = (
+        ("tesserocr", "2.10.0", "d18df246d9421aa472d3d45057a7533f860b5e8af81db842a518b52c24b92c85"),
+        ("cysignals", "1.12.5", "ea8988f1b6b9eaff7a30e47593e9856b1888fe881b1e10c9c3158ba3ea3c23d3"),
+        ("Pillow", "11.3.0", "7aee118e30a4cf54fdd873bd3a29de51e29105ab11f9aad8c32123f58c8f8081"),
+    )
+    stamp = home / "ocr-dependencies"
+    versions = "\n".join(f"{name}=={version}" for name, version, _ in wheels)
+    if stamp.is_file() and stamp.read_text() == versions:
+        return
+    with tempfile.TemporaryDirectory(dir=home) as scratch:
+        staging = Path(scratch)
+        for name, version, expected in wheels:
+            with urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=15) as response:
+                files = json.load(response)["urls"]
+            artifact = next(item for item in files if item["digests"]["sha256"] == expected)
+            with urlopen(artifact["url"], timeout=30) as response:
+                payload = response.read()
+            if hashlib.sha256(payload).hexdigest() != expected:
+                raise ValueError(f"{name} did not match its pinned wheel digest.")
+            with ZipFile(io.BytesIO(payload)) as archive:
+                archive.extractall(staging / "ocr-vendor")
+        with urlopen("https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata",
+                     timeout=20) as response:
+            model = response.read()
+        if hashlib.sha256(model).hexdigest() != "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2":
+            raise ValueError("The English model did not match its pinned digest.")
+        (staging / "tessdata").mkdir()
+        (staging / "tessdata/eng.traineddata").write_bytes(model)
+        for name in ("ocr-vendor", "tessdata"):
+            shutil.copytree(staging / name, home / name, dirs_exist_ok=True)
+    stamp.write_text(versions)
+
+
 def install():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--worlds", required=True, type=Path, help="Minecraft Worlds directory for the intended Blockintosh profile")
@@ -77,8 +115,10 @@ def install():
                "fixture": str(fixture), "fixture_sha256": digest, "client": f"Minecraft for Windows {version} via Blockintosh",
                "profile_name": args.profile_name, "build_label": args.build_label})
     source = Path(__file__).resolve().parent
+    install_ocr(home)
     install_app(source / "Window.swift", home)
-    shutil.copyfile(source / "runner.py", home / "runner.py")
+    for name in ("runner.py", "ocr.py"):
+        shutil.copyfile(source / name, home / name)
     agents = Path.home() / "Library/LaunchAgents"
     plist = agents / (LABEL + ".plist")
     plist.write_bytes(plistlib.dumps({

@@ -1,13 +1,6 @@
 import AppKit
 import ApplicationServices
 import ScreenCaptureKit
-import Vision
-
-struct Word: Encodable {
-    let text: String
-    let x: Double
-    let y: Double
-}
 
 @main @MainActor struct BedrockWindow {
     static func isForeground(_ pid: pid_t) -> Bool {
@@ -52,30 +45,20 @@ struct Word: Encodable {
         }
         guard possible.count == 1, let window = possible.first else { throw Failure("One visible Minecraft window is required.") }
         switch args[0] {
-        case "read":
+        case "capture":
+            guard args.count == 3 else { throw Failure("Missing capture output path.") }
             let config = SCStreamConfiguration()
-            config.width = Int(window.frame.width)
-            config.height = Int(window.frame.height)
+            let scale = min(2.0, 2400.0 / window.frame.width)
+            config.width = Int(window.frame.width * scale)
+            config.height = Int(window.frame.height * scale)
             config.showsCursor = false
             config.ignoreShadowsSingleWindow = true
             let frame = try await SCScreenshotManager.captureImage(
                 contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config)
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.usesCPUOnly = true
-            request.usesLanguageCorrection = false
-            request.recognitionLanguages = ["en-US"]
-            try VNImageRequestHandler(cgImage: frame).perform([request])
-            if args.count == 3 {
-                guard let data = NSBitmapImageRep(cgImage: frame).representation(using: .jpeg, properties: [.compressionFactor: 0.65])
-                else { throw Failure("Could not encode the Minecraft evidence image.") }
-                try data.write(to: URL(fileURLWithPath: args[2]), options: .atomic)
-            }
-            let words = (request.results ?? []).compactMap { row -> Word? in
-                guard let text = row.topCandidates(1).first?.string else { return nil }
-                return Word(text: text, x: row.boundingBox.midX, y: 1 - row.boundingBox.midY)
-            }
-            FileHandle.standardOutput.write(try JSONEncoder().encode(words))
+            guard let data = NSBitmapImageRep(cgImage: frame).representation(
+                using: .jpeg, properties: [.compressionFactor: 0.88]
+            ) else { throw Failure("Could not encode the Minecraft evidence image.") }
+            try data.write(to: URL(fileURLWithPath: args[2]), options: .atomic)
         case "click", "key":
             guard !isForeground(pid) else {
                 throw Failure("The retail client is in the foreground. Waiting for it to return to the background.")
@@ -122,19 +105,26 @@ struct Word: Encodable {
             entries(root).filter { (attribute($0, key) as? String) == value }
         }
         let launchHelp = "Launch the selected Minecraft build"
-        if controls(kAXHelpAttribute, launchHelp).isEmpty {
+        var switchedToPlay = false
+        for _ in 0..<14 {
+            if !controls(kAXHelpAttribute, launchHelp).isEmpty { break }
             let nav = controls(kAXIdentifierAttribute, "gamecontroller")
-            guard nav.count == 1, AXUIElementPerformAction(nav[0], kAXPressAction as CFString) == .success else {
-                throw Failure("Blockintosh's Play view is unavailable.")
+            if !switchedToPlay, nav.count == 1 {
+                switchedToPlay = AXUIElementPerformAction(nav[0], kAXPressAction as CFString) == .success
             }
-            try await Task.sleep(for: .milliseconds(750))
+            try await Task.sleep(for: .milliseconds(500))
         }
-        let profileMenu = entries(root).contains {
-            (attribute($0, kAXRoleAttribute) as? String) == "AXPopUpButton" &&
-            (attribute($0, kAXValueAttribute) as? String) == profile
+        let profileMenu = entries(root).filter { row in
+            let role = attribute(row, kAXRoleAttribute) as? String ?? ""
+            let id = attribute(row, kAXIdentifierAttribute) as? String ?? ""
+            return (["AXPopUpButton", "AXMenuButton"].contains(role) || (role == "AXButton" && id == "chevron.down"))
+                && [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute].contains { key in
+                    (attribute(row, key) as? String) == profile
+                }
         }
         let selected = controls(kAXTitleAttribute, "Selected profile")
-        let correctProfile = profileMenu || (selected.count == 1 && (attribute(selected[0], kAXValueAttribute) as? String) == profile)
+        let correctProfile = profileMenu.count == 1
+            || (selected.count == 1 && (attribute(selected[0], kAXValueAttribute) as? String) == profile)
         let shownBuild = "selected build[ ,\\n]+" + NSRegularExpression.escapedPattern(for: build) + "(?:[ ,\\n]|$)"
         let correctBuild = entries(root).contains { row in
             [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute].contains { key in
@@ -143,10 +133,11 @@ struct Word: Encodable {
             }
         }
         let buttons = controls(kAXHelpAttribute, launchHelp)
-        guard correctProfile, correctBuild, buttons.count == 1,
-              AXUIElementPerformAction(buttons[0], kAXPressAction as CFString) == .success else {
-            throw Failure("Select the configured QA profile and retail build in Blockintosh before retrying.")
-        }
+        guard buttons.count == 1 else { throw Failure("Blockintosh's Play view is unavailable.") }
+        guard correctProfile else { throw Failure("Blockintosh could not verify the configured QA profile.") }
+        guard correctBuild else { throw Failure("Blockintosh could not verify the configured retail build.") }
+        guard AXUIElementPerformAction(buttons[0], kAXPressAction as CFString) == .success
+        else { throw Failure("Blockintosh did not accept the Play action.") }
     }
 }
 
