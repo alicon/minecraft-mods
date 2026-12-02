@@ -11,6 +11,50 @@ test('a durable stone pickaxe can clear a one-bucket portal mold', async () => {
   assert.equal(hasPortalCastingSupplies(supplies({ ...stone, id: 'minecraft:wooden_pickaxe' })), false);
 });
 
+test('the dry bank mold clears low leaf litter when the center ray hits a form block behind it', async () => {
+  const { castPortalOnDryBank } = await import('./expedition-portal-cast.mjs');
+  const target = [62, 70, 44];
+  const leafLitter = 'minecraft:leaf_litter';
+  const player = { position: { x: 63.5, y: 70, z: 47.5 }, health: 20,
+    onGround: true, dimension: 'minecraft:overworld', inWorld: true };
+  const stone = { id: 'minecraft:andesite', count: 4 };
+  const finished = new Error('verified first placement');
+  let cover = leafLitter;
+  let lowAims = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_blocks':
+        assert.deepEqual(args.center, target);
+        return { cells: cover ? [{ b: cover }] : [] };
+      case 'look':
+        if (args.at) {
+          assert.deepEqual(args.at, target);
+          player.crosshair = { pos: [61, 70, 44], block: 'minecraft:andesite' };
+        } else {
+          assert.ok(Number.isFinite(args.yaw) && args.pitch > 20);
+          lowAims++;
+          player.crosshair = lowAims < 2 ? { pos: [62, 69, 44], block: 'minecraft:grass_block' }
+            : { pos: target, block: leafLitter };
+        }
+        return {};
+      case 'get_inventory': return { mainHand: stone, slots: [stone] };
+      case 'break_block':
+        assert.equal(lowAims, 2);
+        assert.deepEqual(args.pos, target);
+        cover = undefined;
+        return { broken: true };
+      case 'place_block':
+        assert.equal(cover, undefined);
+        assert.deepEqual(args.pos, target);
+        throw finished;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(castPortalOnDryBank(action, { origin: [64, 70, 46], front: [0, 1], path: [] }),
+    error => error === finished);
+});
+
 test('casting stops if the original companion leaves the dry stay', async () => {
   const { verifyCastingCampStay } = await import('./expedition-portal-cast.mjs');
   const stayAt = [163.25, 113, 167.25];

@@ -165,6 +165,23 @@ export async function walkToCastingTile(action, tile) {
   throw new Error(`Could not settle on the dry casting route at ${tile}: ${result?.reason ?? 'unsupported footing'}`);
 }
 
+async function clearCastingGroundCover(action, pos, cover) {
+  let removed = await breakVisible(action, pos);
+  // Thin cover can occupy just one corner. Check rays within the original
+  // cell and stop if the observed vegetation changes or a break is attempted.
+  for (const [xOffset, zOffset] of [[0.5, 0.5], [0.77, 0.77], [0.23, 0.23], [0.23, 0.77], [0.77, 0.23]]) {
+    if (removed || await observeBlock(action, pos) !== cover) break;
+    const { position } = await safeCastingPlayer(action);
+    const dx = pos[0] + xOffset - position.x;
+    const dz = pos[2] + zOffset - position.z;
+    const dy = pos[1] + 0.14 - position.y - 1.62;
+    removed = await breakVisible(action, pos, { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
+      pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI });
+  }
+  assert.ok(removed?.broken, `Could not clear ground cover at ${pos}`);
+  await waitForBlock(action, pos, 'minecraft:air');
+}
+
 async function clearCastingFormBlock(action, form, pos) {
   await safeCastingPlayer(action);
   const item = form.get(String(pos));
@@ -221,7 +238,7 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
     await safePlayer();
     const present = await observeBlock(action, pos);
     if (CASTING_GROUND_COVER.test(present)) {
-      assert.ok((await breakVisible(action, pos))?.broken, `Could not clear ground cover at ${pos}`);
+      await clearCastingGroundCover(action, pos, present);
     } else {
       assert.equal(present, 'minecraft:air', `The new casting form block is already occupied at ${pos}`);
     }
