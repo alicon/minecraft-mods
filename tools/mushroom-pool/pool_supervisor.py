@@ -413,6 +413,9 @@ def inspect_and_reap_mac(cfg):
                     "firstIronHome": bool(c.get("firstIronHome")),
                     "earnedIronPickaxe": bool(c.get("earnedIronPickaxe")) or "minecraft:iron_pickaxe" in item_ids,
                     "hasWaterBucket": bool(c.get("hasWaterBucket")) or "minecraft:water_bucket" in item_ids,
+                    "retainedBucketKit": bool({"minecraft:water_bucket", "minecraft:bucket"} & item_ids)
+                    and bool({"minecraft:stone_pickaxe", "minecraft:iron_pickaxe", "minecraft:diamond_pickaxe",
+                              "minecraft:netherite_pickaxe"} & item_ids),
                     "gameTime": int(c.get("gameTime") or 0),
                     "mtime": int(cp.stat().st_mtime),
                 })
@@ -714,6 +717,9 @@ foreach ($cp in $cpPaths) {{
                 firstIronHome = [bool]$c.firstIronHome
                 earnedIronPickaxe = ([bool]$c.earnedIronPickaxe -or $itemIds -contains 'minecraft:iron_pickaxe')
                 hasWaterBucket = ([bool]$c.hasWaterBucket -or $itemIds -contains 'minecraft:water_bucket')
+                retainedBucketKit = ($itemIds -contains 'minecraft:water_bucket' -or $itemIds -contains 'minecraft:bucket') -and
+                    ($itemIds -contains 'minecraft:stone_pickaxe' -or $itemIds -contains 'minecraft:iron_pickaxe' -or
+                     $itemIds -contains 'minecraft:diamond_pickaxe' -or $itemIds -contains 'minecraft:netherite_pickaxe')
                 gameTime = [long]$c.gameTime
                 mtime = [int][double]::Parse((Get-Date $cp.LastWriteTimeUtc -UFormat %s))
             }}
@@ -1012,7 +1018,8 @@ def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
     for cp in checkpoints:
         ms = milestone_for_campaign(cp)
         rank = MILESTONE_RANKS.get(ms, 0)
-        if rank <= 0:
+        # A milestone can remain recorded after this save lost its bucket or pick.
+        if rank <= 0 or (ms == "filled-bucket" and cp.get("retainedBucketKit") is False):
             continue
         max_rank_by_dog[cp["dog"]] = max(max_rank_by_dog.get(cp["dog"], 0), rank)
         key = (cp["dog"], ms)

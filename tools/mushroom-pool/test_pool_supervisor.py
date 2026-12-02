@@ -606,6 +606,14 @@ class PoolSupervisorTest(unittest.TestCase):
         self.assertEqual(pool.select_frontier_checkpoint([advanced], ledger, 3, "build-b")[0]["milestone"],
                          "portal-site")
 
+    def test_completed_milestone_without_its_saved_kit_is_not_resumed_as_ready(self):
+        stale = {"dog": "dog", "seed": "55", "phase": "iron", "earnedIronPickaxe": True,
+                 "hasWaterBucket": True, "retainedBucketKit": False, "dir": "stale", "mtime": 10}
+        usable = {**stale, "retainedBucketKit": True, "dir": "usable", "mtime": 1}
+        self.assertEqual(pool.milestone_for_campaign(stale), "filled-bucket")
+        self.assertEqual(pool.select_frontier_checkpoint([stale], {}, 3, "rev"), (None, 0))
+        self.assertEqual(pool.select_frontier_checkpoint([stale, usable], {}, 3, "rev")[0]["dir"], "usable")
+
     def test_restore_tactic_index_does_not_reset_on_build_change(self):
         bucket = {"dog": "original", "seed": "55", "phase": "iron", "earnedIronPickaxe": True,
                   "hasWaterBucket": True, "dir": "bucket", "mtime": 10}
