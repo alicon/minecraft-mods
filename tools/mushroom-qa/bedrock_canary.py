@@ -123,6 +123,13 @@ def recent_reports(lane):
     return [read_json(path) for path in reports[:24]]
 
 
+def regressions(lane, bundle):
+    return {result['seed'] for result in recent_reports(lane)
+            if result.get('bundle_sha256') == bundle and result.get('case') == CASE
+            and type(result.get('seed')) is int and result.get('status') == 'failed'
+            and FAILURE in result.get('reason', '')}
+
+
 def advance(lane, config, record):
     digest = config.get('bundle_sha256')
     result = read_json(record)
@@ -149,10 +156,7 @@ def rollback_if_regressed(lane, config):
     baseline = canary.get('baseline', '')
     if canary.get('candidate') != active or not DIGEST.fullmatch(baseline):
         return False
-    failed_seeds = {result.get('seed') for result in recent_reports(lane)
-                    if result.get('bundle_sha256') == active and result.get('case') == CASE
-                    and result.get('status') == 'failed' and FAILURE in result.get('reason', '')}
-    if len(failed_seeds) < 2:
+    if len(regressions(lane, active)) < 2:
         return False
     receipt = canary.get('record', '')
     if not re.fullmatch(r'[a-z][a-z0-9-]{0,80}', receipt):
@@ -203,14 +207,18 @@ def choose_plan(home, directory, prior):
         return plan
     fallback = {'source': 'geometry', **DEFAULT_PLAN}
     write_json(path, fallback)
-    if prior.get('results', {}).get('candidate', {}).get('outcome') != 'reproduced':
+    seed = prior.get('seed')
+    if type(seed) is not int:
         return fallback
+    failed_wider_trial = prior.get('results', {}).get('candidate', {}).get('outcome') == 'reproduced'
+    tried = ('A prior approach from 1.8 blocks ahead with lateral offsets [1.2,-1.2,1.65] '
+             'still hit the bystander. ' if failed_wider_trial else
+             'The original lateral sidesteps exhausted their retry budget. ')
     prompt = (
         'Choose a bounded reposition policy for the disposable Minecraft Bedrock QA tester. '
-        f'The native guest-walk case on seed {prior.get("seed")} hit a seated bystander 0.32 blocks '
+        f'The native guest-walk case on seed {seed} hit a seated bystander 0.32 blocks '
         'in front of the intended dog. '
-        'The previous approach from 1.8 blocks ahead with lateral offsets [1.2,-1.2,1.65] still hit that dog '
-        'on the third step. There were zero rejected interactions. Test a wider angle while staying in reach. '
+        f'{tried}Test a wider angle while staying in reach. '
         'Return a JSON object only with ahead (0.65 to 1.05) and offsets (three signed numbers, absolute values '
         '1.45 to 2.1, first two opposite signs). The independent native evaluator will check the target '
         'and bystander health, lead ownership, and inventory. Do not change the checks.'
@@ -289,6 +297,7 @@ def tick(home):
     digest = config.get('bundle_sha256', '')
     if not DIGEST.fullmatch(digest):
         return
+    promoted = config.get('canary', {}).get('candidate') == digest
     directory = lane / 'canaries' / f'{VERSION}-{digest[:12]}'
     record = directory / 'result.json'
     snapshot = read_json(record)
@@ -297,11 +306,12 @@ def tick(home):
     previous = read_json(lane / 'canaries' / f'{PREVIOUS_VERSION}-{digest[:12]}' / 'result.json')
     if previous.get('baseline') == digest and previous.get('results', {}).get('baseline', {}).get('outcome') == 'reproduced':
         trigger = {'seed': previous['seed'], 'run': previous['trigger']}
-    trial_waiting = (prior not in ('withheld', 'rolled_back') and time.time() >= snapshot.get('retry_at', 0)
+    trial_waiting = (not promoted and prior not in ('withheld', 'rolled_back')
+                     and time.time() >= snapshot.get('retry_at', 0)
                      and (prior == 'verified' or bool(trigger)))
-    if not config.get('canary') and not trial_waiting:
+    if not trial_waiting and (not promoted or len(regressions(lane, digest)) < 2):
         return
-    plan = choose_plan(home, directory, previous) if trial_waiting and prior != 'verified' else None
+    plan = choose_plan(home, directory, previous or trigger) if trial_waiting and prior != 'verified' else None
     with (lane / 'runner.lock').open('a') as lease:
         until = time.monotonic() + 100
         while not (home / APPLICATION_PAUSE).exists() and not (lane / 'paused').exists():
@@ -314,7 +324,7 @@ def tick(home):
                 time.sleep(1)
         else:
             return
-        if read_json(config_file) != config or rollback_if_regressed(lane, config):
+        if read_json(config_file) != config or rollback_if_regressed(lane, config) or promoted:
             return
         snapshot = read_json(record)
         prior = snapshot.get('state')
