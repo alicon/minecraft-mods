@@ -6,6 +6,43 @@ import re
 import sys
 
 
+# Pixel signatures sampled at the QA profile's pinned resolution and GUI scale.
+# In particular, the diagonal in Bedrock's zero is often read as an eight.
+DIGITS = {
+    "01110 10001 10011 10101 11001 10001 01110 00000": "0",
+    "00100 01100 00100 00100 00100 00100 11111 00000": "1",
+    "01110 10001 00001 00110 01000 10001 11111 00000": "2",
+    "11111 10001 00001 00010 00100 00100 00100 00000": "7",
+    "01110 10001 10001 01110 10001 10001 01110 00000": "8",
+}
+
+
+def fixture_coordinates(grey):
+    """Read the pinned fixture's one/three/one-digit HUD when every cell matches."""
+    if grey.size != (2400, 1368):
+        return None
+
+    pixels = grey.load()
+
+    def glyph(x, width=5):
+        columns = [round(x + 4.8 * step) for step in range(width)]
+        return " ".join(
+            "".join("1" if pixels[column, row] >= 160 else "0" for column in columns)
+            for row in (302, 307, 312, 317, 321, 326, 330, 335)
+        )
+
+    if (glyph(17) != "11110 10001 11110 10000 10000 10000 10000 00000"
+            or glyph(199, 1) != "0 0 1 0 0 0 1 0"
+            or any(glyph(x, 1) != "0 0 0 0 0 0 1 1" for x in (257, 373))
+            or "1" in glyph(431, 2)):
+        return None
+
+    digits = [DIGITS.get(glyph(x)) for x in (229, 286, 315, 344, 402)]
+    if all(digits):
+        return f"position: {digits[0]}, {''.join(digits[1:4])}, {digits[4]}"
+    return None
+
+
 def has_outline(grey, row, top, bottom, half_width):
     x, y = row["x"], row["y"]
     columns = [round(grey.width * (x + half_width * step / 4)) for step in range(-4, 5)]
@@ -30,6 +67,9 @@ def read_frame(frame):
     with Image.open(frame) as source:
         rgb = source.convert("RGB")
     grey = rgb.convert("L")
+    coordinates = fixture_coordinates(grey)
+    if coordinates:
+        return [{"text": coordinates, "x": .09, "y": .23}]
     with PyTessBaseAPI(path=str(home / "tessdata"), lang="eng") as reader:
         # The native title has fixed relative button positions. Read it as
         # single lines so nearby UI and the mountain panorama cannot merge.

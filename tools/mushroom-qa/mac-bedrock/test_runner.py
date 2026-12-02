@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+from ocr import fixture_coordinates
 import runner
 
 
@@ -26,6 +27,45 @@ def make_fixture(path, *, valid=True):
 
 
 class RunnerTest(unittest.TestCase):
+    def test_pinned_hud_distinguishes_slashed_zero_from_eight(self):
+        class CroppedHud:
+            size = (2400, 1368)
+
+            def load(self):
+                return self.pixels
+
+        frame = CroppedHud()
+        # Brightness samples from the reopened fixture at (7, 221, 0).
+        samples = (
+            (17, "11110 10001 11110 10000 10000 10000 10000 00000"),
+            (199, "0 0 1 0 0 0 1 0"),
+            (229, "11111 10001 00001 00010 00100 00100 00100 00000"),
+            (257, "0 0 0 0 0 0 1 1"),
+            (286, "01110 10001 00001 00110 01000 10001 11111 00000"),
+            (315, "01110 10001 00001 00110 01000 10001 11111 00000"),
+            (344, "00100 01100 00100 00100 00100 00100 11111 00000"),
+            (373, "0 0 0 0 0 0 1 1"),
+            (402, "01110 10001 10011 10101 11001 10001 01110 00000"),
+            (431, "00 00 00 00 00 00 00 00"),
+        )
+        rows = (302, 307, 312, 317, 321, 326, 330, 335)
+
+        def cells(x, signature):
+            return {
+                (round(x + 4.8 * column), y): 240 if value == "1" else 30
+                for y, row in zip(rows, signature.split())
+                for column, value in enumerate(row)
+            }
+
+        frame.pixels = {}
+        for x, signature in samples:
+            frame.pixels.update(cells(x, signature))
+        self.assertEqual(runner.position([{"text": fixture_coordinates(frame)}]), (7, 221, 0))
+        frame.pixels.update(cells(402, "01110 10001 10001 01110 10001 10001 01110 00000"))
+        self.assertEqual(runner.position([{"text": fixture_coordinates(frame)}]), (7, 221, 8))
+        frame.pixels[(431, 302)] = 240
+        self.assertIsNone(fixture_coordinates(frame))
+
     def test_staging_preserves_other_worlds_and_starts_from_same_fixture(self):
         with TemporaryDirectory() as tmp:
             directory = Path(tmp)
