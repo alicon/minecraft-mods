@@ -28,6 +28,7 @@ REQUEST_LIMIT = 7200
 WINDOWS_LAUNCHERS = {
     'windows-feeding-launcher.ps1': 'scripts/run-mushroom-java-survival.ps1',
     'windows-feeding-runner.ps1': 'tools/mushroom-pool/run-native-qa.ps1',
+    feeding.ISOLATION_INIT_INSTALLED: feeding.ISOLATION_INIT,
 }
 
 

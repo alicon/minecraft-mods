@@ -48,23 +48,14 @@ Write-Output "Report: $run"
 $start = New-Item -ItemType File (Join-Path $run 'start')
 Set-Content -Encoding ascii (Join-Path $run 'source-build.txt') "Revision $env:MUSHROOM_EXPEDITION_REVISION, $env:COMPUTERNAME, Windows native client"
 $env:MUSHROOM_EXPEDITION_STATUS = Join-Path $run 'status'
+$feedingInit = ''
 if ($assisted) {
     Set-Content -Encoding ascii (Join-Path $run 'campaign-launch') @('mode=assisted', 'stage=assisted')
 } elseif ($env:MUSHROOM_EXPEDITION_STAGE -eq 'feeding') {
     Set-Content -Encoding ascii (Join-Path $run 'campaign-launch') @('mode=staged', 'stage=feeding')
     $profile = Join-Path $root 'tools\playtest-harness\fixtures\java-feeding-isolation.json'
     if (Test-Path -LiteralPath $profile) {
-        $config = Join-Path $root 'mods\mushroom-the-yorkie\build\run\clientGameTest\config\mushroom_yorkie.json'
-        New-Item -ItemType Directory -Path (Split-Path $config -Parent) -Force | Out-Null
-        $profileDigest = (Get-FileHash -LiteralPath $profile -Algorithm SHA256).Hash.ToLowerInvariant()
-        if (Test-Path -LiteralPath $config) {
-            if ((Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash -ne $profileDigest) {
-                throw 'Feeding qualification needs its own config directory.'
-            }
-        } else {
-            Copy-Item -LiteralPath $profile -Destination $config
-        }
-        Set-Content -Encoding ascii (Join-Path $run 'feeding-fixture-config') $profileDigest
+        $feedingInit = ' --init-script scripts/mushroom-feeding-config.init.gradle'
     }
     $bridgeDigest = (Get-FileHash -LiteralPath $bridge -Algorithm SHA256).Hash.ToLowerInvariant()
     Set-Content -Encoding ascii (Join-Path $run 'bridge-jar-sha256') $bridgeDigest
@@ -96,7 +87,7 @@ Set-Content -NoNewline -Encoding ascii $ownerFile $owner
 $key = $env:OPENROUTER_API_KEY
 Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue
 try {
-    $gradle = "gradlew.bat :mushroom-the-yorkie:runClientGameTest -Pclient_game_tests -Pyorkie_expedition_survival `"-Pyorkie_expedition_agent_jar=$bridge`" --no-daemon"
+    $gradle = "gradlew.bat :mushroom-the-yorkie:runClientGameTest -Pclient_game_tests -Pyorkie_expedition_survival `"-Pyorkie_expedition_agent_jar=$bridge`" --no-daemon$feedingInit"
     $client = Start-Process $env:ComSpec -ArgumentList '/d','/c',$gradle -WorkingDirectory $root `
         -RedirectStandardOutput (Join-Path $run 'game.log') -RedirectStandardError (Join-Path $run 'game-stderr.log') `
         -NoNewWindow -PassThru

@@ -84,8 +84,23 @@ class NativeFeedingTest(unittest.TestCase):
         receipt = report / 'feeding-fixture-config'
         receipt.write_text(digest + '\n')
         self.assertEqual(feeding.proof(report)['fixture_config_sha256'], digest)
+        self.assertNotIn('fixture_config_stage', feeding.proof(report))
+        receipt.write_text(f'gradle-v1 {digest}\n')
+        self.assertEqual(feeding.proof(report)['fixture_config_stage'], 'gradle-v1')
         receipt.write_text('unverified\n')
         self.assertIsNone(feeding.proof(report))
+
+    def test_pre_task_profile_failure_is_preserved_before_retry(self):
+        path = self.home / 'evaluation.json'
+        trial = {'fixture_config_sha256': FIXTURE, 'assertion': feeding.CHASE_MISSING}
+        old = {'state': 'withheld', 'trials': {'candidate': trial}, 'reason': 'failed'}
+        resumed = replay.retry_discarded_profile(path, old)
+        self.assertEqual((resumed['state'], resumed['trials']), ('queued', {}))
+        archived = path.with_name('pre-task-config-evaluation.json')
+        self.assertEqual(read_json(archived), old)
+        self.assertEqual(replay.retry_discarded_profile(path, old), resumed)
+        new = {**old, 'trials': {'candidate': {**trial, 'fixture_config_stage': 'gradle-v1'}}}
+        self.assertEqual(replay.retry_discarded_profile(path, new), new)
 
     def test_only_windows_post_release_reports_feed_new_incidents(self):
         report = self.report(f'AssertionError: {feeding.CHASE_MISSING}\nBUILD FAILED in 4s')

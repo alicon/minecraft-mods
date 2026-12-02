@@ -13,6 +13,8 @@ FIXTURE = ('mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/'
            'dev/alicon/mushroomyorkie/entity/ExpeditionFeedingClientScenario.java')
 RECIPE = 'java-feeding-v1'
 ISOLATION = 'tools/playtest-harness/fixtures/java-feeding-isolation.json'
+ISOLATION_INIT = 'scripts/mushroom-feeding-config.init.gradle'
+ISOLATION_INIT_INSTALLED = 'mushroom-feeding-config.init.gradle'
 SCENARIO = 'Recall and feed Mushroom at camp'
 CHASE_MISSING = 'Feeding fixture never observed Mushroom chasing the sheep'
 FAILED_ASSERTIONS = (
@@ -86,6 +88,9 @@ def proof(report, *, seed=None, revision=None, digest=None, code=None):
              'owner': ready[0][1], 'run': report.name}
     isolation = text(report / 'feeding-fixture-config', 100)
     if isolation:
+        if isolation.startswith('gradle-v1 '):
+            fixed['fixture_config_stage'] = 'gradle-v1'
+            isolation = isolation.removeprefix('gradle-v1 ')
         if not DIGEST.fullmatch(isolation):
             return None
         fixed['fixture_config_sha256'] = isolation
@@ -153,6 +158,7 @@ def run(home, checkout, output, revision, seed, lease):
     verdict = proof(report, seed=seed, revision=revision, digest=digest, code=code)
     profile = checkout / ISOLATION
     configured = isolation_digest(profile.read_bytes()) if profile.is_file() else None
-    if verdict and verdict.get('fixture_config_sha256') != configured:
+    if verdict and (verdict.get('fixture_config_sha256') != configured
+                    or configured and verdict.get('fixture_config_stage') != 'gradle-v1'):
         return None
     return dict(verdict, bridge_sha256=sha(jar.read_bytes()), exit_code=code) if verdict else None

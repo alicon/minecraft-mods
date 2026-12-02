@@ -125,6 +125,7 @@ def eligible(home, now):
 
 def run_variant(home, meta, proposal, job, stage, folder, lease, *, runner=feeding.run, guard_seed=None):
     launcher = (meta / 'native-java-launcher.sh').read_bytes()
+    setup = (meta / feeding.ISOLATION_INIT_INSTALLED).read_bytes()
     if launcher.count(b'$Format:%H$') != 1:
         raise ValueError('The installed native launcher lacks its revision marker')
     seed = job['seed'] if guard_seed is None else guard_seed
@@ -139,9 +140,11 @@ def run_variant(home, meta, proposal, job, stage, folder, lease, *, runner=feedi
         (checkout / 'gradlew').chmod(0o755)
         driver = checkout / 'scripts/run-mushroom-java-survival.sh'
         driver.write_bytes(launcher.replace(b'$Format:%H$', revision.encode(), 1))
+        (checkout / feeding.ISOLATION_INIT).write_bytes(setup)
         result = runner(home, checkout, folder, revision, seed, lease)
     if result:
-        result.update(launcher_sha256=feeding.sha(launcher), fixture_offsets=positions,
+        result.update(launcher_sha256=feeding.sha(launcher), fixture_setup_sha256=feeding.sha(setup),
+                      fixture_offsets=positions,
                       report=str(folder.relative_to(home)))
     return result
 
@@ -153,6 +156,7 @@ def qualified(job, stage, result):
     baseline = job['trials']['baseline']
     return (result['outcome'] == 'passed' and result['owner'] == baseline['owner']
             and result['bridge_sha256'] == baseline['bridge_sha256']
+            and result.get('fixture_setup_sha256') == baseline.get('fixture_setup_sha256')
             and result['launcher_sha256'] == baseline['launcher_sha256'])
 
 
@@ -194,7 +198,8 @@ def compare_windows(home, meta, proposal, job, path, now):
             source = job['trials'][stage]
             matches = (receipt.get('state') == 'verified'
                        and all(native.get(key) == source.get(key) for key in (
-                           'revision', 'seed', 'fixture_sha256', 'fixture_config_sha256'))
+                           'revision', 'seed', 'fixture_sha256', 'fixture_config_sha256',
+                           'fixture_config_stage'))
                        and native.get('bridge_sha256'))
             if stage == 'baseline':
                 matches = (matches and native.get('outcome') == 'failed' and native.get('failure_kind') == 'fixture'
@@ -400,10 +405,27 @@ def monitor_windows(home, meta, directory, now):
     write_json(path, job)
 
 
+def retry_discarded_profile(path, state):
+    """One retry for archived profiles staged before Loom cleaned the directory."""
+    previous = path.with_name('pre-task-config-evaluation.json')
+    trial = state.get('trials', {}).get('candidate', {})
+    if (state.get('state') != 'withheld' or trial.get('fixture_config_stage')
+            or not trial.get('fixture_config_sha256')
+            or trial.get('assertion') != feeding.CHASE_MISSING):
+        return state
+    if previous.exists():
+        if read_packet(previous) != state:
+            return state
+    else:
+        write_json(previous, state)
+    return {**state, 'state': 'queued', 'trials': {}, 'retry_at': 0, 'reason': None}
+
+
 def tick(home, now=None):
     now = time.time() if now is None else now
     meta = home / 'meta-supervisor'
-    if not eligible(home, now) or not (meta / 'native-java-launcher.sh').is_file():
+    if not eligible(home, now) or not all((meta / file).is_file() for file in (
+            'native-java-launcher.sh', feeding.ISOLATION_INIT_INSTALLED)):
         return
     directory = meta / 'native-evaluations'
     directory.mkdir(mode=0o700, exist_ok=True)
@@ -426,7 +448,10 @@ def tick(home, now=None):
                 if match is None:
                     continue
                 state = dict(match, state='queued', trials={})
-            if (not still_reviewed(artifact, state) or state['state'] in TERMINAL or state.get('retry_at', 0) > now):
+            if not still_reviewed(artifact, state):
+                continue
+            state = retry_discarded_profile(path, state)
+            if state['state'] in TERMINAL or state.get('retry_at', 0) > now:
                 continue
             root.mkdir(mode=0o700, exist_ok=True)
             pinned = root / proposal.name

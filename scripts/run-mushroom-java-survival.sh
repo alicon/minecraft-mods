@@ -91,21 +91,10 @@ if [ ! -f "$expedition_report/source-build.txt" ] && git rev-parse --is-inside-w
       tools/playtest-harness/src scripts/run-mushroom-java-survival.sh
   } > "$expedition_report/source-build.txt"
 fi
+set --
 if [ "$MUSHROOM_EXPEDITION_STAGE" = feeding ]; then
-  feeding_profile=tools/playtest-harness/fixtures/java-feeding-isolation.json
-  if [ -f "$feeding_profile" ]; then
-    feeding_config=mods/mushroom-the-yorkie/build/run/clientGameTest/config/mushroom_yorkie.json
-    mkdir -p "$(dirname "$feeding_config")"
-    if [ -e "$feeding_config" ]; then
-      if ! cmp -s "$feeding_profile" "$feeding_config"; then
-        echo 'Feeding qualification needs its own config directory.' >&2
-        exit 1
-      fi
-    else
-      cp "$feeding_profile" "$feeding_config"
-    fi
-    feeding_config_digest=$(shasum -a 256 "$feeding_config")
-    printf '%s\n' "${feeding_config_digest%% *}" > "$expedition_report/feeding-fixture-config"
+  if [ -f tools/playtest-harness/fixtures/java-feeding-isolation.json ]; then
+    set -- --init-script scripts/mushroom-feeding-config.init.gradle
   fi
   feeding_fixture=mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionFeedingClientScenario.java
   feeding_revision=
@@ -143,7 +132,7 @@ expedition_owner="launcher-$$"
 expedition_owner_file="$expedition_report/controller-owner"
 printf '%s' "$expedition_owner" > "$expedition_owner_file"
 ./gradlew :mushroom-the-yorkie:runClientGameTest -Pclient_game_tests -Pyorkie_expedition_survival \
-  "-Pyorkie_expedition_agent_jar=$expedition_jar" > "$expedition_report/game.log" 2>&1 &
+  "-Pyorkie_expedition_agent_jar=$expedition_jar" "$@" > "$expedition_report/game.log" 2>&1 &
 expedition_client=$!
 trap 'kill -TERM "$expedition_client" 2>/dev/null || true' INT TERM
 
