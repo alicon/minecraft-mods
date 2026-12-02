@@ -867,24 +867,25 @@ def main():
     initialize()
     errors = []
     with connect() as db:
-        import_preserved_campaigns(db)
+        with db:
+            import_preserved_campaigns(db)
         for path in reports():
             try:
-                import_report(db,path)
+                # Release the write lock between reports so live sampling can keep up.
+                with db:
+                    import_report(db, path)
             except (OSError, ValueError) as error:
                 errors.append(str(error))
-        db.execute("""UPDATE records SET kind='event' WHERE kind='rewind'
-                    AND title NOT IN ('Checkpoint reopened','Worker verified a checkpoint reopen')""")
-        import_gamedir_workspaces(db)
-        import_local_guidance(db)
-        import_recovery_receipts(db)
-        import_workers(db)
-        import_switch_reports(db)
-        import_mac_bedrock_reports(db)
-        import_background_scenario_reports(db)
-        import_lessons(db)
-        import_verified_fixes(db)
-        db.commit()
+        with db:
+            db.execute("""UPDATE records SET kind='event' WHERE kind='rewind'
+                        AND title NOT IN ('Checkpoint reopened','Worker verified a checkpoint reopen')""")
+        for operation in (
+            import_gamedir_workspaces, import_local_guidance, import_recovery_receipts,
+            import_workers, import_switch_reports, import_mac_bedrock_reports,
+            import_background_scenario_reports, import_lessons, import_verified_fixes,
+        ):
+            with db:
+                operation(db)
         if not args.local_only:
             for operation in (import_git,import_github):
                 try:
