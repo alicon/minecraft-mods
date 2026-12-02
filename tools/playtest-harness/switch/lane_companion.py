@@ -64,19 +64,26 @@ def use_on_mushroom(runner, before, sample, check_pause, effect):
                 return latest
         if latest["interactions"] > before["interactions"]:
             return latest  # Let the scenario evaluate the acknowledged effect.
-        if attempt or latest["aim"] == before["dog"] or not unchanged(latest):
+        if attempt or not unchanged(latest):
             break
 
-        # The original target moved off the crosshair. Reacquire it before
-        # retrying, and check again in case the first Use was delayed.
+        # Reacquire a moving target. When the target stayed aimed, fetch a
+        # new server tick anyway so a delayed first Use can still stop the retry.
         missed = latest
-        latest = aim_at_mushroom(runner, missed, sample, check_pause)
+        if latest["aim"] == before["dog"]:
+            latest = sample(latest["tick"])
+        if latest["interactions"] > before["interactions"]:
+            return latest
+        if not unchanged(latest):
+            break
+        latest = aim_at_mushroom(runner, latest, sample, check_pause)
         if latest["interactions"] > before["interactions"]:
             return latest
         if not unchanged(latest):
             break
         runner.report.setdefault("companion_use_retries", []).append(
-            {"missed_tick": missed["tick"], "reaimed_tick": latest["tick"]},
+            {"missed_tick": missed["tick"], "reaimed_tick": latest["tick"],
+             "aim_was_on_target": missed["aim"] == before["dog"]},
         )
     raise Blocked("The server did not receive the controller Use on Mushroom.")
 

@@ -160,6 +160,31 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(sample.call_args_list, [call(100), call(110)])
         self.assertEqual(runner.control.press.call_args_list, [call("use", duration=.14)] * 2)
 
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6, 10, 11])
+    @patch("lane_companion.aim_at_mushroom", side_effect=lambda _runner, state, *_: state)
+    def test_dropped_use_retries_when_aim_stays_on_the_original_dog(self, _aim, _clock):
+        before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 0,
+                  "held": "minecraft:cooked_beef", "food": 3, "dogHealth": 8, "sitting": False}
+        missed = {**before, "tick": 105}
+        fresh = {**before, "tick": 110}
+        healed = {**fresh, "tick": 115, "interactions": 1, "food": 2, "dogHealth": 12}
+        runner = Mock(report={})
+        sample = Mock(side_effect=[missed, fresh, healed])
+        self.assertEqual(use_on_mushroom(runner, before, sample, Mock(), lambda s: s["dogHealth"] == 12), healed)
+        self.assertEqual(sample.call_args_list, [call(100), call(105), call(110)])
+        self.assertEqual(runner.control.press.call_args_list, [call("use", duration=.14)] * 2)
+        self.assertTrue(runner.report["companion_use_retries"][0]["aim_was_on_target"])
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6])
+    def test_late_use_on_a_stable_target_prevents_a_second_press(self, _clock):
+        before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 0,
+                  "held": None, "food": 0, "dogHealth": 20, "sitting": False}
+        late = {**before, "tick": 110, "interactions": 1, "sitting": True}
+        runner = Mock(report={})
+        sample = Mock(side_effect=[{**before, "tick": 105}, late])
+        self.assertEqual(use_on_mushroom(runner, before, sample, Mock(), lambda s: s["sitting"]), late)
+        runner.control.press.assert_called_once_with("use", duration=.14)
+
     @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6])
     @patch("lane_companion.aim_at_mushroom")
     def test_acknowledged_use_with_no_gameplay_effect_is_not_repeated(self, aim, _clock):
