@@ -69,6 +69,22 @@ test('a bed far below the wool scout needs an observed dry approach', async () =
   assert.ok(reachable.approach.cells.includes(landing));
 });
 
+test('a hillside house that needs a long climb is scouted before committing to the door', async () => {
+  const { findShelteredBed } = await import('./expedition-shelter.mjs');
+  const player = { position: { x: -20.5, y: 56, z: 0.5 } };
+  const ridge = Array.from({ length: 21 }, (_, index) => cell(-21 + index, Math.min(55 + index, 63), 0, 'grass_block'));
+  const scan = route => async (name, args) => {
+    if (name === 'scan_blocks') return { matches: [{ positions: [bed] }] };
+    assert.equal(name, 'get_blocks');
+    if (String(args.center) === String(bed)) return { cells: house };
+    return { cells: [...house, ...route], stats: { unloadedChunks: 0 } };
+  };
+  const reachable = await findShelteredBed(scan(ridge), player, new Set());
+  assert.deepEqual(reachable?.entrance, entrance);
+  assert.ok(reachable.approach?.cells.includes(ridge[0]));
+  assert.equal(await findShelteredBed(scan(ridge.slice(0, 8)), player, new Set()), undefined);
+});
+
 test('the player enters through a wooden door and closes it from inside', async () => {
   const { enterShelter } = await import('./expedition-shelter.mjs');
   for (const startsOpen of [false, true]) {

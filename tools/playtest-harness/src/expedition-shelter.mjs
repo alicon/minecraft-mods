@@ -45,15 +45,19 @@ export async function findShelteredBed(action, player, excluded) {
     const site = area && shelteredBed(area.cells, bed);
     if (site) {
       const entrance = site.entrance;
-      if (Math.abs(entrance[1] - here[1]) <= 8) return site;
-      // A village bed across a cliff can appear close without a walkable entrance.
+      if (distance(entrance, here) <= 8 && Math.abs(entrance[1] - here[1]) <= 3) return site;
+      // A porch can be level with the scout while the route to it winds around a ridge.
       const center = here.map((value, axis) => Math.floor((value + entrance[axis]) / 2));
-      const size = here.map((value, axis) => Math.abs(value - entrance[axis]) + (axis === 1 ? 13 : 17));
+      const size = here.map((value, axis) => Math.abs(value - entrance[axis]) + (axis === 1 ? 21 : 27));
       const survey = await action('get_blocks', { center, size, format: 'json' });
-      if (survey?.cells && !survey.stats?.unloadedChunks
-          && dryWaypoint(survey.cells, here, [], entrance, 'surface', undefined, undefined,
-            [entrance], { longDryRoute: true })) {
-        return { ...site, approach: survey };
+      if (survey?.cells && !survey.stats?.unloadedChunks) {
+        // Dirt paths sit one sixteenth below the walking height of a full block.
+        const [x, y, z] = here;
+        const loweredPath = player.position.y - y >= 0.9 && survey.cells.some(cell =>
+          cell.x === x && cell.y === y && cell.z === z && cell.b === 'minecraft:dirt_path');
+        const start = loweredPath ? [x, y + 1, z] : here;
+        if (dryWaypoint(survey.cells, start, [], entrance, 'surface', undefined, undefined,
+          [entrance], { longDryRoute: true, survey })) return { ...site, approach: survey };
       }
       // From a different hillside the same bed might be reachable.
       continue;
