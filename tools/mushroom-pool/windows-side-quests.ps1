@@ -102,6 +102,7 @@ try {
         $seed = $seeds[$random.Next($seeds.Count)]
         $env:MUSHROOM_EXPEDITION_STAGE = $stage
         $env:MUSHROOM_EXPEDITION_SEED = [string]$seed
+        $env:MUSHROOM_EXPEDITION_QUARRY_WAKE_MID_ASCENT = if ($stage -eq 'quarry-wake') { '1' } else { '0' }
         Publish-SideQuestStatus 'running'
 
         $started = [DateTime]::UtcNow
@@ -149,3 +150,4 @@ try {
         }
     }
 }
+exit 0

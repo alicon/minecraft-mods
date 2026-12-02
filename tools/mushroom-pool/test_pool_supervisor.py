@@ -15,7 +15,8 @@ class PoolSupervisorTest(unittest.TestCase):
     def test_windows_vacancies_fill_the_side_quest_quota_before_campaigns(self):
         revision, digest = "a" * 40, "b" * 64
         plan = {"revision": revision, "sha256": digest, "slots": 4, "seed": 14723,
-                "stages": ["feeding", "camp-return"], "seeds": [14723, 14724]}
+                "stages": ["feeding", "camp-return", "quarry-care", "quarry-wake", "quarry-iron"],
+                "seeds": [14723, 14724]}
         win = {"free_gib": 20, "commit_headroom_gib": 24, "latest_revision": "20feb65",
                "active_count": 4, "starting_count": 0, "next_port": 28900,
                "side_quests": [{"playing": True}, {"playing": False}]}

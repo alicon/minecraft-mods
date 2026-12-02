@@ -1357,7 +1357,7 @@ def windows_side_quest_plan(cfg, win_target):
     if not isinstance(plan, dict) or not native_feeding_identity(plan):
         return None
     slots, stages, seeds = (plan.get(key) for key in ("slots", "stages", "seeds"))
-    supported = {"feeding", "camp-return", "field-sleep"}
+    supported = {"feeding", "camp-return", "field-sleep", "quarry-care", "quarry-wake", "quarry-iron"}
     if (type(slots) is not int or not 0 < slots < win_target
             or not isinstance(stages, list) or not stages
             or any(not isinstance(stage, str) or stage not in supported for stage in stages)
