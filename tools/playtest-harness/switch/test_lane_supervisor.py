@@ -1133,6 +1133,32 @@ class SwitchSupervisor(unittest.TestCase):
             self.assertEqual(run_case.call_args.args[1], local)
             self.assertNotIn("companion-rescue", json.loads((root / "rotation.json").read_text())["outcomes"])
 
+    @patch("lane_supervisor.discovery_occupied", return_value=False)
+    @patch("lane_supervisor.lane_trial.execute")
+    @patch("lane_supervisor.lane_trial.pending")
+    @patch("lane_supervisor.run_case")
+    @patch("lane_supervisor.rig_lock")
+    def test_exhausted_lan_route_runs_one_local_case_then_returns_to_the_comparison(
+            self, _lock, run_case, pending, execute, _occupied):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            local = {"id": "local", "kind": "local", "scenario": "local native gameplay"}
+            rescue = {"id": "companion-rescue", "kind": "companion", "lan": {"server": {"host": "lima"}}}
+            request = {"recipe": "switch-companion-rescue-settle-v1", "stage": "baseline", "run": "rescue"}
+            pending.return_value = root / "request", request
+            execute.side_effect = [{"run": "rescue", "status": "blocked", "reason": "LAN routes exhausted",
+                                    "lan_transport_exhausted": True},
+                                   {"run": "rescue", "status": "passed", "reason": "LAN verified"}]
+            (root / "rotation.json").write_text(json.dumps({"outcomes": {"local": {"status": "passed"}}}))
+            config = {"scenarios": [local, rescue], "evidence": folder}
+            run_case.return_value = {"run": "local", "status": "passed", "reason": "verified gameplay",
+                                     "scenario": local["scenario"]}
+            for _ in range(3):
+                tick(config, root)
+            self.assertEqual(execute.call_count, 2)
+            run_case.assert_called_once()
+            self.assertEqual(run_case.call_args.args[1], local)
+
     @patch("lane_supervisor.time.time", return_value=100)
     @patch("lane_supervisor.run_case")
     @patch("lane_supervisor.rig_lock")

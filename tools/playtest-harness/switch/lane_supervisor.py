@@ -216,7 +216,10 @@ def tick(config, runtime):
     else:
         planned = selected[1] if selected else {}
     server = planned.get("lan", {}).get("server")
-    if server and local and discovery_occupied(server):
+    if local and state.get("local_after_lan_exhaustion"):
+        report_state("deferred", "Both disposable LAN routes failed. Running the verified local Switch case before retrying LAN.")
+        selected, comparison = local, None
+    elif server and local and discovery_occupied(server):
         report_state("deferred", "Another Bedrock server owns LAN discovery. Running the verified local Switch case.")
         selected, comparison = local, None
 
@@ -229,6 +232,9 @@ def tick(config, runtime):
                          run=request["run"], scenario=label)
             result = lane_trial.execute(config, runtime, Path(__file__).resolve().parent,
                                         request_dir, request, run_case)
+            if result.get("lan_transport_exhausted"):
+                state["local_after_lan_exhaustion"] = True
+                atomic_json(scheduler_path, state)
             report_state(result["status"], result["reason"], run=request["run"],
                          scenario=result.get("scenario", label),
                          failure_scope=result.get("failure_scope"))
@@ -253,6 +259,10 @@ def tick(config, runtime):
         report_state("running", "Claimed the rig for a disposable scenario.", run=directory.name,
                      scenario=scenario["scenario"])
         result = run_case(config, scenario, runtime, directory)
+        if scenario.get("kind") == "local":
+            state.pop("local_after_lan_exhaustion", None)
+        if result.get("lan_transport_exhausted"):
+            state["local_after_lan_exhaustion"] = True
         if result.get("failure_scope") == "rig":
             attempts = rig.get("attempts", 0) + 1 if rig.get("reason") == result["reason"] else 1
             delay = min(900, 60 * 2 ** min(attempts - 1, 4))

@@ -356,6 +356,7 @@ def joined_lan(runner, check_pause):
                 joined = join_companion_world(runner, check_pause, log)
             except StalledLanJoin:
                 if attempt:
+                    runner.report["lan_transport_exhausted"] = True
                     raise
             else:
                 yield log, joined
