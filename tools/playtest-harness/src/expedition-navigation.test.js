@@ -5852,6 +5852,44 @@ test('a miner waits on the landing for the original dog to come into feeding rea
   assert.equal(meals, 1);
 });
 
+test('a feeding ray that misses downhill prompts a verified two-block step into reach', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const dog = { id: 22, uuid: 'original', pos: [201.49, 63, 81.64], health: 7 };
+  const start = [201, 66, 79];
+  const landing = [201, 64, 80];
+  const meat = 'minecraft:rotten_flesh';
+  for (const dry of [true, false]) {
+    let descended = false;
+    let meals = 1;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe': return { inWorld: true, onGround: true, health: 17,
+          position: descended ? { x: 201.5, y: 64, z: 80.5 } : { x: 201.5, y: 66, z: 79.78 },
+          crosshair: descended ? { id: dog.id } : { type: 'miss' } };
+        case 'get_entities': return { entities: [{ ...dog, distance: descended ? 1.49 : 3.53 }] };
+        case 'get_inventory': return { mainHand: { id: meat }, slots: [{ id: meat, count: meals }] };
+        case 'look': return {};
+        case 'get_blocks': return { cells: [cell(201, 65, 79, 'dirt'), cell(201, 63, 80, 'gravel'),
+          ...(dry ? [] : [cell(201, 64, 80, 'water')])] };
+        case 'go_to':
+          assert.ok(dry);
+          assert.deepEqual(args.pos, landing);
+          descended = true;
+          return { arrived: true, position: [201.5, 64, 80.5] };
+        case 'interact_entity':
+          assert.ok(descended);
+          assert.equal(args.entityId, dog.id);
+          meals--;
+          return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await feedAdoptedDog(action, dog.uuid, start, 3), dry);
+    assert.equal(descended, dry);
+    assert.equal(meals, Number(!dry));
+  }
+});
+
 test('a feeding approach that times out after moving does not backtrack from stale footing', async () => {
   const { feedAdoptedDog } = await import('./expedition-home.mjs');
   let approached = false;

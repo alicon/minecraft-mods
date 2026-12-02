@@ -1347,6 +1347,43 @@ async function clearFeedingObstruction(action, pos, owner, dog) {
     && (await breakVisible(action, pos))?.broken);
 }
 
+async function tryDownhillFeedingStep(action, player, dog, rejectedSteps) {
+  const canDescend = owner => owner?.inWorld && owner.onGround && !owner.dead && !owner.inWater && !owner.onFire
+    && owner.health >= 12 && !owner.threats?.some(threat => threat.distance <= 9);
+  if (!canDescend(player) || player.position.y - dog.pos[1] < 2) return false;
+
+  const start = feet(player);
+  const [x, y, z] = start;
+  const survey = await action('get_blocks', { center: start, size: [5, 9, 5], format: 'json' });
+  if (!survey?.cells || survey.stats?.unloadedChunks || !survey.cells.some(cell =>
+    cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) return false;
+
+  const landings = [[x - 1, y - 2, z], [x + 1, y - 2, z], [x, y - 2, z - 1], [x, y - 2, z + 1]];
+  const landing = landings.find(spot => {
+    const [tx, ty, tz] = spot;
+    // Foot distance can be within range while the ray from the player's eyes still misses.
+    const reach = Math.hypot(tx + 0.5 - dog.pos[0], ty + 1.62 - (dog.pos[1] + 0.45), tz + 0.5 - dog.pos[2]);
+    return reach < 2.8 && String(dryWaypoint(survey.cells, start, [], undefined,
+      'elevation', rejectedSteps, undefined, [spot], { allowTwoBlockDrop: true, survey })) === String(spot);
+  });
+  if (!landing) return false;
+
+  rejectedSteps.add(dryStepKey(start, landing));
+  await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 28 });
+  if (await settleOnDryStep(action, landing, setTimeout, true, 12)) return true;
+
+  const current = await action('observe');
+  if (canDescend(current) && String(feet(current)) === String(start)) {
+    const dx = landing[0] + 0.5 - current.position.x;
+    const dz = landing[2] + 0.5 - current.position.z;
+    if (Math.hypot(dx, dz) <= 1.05) {
+      await action('move', { forward: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 5 });
+      await settleOnDryStep(action, landing, setTimeout, true, 12);
+    }
+  }
+  return true; // Feeding must re-observe after attempting to move, even if the step stalled.
+}
+
 export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlace = false, regroupTrail } = {}) {
   let startingStock = await action('get_inventory');
   let offered = DOG_FOOD.find(item => count(startingStock, item));
@@ -1395,6 +1432,9 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
           continue;
         }
         assert.equal(remaining, mealCount, 'A single feeding changed the raw meal count unexpectedly');
+      } else if (!inPlace && hit?.type === 'miss' && attempt + 1 < attempts
+          && await tryDownhillFeedingStep(action, aimed, dog, rejectedSteps)) {
+        continue;
       } else if (!inPlace && hit?.pos && /(?:_leaves|:(?:vine|short_grass|tall_grass|fern|large_fern))$/.test(hit.block) && clearedObstacles < 6
           && !aimed.threats?.some(threat => threat.distance < 6)) {
         const [x, y, z] = hit.pos;
