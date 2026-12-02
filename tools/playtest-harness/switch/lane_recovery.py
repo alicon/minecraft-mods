@@ -5,7 +5,7 @@ import time
 from PIL import Image
 
 from realm_smoke import (
-    Blocked, classify_screen, contains, eshop_unavailable, guardian_disconnect, is_title, nethernet_disconnect,
+    Blocked, classify_screen, contains, eshop_unavailable, is_title, lan_disconnect_code, nethernet_disconnect,
     switch_home, user_picker, wait_for_controller,
 )
 
@@ -142,14 +142,14 @@ def dismiss_eshop_unavailable(runner):
 
 def native_relaunch(runner, screen):
     """Keep the same controller connected from HOME through relaunch."""
-    guardian = guardian_disconnect(screen)
-    if not (expired_host(screen) or nethernet_disconnect(screen) or guardian):
-        raise RigBlocked("Cannot relaunch without verifying Minecraft's expired-host, NetherNet, or Guardian dialog.")
+    error_code = lan_disconnect_code(screen)
+    if not (expired_host(screen) or nethernet_disconnect(screen) or error_code):
+        raise RigBlocked("Cannot relaunch without verifying Minecraft's disconnect dialog.")
     try:
         wait_for_controller(runner.args.controller_host, stable_samples=3)
     except Blocked as error:
         raise RigBlocked(str(error)) from error
-    prefix = "guardian" if guardian else "expired-host"
+    prefix = error_code or "expired-host"
     runner.record(f"{prefix}-relaunch", screen)
     for duration in (.25, .35):
         runner.control.press("home", duration=duration)
@@ -157,7 +157,7 @@ def native_relaunch(runner, screen):
         runner.record(f"{prefix}-home", screen)
         if open_software_home(screen):
             break
-        if not (expired_host(screen) or nethernet_disconnect(screen) or guardian_disconnect(screen) or quick_menu(screen)):
+        if not (expired_host(screen) or nethernet_disconnect(screen) or lan_disconnect_code(screen) or quick_menu(screen)):
             raise RigBlocked("The Switch left the disconnect screen without showing the Minecraft HOME tile.")
     else:
         raise RigBlocked("The ESP32 USB handshake succeeded, but Nintendo HOME did not open.")

@@ -12,7 +12,7 @@ from lane_recovery import (
 )
 from local_smoke import LocalSmoke, paused, realms_screen
 from realm_smoke import (
-    Blocked, classify_screen, contains, guardian_disconnect, has_hud, inventory_open, is_title,
+    Blocked, classify_screen, contains, has_hud, inventory_open, is_title, lan_disconnect_code,
     nethernet_disconnect, player_died,
 )
 
@@ -42,14 +42,15 @@ class LaneSmoke(LocalSmoke):
         self.observe("play")
 
 
-def back_to_menu_focused(path, *, guardian=False):
+def back_to_menu_focused(path, *, error_code=None):
     """Confirm the white selection outline on the left button of the 720p disconnect dialog."""
     with Image.open(path) as frame:
         if frame.size != (1280, 720):
             return False
         rgb = frame.convert("RGB")
-        samples = (315, 370, 470, 570, 620) if guardian else (165, 222, 320, 420, 458)
-        return any(all(min(rgb.getpixel((x, y))) > 225 for x in samples) for y in range(465, 470))
+        samples = (315, 370, 470, 570, 620) if error_code else (165, 222, 320, 420, 458)
+        top = 452 if error_code == "kelp" else 465
+        return any(all(min(rgb.getpixel((x, y))) > 225 for x in samples) for y in range(top, top + 5))
 
 
 def assert_idle(runner):
@@ -81,10 +82,10 @@ def assert_idle(runner):
             continue
         if phase == "disconnected" and contains(screen, "Back to menu"):
             nethernet = nethernet_disconnect(screen)
-            guardian = guardian_disconnect(screen)
+            error_code = lan_disconnect_code(screen)
             if not dismissed_disconnect:
-                runner.record("return-from-guardian" if guardian else "return-from-disconnect", screen)
-                action = "a" if not nethernet and back_to_menu_focused(runner.current, guardian=guardian) else "b"
+                runner.record(f"return-from-{error_code or 'disconnect'}", screen)
+                action = "a" if not nethernet and back_to_menu_focused(runner.current, error_code=error_code) else "b"
                 runner.control.press(action, duration=.30)
                 dismissed_disconnect = True
                 deadline = time.monotonic() + (5 if nethernet else 9)
@@ -94,7 +95,7 @@ def assert_idle(runner):
                     runner.control.press("b", duration=.40)
                     retried_nethernet = True
                     deadline = time.monotonic() + 6
-                elif expired_host(screen) or nethernet or guardian:
+                elif expired_host(screen) or nethernet or error_code:
                     return native_relaunch(runner, screen)
                 else:
                     raise RigBlocked("Minecraft stayed on its disconnect screen without verifying an expired host.")

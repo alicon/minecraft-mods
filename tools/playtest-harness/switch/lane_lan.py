@@ -11,7 +11,7 @@ import time
 from lane_scenarios import assert_idle, gameplay_receipt, leave_owned
 from local_smoke import WORLD_ROW_SEARCH, focused_world_crop, play_tabs
 from realm_smoke import (
-    Blocked, ScreenTimeout, classify_screen, contains, guardian_disconnect, has_hud, is_title, nethernet_disconnect,
+    Blocked, ScreenTimeout, classify_screen, contains, has_hud, is_title, lan_disconnect_code, nethernet_disconnect,
 )
 
 
@@ -222,7 +222,7 @@ def join_companion_world(runner, check_pause, log=None):
         return fresh[-1] if fresh else None
 
     def entry_finished(screen):
-        return (has_hud(screen) or nethernet_disconnect(screen) or guardian_disconnect(screen)
+        return (has_hud(screen) or nethernet_disconnect(screen) or lan_disconnect_code(screen) is not None
                 or (runner.worlds_screen(screen) and latest_connection_event() == "disconnected"))
 
     def wait_for_entry(predicate, description):
@@ -261,10 +261,12 @@ def join_companion_world(runner, check_pause, log=None):
             joined = wait_for_entry(entry_finished, "the LAN HUD after the QA pack download")
         if has_hud(joined):
             return joined
-        if guardian_disconnect(joined):
-            runner.record("disposable-lan-guardian-disconnect", joined)
+        error_code = lan_disconnect_code(joined)
+        if error_code:
+            runner.record(f"disposable-lan-{error_code}-disconnect", joined)
             if retry:
-                raise Blocked("Microsoft Guardian authentication failed on the final disposable LAN join.")
+                issue = {"guardian": "Microsoft Guardian authentication failed", "kelp": "Minecraft timed out with Kelp"}
+                raise Blocked(f"{issue[error_code]} on the final disposable LAN join.")
         else:
             runner.record("disposable-lan-nethernet-disconnect" if nethernet_disconnect(joined)
                           else "disposable-lan-returned-to-worlds", joined)

@@ -37,6 +37,8 @@ NETHERNET_DISCONNECT = (
 GUARDIAN = ('An error has occurred.\nYou need to authenticate to Microsoft services.\n'
             'Search help.Minecraft.net for "Guardian" for more information.\n'
             'Back to menu\nShow details\nback to menu\nSelect')
+KELP = ('Connection timed out.\nSearch help.Minecraft.net for "Kelp" for more information.\n'
+        'Back to menu\nShow details\nback to menu\nSelect')
 ESHOP = ("MINECRAF\nError Code: 2622-1502\nSome Nintendo eShop services are currently\n"
          "unavailable.\nPlease try again later.\nClose\nDetails")
 HOME_OPEN = "Minecraft for Nintendo Switch\nPlaying\nClose Software\nContinue"
@@ -520,7 +522,7 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(assert_idle(runner), MENU)
         runner.control.press.assert_called_once_with("b", duration=.30)
         runner.record.assert_called_once_with("return-from-guardian", GUARDIAN)
-        focus.assert_called_once_with(runner.current, guardian=True)
+        focus.assert_called_once_with(runner.current, error_code="guardian")
 
     @patch("lane_lan.select_causeway")
     def test_lan_join_retries_the_guardian_disconnect_once(self, select):
@@ -542,6 +544,19 @@ class SwitchSupervisor(unittest.TestCase):
         with self.assertRaisesRegex(Blocked, "Microsoft Guardian authentication failed"):
             join_companion_world(runner, Mock())
         self.assertEqual(select.call_count, 2)
+
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_recognizes_kelp_and_retries_before_gameplay(self, select):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+        hud = "Position: 15, 105, 268\nInventory"
+        runner.wait.side_effect = [KELP, hud]
+        self.assertEqual(classify_screen(KELP), "disconnected")
+        self.assertEqual(join_companion_world(runner, Mock()), hud)
+        self.assertTrue(runner.wait.call_args_list[0].args[0](KELP))
+        self.assertEqual(select.call_count, 2)
+        runner.record.assert_called_once_with("disposable-lan-kelp-disconnect", KELP)
+        runner.control.press.assert_not_called()
 
     @patch("lane_lan.read_log", return_value="")
     @patch("lane_lan.select_causeway")
@@ -768,6 +783,11 @@ class SwitchSupervisor(unittest.TestCase):
             drawing.rectangle((152, 466, 470, 536), outline="white", width=2)
             frame.save(path)
             self.assertTrue(back_to_menu_focused(path))
+            frame = Image.new("RGB", (1280, 720))
+            ImageDraw.Draw(frame).rectangle((292, 453, 635, 521), outline="white", width=2)
+            frame.save(path)
+            self.assertTrue(back_to_menu_focused(path, error_code="kelp"))
+            self.assertFalse(back_to_menu_focused(path, error_code="guardian"))
 
     @patch("lane_scenarios.time.monotonic", side_effect=[0, 0, 10])
     @patch("lane_scenarios.native_relaunch")
