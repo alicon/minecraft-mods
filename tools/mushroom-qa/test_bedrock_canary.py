@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -7,7 +8,7 @@ from zipfile import ZipFile
 
 from bedrock_canary import (
     ARC, CASE, FAILURE, FAR_SIDE, FIXTURE, REPOSITION, VERSION,
-    advance, choose_plan, controller, proof, propose, rollback_if_regressed, sha,
+    advance, choose_plan, compare, controller, proof, propose, rollback_if_regressed, sha,
 )
 
 
@@ -61,6 +62,19 @@ class BedrockCanaryTest(unittest.TestCase):
             self.assertEqual(decision['source'], 'test-agent')
             self.assertEqual(choose_plan(root, directory, prior), decision)
             self.assertEqual(agent.call_count, 1)
+
+    def test_transport_timeout_defers_the_trial_with_restart_safe_backoff(self):
+        root = self.baseline.parent
+        directory = root / 'retry'
+        digest = sha(self.baseline.read_bytes())
+        trigger = {'run': 'native-run', 'seed': 336}
+        with patch('bedrock_canary.transfer', side_effect=subprocess.TimeoutExpired('ssh', 40)):
+            for expected in (1, 2):
+                compare(root, root, directory, digest, trigger, FAR_SIDE)
+                decision = json.loads((directory / 'result.json').read_text())
+                self.assertEqual(decision['state'], 'waiting_for_runner')
+                self.assertEqual(decision['retries'], expected)
+                self.assertEqual(decision['baseline'], digest)
 
     def test_native_evidence_is_bound_to_seed_and_archive(self):
         build = {'case': 'guest-walk', 'seed': 332, 'seconds': 45, 'sha256': sha(self.addon),

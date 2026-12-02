@@ -95,9 +95,10 @@ def proof(archive, log, code, case, seed):
         return 'unverified'
     failure = next((json.loads(payload) for payload in re.findall(
         r'^.* ERROR\] \[Scripting\] MUSHROOM_TEST_FAIL (\{.*\})$', log, re.M)), {})
-    if (code and failure.get('case') == case and failure.get('seed') == seed
-            and failure.get('phase') == 'input' and failure.get('error', '').startswith(FAILURE)):
-        return 'reproduced'
+    if code and failure.get('case') == case and failure.get('seed') == seed:
+        if failure.get('phase') == 'input' and failure.get('error', '').startswith(FAILURE):
+            return 'reproduced'
+        return 'other-failure'
     seconds = re.search(r'^MUSHROOM_PLAY_OBSERVED_SECONDS (\d+(?:\.\d+)?)$', log, re.M)
     results = re.findall(r'^.* \[Scripting\] MUSHROOM_PLAY_PASS (\{.*\})$', log, re.M)
     passed = json.loads(results[-1]) if results else {}
@@ -232,8 +233,14 @@ def compare(home, lane, directory, digest, trigger, plan):
     record = directory / 'result.json'
     baseline, candidate = (directory / name for name in ('baseline.zip', 'candidate.zip'))
     seed = trigger['seed']
+    retries = read_json(record).get('retries', 0)
     result = {'version': VERSION, 'case': CASE, 'seed': seed, 'trigger': trigger['run'],
-              'baseline': digest, 'plan': plan, 'results': {}, 'state': 'preparing'}
+              'baseline': digest, 'plan': plan, 'results': {}, 'state': 'preparing', 'retries': retries}
+
+    def defer(reason):
+        result.update(state='waiting_for_runner', reason=reason, retries=retries + 1,
+                      retry_at=int(time.time()) + min(3600, 60 * 2 ** min(retries, 6)))
+
     write_json(record, result)
     try:
         transfer(home, digest, baseline, download=True)
@@ -257,13 +264,18 @@ def compare(home, lane, directory, digest, trigger, plan):
             code = remote(lane, trial_digest, case, trial_seed, log)
             actual = proof(archive, log.read_text(errors='replace'), code, case, trial_seed)
             result['results'][name] = {'case': case, 'seed': trial_seed, 'outcome': actual, 'expected': expected}
+            if actual == 'unverified':
+                defer(f'The {name} run did not produce a complete native receipt')
+                break
             result['state'] = 'testing' if actual == expected else 'withheld'
             write_json(record, result)
             if actual != expected:
                 break
         else:
             result['state'] = 'verified'
-    except (OSError, ValueError, KeyError, BadZipFile, subprocess.SubprocessError) as error:
+    except (OSError, subprocess.SubprocessError) as error:
+        defer(type(error).__name__)
+    except (ValueError, KeyError, BadZipFile) as error:
         result.update(state='withheld', reason=type(error).__name__)
     write_json(record, result)
 
@@ -279,12 +291,14 @@ def tick(home):
         return
     directory = lane / 'canaries' / f'{VERSION}-{digest[:12]}'
     record = directory / 'result.json'
-    prior = read_json(record).get('state')
+    snapshot = read_json(record)
+    prior = snapshot.get('state')
     trigger = recent_failure(lane, digest)
     previous = read_json(lane / 'canaries' / f'{PREVIOUS_VERSION}-{digest[:12]}' / 'result.json')
     if previous.get('baseline') == digest and previous.get('results', {}).get('baseline', {}).get('outcome') == 'reproduced':
         trigger = {'seed': previous['seed'], 'run': previous['trigger']}
-    trial_waiting = prior not in ('withheld', 'rolled_back') and (prior == 'verified' or bool(trigger))
+    trial_waiting = (prior not in ('withheld', 'rolled_back') and time.time() >= snapshot.get('retry_at', 0)
+                     and (prior == 'verified' or bool(trigger)))
     if not config.get('canary') and not trial_waiting:
         return
     plan = choose_plan(home, directory, previous) if trial_waiting and prior != 'verified' else None
@@ -302,8 +316,9 @@ def tick(home):
             return
         if read_json(config_file) != config or rollback_if_regressed(lane, config):
             return
-        prior = read_json(record).get('state')
-        if prior in ('withheld', 'rolled_back'):
+        snapshot = read_json(record)
+        prior = snapshot.get('state')
+        if prior in ('withheld', 'rolled_back') or time.time() < snapshot.get('retry_at', 0):
             return
         if prior != 'verified' and trigger and plan:
             compare(home, lane, directory, digest, trigger, plan)
