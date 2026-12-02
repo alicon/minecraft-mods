@@ -22,6 +22,26 @@ SWITCH = "Switch · Bedrock"
 
 
 class TimelineTest(unittest.TestCase):
+    def test_git_import_uses_github_when_the_background_checkout_times_out(self):
+        from ingest import import_git
+
+        revision = "1" * 40
+        entries = [{"sha": revision, "commit": {"author": {"date": stamp(NOW)}, "message": "Harness change"}}]
+
+        def run(command, **options):
+            if command[0] == "/usr/bin/git":
+                raise subprocess.TimeoutExpired(command, options["timeout"])
+            self.assertEqual(command[1:4], ["api", "-X", "GET"])
+            return subprocess.CompletedProcess(command, 0, stdout=json.dumps(entries))
+
+        with connect(":memory:") as db, patch("ingest.subprocess.run", side_effect=run):
+            db.executescript(SCHEMA)
+            import_git(db)
+            rows = db.execute("SELECT title, source FROM records WHERE kind = 'harness'").fetchall()
+            self.assertEqual([tuple(row) for row in rows], [
+                ("Harness change", f"https://github.com/alicon/minecraft-mods/commit/{revision}"),
+            ])
+
     def test_server_lane_requires_owned_native_simulated_gameplay(self):
         with TemporaryDirectory() as directory, connect(":memory:") as db:
             db.executescript(SCHEMA)

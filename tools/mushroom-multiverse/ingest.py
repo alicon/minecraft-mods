@@ -660,9 +660,12 @@ def import_github(db):
 def import_git(db):
     paths = ["tools/playtest-harness","scripts/run-mushroom-java-survival.sh","scripts/run-mushroom-java-survival.ps1",
              "scripts/summarize-mushroom-expedition.py","scripts/smoke-mushroom-bedrock.py","tools/mc-agent-mcp"]
-    result = subprocess.run(["/usr/bin/git","-C",str(REPO),"log","HEAD","--format=%H%x09%aI%x09%s","--",*paths],
-                            capture_output=True,text=True,timeout=20)
-    if result.returncode == 0:
+    try:
+        result = subprocess.run(["/usr/bin/git","-C",str(REPO),"log","HEAD","--format=%H%x09%aI%x09%s","--",*paths],
+                                capture_output=True,text=True,timeout=20)
+    except subprocess.TimeoutExpired:
+        result = None
+    if result is not None and result.returncode == 0:
         commits = [line.split("\t",2) for line in result.stdout.splitlines()]
     else:
         # Background macOS jobs may not read the Documents checkout.
