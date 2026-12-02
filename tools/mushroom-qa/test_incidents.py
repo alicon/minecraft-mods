@@ -30,6 +30,29 @@ def outcome(platform, run, at, *, proof=False, scope='scenario', scenario='Dispo
 
 
 class IncidentsTest(unittest.TestCase):
+    def test_feeding_review_includes_the_native_gate_and_retains_the_previous_verdict(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            meta = home / 'meta-supervisor'
+            root = meta / 'incident-receipts'
+            root.mkdir(parents=True)
+            receipt = root / 'feeding.json'
+            patch_body = b'exact patch bytes'
+            receipt.with_suffix('.patch').write_bytes(patch_body)
+            write_json(meta / 'incidents.json', {'incidents': {'feeding': {'platform': 'Mac · Java', 'latest': {
+                'native_trial': {'recipe': 'java-feeding-v1', 'failure_kind': 'fixture'},
+            }}}})
+            old = {'decision': 'needs_changes', 'reason': 'Missing native gate context', 'native_check': 'Replay'}
+            handoff = {'patch_sha256': hashlib.sha256(patch_body).hexdigest(), 'review': old}
+            write_json(receipt.with_suffix('.pr.json'), handoff)
+            verdict = {'decision': 'ready_for_native', 'reason': 'Only setup changes', 'native_check': 'Replay on both hosts'}
+            activity = incident_worker.Activity(receipt, NOW)
+            with patch.object(incident_worker, 'advise', return_value=('test', json.dumps(verdict))) as model:
+                incident_worker.review_candidate(home, receipt, {'handoff': handoff}, activity)
+                self.assertIn('two rendered native passes on each Java host', model.call_args.args[2])
+            self.assertEqual(handoff['review_history'], [old])
+            self.assertEqual(handoff['review']['policy'], incident_worker.FEEDING_REVIEW_POLICY)
+
     def test_only_a_verified_native_candidate_fixture_failure_requests_revision(self):
         revision = 'e' * 40
         mac = {'fixture_offsets': {'candidate': [4, 7]}}
@@ -306,9 +329,11 @@ class IncidentsTest(unittest.TestCase):
                        'native_check': 'Reopen a disposable Bedrock world and observe the doghouse mattress.'}
             with patch.object(incident_worker, 'advise', return_value=('codex-guidance', json.dumps(verdict))) as reviewer:
                 incident_worker.review_candidate(home, receipt, result, activity)
-                incident_worker.review_candidate(home, receipt, result, activity)
+                restarted = {'handoff': handoff}
+                incident_worker.review_candidate(home, receipt, restarted, activity)
                 reviewer.assert_called_once()
                 self.assertEqual(reviewer.call_args.args[1], 'incident')
+                self.assertEqual(restarted['handoff']['review'], verdict)
             reviewed = json.loads(receipt.with_suffix('.pr.json').read_text())
             self.assertEqual(reviewed['review'], verdict)
             self.assertEqual(reviewed['native_verification'], 'pending')
