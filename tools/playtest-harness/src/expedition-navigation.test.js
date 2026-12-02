@@ -4287,6 +4287,60 @@ test('regrouping surveys a connected route around a lower ledge after nearby ste
   assert.ok(connectedSteps[0][0] > 0, 'The way down starts by walking away from Mushroom');
 });
 
+test('a surveyed route will not assume headroom above the captured volume', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const cells = [cell(0, 63, 0), cell(1, 64, 0)];
+  const from = [0, 64, 0];
+  const to = [1, 65, 0];
+  const route = size => dryWaypoint(cells, from, [], to, 'surface', new Set(), undefined, [to], {
+    longDryRoute: true,
+    survey: { origin: [-1, 63, -1], size },
+  });
+  assert.equal(route([4, 3, 4]), null);
+  assert.deepEqual(route([4, 4, 4]), to);
+});
+
+test('regrouping routes to feeding range when a nearby lower dog tile is isolated', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', pos: [0.5, 64, 3.5], health: 9 };
+  const floor = [
+    cell(0, 69, 0), cell(0, 69, 1), cell(0, 63, 3),
+    ...Array.from({ length: 12 }, (_, x) => cell(x + 1, 69, 0)),
+    ...Array.from({ length: 7 }, (_, z) => cell(12, 68 - Math.min(5, z), z + 1)),
+    ...Array.from({ length: 12 }, (_, x) => cell(x, 63, 7)),
+  ];
+  let owner = [0, 70, 0];
+  let shortAttempts = 0;
+  const route = [];
+  const action = async (name, args) => {
+    const [x, y, z] = owner;
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 17, timeOfDay: 2000, dimension: 'minecraft:overworld',
+          position: { x: x + 0.5, y, z: z + 0.5 }, threats: [] };
+      case 'get_inventory': return { slots: [] };
+      case 'get_entities': return { entities: [{ ...dog, distance: Math.hypot(x, y - 64, z - 3) }] };
+      case 'get_blocks':
+        return { cells: floor.filter(({ x, y, z }) => [x, y, z].every((value, axis) =>
+          Math.abs(value - args.center[axis]) <= Math.floor(args.size[axis] / 2))) };
+      case 'go_to':
+        if (args.maxTicks !== 52 && shortAttempts++ < 8) {
+          owner = [0, 70, z === 0 ? 1 : 0];
+          return { arrived: true, position: owner };
+        }
+        assert.equal(args.maxTicks, 52, 'Reach the lower stance by the connected dry route');
+        owner = args.pos;
+        route.push(owner);
+        return { arrived: true, position: owner };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  const together = await regroupExpeditionCompanion(action, dog.uuid, dog.pos);
+  assert.ok(route[0][0] > 0);
+  assert.ok(together.distance <= 6 && Math.abs(owner[1] - dog.pos[1]) <= 3);
+  assert.notDeepEqual(owner, dog.pos.map(Math.floor));
+});
+
 test('regrouping routes around an inlet to dry footing near the swimming dog', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', pos: [0.5, 63.5, 20.5], health: 12 };
@@ -6437,6 +6491,17 @@ test('a hungry miner collects food and keeps the original dog’s portion', asyn
   await assert.rejects(earnIronKit(action, () => assert.fail('No recipe has ingredients'), { bed: [0, 64, 0] },
     { reserveCompanionMeal: true }), error => error === resumed);
   assert.ok(collected && ate);
+});
+
+test('a healthy Survival pair can stay in the field after a late quarry meal', async () => {
+  const { quarryMealNeedsCamp } = await import('./expedition-home.mjs');
+  const player = { timeOfDay: 19_478, inWorld: true, onGround: true, health: 20, threats: [] };
+  const dog = { health: 12, distance: 0.85 };
+  assert.equal(quarryMealNeedsCamp(player, dog), true);
+  assert.equal(quarryMealNeedsCamp(player, dog, { fieldWork: true }), false);
+  assert.equal(quarryMealNeedsCamp(player, { ...dog, health: 8 }, { fieldWork: true }), true);
+  assert.equal(quarryMealNeedsCamp({ ...player, health: 12 }, dog, { fieldWork: true }), true);
+  assert.equal(quarryMealNeedsCamp(player, { ...dog, recentlyHurt: true }, { fieldWork: true }), true);
 });
 
 test('iron work returns to camp after feeding the injured companion before spending another portion', async () => {

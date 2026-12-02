@@ -8,7 +8,7 @@ import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
   ensurePlanks, hold, ironOreAlreadyEarned, joinCompanionOnForagingFooting, lookAlongWalk, packCampChestMeals, packRecoveryMeal,
-  placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
+  placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, quarryMealNeedsCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, stepOffStarterCanopy, stepOut, stockQuarryProvisions, timberScoutingRecovery,
   usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
@@ -1344,10 +1344,21 @@ async function playExpedition(start, stage, continued) {
           return 'deferred';
         }
       }
-      const player = await action('observe');
-      const fed = await feedMushroom(checkpoint.dog,
-        [player.position.x, player.position.y, player.position.z].map(Math.floor), inQuarry ? 6 : 30, { inPlace: inQuarry });
+      const offerMeal = async () => {
+        const player = await action('observe');
+        const position = [player.position.x, player.position.y, player.position.z].map(Math.floor);
+        return feedMushroom(checkpoint.dog, position, inQuarry ? 6 : 30, { inPlace: inQuarry });
+      };
+      let fed = await offerMeal();
       if (inQuarry && !fed) return undefined;
+      if (!fed) {
+        const player = await action('observe');
+        if (player?.inWorld && !player.dead && player.health >= 8 && dogMealCount(await action('get_inventory'))) {
+          await narrate('Decision', 'Mushroom moved during feeding. Regroup before trying the same meal again.');
+          await regroup();
+          fed = await offerMeal();
+        }
+      }
       assert.ok(fed, 'Could not feed the original dog before returning to the quarry');
       checkpoint.fedDog = true;
       const afterMeal = await action('observe');
@@ -1355,7 +1366,7 @@ async function playExpedition(start, stage, continued) {
       retryDogMealAt = 0;
       const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 24 });
       const dog = dogs?.entities.find(entity => entity.uuid === checkpoint.dog);
-      const returnToCamp = afterMeal.timeOfDay >= 10_500 || afterMeal.health < 14 || !(dog?.health >= 9);
+      const returnToCamp = quarryMealNeedsCamp(afterMeal, dog, { fieldWork: full });
       if (returnToCamp) await beginCareReturn(quarryEntrance, inQuarry);
       if (saveProgress) await writeCheckpoint(checkpoint);
       await narrate('Result', 'The original Mushroom ate one portion.'

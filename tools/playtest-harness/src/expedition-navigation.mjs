@@ -469,9 +469,10 @@ function hasVisibleIron(ores, block, [x, y, z]) {
 // Use the native movement controller for the resulting straight segment.
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
     { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false,
-      waterHorizon, explorationSector } = {}) {
+      waterHorizon, explorationSector, survey } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
+  const surveyTop = survey?.origin && survey?.size ? survey.origin[1] + survey.size[1] - 1 : Infinity;
   const scoreShoreRisk = Boolean(preferInland && !exactTargets);
   const horizonWaters = new Map();
   if (scoreShoreRisk) {
@@ -569,6 +570,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const supported = hasDrySupport(support) || preferredGround === 'stronghold'
           && (STRONGHOLD_STEPS.test(support ?? '') || INFESTED_STONE_BRICKS.test(support ?? ''));
         if (seen.has(key) || rejectedSteps.has(dryStepKey(pos, step)) || !supported
+            || Math.max(ty, y) + 1 > surveyTop
             || (stayNear && (Math.abs(ty - stayNear.pos[1]) > 4
               || distance([tx + 0.5, ty, tz + 0.5], stayNear.pos) > stayNear.distance))
             || (stayNear?.avoidWaterShortcut && surfaceWater.size > 0 && crossesWater(step))

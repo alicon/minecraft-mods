@@ -374,7 +374,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const [x, y, z] = center;
   if (leaveCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
       && cell.y === y - 1 && /_(?:leaves|log)$/.test(cell.b)) && await leaveCanopy(player)) return true;
-  const footing = { allowTwoBlockDrop, avoidOverheadCover, stayNear, longDryRoute, preferInland, waterHorizon, explorationSector };
+  const footing = { allowTwoBlockDrop, avoidOverheadCover, stayNear, longDryRoute, preferInland, waterHorizon,
+    explorationSector, survey: longDryRoute ? volume : undefined };
   if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
       && !volume.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) {
     // The player's feet can overlap a ledge even when the center is outside
@@ -1761,6 +1762,12 @@ async function safeRoutineMealDelay(action, player, companionUuid, { radius = 6,
   const dogs = await action('get_entities', { type: DOG, radius });
   return Boolean(dogs?.entities.some(dog => dog.uuid === companionUuid && dog.health >= minimumHealth && !dog.recentlyHurt
     && dog.distance <= radius && Math.abs(dog.pos[1] - player.position.y) <= 3));
+}
+
+export function quarryMealNeedsCamp(owner, dog, { fieldWork = false } = {}) {
+  if (owner.health < 14 || !(dog?.health >= 9)) return true;
+  const safeField = fieldWork && safeCompanionWait(owner) && dog.distance <= 6 && !dog.recentlyHurt;
+  return owner.timeOfDay >= 10_500 && !safeField;
 }
 
 export async function prepareQuarryCareMeal(action, companionForage, alreadyFed, campBed) {
@@ -3251,21 +3258,26 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       const ravineAscent = lateral >= 16 && lateral <= 40 && rise >= 6 && rise <= 22;
       const ledgeDrop = here[1] - dogTile[1];
       const localRouteFailed = blocked >= 2 || scoutingDetour(visited);
-      const lowerLedgeDetour = player.dimension === 'minecraft:overworld' && lateral >= 5 && lateral <= 16
-        && ledgeDrop >= 2 && ledgeDrop <= 12 && localRouteFailed;
+      const lowerLedgeDetour = player.dimension === 'minecraft:overworld' && lateral <= 24
+        && ledgeDrop >= 2 && ledgeDrop <= 18 && localRouteFailed;
       const levelDetour = player.dimension === 'minecraft:overworld' && lateral >= 7 && lateral <= 36
         && Math.abs(rise) < 2 && localRouteFailed;
       if (wideSurvey === undefined && (ravineAscent || lowerLedgeDetour || levelDetour)) {
         const center = here.map((coordinate, axis) => Math.floor((coordinate + dogTile[axis]) / 2));
         const size = here.map((coordinate, axis) => Math.min(axis === 1 ? 35 : 63,
-          Math.abs(coordinate - dogTile[axis]) + (axis === 1 ? 13 : 37)));
+          Math.abs(coordinate - dogTile[axis]) + (axis === 1 ? 21 : 37)));
         const observed = await action('get_blocks', { center, size, format: 'json' });
-        wideSurvey = observed?.cells?.length && !observed.stats?.unloadedChunks
-          ? { volume: observed, nearDog: levelDetour } : false;
+        if (observed?.cells?.length && !observed.stats?.unloadedChunks) {
+          const isolatedLowerTile = lowerLedgeDetour && !dryWaypoint(observed.cells, here, [], dog.pos,
+            'surface', new Set(), undefined, [dogTile], { longDryRoute: true, survey: observed });
+          wideSurvey = { volume: observed, nearDog: levelDetour || isolatedLowerTile };
+        } else {
+          wideSurvey = false;
+        }
       }
       if (wideSurvey && surveyedSteps.size < 96 && !surveyedSteps.has(String(here))) {
         surveyedSteps.add(String(here));
-        // The dog can be swimming. Reach dry ground within recall range rather than his water tile.
+        // The dog's block can be isolated or wet even when a nearby stance is reachable.
         const landings = wideSurvey.nearDog ? wideSurvey.volume.cells.filter(({ x, y, z, b }) =>
           hasDrySupport(b) && Math.abs(y + 1 - dog.pos[1]) <= 3
           && distanceFrom([x + 0.5, y + 1, z + 0.5], dog.pos) <= 5.5)
