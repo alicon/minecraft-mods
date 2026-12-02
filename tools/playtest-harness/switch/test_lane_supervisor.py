@@ -224,6 +224,23 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertTrue(runner.report["companion_use_retries"][0]["release_aim_adjusted"])
 
     @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6])
+    def test_release_acknowledged_during_hdmi_capture_is_not_repeated(self, _clock):
+        before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 1,
+                  "held": None, "food": 0, "dogHealth": 20, "sitting": True}
+        missed = {**before, "tick": 105}
+        released = {**before, "tick": 110, "interactions": 2, "sitting": False}
+        runner = Mock(report={})
+
+        def sample(tick):
+            if tick == before["tick"]:
+                return missed
+            runner.record.assert_called_once_with("companion-release-use-missed", runner.gameplay_screen.return_value)
+            return released
+
+        self.assertEqual(use_on_mushroom(runner, before, sample, Mock(), lambda s: not s["sitting"]), released)
+        runner.control.press.assert_called_once_with("use", duration=.14)
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6])
     def test_late_use_on_a_stable_target_prevents_a_second_press(self, _clock):
         before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 0,
                   "held": None, "food": 0, "dogHealth": 20, "sitting": False}

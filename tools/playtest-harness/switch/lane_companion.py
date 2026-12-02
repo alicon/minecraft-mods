@@ -83,10 +83,12 @@ def use_on_mushroom(runner, before, sample, check_pause, effect):
         if attempt or not unchanged(latest):
             break
 
-        # Reacquire a moving target. When the target stayed aimed, fetch a
-        # new server tick anyway so a delayed first Use can still stop the retry.
         missed = latest
+        release = missed["sitting"] and missed["held"] is None
         if latest["aim"] == before["dog"]:
+            if release:
+                runner.record("companion-release-use-missed", runner.gameplay_screen())
+            # A delayed first Use can arrive while the capture is reading HDMI.
             latest = sample(latest["tick"])
         if latest["interactions"] > before["interactions"]:
             return latest
@@ -94,9 +96,7 @@ def use_on_mushroom(runner, before, sample, check_pause, effect):
             break
         # The server ray can catch the edge of a seated dog's hitbox.
         # Adjust toward the body before trying to stand him up again.
-        release = latest["sitting"] and latest["held"] is None
         if release and latest["aim"] == before["dog"]:
-            runner.record("companion-release-use-missed", runner.gameplay_screen())
             latest = center_release_aim(runner, latest, sample, check_pause)
             if latest["interactions"] > before["interactions"]:
                 return latest
