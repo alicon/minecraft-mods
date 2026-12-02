@@ -460,14 +460,14 @@ def import_switch_reports(db):
         for verdict_path in path.parent.glob("*-result.json"):
             verdict = read_json(verdict_path)
             if (isinstance(verdict,dict) and verdict.get("platform") == platform_name
-                    and report.get("world") and verdict.get("world") == report["world"]
+                    and belongs_to_switch_report(report, verdict)
                     and verdict.get("status") in {"passed","blocked","failed"} and verdict.get("reason")):
                 candidates.append((verdict_path.stat().st_mtime, verdict_path, verdict))
         latest = max(candidates,default=None)
         if latest is None and report.get("status") not in {"ended","passed","blocked","failed"}:
             continue
         inputs = [path, *(item[1] for item in candidates)]
-        if marked(db, str(path), "v6:"+modified(inputs)):
+        if marked(db, str(path), "v7:"+modified(inputs)):
             continue
         run = path.parent.name
         at = file_time(path)
@@ -483,6 +483,8 @@ def import_switch_reports(db):
         steps = verdict.get("steps") or report.get("steps") or []
         death = next((step for step in steps if isinstance(step,dict) and step.get("name") == "player-died"),None)
         body = f'Physical Switch test · {clean(verdict["status"]).capitalize()}'
+        if not latest and verdict.get("reason"):
+            body += ". " + clean(verdict["reason"],750)
         legacy_key = identity(run,"result")
         legacy = db.execute("SELECT title,at FROM records WHERE id=?",(legacy_key,)).fetchone()
         for _, result_path, result in candidates:
@@ -612,6 +614,13 @@ def import_recovery_receipts(db):
                 meta={"remediation_type": entry_type, "resumed": attempt.get("resumed") is True,
                       "closed": attempt.get("closed") is True})
 
+
+def belongs_to_switch_report(report, verdict):
+    if report.get("world"):
+        return verdict.get("world") == report["world"]
+    return (report.get("route") == "dock HDMI / Switch system menus"
+            and verdict.get("route") == report["route"]
+            and verdict.get("scenario") == report["scenario"])
 
 def import_github(db):
     issues = {}

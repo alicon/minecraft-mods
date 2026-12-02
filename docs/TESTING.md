@@ -164,6 +164,35 @@ accounts to check `MUSHROOM_LEAD_REOPEN_VERIFIED`. Record both devices, client
 versions and the join route alongside the result. The proof records the guest's
 member role and the input modes reported at the lead actions and guest walk.
 
+#### Retail Switch portal checks
+
+Prepare an isolated Bedrock Dedicated Server with the exact add-on and the
+Switch account on its allowlist.
+
+```sh
+python3 scripts/prepare-switch-expedition-checkpoint.py SERVER.zip ADDON.mcaddon QA_DIR \
+  --account GAMERTAG --port QA_PORT --lan --peaceful --portal-course crossing
+```
+
+Select the matching LAN world from the retail client's Worlds menu. Walk the
+causeway, ignite the staged frame, walk into the portal, and step onto dry
+ground on the other side. Use Save & Quit, restart the disposable server, and
+rejoin. Keep the HDMI views and controller actions with the BDS log. The
+`MUSHROOM_CLIENT_IRON_PORTAL_NETHER_VERIFIED` and
+`MUSHROOM_CLIENT_IRON_PORTAL_REOPEN_VERIFIED` rows must agree on the original
+dog, owner, and filled bucket. A `MUSHROOM_CLIENT_PORTAL_DRY_PATH_FAILED`
+row records a separate failure even if both later reach the Nether.
+
+For casting, create a separate server with `--portal-course casting`. The
+player gets one filled bucket, mold material, an iron pickaxe, flint and
+steel, a Camp Mat and the Field Guide. Park Mushroom at the marked campsite
+on the dry bank before using the lava reservoir. The probe records each of
+the ten frame cells after an ordinary bucket interaction while the original
+dog remains parked in full health. Contain the water in the mold and stop
+using the bucket if the dog leaves camp or takes damage. Reclaim the water
+and clear both approaches before lighting. Recall Mushroom before entering
+the portal. Record this test separately from the staged-frame crossing.
+
 ### Mushroom fresh-world Survival adoption
 
 Build [mc-agent-mcp at 3cf75f3](https://github.com/ArchitektSpeer/mc-agent-mcp/tree/3cf75f33ee93b7e999f16dc320ef09f85c2f0de2)

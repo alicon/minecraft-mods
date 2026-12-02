@@ -51,15 +51,62 @@ function exposedFooting(dimension, point, includeLiquidBlocks = false) {
   return false;
 }
 
-export function unsafeTrailStep(dimension, step, dx, dz, approachingEdge) {
+export function unsafeTrailStep(dimension, step, dx, dz, approachingEdge, handlerOnDryGround) {
   const block = blockAt(dimension, step);
   if (block?.typeId === "minecraft:portal" || block?.typeId === "minecraft:nether_portal") return false;
-  if (!block || isExpeditionHazard(block) || isExpeditionHazard(blockAt(dimension, { ...step, y: step.y - 1 }))) {
+  const support = blockAt(dimension, { ...step, y: step.y - 1 });
+  if (!block || isExpeditionHazard(block) || isExpeditionHazard(support)) {
     return true;
   }
+  if (approachingEdge && handlerOnDryGround && (block.isLiquid || support?.isLiquid)) return true;
   if (approachingEdge && exposedFooting(dimension, step, true)) return true;
   return exposedFooting(dimension, { x: step.x + dz, y: step.y, z: step.z + dx })
     && exposedFooting(dimension, { x: step.x - dz, y: step.y, z: step.z - dx });
+}
+
+export function dryTrailRecovery(dimension, location, handlerLocation) {
+  const x = Math.floor(location.x), y = Math.floor(location.y), z = Math.floor(location.z);
+  if (!blockAt(dimension, { x, y: y - 1, z })?.isLiquid) return undefined;
+  const neighbors = STEPS.map(([dx, dz]) => ({ x: x + dx + 0.5, y, z: z + dz + 0.5 }));
+  return neighbors.filter(spot => dryCampFooting(dimension, spot))
+    .sort((a, b) => distanceSquared(a, handlerLocation) - distanceSquared(b, handlerLocation))[0];
+}
+
+export function dryCausewayEntrance(dimension, location, handler, { dx, dz }) {
+  const center = point => ({
+    x: Math.floor(point.x) + 0.5, y: Math.floor(point.y), z: Math.floor(point.z) + 0.5,
+  });
+  const start = center(location);
+  const target = center(handler);
+  const along = dx ? "x" : "z";
+  const across = dx ? "z" : "x";
+  const direction = dx || dz;
+  const remaining = (target[along] - start[along]) * direction;
+  if (start.y !== target.y || remaining < 2 || remaining > 12
+    || !dryCampFooting(dimension, start) || !dryCampFooting(dimension, target)) return [];
+  if (!isWaterStep(dimension, { ...start, [along]: start[along] + direction })) return [];
+  const lateral = Math.sign(target[across] - start[across]);
+  const path = [];
+  const width = Math.min(4, Math.abs(target[across] - start[across]));
+  for (let offset = 1; offset <= width; offset++) {
+    const entrance = { ...start, [across]: start[across] + offset * lateral };
+    if (!dryCampFooting(dimension, entrance)) break;
+    path.push(entrance);
+    let connected = true;
+    for (let step = 1; step <= remaining; step++) {
+      if (!dryCampFooting(dimension, { ...entrance, [along]: entrance[along] + step * direction })) {
+        connected = false;
+        break;
+      }
+    }
+    if (connected) return [...path, { ...entrance, [along]: entrance[along] + direction }];
+  }
+  return [];
+}
+
+function isWaterStep(dimension, point) {
+  const isWater = block => block?.typeId === "minecraft:water" || block?.typeId === "minecraft:flowing_water";
+  return isWater(blockAt(dimension, point)) || isWater(blockAt(dimension, { ...point, y: point.y - 1 }));
 }
 
 export function findRetreat(dimension, location, camp, clouds, attacker) {

@@ -37,6 +37,7 @@ STATIONARY_ACTIVITY = {
 MAC, WINDOWS = "Mac · Java", "Windows · Java"
 MAC_BEDROCK, SWITCH_BEDROCK = "Mac · Bedrock", "Switch · Bedrock"
 SWITCH_ESP32_URL = "http://192.168.0.106/api/status"
+SWITCH_OBSERVATION_TTL = 30
 SWITCH_OBSERVATIONS = {
     "play": ("active", "Native Switch inventory action verified"),
     "in_game": ("in_game", "Minecraft gameplay HUD verified on the Switch"),
@@ -45,6 +46,8 @@ SWITCH_OBSERVATIONS = {
     "disconnected": ("blocked", "Minecraft reported a host disconnect"),
     "dead": ("blocked", "Player died in the disposable Survival world · awaiting respawn"),
     "menu": ("held", "Switch is at a Minecraft menu"),
+    "home": ("held", "Switch HOME shown over HDMI · Minecraft is suspended"),
+    "no_signal": ("blocked", "Switch HDMI is black · bounded wake recovery"),
 }
 POSITION = re.compile(r"^At (-?\d+), (-?\d+), (-?\d+)\.")
 PLAY_ACTIONS = {"craft", "mine", "break_block", "place", "place_block", "attack", "interact",
@@ -462,7 +465,10 @@ def switch_clients(sampled):
         result = ("rig_in_use", "Rig in use · waiting for a fresh console observation")
         observed_at = session.get("observed_at")
         observation = session.get("observation")
-        if (isinstance(observed_at,(int,float)) and 0 <= sampled - observed_at <= PLAY_IDLE
+        # The driver writes fractional frame times and can publish while the
+        # sampler waits on the ESP32. Compare against the time of this read.
+        if (isinstance(observed_at,(int,float))
+                and 0 <= time.time() - observed_at <= SWITCH_OBSERVATION_TTL
                 and isinstance(observation,str)):
             result = SWITCH_OBSERVATIONS.get(observation,result)
             if observation == "controller" and session["run"].startswith("supervised-"):
