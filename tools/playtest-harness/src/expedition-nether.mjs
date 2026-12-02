@@ -3,7 +3,8 @@ import { setTimeout } from 'node:timers/promises';
 import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
 import { breakVisible, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, feedAdoptedDog, forageExpeditionMeal,
   joinCompanionOnForagingFooting, mineVisible, recoverUnderCover, recycleGravelForFlint, regroupExpeditionCompanion, retreatFromNearbyMob,
-  settleOnDryStep, shelterUnderRangedFire, sleepOnOverworldRoute, stepOut, usablePortalPickaxe, waitForForagingCompanion } from './expedition-home.mjs';
+  settleOnDryStep, shelterUnderRangedFire, sleepOnOverworldRoute, stepOut, usablePortalPickaxe,
+  waitForDaylightRecovery, waitForForagingCompanion } from './expedition-home.mjs';
 import { askCompanionToStay, prepareShelteredCampMat, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { enterShelter, leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
 import { castPortalOnDryBank, hasPortalCastingSupplies } from './expedition-portal-cast.mjs';
@@ -216,6 +217,7 @@ export async function prepareNetherPortal(action, craft, camp, {
   const retreatSteps = new Set();
   const looted = new Set();
   const mined = new Set();
+  let nextDaylightShelter = 0;
   const triedShelterDoors = new Set();
   const triedCompanionLedges = new Set();
   const rejectedClimbs = new Set();
@@ -395,6 +397,24 @@ export async function prepareNetherPortal(action, craft, camp, {
       }
       if (dog.health <= 8) {
         await feedPortalCompanion(action, dog);
+        continue;
+      }
+      if (preferNaturalCasting && player.dimension === OVERWORLD && player.timeOfDay >= 12_000
+          && player.gameTime >= nextDaylightShelter && player.onGround && !player.inWater && !player.onFire
+          && player.health >= 14 && dog.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3
+          && !dog.recentlyHurt && !player.threats?.some(threat => threat.distance <= 12)) {
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_waiting_for_daylight',
+          from: here, dog: companionUuid }));
+        await waitForDaylightRecovery(action, dog.pos.map(Math.floor), undefined, {
+          resumeEarly: async current => {
+            const nearby = await action('get_entities', { type: DOG, radius: 24 });
+            const seen = nearby?.entities.find(entity => entity.uuid === companionUuid);
+            return !seen || seen.health < 9 || seen.recentlyHurt || seen.distance > 12
+              || Math.abs(seen.pos[1] - current.position.y) > 4;
+          },
+        });
+        const afterShelter = await action('observe');
+        nextDaylightShelter = afterShelter.gameTime + 160;
         continue;
       }
       if (terrainRegroups >= 2 && !escortedPortalTarget && !scentDestination && !dog.sitting && !dog.sleeping
