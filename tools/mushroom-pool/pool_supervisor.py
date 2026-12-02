@@ -732,7 +732,7 @@ foreach ($p in $usedPorts) {{ if ($p -ge $maxPort -and $p -lt 29500) {{ $maxPort
 """
     res = subprocess.run(
         ["/usr/bin/python3", str(SSH_HELPER)],
-        input=ps, text=True, capture_output=True, timeout=35, check=True
+        input=ps, text=True, capture_output=True, timeout=55, check=True
     )
     return json.loads(res.stdout.strip().splitlines()[-1])
 
