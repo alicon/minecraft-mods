@@ -61,3 +61,6 @@ checks. It starts a fresh checkout for the requested archive and keeps the regul
 campaign snapshot selection independent. Verify `feeding-fixture-build`,
 `campaign-launch`, rendered client output, and the original dog outcome before
 counting the result.
+The Mushroom QA app imports finished staged Windows receipts on its own. It
+matches the pool's dispatch ledger, archive digest, source fixture digest, seed,
+and native exit status before publishing under `meta-supervisor/windows-native-feeding`.

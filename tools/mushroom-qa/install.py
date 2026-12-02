@@ -71,7 +71,7 @@ def main():
     if inspect_job(INCIDENT_LABEL):
         raise RuntimeError('The current incident agent is still finishing its work.')
     for name in ('java_feeding.py', 'providers.py', 'assisted_watchdog.py', 'incidents.py', 'supervisor.py',
-                 'incident_candidates.py', 'incident_worker.py', 'bedrock_canary.py', 'native_replay.py',
+                 'incident_candidates.py', 'incident_worker.py', 'bedrock_canary.py', 'native_replay.py', 'windows_feeding.py',
                  'application.py'):
         install_file(home / name, Path(__file__).with_name(name).read_bytes())
     with tempfile.TemporaryDirectory(dir=home) as directory:
