@@ -55,6 +55,8 @@ public final class MushroomYorkieEntity extends net.minecraft.world.entity.Tamab
 	static final double CREATIVE_FLIGHT_SPEED = 0.22D;
 
 	PetNeeds needs = new PetNeeds();
+	long lastHungerTick = -1;
+	boolean restingForHunger;
 	final MushroomDomesticState domestic = new MushroomDomesticState();
 	final MushroomReliefState relief = new MushroomReliefState();
 	final MushroomPeacefulMobMemory peacefulMobMemory = new MushroomPeacefulMobMemory();

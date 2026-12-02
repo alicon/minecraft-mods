@@ -7,6 +7,7 @@ import net.minecraft.world.level.storage.ValueOutput;
 
 final class MushroomYorkiePersistence {
 	private static final String HUNGER_KEY = "Hunger", POTTY_KEY = "Potty", MOOD_KEY = "Mood", ENERGY_KEY = "Energy";
+	private static final String LAST_HUNGER_TICK = "LastHungerTick", RESTING_FOR_HUNGER = "RestingForHunger";
 	private static final String NIGHT_WAKE_TICKS_KEY = "NightWakeTicks", HARNESS_KEY = "Harness";
 	private static final String PEACEFUL_MOB_BARK_MUTED_UNTIL_KEY = "PeacefulMobBarkMutedUntil";
 	private static final String LAST_FOOD_BOWL_DAY_KEY = "LastFoodBowlDay", LAST_WATER_BOWL_DAY_KEY = "LastWaterBowlDay";
@@ -18,6 +19,8 @@ final class MushroomYorkiePersistence {
 
 	static void save(MushroomYorkieEntity yorkie, ValueOutput output) {
 		output.putInt(HUNGER_KEY, yorkie.needs.hunger());
+		output.putLong(LAST_HUNGER_TICK, yorkie.lastHungerTick);
+		output.putBoolean(RESTING_FOR_HUNGER, yorkie.restingForHunger);
 		output.putInt(POTTY_KEY, yorkie.needs.potty());
 		output.putInt(MOOD_KEY, yorkie.needs.mood());
 		output.putInt(ENERGY_KEY, yorkie.needs.energy());
@@ -45,6 +48,8 @@ final class MushroomYorkiePersistence {
 				input.getIntOr(MOOD_KEY, PetNeeds.DEFAULT_MOOD),
 				input.getIntOr(ENERGY_KEY, PetNeeds.DEFAULT_ENERGY)
 		);
+		yorkie.lastHungerTick = input.getLongOr(LAST_HUNGER_TICK, -1L);
+		yorkie.restingForHunger = input.getBooleanOr(RESTING_FOR_HUNGER, false);
 		yorkie.nightWakeTicks = input.getIntOr(NIGHT_WAKE_TICKS_KEY, 0);
 		yorkie.setHarness(input.getBooleanOr(HARNESS_KEY, false));
 		yorkie.expeditionCamp.mark(input.read(MushroomCampState.ANCHOR_KEY, GlobalPos.CODEC).orElse(null));

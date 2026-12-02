@@ -340,6 +340,12 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						if (dogs.size() == 1) {
 							UUID dog = dogs.getFirst().getUUID();
 							if (full && fallen != null && !fallen.equals(dog)) originalDog.compareAndSet(fallen, dog);
+							UUID original = originalDog.get();
+							if (full && fallen == null && original != null && !original.equals(dog)
+									&& MushroomCompanions.starvedWhileUnloaded(minecraft.overworld(), original)) {
+								fallenCompanion.compareAndSet(null, original);
+								originalDog.compareAndSet(original, dog);
+							}
 							originalDog.compareAndSet(null, dog);
 						}
 						if (visitsNether && originalDog.get() != null

@@ -8,6 +8,18 @@ import net.minecraft.world.level.block.Blocks;
 
 /** Emergency bowl care must coexist with sleep, sit orders, and the daily meal limit. */
 public final class DomesticCareGameTests {
+	/** A tamed dog at critical hunger can die while its owner is away. */
+	@GameTest
+	public void starvationContinuesWithoutOwnerNearby(GameTestHelper helper) {
+		StarvationScenarios.ownerAway(helper);
+	}
+
+	/** Tracks expiration while the chunk is unloaded and applies missed starvation on reload. */
+	@GameTest(timeoutTicks = 780)
+	public void unloadedStarvationExpiresOwnership(GameTestHelper helper) {
+		StarvationScenarios.unloaded(helper);
+	}
+
 	/** Both editions exercise the same feeding and inventory examples. */
 	@GameTest(template = "fabric-gametest-api-v1:empty")
 	public void feedsTreatsAcrossEditions(GameTestHelper helper) {
