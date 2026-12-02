@@ -5,7 +5,7 @@ import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import {
   buildingSpotsWithGroundCover, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
-  uphillScoutingStep, waterExitWaypoint,
+  scoutingStairExit, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside } from './expedition-shelter.mjs';
@@ -663,6 +663,27 @@ export async function cutScoutingFoothold(action, player, detour) {
   return climbQuarry(action, step.landing);
 }
 
+async function escapeWoolScoutingLedge(action, player, rejectedClimbs) {
+  const safeToCut = observed => observed?.inWorld && !observed.dead && observed.onGround
+    && !observed.inWater && !observed.onFire && observed.health >= 14
+    && !observed.threats?.some(threat => threat.distance <= 12);
+  if (!safeToCut(player)) return false;
+  const start = feet(player);
+  const survey = await action('get_blocks', { center: start, size: [27, 21, 27], format: 'json' });
+  if (!survey?.cells || survey.stats?.unloadedChunks) return false;
+  const stairs = scoutingStairExit(survey.cells, start, rejectedClimbs, undefined, { survey, onlyIfTrapped: true });
+  if (!stairs) return false;
+
+  let expected = start;
+  for (const { landing } of stairs) {
+    const current = await action('observe');
+    if (!safeToCut(current) || String(feet(current)) !== String(expected)
+        || !await cutScoutingFoothold(action, current, { anchor: landing, landing, allowCeiling: true, rejectedClimbs })) break;
+    expected = landing;
+  }
+  return expected !== start;
+}
+
 async function standingOverWater(action, [x, y, z]) {
   const floor = await action('get_blocks', { center: [x, y - 1, z], size: [1, 1, 1], format: 'json' });
   return floor?.cells?.some(block => block.x === x && block.y === y - 1 && block.z === z
@@ -738,6 +759,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
   const triedAnimals = new Map();
   const triedFlowers = new Set();
   const blockedShelters = new Set();
+  const surveyedLedges = new Set();
   const scoutingTrail = [...observedTrail];
   const deferredAnimals = new Map();
   let detour;
@@ -786,6 +808,17 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     if (detour) {
       const tile = feet(player);
       const [x, y, z] = tile;
+      const footing = String(tile);
+      if (player.onGround && !surveyedLedges.has(footing)) {
+        surveyedLedges.add(footing);
+        if (await escapeWoolScoutingLedge(action, player, detour.rejectedClimbs)) {
+          await reportScouting?.('Cut supported steps out of the ledge. Continuing the wool search.');
+          detour = undefined;
+          scoutingTrail.length = 0;
+          stalls = 0;
+          continue;
+        }
+      }
       const anchorDistance = detour.anchor ? Math.hypot(...tile.map((value, axis) => value - detour.anchor[axis])) : Infinity;
       if (anchorDistance > 2 && Math.hypot(x - detour.origin[0], z - detour.origin[2]) < 9 && detour.steps++ < 28) {
         const goingUp = detour.anchor?.[1] > y + 1;

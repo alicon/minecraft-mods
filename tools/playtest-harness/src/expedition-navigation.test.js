@@ -101,6 +101,47 @@ test('a deeper scouting ledge can use a verified five-step route to the surface'
     [[1, 65, 0], [2, 66, 0], [3, 67, 0], [4, 68, 0], [5, 69, 0]]);
 });
 
+test('the wool scout cuts a surveyed exit when it keeps circling on an isolated ledge', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  const start = [0, 64, 0];
+  const top = [2, 66, 0];
+  let blocks = [
+    cell(0, 63, 0), cell(0, 63, 1),
+    ...[64, 65, 66].map(y => cell(1, y, 0, 'dirt')),
+    ...[65, 66, 67].map(y => cell(2, y, 0, 'dirt')),
+    ...Array.from({ length: 7 }, (_, index) => cell(index + 3, 66, 0)),
+  ];
+  let position = start;
+  let aimedAt;
+  let walks = 0;
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: String(position) === String(top)
+        ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+      case 'observe': return {
+        inWorld: true, onGround: true, health: 20, food: 20, dimension: 'minecraft:overworld', gameTime: 1000,
+        position: { x: position[0] + 0.5, y: position[1], z: position[2] + 0.5 },
+        crosshair: aimedAt && { pos: aimedAt, block: 'minecraft:dirt' },
+      };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: blocks, stats: { unloadedChunks: 0 } };
+      case 'look': aimedAt = args.at; return {};
+      case 'break_block':
+        cuts.push(args.pos);
+        blocks = blocks.filter(({ x, y, z }) => String([x, y, z]) !== String(args.pos));
+        return { broken: true };
+      case 'go_to':
+        assert.ok(++walks < 26, 'The scout never escaped the two landing tiles');
+        position = args.pos;
+        return { arrived: true, position };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await gatherWool(action, async () => false), 'white');
+  assert.deepEqual(cuts, [[1, 65, 0], [1, 66, 0], [2, 66, 0], [2, 67, 0]]);
+});
+
 test('recorded shoreline failure zones repel downhill portal scouting from 65+ blocks away', async () => {
   const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [14, 76, 166];
