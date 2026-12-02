@@ -37,6 +37,29 @@ class SwitchSoak(unittest.TestCase):
             self.assertEqual(started, dispatched)
 
     @patch("lane_soak.subprocess.run")
+    def test_live_dispatch_covers_the_gap_before_the_first_console_observation(self, lsof):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            runtime = root / "runtime"
+            runtime.mkdir()
+            evidence = root / "evidence"
+            run = "supervised-new"
+            (evidence / run).mkdir(parents=True)
+            (runtime / "status.json").write_text(json.dumps({
+                "status": "running", "run": run, "pid": 601, "observed_at": START.isoformat(),
+            }))
+            (root / "switch-session.json").write_text(json.dumps({
+                "pid": 600, "run": "supervised-previous", "observed_at": (START - timedelta(seconds=12)).timestamp(),
+            }))
+            now = START + timedelta(seconds=4)
+            lsof.return_value = Mock(stdout="p601\n")
+            self.assertEqual(live_run(runtime, evidence, now), run)
+            self.assertIn("601", lsof.call_args.args[0])
+            self.assertIsNone(live_run(runtime, evidence, now + timedelta(seconds=30)))
+            lsof.return_value = Mock(stdout="p600\n")
+            self.assertIsNone(live_run(runtime, evidence, now))
+
+    @patch("lane_soak.subprocess.run")
     def test_live_lan_startup_uses_fresh_service_output_with_the_same_rig_owner(self, lsof):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

@@ -186,6 +186,8 @@ def tick(config, runtime):
 
     def report_state(status, reason, **details):
         stamp = datetime.now(timezone.utc).isoformat()
+        if status == "running":
+            details["pid"] = os.getpid()
         atomic_json(status_path, {"status": status, "reason": reason, "observed_at": stamp, **details})
         print(stamp, status, reason, flush=True)
 

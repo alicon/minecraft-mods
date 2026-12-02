@@ -1,6 +1,7 @@
 """Audit consecutive physical Switch QA from scheduled run receipts."""
 
 import argparse
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -117,30 +118,41 @@ def live_run(runtime, evidence, now):
     """Match a fresh console or LAN startup observation to the rig owner."""
     try:
         status = json.loads((runtime / "status.json").read_text())
-        session = json.loads((runtime.parent / "switch-session.json").read_text())
-        run, pid = session["run"], session["pid"]
-        if status["status"] != "running" or status.get("run") != run or type(pid) is not int:
+        if status["status"] != "running":
             return None
+        run, pid = status["run"], status.get("pid")
         started = datetime.fromisoformat(status["observed_at"])
-        observed = datetime.fromtimestamp(session["observed_at"], tz=timezone.utc)
-        if not started <= observed <= now:
+        if not started <= now:
             return None
 
-        # A LAN case can spend more than one handoff interval setting up
-        # the server and proxy between HDMI snapshots. Only the active run's
-        # own files can extend this check, and it still needs the same live PID.
-        fresh = now - observed <= MAX_HANDOFF
-        if not fresh:
-            directory = evidence / run
-            for name in ("bds.log", "lan-proxy.log"):
-                try:
-                    updated = datetime.fromtimestamp((directory / name).stat().st_mtime, tz=timezone.utc)
-                except FileNotFoundError:
-                    continue
-                if observed <= updated <= now and now - updated <= MAX_HANDOFF:
-                    fresh = True
-                    break
-        if not fresh:
+        session = {}
+        with suppress(FileNotFoundError, ValueError):
+            session = json.loads((runtime.parent / "switch-session.json").read_text())
+        if isinstance(session, dict) and session.get("run") == run:
+            if pid is not None and pid != session["pid"]:
+                return None
+            pid = session["pid"]
+            observed = datetime.fromtimestamp(session["observed_at"], tz=timezone.utc)
+            if not started <= observed <= now:
+                return None
+            # LAN setup can outlast the first HDMI observation. Only
+            # this run's own service logs may extend its observation.
+            if now - observed > MAX_HANDOFF:
+                directory = evidence / run
+                for name in ("bds.log", "lan-proxy.log"):
+                    try:
+                        updated = datetime.fromtimestamp((directory / name).stat().st_mtime, tz=timezone.utc)
+                    except FileNotFoundError:
+                        continue
+                    if observed <= updated <= now and now - updated <= MAX_HANDOFF:
+                        break
+                else:
+                    return None
+        elif now - started > MAX_HANDOFF or not (evidence / run).is_dir():
+            # The launchd supervisor records its PID at dispatch. This
+            # fallback covers startup only until HDMI publishes this run.
+            return None
+        if type(pid) is not int or pid <= 0:
             return None
 
         holders = subprocess.run(
