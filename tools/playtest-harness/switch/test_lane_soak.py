@@ -1,0 +1,55 @@
+from datetime import datetime, timedelta, timezone
+import unittest
+
+from lane_soak import audit
+
+
+START = datetime(2026, 12, 2, tzinfo=timezone.utc)
+
+
+def case(minute, *, status="passed", local=False, cleanup=True, movement=False):
+    started = START + timedelta(minutes=minute)
+    finished = started + timedelta(seconds=48)
+    run = f"case-{minute}"
+    report = {
+        "run": run, "platform": "Nintendo Switch", "disposable": True, "status": status,
+        "route": "local single-player Worlds" if local else "disposable Bedrock Dedicated Server over LAN",
+        "save_and_quit_verified": cleanup, "server_stop_verified": cleanup, "movement_checks": [1] if movement else [],
+    }
+    return started, finished, run, report
+
+
+class SwitchSoak(unittest.TestCase):
+    def test_full_24_hours_can_include_a_reproduced_product_failure(self):
+        runs = [case(0, local=True), case(1, status="failed", movement=True)]
+        runs.extend(case(minute) for minute in range(2, 24 * 60 + 1))
+        result = audit(runs, [], runs[-1][1], None)
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["verified_seconds"], 24 * 60 * 60)
+        self.assertEqual(result["verified_local_cases"], 1)
+        self.assertFalse(audit(runs[:-1], [], runs[-2][1], None)["complete"])
+
+    def test_blocked_runs_and_failed_cleanup_reset_continuity(self):
+        for interruption in (case(1, status="blocked"), case(1, status="failed", cleanup=False, movement=True)):
+            runs = [case(0, local=True), interruption, case(2)]
+            result = audit(runs, [], runs[-1][1], None)
+            self.assertEqual(result["verified_since"], runs[-1][1].isoformat())
+            self.assertEqual(result["verified_local_cases"], 0)
+
+    def test_an_operator_hold_and_a_missed_handoff_reset_continuity(self):
+        runs = [case(0), case(1)]
+        result = audit(runs, [(START + timedelta(seconds=53), "Manual hold")], runs[-1][1], None)
+        self.assertEqual(result["verified_seconds"], 0)
+        self.assertEqual(result["last_interruption"], "Manual hold")
+        runs = [case(0), case(2)]
+        result = audit(runs, [], runs[-1][1], None)
+        self.assertEqual(result["verified_since"], runs[-1][1].isoformat())
+        self.assertIn("Gap", result["last_interruption"])
+
+    def test_pending_receipt_only_preserves_continuity_after_a_prompt_handoff(self):
+        runs = [case(0), case(1)]
+        now = START + timedelta(minutes=3)
+        for minute, expected in ((2, 60), (3, 0)):
+            started = START + timedelta(minutes=minute)
+            result = audit([*runs, (started, started, "active", {})], [], now, "active")
+            self.assertEqual(result["verified_seconds"], expected)
