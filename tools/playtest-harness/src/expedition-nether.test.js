@@ -833,6 +833,7 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
     let recoveredFromOvershoot = false;
     let crossedHome = false;
     let settledAtHome = false;
+    const arrivalScans = new Map();
     const action = async (name, args) => {
       switch (name) {
         case 'observe':
@@ -844,7 +845,15 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
           recoveredFromOvershoot = true;
           position = settled;
           return { completed: true };
-        case 'get_blocks': return { cells: [...portalCells('x'), ...interior] };
+        case 'get_blocks': {
+          if ((dimension === NETHER || crossedHome) && Number(args.size?.[0]) === 19) {
+            const count = arrivalScans.get(dimension) ?? 0;
+            arrivalScans.set(dimension, count + 1);
+            // The dimension and original dog can appear before destination chunks.
+            if (!count) return { cells: [], stats: { unloadedChunks: 0, nonAir: 0 } };
+          }
+          return { cells: [...portalCells('x'), ...interior] };
+        }
         case 'set_reflexes': return { ...Object.assign(reflexes, args) };
         case 'go_to':
           if (String(args.pos) === String(opening)) {
@@ -872,6 +881,8 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
     if (interrupted) await assert.rejects(trip, error => error === retreat);
     else await trip;
     assert.equal(dimension, interrupted ? NETHER : OVERWORLD);
+    assert.equal(arrivalScans.get(NETHER), 2);
+    if (!interrupted) assert.equal(arrivalScans.get(OVERWORLD), 2);
     assert.equal(settledAtHome, !interrupted, 'Leave the portal before the caller crafts with the earned rod');
     assert.deepEqual(reflexes, { autoDefend: !interrupted, chargeRanged: !interrupted });
   }

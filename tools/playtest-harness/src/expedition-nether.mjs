@@ -112,9 +112,17 @@ export function findPortalFrame(cells, player, spareObsidian = 0, { allowClearab
     || distance(a.landing, player) - distance(b.landing, player))[0];
 }
 
-async function nearbyFrame(action, player, spareObsidian = 0) {
-  const area = await action('get_blocks', { center: feet(player), size: [19, 13, 19], format: 'json' });
-  return area && findPortalFrame(area.cells, player.position, spareObsidian);
+async function waitForPortalLanding(action, dimension, failure) {
+  let landing;
+  // The client can see the player and Mushroom in the new dimension before it receives the portal blocks.
+  await waitFor(action, async player => {
+    if (player.dimension !== dimension || player.dead) return false;
+    const area = await action('get_blocks', { center: feet(player), size: [19, 13, 19], format: 'json' });
+    if (!area?.cells?.some(cell => cell.b === PORTAL)) return false;
+    landing = findPortalFrame(area.cells, player.position);
+    return landing?.lit;
+  }, failure);
+  return landing;
 }
 
 export async function collectPortalLoot(action, pos) {
@@ -799,9 +807,8 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
   const { autoDefend, chargeRanged } = await action('set_reflexes');
   await action('set_reflexes', { autoDefend: false, chargeRanged: false });
   if (entrance) await walk(action, entrance);
-  const arrived = await withCompanion(action, NETHER, uuid);
-  const exit = await nearbyFrame(action, arrived);
-  assert.ok(exit?.lit, 'Could not find the return portal with a dry landing');
+  await withCompanion(action, NETHER, uuid);
+  const exit = await waitForPortalLanding(action, NETHER, 'Could not find the return portal with a dry landing');
   await walkToPortalLanding(action, exit.landing);
   const { gameTime } = await action('observe');
   await waitFor(action, player => player.dimension === NETHER && player.gameTime >= gameTime + 320,
@@ -811,12 +818,11 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
     await walkToPortalLanding(action, exit.landing);
   }
   await walk(action, exit.opening);
-  const home = await withCompanion(action, OVERWORLD, uuid);
+  await withCompanion(action, OVERWORLD, uuid);
   if (workInNether) {
     // The caller is about to craft the recovered supplies. Finish moving out
     // of the portal first so that the portal cannot interrupt inventory use.
-    const arrival = await nearbyFrame(action, home);
-    assert.ok(arrival?.lit, 'Could not find a dry home landing for the Nether supplies');
+    const arrival = await waitForPortalLanding(action, OVERWORLD, 'Could not find a dry home landing for the Nether supplies');
     await walkToPortalLanding(action, arrival.landing);
     await withCompanion(action, OVERWORLD, uuid);
   }
