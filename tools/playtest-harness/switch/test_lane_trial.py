@@ -213,6 +213,38 @@ class SwitchComparisonTest(unittest.TestCase):
         self.assertEqual(runner.report['movement_checks'], [{'before': start['position'], 'after': pickup['position'],
                                                              'tick': pickup['tick']}])
 
+    def test_changed_verifier_requalifies_the_promoted_rescue_from_its_archived_receipt(self):
+        self.plan.unlink()
+        self.config['scenarios'].append({
+            **self.config['scenarios'][0], 'id': 'companion-rescue', 'kind': 'companion', 'companion_case': 'rescue',
+        })
+        trial.write(self.runtime / 'config.json', self.config)
+        previous_pin = trial.pin(self.config, self.source, trial.RESCUE_RECIPE)
+        run = 'supervised-companion-rescue-20261202T104748708011Z-s82509'
+        evidence = Path(self.config['evidence'])
+        source = evidence / run
+        result = self.rescue_result({'run': run, 'seed': 82509, 'stage': 'baseline', 'pin': previous_pin},
+                                    passed=False)
+        trial.write(source / 'lane-result.json', result)
+        (source / 'bds.log').write_text('MUSHROOM_SWITCH_COMPANION_STATE '
+                                      '{"scenario":"rescue","seed":82509,"dog":"original","owner":"player",'
+                                      '"supplies":true,"tick":85}\n')
+        for second in range(31):
+            trial.write(evidence / f'supervised-companion-rescue-20261202T1100{second:02d}000000Z/lane-result.json',
+                        {'status': 'passed'})
+        trial.write(trial.release_path(self.runtime), {
+            'state': 'promoted', 'recipe': trial.RESCUE_RECIPE, 'pin': previous_pin, 'source_run': run,
+            'settle_ticks': trial.SETTLE_TICKS,
+        })
+        (self.source / 'lane_lan.py').write_text('# updated verifier\n')
+        current_pin = trial.pin(self.config, self.source, trial.RESCUE_RECIPE)
+        trial.tick(self.home)
+        _, request = trial.pending(self.runtime)
+        self.assertEqual((request['pin'], request['stage'], request['seed']), (current_pin, 'baseline', 82509))
+        self.assertNotEqual(request['pin'], previous_pin)
+        case = self.config['scenarios'][-1]
+        self.assertEqual(trial.select_rescue_policy(self.config, case, self.runtime, self.source), case)
+
     def test_aiming_interruption_retries_without_counting_as_a_rescue_baseline(self):
         stage = self.plan.parent / 'baseline'
         stage.mkdir()

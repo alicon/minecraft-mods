@@ -270,7 +270,18 @@ def discover_rescue(runtime, root):
     same_fixture = [item for item in prior if item.get('pin') == pinned]
     if len(same_fixture) >= 3 or any(item.get('state') in ('queued', 'running') for item in same_fixture):
         return
-    for report_path in sorted(evidence.glob('supervised-companion-rescue-*/lane-result.json'), reverse=True)[:30]:
+    receipts = sorted(evidence.glob('supervised-companion-rescue-*/lane-result.json'), reverse=True)[:30]
+    source_run = active.get('source_run', '')
+    old_pin = active.get('pin', {})
+    if (active.get('state') == 'promoted'
+            and all(old_pin.get(key) == pinned[key] for key in ('client', 'fixture_sha256', 'addon_sha256'))
+            and re.fullmatch(r'supervised-companion-rescue-[0-9]{8}T[0-9]{12}Z(?:-s[0-9]{1,9})?', source_run)):
+        # A verifier update invalidates the selected release, but the
+        # original late-pickup evidence can seed a fresh native comparison.
+        previous_receipt = evidence / source_run / 'lane-result.json'
+        if previous_receipt not in receipts:
+            receipts.append(previous_receipt)
+    for report_path in receipts:
         result = read(report_path)
         seed = result.get('variation_seed')
         if (result.get('status') != 'blocked' or result.get('reason') != RESCUE_TIMEOUT or not rescue_seed(seed)
