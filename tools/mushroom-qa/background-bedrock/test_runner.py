@@ -37,6 +37,7 @@ class BackgroundBedrockTest(unittest.TestCase):
             self.assertEqual(report["status"], "failed")
             self.assertIn("Could not interact", report["reason"])
             self.assertEqual(read_json(home / "rotation.json")["next"], 1)
+            self.assertEqual(read_json(home / "rotation.json")["retry_at"], 0)
             self.assertEqual(read_json(home / "evidence" / report["run"] / "result.json"), report)
 
     def test_paused_runner_does_not_contact_worker(self):

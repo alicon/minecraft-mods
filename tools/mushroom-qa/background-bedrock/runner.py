@@ -103,7 +103,7 @@ def tick(home):
                      platform=LABEL, case=case, seed=seed, bundle_sha256=bundle)
     write_json(directory / "result.json", result)
     write_json(rotation_path, {"next":index + 1, "reason":reason,
-                               "retry_at":0 if status == "passed" else time.time() + 60})
+                               "retry_at":time.time() + 60 if status == "blocked" else 0})
 
 
 def main():
