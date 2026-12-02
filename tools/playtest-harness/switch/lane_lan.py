@@ -213,7 +213,7 @@ def join_companion_world(runner, check_pause, log=None):
         return contains(screen, "Download Everything") and contains(screen, "Join")
 
     def connection_events():
-        return re.findall(r"\bPlayer (connected|disconnected):", read_log(log)) if log else []
+        return re.findall(r"\bPlayer (connected|disconnected|Spawned):", read_log(log)) if log else []
 
     def latest_connection_event():
         fresh = connection_events()[before_join:]
@@ -224,20 +224,31 @@ def join_companion_world(runner, check_pause, log=None):
                 or (runner.worlds_screen(screen) and latest_connection_event() == "disconnected"))
 
     def wait_for_entry(predicate, description):
-        try:
-            return runner.wait(predicate, 55, description)
-        except ScreenTimeout as error:
-            if latest_connection_event() == "connected":
-                if (classify_screen(error.screen) == "joining"
-                        or contains(error.screen, "Loading...") and contains(error.screen, "Survive")):
+        nonlocal waited_after_spawn
+        seconds = 55
+        while True:
+            try:
+                return runner.wait(predicate, seconds, description)
+            except ScreenTimeout as error:
+                event = latest_connection_event()
+                loading = classify_screen(error.screen) == "joining" or contains(error.screen, "Loading...")
+                # Bedrock can spawn the player before the Switch finishes rendering the HUD.
+                if loading and event == "Spawned" and not waited_after_spawn:
+                    check_pause()
+                    waited_after_spawn = True
+                    runner.record("disposable-lan-spawned-still-loading", error.screen)
+                    seconds = 15
+                    continue
+                if loading and event in ("connected", "Spawned"):
                     runner.record("disposable-lan-connected-still-loading", error.screen)
                     raise StalledLanJoin("The disposable LAN server accepted the Switch, but the client stayed on Loading.") from error
-            elif runner.worlds_screen(error.screen):
-                return error.screen
-            raise
+                if runner.worlds_screen(error.screen) and event in (None, "disconnected"):
+                    return error.screen
+                raise
 
     for retry in (False, True):
         before_join = len(connection_events())
+        waited_after_spawn = False
         select_causeway(runner, check_pause, retry=retry, join_progressed=lambda: latest_connection_event() is not None)
         joined = wait_for_entry(lambda screen: pack_prompt(screen) or entry_finished(screen),
                                 "the disposable LAN world HUD or its required pack prompt")
