@@ -2,7 +2,7 @@
 set -euo pipefail
 
 run=${SSH_ORIGINAL_COMMAND:-${1:-}}
-run_pattern='^supervised-(causeway(-candidate)?|companion-(feed|stay|rescue))-[0-9]{8}T[0-9]{12}Z$'
+run_pattern='^supervised-(causeway(-candidate)?|companion-(feed|stay|rescue))-[0-9]{8}T[0-9]{12}Z(-s[0-9]{1,9})?$'
 if [[ ! $run =~ $run_pattern ]]; then
     echo 'Expected a generated disposable causeway run ID.' >&2
     exit 2
@@ -44,7 +44,11 @@ touch "$directory/.lane-copy"
 cp -a "$template/." "$directory/"
 cd "$directory"
 if [[ -n $case_id ]]; then
-    seed=${run: -5:4}
+    if [[ $run =~ -s([0-9]{1,9})$ ]]; then
+        seed=${BASH_REMATCH[1]}
+    else
+        seed=${run: -5:4}
+    fi
     {
         printf 'const SWITCH_COMPANION_CASE = "%s";\nconst SWITCH_COMPANION_SEED = %d;\n' "$case_id" "$((10#$seed))"
         cat "$root/companion-probe.js"

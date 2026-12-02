@@ -109,6 +109,8 @@ def run_case(config, scenario, runtime, directory):
         "input": "SwitchNet slot 2 over ESP32 Wi-Fi and dock USB",
         "steps": [], "started": time.monotonic(),
     }
+    if "-s" in directory.name and scenario.get("assignment_id"):
+        report["assignment_id"] = scenario["assignment_id"]
     args = SimpleNamespace(report_dir=directory, controller_host=config["controller_host"],
                            recovery_profile=runtime / "recovery-profile.png", qa_account=config.get("qa_account"),
                            **scenario)
@@ -188,7 +190,12 @@ def tick(config, runtime):
     with rig_lock():
         index, scenario = selected
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        directory = Path(config["evidence"]) / f"supervised-{scenario['id']}-{stamp}"
+        run_id = f"supervised-{scenario['id']}-{stamp}"
+        seed = scenario.get("first_seed")
+        if (scenario.get("kind") == "companion" and not state.get("outcomes", {}).get(scenario["id"])
+                and type(seed) is int and 0 <= seed < 1_000_000_000):
+            run_id += f"-s{seed}"
+        directory = Path(config["evidence"]) / run_id
         directory.mkdir(parents=True)
         report_state("running", "Claimed the rig for a disposable scenario.", run=directory.name,
                      scenario=scenario["scenario"])

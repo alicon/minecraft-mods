@@ -106,8 +106,16 @@ def escort_across_ice(runner, start, sample, check_pause):
 
 
 def verify_stay(runner, start, sample, check_pause):
-    if start["sitting"] or start["held"] is not None:
-        raise Blocked("The stay fixture did not start with a following dog and an empty hand.")
+    if start["sitting"]:
+        raise Blocked("The stay fixture did not start with a following dog.")
+    for _ in range(9):
+        if start["held"] is None:
+            break
+        check_pause()
+        runner.control.press("r", duration=.12)
+        start = sample(start["tick"])
+    else:
+        raise Blocked("The controller could not select an empty hotbar slot.")
     seated = use_on_mushroom(runner, start, sample, check_pause, lambda s: s["sitting"])
     if not seated["sitting"]:
         raise AssertionError("An empty-hand Use reached Mushroom but he did not sit.")
