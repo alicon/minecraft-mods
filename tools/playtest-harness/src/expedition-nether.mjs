@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
 import { breakVisible, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, feedAdoptedDog, forageExpeditionMeal,
-  joinCompanionOnForagingFooting, mineVisible, regroupExpeditionCompanion, retreatFromNearbyMob,
+  joinCompanionOnForagingFooting, mineVisible, recycleGravelForFlint, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepOnOverworldRoute, stepOut, usablePortalPickaxe, waitForForagingCompanion } from './expedition-home.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
@@ -17,6 +17,7 @@ const FIRE_CHARGE = 'minecraft:fire_charge';
 const INGOT = 'minecraft:iron_ingot';
 const NUGGET = 'minecraft:iron_nugget';
 const GRAVEL = 'minecraft:gravel';
+const GRAVEL_DROPS = new Set([FLINT, GRAVEL]);
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const AIR = /^(?:minecraft:)?(?:air|cave_air|void_air)$/;
 const PORTAL_CLEARABLE = /^minecraft:(?:netherrack|magma_block|cobblestone|mossy_cobblestone|stone(?:_bricks|_brick_stairs|_brick_slab|_brick_wall)?|(?:cracked_|mossy_|chiseled_)?stone_bricks|blackstone|polished_blackstone(?:_bricks)?|gilded_blackstone|dirt|coarse_dirt|grass_block|podzol|mycelium|sand|red_sand|sandstone|gravel|tuff|andesite|diorite|granite|deepslate|cobbled_deepslate|iron_bars|gold_block|[a-z_]+_leaves|vine|glow_lichen|fire|snow|short_grass|tall_grass|fern|large_fern|dead_bush|short_dry_grass|tall_dry_grass|bush|wildflowers|leaf_litter)$/;
@@ -182,6 +183,24 @@ export async function prepareNetherPortal(action, craft, camp, {
   let sectorStart;
   let mostDistant = 0;
   let stagnant = 0;
+  let gravelReuses = 0;
+  const gatherIgnitionFlint = async (player, stock, area, dog) => {
+    const here = feet(player);
+    if (gravelReuses < 24 && count(stock, GRAVEL) && !count(stock, FLINT) && player.onGround
+        && !player.inWater && !player.onFire && player.health >= 14 && !area.stats?.unloadedChunks
+        && !player.threats?.some(threat => threat.distance <= 12)) {
+      const avoid = dog ? [dog.pos.map(Math.floor)] : [];
+      for (const { x, y, z, b } of area.cells) {
+        if (Math.abs(y - here[1]) > 3 || !/:(?:water|lava|fire|soul_fire)$/.test(b)) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          for (let dz = -1; dz <= 1; dz++) avoid.push([x + dx, y, z + dz]);
+        }
+      }
+      gravelReuses++;
+      if (await recycleGravelForFlint(action, stock, avoid)) return true;
+    }
+    return mineVisible(action, camp?.bed ?? here, mined, new Set([GRAVEL]), GRAVEL_DROPS);
+  };
   const searchLimit = ruinOnly ? 48 : 240;
   for (let attempt = 0; attempt < searchLimit; attempt++) {
     const player = await action('observe');
@@ -342,7 +361,7 @@ export async function prepareNetherPortal(action, craft, camp, {
           lighter = ignition(await action('get_inventory'));
         }
         if (!lighter) {
-          if (await mineVisible(action, camp?.bed ?? here, mined, new Set([GRAVEL]), new Set([FLINT]))) {
+          if (await gatherIgnitionFlint(player, stock, area, dog)) {
             nextCastingSurvey = 0;
             continue;
           }
@@ -363,7 +382,7 @@ export async function prepareNetherPortal(action, craft, camp, {
     }
     let destination = chest ?? castingGravel;
     if (!chest && frame && !lighter && count(stock, INGOT)) {
-      if (await mineVisible(action, camp?.bed ?? here, mined, new Set([GRAVEL]), new Set([FLINT]))) continue;
+      if (await gatherIgnitionFlint(player, stock, area, dog)) continue;
       const gravel = await action('scan_blocks', { blocks: ['gravel'], radius: 16, max: 24 });
       destination = gravel?.matches.flatMap(match => match.positions)
         .filter(pos => !mined.has(String(pos)) && Math.abs(pos[1] - here[1]) <= 8)

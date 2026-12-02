@@ -2373,6 +2373,38 @@ async function collectMineDrop(action, item, bed, protectedGround) {
   await approach();
 }
 
+export async function recycleGravelForFlint(action, stock, avoidColumns) {
+  const gravel = 'minecraft:gravel';
+  const flint = 'minecraft:flint';
+  const placed = await placeBeside(action, gravel, { avoidColumns, required: false });
+  if (!placed) return false;
+  let result = await breakVisible(action, placed);
+  if (!result) {
+    const player = await action('observe');
+    if (!player?.onGround || player.inWater || player.onFire || player.health < 14
+        || player.threats?.some(threat => threat.distance <= 12)) return false;
+    // Opposite banks can hide the center underneath an exposed top face.
+    const [x, y, z] = placed;
+    const dx = x + 0.5 - player.position.x;
+    const dz = z + 0.5 - player.position.z;
+    const dy = y + 0.97 - player.position.y - 1.62;
+    result = await breakVisible(action, placed, { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
+      pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI });
+  }
+  if (!result?.broken) return false;
+  await setTimeout(175);
+  const { entities } = await action('get_entities', { type: 'item', radius: 6 });
+  for (const drop of entities) {
+    if ([gravel, flint].includes(drop.item?.id)
+        && drop.pos?.every((value, axis) => Math.abs(value - placed[axis] - 0.5) <= 1.5)) {
+      await collectMineDrop(action, drop);
+    }
+  }
+  await setTimeout(125);
+  const after = await action('get_inventory');
+  return count(after, flint) > count(stock, flint) || count(after, gravel) >= count(stock, gravel);
+}
+
 async function uncoverObservedStone(action, player, bed, volume, stone, hit, protectedGround) {
   if (!safeCompanionWait(player) || volume.stats?.unloadedChunks || !hit?.pos
       || !/^minecraft:(?:dirt|grass_block|dirt_path|coarse_dirt|podzol)$/.test(hit.block ?? '')) return false;

@@ -194,6 +194,78 @@ test('a portal supplies chest is opened only when the player can actually see it
   assert.equal(result, false);
 });
 
+test('a portal scout picks up gravel and recycles the same block until it earns flint', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const gravel = 'minecraft:gravel';
+  const flint = 'minecraft:flint';
+  const iron = 'minecraft:iron_ingot';
+  const lighter = 'minecraft:flint_and_steel';
+  const area = portalCells('x');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, gameTime: 500, timeOfDay: 500,
+    dimension: OVERWORLD, position: { x: 0.5, y: 0, z: 3.5 } };
+  const stock = new Set([iron]);
+  let gravelBlock = [2, 0, 3];
+  let drop;
+  let breaks = 0;
+  let placements = 0;
+  let topAims = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [...stock].map(id => ({ id, count: 1, slot: id === gravel ? 1 : 0 })) };
+      case 'get_blocks': {
+        const cells = gravelBlock ? [...area, { x: gravelBlock[0], y: gravelBlock[1], z: gravelBlock[2], b: gravel }] : area;
+        return { cells };
+      }
+      case 'look':
+        if (args.at) {
+          assert.deepEqual(args.at, gravelBlock);
+          player.crosshair = placements ? { pos: [0, -1, 2], block: 'minecraft:cobblestone' }
+            : { pos: gravelBlock, block: gravel };
+        } else {
+          assert.ok(placements && Number.isFinite(args.yaw) && Number.isFinite(args.pitch));
+          player.crosshair = { pos: gravelBlock, block: gravel, face: 'up' };
+          topAims++;
+        }
+        return {};
+      case 'select_slot':
+        assert.equal(args.slot, 1);
+        return { mainHand: { id: gravel } };
+      case 'place_block':
+        assert.ok(stock.delete(gravel));
+        assert.equal(gravelBlock, undefined);
+        gravelBlock = args.pos;
+        placements++;
+        return { placed: true, blockAtPos: gravel };
+      case 'break_block': {
+        assert.deepEqual(args.pos, gravelBlock);
+        const item = ++breaks >= 3 ? flint : gravel;
+        drop = { id: breaks, item: { id: item }, pos: gravelBlock.map(value => value + 0.5) };
+        gravelBlock = undefined;
+        return { broken: true };
+      }
+      case 'get_entities': return { entities: drop ? [drop] : [] };
+      case 'go_to':
+        assert.equal(args.entityId, drop.id);
+        stock.add(drop.item.id);
+        drop = undefined;
+        return { arrived: true };
+      case 'scan_blocks': assert.fail('The scout should use the gravel dropped on its dry approach');
+      default: assert.fail(name);
+    }
+  };
+  const craft = async (item, amount) => {
+    assert.equal(item, lighter);
+    assert.equal(amount, 1);
+    assert.ok(stock.delete(flint) && stock.delete(iron));
+    stock.add(item);
+  };
+  assert.equal((await prepareNetherPortal(action, craft)).lighter, lighter);
+  assert.equal(breaks, 3);
+  assert.equal(placements, 2);
+  assert.equal(topAims, 2);
+});
+
 test('a bounded ruin scout returns to the iron route if the ruin cannot be repaired', async () => {
   const { prepareNetherPortal } = await import('./expedition-nether.mjs');
   const stock = { slots: [
