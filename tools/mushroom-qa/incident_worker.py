@@ -20,6 +20,7 @@ from providers import CODEX_APP, advise, run_provider
 from supervisor import QA_HOME, inspect_job, start_job, write_json
 
 MAX_REVIEW_RETRY = 900
+NATIVE_CANDIDATE_REVIEW_DELAY = 45
 SOFTWARE_FOLLOWUPS = {'investigating', 'verifying', 'candidate_ready'}
 NATIVE_JOBS = {
     'Switch · Bedrock': 'com.alicon.mushroom-switch-supervisor',
@@ -258,6 +259,8 @@ def try_candidate(home, item, plan, path, *, activity=None, probe=None):
             'native assertions fixed. Keep the dog at least two blocks east of camp and the sheep farther '
             'east than the dog, within eight blocks of camp. The model cannot set native verdicts.'
         )
+        if probe and probe.get('rejected_offsets'):
+            prompt += '\nChoose different offsets from the rejected native candidate recorded in the focused evidence.'
     config = read_packet(home / 'meta-supervisor/config.json')
     model = config.get('implementation_model', 'gpt-6.2-sol')
     cli = config.get('codex_path', CODEX_APP)
@@ -312,13 +315,20 @@ def review_candidate(home, path, candidate, activity):
 
 
 
+def native_feeding_failure(item):
+    trial = item.get('latest', {}).get('native_trial') or {}
+    return item.get('platform') in ('Mac · Java', 'Windows · Java') and (
+        trial.get('recipe'), trial.get('failure_kind')) == ('java-feeding-v1', 'fixture')
+
+
 def select_incident(state, receipts, now):
     staged_at = 0
     with suppress(OSError):
         staged_at = (receipts.parent / 'incident-sources/revisions.json').stat().st_mtime
     candidates = [(item, read_packet(receipts / f'{item["id"]}.json'))
                   for item in state.get('incidents', {}).values() if item['state'] != 'resolved']
-    for item, previous in sorted(candidates, key=lambda pair: (pair[1].get('retry_at', 0), pair[0]['first_at'])):
+    for item, previous in sorted(candidates, key=lambda pair: (
+            not native_feeding_failure(pair[0]), pair[1].get('retry_at', 0), pair[0]['first_at'])):
         latest_steps = [step['step'] for step in item['latest'].get('steps', [])]
         shape = hashlib.sha256(json.dumps([item['fingerprint'], latest_steps]).encode()).hexdigest()[:16]
         candidate = previous.get('candidate') or {}
@@ -369,6 +379,22 @@ def run_once(home, now=None, *, reviewer=assess):
             activity.finish()
 
 
+def rejected_native_candidate(evaluation):
+    if evaluation.get('state') != 'withheld':
+        return {}
+    mac, windows = evaluation.get('trials', {}), evaluation.get('windows_trials', {})
+    for stage in ('candidate', 'guard'):
+        for host, result in (('Mac · Java', mac.get(stage, {})),
+                             ('Windows · Java', windows.get(stage, {}).get('native', {}))):
+            if (result.get('outcome') == 'failed' and result.get('failure_kind') == 'fixture'
+                    and result.get('revision') == evaluation.get('candidate')):
+                offsets = (mac.get('candidate', {}).get('fixture_offsets') or {}).get('candidate')
+                return {'rejected_native_trial': {'host': host, 'stage': stage, 'seed': result.get('seed'),
+                                                  'run': result.get('run'), 'assertion': result.get('assertion')},
+                        'rejected_offsets': offsets}
+    return {}
+
+
 def follow_up(home, meta, snapshot, item, shape, path, now, reviewer, activity, previous):
     activity.log('Checking this incident for new native or harness evidence',
                  owner='QA worker', stage='Checking the follow-up')
@@ -398,6 +424,14 @@ def follow_up(home, meta, snapshot, item, shape, path, now, reviewer, activity, 
             trial = meta / 'native-evaluations' / (item['id'] + '-' + candidate['handoff']['candidate_revision'])
             evaluation = read_packet(trial / 'evaluation.json')
             native_status = evaluation.get('state')
+            rejection = rejected_native_candidate(evaluation) if native_feeding_failure(item) else {}
+            if rejection and not previous.get('revision_attempts'):
+                plan = dict(previous.get('review', {}), action='investigate',
+                            required_changes='Revise the fixture against the verified native candidate failure.')
+                activity.log('Returning the native candidate failure to the implementation agent', owner='QA worker')
+                process_incident(home, meta, snapshot, item, shape, plan, path, now, reviewer, activity,
+                                 probe={**(previous.get('probe') or {}), **rejection}, revision_attempts=1)
+                return
             if native_status:
                 previous['native_evaluation'] = {
                     'state': native_status, 'receipt': str((trial / 'evaluation.json').relative_to(home)),
@@ -405,7 +439,7 @@ def follow_up(home, meta, snapshot, item, shape, path, now, reviewer, activity, 
                 }
             previous['next_action'] = (
                 'The app is comparing the pinned native variants.'
-                if native_status in {'queued', 'comparing', 'waiting'}
+                if native_status in {'queued', 'comparing', 'waiting', 'awaiting_windows', 'verified'}
                 else 'Native verification ' + native_status.replace('_', ' ') + '.'
                 if native_status else 'Stage the exact candidate for native verification. ' + review['native_check']
             )
@@ -479,6 +513,8 @@ def process_incident(home, meta, snapshot, item, shape, existing_plan, path, now
                     result['state'] = 'candidate_ready'
                     if result['candidate'].get('handoff'):
                         result['next_action'] = 'Review the draft patch and queue native verification of the exact candidate.'
+                        if native_feeding_failure(item):
+                            result['retry_at'] = int(time.time()) + NATIVE_CANDIDATE_REVIEW_DELAY
     write_json(path, result)
     outcomes = {
         'deferred': 'Review deferred. The queue retains the incident.',

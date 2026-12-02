@@ -46,9 +46,12 @@ def read_job(meta, path):
             and artifact.get('base_revision') == source['revision']
             and artifact.get('branch') == f'codex/qa-incident-{ident}'
             and feeding.DIGEST.fullmatch(artifact.get('patch_sha256', ''))):
+        guard = next((other['seed'] for other in sources if other and other['revision'] == source['revision']
+                      and other['seed'] != source['seed']), None)
         return {'incident': ident, 'failure_run': source['run'], 'recipe': source['recipe'],
                 'seed': source['seed'], 'baseline': source['revision'], 'candidate': candidate,
-                'baseline_fixture': source['fixture_sha256'], 'patch_sha256': artifact['patch_sha256']}
+                'baseline_fixture': source['fixture_sha256'], 'patch_sha256': artifact['patch_sha256'],
+                **({'guard_seed': guard} if guard is not None else {})}
     return None
 
 
@@ -243,7 +246,7 @@ def step(home, meta, proposal, job, path, now, lease, *, run=run_variant):
         compare_windows(home, meta, proposal, job, path, now)
         return
     folder = Path(tempfile.mkdtemp(prefix=f'{stage}-', dir=path.parent))
-    guard = (job['seed'] + 1 + 2**63) % 2**64 - 2**63 if stage == 'guard' else None
+    guard = job.get('guard_seed', shifted_seed(job['seed'], 1)) if stage == 'guard' else None
     result = None
     try:
         result = run(home, meta, proposal, job, stage, folder, lease, guard_seed=guard)
@@ -265,6 +268,19 @@ def step(home, meta, proposal, job, path, now, lease, *, run=run_variant):
         job.update(state='waiting' if failures[stage] < 3 else 'withheld',
                    reason=f'{stage} did not produce a native verdict', retry_at=now + 300 * failures[stage])
     write_json(path, job)
+
+
+def shifted_seed(seed, offset):
+    return (seed + offset + 2**63) % 2**64 - 2**63
+
+
+def monitor_seed(job, index):
+    offset = index + 1
+    guard = job.get('guard_seed', shifted_seed(job['seed'], 1))
+    delta = (guard - job['seed']) % 2**64
+    if 1 <= delta <= offset:
+        offset += 1
+    return shifted_seed(job['seed'], offset)
 
 
 def monitor(home, meta, directory, now, lease):
@@ -293,7 +309,7 @@ def monitor(home, meta, directory, now, lease):
     if not still_reviewed(read_packet(proposal), job):
         return
     index = job.get('monitor_count', 0)
-    seed = (job['seed'] + index + 2 + 2**63) % 2**64 - 2**63
+    seed = monitor_seed(job, index)
     folder = Path(tempfile.mkdtemp(prefix='monitor-', dir=path.parent))
     try:
         result = run_variant(home, meta, proposal, job, 'monitor', folder, lease, guard_seed=seed)
@@ -345,7 +361,7 @@ def monitor_windows(home, meta, directory, now):
         if now < job.get('windows_monitored_at', now - GUARD_INTERVAL) + interval:
             return
         index = job.get('windows_monitor_count', 0)
-        seed = (job['seed'] + index + 2 + 2**63) % 2**64 - 2**63
+        seed = monitor_seed(job, index)
         try:
             with tempfile.TemporaryDirectory(prefix='mushroom-windows-monitor-') as directory:
                 repo, _ = pin_pair(meta, proposal, job, Path(directory).resolve())

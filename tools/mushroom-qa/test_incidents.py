@@ -30,6 +30,19 @@ def outcome(platform, run, at, *, proof=False, scope='scenario', scenario='Dispo
 
 
 class IncidentsTest(unittest.TestCase):
+    def test_only_a_verified_native_candidate_fixture_failure_requests_revision(self):
+        revision = 'e' * 40
+        mac = {'fixture_offsets': {'candidate': [4, 7]}}
+        failure = {'revision': revision, 'outcome': 'failed', 'failure_kind': 'fixture',
+                   'seed': 14724, 'run': 'windows-guard', 'assertion': 'No sheep chase'}
+        data = {'state': 'withheld', 'candidate': revision, 'trials': {'candidate': mac},
+                'windows_trials': {'guard': {'native': failure}}}
+        evidence = incident_worker.rejected_native_candidate(data)
+        self.assertEqual(evidence['rejected_offsets'], [4, 7])
+        self.assertEqual(evidence['rejected_native_trial']['seed'], 14724)
+        failure['failure_kind'] = 'controller'
+        self.assertEqual(incident_worker.rejected_native_candidate(data), {})
+
     def test_repeats_survive_restart_and_only_matching_native_proof_resolves(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

@@ -128,6 +128,18 @@ class NativeStateTest(unittest.TestCase):
         write_json(self.proposal, reviewed)
         self.assertEqual(replay.read_job(self.meta, self.proposal)['candidate'], FIX)
 
+    def test_known_failure_seed_takes_priority_over_an_adjacent_guard(self):
+        trial = {'recipe': feeding.RECIPE, 'failure_kind': 'fixture', 'assertion': feeding.CHASE_MISSING,
+                 'revision': BASE, 'seed': 14723, 'fixture_sha256': FIXTURE, 'run': 'first-failure'}
+        earlier = {**trial, 'seed': 14726, 'run': 'other-failure'}
+        write_json(self.meta / 'incidents.json', {'incidents': {INCIDENT: {
+            'platform': 'Mac · Java', 'latest': {'native_trial': trial},
+            'history': [{'native_trial': earlier}],
+        }}})
+        job = replay.read_job(self.meta, self.proposal)
+        self.assertEqual(job['guard_seed'], 14726)
+        self.assertEqual([replay.monitor_seed(job, index) for index in range(4)], [14724, 14725, 14727, 14728])
+
     def test_comparison_recovers_from_runner_failure_and_promotes_after_guard(self):
         def red(_home, _meta, _proposal, _job, stage, _folder, _lease, guard_seed=None):
             self.assertEqual((stage, guard_seed), ('baseline', None))
