@@ -402,6 +402,19 @@ class TimelineTest(unittest.TestCase):
                 status["world"] = str(world.with_name("another-world"))
                 self.assertNotIn("mac-bedrock-case", mac_bedrock_clients(NOW)[0])
 
+    def test_mac_bedrock_permission_block_is_not_an_idle_hold(self):
+        from telemetry import mac_bedrock_clients
+
+        report = {"status": "blocked", "reason": "Enable Accessibility", "observed_at": stamp(NOW)}
+        with patch("telemetry.read_json", return_value=report), \
+                patch("telemetry.mac_bedrock_processes", return_value=[(123, "S")]), \
+                patch("telemetry.subprocess.run") as files:
+            files.return_value.stdout = ""
+            runs, _ = mac_bedrock_clients(NOW)
+            self.assertEqual(runs["mac-bedrock-client-123"][1:3], ("blocked", "Enable Accessibility"))
+            stale, _ = mac_bedrock_clients(NOW + 121)
+            self.assertEqual(stale["mac-bedrock-client-123"][1], "held")
+
     def test_mac_bedrock_receipt_is_imported_once_under_its_run(self):
         from audit import connect
         with TemporaryDirectory() as folder:

@@ -106,14 +106,13 @@ def describe_lane(runner, lane):
     if state in ('cooldown', 'waiting_for_idle', 'capacity_limited', 'starting', 'refilling', 'running', 'ready'):
         action = {
             'cooldown': 'Wait for the scheduled retry.',
-            'waiting_for_idle': 'Leave the Mac idle for 90 seconds to let the test start.',
             'capacity_limited': 'Close unused memory-heavy apps if you want to free a worker slot.',
         }.get(state, 'Let the runner finish starting or checking the test.')
         if runner == 'switch' and 'did not show minecraft' in lane.get('last_problem', reason).casefold():
             action = 'Check the Switch is awake and Minecraft is at its title screen or Worlds. It will retry automatically.'
         return dict(status_label=label, tone='waiting', problem=lane.get('last_problem') or reason or 'Waiting on the runner.', next_action=action)
     if runner == 'mac-bedrock' and 'accessibility' in reason.casefold():
-        action = 'On the Mac, open System Settings → Privacy & Security. Enable both permissions for Mushroom Mac QA, then leave the Mac idle.'
+        action = 'On the Mac, open System Settings → Privacy & Security. Enable both permissions for Mushroom Mac QA. The runner retries automatically.'
     elif state == 'unmanaged':
         action = 'Register a test runner on the Mac to enable automatic dispatch.'
     elif state == 'stale' or state.startswith('awaiting_'):
