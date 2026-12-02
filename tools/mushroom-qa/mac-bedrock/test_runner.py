@@ -78,6 +78,21 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(status["status"], "blocked")
             self.assertIn("Accessibility", status["reason"])
 
+    def test_idle_hold_keeps_the_most_recent_blocker_visible(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            runner.write_json(home / "config.json", {"worlds": tmp, "profile_directory": tmp})
+            runner.write_json(home / "rotation.json", {"result": {
+                "status": "blocked", "reason": "Minecraft text recognition timed out."
+            }})
+            with patch("runner.executable", side_effect=["true true", "10"]) as executable:
+                runner.tick(home)
+            status = runner.read_json(home / "status.json")
+            self.assertEqual(status["status"], "waiting_for_idle")
+            self.assertIn("90 seconds", status["reason"])
+            self.assertIn("Minecraft text recognition timed out", status["reason"])
+            self.assertEqual(executable.call_count, 2)
+
     def test_unchanged_or_mismatched_position_cannot_pass(self):
         fixture = {"worlds": "/example", "profile_directory": "/example", "fixture": "/example/fixture.mcworld"}
         for reopened, failure in (((1, 2, 3), "did not change"), ((9, 2, 3), "differed"),

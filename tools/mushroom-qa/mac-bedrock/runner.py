@@ -291,10 +291,14 @@ def tick(home):
     if executable(session.bin, "permissions") != "true true":
         session.publish("blocked", "Enable Accessibility and Screen & System Audio Recording for Mushroom Mac QA.")
         return
-    if float(executable(session.bin, "idle")) < 90:
-        session.publish("waiting_for_idle", "Testing resumes after 90 seconds without keyboard or mouse use.")
-        return
     previous = read_json(home / "rotation.json")
+    if float(executable(session.bin, "idle")) < 90:
+        reason = "The runner can start after 90 seconds without keyboard or mouse use."
+        last = previous.get("result", {})
+        if last.get("status") == "blocked" and last.get("reason"):
+            reason += f' Last test result · {last["reason"]}'
+        session.publish("waiting_for_idle", reason)
+        return
     if time.time() < previous.get("retry_at", 0):
         result = previous["result"]
         session.run = result["run"]
