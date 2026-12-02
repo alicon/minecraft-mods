@@ -32,8 +32,8 @@ async function stage(player) {
         { x: x + 3, y: Y, z: z + side }), "minecraft:oak_fence");
     }
     dimension.setBlockType({ x: x + 3, y: Y, z }, "minecraft:oak_fence");
-    const exit = { x: x - 1, y: Y, z };
-    dimension.setBlockType(exit, "minecraft:oak_fence");
+    const exit = (CASE === "rescue" ? [-1, 0, 1] : [0]).map(offset => ({ x: x - 1, y: Y, z: z + offset }));
+    for (const block of exit) dimension.setBlockType(block, "minecraft:oak_fence");
     if (CASE === "rescue") rescueExit = exit;
   }
   if (CASE === "rescue") {
@@ -124,7 +124,7 @@ system.runInterval(() => {
   if (rescueExit && interactions > 0 && held?.typeId === "minecraft:cooked_beef" && held.amount === 1
       && health.currentValue === STARTING_HEALTH + 4) {
     // Open the original ledge route only after the player actually feeds Mushroom.
-    owner.dimension.setBlockType(rescueExit, "minecraft:air");
+    for (const block of rescueExit) owner.dimension.setBlockType(block, "minecraft:air");
     rescueExit = undefined;
   }
   const droppedSupplies = suppliesId && world.getEntity(suppliesId);

@@ -32,9 +32,9 @@ player and original injured Mushroom across a narrow ice shelf to recover
 dropped cooked supplies. The test stages the terrain and inventory, observes
 the companion from the server, and uses the retail Switch for feeding,
 steering, and collecting the supplies. The exit fence keeps Mushroom in reach
-while the client loads and opens after the first verified meal. The run records the dropped item's
-position, supply pickup, and player movement, plus the dog's last position if
-he times out. If feeding leaves the camera facing away from the ledge, the
+while the client loads and opens after the first verified meal. The run records
+the dropped item's position, pickup, player movement, and the dog's last position
+if he times out. If feeding leaves the camera facing away from the ledge, the
 runner uses calibrated turns and checks the new heading before starting the
 walking attempts. The seed varies starting health and the spare tool.
 
