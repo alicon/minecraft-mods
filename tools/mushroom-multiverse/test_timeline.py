@@ -241,7 +241,8 @@ class TimelineTest(unittest.TestCase):
     @patch("telemetry.urllib.request.build_opener", side_effect=OSError)
     @patch("telemetry.switch_rig_locked", return_value=True)
     @patch("telemetry.switch_session")
-    def test_managed_switch_reports_controller_reassignment_as_startup(self, session, _locked, _opener):
+    @patch("telemetry.time.time", return_value=NOW)
+    def test_managed_switch_reports_controller_reassignment_as_startup(self, _clock, session, _locked, _opener):
         session.return_value = {"run":"supervised-causeway-20261202T013630567484Z",
                                 "observation":"controller","observed_at":NOW - 3}
         runs, _ = switch_clients(NOW)
