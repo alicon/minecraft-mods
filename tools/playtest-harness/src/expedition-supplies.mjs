@@ -927,7 +927,8 @@ async function planFieldRecovery(error, checkpoint, stage) {
   expeditionCheckpoint = next;
   await action('stop', { closeScreen: true });
   if (saveProgress) await writeCheckpoint(next);
-  const plan = keepsCamp ? 'Keep the earned camp and look for iron on fresh ground.' : 'Scout new ground and set up a field camp.';
+  const plan = next.fieldRecovery.smeltAtCamp ? 'Bring the earned ore home to smelt it with Mushroom nearby.'
+    : keepsCamp ? 'Keep the earned camp and look for iron on fresh ground.' : 'Scout new ground and set up a field camp.';
   await narrate('Decision', `Change tactics in the same world: ${error.message}. ${plan}`);
   console.log(JSON.stringify({ at: new Date().toISOString(), action: 'field_recovery_started',
     dog: checkpoint.dog, ...next.fieldRecovery }));
@@ -1348,6 +1349,21 @@ async function playExpedition(start, stage, continued) {
   if (needsIron && checkpoint.phase === 'iron' && !checkpoint.portalCasting) {
     const orePolicy = { reserveIgnitionIron: visitNether,
       deferIronPickaxe: full && process.env.MUSHROOM_EXPEDITION_PORTAL_FIRST === '1' };
+    if (checkpoint.fieldRecovery?.smeltAtCamp) {
+      if (ironOreAlreadyEarned(await action('get_inventory'), orePolicy)) {
+        const { bed } = checkpoint.camp;
+        const trace = await recentActions();
+        const savedQuarry = checkpoint.productiveQuarry;
+        await returnToCampWithCompanion(action, checkpoint.dog, bed, campOutboundTrail(trace, bed), {
+          report: message => narrate('Decision', message, 15_000),
+          regroupTrail: companionRegroupTrail(trace, checkpoint.dog),
+          quarryTrail: savedQuarry && [...savedQuarry.stairs, savedQuarry.landing],
+        });
+        await narrate('Result', 'Reached camp with the earned ore and the original Mushroom.');
+      }
+      delete checkpoint.fieldRecovery.smeltAtCamp;
+      if (saveProgress) await writeCheckpoint(checkpoint);
+    }
     if ((restored || resume) && !checkpoint.quarry?.length
         && await recallNearbySeatedCompanion(action, checkpoint.dog)) {
       await narrate('Result', 'Released the original Mushroom from his saved stay order before leaving camp.');

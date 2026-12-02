@@ -86,15 +86,16 @@ export function retoolOverworldCheckpoint(error, checkpoint, player, sighting) {
     previousCamp: checkpoint.camp?.bed ?? prior?.previousCamp,
     lastSight: sighting ?? prior?.lastSight,
   };
+  const oreExhausted = /^Could not earn enough reachable iron ore/i.test(error.message);
+  const noFurnaceFooting = error.message === 'Could not reach dry footing with room for the iron furnace';
   if (checkpoint.stage !== 'expedition' && checkpoint.phase === 'iron' && checkpoint.camp?.table && checkpoint.dog
-      && /^Could not earn enough reachable iron ore/i.test(error.message)) {
-    // This search has already left its exhausted quarry. Keep the camp and
-    // the earned kit, but start the next mining attempt on new ground.
+      && (oreExhausted || noFurnaceFooting)) {
     const next = { ...checkpoint, fieldRecovery, gameTime: player.gameTime };
     delete next.quarry;
     delete next.quarryLanding;
     delete next.reenterQuarry;
-    delete next.productiveQuarry;
+    if (oreExhausted) delete next.productiveQuarry;
+    else fieldRecovery.smeltAtCamp = true;
     return next;
   }
   return {

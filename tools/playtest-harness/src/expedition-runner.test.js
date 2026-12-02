@@ -645,6 +645,23 @@ test('an adaptive side trip keeps its earned camp and dog when the first iron ar
   assert.equal(retoolOverworldCheckpoint(failure, { ...checkpoint, stage: 'expedition' }, player).phase, 'starter');
 });
 
+test('an adaptive side trip brings its ore and original dog home when the quarry has no furnace footing', async () => {
+  const { ExpeditionStall, retoolOverworldCheckpoint } = await import('./expedition-checkpoint.mjs');
+  const productiveQuarry = { stairs: [[-210, 77, 86], [-218, 69, 86]], landing: [-228, 48, 87] };
+  const checkpoint = { owner: 'Survival', bridgeFingerprint: 'bridge', stage: 'nether', phase: 'iron',
+    camp: { bed: [-185, 72, 80], table: [-183, 72, 80] }, dog: 'original', fedDog: true, firstIronHome: true,
+    productiveQuarry };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', gameTime: 36_200,
+    position: { x: -232.5, y: 43, z: 86.5 } };
+  const error = new ExpeditionStall('Could not reach dry footing with room for the iron furnace');
+  const next = retoolOverworldCheckpoint(error, checkpoint, player);
+  assert.equal(next.phase, 'iron');
+  assert.equal(next.fieldRecovery.smeltAtCamp, true);
+  assert.deepEqual(next.camp, checkpoint.camp);
+  assert.deepEqual(next.productiveQuarry, productiveQuarry);
+  assert.equal(next.dog, checkpoint.dog);
+});
+
 test('a new search keeps the last observed position of the original dog only', async () => {
   const { lastCompanionSighting } = await import('./expedition-eye-route.mjs');
   const observation = (uuid, pos, health = 10) => JSON.stringify({
