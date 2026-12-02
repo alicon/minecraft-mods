@@ -8544,6 +8544,31 @@ test('a predicted quarry workbench must still exist before its location is accep
   assert.deepEqual(attempts, [rejected, accepted]);
 });
 
+test('a consumed placement prediction gives a native quarry workbench time to appear', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const pos = [-97, 71, 53];
+  let placed = false;
+  let sample = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: placed ? [] : [{ id: table, slot: 2, count: 1 }] };
+      case 'select_slot': return { mainHand: { id: table } };
+      case 'observe': return { position: { x: -96.56, y: 71, z: 54.63 } };
+      case 'get_blocks':
+        if (args.size[0] !== 1) return { cells: [cell(-97, 70, 53), cell(-97, 70, 54)] };
+        return { cells: ++sample >= 2 ? [cell(...pos, 'crafting_table')] : [] };
+      case 'get_entities': return { entities: [] };
+      case 'place_block':
+        placed = true;
+        assert.deepEqual(args.pos, pos);
+        return { placed: true, blockAtPos: table };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await placeBeside(action, table), pos);
+});
+
 test('bed placement finds a supported pair beyond a crowded immediate neighbor', async () => {
   const { nearbyBuildingSpots } = await import('./expedition-navigation.mjs');
   const position = { x: 0.05, y: 1, z: 0.4 };

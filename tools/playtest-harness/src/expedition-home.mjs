@@ -1079,7 +1079,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
   throw new Error('Sheep search ended before earning three matching wool blocks');
 }
 
-export async function placeBeside(action, item, { avoidColumns = [], required = true } = {}) {
+export async function placeBeside(action, item, { avoidColumns = [], required = true, replaceTable } = {}) {
   const table = item === 'minecraft:crafting_table';
   const gravel = item === 'minecraft:gravel';
   await hold(action, item);
@@ -1116,7 +1116,20 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     const dropped = entities.find(entity => entity.item?.id === item && (!gravel
       || entity.pos?.every((value, axis) => Math.abs(value - pos[axis] - 0.5) <= 1.5)));
     if (dropped) await action('go_to', { entityId: dropped.id, stopDistance: 0.3, maxTicks: 45 });
-    const remaining = count(await action('get_inventory'), item);
+    let remaining = count(await action('get_inventory'), item);
+    if (table && !remaining) {
+      // The inventory and block updates can arrive on different client ticks.
+      for (let retry = 0; retry < 4 && !remaining; retry++) {
+        await setTimeout(300);
+        const observed = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
+        if (observed?.cells?.some(block => block.b === item)) return pos;
+        remaining = count(await action('get_inventory'), item);
+      }
+      if (!remaining && replaceTable) {
+        if (await replaceTable()) remaining = count(await action('get_inventory'), item);
+        replaceTable = undefined;
+      }
+    }
     if (!remaining || (gravel && remaining < before)) {
       if (!required && table) return undefined;
       throw new Error(`Native placement consumed the ${item} without leaving a confirmed block at ${pos}`);
@@ -4732,7 +4745,18 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   if (recipes.length) {
     if (placeWorkbench) {
       if (!carriedWorkbench) await craft('minecraft:crafting_table', 1);
-      workbench = await placeBeside(action, 'minecraft:crafting_table');
+      workbench = await placeBeside(action, 'minecraft:crafting_table', {
+        replaceTable: async () => {
+          const needed = shieldPlanks + 4;
+          if (restockIronWood && quarryCraftingSupplies(await action('get_inventory')).wood < needed) {
+            await restockIronWood(needed);
+          }
+          if (quarryCraftingSupplies(await action('get_inventory')).wood < needed) return false;
+          await ensurePlanks(action, craft, needed);
+          await craft('minecraft:crafting_table', 1);
+          return true;
+        },
+      });
     }
     await openCampTable(action, workbench, visited);
     for (const [item] of recipes) {
