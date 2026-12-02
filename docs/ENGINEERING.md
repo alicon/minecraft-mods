@@ -6,6 +6,31 @@ This repository is a long-lived multi-mod workspace. The goal is not only to shi
 
 Prefer clear, reusable, tested building blocks over one-off implementations. Do not copy and paste behavior when a shared helper, domain class, Gradle convention, or small abstraction can express the same idea cleanly.
 
+## Verify changes in small steps
+
+Choose an outcome a player or caller can observe. For a bug, reproduce it
+through the normal entry point on the affected build. Confirm the check fails
+for the expected reason and passes on the fixed build under the same
+conditions. For example, a dog that fails to follow its owner through a portal
+needs a check for the same living dog arriving in the destination dimension.
+Use the lowest layer that can establish the outcome. If it depends on an
+official client's input, rendering, or timing, record native evidence.
+
+When two fixes fail the same check, write down the assumption they share.
+Locate the code or state that controls the result, then design the next check
+to distinguish plausible causes. A controller may report arriving at a bank
+while the dog is still swimming. Verify both actors reach solid ground before
+changing their route again. Preserve the failure trace while you investigate.
+
+For retries, saves, and automation, define which outcome may happen only once.
+Check state after an ambiguous response before repeating a write. Where the
+system supports retry after interruption, verify both the initial action and
+the repeat from the interrupted state. For example, a restore should preserve
+the failure record and leave the source checkpoint available. Separate
+independent state and enforce one writer when sharing is necessary.
+
+These practices draw on Robert C. Martin's [ub-mode](https://github.com/unclebob/ub-mode/blob/master/SKILL.md).
+
 ## Repository Structure
 
 - Keep each mod isolated under `mods/<mod-name>/`.

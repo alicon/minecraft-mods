@@ -33,12 +33,17 @@ async function runCases(cases, { reportFile, metadata = {}, capture = async () =
       result.status = error.name === 'AbortError' ? 'interrupted'
         : ['setup', 'input', 'observation'].includes(fault) ? `${fault}_failed` : 'failed';
       result.error = error.message;
+      save();
       try { result.evidence = await capture(scenario, error); }
       catch (captureError) { result.captureError = captureError.message; }
+      if (scenario.cleanup) save();
     } finally {
       if (scenario.cleanup) {
         try { await scenario.cleanup(result); }
-        catch (error) { result.cleanupError = error.message; result.status = 'cleanup_failed'; }
+        catch (error) {
+          result.cleanupError = error.message;
+          if (result.status === 'passed') result.status = 'cleanup_failed';
+        }
       }
       save();
     }
