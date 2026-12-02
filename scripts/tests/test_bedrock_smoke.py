@@ -11,7 +11,34 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from bedrock_smoke import SmokeWorld, expect_line, install_addon, install_companion_addons
+from bedrock_smoke import SmokeWorld, expect_line, install_addon, install_companion_addons, prepare_server
+
+
+class BedrockServerPreparationTests(unittest.TestCase):
+    def test_headless_ports_and_native_switch_transport_are_separate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            archive = root / "server.zip"
+            with ZipFile(archive, "w") as bundle:
+                bundle.writestr("bedrock_server", b"test")
+            world = SmokeWorld("QA", "addon", "fixture", "script")
+            headless, native = root / "raknet", root / "nethernet"
+            prepare_server(archive, headless, world)
+            prepare_server(archive, native, world, transport="nethernet")
+
+            def properties(directory):
+                path = directory / "server.properties"
+                return dict(line.split("=", 1) for line in path.read_text().splitlines())
+
+            smoke = properties(headless)
+            self.assertEqual(smoke["transport"], "raknet")
+            self.assertEqual(smoke["enable-lan-visibility"], "false")
+            for key in ("server-port", "server-portv6"):
+                self.assertGreater(int(smoke[key]), 1023)
+            switch = properties(native)
+            self.assertEqual(switch["transport"], "nethernet")
+            self.assertNotIn("server-port", switch)
+            self.assertNotIn("server-portv6", switch)
 
 
 class BedrockClientExportTests(unittest.TestCase):
