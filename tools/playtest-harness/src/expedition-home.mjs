@@ -667,7 +667,7 @@ export async function cutScoutingFoothold(action, player, detour) {
   return climbQuarry(action, step.landing);
 }
 
-async function escapeWoolScoutingLedge(action, player, rejectedClimbs) {
+async function escapeScoutingLedge(action, player, rejectedClimbs, { bed, table, protectedGround } = {}) {
   const safeToCut = observed => observed?.inWorld && !observed.dead && observed.onGround
     && !observed.inWater && !observed.onFire && observed.health >= 14
     && !observed.threats?.some(threat => threat.distance <= 12);
@@ -675,14 +675,29 @@ async function escapeWoolScoutingLedge(action, player, rejectedClimbs) {
   const start = feet(player);
   const survey = await action('get_blocks', { center: start, size: [27, 21, 27], format: 'json' });
   if (!survey?.cells || survey.stats?.unloadedChunks) return false;
-  const stairs = scoutingStairExit(survey.cells, start, rejectedClimbs, undefined, { survey, onlyIfTrapped: true });
+  const campGround = new Set(protectedGround);
+  if (bed && table) {
+    const furniture = [table, bed, ...survey.cells.filter(({ x, y, z, b }) => y === bed[1]
+      && Math.abs(x - bed[0]) + Math.abs(z - bed[2]) === 1 && /_bed$/.test(b)).map(({ x, y, z }) => [x, y, z])];
+    for (const [x, y, z] of furniture) campGround.add(String([x, y - 1, z]));
+  }
+  const nearbyDog = async () => (await action('get_entities', { type: DOG, radius: 8 }))?.entities;
+  const dogs = bed ? await nearbyDog() : [];
+  if (!dogs) return false;
+  const dog = dogs.find(entity => entity.health > 0);
+  const stairs = scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos,
+    { survey, onlyIfTrapped: true, protectedGround: campGround });
   if (!stairs) return false;
 
   let expected = start;
   for (const { landing } of stairs) {
     const current = await action('observe');
-    if (!safeToCut(current) || String(feet(current)) !== String(expected)
-        || !await cutScoutingFoothold(action, current, { anchor: landing, landing, allowCeiling: true, rejectedClimbs })) break;
+    if (!safeToCut(current) || String(feet(current)) !== String(expected)) break;
+    const currentDogs = bed ? await nearbyDog() : [];
+    if (!currentDogs || !await cutScoutingFoothold(action, current, {
+      anchor: landing, landing, allowCeiling: true, rejectedClimbs, protectedGround: campGround,
+      protectedDog: currentDogs.find(entity => entity.health > 0)?.pos,
+    })) break;
     expected = landing;
   }
   return expected !== start;
@@ -815,7 +830,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       const footing = String(tile);
       if (player.onGround && !surveyedLedges.has(footing)) {
         surveyedLedges.add(footing);
-        if (await escapeWoolScoutingLedge(action, player, detour.rejectedClimbs)) {
+        if (await escapeScoutingLedge(action, player, detour.rejectedClimbs)) {
           await reportScouting?.('Cut supported steps out of the ledge. Continuing the wool search.');
           detour = undefined;
           scoutingTrail.length = 0;
@@ -3647,6 +3662,7 @@ export async function earnStoneKit(action, craft, { table, bed },
   const drops = new Set([COBBLESTONE]);
   const stairs = [];
   const protectedGround = new Set();
+  const rejectedClimbs = new Set();
   let missedStone = 0;
   let abandonedQuarries = 0;
   let nextSleepCheck = 0;
@@ -3702,6 +3718,10 @@ export async function earnStoneKit(action, craft, { table, bed },
     }
     const scout = await action('observe');
     const position = feet(scout);
+    // A backed-up ledge can keep offering an apparently successful walk
+    // without bringing any rock into reach. Reuse the surveyed stair exit.
+    if (!stairs.length && missedStone > 8 && missedStone % 8 === 1 && scoutingDetour(visited)
+        && await escapeScoutingLedge(action, scout, rejectedClimbs, { bed, table, protectedGround })) continue;
     const distance = Math.hypot(position[0] - table[0], position[2] - table[2]);
     visited.push(position);
     const returnToCamp = distance > (beforeNight ? 9 : 40);

@@ -8353,6 +8353,54 @@ test('an exhausted highland scout prefers a supported descent to open plateau gr
   cells.push({ x: 0, y: 93, z: 1, b: 'minecraft:stone' });
   assert.deepEqual(dryWaypoint(cells, [0, 99, 0], [], undefined, 'downhill'), [-6, 93, 0]);
 });
+test('starter stone scouting cuts a dry exit from a two-tile camp ledge', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const bed = [487, 70, 30];
+  const table = [487, 69, 27];
+  const low = [487, 68, 28];
+  const high = [487, 69, 29];
+  const exit = [488, 70, 29];
+  let terrain = [
+    cell(487, 67, 28), cell(487, 68, 29), cell(487, 68, 27),
+    cell(487, 69, 30), cell(487, 69, 31), cell(...table, 'crafting_table'),
+    cell(...bed, 'brown_bed'), cell(487, 70, 31, 'brown_bed'),
+    cell(...exit, 'dirt'), ...Array.from({ length: 8 }, (_, index) => cell(488 + index, 69, 29)),
+  ];
+  const pickaxe = { id: 'minecraft:wooden_pickaxe', count: 1, maxDamage: 59, damage: 0, slot: 1 };
+  let at = high;
+  let look;
+  const cuts = [];
+  const walks = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: [pickaxe], mainHand: pickaxe };
+      case 'observe':
+        return { inWorld: true, onGround: true, health: 20, timeOfDay: cuts.length ? 11_000 : 6000,
+          position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 },
+          crosshair: look && { pos: look, block: terrain.find(tile => String([tile.x, tile.y, tile.z]) === String(look))?.b } };
+      case 'get_blocks': return { cells: terrain };
+      case 'get_entities': return { entities: [] };
+      case 'select_slot': return {};
+      case 'look': look = args.at; return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, exit);
+        cuts.push(args.pos);
+        terrain = terrain.filter(tile => String([tile.x, tile.y, tile.z]) !== String(exit));
+        return { broken: true };
+      case 'go_to':
+        walks.push(args.pos);
+        assert.ok([low, high, exit].some(tile => String(tile) === String(args.pos)));
+        at = args.pos;
+        return { arrived: true, position: [at[0] + 0.5, at[1], at[2] + 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  await earnStoneKit(action, () => assert.fail('No materials for crafting'), { table, bed }, { beforeNight: true });
+  assert.deepEqual(walks.slice(0, 2), [low, high]);
+  assert.deepEqual(cuts, [exit], 'The stone scout must leave the repeated two-tile route');
+  assert.deepEqual(at, exit);
+});
+
 test('a restored iron pickaxe needs only a furnace for the iron phase', async () => {
   const { earnStoneKit } = await import('./expedition-home.mjs');
   const pickaxe = { id: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250, damage: 10 };

@@ -365,7 +365,7 @@ export function quarrySurfaceLandings(cells, minimumY, surveyedCeiling) {
 }
 
 export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(),
-  { allowCeiling = false, allowHandRock = false } = {}) {
+  { allowCeiling = false, allowHandRock = false, protectedGround } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   const removable = block => block === 'minecraft:dirt_path'
@@ -373,6 +373,7 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
   const overhead = at(x, y + 2, z);
   const ceiling = gap(overhead) ? [] : [[x, y + 2, z]];
   if (ceiling.length && (!allowCeiling || !removable(overhead)
+      || protectedGround?.has(String(ceiling[0]))
       || [[0, 0], ...CARDINAL].some(([dx, dz]) => [y + 2, y + 3]
         .some(height => QUARRY_HAZARD.test(at(x + dx, height, z + dz) ?? ''))))) return null;
   const candidates = [];
@@ -383,6 +384,7 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     if (rejected.has(String(landing)) || !quarryBlock(at(tx, y, tz), false)) continue;
     const clear = [y + 2, y + 1].filter(height => !gap(at(tx, height, tz)));
     if (!clear.length || !clear.every(height => removable(at(tx, height, tz)))) continue;
+    if (clear.some(height => protectedGround?.has(String([tx, height, tz])))) continue;
     const exposed = [[0, 0], ...CARDINAL].some(([sx, sz]) =>
       [y, y + 1, y + 2, y + 3].some(height => QUARRY_HAZARD.test(at(tx + sx, height, tz + sz) ?? '')));
     if (exposed) continue;
@@ -392,7 +394,8 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     || a.clear.length - b.clear.length)[0] ?? null;
 }
 
-export function scoutingStairExit(cells, start, rejected, protectedDog, { survey, onlyIfTrapped = false } = {}) {
+export function scoutingStairExit(cells, start, rejected, protectedDog,
+  { survey, onlyIfTrapped = false, protectedGround } = {}) {
   const targets = cells.filter(({ x, y, z, b }) => hasDrySupport(b)
     && Math.hypot(x - start[0], z - start[2]) >= 6 && Math.abs(y + 1 - start[1]) <= 7)
     .map(({ x, y, z }) => [x, y + 1, z]);
@@ -408,7 +411,7 @@ export function scoutingStairExit(cells, start, rejected, protectedDog, { survey
     if (entry.steps.length >= 5) continue;
     const excluded = new Set(rejected);
     for (let option = 0; option < 4; option++) {
-      const step = uphillScoutingStep(entry.cells, entry.pos, start, excluded, { allowCeiling: true });
+      const step = uphillScoutingStep(entry.cells, entry.pos, start, excluded, { allowCeiling: true, protectedGround });
       if (!step) break;
       excluded.add(String(step.landing));
       if (dogTile && step.clear.some(([x, y, z]) =>
