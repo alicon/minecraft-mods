@@ -47,7 +47,6 @@ HOME_CLOSED = "Minecraft for Nintendo Switch\nStart"
 PICKER = "Who is using the software?\nOK"
 INVENTORY = "2L\nZR\nAll recipes\nCrafting\nFiecipe Book\nExit"
 MISREAD_INVENTORY = "Fiecipe Book\nEquipment\nCrafting\nB\nExit"
-CONTAINER = "Unknown\nInventory\nTake Half\nI Take\nQuick Move\nExit"
 DEAD = "YOU DIED!\nRESPAWN\nGame menu"
 CONTROLLER = "Game controller required\nEach player requires a Pro Controller"
 
@@ -937,21 +936,21 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(runner.method_calls[-3::2], [call.close_inventory(MISREAD_INVENTORY), call.leave_local()])
         self.assertTrue(runner.report["save_and_quit_verified"])
 
-    def test_owned_lan_cleanup_dismisses_the_observed_container_and_keeps_the_assertion(self):
+    def test_owned_world_cleanup_closes_the_container_without_hiding_the_gameplay_failure(self):
         runner = Mock(report={})
+        container = "Unknown\nInventory\nTake Half\nI Take\nQuick Move\nExit"
+        hud = "Position: 1, 2, 3\nInventory"
+        runner.wait.side_effect = lambda predicate, *_args, **_kwargs: container if predicate(container) else None
+        runner.gameplay_screen.return_value = hud
         runner.worlds_screen.return_value = False
-        hud = "Position: 1, 2, 3\nInventory\nCrafting"
-
-        def observe(predicate, _seconds, _description, **_kwargs):
-            self.assertTrue(predicate(CONTAINER))
-            return CONTAINER
-
-        runner.wait.side_effect = observe
-        runner.close_inventory.return_value = hud
+        runner.close_inventory.side_effect = lambda screen: Smoke.close_inventory(runner, screen)
+        self.assertEqual(classify_screen(container), "in_game")
+        self.assertFalse(inventory_open(container))
         with self.assertRaisesRegex(AssertionError, "feeding failed"):
             with leave_owned(runner):
                 raise AssertionError("feeding failed")
-        runner.close_inventory.assert_called_once_with(CONTAINER)
+        runner.control.press.assert_called_once_with("b", duration=.26)
+        runner.record.assert_called_once_with("owned-container-inventory-cleanup", container)
         runner.leave_local.assert_called_once()
         self.assertTrue(runner.report["save_and_quit_verified"])
 
@@ -1004,15 +1003,6 @@ class SwitchSupervisor(unittest.TestCase):
         hud = "Position: 1, 2, 3\nInventory\nCrafting"
         runner.gameplay_screen.return_value = hud
         self.assertEqual(Smoke.close_inventory(runner, INVENTORY), hud)
-        runner.control.press.assert_called_once_with("b", duration=.26)
-
-    @patch("realm_smoke.time.monotonic", side_effect=[0, 1])
-    def test_container_exit_verifies_native_hud_after_back(self, _time):
-        runner = Mock()
-        hud = "Position: 1, 2, 3\nInventory\nCrafting"
-        runner.gameplay_screen.return_value = hud
-        self.assertEqual(classify_screen(CONTAINER), "in_game")
-        self.assertEqual(Smoke.close_inventory(runner, CONTAINER), hud)
         runner.control.press.assert_called_once_with("b", duration=.26)
 
     @patch("lane_supervisor.discovery_occupied", return_value=True)

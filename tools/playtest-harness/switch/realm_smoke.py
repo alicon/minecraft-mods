@@ -122,8 +122,10 @@ def inventory_open(screen):
     )
 
 
-def container_open(screen):
-    return all(contains(screen, label) for label in ("Inventory", "Take Half", "Quick Move", "Exit"))
+def container_inventory_open(screen):
+    return all(contains(screen, label) for label in (
+        "Inventory", "Take Half", "Quick Move", "Exit",
+    ))
 
 
 def player_died(screen):
@@ -187,7 +189,7 @@ def classify_screen(screen, name=""):
         return "menu"
     if name.startswith("inventory-") or (name.startswith("y-") and contains(screen, "All recipes")):
         return "play"
-    if has_hud(screen) or inventory_open(screen) or container_open(screen) or contains(screen, "All recipes"):
+    if has_hud(screen) or inventory_open(screen) or container_inventory_open(screen) or contains(screen, "All recipes"):
         return "in_game"
     return "unverified"
 
@@ -468,13 +470,13 @@ class Smoke:
 
     def close_inventory(self, screen):
         for _ in range(3):
-            if inventory_open(screen) or container_open(screen):
+            if inventory_open(screen) or container_inventory_open(screen):
                 self.control.press("b", duration=.26)
             deadline = time.monotonic() + 2
             while time.monotonic() < deadline:
                 screen = self.gameplay_screen()
                 if (has_hud(screen) or has_quit(screen) or local_worlds(screen)) and not (
-                        inventory_open(screen) or container_open(screen)):
+                        inventory_open(screen) or container_inventory_open(screen)):
                     return screen
                 time.sleep(.3)
         self.record("inventory-exit-unverified", screen)
