@@ -1,5 +1,44 @@
 [
   {
+    "key": "switch-screen-reader-restart",
+    "at": "2026-12-02T01:19:55+00:00",
+    "title": "Switch runner restarts a stalled screen reader",
+    "body": "A hung screen reader stopped the runner while a disposable world was loading. In a repeat drill on the docked Switch, a deliberately stalled reader was replaced, the new process recognized the same test room, and Save & Quit returned to Worlds. The next scheduled local test passed.",
+    "area": "Test harness",
+    "verification": "Physical Switch fault drill",
+    "platforms": [
+      "Switch · Bedrock"
+    ],
+    "run_id": "rig-ocr-restart-20261202T011924Z",
+    "source": "#record-019c6615377fdf3439cd9319"
+  },
+  {
+    "key": "switch-expired-lan-host-relaunch",
+    "at": "2026-12-02T01:15:32+00:00",
+    "title": "Switch runner can relaunch Minecraft after a LAN host goes away",
+    "body": "Stopping a disposable LAN host reproduced the expired-host screen. The scheduled runner opened HOME, closed Minecraft, verified the previous profile and QA account, and returned to the title in 52 seconds. This verification covers the relaunch through the title and verified disposable world selection.",
+    "area": "Test harness",
+    "verification": "Physical Switch fault drill",
+    "platforms": [
+      "Switch · Bedrock"
+    ],
+    "run_id": "supervised-local-20261202T011440128167Z",
+    "source": "#record-04dc4c164fe196f5c9c3d64c"
+  },
+  {
+    "key": "switch-lan-inventory-clean-exit",
+    "at": "2026-12-02T01:11:32+00:00",
+    "title": "Switch runner exits inventory and saves before LAN shutdown",
+    "body": "The reader previously misread Recipe Book as Fiecipe Book and missed the inventory exit. The same reading recurred during a physical LAN test. The runner recognized All recipes, verified the inventory exit and Save & Quit, then shut down the disposable host cleanly. The same run separately recorded a west-bank follow failure.",
+    "area": "Test harness",
+    "verification": "Physical Switch regression",
+    "platforms": [
+      "Switch · Bedrock"
+    ],
+    "run_id": "supervised-causeway-20261202T010802408178Z",
+    "source": "#record-96ad2433fd9a21eb72189b2f"
+  },
+  {
     "key": "java-rabbit-foraging",
     "at": "2026-12-01T01:10:57+00:00",
     "title": "Expedition tester can forage and cook rabbit",

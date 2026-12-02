@@ -374,12 +374,13 @@ def mac_bedrock_processes():
 def mac_bedrock_clients(sampled):
     results = {}
     managed = read_json(QA_HOME / "mac-bedrock/status.json")
-    active_run = False
-    if (isinstance(managed, dict) and managed.get("status") == "playing" and isinstance(managed.get("world"), str)
-            and isinstance(managed.get("run"), str) and managed["run"].startswith("mac-bedrock-")):
-        with suppress(KeyError, ValueError, TypeError):
-            updated = datetime.fromisoformat(managed["observed_at"]).timestamp()
-            active_run = 0 <= sampled - int(updated) <= PLAY_IDLE and bool(managed.get("run"))
+    if not isinstance(managed, dict):
+        managed = {}
+    updated = epoch(managed.get("observed_at"))
+    current = managed.get("status") if 0 <= sampled - updated <= PLAY_IDLE else None
+    run_id = managed.get("run")
+    active_run = (current == "playing" and isinstance(managed.get("world"), str)
+                  and isinstance(run_id, str) and run_id.startswith("mac-bedrock-"))
     for pid, proc_state in mac_bedrock_processes():
         files = subprocess.run(["/usr/sbin/lsof", "-nP", "-p", str(pid), "-Fn"],
                                capture_output=True, text=True, timeout=5, check=True).stdout
@@ -407,6 +408,8 @@ def mac_bedrock_clients(sampled):
             sample = "held", "Bedrock client suspended · QA hold"
         elif worlds:
             sample = "in_game", f"Local Bedrock world open{f' · {label}' if label else ''}"
+        elif current in ("blocked", "starting") and managed.get("reason"):
+            sample = current, clean(managed["reason"], 220)
         else:
             sample = "held", "Bedrock client open · waiting for local gameplay evidence"
         results[run] = (sampled, *sample, quest)
@@ -462,6 +465,8 @@ def switch_clients(sampled):
         if (isinstance(observed_at,(int,float)) and 0 <= sampled - observed_at <= PLAY_IDLE
                 and isinstance(observation,str)):
             result = SWITCH_OBSERVATIONS.get(observation,result)
+            if observation == "controller" and session["run"].startswith("supervised-"):
+                result = "starting", "Assigning the Switch controller"
         return {session["run"]: (sampled, *result, quest)}, True
     if rig_busy or bool(esp and esp.get("controller_client_connected")):
         return {"switch-controller": (sampled, "rig_in_use", "Controller session detected · gameplay unverified",
