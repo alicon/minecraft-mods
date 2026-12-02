@@ -32,10 +32,10 @@
       "player_goal": "Bring Mushroom and a lost supply sack down from an icy shelf to the campfire.",
       "checks": ["Record the dog's route, identity, and health at the ledge and after regrouping.", "Compare stay-and-recall with taking a longer walkable route together."],
       "inspired_by": "https://www.minecraft.net/en-us/article/-caves---cliffs-part-ii--prep-guide",
-      "lanes": {},
+      "lanes": {"Switch · Bedrock": {"adapter": "switch:rescue", "variants": ["icy-switchback"]}},
       "variations": [
         {"id": "powder-snow", "terrain": "powder snow beside a narrow ledge", "equipment": "leather boots, wool and two meals", "training": "newly tamed"},
-        {"id": "icy-switchback", "terrain": "icy switchbacks and an exposed drop", "equipment": "a lead, a stone pickaxe and no boots", "training": "fetch-trained"}
+        {"id": "icy-switchback", "terrain": "a narrow icy ledge with an exposed drop and lost supplies", "equipment": "two meals, a lead or torch, no boots", "training": "newly tamed"}
       ]
     },
     {

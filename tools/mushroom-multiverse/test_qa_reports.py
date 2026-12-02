@@ -83,7 +83,7 @@ class AgentCreditTest(unittest.TestCase):
     def test_same_seed_replays_the_same_case(self):
         selection = scenario_catalog(PLATFORM, 71)
         self.assertEqual(selection, scenario_catalog(PLATFORM, "71"))
-        self.assertIn(selection["launch"], {"switch:feed", "switch:stay"})
+        self.assertIn(selection["launch"], {"switch:feed", "switch:stay", "switch:rescue"})
         self.assertIsNone(scenario_catalog("Mac · Bedrock", 71)["scenario"])
         with self.assertRaises(ValueError):
             scenario_catalog(PLATFORM, True)

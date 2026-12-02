@@ -73,13 +73,15 @@ def report_bug(db, data):
             "observation_credit": submitter}
 
 
-def proof_problem(before, after, fingerprint, artifact):
+def proof_problem(before, after, fingerprint, artifact, commit):
     a, b = before["meta"].get("qa_proof"), after["meta"].get("qa_proof")
     if not isinstance(a, dict) or not isinstance(b, dict):
         return "Awaiting structured failure and replay evidence from the harness."
     keys = ("scenario", "check", "variation")
     if any(a.get(key) in (None, "") or a[key] != b.get(key) for key in keys):
         return "Replay must use the same scenario, assertion and variation."
+    if b.get("revision") and b["revision"] != commit:
+        return "The replay was built from a different commit."
     if a["check"] != fingerprint:
         return "The harness assertion does not match the bug fingerprint."
     if (a.get("result"), b.get("result")) != ("failed", "passed"):
@@ -116,7 +118,7 @@ def report_fix(db, data):
     meta = saved["meta"]
     if meta["artifact"] != artifact or (meta["baseline"], meta["replay"]) != (baseline["id"], replay["id"]):
         raise ValueError("This replay already has a submission with different evidence.")
-    problem = proof_problem(baseline, replay, bug["meta"]["fingerprint"], artifact)
+    problem = proof_problem(baseline, replay, bug["meta"]["fingerprint"], artifact, commit)
     credit = db.execute("SELECT json_extract(meta,'$.agent') FROM records "
                         "WHERE kind='bugfix' AND json_extract(meta,'$.fix_id')=? ORDER BY at,id LIMIT 1",
                         (fix_id,)).fetchone()

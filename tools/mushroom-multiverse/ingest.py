@@ -87,6 +87,7 @@ def qa_workspaces(tmp_root):
 
 def reports(tmp_root=Path("/private/tmp")):
     locations = {
+        QA/"mac-java-reports",
         REPO/"build/playtest-reports",
         PROJECT/"minecraft-mods-git/build/playtest-reports",
         PROJECT/"minecraft-mods-bedrock-realm-expedition/build/playtest-reports",
@@ -203,6 +204,29 @@ def preserve_assisted_save(db, report, platform, verified):
                          file_time(closed), dict(verified, title=prior["title"]), prior["milestone"])
 
 
+def import_java_feeding_proof(db, path, platform, at, source):
+    build = read(path / "feeding-fixture-build", 140).split()
+    if (len(build) != 2 or not re.fullmatch(r"[a-f0-9]{40}", build[0])
+            or not re.fullmatch(r"[a-f0-9]{64}", build[1])):
+        return
+    log = tail(path / "game.log")
+    seed = re.search(r"Expedition Survival ready: seed=(-?\d+) world=", log)
+    if not seed or not re.search(r"^stage=feeding$", read(path / "campaign-launch"), re.M):
+        return
+    if "Expedition native feeding passed:" in log and "BUILD SUCCESSFUL" in log:
+        status, body = "passed", "The client verified the chase, the original dog's healing, and exactly one meal used."
+    elif "AssertionError: Feeding fixture never observed Mushroom chasing the sheep" in log and "BUILD FAILED" in log:
+        status, body = "failed", "The feeding fixture never observed Mushroom chasing the sheep."
+    else:
+        return
+    check = "companion-feed.staged-sheep-chase"
+    put(db, identity(path.name, check), "evidence", at, platform, "Native Java feeding scenario", body,
+        path.name, source, meta={"status": status, "qa_proof": {"scenario": "companion-feed", "check": check,
+        "artifact": build[1], "revision": build[0], "variation": seed[1], "result": status}})
+    store_quest(db, platform, path.name, int(datetime.fromisoformat(at).timestamp()),
+                {"kind":"side", "objective":"Recall and feed Mushroom at camp"})
+
+
 def import_report(db,path):
     log = path/"playtest.log"
     restored = path/"restored-checkpoint.json"
@@ -214,7 +238,10 @@ def import_report(db,path):
         return
     manifests = list(path.glob("campaign-checkpoint-*/restore.json"))
     closed = path / "assisted-save-closed"
-    stamp = "v9:" + modified([log,restored,launch,build,status_file,closed,path/"verification-fixture",*snaps,*manifests])
+    proof_build = path / "feeding-fixture-build"
+    proof_paths = [proof_build, path / "game.log"] if proof_build.is_file() else []
+    stamp = "v9:" + modified([log,restored,launch,build,status_file,closed,path/"verification-fixture",
+                              *snaps,*manifests,*proof_paths])
     if marked(db,str(path),stamp):
         return
     log_text = tail(log)
@@ -231,6 +258,8 @@ def import_report(db,path):
     final = clean(read(status_file,100)).strip().lower()
     status = final if final in ENDINGS else ("archive" if archived else "evidence")
     source = source_for(platform)
+    if proof_paths:
+        import_java_feeding_proof(db, path, platform, at, source)
     cps = len(manifests)
     recovery = read_json(restored)
     candidates = [recovery] + [read_json(item) for item in manifests[-12:]]
