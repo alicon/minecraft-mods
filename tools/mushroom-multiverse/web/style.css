@@ -208,6 +208,11 @@ dialog::backdrop { background:#060806c9; }
 .swim-pin.failure { background:var(--rose); }
 .swim-pin.rewind { background:var(--amber); }
 .swim-pin.evidence { background:var(--blue); }
+.swim-incidents { margin:.75rem 0; padding:.65rem .85rem; border:1px solid var(--line); border-radius:10px; background:var(--panel); }
+.swim-incidents h3 { margin:0 0 .4rem; font-size:.95rem; }
+.swim-incidents details { padding:.4rem 0; border-top:1px solid var(--line); }
+.swim-incidents summary { cursor:pointer; }
+.swim-incidents p { margin:.4rem 0; }
 .swim-pin.bugfix { top:.2rem; bottom:auto; width:23px; height:23px; border-radius:5px;
   border:1px solid #6d8b52; background:#303c22; font-size:.84rem; line-height:21px; z-index:3; }
 .bug-summary { margin:1rem 0; padding:.8rem 1rem; background:var(--panel); border:1px solid var(--line); border-radius:10px; }

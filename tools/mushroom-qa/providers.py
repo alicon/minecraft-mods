@@ -15,6 +15,7 @@ import time
 from supervisor import QA_HOME, read_json, write_json
 
 PROFILES = {
+    'incident': ['codex-guidance'],
     'research': ['codex', 'carbon'],
     'hourly': ['carbon', 'codex'],
     'guidance': ['codex-guidance', 'carbon', 'codex'],

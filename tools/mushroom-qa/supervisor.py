@@ -13,6 +13,7 @@ import tempfile
 import time
 
 from assisted_watchdog import watchdog
+from incidents import incident_summary, update_incidents
 
 try:
     from control import process_commands
@@ -149,10 +150,13 @@ def adapter_status(base, adapter, dispatch, now, *, act):
         if act:
             request_job(adapter['job'], dispatch, now)
         if heartbeat:
-            return {'state': 'stale', 'reason': 'Waiting for a fresh runner observation'}
+            return {'state': 'stale', 'reason': 'Waiting for a fresh runner observation',
+                    'previous_state': heartbeat.get('status'),
+                    **{key: heartbeat[key] for key in ('run', 'scenario', 'observed_at') if key in heartbeat}}
     if heartbeat:
         return {'state': heartbeat.get('status', 'unknown'), 'reason': heartbeat.get('reason', ''),
-                **{k: heartbeat[k] for k in ('run', 'scenario', 'observed_at', 'retry_at') if k in heartbeat}}
+                **{k: heartbeat[k] for k in ('run', 'scenario', 'observed_at', 'retry_at', 'failure_scope', 'attempts')
+                   if k in heartbeat}}
     if adapter.get('job'):
         return {'state': 'awaiting_driver', 'reason': 'Waiting for the test runner to report'}
     return {'state': 'unmanaged', 'reason': 'No unattended native test runner is configured'}
@@ -218,7 +222,8 @@ def reconcile(base, previous, config, now, *, act):
                         adapter_status(base, adapter, dispatch, now, act=act))
         if observed and (not managed_mac or observed['run'] == lanes[label].get('run')):
             lanes[label]['gameplay'] = observed
-        if label == 'Switch · Bedrock' and lanes[label]['state'] == 'cooldown':
+        if (label == 'Switch · Bedrock' and lanes[label]['state'] == 'cooldown'
+                and lanes[label].get('failure_scope') != 'rig'):
             rotation = read_json(base / 'switch-supervisor/rotation.json')
             outcomes = rotation.get('outcomes')
             pending = [(name, result) for name, result in (outcomes.items() if isinstance(outcomes, dict) else ())
@@ -261,8 +266,15 @@ def main():
                 retirement = watchdog(args.qa_home, time.time())
             except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
                 retirement = [{'status': 'inspection_error', 'reason': type(error).__name__}]
-        result = reconcile(args.qa_home, read_json(state_file), read_json(state_home / 'config.json'),
-                           time.time(), act=act)
+        now = time.time()
+        result = reconcile(args.qa_home, read_json(state_file), read_json(state_home / 'config.json'), now, act=act)
+        incidents_file = state_home / 'incidents.json'
+        incidents = read_json(incidents_file)
+        if act:
+            incidents = update_incidents(args.qa_home, incidents, result['lanes'], now)
+            write_json(incidents_file, incidents)
+        if incidents:
+            result['incidents'] = incident_summary(incidents, state_home / 'incident-receipts')
         if retirement:
             result['assisted_java_retirement'] = retirement
         if args.preview:

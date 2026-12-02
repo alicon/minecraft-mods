@@ -55,6 +55,24 @@ def supervisor_lanes(current):
     return lanes
 
 
+def qa_incidents(db, current):
+    try:
+        state = json.loads((QA_HOME / 'meta-supervisor/status.json').read_text())
+        items = [item for item in state.get('incidents', []) if isinstance(item, dict)]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []
+    active = [item for item in items if item.get('state') != 'resolved']
+    resolved = [item for item in items if item.get('state') == 'resolved'
+                and 0 <= current - item['resolved_at'] < 7200][:3]
+    for item in (*active, *resolved):
+        run = item.get('proof_run') or item.get('run')
+        row = db.execute("SELECT id FROM records WHERE platform=? AND run_id=? AND kind='run' ORDER BY at DESC LIMIT 1",
+                         (item['platform'], run)).fetchone()
+        if row:
+            item['record_id'] = row[0]
+    return [*active, *resolved]
+
+
 def mark_overdue(db, platform, run, spans):
     if not any(span["state"] == "attention" for span in spans):
         return spans
@@ -197,4 +215,5 @@ def timeline_window(db, *, focus=None, minutes=120):
     oldest = db.execute("""SELECT min(at) FROM records WHERE platform IN (?,?,?,?)
         AND kind IN ('run','screenshot','failure','rewind','evidence','bugfix')""", PLATFORMS).fetchone()[0]
     return {"now":current,"start":start,"end":end,"live":live,"oldest":epoch(oldest),"lanes":lanes,
-            "milestones":[label for _, label in MILESTONES],"bugs":bug_counts(db),"campaigns":saved_campaigns(db) if live else []}
+            "milestones":[label for _, label in MILESTONES],"bugs":bug_counts(db),
+            "campaigns":saved_campaigns(db) if live else [], "incidents":qa_incidents(db,current) if live else []}
