@@ -24,7 +24,7 @@ CONFIRM_REGRESSION_INTERVAL = 60
 
 def recipe(item):
     latest = item.get('latest', {}).get('native_trial') or {}
-    if (item.get('platform') == 'Mac · Java' and latest.get('recipe') == feeding.RECIPE
+    if (item.get('platform') in ('Mac · Java', 'Windows · Java') and latest.get('recipe') == feeding.RECIPE
             and latest.get('failure_kind') == 'fixture' and latest.get('assertion') == feeding.CHASE_MISSING
             and type(latest.get('seed')) is int and -2**63 <= latest['seed'] < 2**63
             and feeding.REVISION.fullmatch(latest.get('revision', ''))

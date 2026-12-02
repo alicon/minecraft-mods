@@ -157,7 +157,7 @@ def produce_candidate(home, item, receipt, implement, log):
     if not INCIDENT_ID.fullmatch(item["id"]):
         raise ValueError("Invalid incident ID")
     native = item.get('latest', {}).get('native_trial') or {}
-    if native.get('recipe') == 'java-feeding-v1' and item["platform"] == "Mac · Java":
+    if native.get('recipe') == 'java-feeding-v1' and item['platform'] in ('Mac · Java', 'Windows · Java'):
         revision = native.get('revision', '')
         ref = "refs/qa/installed-application"
     if not REVISION.fullmatch(revision) or not ref or not (sources / "repo.git").is_dir():

@@ -75,6 +75,22 @@ class NativeFeedingTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'bounded spawn offsets'):
             feeding.offsets_only(baseline, candidate.replace(b'east(7)', b'east(10)'))
 
+    def test_only_windows_post_release_reports_feed_new_incidents(self):
+        report = self.report(f'AssertionError: {feeding.CHASE_MISSING}\nBUILD FAILED in 4s')
+        windows = self.home / 'meta-supervisor/windows-native-feeding/qualifying'
+        windows.mkdir(parents=True)
+        report = report.rename(windows / report.name)
+        (report / 'client-exit-code').write_text('1\n')
+        now = int((report / 'game.log').stat().st_mtime)
+        self.assertEqual(list(report_events(self.home, now)), [])
+        evaluation = self.home / 'meta-supervisor/native-evaluations/release/evaluation.json'
+        evaluation.parent.mkdir(parents=True)
+        write_json(evaluation, {'windows_monitoring': [{'report': str(report.relative_to(self.home))}]})
+        [event] = report_events(self.home, now)
+        self.assertEqual(event['platform'], 'Windows · Java')
+        self.assertEqual(event['kind'], 'Harness transition')
+        self.assertEqual(replay.recipe({'platform': event['platform'], 'latest': event}), event['native_trial'])
+
 
 class NativeStateTest(unittest.TestCase):
     def setUp(self):

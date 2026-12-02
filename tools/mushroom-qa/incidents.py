@@ -54,10 +54,23 @@ def report_events(home, now):
     monitored = (home / 'meta-supervisor/native-evaluations').glob('*/monitor-*/reports/*/feeding-fixture-build')
     yield from feeding_events(home, now, standalone)
     yield from feeding_events(home, now, monitored)
+    yield from feeding_events(home, now, windows_monitor_reports(home), 'Windows · Java')
     yield from adapter_events(home, now)
 
 
-def feeding_events(home, now, reports):
+def windows_monitor_reports(home):
+    receipts = (home / 'meta-supervisor/windows-native-feeding').resolve()
+    for evaluation in (home / 'meta-supervisor/native-evaluations').glob('*/evaluation.json'):
+        for observation in read_packet(evaluation).get('windows_monitoring', []):
+            relative = observation.get('report')
+            if not isinstance(relative, str):
+                continue
+            report = (home / relative).resolve()
+            if receipts in report.parents:
+                yield report / 'feeding-fixture-build'
+
+
+def feeding_events(home, now, reports, platform='Mac · Java'):
     for report in reports:
         try:
             at = int(report.with_name('game.log').stat().st_mtime)
@@ -65,17 +78,23 @@ def feeding_events(home, now, reports):
             continue
         if not now - LOOKBACK <= at <= now:
             continue
-        verdict = java_feeding.proof(report.parent)
+        code = None
+        if platform == 'Windows · Java':
+            try:
+                code = int(report.with_name('client-exit-code').read_text())
+            except (OSError, ValueError):
+                continue
+        verdict = java_feeding.proof(report.parent, code=code)
         if not verdict:
             continue
         passed = verdict['outcome'] == 'passed'
         details = verdict.get('assertion') or 'The original Mushroom was healed using exactly one meal at camp'
-        yield {'key': f'Mac · Java|{verdict["run"]}|feeding', 'platform': 'Mac · Java',
+        yield {'key': f'{platform}|{verdict["run"]}|feeding', 'platform': platform,
                'scenario': java_feeding.SCENARIO, 'run': verdict['run'], 'scope': 'scenario',
                'at': at, 'status': verdict['outcome'], 'reason': details, 'transition': signature(details),
                'proof': passed, 'native_trial': verdict,
                'kind': 'Product assertion' if verdict.get('failure_kind') == 'gameplay' else 'Harness transition',
-               'report': str(report.relative_to(home)), 'steps': []}
+               'report': str(report.resolve().relative_to(home.resolve())), 'steps': []}
 
 
 def adapter_events(home, now):
