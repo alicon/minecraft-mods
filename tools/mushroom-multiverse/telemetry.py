@@ -396,15 +396,21 @@ def mac_bedrock_processes():
 
 def mac_bedrock_clients(sampled):
     results = {}
-    managed = read_json(QA_HOME / "mac-bedrock/status.json")
+    lane = QA_HOME / "mac-bedrock"
+    managed = read_json(lane / "status.json")
     if not isinstance(managed, dict):
         managed = {}
     updated = epoch(managed.get("observed_at"))
     current = managed.get("status") if 0 <= sampled - updated <= PLAY_IDLE else None
     run_id = managed.get("run")
-    active_run = (current == "playing" and isinstance(managed.get("world"), str)
-                  and isinstance(run_id, str) and run_id.startswith("mac-bedrock-"))
-    for pid, proc_state in mac_bedrock_processes():
+    valid_run = isinstance(run_id, str) and run_id.startswith("mac-bedrock-")
+    active_run = current == "playing" and valid_run and isinstance(managed.get("world"), str)
+    clients = list(mac_bedrock_processes())
+    transition = (valid_run and current in {"playing", "starting"} and len(clients) == 1
+                  and lane_locked(lane / "runner.lock"))
+    config = read_json(lane / "config.json") if transition and current == "starting" else None
+    configured_worlds = config.get("worlds") if isinstance(config, dict) else None
+    for pid, proc_state in clients:
         files = subprocess.run(["/usr/sbin/lsof", "-nP", "-p", str(pid), "-Fn"],
                                capture_output=True, text=True, timeout=5, check=True).stdout
         worlds = set()
@@ -416,18 +422,32 @@ def mac_bedrock_clients(sampled):
                 worlds.add(path.parent.parent)
         run = f"mac-bedrock-client-{pid}"
         quest = {"kind": "side", "objective": "Bedrock client coverage"}
-        if (active_run and managed.get("pid") == pid and not proc_state.startswith("T")
-                and worlds == {Path(managed.get("world", ""))}):
+        suspended = proc_state.startswith("T")
+        known_client = active_run and managed.get("pid") == pid
+        if known_client and not suspended and worlds == {Path(managed["world"])}:
             quest["objective"] = clean(managed.get("scenario"), 180)
-            results[managed["run"]] = (int(updated), "in_game", clean(managed.get("reason"), 180), quest)
+            results[run_id] = (int(updated), "in_game", clean(managed.get("reason"), 180), quest)
             continue
+        if transition and not suspended:
+            reason = None
+            if known_client and not worlds:
+                reason = "Saving or reopening the disposable world."
+            elif current == "starting" and (not worlds or (
+                len(worlds) == 1 and isinstance(configured_worlds, str)
+                and next(iter(worlds)).parent == Path(configured_worlds)
+            )):
+                reason = clean(managed.get("reason"), 180)
+            if reason:
+                quest["objective"] = clean(managed.get("scenario"), 180)
+                results[run_id] = (int(updated), "starting", reason, quest)
+                continue
         label = ""
         if len(worlds) == 1:
             world = next(iter(worlds))
             label = clean(read(world / "levelname.txt", 80).strip(), 80)
             if label:
                 quest["objective"] = "Bedrock playtest · " + label
-        if proc_state.startswith("T"):
+        if suspended:
             sample = "held", "Bedrock client suspended · QA hold"
         elif worlds:
             sample = "in_game", f"Local Bedrock world open{f' · {label}' if label else ''}"
@@ -439,7 +459,10 @@ def mac_bedrock_clients(sampled):
     return results, True
 
 def switch_rig_locked():
-    lock_path = QA_HOME / "switch-input.lock"
+    return lane_locked(QA_HOME / "switch-input.lock")
+
+
+def lane_locked(lock_path):
     if not lock_path.is_file():
         return False
     with suppress(OSError):

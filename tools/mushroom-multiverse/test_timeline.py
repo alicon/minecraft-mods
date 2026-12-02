@@ -653,6 +653,45 @@ class TimelineTest(unittest.TestCase):
                 status["world"] = str(world.with_name("another-world"))
                 self.assertNotIn("mac-bedrock-case", mac_bedrock_clients(NOW)[0])
 
+    def test_managed_mac_bedrock_keeps_its_run_through_save_and_reopen(self):
+        from telemetry import mac_bedrock_clients
+
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            worlds = home / "profile" / "minecraftWorlds"
+            world = worlds / "qa"
+            runner = home / "mac-bedrock"
+            runner.mkdir()
+            (runner / "config.json").write_text(json.dumps({"worlds": str(worlds)}))
+            status = {
+                "status": "playing", "observed_at": stamp(NOW), "run": "mac-bedrock-case",
+                "pid": 123, "world": str(world), "reason": "Saving", "scenario": "Movement and reopen",
+            }
+            (runner / "status.json").write_text(json.dumps(status))
+            with patch("telemetry.QA_HOME", home), \
+                    patch("telemetry.mac_bedrock_processes", return_value=[(123, "S")]), \
+                    patch("telemetry.subprocess.run") as files, (runner / "runner.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                files.return_value.stdout = "p123\n"
+                closing, _ = mac_bedrock_clients(NOW)
+                self.assertEqual(set(closing), {"mac-bedrock-case"})
+                self.assertEqual(closing["mac-bedrock-case"][1], "starting")
+
+                status.update(status="starting", reason="Waiting for the rendered coordinate HUD.")
+                del status["pid"], status["world"]
+                (runner / "status.json").write_text(json.dumps(status))
+                files.return_value.stdout = f"p123\nn{world}/db/LOCK\n"
+                reopening, _ = mac_bedrock_clients(NOW)
+                self.assertEqual(reopening["mac-bedrock-case"][1:], (
+                    "starting", status["reason"], {"kind": "side", "objective": status["scenario"]}))
+
+                unrelated = home / "other-profile" / "minecraftWorlds" / "family"
+                files.return_value.stdout = f"p123\nn{unrelated}/db/LOCK\n"
+                self.assertNotIn("mac-bedrock-case", mac_bedrock_clients(NOW)[0])
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                files.return_value.stdout = "p123\n"
+                self.assertNotIn("mac-bedrock-case", mac_bedrock_clients(NOW)[0])
+
     def test_mac_bedrock_permission_block_is_not_an_idle_hold(self):
         from telemetry import mac_bedrock_clients
 
