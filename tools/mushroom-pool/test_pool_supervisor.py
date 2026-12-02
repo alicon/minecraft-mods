@@ -12,6 +12,48 @@ import pool_supervisor as pool
 
 
 class PoolSupervisorTest(unittest.TestCase):
+    def test_windows_vacancies_fill_the_side_quest_quota_before_campaigns(self):
+        revision, digest = "a" * 40, "b" * 64
+        plan = {"revision": revision, "sha256": digest, "slots": 4, "seed": 14723,
+                "stages": ["feeding", "camp-return"], "seeds": [14723, 14724]}
+        win = {"free_gib": 20, "commit_headroom_gib": 24, "latest_revision": "20feb65",
+               "active_count": 4, "starting_count": 0, "next_port": 28900,
+               "side_quests": [{"playing": True}, {"playing": False}]}
+        mac = {"avail_gib": 20, "memory_pressure": 1, "active_count": 2, "starting_count": 0,
+               "latest_revision": "20feb65"}
+        config = {"windows_target_active": 6, "windows_side_quests": plan}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(pool, BEAST_DIR=root, LOCK_PATH=root / "lock", STATE_PATH=root / "state",
+                                HISTORY_PATH=root / "ledger"), \
+                    patch.object(pool, "inspect_and_reap_mac", return_value=mac), \
+                    patch.object(pool, "inspect_and_reap_windows", return_value=win), \
+                    patch.object(pool, "load_config", return_value=config), \
+                    patch.object(pool, "refresh_windows_checkpoint"), \
+                    patch.object(pool, "spawn_windows_client", return_value={}) as spawn, redirect_stdout(io.StringIO()):
+                pool.main()
+                self.assertEqual([entry.args[2] for entry in spawn.call_args_list], [28900, 28901])
+                self.assertTrue(all(entry.kwargs["side_quests"] == plan for entry in spawn.call_args_list))
+                spawn.reset_mock()
+                win["side_quests"] = [{"playing": True}] * 4
+                pool.main()
+                self.assertEqual([entry.args[0] for entry in spawn.call_args_list], ["20feb65", "20feb65"])
+                self.assertTrue(all("side_quests" not in entry.kwargs for entry in spawn.call_args_list))
+
+    def test_side_quest_yield_retries_the_same_campaign_before_counting_it(self):
+        plan = {"revision": "a" * 40, "sha256": "b" * 64, "seed": 14723}
+        campaign = {"worker": "expedition-20feb65-client-28900", "run": "run", "rank": 0}
+        win = {"live_scheduled_ports": [28900], "side_quest_yieldable": [campaign]}
+        ledger = {}
+        with patch.object(pool, "save_ledger"), \
+                patch.object(pool, "request_windows_campaign_yield", side_effect=[False, True]) as yield_run, \
+                patch.object(pool.time, "time", side_effect=[0, 30, 121, 350]):
+            for _ in range(4):
+                pool.reserve_windows_side_quest_vacancy(plan, ledger, win, 1)
+        self.assertEqual(len(yield_run.call_args_list), 2)
+        self.assertEqual(yield_run.call_args_list[0], yield_run.call_args_list[1])
+        self.assertTrue(ledger["windows_side_quest_yield"][campaign["worker"]]["acknowledged"])
+
     def test_mac_supervisor_leaves_an_independent_native_replay_running(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

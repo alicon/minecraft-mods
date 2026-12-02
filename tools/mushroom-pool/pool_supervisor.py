@@ -454,6 +454,7 @@ $usedPorts = [System.Collections.Generic.HashSet[int]]::new($listeners)
 foreach ($p in $procPorts) {{ $null = $usedPorts.Add($p) }}
 $scheduledPorts = [System.Collections.Generic.HashSet[int]]::new()
 $scheduledPortHistory = [System.Collections.Generic.HashSet[int]]::new()
+$sideQuestJobs = @{{}}
 foreach ($task in (Get-ScheduledTask -TaskName 'MushroomQA-Pool-*' -ErrorAction SilentlyContinue)) {{
     if ($task.TaskName -notmatch '^MushroomQA-Pool-(?<port>[0-9]+)$') {{ continue }}
     $port = [int]$Matches.port
@@ -464,6 +465,9 @@ foreach ($task in (Get-ScheduledTask -TaskName 'MushroomQA-Pool-*' -ErrorAction 
         ((Test-Path $job) -and !(Test-Path (Join-Path $job 'started')) -and
          ($now - (Get-Item $job).CreationTimeUtc).TotalMinutes -lt 2)) {{
         $null = $scheduledPorts.Add($port)
+        if (Select-String -LiteralPath (Join-Path $job 'worker.ps1') -SimpleMatch 'mode=side-quest' -Quiet -ErrorAction SilentlyContinue) {{
+            $sideQuestJobs[$port] = $job
+        }}
     }}
 }}
 $liveScheduledPorts = @($scheduledPorts)
@@ -471,6 +475,8 @@ $liveScheduledPorts = @($scheduledPorts)
 $retired = @()
 $completedPromotions = @()
 $yieldableCampaigns = @()
+$sideQuestYieldable = @()
+$sideQuests = @()
 $active = 0
 $starting = 0
 $held = 0
@@ -547,6 +553,16 @@ foreach ($item in Get-ChildItem $qa -Directory -Filter 'expedition-*-client-*') 
     $st = if (Test-Path $statusPath) {{ (Get-Content -Raw $statusPath).Trim().ToLower() }}
           elseif (Test-Path $clientExit) {{ 'launch_failed' }} else {{ 'starting' }}
 
+    if ($sideQuestJobs.ContainsKey($port)) {{
+        $playing = $listening -and $st -eq 'ready'
+        $progress = $null
+        try {{ $progress = Get-Content -Raw -LiteralPath (Join-Path $sideQuestJobs[$port] 'side-quest-status.json') -ErrorAction Stop | ConvertFrom-Json }} catch {{}}
+        $sideQuests += [pscustomobject]@{{ port=$port; playing=$playing; run=$report.Name; progress=$progress }}
+        if ($playing) {{ $active += 1 }} else {{ $starting += 1 }}
+        $sideQuestJobs.Remove($port)
+        continue
+    }}
+
     if ($listening -and $st -eq 'held' -and !(Test-Path (Join-Path $report.FullName 'keep-held'))) {{
         $lastWrite = (Get-Item $statusPath).LastWriteTimeUtc
         $trace = Get-Item (Join-Path $report.FullName 'actions.jsonl') -ErrorAction SilentlyContinue
@@ -608,20 +624,24 @@ foreach ($item in Get-ChildItem $qa -Directory -Filter 'expedition-*-client-*') 
         if ($isPromotedSlot -or (Test-Path (Join-Path $report.FullName 'restored-checkpoint.json'))) {{
             $ratchetLive += 1
             if ($isFrontierSlot) {{ $frontierLive += 1 }}
-        }} elseif ($isScheduled -and $st -eq 'ready') {{
+        }}
+        if ($isScheduled -and $st -eq 'ready') {{
             $workerPath = Join-Path $qa "pool-jobs\\MushroomQA-Pool-$port\\worker.ps1"
             $workerScript = Get-Content -Raw -LiteralPath $workerPath -ErrorAction SilentlyContinue
-            if ($workerScript -match 'mode=fresh' -and $workerScript -match "-Stage 'expedition'" -and
+            if ($workerScript -match "-Stage 'expedition'" -and
                 !(Test-Path (Join-Path $report.FullName 'keep-open')) -and
+                !(Test-Path (Join-Path $report.FullName 'keep-held')) -and
                 !(Test-Path (Join-Path $item.FullName 'stop-after-attempt'))) {{
                 $driver = Get-Content -Raw (Join-Path $item.FullName 'tools\\playtest-harness\\src\\expedition-recovery.mjs') -ErrorAction SilentlyContinue
                 if ($driver -match "resolve\\('stop-after-attempt'\\)") {{
-                    $rank = 0
+                    $rank = [math]::Max($promoInfo.rank, (Get-CampRank (Join-Path $report.FullName 'restored-checkpoint.json')).rank)
                     foreach ($checkpoint in (Get-Item (Join-Path $repDir 'expedition-survival.*\\campaign-checkpoint-*\\restore.json') -ErrorAction SilentlyContinue)) {{
                         $rank = [math]::Max($rank, (Get-CampRank $checkpoint.FullName).rank)
                     }}
                     if ($rank -lt {FRONTIER_MIN_RANK}) {{
-                        $yieldableCampaigns += [pscustomobject]@{{ worker = $item.Name; run = $report.Name; rank = $rank }}
+                        $candidate = [pscustomobject]@{{ worker = $item.Name; run = $report.Name; rank = $rank }}
+                        if (!$isPromotedSlot -and $workerScript -match 'mode=fresh') {{ $yieldableCampaigns += $candidate }}
+                        $sideQuestYieldable += $candidate
                     }}
                 }}
             }}
@@ -636,6 +656,9 @@ foreach ($item in Get-ChildItem $qa -Directory -Filter 'expedition-*-client-*') 
     }}
 }}
 $starting += $scheduledPorts.Count
+foreach ($port in $sideQuestJobs.Keys) {{
+    $sideQuests += [pscustomobject]@{{ port=$port; playing=$false; run=$null; progress=$null }}
+}}
 
 $cpPaths = @(
     Get-Item (Join-Path $qa 'seed-checkpoints\\campaign-checkpoint-*\\restore.json') -ErrorAction SilentlyContinue
@@ -692,6 +715,8 @@ foreach ($p in $usedPorts) {{ if ($p -ge $maxPort -and $p -lt 29500) {{ $maxPort
     retired = $retired
     live_scheduled_ports = $liveScheduledPorts
     yieldable_campaigns = @($yieldableCampaigns | Sort-Object rank, worker)
+    side_quest_yieldable = @($sideQuestYieldable | Sort-Object rank, worker)
+    side_quests = @($sideQuests | Sort-Object port)
     completed_promotions = @($completedPromotions | Sort-Object finished_at -Descending | Select-Object -First 60)
     checkpoints = $checkpoints
 }} | ConvertTo-Json -Depth 5 -Compress
@@ -986,7 +1011,7 @@ def make_seed(tag):
 
 
 def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
-                         *, shared_zones=(), feeding_snapshot=None, managed_feeding=False):
+                         *, shared_zones=(), feeding_snapshot=None, managed_feeding=False, side_quests=None):
     LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     mode_tag = f"ratchet-{promoted_cp['milestone']}" if promoted_cp else "fresh"
     archive = f"expedition-{revision}.zip"
@@ -1006,6 +1031,8 @@ def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt
             "}",
             "if (Test-Path -LiteralPath $work) { throw 'The feeding trial requires a new disposable checkout' }",
         ]
+    if side_quests:
+        mode_tag = "side-quest"
     log_path = LOG_DIR / f"win-{port}-{policy}-{mode_tag}-{revision}.log"
 
     prep_lines = [
@@ -1060,12 +1087,25 @@ def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt
         seed_val = str(seed)
 
     prep_lines.extend([
-        launcher,
         "Set-Location -LiteralPath $work",
         f'Write-Output "Windows worker PID=$PID port={port} mode={mode_tag}"',
-        f"& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $p -Revision '{revision}' -Stage '{stage}' -Policy '{policy}' -Port {port} -Seed '{seed_val}'",
-        "exit $LASTEXITCODE",
     ])
+    if side_quests:
+        stages = ",".join(f"'{stage}'" for stage in side_quests["stages"])
+        seeds = ",".join(map(str, side_quests["seeds"]))
+        prep_lines.extend([
+            f"$revision = '{revision}'",
+            f"$port = {port}",
+            f"$stages = @({stages})",
+            f"$seeds = @({seeds})",
+            Path(__file__).with_name("windows-side-quests.ps1").read_text(encoding="utf-8"),
+        ])
+    else:
+        prep_lines.extend([
+            launcher,
+            f"& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $p -Revision '{revision}' -Stage '{stage}' -Policy '{policy}' -Port {port} -Seed '{seed_val}'",
+            "exit $LASTEXITCODE",
+        ])
     worker_script = base64.b64encode(("\n".join(prep_lines) + "\n").encode("utf-8")).decode("ascii")
     task = f"MushroomQA-Pool-{port}"
     registration = f"""
@@ -1255,13 +1295,16 @@ def feeding_needs_reserved_slot(request, ledger, live_ports):
     return False
 
 
-def request_windows_campaign_yield(worker, run, request_key):
+def request_windows_campaign_yield(worker, run, request_key, *, for_side_quests=False):
     """Ask the exact scheduler-owned campaign to stop after its normal save."""
     match = re.fullmatch(r"expedition-[a-f0-9]{7,40}-client-(\d+)", worker)
     if (not match or not re.fullmatch(r"expedition-survival\.win-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}", run)
             or not re.fullmatch(r"[0-9a-f]{40}:-?\d+:[0-9a-f]{64}", request_key)):
         return False
     port = int(match[1])
+    fresh_only = " -or $launcher -notmatch 'mode=fresh'" if not for_side_quests else ""
+    protect_restore = " -or\n    (Test-Path (Join-Path $report.FullName 'restored-checkpoint.json'))" if not for_side_quests else ""
+    reason = "the side quest pool" if for_side_quests else "native feeding"
     script = rf"""
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -1269,10 +1312,10 @@ $qa = Join-Path $env:USERPROFILE 'MushroomQA'
 $taskName = 'MushroomQA-Pool-{port}'
 $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
 $launcher = Get-Content -Raw -LiteralPath (Join-Path $qa "pool-jobs\$taskName\worker.ps1") -ErrorAction SilentlyContinue
-if ($task.State -ne 'Running' -or $launcher -notmatch 'mode=fresh' -or $launcher -notmatch "-Stage 'expedition'") {{ exit 0 }}
+if ($task.State -ne 'Running' -or $launcher -notmatch "-Stage 'expedition'"{fresh_only}) {{ exit 0 }}
 $work = Join-Path $qa '{worker}'
 $marker = Join-Path $work 'stop-after-attempt'
-$message = 'Yield after saving for native feeding {request_key}'
+$message = 'Yield after saving for {reason} {request_key}'
 if (Test-Path -LiteralPath $marker) {{
     if ((Get-Content -Raw -LiteralPath $marker) -eq $message) {{ Write-Output 'yield requested' }}
     exit 0
@@ -1282,7 +1325,7 @@ $report = Get-ChildItem (Join-Path $work 'build\playtest-reports') -Directory -F
 if ($report.Name -ne '{run}' -or
     (Get-Content -Raw -LiteralPath (Join-Path $report.FullName 'status')).Trim() -ne 'ready' -or
     (Test-Path (Join-Path $report.FullName 'keep-open')) -or
-    (Test-Path (Join-Path $report.FullName 'restored-checkpoint.json'))) {{ exit 0 }}
+    (Test-Path (Join-Path $report.FullName 'keep-held')){protect_restore}) {{ exit 0 }}
 $stream = [IO.File]::Open($marker, 'CreateNew', 'Write', 'Read')
 try {{
     $payload = [Text.Encoding]::ASCII.GetBytes($message)
@@ -1298,6 +1341,51 @@ Write-Output 'yield requested'
     except (OSError, subprocess.SubprocessError):
         return False
     return result.stdout.strip() == "yield requested"
+
+
+def windows_side_quest_plan(cfg, win_target):
+    plan = cfg.get("windows_side_quests")
+    if not isinstance(plan, dict) or not native_feeding_identity(plan):
+        return None
+    slots, stages, seeds = (plan.get(key) for key in ("slots", "stages", "seeds"))
+    supported = {"feeding", "camp-return", "field-sleep"}
+    if (type(slots) is not int or not 0 < slots < win_target
+            or not isinstance(stages, list) or not stages
+            or any(not isinstance(stage, str) or stage not in supported for stage in stages)
+            or not isinstance(seeds, list) or not seeds
+            or any(type(seed) is not int or not 0 <= seed < 1_000_000_000 for seed in seeds)):
+        return None
+    return plan
+
+
+def reserve_windows_side_quest_vacancy(plan, ledger, win, excess):
+    pending = ledger.setdefault("windows_side_quest_yield", {})
+    live_ports = win.get("live_scheduled_ports") or []
+    candidates = {item["worker"]: item for item in win.get("side_quest_yieldable") or []}
+    for worker in list(pending):
+        record = pending[worker]
+        if record["port"] not in live_ports or (not record.get("acknowledged") and worker not in candidates):
+            del pending[worker]
+    if excess <= 0:
+        return
+    now = time.time()
+    record = next((item for item in pending.values()
+                   if not item.get("acknowledged") and item["retry_at"] <= now), None)
+    if record is None:
+        if len(pending) >= excess:
+            return
+        item = next((item for worker, item in candidates.items() if worker not in pending), None)
+        if item is None:
+            return
+        port = int(item["worker"].rsplit("-", 1)[1])
+        record = pending[item["worker"]] = {**item, "port": port}
+    record["retry_at"] = now + 120
+    save_ledger(ledger)
+    revision, digest, seed = native_feeding_identity(plan)
+    if request_windows_campaign_yield(record["worker"], record["run"], f"{revision}:{seed}:{digest}",
+                                      for_side_quests=True):
+        record["acknowledged"] = True
+        save_ledger(ledger)
 
 
 def reserve_windows_feeding_slot(request, ledger, candidates):
@@ -1517,6 +1605,13 @@ def main():
         win_frontier_target = int(cfg.get("frontier_slots", max(1, win_ratchet_target - 2)))
         win_rev = win.get("latest_revision") or ""
         managed = managed_feeding_request() if not dispatch_paused else None
+        side_plan = windows_side_quest_plan(cfg, win_target)
+        side_live = len(win.get("side_quests") or [])
+        side_target = side_plan["slots"] if side_plan else 0
+        main_live = win_in_flight - side_live
+        main_target = win_target - side_target
+        if side_plan and not dispatch_paused and "inspection_error" not in win:
+            reserve_windows_side_quest_vacancy(side_plan, ledger, win, main_live - main_target)
         if managed and win_in_flight >= win_target:
             reservation = reserve_windows_feeding_slot(managed, ledger, win.get("yieldable_campaigns") or [])
             if reservation:
@@ -1543,6 +1638,17 @@ def main():
                 elif feeding_needs_reserved_slot(managed, ledger, win.get("live_scheduled_ports") or []):
                     slots -= 1
                     win["feeding_slot_reserved"] = True
+            if side_plan:
+                side_count = min(max(0, side_target - side_live), max(0, slots - len(launched)))
+                for _ in range(side_count):
+                    if (BEAST_DIR / "paused").exists():
+                        break
+                    revision, digest, seed = native_feeding_identity(side_plan)
+                    launched.append(spawn_windows_client(
+                        revision, "rules", next_port + len(launched), seed,
+                        feeding_snapshot=digest, managed_feeding=True, side_quests=side_plan,
+                    ))
+                slots = min(slots, len(launched) + max(0, main_target - main_live))
             priority = launch_priority_checkpoint(
                 cfg.get("windows_priority_checkpoint_once"), win_rev, win_checkpoints, ledger,
                 next_port + len(launched), host="windows",
@@ -1685,6 +1791,13 @@ def main():
             "frontier_checkpoint": top_ms,
             "launched": launched,
         }
+        if side_plan:
+            summary["side_quest_allocation"] = {
+                "windows_target": side_target,
+                "windows_assigned": side_live,
+                "windows_playing": sum(quest["playing"] for quest in win.get("side_quests") or []),
+                "pool_target": win_target + mac_target,
+            }
         state_pending = STATE_PATH.with_suffix(".json.pending")
         state_pending.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         state_pending.replace(STATE_PATH)

@@ -74,3 +74,19 @@ concurrency limits still govern the verification launch. The pool holds one
 vacancy while the app gathers a receipt and stages the next trial. When the
 app selects a release, the reservation covers its first Windows monitoring
 run. Other verdicts release the slot at the end of the comparison.
+
+Set `windows_side_quests` in `pool-config.json` to reserve Windows pool slots
+for repeating side quests. The plan includes `slots`, the pinned `revision`
+and archive `sha256`, a representative `seed`, the list of test `seeds`, and
+the native `stages`. The archive is the verified managed snapshot at
+`native-canaries\expedition-<revision>-<sha256>.zip`. Install
+`windows-side-quests.ps1` alongside the Mac pool supervisor.
+
+The pool fills those vacancies before adding expedition workers. During the
+transition, campaigns below the frontier can yield after their current saved
+attempt. Each side quest task keeps its own checkout and bridge, shuffles
+the requested scenarios, and launches a fresh disposable save for each run.
+Its per-task status and history record the current scenario, the seed, and
+the native result. `pool-state.json` reports assigned side quest slots and
+the subset currently in a ready client. A worker starting the next scenario
+still holds its slot.
