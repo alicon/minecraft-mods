@@ -145,11 +145,17 @@ def use_on_mushroom(runner, before, sample, check_pause, effect):
         if not unchanged(latest):
             break
         # A ray grazing the dog can register on the server without sending Use.
-        centered = center_use_aim(runner, latest, sample, check_pause)
-        adjusted = centered["rotation"] != latest["rotation"]
-        latest = centered
-        if latest["interactions"] > before["interactions"]:
-            return latest
+        adjusted = False
+        for _ in range(2):
+            centered = center_use_aim(runner, latest, sample, check_pause)
+            if centered is latest:
+                break
+            adjusted = adjusted or centered["rotation"] != latest["rotation"]
+            latest = centered
+            if latest["interactions"] > before["interactions"]:
+                return latest
+            if not unchanged(latest):
+                break
         if not unchanged(latest):
             break
         if latest["aim"] != before["dog"]:

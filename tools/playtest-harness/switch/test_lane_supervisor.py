@@ -296,12 +296,31 @@ class SwitchSupervisor(unittest.TestCase):
                   "dogPosition": {"x": 14.5, "y": 105, "z": 268.78},
                   "rotation": {"x": 37.5, "y": 63.8}}
         missed, fresh = ({**before, "tick": tick} for tick in (8991, 8996))
-        centered = {**fresh, "tick": 9001, "rotation": {"x": 50., "y": 63.8}}
-        fed = {**centered, "tick": 9006, "interactions": 1, "food": 1, "dogHealth": 10}
+        lowered = {**fresh, "tick": 9001, "rotation": {"x": 50., "y": 63.8}}
+        centered = {**lowered, "tick": 9006, "rotation": {"x": 50., "y": 74.}}
+        fed = {**centered, "tick": 9011, "interactions": 1, "food": 1, "dogHealth": 10}
         runner = Mock(report={})
-        sample = Mock(side_effect=[missed, fresh, centered, fed])
+        sample = Mock(side_effect=[missed, fresh, lowered, centered, fed])
         self.assertEqual(use_on_mushroom(runner, before, sample, Mock(), lambda s: s["dogHealth"] == 10), fed)
-        self.assertEqual([c.args[0] for c in runner.control.press.call_args_list], ["use", "look-down", "use"])
+        self.assertEqual([c.args[0] for c in runner.control.press.call_args_list],
+                         ["use", "look-down", "look-right", "use"])
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6, 10, 11, 16])
+    def test_missed_sit_lowers_the_camera_after_turning_at_close_range(self, _clock):
+        before = {"tick": 8926, "dog": "original", "aim": "original", "interactions": 0,
+                  "held": None, "food": 0, "dogHealth": 20, "sitting": False,
+                  "head": {"x": 15.5, "y": 106.52, "z": 268.5},
+                  "dogPosition": {"x": 14.71, "y": 105, "z": 268.5},
+                  "rotation": {"x": 43.3, "y": 107.4}}
+        missed, fresh = ({**before, "tick": tick} for tick in (9041, 9046))
+        turned = {**fresh, "tick": 9061, "rotation": {"x": 43.3, "y": 92.6}}
+        centered = {**turned, "tick": 9066, "rotation": {"x": 58., "y": 92.6}}
+        seated = {**centered, "tick": 9071, "interactions": 1, "sitting": True}
+        runner = Mock(report={})
+        sample = Mock(side_effect=[missed, fresh, turned, centered, seated])
+        self.assertEqual(use_on_mushroom(runner, before, sample, Mock(), lambda s: s["sitting"]), seated)
+        self.assertEqual([c.args[0] for c in runner.control.press.call_args_list],
+                         ["use", "look-left", "look-down", "use"])
 
     @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6])
     def test_release_acknowledged_during_hdmi_capture_is_not_repeated(self, _clock):
