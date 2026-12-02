@@ -3911,6 +3911,40 @@ test('a rabbit-only forage earns a meal for the original Mushroom', async () => 
   assert.equal(dogMealCount({ slots: [{ id: 'minecraft:cooked_rabbit', count: 1 }] }), 1);
 });
 
+test('a taiga forager gathers ripe berries without uprooting the bush', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const bush = [2, 64, 0];
+  const berries = 'minecraft:sweet_berries';
+  const drop = { id: 21, item: { id: berries }, distance: 2, pos: [2.5, 64, 0.5] };
+  let aimed;
+  let harvested = false;
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 17, timeOfDay: 3_000,
+          position: { x: 0.5, y: 64, z: 0.5 }, crosshair: aimed && { pos: aimed, block: 'minecraft:sweet_berry_bush' } };
+      case 'get_inventory': return { slots: collected ? [{ id: berries, count: 2 }] : [] };
+      case 'get_entities': return { entities: harvested && !collected ? [drop] : [] };
+      case 'get_blocks':
+        return { cells: [cell(0, 63, 0), cell(1, 63, 0), cell(2, 63, 0), cell(...bush, 'sweet_berry_bush')] };
+      case 'look': aimed = args.at; return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, bush);
+        assert.deepEqual(aimed, bush);
+        harvested = true;
+        return { success: true };
+      case 'go_to':
+        assert.equal(args.entityId, drop.id);
+        collected = true;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await forageExpeditionMeal(action, { minimum: 2 }));
+  assert.ok(harvested && collected);
+});
+
 test('quarry provisions get another daylight search when the original Mushroom is safely nearby', async () => {
   const { stockQuarryProvisions } = await import('./expedition-home.mjs');
   const drop = { id: 12, item: { id: 'minecraft:beef' }, distance: 2, pos: [12, 64, 0] };

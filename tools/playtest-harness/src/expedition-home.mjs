@@ -60,13 +60,16 @@ const POLAR_BEAR = 'minecraft:polar_bear';
 const POLAR_BEAR_CLEARANCE = 18;
 const GOLDEN_CARROT = 'minecraft:golden_carrot';
 const BREAD = 'minecraft:bread';
+const SWEET_BERRIES = 'minecraft:sweet_berries';
 const RAW_FISH = ['minecraft:cod', 'minecraft:salmon'];
-const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, 'minecraft:apple'];
+const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, 'minecraft:apple', SWEET_BERRIES];
 const COOKED_FOOD = [
   'minecraft:cooked_mutton', 'minecraft:cooked_beef', 'minecraft:cooked_porkchop', 'minecraft:cooked_chicken',
   'minecraft:cooked_cod', 'minecraft:cooked_salmon', 'minecraft:cooked_rabbit',
 ];
-const PLAYER_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH, GOLDEN_CARROT, BREAD];
+const PLAYER_FOOD = [
+  MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH, GOLDEN_CARROT, BREAD, SWEET_BERRIES,
+];
 // Feed Mushroom the portion the player does not use for their own recovery first.
 const DOG_FOOD = ['minecraft:rotten_flesh', ...PLAYER_FOOD];
 const RECALL_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, ...RAW_FISH];
@@ -1458,7 +1461,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
 }
 
 function forageAttempts() {
-  return { drops: new Set(), hunts: new Map(), swims: [], fenceUsed: false };
+  return { drops: new Set(), berries: new Set(), hunts: new Map(), swims: [], fenceUsed: false };
 }
 
 async function openForageFence(action, player, animal, reason, attempts) {
@@ -1497,6 +1500,35 @@ async function openForageFence(action, player, animal, reason, attempts) {
   return true;
 }
 
+async function forageBerries(action, player, visited, rejectedSteps, attempted, { stayNearby, keepCompanion }) {
+  if (player.dimension !== 'minecraft:overworld' || !safeCompanionWait(player)) return false;
+  const here = feet(player);
+  const volume = await action('get_blocks', { center: here, size: [25, 11, 25], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const bushes = volume.cells.filter(cell => cell.b === 'minecraft:sweet_berry_bush')
+    .map(({ x, y, z }) => ({
+      pos: [x, y, z], distance: Math.hypot(x + 0.5 - player.position.x, y - player.position.y, z + 0.5 - player.position.z),
+    }))
+    .filter(({ pos, distance }) => distance <= (stayNearby ? 4 : 12) && !attempted.has(String(pos)))
+    .sort((a, b) => a.distance - b.distance);
+  const bush = bushes[0];
+  if (!bush) return false;
+  if (bush.distance > 4) {
+    visited.push(here);
+    if (await stepOut(action, player, visited, bush.pos, 'surface', rejectedSteps, undefined, undefined,
+      22, { volume })) return true;
+    attempted.add(String(bush.pos));
+    return false;
+  }
+  attempted.add(String(bush.pos));
+  const canContinue = stayNearby ?? keepCompanion;
+  if (canContinue && !await canContinue()) return false;
+  await action('look', { at: bush.pos });
+  const aimed = await action('observe');
+  if (!safeCompanionWait(aimed) || String(aimed.crosshair?.pos) !== String(bush.pos)) return false;
+  return (await action('interact_block', { pos: bush.pos }))?.success === true;
+}
+
 async function seekExpeditionFood(action, player, visited, rejectedSteps, attempts, toward, sighting,
   { stayNearby, keepCompanion } = {}) {
   const nearby = await action('get_entities', { radius: 32, max: 96 });
@@ -1524,6 +1556,8 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
       Math.hypot(...position.map((axis, index) => axis - entity.pos[index])) < 5))
     .sort((a, b) => a.distance - b.distance + 2 * (Math.abs(heightGap(a)) - Math.abs(heightGap(b))))[0];
   let animal = reachableAnimal(nearby?.entities);
+  if (!animal && !looseMeal && await forageBerries(action, player, visited, rejectedSteps, attempts.berries,
+    { stayNearby, keepCompanion })) return;
   if (!stayNearby && !looseMeal && !animal && (sighting || visited.length % 4 === 0)) {
     const scouting = await action('get_entities', { radius: 64, max: 128 });
     animal = reachableAnimal(scouting?.entities);
