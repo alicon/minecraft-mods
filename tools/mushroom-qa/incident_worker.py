@@ -254,14 +254,23 @@ def try_candidate(home, item, plan, path, *, activity=None, probe=None):
     )
     native = item.get('latest', {}).get('native_trial') or {}
     if native.get('recipe') == 'java-feeding-v1' and native.get('failure_kind') == 'fixture':
-        prompt += (
-            '\nThe app can replay this exact Java failure. Change only the two eastward spawn offsets in '
-            'ExpeditionFeedingClientScenario.java, plus the offline regression. Keep all setup, timing and '
-            'native assertions fixed. Keep the dog at least two blocks east of camp and the sheep farther '
-            'east than the dog, within eight blocks of camp. The model cannot set native verdicts.'
-        )
-        if probe and probe.get('rejected_offsets'):
-            prompt += '\nChoose different offsets from the rejected native candidate recorded in the focused evidence.'
+        if probe and probe.get('competing_goal') == 'StructureScentGoal':
+            prompt += (
+                '\nA rendered diagnostic observed the structure-scent goal throughout the failed sheep chase. '
+                'Add only tools/playtest-harness/fixtures/java-feeding-isolation.json with exactly '
+                '{"structureScentingEnabled": false} and an offline regression for that setup contract. '
+                'The fixed feeding launcher uses this profile only for the disposable feeding fixture. '
+                'Keep Java source, product defaults, animal offsets and all native assertions unchanged.'
+            )
+        else:
+            prompt += (
+                '\nThe app can replay this exact Java failure. Change only the two eastward spawn offsets in '
+                'ExpeditionFeedingClientScenario.java, plus the offline regression. Keep all setup, timing and '
+                'native assertions fixed. Keep the dog at least two blocks east of camp and the sheep farther '
+                'east than the dog, within eight blocks of camp. The model cannot set native verdicts.'
+            )
+            if probe and probe.get('rejected_offsets'):
+                prompt += '\nChoose different offsets from the rejected native candidate recorded in the focused evidence.'
     config = read_packet(home / 'meta-supervisor/config.json')
     model = config.get('implementation_model', 'gpt-6.2-sol')
     cli = config.get('codex_path', CODEX_APP)
@@ -347,6 +356,18 @@ def native_feeding_failure(item):
         trial.get('recipe'), trial.get('failure_kind')) == ('java-feeding-v1', 'fixture')
 
 
+def feeding_diagnosis(meta, item):
+    if not native_feeding_failure(item):
+        return {}
+    trial = item['latest']['native_trial']
+    revision, seed = trial.get('revision'), trial.get('seed')
+    if not isinstance(revision, str) or not re.fullmatch(r'[0-9a-f]{40}', revision) or type(seed) is not int:
+        return {}
+    observed = read_packet(meta / 'feeding-diagnostics' / f'{revision}-{seed}.json')
+    return observed if (observed.get('competing_goal') == 'StructureScentGoal'
+                        and (observed.get('revision'), observed.get('seed')) == (revision, seed)) else {}
+
+
 def select_incident(state, receipts, now):
     staged_at = 0
     with suppress(OSError):
@@ -372,6 +393,12 @@ def select_incident(state, receipts, now):
             with suppress(OSError):
                 ready = (receipts / f'{item["id"]}.pr.json').stat().st_mtime
                 due = min(due, ready + NATIVE_CANDIDATE_REVIEW_DELAY)
+        if (previous.get('state') == 'candidate_ready' and not previous.get('native_revision_attempts')
+                and feeding_diagnosis(receipts.parent, item)):
+            evaluation = (receipts.parent / 'native-evaluations'
+                          / (item['id'] + '-' + handoff.get('candidate_revision', '')) / 'evaluation.json')
+            if rejected_native_candidate(read_packet(evaluation)):
+                due = min(due, now)
         if due > now:
             continue
         if (not previous or previous.get('shape') != shape or previous.get('state') in {'deferred', 'reviewing'}
@@ -463,12 +490,13 @@ def follow_up(home, meta, snapshot, item, shape, path, now, reviewer, activity, 
             evaluation = read_packet(trial / 'evaluation.json')
             native_status = evaluation.get('state')
             rejection = rejected_native_candidate(evaluation) if native_feeding_failure(item) else {}
-            if rejection and not previous.get('revision_attempts'):
+            if rejection and not previous.get('native_revision_attempts'):
                 plan = dict(previous.get('review', {}), action='investigate',
                             required_changes='Revise the fixture against the verified native candidate failure.')
                 activity.log('Returning the native candidate failure to the implementation agent', owner='QA worker')
                 process_incident(home, meta, snapshot, item, shape, plan, path, now, reviewer, activity,
-                                 probe={**(previous.get('probe') or {}), **rejection}, revision_attempts=1)
+                                 probe={**(previous.get('probe') or {}), **rejection, **feeding_diagnosis(meta, item)},
+                                 revision_attempts=previous.get('revision_attempts', 0), native_revision_attempts=1)
                 return
             if native_status:
                 previous['native_evaluation'] = {
@@ -499,7 +527,7 @@ def follow_up(home, meta, snapshot, item, shape, path, now, reviewer, activity, 
 
 
 def process_incident(home, meta, snapshot, item, shape, existing_plan, path, now, reviewer, activity,
-                     *, prior=None, probe=None, revision_attempts=0):
+                     *, prior=None, probe=None, revision_attempts=0, native_revision_attempts=0):
     activity.log('Claimed the incident and replaying recorded failures', owner='QA worker', stage='Replaying evidence')
     recovery = native_recovery(item, snapshot, now)
     result = {'shape': shape, 'started_at': int(now), 'state': 'reviewing', 'owner': 'Astra',
@@ -507,6 +535,8 @@ def process_incident(home, meta, snapshot, item, shape, existing_plan, path, now
               'retry_at': int(now) + MAX_REVIEW_RETRY}
     if revision_attempts:
         result['revision_attempts'] = revision_attempts
+    if native_revision_attempts:
+        result['native_revision_attempts'] = native_revision_attempts
     probe = software_probe(home, item) if probe is None else probe
     if probe:
         result['probe'] = probe

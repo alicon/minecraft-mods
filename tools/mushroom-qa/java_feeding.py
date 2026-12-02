@@ -1,6 +1,7 @@
 """Fixed native assertion and disposable runner for the Java feeding fixture."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -11,6 +12,7 @@ import subprocess
 FIXTURE = ('mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/'
            'dev/alicon/mushroomyorkie/entity/ExpeditionFeedingClientScenario.java')
 RECIPE = 'java-feeding-v1'
+ISOLATION = 'tools/playtest-harness/fixtures/java-feeding-isolation.json'
 SCENARIO = 'Recall and feed Mushroom at camp'
 CHASE_MISSING = 'Feeding fixture never observed Mushroom chasing the sheep'
 FAILED_ASSERTIONS = (
@@ -29,6 +31,14 @@ SPAWN = re.compile(r'\b(dog|sheep)\.setPos\(Vec3\.atBottomCenterOf\(camp\.east\(
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def isolation_digest(data):
+    profile = json.loads(data)
+    if (not isinstance(profile, dict) or set(profile) != {'structureScentingEnabled'}
+            or profile['structureScentingEnabled'] is not False):
+        raise ValueError('Feeding isolation can only disable incidental structure scenting in the fixture')
+    return sha(data)
 
 
 def offsets_only(baseline, candidate):
@@ -74,6 +84,11 @@ def proof(report, *, seed=None, revision=None, digest=None, code=None):
         return None
     fixed = {'recipe': RECIPE, 'seed': int(ready[0][0]), 'revision': build[0], 'fixture_sha256': build[1],
              'owner': ready[0][1], 'run': report.name}
+    isolation = text(report / 'feeding-fixture-config', 100)
+    if isolation:
+        if not DIGEST.fullmatch(isolation):
+            return None
+        fixed['fixture_config_sha256'] = isolation
     verdicts = re.findall(r'^BUILD (SUCCESSFUL|FAILED) in ', log, re.M)
     checks = HEALED.findall(log)
     if checks and len(checks) == 1 and verdicts == ['SUCCESSFUL'] and code in (None, 0):
@@ -136,4 +151,8 @@ def run(home, checkout, output, revision, seed, lease):
         return None
     digest = sha((checkout / FIXTURE).read_bytes())
     verdict = proof(report, seed=seed, revision=revision, digest=digest, code=code)
+    profile = checkout / ISOLATION
+    configured = isolation_digest(profile.read_bytes()) if profile.is_file() else None
+    if verdict and verdict.get('fixture_config_sha256') != configured:
+        return None
     return dict(verdict, bridge_sha256=sha(jar.read_bytes()), exit_code=code) if verdict else None

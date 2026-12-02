@@ -75,6 +75,18 @@ class NativeFeedingTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'bounded spawn offsets'):
             feeding.offsets_only(baseline, candidate.replace(b'east(7)', b'east(10)'))
 
+    def test_isolation_can_disable_only_structure_scenting_and_carries_the_applied_hash(self):
+        profile = b'{"structureScentingEnabled": false}\n'
+        digest = feeding.isolation_digest(profile)
+        with self.assertRaisesRegex(ValueError, 'only disable incidental structure scenting'):
+            feeding.isolation_digest(b'{"structureScentingEnabled": false, "feedingEnabled": false}')
+        report = self.report(f'Expedition native feeding passed: dog={DOG} health=8.0 mutton=1\nBUILD SUCCESSFUL in 6s')
+        receipt = report / 'feeding-fixture-config'
+        receipt.write_text(digest + '\n')
+        self.assertEqual(feeding.proof(report)['fixture_config_sha256'], digest)
+        receipt.write_text('unverified\n')
+        self.assertIsNone(feeding.proof(report))
+
     def test_only_windows_post_release_reports_feed_new_incidents(self):
         report = self.report(f'AssertionError: {feeding.CHASE_MISSING}\nBUILD FAILED in 4s')
         windows = self.home / 'meta-supervisor/windows-native-feeding/qualifying'

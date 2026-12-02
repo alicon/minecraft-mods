@@ -86,8 +86,9 @@ def pin_pair(meta, proposal, job, scratch):
         raise ValueError('The reviewed patch digest differs from the bundle')
     names = git(repo, 'diff', '--name-only', '-z', baseline, candidate, text=True).stdout.split('\0')[:-1]
     test = read_packet(proposal).get('test', '')
-    if feeding.FIXTURE not in names or any(name not in (feeding.FIXTURE, test) for name in names):
-        raise ValueError('The feeding trial supports the reviewed fixture and its offline regression')
+    changed = set(names) - {test}
+    if changed not in ({feeding.FIXTURE}, {feeding.ISOLATION}):
+        raise ValueError('The feeding trial supports one bounded fixture change and its offline regression')
     if test and test != feeding.FIXTURE and ('..' in Path(test).parts or not (
             Path(test).parent == Path('scripts/tests') and Path(test).name.startswith('test_') and test.endswith('.py')
             or Path(test).parent == Path('tools/playtest-harness/src') and test.endswith(('.test.js', '.test.mjs', '.test.cjs')))):
@@ -96,7 +97,14 @@ def pin_pair(meta, proposal, job, scratch):
     new = git(repo, 'show', f'{candidate}:{feeding.FIXTURE}').stdout
     if feeding.sha(old) != job['baseline_fixture']:
         raise ValueError('The recorded fixture digest differs from the pinned baseline')
-    offsets = feeding.offsets_only(old, new)
+    if feeding.ISOLATION in changed:
+        if (old != new or git(repo, 'ls-tree', baseline, '--', feeding.ISOLATION).stdout
+                or feeding.ISOLATION == test):
+            raise ValueError('Feeding isolation must add the fixed profile without changing any native assertion')
+        profile = git(repo, 'show', f'{candidate}:{feeding.ISOLATION}').stdout
+        offsets = {'isolation_sha256': feeding.isolation_digest(profile)}
+    else:
+        offsets = feeding.offsets_only(old, new)
     git(meta / 'incident-sources/repo.git', 'fetch', '--quiet', '--no-tags', str(repo),
         f'+{candidate}:refs/qa/native/{job["incident"]}/{candidate}')
     return repo, offsets
@@ -185,7 +193,8 @@ def compare_windows(home, meta, proposal, job, path, now):
             native = receipt.get('native', {})
             source = job['trials'][stage]
             matches = (receipt.get('state') == 'verified'
-                       and all(native.get(key) == source.get(key) for key in ('revision', 'seed', 'fixture_sha256'))
+                       and all(native.get(key) == source.get(key) for key in (
+                           'revision', 'seed', 'fixture_sha256', 'fixture_config_sha256'))
                        and native.get('bridge_sha256'))
             if stage == 'baseline':
                 matches = (matches and native.get('outcome') == 'failed' and native.get('failure_kind') == 'fixture'
@@ -318,7 +327,7 @@ def monitor(home, meta, directory, now, lease):
     job.update(monitored_at=now, monitor_count=index + 1)
     accepted = (job.get('trials') or {}).get('candidate') or {}
     if result and all(result.get(key) == accepted.get(key) for key in (
-            'owner', 'bridge_sha256', 'launcher_sha256', 'fixture_sha256')):
+            'owner', 'bridge_sha256', 'launcher_sha256', 'fixture_sha256', 'fixture_config_sha256')):
         observations = [*observations, result][-8:]
         job['monitoring'] = observations
         regressions = observations[-2:]
@@ -378,7 +387,7 @@ def monitor_windows(home, meta, directory, now):
     native = receipt.get('native', {})
     if (receipt.get('state') == 'verified' and receipt.get('launchers') == accepted.get('launchers')
             and all(native.get(key) == accepted['native'].get(key) for key in (
-                'revision', 'owner', 'bridge_sha256', 'fixture_sha256'))):
+                'revision', 'owner', 'bridge_sha256', 'fixture_sha256', 'fixture_config_sha256'))):
         observations = [*observations, dict(native, report=receipt.get('report'),
                                             archive_sha256=receipt.get('archive_sha256'))][-8:]
         job['windows_monitoring'] = observations

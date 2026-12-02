@@ -52,6 +52,20 @@ if ($assisted) {
     Set-Content -Encoding ascii (Join-Path $run 'campaign-launch') @('mode=assisted', 'stage=assisted')
 } elseif ($env:MUSHROOM_EXPEDITION_STAGE -eq 'feeding') {
     Set-Content -Encoding ascii (Join-Path $run 'campaign-launch') @('mode=staged', 'stage=feeding')
+    $profile = Join-Path $root 'tools\playtest-harness\fixtures\java-feeding-isolation.json'
+    if (Test-Path -LiteralPath $profile) {
+        $config = Join-Path $root 'mods\mushroom-the-yorkie\build\run\clientGameTest\config\mushroom_yorkie.json'
+        New-Item -ItemType Directory -Path (Split-Path $config -Parent) -Force | Out-Null
+        $profileDigest = (Get-FileHash -LiteralPath $profile -Algorithm SHA256).Hash.ToLowerInvariant()
+        if (Test-Path -LiteralPath $config) {
+            if ((Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash -ne $profileDigest) {
+                throw 'Feeding qualification needs its own config directory.'
+            }
+        } else {
+            Copy-Item -LiteralPath $profile -Destination $config
+        }
+        Set-Content -Encoding ascii (Join-Path $run 'feeding-fixture-config') $profileDigest
+    }
     $bridgeDigest = (Get-FileHash -LiteralPath $bridge -Algorithm SHA256).Hash.ToLowerInvariant()
     Set-Content -Encoding ascii (Join-Path $run 'bridge-jar-sha256') $bridgeDigest
     $revision = '$Format:%H$'

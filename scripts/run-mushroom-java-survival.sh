@@ -92,6 +92,21 @@ if [ ! -f "$expedition_report/source-build.txt" ] && git rev-parse --is-inside-w
   } > "$expedition_report/source-build.txt"
 fi
 if [ "$MUSHROOM_EXPEDITION_STAGE" = feeding ]; then
+  feeding_profile=tools/playtest-harness/fixtures/java-feeding-isolation.json
+  if [ -f "$feeding_profile" ]; then
+    feeding_config=mods/mushroom-the-yorkie/build/run/clientGameTest/config/mushroom_yorkie.json
+    mkdir -p "$(dirname "$feeding_config")"
+    if [ -e "$feeding_config" ]; then
+      if ! cmp -s "$feeding_profile" "$feeding_config"; then
+        echo 'Feeding qualification needs its own config directory.' >&2
+        exit 1
+      fi
+    else
+      cp "$feeding_profile" "$feeding_config"
+    fi
+    feeding_config_digest=$(shasum -a 256 "$feeding_config")
+    printf '%s\n' "${feeding_config_digest%% *}" > "$expedition_report/feeding-fixture-config"
+  fi
   feeding_fixture=mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionFeedingClientScenario.java
   feeding_revision=
   case "$expedition_archive_revision" in

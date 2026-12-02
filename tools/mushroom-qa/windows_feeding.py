@@ -20,7 +20,8 @@ from control import application_control
 
 REPORT = re.compile(r'expedition-survival\.win-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}')
 FILES = ('campaign-launch', 'feeding-companion', 'feeding-fixture-build', 'status',
-         'client-exit-code', 'controller-exit-code', 'game.log', 'game-stderr.log', 'bridge-jar-sha256')
+         'client-exit-code', 'controller-exit-code', 'game.log', 'game-stderr.log', 'bridge-jar-sha256',
+         'feeding-fixture-config')
 LIMIT = 512_000
 MANAGED = 'native-feeding-request.json'
 REQUEST_LIMIT = 7200
@@ -51,7 +52,8 @@ def request(home, staged=None):
     if f'MushroomQA-Pool-{port} submitted.' not in feeding.text(log, 32_768):
         return None
     return {'revision': revision, 'archive_sha256': archive, 'seed': seed, 'port': port,
-            **({'managed': True, 'launchers': managed.get('launchers')} if managed else {})}
+            **({'managed': True, 'launchers': managed.get('launchers'),
+                'fixture_config_sha256': managed.get('fixture_config_sha256')} if managed else {})}
 
 
 def receipt_path(home, job):
@@ -85,6 +87,8 @@ def stage(home, repo, revision, seed):
     with tempfile.TemporaryDirectory(prefix='mushroom-windows-canary-') as directory:
         bundle = Path(directory) / 'snapshot.zip'
         with zipfile.ZipFile(io.BytesIO(original)) as archive, zipfile.ZipFile(bundle, 'w') as package:
+            if feeding.ISOLATION in archive.namelist():
+                expected['fixture_config_sha256'] = feeding.isolation_digest(archive.read(feeding.ISOLATION))
             for entry in archive.infolist():
                 if entry.filename not in launchers:
                     package.writestr(entry, archive.read(entry))
@@ -180,7 +184,8 @@ def tick(home, *, fetch=remote_receipt):
         (report / name).write_bytes(content)
     verdict = feeding.proof(report, seed=job['seed'], revision=revision, digest=feeding.sha(source), code=code)
     bridge = decoded.get('bridge-jar-sha256', b'').decode(errors='replace').strip()
-    if (verdict and (not job.get('managed') or feeding.DIGEST.fullmatch(bridge))
+    if (verdict and (not job.get('managed') or (feeding.DIGEST.fullmatch(bridge)
+                    and verdict.get('fixture_config_sha256') == job.get('fixture_config_sha256')))
             and (verdict['outcome'] != 'passed' or decoded.get('controller-exit-code', b'').strip() == b'0')):
         if bridge:
             verdict['bridge_sha256'] = bridge

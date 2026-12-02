@@ -56,9 +56,11 @@ The incident installer stages pinned revisions of the complete repository in a Q
 After the Bedrock server guest crosshair stall, the app can test a bounded reposition policy. The model receives the prior failure and proposes distances within the allowed range. If the model is unavailable, the app uses its own geometry. The app replaces just the reposition step in a copy of the exact failure bundle. The add-on and gameplay assertions stay byte-for-byte identical. The independent comparison requires the original failure on the same seed, a candidate pass, a second guest seed, and an owner-path check. The app can then update the Bedrock server lane's QA bundle. It restores the prior bundle if the same controller failure returns on two distinct seeds. Read plans, trial logs, and receipts under `MushroomQA/background-bedrock/canaries/`. This lane uses simulated players on the official Bedrock Dedicated Server.
 
 The Java feeding recipe uses the same staged rendered-client scenario on the
-pinned baseline and reviewed Git bundle. It permits changes to the two animal
-spawn offsets and an offline regression. The health, portion, owner-position,
-and chase assertions stay fixed. It reproduces the fixture failure on its
+pinned baseline and reviewed Git bundle. It permits a bounded change to the
+two animal spawn offsets or a disposable setup profile that disables incidental
+structure scenting, with an offline setup regression. The profile is applied only
+in the feeding launcher and its installed hash is recorded on each host. The health,
+portion, owner-position, and chase assertions stay fixed. It reproduces the fixture failure on its
 recorded seed and requires passes on that seed and a second seed on both Mac
 and Windows. The app publishes a SHA-256-verified snapshot to the Windows pool
 and waits for a slot within the pool's existing capacity limits. It uses the
