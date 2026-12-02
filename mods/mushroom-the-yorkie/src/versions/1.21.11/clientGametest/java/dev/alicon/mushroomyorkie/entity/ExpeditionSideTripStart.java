@@ -40,7 +40,11 @@ final class ExpeditionSideTripStart {
 				for (int step = 0; step < SIDES.length; step++) {
 					var side = SIDES[(startingSide + step) % SIDES.length];
 					var column = village.offset(side[0] * radius, 0, side[1] * radius);
-					var feet = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, column);
+					// A village found by structure lookup need not have its full chunks loaded.
+					var chunk = level.getChunk(column);
+					int surface = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+							column.getX() & 15, column.getZ() & 15) + 1;
+					var feet = column.atY(surface);
 					if (dryNaturalGround(level, feet)) {
 						owner.teleportTo(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5);
 						return new Origin(feet, village, null);

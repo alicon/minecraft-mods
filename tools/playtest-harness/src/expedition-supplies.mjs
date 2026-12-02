@@ -300,7 +300,7 @@ async function playerAction(name, args = {}) {
     const receivedAt = performance.now();
     if (sideQuestTiming) {
       if (name === 'observe' && !result.isError && observation?.inWorld && !observation.dead) {
-        sideQuestTiming.enterWorld(receivedAt);
+        sideQuestTiming.enterWorld(receivedAt, observation.position);
       }
       sideQuestTiming.record(name, sentAt, receivedAt, !result.isError,
         observation?.position ?? observation?.player?.position);

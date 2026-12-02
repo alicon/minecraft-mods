@@ -27,3 +27,13 @@ test('a repeated shelf shuttle cannot accumulate an hour of gameplay', async () 
   play.record('break_block', 61_000, 62_000, true);
   assert.deepEqual(play.snapshot(62_000), { elapsed_seconds: 62, active_seconds: 5 });
 });
+
+test('a native routing reply that never moved cannot accumulate active time', async () => {
+  const { SideQuestTiming } = await import('./side-quest-timing.mjs');
+  const play = new SideQuestTiming();
+  play.enterWorld(0, { x: 323.2, y: 82, z: 461.5 });
+  play.record('go_to', 100, 4_100, true, [323.25, 82, 461.52]);
+  play.record('go_to', 4_100, 9_000, true, [323.22, 82, 461.52]);
+  play.record('go_to', 9_000, 11_000, true, [324.2, 82, 461.52]);
+  assert.deepEqual(play.snapshot(11_000), { elapsed_seconds: 11, active_seconds: 2 });
+});

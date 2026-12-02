@@ -9,9 +9,13 @@ export class SideQuestTiming {
   lastInputEnd;
   activeMs = 0;
   recentFooting = [];
+  position;
 
-  enterWorld(now) {
+  enterWorld(now, position) {
     this.start ??= now;
+    if (position && [position.x, position.y, position.z].every(Number.isFinite)) {
+      this.position = [position.x, position.y, position.z];
+    }
   }
 
   record(name, began, ended, successful, position) {
@@ -20,6 +24,9 @@ export class SideQuestTiming {
     this.lastInputEnd = Math.max(ended, previous);
     if (!TRAVEL.has(name)) this.recentFooting.length = 0;
     if (TRAVEL.has(name) && Array.isArray(position) && position.length === 3 && position.every(Number.isFinite)) {
+      const origin = this.position;
+      this.position = position;
+      if (origin && Math.hypot(...position.map((axis, index) => axis - origin[index])) < 0.25) return;
       const tile = position.map(Math.floor).join(',');
       const [before, middle, last] = this.recentFooting;
       const repeating = before === last && middle === tile && this.recentFooting.length === 3;
