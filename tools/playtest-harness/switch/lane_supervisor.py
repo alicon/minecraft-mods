@@ -99,7 +99,8 @@ def run_case(config, scenario, runtime, directory):
         "input": "SwitchNet slot 2 over ESP32 Wi-Fi and dock USB",
         "steps": [], "started": time.monotonic(),
     }
-    args = SimpleNamespace(report_dir=directory, controller_host=config["controller_host"], **scenario)
+    args = SimpleNamespace(report_dir=directory, controller_host=config["controller_host"],
+                           recovery_profile=runtime / "recovery-profile.png", **scenario)
     runner = None
     before_scenario = True
 

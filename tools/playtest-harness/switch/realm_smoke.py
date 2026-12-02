@@ -146,6 +146,8 @@ def classify_screen(screen, name=""):
         return "user_picker"
     if switch_home(screen):
         return "home"
+    if contains(screen, "Minecraft for Nintendo Switch") and contains(screen, "Start"):
+        return "minecraft_closed"
     if has_tabs(screen) or local_worlds(screen) or is_title(screen) or has_quit(screen):
         return "menu"
     if name.startswith("inventory-") or (name.startswith("y-") and contains(screen, "All recipes")):

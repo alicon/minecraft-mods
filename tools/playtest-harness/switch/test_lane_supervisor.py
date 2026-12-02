@@ -9,7 +9,9 @@ from unittest.mock import Mock, call, patch
 from PIL import Image, ImageDraw
 
 from lane_lan import focused_causeway, starting_bank
-from lane_recovery import (RigBlocked, close_is_focused, expired_host, native_relaunch, focused_previous_user)
+from lane_recovery import (
+    RigBlocked, close_is_focused, expired_host, focused_previous_user, native_relaunch, resume_relaunch,
+)
 from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
 from local_smoke import LocalSmoke
@@ -132,24 +134,49 @@ class SwitchSupervisor(unittest.TestCase):
         runner.control.press.assert_not_called()
 
     @patch("lane_recovery.wait_for_controller")
-    @patch("lane_recovery.wait_for_screen", side_effect=[HOME_OPEN, CLOSE, CLOSE, HOME_CLOSED, PICKER, PICKER, "", MENU])
+    @patch("lane_recovery.wait_for_screen", side_effect=[HOME_OPEN, CLOSE, CLOSE, HOME_CLOSED, PICKER, PICKER, PICKER, "", MENU])
     @patch("lane_recovery.raw_screen", side_effect=[CLOSE, PICKER, ""])
     @patch("lane_recovery.time.sleep")
-    @patch("lane_recovery.playing_avatar", return_value="recorded-profile")
+    @patch("lane_recovery.playing_badge")
     @patch("lane_recovery.close_is_focused", return_value=True)
     @patch("lane_recovery.focused_previous_user", return_value=True)
     def test_native_relaunch_checks_confirmation_and_original_profile(self, profile, _focus, _avatar, _sleep,
                                                                       _raw, _wait, handshake):
         runner = Mock()
         runner.worlds_screen.side_effect = lambda screen: screen == MENU
-        self.assertEqual(native_relaunch(runner, EXPIRED), MENU)
+        with tempfile.TemporaryDirectory() as folder:
+            runner.args.recovery_profile = Path(folder) / "profile.png"
+            _avatar.return_value = Image.new("RGB", (55, 54))
+            self.assertEqual(native_relaunch(runner, EXPIRED), MENU)
+            self.assertFalse(runner.args.recovery_profile.exists())
         handshake.assert_called_once_with(runner.args.controller_host, stable_samples=3)
-        profile.assert_called_with(runner.current, "recorded-profile")
+        profile.assert_called_with(runner.current, _avatar.return_value)
         self.assertEqual(runner.control.press.call_args_list, [
             call("home", duration=.25), call("x", duration=.25), call("left", duration=.35),
             call("right", duration=.35), call("a", duration=.35), call("a", duration=.30),
             call("left", duration=.35), call("right", duration=.35), call("a", duration=.35),
         ])
+
+    @patch("lane_recovery.wait_for_controller")
+    @patch("lane_recovery.launch_minecraft", return_value=MENU)
+    def test_picker_resume_requires_recent_recorded_avatar(self, launch, handshake):
+        runner = Mock()
+        with tempfile.TemporaryDirectory() as folder:
+            profile = Path(folder) / "recovery-profile.png"
+            runner.args.recovery_profile = profile
+            with self.assertRaises(RigBlocked):
+                resume_relaunch(runner, PICKER)
+            Image.new("RGB", (55, 54)).save(profile)
+            os.utime(profile, (100, 100))
+            with patch("lane_recovery.time.time", return_value=1001):
+                with self.assertRaises(RigBlocked):
+                    resume_relaunch(runner, PICKER)
+            handshake.assert_not_called()
+            launch.assert_not_called()
+            with patch("lane_recovery.time.time", return_value=999):
+                self.assertEqual(resume_relaunch(runner, PICKER), MENU)
+            handshake.assert_called_once()
+            launch.assert_called_once()
 
     def test_nintendo_close_and_previous_profile_require_visible_focus(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -163,7 +190,7 @@ class SwitchSupervisor(unittest.TestCase):
             frame.save(path)
             self.assertTrue(close_is_focused(path))
 
-            original = Image.new("RGB", (16, 16), (244, 181, 40))
+            original = Image.new("RGB", (55, 54), (244, 181, 40))
             draw.rectangle((345, 425, 484, 563), fill=(244, 181, 40))
             draw.line((188, 420, 339, 420), fill=outline)
             frame.save(path)

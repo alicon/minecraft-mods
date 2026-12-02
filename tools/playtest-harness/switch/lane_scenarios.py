@@ -6,7 +6,9 @@ import time
 
 from PIL import Image
 
-from lane_recovery import RigBlocked, expired_host, native_relaunch, user_picker
+from lane_recovery import (
+    RigBlocked, closed_minecraft_home, expired_host, native_relaunch, resume_relaunch, user_picker,
+)
 from local_smoke import LocalSmoke, paused
 from realm_smoke import Blocked, classify_screen, contains, has_hud, inventory_open, is_title
 
@@ -52,8 +54,8 @@ def assert_idle(runner):
     screen = runner.observable_console()
     # Controller reassignment can reveal a game already open. Never play or
     # save an unknown world, even if the harness owns the hardware lock.
-    if user_picker(screen):
-        raise RigBlocked("Nintendo is waiting for the QA profile. Confirm it on the Switch user picker.")
+    if user_picker(screen) or closed_minecraft_home(screen):
+        return resume_relaunch(runner, screen)
     if has_hud(screen) or paused(screen):
         raise Blocked("Minecraft is already in an open world. The supervisor needs Worlds or the title.")
     if not expired_host(screen):
@@ -79,6 +81,7 @@ def assert_idle(runner):
             screen = runner.screen()
             continue
         if runner.worlds_screen(screen) or is_title(screen):
+            runner.args.recovery_profile.unlink(missing_ok=True)
             return screen
         if has_hud(screen) or paused(screen):
             raise Blocked("Minecraft is already in an open world. The supervisor needs Worlds or the title.")

@@ -66,12 +66,12 @@ def avatar_distance(first, second):
     return sum(differences) / len(differences)
 
 
-def playing_avatar(path, screen):
+def playing_badge(path, screen):
     if not contains(screen, "Playing"):
         return None
     with Image.open(path) as source:
         if source.size == (1280, 720):
-            return avatar(source.convert("RGB"), 152, 414, 20)
+            return source.convert("RGB").crop((125, 390, 180, 444))
     return None
 
 
@@ -80,8 +80,13 @@ def focused_previous_user(path, previous):
         if source.size != (1280, 720) or previous is None:
             return None
         frame = source.convert("RGB")
-    matches = sorted((avatar_distance(previous, avatar(frame, x, 494, 57)), x)
-                     for x in range(115, 1166, 150))
+    # HOME can settle a few pixels higher or lower during tile animation.
+    samples = [avatar(previous, 27, y, 20) for y in range(23, 30, 2)]
+    matches = []
+    for x in range(115, 1166, 150):
+        candidate = avatar(frame, x, 494, 57)
+        matches.append((min(avatar_distance(sample, candidate) for sample in samples), x))
+    matches.sort()
     distance, x = matches[0]
     if (distance < 25 and matches[1][0] - distance > 20
             and color_outline(frame, (x - 55, x, x + 55), range(416, 424))):
@@ -123,7 +128,7 @@ def native_relaunch(runner, screen):
     else:
         raise RigBlocked("The ESP32 USB handshake succeeded, but Nintendo HOME did not open.")
 
-    previous = playing_avatar(runner.current, screen)
+    previous = playing_badge(runner.current, screen)
     if previous is None:
         raise RigBlocked("Nintendo HOME did not show the profile already playing Minecraft.")
 
@@ -140,19 +145,44 @@ def native_relaunch(runner, screen):
     screen = wait_for_screen(runner, lambda s: close_prompt(s) and close_is_focused(runner.current), 3)
     if not (close_prompt(screen) and close_is_focused(runner.current)):
         raise RigBlocked("The native Minecraft Close button was never visibly focused.")
+    profile = runner.args.recovery_profile
+    staged = profile.with_name(".recovery-profile.png")
+    previous.save(staged)
+    staged.replace(profile)
     runner.control.press("a", duration=.35)
     screen = wait_for_screen(runner, closed_minecraft_home, 8)
     if not closed_minecraft_home(screen):
         raise RigBlocked("Nintendo did not verify that Minecraft closed. Use the Switch controller to return to Worlds.")
     runner.record("expired-host-software-closed", screen)
+    return launch_minecraft(runner, screen, previous)
 
-    runner.control.press("a", duration=.30)
+
+def resume_relaunch(runner, screen):
+    profile = runner.args.recovery_profile
+    try:
+        if time.time() - profile.stat().st_mtime > 900:
+            raise FileNotFoundError(profile)
+        with Image.open(profile) as image:
+            previous = image.convert("RGB")
+    except FileNotFoundError as error:
+        raise RigBlocked("Nintendo is waiting for the QA profile. Resume Minecraft on that profile.") from error
+    wait_for_controller(runner.args.controller_host, stable_samples=3)
+    runner.record("expired-host-resume-relaunch", screen)
+    return launch_minecraft(runner, screen, previous)
+
+
+def launch_minecraft(runner, screen, previous):
     idle = lambda s: is_title(s) or runner.worlds_screen(s)
-    screen = wait_for_screen(
-        runner, lambda s: user_picker(s) or idle(s) or classify_screen(s) == "controller", 25,
-    )
+    if closed_minecraft_home(screen):
+        runner.control.press("a", duration=.30)
+        screen = wait_for_screen(
+            runner, lambda s: user_picker(s) or idle(s) or classify_screen(s) == "controller", 25,
+        )
     if user_picker(screen):
-        selected = focused_previous_user(runner.current, previous)
+        screen = wait_for_screen(
+            runner, lambda s: user_picker(s) and focused_previous_user(runner.current, previous) is not None, 6,
+        )
+        selected = focused_previous_user(runner.current, previous) if user_picker(screen) else None
         if selected is None:
             raise RigBlocked("The previous Minecraft profile is not visibly selected. Choose the QA profile on the Switch.")
         away, back = ("right", "left") if selected == 115 else ("left", "right")
@@ -184,4 +214,5 @@ def native_relaunch(runner, screen):
     if not idle(screen):
         raise RigBlocked("Minecraft relaunched, but HDMI did not verify its title or Worlds menu.")
     runner.record("expired-host-menu-restored", screen)
+    runner.args.recovery_profile.unlink(missing_ok=True)
     return screen
