@@ -298,17 +298,18 @@ def tick(config, runtime):
     else:
         planned = selected[1] if selected else {}
     server = planned.get("lan", {}).get("server")
-    local_only = False
+    local_reason = None
     if local and state.get("local_after_lan_exhaustion"):
-        report_state("deferred", "Both disposable LAN routes failed. Running the verified local Switch case before retrying LAN.")
-        selected, comparison, local_only = local, None, True
+        local_reason = "Both disposable LAN routes failed."
+        report_state("deferred", f"{local_reason} Running the verified local Switch case before retrying LAN.")
+        selected, comparison = local, None
     elif server and local:
         discovery = discovery_status(server)
         if discovery != "available":
-            reason = ("Another Bedrock server owns LAN discovery." if discovery == "occupied"
-                      else "The disposable Bedrock guest is unavailable for LAN discovery.")
-            report_state("deferred", f"{reason} Running the verified local Switch case.")
-            selected, comparison, local_only = local, None, True
+            local_reason = ("Another Bedrock server owns LAN discovery." if discovery == "occupied"
+                            else "The disposable Bedrock guest is unavailable for LAN discovery.")
+            report_state("deferred", f"{local_reason} Running the verified local Switch case.")
+            selected, comparison = local, None
 
     if comparison:
         request_dir, request = comparison
@@ -348,8 +349,14 @@ def tick(config, runtime):
                 run_id += f"-s{seed}"
             return run_id
 
-        chosen, dispatch, reconcile = mission_dispatch(config, runtime, state, time.time(), make_run, local_only)
+        chosen, dispatch, reconcile = mission_dispatch(config, runtime, state, time.time(), make_run, bool(local_reason))
         index, scenario = cases[chosen] if chosen else selected
+        if config.get("mission_jobs") and local_reason:
+            dispatch = {
+                **(dispatch or {}), "selection": "Safe local fallback", "reason": local_reason,
+                "catalog_sha256": scenario_digest(scenario),
+                "deferred_scenarios": sorted(case["id"] for case in config["scenarios"] if "lan" in case),
+            }
         scenario = lane_trial.select_rescue_policy(config, scenario, runtime, Path(__file__).parent)
         run_id = (dispatch or {}).get("run") or make_run(scenario["id"])
         directory = Path(config["evidence"]) / run_id
