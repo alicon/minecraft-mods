@@ -12,6 +12,15 @@ from local_smoke import WORLD_ROW_SEARCH, focused_world_crop
 from realm_smoke import Blocked, contains, has_hud, is_title
 
 
+# Leave more than the native four-block follow start distance beyond the
+# bridge when waiting for the dog. Shorter stops can leave it within range
+# while it is still standing on the dry span.
+CAUSEWAY_BANKS = {
+    "west": (15.0, lambda x: x < 20),
+    "east": (30.6, lambda x: x >= 25),
+}
+
+
 def ssh(config):
     return [
         "/usr/bin/ssh", "-F", config["config"], "-o", "ControlMaster=no",
@@ -228,10 +237,6 @@ def verify_causeway(runner, check_pause):
             assert_safe(state, dog)
             runner.report.update(starting_bank=beginning, original_dog=dog)
             runner.verify_inventory(1)
-            destinations = {
-                "west": (18.8, lambda x: x < 20),
-                "east": (29.6, lambda x: x >= 25),
-            }
             other_side = "east" if beginning == "west" else "west"
             for side in (other_side, beginning):
                 state = move_toward(runner, state, 23.9, f"{side}bound midspan", sample, check_pause)
@@ -241,7 +246,7 @@ def verify_causeway(runner, check_pause):
                         state = assert_safe(sample(state["tick"]), dog)
                         runner.gameplay_screen()
                     runner.record("midspan-hold-same-dog", runner.gameplay_screen())
-                target, dog_reached = destinations[side]
+                target, dog_reached = CAUSEWAY_BANKS[side]
                 state = move_toward(runner, state, target, f"{side} bank", sample, check_pause)
                 state = wait_for_dog(runner, state, side, dog_reached, sample)
     if not runner.report["server_stop_verified"]:
