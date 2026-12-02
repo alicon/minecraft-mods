@@ -33,12 +33,12 @@ def read_frame(frame):
     with PyTessBaseAPI(path=str(home / "tessdata"), lang="eng") as reader:
         # The native title has fixed relative button positions. Read it as
         # single lines so nearby UI and the mountain panorama cannot merge.
-        def button(bounds, threshold=None, scale=1):
+        def button(bounds, threshold=None, scale=1, invert=True):
             image = grey.crop(tuple(round(n * length) for n, length in zip(bounds, (grey.width, grey.height) * 2)))
             if scale != 1:
                 image = image.resize((round(image.width * scale), round(image.height * scale)), Image.Resampling.LANCZOS)
             if threshold is not None:
-                image = image.point(lambda level: 0 if level >= threshold else 255)
+                image = image.point(lambda level: 255 if (level >= threshold + (0 if invert else 1)) != invert else 0)
             reader.SetPageSegMode(PSM.SINGLE_LINE)
             reader.SetImage(ImageOps.expand(image, 12, fill=255))
             return reader.GetUTF8Text().strip().casefold()
@@ -59,6 +59,10 @@ def read_frame(frame):
         if (resume in {"resume game", "fiesume game"}
                 and button((.20, .666, .395, .710), 170) == "save & quit"):
             return [marked(label, .294, y, .14) for label, y in (("Resume Game", .36), ("Save & Quit", .689))]
+        if ((button((.65, .245, .756, .285), 140, invert=False) == "crafting"
+             or button((.65, .245, .756, .285), 180, invert=False) == "crafting")
+                and button((.325, .247, .465, .286)).rstrip(" |") == "all recipes"):
+            return [{"text": "Crafting", "x": .70, "y": .264}]
         hud = button((.0025, .213, .182, .25), 150, .6)
         # This pinned GUI scale renders the slashed zero as @ in the stable crop.
         if re.fullmatch(r"position:\s*-?\d+,\s*-?\d+,\s*@", hud):

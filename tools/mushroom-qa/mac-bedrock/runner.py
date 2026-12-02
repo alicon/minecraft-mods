@@ -310,9 +310,13 @@ class Session:
     def save(self):
         if not self.in_fixture():
             raise Blocked("Cannot save without the disposable world open.")
-        if not exact_label(self.frame(), "Save & Quit"):
+        frame = self.frame()
+        if exact_label(frame, "Crafting"):
+            self.ui("key", self.config.get("inventory_key", "c"))
+            self.waits_for(lambda: position(self.read_fixture()), "The inventory did not close.", seconds=25)
+        if not exact_label(frame, "Save & Quit"):
             self.ui("key", "escape")
-        self.waits_for(lambda: exact_label(self.read_fixture(), "Save & Quit"), "Save & Quit was not visible.")
+        self.waits_for(lambda: exact_label(self.read_fixture(), "Save & Quit"), "Save & Quit was not visible.", seconds=25)
         for key in ("down", "down", "down", "down", "down", "down"):
             if selected(self.read_fixture(), "Save & Quit"):
                 break
@@ -320,12 +324,12 @@ class Session:
         if not selected(self.read_fixture("save-menu"), "Save & Quit"):
             raise Blocked("Keyboard navigation could not verify focus on Save & Quit.")
         self.ui("key", "enter")
-        self.waits_for(lambda: not self.attached(), "The disposable save did not close.", seconds=22)
+        self.waits_for(lambda: not self.attached(), "The disposable save did not close.", seconds=50)
         def at_menu():
             frame = self.frame()
             return exact_label(frame, "Play") or worlds_menu(frame)
 
-        self.waits_for(at_menu, "Minecraft did not return to the menu.", seconds=30)
+        self.waits_for(at_menu, "Minecraft did not return to the menu.", seconds=50)
 
     def exercise(self):
         self.connect()
@@ -341,21 +345,23 @@ class Session:
         self.publish("playing", "Retail Bedrock rendered the coordinate HUD in the disposable Mushroom world.")
         moved = first
         for key in ("w", "d", "s", "a"):
-            self.read_fixture()
+            if not self.in_fixture():
+                raise Blocked("The disposable QA save closed before movement.")
             self.ui("key", key)
             time.sleep(0.5)
-            moved = position(self.read_fixture()) or first
+            moved = position(self.read_fixture("movement")) or first
             if moved != first:
                 break
         if moved == first:
             raise Blocked("Keyboard movement did not change the rendered coordinates.")
-        self.read_fixture("movement")
+        self.publish("playing", "Retail Bedrock movement changed the rendered coordinates.")
         inventory_key = self.config.get("inventory_key", "c")
         self.ui("key", inventory_key)
-        self.waits_for(lambda: exact_label(self.read_fixture(), "Crafting"), "The Survival inventory did not open.")
-        self.read_fixture("inventory")
+        self.waits_for(lambda: exact_label(self.read_fixture("inventory"), "Crafting"),
+                       "The Survival inventory did not open.", seconds=35)
         self.ui("key", inventory_key)
-        moved = self.waits_for(lambda: position(self.read_fixture()), "The inventory did not return to gameplay.")
+        moved = self.waits_for(lambda: position(self.read_fixture()), "The inventory did not return to gameplay.", seconds=30)
+        self.publish("playing", "Native movement and Survival inventory verified. Saving the disposable world.")
         self.save()
         restored = self.enter()
         self.read_fixture("reopened")

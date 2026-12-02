@@ -158,6 +158,7 @@ class RunnerTest(unittest.TestCase):
                     patch.object(runner.Session, "connect"), patch.object(runner.Session, "frame", return_value=[
                         {"text": "Worlds (1)", "x": 0.1, "y": 0.2}]), \
                     patch.object(runner.Session, "attached", return_value=set()), \
+                    patch.object(runner.Session, "in_fixture", side_effect=[False, False, True, True, True, True]), \
                     patch.object(runner.Session, "ui") as ui, patch.object(runner.Session, "publish"), \
                     patch.object(runner.Session, "enter", side_effect=[(1, 2, 3), reopened]), \
                     patch.object(runner.Session, "read_fixture", return_value=[
