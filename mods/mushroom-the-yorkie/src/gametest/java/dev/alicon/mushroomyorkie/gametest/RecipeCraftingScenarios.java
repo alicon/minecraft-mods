@@ -3,6 +3,8 @@ package dev.alicon.mushroomyorkie.gametest;
 import dev.alicon.mushroomyorkie.item.ModItems;
 import java.util.Arrays;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.item.Item;
@@ -35,10 +37,47 @@ final class RecipeCraftingScenarios {
 			default -> throw new IllegalArgumentException("Unknown crafting fixture: " + name);
 		};
 		assertCraft(helper, name, craft);
+		helper.succeed();
+	}
+
+	static void craftClothing(GameTestHelper helper) {
+		assertCraft(helper, "hot pink swim top", new Craft(ModItems.HOT_PINK_SWIM_TOP, 1, grid(3, 2,
+				Items.PINK_WOOL, null, Items.PINK_WOOL,
+				Items.PINK_WOOL, Items.PINK_WOOL, Items.PINK_WOOL)));
+		assertCraft(helper, "hot pink swim bottoms", new Craft(ModItems.HOT_PINK_SWIM_BOTTOMS, 1, grid(3, 2,
+				Items.PINK_WOOL, Items.PINK_WOOL, Items.PINK_WOOL,
+				Items.PINK_WOOL, null, Items.PINK_WOOL)));
+		assertCraft(helper, "striped winter hoodie", new Craft(ModItems.STRIPED_WINTER_HOODIE, 1, grid(3, 3,
+				Items.BLUE_WOOL, null, Items.BLUE_WOOL,
+				Items.WHITE_WOOL, Items.WHITE_WOOL, Items.WHITE_WOOL,
+				Items.BLUE_WOOL, Items.BLUE_WOOL, Items.BLUE_WOOL)));
+		assertCraft(helper, "mushroom T-shirt", new Craft(ModItems.MUSHROOM_T_SHIRT, 1, grid(3, 3,
+				Items.WHITE_WOOL, null, Items.WHITE_WOOL,
+				Items.WHITE_WOOL, Items.RED_MUSHROOM, Items.WHITE_WOOL,
+				null, Items.WHITE_WOOL, null)));
+		helper.succeed();
+	}
+
+	static void equipClothing(GameTestHelper helper) {
+		var player = helper.makeMockServerPlayerInLevel();
+		int armorBefore = player.getArmorValue();
+		for (Item garment : new Item[]{ModItems.HOT_PINK_SWIM_BOTTOMS, ModItems.HOT_PINK_SWIM_TOP,
+				ModItems.STRIPED_WINTER_HOODIE, ModItems.MUSHROOM_T_SHIRT}) {
+			var hand = InteractionHand.MAIN_HAND;
+			var slot = garment == ModItems.HOT_PINK_SWIM_BOTTOMS ? EquipmentSlot.LEGS : EquipmentSlot.CHEST;
+			player.setItemInHand(hand, new ItemStack(garment));
+			player.getItemInHand(hand).use(helper.getLevel(), player, hand);
+			helper.assertTrue(player.getItemBySlot(slot).is(garment), "Use must equip " + garment + " in " + slot);
+			helper.assertTrue(player.getItemBySlot(EquipmentSlot.LEGS).is(ModItems.HOT_PINK_SWIM_BOTTOMS),
+					"Changing shirts must preserve the separate swim bottoms");
+			helper.assertTrue(player.getArmorValue() == armorBefore, "Clothing must give zero armor protection");
+		}
+		helper.succeed();
 	}
 
 	static void copperNuggets(GameTestHelper helper, Item nuggets) {
 		assertCraft(helper, "vanilla copper nuggets", new Craft(nuggets, 9, grid(1, 1, Items.COPPER_INGOT)));
+		helper.succeed();
 	}
 
 	private static void assertCraft(GameTestHelper helper, String name, Craft craft) {
@@ -66,7 +105,6 @@ final class RecipeCraftingScenarios {
 			// This test-owned menu was never opened; clear synthetic inputs without dropping them into other fixtures.
 			for (int slot = 1; slot <= 9; slot++) menu.getSlot(slot).set(ItemStack.EMPTY);
 		}
-		helper.succeed();
 	}
 
 	private static CraftingInput grid(int width, int height, Item... items) {

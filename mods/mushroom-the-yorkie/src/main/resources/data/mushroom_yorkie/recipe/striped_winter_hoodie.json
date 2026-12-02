@@ -1,0 +1,17 @@
+{
+	"type": "minecraft:crafting_shaped",
+	"category": "equipment",
+	"key": {
+		"B": "minecraft:blue_wool",
+		"W": "minecraft:white_wool"
+	},
+	"pattern": [
+		"B B",
+		"WWW",
+		"BBB"
+	],
+	"result": {
+		"count": 1,
+		"id": "mushroom_yorkie:striped_winter_hoodie"
+	}
+}

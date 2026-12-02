@@ -1,0 +1,17 @@
+{
+	"type": "minecraft:crafting_shaped",
+	"category": "equipment",
+	"key": {
+		"W": "minecraft:white_wool",
+		"M": "minecraft:red_mushroom"
+	},
+	"pattern": [
+		"W W",
+		"WMW",
+		" W "
+	],
+	"result": {
+		"count": 1,
+		"id": "mushroom_yorkie:mushroom_t_shirt"
+	}
+}

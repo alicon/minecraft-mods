@@ -76,4 +76,16 @@ public final class RecipeCraftingGameTests {
 	public void craftVanillaCopperNuggets(GameTestHelper helper) {
 		RecipeCraftingScenarios.copperNuggets(helper, net.minecraft.world.item.Items.COPPER_NUGGET);
 	}
+
+	/** All four clothing recipes produce unique, craftable results. */
+	@GameTest(maxTicks = 20)
+	public void craftPlayerClothing(GameTestHelper helper) {
+		RecipeCraftingScenarios.craftClothing(helper);
+	}
+
+	/** Using clothing swaps shirts and keeps the leg slot independent. */
+	@GameTest(maxTicks = 20)
+	public void equipPlayerClothing(GameTestHelper helper) {
+		RecipeCraftingScenarios.equipClothing(helper);
+	}
 }

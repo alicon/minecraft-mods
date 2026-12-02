@@ -70,4 +70,16 @@ public final class RecipeCraftingGameTests {
 	public void craftVanillaYellowWool(GameTestHelper helper) {
 		RecipeCraftingScenarios.craft(helper, "vanilla_yellow_wool");
 	}
+
+	/** All four clothing recipes produce unique, craftable results. */
+	@GameTest(template = "fabric-gametest-api-v1:empty", timeoutTicks = 20)
+	public void craftPlayerClothing(GameTestHelper helper) {
+		RecipeCraftingScenarios.craftClothing(helper);
+	}
+
+	/** Using clothing swaps shirts and keeps the leg slot independent. */
+	@GameTest(template = "fabric-gametest-api-v1:empty", timeoutTicks = 20)
+	public void equipPlayerClothing(GameTestHelper helper) {
+		RecipeCraftingScenarios.equipClothing(helper);
+	}
 }

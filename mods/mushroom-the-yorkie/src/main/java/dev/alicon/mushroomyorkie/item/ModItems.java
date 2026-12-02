@@ -7,6 +7,7 @@ import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 
@@ -47,12 +48,25 @@ public final class ModItems {
 			))
 	);
 
+	/** Cosmetic hot-pink swim top for the player's chest slot. */
+	public static final Item HOT_PINK_SWIM_TOP = clothing("hot_pink_swim_top", EquipmentSlot.CHEST);
+	/** Cosmetic hot-pink swim bottoms for the player's leg slot. */
+	public static final Item HOT_PINK_SWIM_BOTTOMS = clothing("hot_pink_swim_bottoms", EquipmentSlot.LEGS);
+	/** Cosmetic blue-and-white striped sweater with a folded hood. */
+	public static final Item STRIPED_WINTER_HOODIE = clothing("striped_winter_hoodie", EquipmentSlot.CHEST);
+	/** Cosmetic cream shirt with a red pixel mushroom. */
+	public static final Item MUSHROOM_T_SHIRT = clothing("mushroom_t_shirt", EquipmentSlot.CHEST);
+
 	private ModItems() {
 	}
 
 	/** Loads this class so static item registrations run during mod initialization. */
 	public static void initialize() {
 		YorkieToyThrowHandler.register();
+	}
+
+	private static Item clothing(String name, EquipmentSlot slot) {
+		return register(name, MushroomItemProperties.clothing(properties(name, 1), slot, name));
 	}
 
 	private static Item register(String name, Item item) {

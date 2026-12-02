@@ -40,6 +40,10 @@ public final class ModCreativeTabs {
 					output.accept(ModItems.DOGHOUSE);
 					output.accept(ModItems.YORKIE_BALL);
 					output.accept(ModItems.YORKIE_CHEW_TOY);
+					output.accept(ModItems.HOT_PINK_SWIM_TOP);
+					output.accept(ModItems.HOT_PINK_SWIM_BOTTOMS);
+					output.accept(ModItems.STRIPED_WINTER_HOODIE);
+					output.accept(ModItems.MUSHROOM_T_SHIRT);
 				})
 				.build());
 

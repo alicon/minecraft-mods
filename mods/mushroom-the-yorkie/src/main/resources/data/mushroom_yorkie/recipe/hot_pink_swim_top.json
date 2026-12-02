@@ -1,0 +1,15 @@
+{
+	"type": "minecraft:crafting_shaped",
+	"category": "equipment",
+	"key": {
+		"P": "minecraft:pink_wool"
+	},
+	"pattern": [
+		"P P",
+		"PPP"
+	],
+	"result": {
+		"count": 1,
+		"id": "mushroom_yorkie:hot_pink_swim_top"
+	}
+}
