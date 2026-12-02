@@ -9,7 +9,7 @@ const detailContent = document.querySelector("#detail-content");
 const formatter = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
 const clock = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"});
 const views = {
-  overview:["Overview",""], timeline:["Expedition timeline",""], failures:["Failures and rewinds","failure"],
+  approvals:["Permissions",""], overview:["Overview",""], timeline:["Expedition timeline",""], failures:["Failures and rewinds","failure"],
   harness:["Harness history","harness"], control:["Runner control",""], guidance:["Hourly guidance","guidance"],
   lessons:["Lessons learned","lesson"], reviews:["Review queue",""], incidents:["QA work queue",""]
 };
@@ -200,6 +200,28 @@ async function render() {
     if (request!==state.request) return;
     swimlanes?.dispose();
     swimlanes=null;
+    if (state.view==="approvals"&&!state.q) {
+      const {items}=await api("approvals");
+      if (request!==state.request) return;
+      const cards=items.map(item=>{
+        const message=el("output",{role:"status"});
+        async function decide(next) {
+          try {
+            await api("control/approval",{id:item.id,state:next});
+            await render();
+          } catch(error) {message.textContent=error.message;}
+        }
+        return el("article",{class:"lane"},el("h3",{},item.action),
+          el("p",{},item.agent+" · "+item.state),el("p",{},"Scope · "+item.scope),
+          el("p",{},"Boundary · "+item.boundary),el("p",{},item.reason),
+          el("p",{},item.decided ? "Decided "+date(item.decided) : "Decision deadline "+date(item.expires)),
+          item.state==="pending" && el("div",{class:"actions"},
+            button("Approve once",()=>decide("approved")),button("Deny",()=>decide("denied"),"secondary")),message);
+      });
+      content.replaceChildren(el("div",{class:"heading-row"},el("h2",{},"Permissions"),button("Refresh",render,"secondary")),
+        ...(cards.length ? cards : [el("p",{class:"empty"},"No permission requests yet.")]));
+      return;
+    }
     if (state.view==="incidents"&&!state.q) {
       incidentQueue=createIncidentQueue({el,api,openRecord,timeNode});
       content.replaceChildren(incidentQueue.element);

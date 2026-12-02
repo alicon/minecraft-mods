@@ -15,9 +15,16 @@ from qa_reports import DISCOVERY_FIELDS, FIX_FIELDS, agent_credit, report_bug, r
 from scenarios import assign_scenario, scenario_assignments, scenario_catalog
 
 VERSIONS = {"2024-11-05","2025-03-26","2025-06-18","2025-11-25"}
+import approvals
+
 TEXT = {"type":"string"}
 INTEGER = {"type":"integer"}
 TOOLS = {
+    "request_permission": ("Ask the operator for one specific out-of-policy action. Reuse the ID on retry. Call claim_permission before acting; a materially changed action requires a new request.",
+        dict.fromkeys(("id", *approvals.FIELDS), TEXT), ["id", *approvals.FIELDS]),
+    "claim_permission": ("Acquire a one-time approved request before performing its exact action. Proceed only if acquired is true. Save the ID with execution evidence.",
+        {"id":TEXT}, ["id"]),
+    "get_permission": ("Read the decision for an exact permission request.", {"id":TEXT}, ["id"]),
     "get_overview": ("Get dashboard totals, platform lanes, and featured evidence.",{},[]),
     "get_timeline": ("Read the shared QA timeline with live state or a historical wall-clock focus.",
                      {"focus":INTEGER,"minutes":INTEGER},[]),
@@ -54,7 +61,7 @@ TOOLS = {
     "export_audit": ("Write the same full audit JSON that the browser downloads to a private local file.",
                      {},[]),
 }
-WRITES = {"report_bug", "report_fix", "assign_qa_scenario", "add_feedback","set_review_state","export_audit", "request_harness_action"}
+WRITES = {"claim_permission", "request_permission", "report_bug", "report_fix", "assign_qa_scenario", "add_feedback","set_review_state","export_audit", "request_harness_action"}
 
 
 def control_enabled():
@@ -70,6 +77,12 @@ def run_tool(name, args):
     if name == "get_qa_scenarios":
         return scenario_catalog(args.get("platform", ""), args.get("seed"), args.get("scenario"))
     with connect() as db:
+        if name == "request_permission":
+            return approvals.submit(db, args)
+        if name == "claim_permission":
+            return approvals.claim(db, args["id"])
+        if name == "get_permission":
+            return approvals.get(db, args["id"])
         if name == "assign_qa_scenario":
             return assign_scenario(db, args)
         if name == "get_qa_assignments":

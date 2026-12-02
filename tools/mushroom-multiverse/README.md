@@ -165,3 +165,7 @@ an ISO 8601 `at`, a short `title`, and an evidence-based `outcome`. Set
 `resumed` to true only for an outcome that confirms in-game activity
 resumed. An imported strategy shows as an Astra review only when the
 run ID appears in the triage evidence attached to that published strategy.
+
+### Operator permissions
+
+Use the Multiverse MCP tool `request_permission` before crossing an operator boundary. Supply a stable request ID, agent, exact action, scope, boundary, and reason. The signed-in owner reviews the same request in Permissions on the website or iPhone. The request and grant expire 24 hours after submission. The worker reads `get_permission` and calls `claim_permission` immediately before acting. Only a successful claim authorizes that exact action once. Save the request ID with the action's evidence. If execution is interrupted after a claim, reconcile the actual result before requesting another grant. Other QA work can continue while a request waits.

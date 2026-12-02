@@ -1,3 +1,4 @@
+import approvals
 import argparse
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -119,7 +120,12 @@ class AuditHTTP(BaseHTTPRequestHandler):
             return
         fields = {key:values[0] for key,values in query.items()}
         with connect() as db:
-            if route == "api/overview":
+            if route == "api/approvals":
+                if self.server.cloudflare is None:
+                    self.json({"error":"Sign in as the Multiverse owner."}, 403)
+                    return
+                result = approvals.listing(db)
+            elif route == "api/overview":
                 result = overview(db)
             elif route in {"api/qa/credit", "api/qa/scenarios", "api/qa/assignments"}:
                 try:
@@ -166,6 +172,26 @@ class AuditHTTP(BaseHTTPRequestHandler):
 
     def do_POST(self):
         route,_ = self.route()
+        if route == "api/control/approval":
+            origin = self.server.cloudflare
+            if origin is None or self.headers.get("Origin") != "https://" + origin.hostname:
+                self.json({"error":"Use the signed-in owner panel."}, 403)
+                return
+            if self.headers.get_content_type() != "application/json" or self.headers.get("X-Multiverse") != "control":
+                self.json({"error":"Invalid approval request."}, 400)
+                return
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 2048:
+                    raise ValueError("Invalid request size.")
+                data = json.loads(self.rfile.read(size))
+                with connect() as db:
+                    result = approvals.decide(db, data, origin.email)
+            except (TypeError, ValueError) as error:
+                self.json({"error":str(error)}, 409)
+                return
+            self.json(result)
+            return
         if route == "api/control/actions":
             self.control_action()
             return

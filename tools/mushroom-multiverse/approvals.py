@@ -1,0 +1,73 @@
+"""Durable, immutable requests for a single scoped operator decision."""
+import re
+from datetime import datetime, timedelta, timezone
+
+FIELDS = ('agent', 'action', 'scope', 'boundary', 'reason')
+
+
+def table(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS approvals (
+        id TEXT PRIMARY KEY, agent TEXT NOT NULL, action TEXT NOT NULL, scope TEXT NOT NULL,
+        boundary TEXT NOT NULL, reason TEXT NOT NULL, created TEXT NOT NULL, expires TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'pending', decided TEXT, decided_by TEXT)""")
+
+
+def clock():
+    return datetime.now(timezone.utc)
+
+
+def get(db, key):
+    table(db)
+    row = db.execute('SELECT * FROM approvals WHERE id=?', (key,)).fetchone()
+    if row is None:
+        raise ValueError('Unknown permission request.')
+    item = dict(row)
+    if item['state'] in ('pending', 'approved') and item['expires'] <= clock().isoformat():
+        item['state'] = 'expired'
+    return item
+
+
+def submit(db, data):
+    if set(data) != {'id', *FIELDS} or not isinstance(data['id'], str) or not re.fullmatch(r'[a-zA-Z0-9_-]{8,100}', data['id']):
+        raise ValueError('Use a unique request ID and supply all permission fields.')
+    if any(not isinstance(data[k], str) or not 0 < len(data[k].strip()) <= 1000 for k in FIELDS):
+        raise ValueError('Each permission field requires 1 to 1000 characters.')
+    table(db)
+    stamp = clock()
+    db.execute("""INSERT INTO approvals(id,agent,action,scope,boundary,reason,created,expires)
+        VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING""",
+        (data['id'], *(data[k] for k in FIELDS), stamp.isoformat(), (stamp + timedelta(days=1)).isoformat()))
+    item = get(db, data['id'])
+    if any(item[k] != data[k] for k in FIELDS):
+        raise ValueError('A different request already uses this ID.')
+    return item
+
+
+def listing(db):
+    table(db)
+    rows = db.execute("""SELECT id FROM approvals WHERE state='pending' AND expires>? ORDER BY created
+        """, (clock().isoformat(),)).fetchall()
+    recent = db.execute("""SELECT id FROM approvals WHERE state!='pending' OR expires<=?
+        ORDER BY coalesce(decided,expires) DESC LIMIT 50""", (clock().isoformat(),)).fetchall()
+    return {'items': [get(db, row[0]) for row in rows + recent]}
+
+
+def decide(db, data, operator):
+    if not isinstance(data, dict) or set(data) != {'id','state'} or not isinstance(data['id'], str) or data['state'] not in ('approved','denied'):
+        raise ValueError('Choose approve or deny for one request.')
+    table(db)
+    stamp = clock().isoformat()
+    db.execute("""UPDATE approvals SET state=?,decided=?,decided_by=?
+        WHERE id=? AND state='pending' AND expires>?""", (data['state'], stamp, operator, data['id'], stamp))
+    item = get(db, data['id'])
+    if item['state'] != data['state']:
+        raise ValueError('This request expired or already has a different decision.')
+    return item
+
+
+def claim(db, key):
+    """Allow exactly one worker to begin an approved action within its window."""
+    table(db)
+    changed = db.execute("""UPDATE approvals SET state='claimed'
+        WHERE id=? AND state='approved' AND expires>?""", (key, clock().isoformat())).rowcount
+    return {'acquired': changed == 1, 'request': get(db, key)}
