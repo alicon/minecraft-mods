@@ -105,3 +105,27 @@ test('a pair of available workers keeps one longer probe and varies its natural 
   assert.equal(roster[1].origin, 'village');
   assert.deepEqual(new Set(roster.map(q => q.origin)), new Set(['village', 'wilderness']));
 });
+
+test('earned native camps seed distinct deeper trips with separate solve timing', async () => {
+  const { emptyQueue, claimQuest, finishQuest } = await import('./side-quest-queue.mjs');
+  const queue = emptyQueue();
+  const camps = [{ id: 'camp-a', seed: '-1234' }, { id: 'camp-b', seed: '5678' }];
+  const claim = () => claimQuest(queue, { revision: 'camp-trips', stages: [], seeds: [], adaptive: true, camps }, 0);
+  const firstCamp = claim();
+  const fresh = claim();
+  const secondCamp = claim();
+  const otherFresh = claim();
+  assert.equal(fresh.stage, 'iron');
+  assert.notEqual(otherFresh.origin, 'earned-camp');
+  assert.equal(firstCamp.stage, 'nether');
+  assert.equal(firstCamp.origin, 'earned-camp');
+  assert.equal(firstCamp.source_run, camps[0].id);
+  assert.equal(firstCamp.seed, camps[0].seed);
+  assert.equal(secondCamp.source_run, camps[1].id);
+  assert.equal(secondCamp.seed, camps[1].seed);
+  finishQuest(queue, firstCamp.token, 'passed', { active_seconds: 3400, elapsed_seconds: 3900 });
+  finishQuest(queue, secondCamp.token, 'passed', { active_seconds: 3500, elapsed_seconds: 4000 });
+  assert.equal(claim().avg_solve_seconds, null);
+  assert.equal(claim().source_run, undefined);
+  assert.equal(queue.campTuning.samples[2].length, 2);
+});
