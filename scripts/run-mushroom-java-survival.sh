@@ -84,6 +84,16 @@ if [ ! -f "$expedition_report/source-build.txt" ] && git rev-parse --is-inside-w
       tools/playtest-harness/src scripts/run-mushroom-java-survival.sh
   } > "$expedition_report/source-build.txt"
 fi
+if [ "$MUSHROOM_EXPEDITION_STAGE" = feeding ]; then
+  printf 'mode=staged\nstage=feeding\n' > "$expedition_report/campaign-launch"
+  feeding_fixture=mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionFeedingClientScenario.java
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+    && [ -z "$(git status --porcelain -- "$feeding_fixture")" ]; then
+    feeding_revision=$(git rev-parse HEAD)
+    feeding_digest=$(shasum -a 256 "$feeding_fixture")
+    printf '%s %s\n' "$feeding_revision" "${feeding_digest%% *}" > "$expedition_report/feeding-fixture-build"
+  fi
+fi
 export MUSHROOM_EXPEDITION_STATUS="$expedition_report/status"
 export MUSHROOM_EXPEDITION_SEED="${MUSHROOM_EXPEDITION_SEED:-1}"
 export MUSHROOM_EXPEDITION_SPAWN_RADIUS="${MUSHROOM_EXPEDITION_SPAWN_RADIUS:-0}"
