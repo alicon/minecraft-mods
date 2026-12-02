@@ -105,6 +105,9 @@ class PermissionTests(unittest.TestCase):
             request('stale-cap', 6)
             request('denied-cap', 8)
             self.assertEqual(apply(), 3)
+            pending = mission.inspect_job(home, 'test-job')['owner_requests']
+            self.assertEqual(len(pending), 3)
+            self.assertEqual({row['state'] for row in pending}, {'pending'})
             decide('denied-cap', 'denied')
             self.assertEqual(apply(), 3)
             decide('approved-1', 'approved')

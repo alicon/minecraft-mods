@@ -1,6 +1,7 @@
 """Durable job and attempt ledger shared by Multiverse and native runners."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 import json
 import os
 import sqlite3
@@ -155,8 +156,10 @@ def list_jobs(home, now=None):
     now = time.time() if now is None else now
     with ledger(home) as db:
         rows = db.execute('SELECT * FROM jobs ORDER BY created DESC LIMIT 20').fetchall()
-        return {'mission': MISSION, 'policy_version': POLICY, 'platforms': PLATFORMS, 'scenarios': SCENARIOS,
-                'jobs': [describe(db, row, now) for row in rows], 'repairs': repair_evidence(home)}
+        jobs = [describe(db, row, now) for row in rows]
+    include_owner_requests(home, jobs, now)
+    return {'mission': MISSION, 'policy_version': POLICY, 'platforms': PLATFORMS, 'scenarios': SCENARIOS,
+            'jobs': jobs, 'repairs': repair_evidence(home)}
 
 
 def edit(home, data, now=None):
@@ -206,8 +209,11 @@ def expire(home, now):
 
 
 def inspect_job(home, key, now=None):
+    now = time.time() if now is None else now
     with ledger(home) as db:
-        return describe(db, lookup(db, key), time.time() if now is None else now)
+        job = describe(db, lookup(db, key), now)
+    include_owner_requests(home, [job], now)
+    return job
 
 
 def claim_attempt(home, platform, eligible, run, now):
@@ -355,3 +361,25 @@ def repair_evidence(home):
             'reason': data.get('reason'), 'trials': trials, 'record': str(path.relative_to(home)),
         })
     return evaluations
+
+
+def include_owner_requests(home, jobs, now):
+    owners = {job['id']: job.setdefault('owner_requests', []) for job in jobs}
+    db_path = home / 'multiverse/audit.sqlite3'
+    try:
+        with closing(sqlite3.connect(db_path.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
+            rows = db.execute("""SELECT id,state,scope,expires FROM approvals
+                WHERE boundary=? AND action=? ORDER BY created DESC LIMIT 100""", (BUDGET_BOUNDARY, BUDGET_ACTION))
+            for key, state, scope, expiry in rows:
+                try:
+                    data = json.loads(scope)
+                    job = data['job_id']
+                    until = datetime.fromisoformat(expiry).astimezone(timezone.utc).timestamp()
+                except (ValueError, TypeError, KeyError):
+                    continue
+                if isinstance(job, str) and job in owners:
+                    observed = 'expired' if state in ('approved', 'pending') and until <= now else state
+                    owners[job].append({'id': key, 'state': observed, 'scope': data})
+    except sqlite3.OperationalError:
+        # A missing or temporarily unavailable owner queue cannot change the job.
+        return
