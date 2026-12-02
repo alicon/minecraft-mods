@@ -154,7 +154,7 @@ final class FetchModeChangeScenarios {
 			owner.setItemInHand(InteractionHand.MAIN_HAND, original);
 			ModItems.YORKIE_BALL.use(helper.getLevel(), owner, InteractionHand.MAIN_HAND);
 			var thrown = helper.getLevel().getEntitiesOfClass(ItemEntity.class, owner.getBoundingBox().inflate(3),
-					item -> !item.isRemoved() && item.getItem().is(ModItems.YORKIE_BALL));
+					item -> !item.isRemoved() && item.getItem().is(ModItems.YORKIE_BALL) && item.getOwner() == owner);
 			helper.assertTrue(thrown.size() == 1, "Creative throw fixture did not create exactly one toy");
 			helper.assertTrue(owner.getInventory().countItem(ModItems.YORKIE_BALL) == (creativeThrow ? 1 : 0), "Throw consumed the wrong number of originals");
 			toy = thrown.getFirst();
