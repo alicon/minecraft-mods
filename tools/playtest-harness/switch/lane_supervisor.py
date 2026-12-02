@@ -21,6 +21,7 @@ from realm_smoke import Blocked, preflight, screen_reader
 from switch_rig import Capture, Controller, rig_lock
 
 SCENARIOS = {"local": verify_local, "causeway": verify_causeway, "companion": verify_companion}
+REGRESSION_PRIORITY_DELAY = 300
 
 
 class OperatorHold(Blocked):
@@ -55,13 +56,25 @@ def select_scenario(scenarios, state, now):
     for candidate in eligible:
         scenario = candidate[1]
         outcome = outcomes.get(scenario["id"], {})
+        if (scenario.get("kind") != "companion" and outcome
+                and now - outcome.get("retry_at", now) >= REGRESSION_PRIORITY_DELAY):
+            return candidate
+    for candidate in eligible:
+        scenario = candidate[1]
+        outcome = outcomes.get(scenario["id"], {})
         if scenario.get("kind") == "companion" and (
                 not outcome or (scenario.get("assignment_id") and outcome.get("status") == "blocked")):
             return candidate
     for candidate in eligible:
         if candidate[1].get("kind") == "companion":
             return candidate
-    return next(iter(eligible), None)
+    if eligible:
+        return eligible[0]
+    # When network cases are backing off, keep exercising the physical rig
+    # with the already qualified local copy. Respect a failed copy's cooldown.
+    return next(((index, scenario) for index, scenario in enumerate(scenarios)
+                 if scenario.get("kind") == "local"
+                 and outcomes.get(scenario["id"], {}).get("status") == "passed"), None)
 
 
 def advance(state, index, scenario, report, now):

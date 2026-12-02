@@ -89,6 +89,22 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(select_scenario([feed, rescue], rotation, 99), (0, feed))
         self.assertEqual(select_scenario([feed, rescue], rotation, 100), (1, rescue))
 
+    def test_overdue_local_case_is_not_starved_by_companion_assignments(self):
+        local = {**LOCAL, "kind": "local"}
+        rescue = {"id": "companion-rescue", "kind": "companion", "assignment_id": "approved"}
+        rotation = {"outcomes": {local["id"]: {"status": "passed", "retry_at": 100},
+                                 rescue["id"]: {"status": "blocked", "retry_at": 100}}}
+        self.assertEqual(select_scenario([rescue, local], rotation, 399), (0, rescue))
+        self.assertEqual(select_scenario([rescue, local], rotation, 400), (1, local))
+
+    def test_qualified_local_copy_runs_during_network_cooldown(self):
+        local = {**LOCAL, "kind": "local"}
+        rotation = {"outcomes": {local["id"]: {"status": "passed", "retry_at": 200},
+                                 CAUSEWAY["id"]: {"status": "blocked", "retry_at": 150}}}
+        self.assertEqual(select_scenario([CAUSEWAY, local], rotation, 100), (1, local))
+        rotation["outcomes"][local["id"]]["status"] = "blocked"
+        self.assertIsNone(select_scenario([CAUSEWAY, local], rotation, 100))
+
     def test_passing_regression_cools_down_between_runs(self):
         bridge = {**CAUSEWAY, "min_interval_seconds": 3600}
         state = advance({}, 0, bridge, {"run": "a", "status": "passed", "reason": "Same dog crossed"}, 100)
