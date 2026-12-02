@@ -3,6 +3,7 @@ const INPUT = new Set(['move', 'go_to', 'jump', 'break_block', 'place_block', 'i
   'interact_entity', 'attack', 'attack_entity', 'use_item', 'click_slot', 'craft', 'drop_item']);
 const DECISION_MS = 4_000;
 const TRAVEL = new Set(['go_to', 'move']);
+const RECENT_FOOTING = 12;
 
 export class SideQuestTiming {
   start;
@@ -46,10 +47,11 @@ export class SideQuestTiming {
       this.position = position;
       if (origin && Math.hypot(...position.map((axis, index) => axis - origin[index])) < 0.25) return;
       const tile = position.map(Math.floor).join(',');
-      const [before, middle, last] = this.recentFooting;
-      const repeating = before === last && middle === tile && this.recentFooting.length === 3;
-      this.recentFooting = [...this.recentFooting.slice(-2), tile];
-      if (repeating) return;
+      const [before, middle, last] = this.recentFooting.slice(-3);
+      const alternating = before === last && middle === tile;
+      const circling = this.recentFooting.filter(visited => visited === tile).length >= 2;
+      this.recentFooting = [...this.recentFooting.slice(1 - RECENT_FOOTING), tile];
+      if (alternating || circling) return;
     }
     this.activeMs += Math.max(0, Math.min(DECISION_MS, began - previous))
       + Math.max(0, ended - Math.max(began, previous));

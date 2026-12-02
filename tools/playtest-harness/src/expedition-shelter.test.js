@@ -285,6 +285,30 @@ test('a low village doorway retries the door when the header masks a blocked exi
   assert.equal(toggles, 2);
 });
 
+test('a villager blocking the door interaction does not erase a verified arrival inside', async () => {
+  const { enterShelter } = await import('./expedition-shelter.mjs');
+  const door = [-403, 121, 97];
+  const inside = [-403, 121, 96];
+  const player = { inWorld: true, onGround: true, health: 20,
+    position: { x: -402.48, y: 121, z: 96.19 }, crosshair: { type: 'entity', entity: 'minecraft:villager' } };
+  const actions = [];
+  const action = async (name, args) => {
+    actions.push(name);
+    switch (name) {
+      case 'go_to':
+        assert.deepEqual(args.pos, inside);
+        return { arrived: true };
+      case 'look': return {};
+      case 'observe': return player;
+      default: assert.fail('Only use the door if its block is visible');
+    }
+  };
+  assert.equal(await enterShelter(action, { door, inside }), true);
+  assert.equal(actions.filter(name => name === 'go_to').length, 1);
+  player.threats = [{ distance: 4 }];
+  assert.equal(await enterShelter(action, { door, inside }), false);
+});
+
 test('a player halfway through a doorway settles before retrying a timed-out walk', async () => {
   const { leaveShelter } = await import('./expedition-shelter.mjs');
   let observations = 0;
