@@ -78,20 +78,28 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(status["status"], "blocked")
             self.assertIn("Accessibility", status["reason"])
 
-    def test_idle_hold_keeps_the_most_recent_blocker_visible(self):
+    def test_dispatch_is_independent_of_desktop_input(self):
         with TemporaryDirectory() as tmp:
             home = Path(tmp)
-            runner.write_json(home / "config.json", {"worlds": tmp, "profile_directory": tmp})
-            runner.write_json(home / "rotation.json", {"result": {
-                "status": "blocked", "reason": "Minecraft text recognition timed out."
-            }})
-            with patch("runner.executable", side_effect=["true true", "10"]) as executable:
+            runner.write_json(home / "config.json", {
+                "worlds": tmp, "profile_directory": tmp, "fixture": str(home / "unused"),
+                "fixture_sha256": "fixture", "client": "Retail test client",
+            })
+            with patch("runner.executable", return_value="true true") as executable, \
+                    patch("runner.stage_world"), patch.object(runner.Session, "exercise", return_value={}) as exercise:
                 runner.tick(home)
-            status = runner.read_json(home / "status.json")
-            self.assertEqual(status["status"], "waiting_for_idle")
-            self.assertIn("90 seconds", status["reason"])
-            self.assertIn("Minecraft text recognition timed out", status["reason"])
-            self.assertEqual(executable.call_count, 2)
+            exercise.assert_called_once()
+            self.assertEqual([args.args[-1] for args in executable.call_args_list], ["permissions"])
+            self.assertEqual(runner.read_json(home / "status.json")["status"], "passed")
+
+    def test_background_input_yields_when_a_different_save_is_open(self):
+        session = runner.Session(Path("/example"), {"worlds": "/example", "profile_directory": "/example"})
+        session.pid = 1234
+        with patch.object(session, "attached", return_value={Path("/example/personal")}), \
+                patch("runner.executable") as send:
+            with self.assertRaisesRegex(runner.Blocked, "different world"):
+                session.ui("key", "w")
+        send.assert_not_called()
 
     def test_unchanged_or_mismatched_position_cannot_pass(self):
         fixture = {"worlds": "/example", "profile_directory": "/example", "fixture": "/example/fixture.mcworld"}
@@ -101,7 +109,7 @@ class RunnerTest(unittest.TestCase):
                     patch.object(runner.Session, "connect"), patch.object(runner.Session, "frame", return_value=[
                         {"text": "Worlds (1)", "x": 0.1, "y": 0.2}]), \
                     patch.object(runner.Session, "attached", return_value=set()), \
-                    patch.object(runner.Session, "ui"), patch.object(runner.Session, "publish"), \
+                    patch.object(runner.Session, "ui") as ui, patch.object(runner.Session, "publish"), \
                     patch.object(runner.Session, "enter", side_effect=[(1, 2, 3), reopened]), \
                     patch.object(runner.Session, "read_fixture", return_value=[
                         {"text": "Position: 1, 2, 3" if reopened == (1, 2, 3) else "Position: 5, 2, 3"},
@@ -113,6 +121,7 @@ class RunnerTest(unittest.TestCase):
                 else:
                     self.assertEqual(session.exercise()["reopened_position"], (5, 2, 3))
                     self.assertEqual(save.call_count, 2)
+                    self.assertNotIn("activate", [entry.args[0] for entry in ui.call_args_list])
 
 
 if __name__ == "__main__":

@@ -10,10 +10,6 @@ struct Word: Encodable {
 }
 
 @main @MainActor struct BedrockWindow {
-    static func idle() -> Double {
-        CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .init(rawValue: UInt32.max)!)
-    }
-
     static func isForeground(_ pid: pid_t) -> Bool {
         NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     }
@@ -36,11 +32,8 @@ struct Word: Encodable {
             _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
             _ = CGRequestScreenCaptureAccess()
             return
-        case "idle":
-            print(idle())
-            return
         case "launch":
-            guard args.count == 3, idle() >= 90 else { throw Failure("Waiting for the desktop to be idle.") }
+            guard args.count == 3 else { throw Failure("Missing the Blockintosh QA profile or build.") }
             try await launch(profile: args[1], build: args[2])
             return
         default: break
@@ -49,22 +42,10 @@ struct Word: Encodable {
         // Initialize AppKit's WindowServer connection before creating a
         // desktop-independent ScreenCaptureKit filter in a LaunchAgent.
         NSApplication.shared.setActivationPolicy(.prohibited)
-        if args[0] == "activate" {
-            guard idle() >= 90, let game = NSRunningApplication(processIdentifier: pid),
-                  game.bundleIdentifier == "com.metalsharp.wine" else { throw Failure("Waiting for the desktop to be idle.") }
-            let previous = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
-            if previous != pid && !game.activate() { throw Failure("Cannot focus the Minecraft client.") }
-            print(previous)
-            return
+        guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.metalsharp.wine" else {
+            throw Failure("Expected the Blockintosh Wine game process.")
         }
-        if args[0] == "restore-focus" {
-            if args.count == 3, let previous = pid_t(args[2]), previous > 1, previous != pid,
-               isForeground(pid), idle() >= 5 {
-                NSRunningApplication(processIdentifier: previous)?.activate()
-            }
-            return
-        }
-        let shareable = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        let shareable = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         let possible = shareable.windows.filter {
             $0.owningApplication?.processID == pid && $0.windowLayer == 0 &&
             $0.title == "Minecraft" && $0.frame.width > 400
@@ -96,7 +77,9 @@ struct Word: Encodable {
             }
             FileHandle.standardOutput.write(try JSONEncoder().encode(words))
         case "click", "key":
-            guard isForeground(pid), idle() >= 5 else { throw Failure("Desktop use detected. QA yielded.") }
+            guard !isForeground(pid) else {
+                throw Failure("The retail client is in the foreground. Waiting for it to return to the background.")
+            }
             let source = CGEventSource(stateID: .privateState)
             if args[0] == "click", args.count == 4,
                let x = Double(args[2]), let y = Double(args[3]), (0...1).contains(x), (0...1).contains(y) {
@@ -113,6 +96,7 @@ struct Word: Encodable {
                 try await Task.sleep(for: .milliseconds(key == 14 || key == 53 ? 160 : 450))
                 CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: false)?.postToPid(pid)
             } else { throw Failure("Unsupported game input.") }
+            guard !isForeground(pid) else { throw Failure("The retail client took focus during targeted input.") }
         default: throw Failure("Unknown window action.")
         }
     }
@@ -159,7 +143,7 @@ struct Word: Encodable {
             }
         }
         let buttons = controls(kAXHelpAttribute, launchHelp)
-        guard idle() >= 5, correctProfile, correctBuild, buttons.count == 1,
+        guard correctProfile, correctBuild, buttons.count == 1,
               AXUIElementPerformAction(buttons[0], kAXPressAction as CFString) == .success else {
             throw Failure("Select the configured QA profile and retail build in Blockintosh before retrying.")
         }

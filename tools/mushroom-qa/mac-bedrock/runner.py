@@ -140,7 +140,6 @@ class Session:
         self.world = Path(config["worlds"]) / FOLDER
         self.profile = Path(config["profile_directory"])
         self.pid = None
-        self.previous_app = None
         self.run = None
         self.out = None
 
@@ -151,6 +150,8 @@ class Session:
                    scenario=SCENARIO, **({"run": self.run} if self.run else {}), **detail))
 
     def ui(self, mode, *args):
+        if mode in {"click", "key"} and self.attached() - {self.world}:
+            raise Blocked("A different world is open in the retail client.")
         return executable(self.bin, mode, str(self.pid), *map(str, args))
 
     def frame(self, proof=None):
@@ -192,9 +193,6 @@ class Session:
     def connect(self):
         self.pid = client_pid()
         if not self.pid:
-            idle = float(executable(self.bin, "idle"))
-            if idle < 90:
-                raise Blocked("Waiting for the Mac to be idle before opening the test client.")
             executable(self.bin, "launch", self.config["profile_name"], self.config["build_label"], timeout=15)
             self.pid = self.waits_for(client_pid, "Blockintosh did not open the retail client. Check its sign-in and launch status.", seconds=80)
         worlds = self.attached()
@@ -248,8 +246,6 @@ class Session:
         frame = self.frame()
         if not (self.in_fixture() or worlds_menu(frame) or exact_label(frame, "Play")):
             raise Blocked("Waiting for the local Worlds list or title menu to be available.")
-        self.previous_app = self.ui("activate")
-        time.sleep(0.5)
         if self.in_fixture():
             self.save()
         if self.attached():
@@ -289,16 +285,9 @@ def tick(home):
         session.publish("paused", "The Mac Bedrock runner is paused.")
         return
     if executable(session.bin, "permissions") != "true true":
-        session.publish("blocked", "Enable Accessibility and Screen & System Audio Recording for Mushroom Mac QA.")
+        session.publish("blocked", "Enable Accessibility and Screen & System Audio Recording for the updated Mushroom Mac QA helper.")
         return
     previous = read_json(home / "rotation.json")
-    if float(executable(session.bin, "idle")) < 90:
-        reason = "The runner can start after 90 seconds without keyboard or mouse use."
-        last = previous.get("result", {})
-        if last.get("status") == "blocked" and last.get("reason"):
-            reason += f' Last test result · {last["reason"]}'
-        session.publish("waiting_for_idle", reason)
-        return
     if time.time() < previous.get("retry_at", 0):
         result = previous["result"]
         session.run = result["run"]
@@ -321,14 +310,10 @@ def tick(home):
                 if session.in_fixture():
                     session.read_fixture("failure")
                     session.save()
-    finally:
-        if session.previous_app:
-            with suppress(Blocked, OSError, subprocess.SubprocessError):
-                session.ui("restore-focus", session.previous_app)
     failures = previous.get("failures", 0) + 1 if status == "blocked" else 0
     retry = time.time() + (min(600, 25 * 2 ** min(failures, 5)) if failures else 120)
     result = dict(status=status, reason=reason, run=session.run, scenario=SCENARIO, observed_at=utc(),
-                  client=session.config["client"], fixture_sha256=session.config["fixture_sha256"], input="keyboard and mouse", route="local Worlds", **detail)
+                  client=session.config["client"], fixture_sha256=session.config["fixture_sha256"], input="keyboard and mouse events addressed to the game process", route="local Worlds", **detail)
     write_json(session.out / "mac-bedrock-result.json", result)
     write_json(home / "rotation.json", dict(failures=failures, retry_at=retry, result=result))
     session.publish(status, reason, retry_at=retry)
