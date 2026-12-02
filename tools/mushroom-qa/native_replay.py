@@ -14,9 +14,10 @@ from incidents import read_packet
 import java_feeding as feeding
 from supervisor import QA_HOME, epoch, write_json
 from control import APPLICATION_PAUSE, application_control
+import windows_feeding as windows
 
 TRIALS = ('baseline', 'candidate', 'guard')
-TERMINAL = {'promoted', 'withheld', 'superseded', 'rolled_back'}
+TERMINAL = {'promoted', 'withheld', 'superseded', 'rolled_back', 'qualification_only'}
 GUARD_INTERVAL = 6 * 60 * 60
 CONFIRM_REGRESSION_INTERVAL = 60
 
@@ -144,10 +145,80 @@ def qualified(job, stage, result):
             and result['launcher_sha256'] == baseline['launcher_sha256'])
 
 
+def windows_receipt(home, staged):
+    dispatched = windows.request(home, staged)
+    if (not dispatched or not dispatched.get('managed')
+            or not all(dispatched.get(key) == staged.get(key) for key in ('revision', 'seed', 'launchers'))
+            or dispatched.get('archive_sha256') != staged.get('sha256')):
+        return {}
+    receipt = read_packet(windows.receipt_path(home, dispatched))
+    return receipt if all(receipt.get(key) == value for key, value in dispatched.items()) else {}
+
+
+def compare_windows(home, meta, proposal, job, path, now):
+    trials = job.setdefault('windows_trials', {})
+    stage = next((phase for phase in TRIALS if phase not in trials), None)
+    if stage is None:
+        promote(home, job, path, now)
+        return
+    job.setdefault('windows_started_at', now)
+    staged = job.get('windows_request')
+    if not staged:
+        source = job['trials'][stage]
+        try:
+            with tempfile.TemporaryDirectory(prefix='mushroom-windows-replay-') as directory:
+                repo, _ = pin_pair(meta, proposal, job, Path(directory).resolve())
+                staged = windows.stage(home, repo, source['revision'], source['seed'])
+        except (OSError, subprocess.SubprocessError):
+            staged = None
+        except ValueError as error:
+            job.update(state='withheld', reason=str(error))
+        if staged:
+            job['windows_request'] = staged
+    if staged:
+        receipt = windows_receipt(home, staged)
+        if receipt:
+            baseline = trials.get('baseline', {})
+            native = receipt.get('native', {})
+            source = job['trials'][stage]
+            matches = (receipt.get('state') == 'verified'
+                       and all(native.get(key) == source.get(key) for key in ('revision', 'seed', 'fixture_sha256'))
+                       and native.get('bridge_sha256'))
+            if stage == 'baseline':
+                matches = (matches and native.get('outcome') == 'failed' and native.get('failure_kind') == 'fixture'
+                           and native.get('assertion') == feeding.CHASE_MISSING)
+            else:
+                prior = baseline.get('native', {})
+                matches = (matches and native.get('outcome') == 'passed'
+                           and all(native.get(key) == prior.get(key) for key in ('owner', 'bridge_sha256'))
+                           and receipt.get('launchers') == baseline.get('launchers'))
+            trials[stage] = receipt
+            job.pop('windows_request', None)
+            job.pop('windows_started_at', None)
+            if not matches:
+                job.update(state='withheld', reason=f'Windows {stage} did not meet the independent native assertion')
+            write_json(path, job)
+            if matches and stage == 'guard':
+                promote(home, job, path, now)
+            return
+    if now - job['windows_started_at'] >= windows.REQUEST_LIMIT:
+        job.update(state='withheld', reason=f'Windows {stage} did not produce a receipt within the trial window')
+    if job['state'] != 'withheld':
+        job.update(state='awaiting_windows', retry_at=now + 60)
+    write_json(path, job)
+
+
 def promote(home, job, path, now):
+    if (not all(job.get('trials', {}).get(stage) and job.get('windows_trials', {}).get(stage) for stage in TRIALS)
+            or job.get('state') == 'withheld'):
+        return
     release = path.parents[1] / 'java-feeding-release.json'
     with application_control(home):
         if (home / APPLICATION_PAUSE).exists() or (home / 'dads-beast/paused').exists():
+            return
+        if job.get('qualification_only'):
+            job.update(state='qualification_only', reason='Archived pair enrolled for fleet qualification only')
+            write_json(path, job)
             return
         old = read_packet(release)
         if old.get('job') == str(path.relative_to(home)):
@@ -158,7 +229,9 @@ def promote(home, job, path, now):
         else:
             write_json(release, {'active': job['candidate'], 'previous': old.get('active'),
                                  'job': str(path.relative_to(home)), 'at': now,
-                                 'recipe': job['recipe'], 'baseline': job['baseline']})
+                                 'recipe': job['recipe'], 'baseline': job['baseline'],
+                                 'qualified_hosts': ['Mac · Java', 'Windows · Java'],
+                                 'patch_sha256': job['patch_sha256']})
             job.update(state='promoted', monitored_at=now - GUARD_INTERVAL)
         write_json(path, job)
 
@@ -167,7 +240,7 @@ def step(home, meta, proposal, job, path, now, lease, *, run=run_variant):
     trials = job['trials']
     stage = next((phase for phase in TRIALS if phase not in trials), None)
     if stage is None:
-        promote(home, job, path, now)
+        compare_windows(home, meta, proposal, job, path, now)
         return
     folder = Path(tempfile.mkdtemp(prefix=f'{stage}-', dir=path.parent))
     guard = (job['seed'] + 1 + 2**63) % 2**64 - 2**63 if stage == 'guard' else None
@@ -192,8 +265,6 @@ def step(home, meta, proposal, job, path, now, lease, *, run=run_variant):
         job.update(state='waiting' if failures[stage] < 3 else 'withheld',
                    reason=f'{stage} did not produce a native verdict', retry_at=now + 300 * failures[stage])
     write_json(path, job)
-    if job['state'] == 'verified':
-        promote(home, job, path, now)
 
 
 def monitor(home, meta, directory, now, lease):
@@ -206,6 +277,10 @@ def monitor(home, meta, directory, now, lease):
     if path.parent.parent != directory.resolve() or path.name != 'evaluation.json':
         return
     job = read_packet(path)
+    if active.get('rolled_back_revision') == job.get('candidate') and job.get('state') == 'promoted':
+        job.update(state='rolled_back', reason=active.get('rollback_reason', 'Native regression'))
+        write_json(path, job)
+        return
     observations = job.get('monitoring', [])
     recent = observations[-1] if observations else {}
     interval = (CONFIRM_REGRESSION_INTERVAL
@@ -233,11 +308,70 @@ def monitor(home, meta, directory, now, lease):
         regressions = observations[-2:]
         if len({item['seed'] for item in regressions
                 if item['outcome'] == 'failed' and item.get('failure_kind') == 'fixture'}) == 2:
-            with application_control(home):
-                if read_packet(release) == active:
-                    write_json(release, dict(active, active=active['previous'] or job['baseline'],
-                                            rolled_back_at=now, rolled_back_revision=job['candidate']))
-                    job.update(state='rolled_back', reason='The native fixture failure returned on two seeds')
+            rollback(home, release, active, job, now, 'The Mac native fixture failure returned on two seeds')
+    write_json(path, job)
+
+
+def rollback(home, release, active, job, now, reason):
+    with application_control(home):
+        if read_packet(release) == active:
+            write_json(release, dict(active, active=active['previous'] or job['baseline'],
+                                    rolled_back_at=now, rolled_back_revision=job['candidate'], rollback_reason=reason))
+            job.update(state='rolled_back', reason=reason)
+
+
+def monitor_windows(home, meta, directory, now):
+    release = directory / 'java-feeding-release.json'
+    active = read_packet(release)
+    rel = active.get('job')
+    if not isinstance(rel, str) or not rel:
+        return
+    path = (home / rel).resolve()
+    if path.parent.parent != directory.resolve() or path.name != 'evaluation.json':
+        return
+    job = read_packet(path)
+    accepted = job.get('windows_trials', {}).get('candidate', {})
+    if (not accepted or not eligible(home, now) or job.get('state') != 'promoted'
+            or active.get('active') != job.get('candidate')):
+        return
+    proposal = path.with_name(job['incident'] + '.pr.json')
+    if not still_reviewed(read_packet(proposal), job):
+        return
+    observations = job.get('windows_monitoring', [])
+    recent = observations[-1] if observations else {}
+    interval = CONFIRM_REGRESSION_INTERVAL if recent.get('failure_kind') == 'fixture' else GUARD_INTERVAL
+    staged = job.get('windows_monitor_request')
+    if not staged:
+        if now < job.get('windows_monitored_at', now - GUARD_INTERVAL) + interval:
+            return
+        index = job.get('windows_monitor_count', 0)
+        seed = (job['seed'] + index + 2 + 2**63) % 2**64 - 2**63
+        try:
+            with tempfile.TemporaryDirectory(prefix='mushroom-windows-monitor-') as directory:
+                repo, _ = pin_pair(meta, proposal, job, Path(directory).resolve())
+                staged = windows.stage(home, repo, active['active'], seed)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return
+        if not staged:
+            return
+        job['windows_monitor_request'] = staged
+        write_json(path, job)
+    receipt = windows_receipt(home, staged)
+    if not receipt and now < staged.get('expires_at', now + windows.REQUEST_LIMIT):
+        return
+    native = receipt.get('native', {})
+    if (receipt.get('state') == 'verified' and receipt.get('launchers') == accepted.get('launchers')
+            and all(native.get(key) == accepted['native'].get(key) for key in (
+                'revision', 'owner', 'bridge_sha256', 'fixture_sha256'))):
+        observations = [*observations, dict(native, report=receipt.get('report'),
+                                            archive_sha256=receipt.get('archive_sha256'))][-8:]
+        job['windows_monitoring'] = observations
+        regressions = observations[-2:]
+        if len({item['seed'] for item in regressions
+                if item.get('outcome') == 'failed' and item.get('failure_kind') == 'fixture'}) == 2:
+            rollback(home, release, active, job, now, 'The Windows native fixture failure returned on two seeds')
+    job.pop('windows_monitor_request', None)
+    job.update(windows_monitored_at=now, windows_monitor_count=job.get('windows_monitor_count', 0) + 1)
     write_json(path, job)
 
 
@@ -281,6 +415,7 @@ def tick(home, now=None):
             step(home, meta, pinned, state, path, now, lease.fileno())
             return
         monitor(home, meta, directory, now, lease.fileno())
+        monitor_windows(home, meta, directory, now)
 
 
 if __name__ == '__main__':

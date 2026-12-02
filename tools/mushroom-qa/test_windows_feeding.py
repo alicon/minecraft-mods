@@ -75,6 +75,16 @@ class WindowsFeedingTest(unittest.TestCase):
             windows.tick(self.home, fetch=Mock(return_value=self.packet()))
         self.assertEqual(windows.read_packet(self.receipt)['state'], 'withheld')
 
+    def test_a_managed_receipt_remains_addressable_after_the_inbox_advances(self):
+        pool = self.home / 'dads-beast'
+        staged = {'revision': self.revision, 'seed': 14721, 'sha256': self.archive, 'launchers': {'runner': self.archive}}
+        write_json(pool / windows.MANAGED, {**staged, 'seed': 14722})
+        write_json(pool / 'ratchet-ledger.json', {'windows_native_feeding': {
+            f'{self.revision}:14721:{self.archive}': {'port': 29100},
+        }})
+        self.assertIsNone(windows.request(self.home))
+        self.assertEqual(windows.request(self.home, staged)['port'], 29100)
+
 
 if __name__ == '__main__':
     unittest.main()

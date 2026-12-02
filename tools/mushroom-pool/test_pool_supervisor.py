@@ -137,6 +137,25 @@ class PoolSupervisorTest(unittest.TestCase):
                 invalid = {**request, "sha256": "unexpected path"}
                 self.assertIsNone(pool.launch_windows_native_feeding(invalid, {}, 28501))
 
+    def test_managed_feeding_retries_the_owned_port_until_acknowledged(self):
+        revision, digest = '1' * 40, 'a' * 64
+        request = {'revision': revision, 'seed': 14721, 'sha256': digest}
+        with tempfile.TemporaryDirectory() as directory:
+            logs = Path(directory)
+            ledger = {}
+            with patch.object(pool, 'LOG_DIR', logs), patch.object(pool, 'save_ledger'), \
+                    patch.object(pool, 'spawn_windows_client', return_value={'port': 28500}) as spawn, \
+                    patch.object(pool.time, 'time', return_value=1000) as clock:
+                pool.launch_windows_native_feeding(request, ledger, 28500, managed=True)
+                self.assertIsNone(pool.launch_windows_native_feeding(request, ledger, 28501, managed=True))
+                clock.return_value = 1121
+                pool.launch_windows_native_feeding(request, ledger, 28501, managed=True)
+                self.assertEqual([call.args[2] for call in spawn.call_args_list], [28500, 28500])
+                (logs / f'win-28500-rules-staged-feeding-{revision}.log').write_text('MushroomQA-Pool-28500 submitted.')
+                clock.return_value = 1242
+                self.assertIsNone(pool.launch_windows_native_feeding(request, ledger, 28502, managed=True))
+                self.assertEqual(spawn.call_count, 2)
+
     def test_explicit_promotion_skip_only_applies_to_the_repeated_dog_and_milestone(self):
         shoreline = {"dog": "shore-dog", "phase": "iron", "hasWaterBucket": True, "earnedIronPickaxe": True,
                      "dir": "shore-save", "mtime": 5}

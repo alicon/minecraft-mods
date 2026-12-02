@@ -2,11 +2,14 @@
 
 import base64
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
+import uuid
 
 
 def resolve_ssh_target():
@@ -35,7 +38,42 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--jev', action='store_true')
 parser.add_argument('--port', type=int)
 parser.add_argument('--seed', type=int)
+parser.add_argument('--upload-feeding', type=Path)
 options = parser.parse_args()
+if options.upload_feeding:
+    archive = options.upload_feeding.resolve()
+    match = re.fullmatch(r'expedition-[0-9a-f]{40}-([0-9a-f]{64})\.zip', archive.name)
+    if not match or hashlib.sha256(archive.read_bytes()).hexdigest() != match[1]:
+        parser.error('The feeding archive filename must match the SHA-256 of its contents.')
+    target = f'MushroomQA/native-canaries/{archive.name}'
+    pending = target + '.' + uuid.uuid4().hex + '.pending'
+    upload_script = rf'''
+$ErrorActionPreference = 'Stop'
+$target = Join-Path $env:USERPROFILE '{target}'
+$pending = Join-Path $env:USERPROFILE '{pending}'
+if (Test-Path -LiteralPath $target) {{
+    if ((Get-FileHash -LiteralPath $target).Hash -ne '{match[1]}') {{ throw 'The existing archive hash differs' }}
+}} else {{
+    if (!(Test-Path -LiteralPath $pending)) {{ exit 42 }}
+    if ((Get-FileHash -LiteralPath $pending).Hash -ne '{match[1]}') {{ throw 'The uploaded archive hash differs' }}
+    Move-Item -LiteralPath $pending -Destination $target
+}}
+if (Test-Path -LiteralPath $pending) {{ Remove-Item -LiteralPath $pending }}
+Write-Output '{match[1]}'
+'''
+    encoded = base64.b64encode(upload_script.encode('utf-16le')).decode()
+    command = [*args, 'powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+    if result.returncode == 42:
+        local = str(archive).replace('\\', '\\\\').replace('"', '\\"')
+        subprocess.run(['/usr/bin/sftp', '-q', '-b', '-', *args[1:]],
+                       input=f'-mkdir MushroomQA/native-canaries\nput "{local}" "{pending}"\n',
+                       text=True, check=True, timeout=90, stdout=subprocess.DEVNULL)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+    if result.returncode or result.stdout.strip() != match[1]:
+        raise SystemExit('Windows could not verify the staged feeding archive.')
+    print(match[1])
+    sys.exit(0)
 secret = None
 if options.jev:
     if options.port is None or not 1024 <= options.port <= 65535 or options.seed is None or not -2**63 <= options.seed < 2**63:

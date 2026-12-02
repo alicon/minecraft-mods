@@ -3,25 +3,37 @@
 import argparse
 import base64
 import binascii
+import io
 import json
 from pathlib import Path
 import re
 import subprocess
+import tempfile
+import time
+import zipfile
 
 from incident_candidates import git
 from incidents import read_packet
 import java_feeding as feeding
 from supervisor import APPLICATION_PAUSE, QA_HOME, write_json
+from control import application_control
 
 REPORT = re.compile(r'expedition-survival\.win-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}')
 FILES = ('campaign-launch', 'feeding-companion', 'feeding-fixture-build', 'status',
-         'client-exit-code', 'controller-exit-code', 'game.log', 'game-stderr.log')
+         'client-exit-code', 'controller-exit-code', 'game.log', 'game-stderr.log', 'bridge-jar-sha256')
 LIMIT = 512_000
+MANAGED = 'native-feeding-request.json'
+REQUEST_LIMIT = 7200
+WINDOWS_LAUNCHERS = {
+    'windows-feeding-launcher.ps1': 'scripts/run-mushroom-java-survival.ps1',
+    'windows-feeding-runner.ps1': 'tools/mushroom-pool/run-native-qa.ps1',
+}
 
 
-def request(home):
+def request(home, staged=None):
     pool = home / 'dads-beast'
-    job = read_packet(pool / 'pool-config.json').get('windows_native_feeding_once')
+    managed = read_packet(pool / MANAGED) if staged is None else staged
+    job = managed or read_packet(pool / 'pool-config.json').get('windows_native_feeding_once')
     if not isinstance(job, dict):
         return None
     revision, archive, seed = (job.get(key) for key in ('revision', 'sha256', 'seed'))
@@ -30,18 +42,75 @@ def request(home):
             or type(seed) is not int or not -2**63 <= seed < 2**63):
         return None
     dispatched = read_packet(pool / 'ratchet-ledger.json').get('windows_native_feeding', {})
-    port = dispatched.get(f'{revision}:{seed}') if isinstance(dispatched, dict) else None
+    key = f'{revision}:{seed}:{archive}' if managed else f'{revision}:{seed}'
+    reservation = dispatched.get(key) if isinstance(dispatched, dict) else None
+    port = reservation.get('port') if managed and isinstance(reservation, dict) else reservation
     if type(port) is not int or not 1024 <= port <= 65535:
         return None
     log = pool / 'pool-logs' / f'win-{port}-rules-staged-feeding-{revision}.log'
     if f'MushroomQA-Pool-{port} submitted.' not in feeding.text(log, 32_768):
         return None
-    return {'revision': revision, 'archive_sha256': archive, 'seed': seed, 'port': port}
+    return {'revision': revision, 'archive_sha256': archive, 'seed': seed, 'port': port,
+            **({'managed': True, 'launchers': managed.get('launchers')} if managed else {})}
+
+
+def receipt_path(home, job):
+    return (home / 'meta-supervisor/windows-native-feeding'
+            / f"{job['revision']}-{job['seed']}-{job['port']}" / 'receipt.json')
+
+
+def stage(home, repo, revision, seed):
+    """Put the exact revision and fixed Windows launchers in the native pool's inbox."""
+    pool = home / 'dads-beast'
+    inbox = pool / MANAGED
+    if (home / APPLICATION_PAUSE).exists() or (pool / 'paused').exists():
+        return None
+    launchers = {name: (home / 'meta-supervisor' / source).read_bytes()
+                 for source, name in WINDOWS_LAUNCHERS.items()}
+    raw_launcher = launchers['scripts/run-mushroom-java-survival.ps1']
+    if raw_launcher.count(b'$Format:%H$') != 1:
+        raise ValueError('The installed Windows native launcher lacks its revision marker')
+    launchers['scripts/run-mushroom-java-survival.ps1'] = raw_launcher.replace(b'$Format:%H$', revision.encode(), 1)
+    identities = {name: feeding.sha(launchers[name]) for name in launchers}
+    identities['scripts/run-mushroom-java-survival.ps1'] = feeding.sha(raw_launcher)
+    current = read_packet(inbox)
+    expected = {'revision': revision, 'seed': seed, 'launchers': identities}
+    if all(current.get(key) == value for key, value in expected.items()):
+        return current
+    if current:
+        active = request(home)
+        if (not active or not receipt_path(home, active).is_file()) and current.get('expires_at', 0) > time.time():
+            return None
+    original = git(repo, 'archive', '--format=zip', revision).stdout
+    with tempfile.TemporaryDirectory(prefix='mushroom-windows-canary-') as directory:
+        bundle = Path(directory) / 'snapshot.zip'
+        with zipfile.ZipFile(io.BytesIO(original)) as archive, zipfile.ZipFile(bundle, 'w') as package:
+            for entry in archive.infolist():
+                if entry.filename not in launchers:
+                    package.writestr(entry, archive.read(entry))
+            for name, content in launchers.items():
+                package.writestr(zipfile.ZipInfo(name), content)
+        digest = feeding.sha(bundle.read_bytes())
+        archive = bundle.rename(bundle.with_name(f'expedition-{revision}-{digest}.zip'))
+        helper = pool / 'windows-qa-ssh.py'
+        uploaded = subprocess.run(['/usr/bin/python3', str(helper), '--upload-feeding', str(archive)],
+                                  capture_output=True, text=True, check=True, timeout=125)
+        if uploaded.stdout.strip() != digest:
+            raise ValueError('The Windows archive hash differs from the submitted archive')
+    with application_control(home):
+        if ((home / APPLICATION_PAUSE).exists() or (pool / 'paused').exists()
+                or read_packet(inbox) != current):
+            return None
+        expected['sha256'] = digest
+        expected['expires_at'] = time.time() + REQUEST_LIMIT
+        write_json(inbox, expected)
+    return expected
 
 
 def remote_receipt(home, job):
     helper = home / 'dads-beast/windows-qa-ssh.py'
     revision, port = job['revision'], job['port']
+    archive_name = f"expedition-{revision}-{job['archive_sha256']}.zip" if job.get('managed') else f'expedition-{revision}.zip'
     files = ', '.join(f"'{name}'" for name in FILES)
     script = rf'''
 $ErrorActionPreference = 'Stop'
@@ -54,7 +123,7 @@ $found = @(Get-ChildItem -LiteralPath $reports -Directory | Where-Object {{ $_.N
 if ($found.Count -ne 1) {{ exit 0 }}
 $report = $found[0]
 if (!(Test-Path -LiteralPath (Join-Path $report.FullName 'client-exit-code'))) {{ exit 0 }}
-$archive = Join-Path $qa 'native-canaries\expedition-{revision}.zip'
+$archive = Join-Path $qa 'native-canaries\{archive_name}'
 $receipt = @{{ run = $report.Name; sha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant(); files = @{{}} }}
 foreach ($name in ({files})) {{
     $path = Join-Path $report.FullName $name
@@ -84,8 +153,7 @@ def tick(home, *, fetch=remote_receipt):
         return
     meta = home / 'meta-supervisor'
     revision = job['revision']
-    output = meta / 'windows-native-feeding' / f"{revision}-{job['seed']}-{job['port']}"
-    receipt_file = output / 'receipt.json'
+    receipt_file = receipt_path(home, job)
     if receipt_file.is_file():
         return
     try:
@@ -99,7 +167,7 @@ def tick(home, *, fetch=remote_receipt):
     if (archive.get('sha256') != job['archive_sha256'] or not isinstance(run, str) or not REPORT.fullmatch(run)
             or not isinstance(data, dict) or not set(data) <= set(FILES)):
         return
-    report = output / run
+    report = receipt_file.parent / run
     try:
         decoded = {name: base64.b64decode(payload, validate=True) for name, payload in data.items()
                    if isinstance(payload, str) and len(payload) <= 4 * ((LIMIT + 2) // 3)}
@@ -111,7 +179,11 @@ def tick(home, *, fetch=remote_receipt):
     for name, content in decoded.items():
         (report / name).write_bytes(content)
     verdict = feeding.proof(report, seed=job['seed'], revision=revision, digest=feeding.sha(source), code=code)
-    if verdict and (verdict['outcome'] != 'passed' or decoded.get('controller-exit-code', b'').strip() == b'0'):
+    bridge = decoded.get('bridge-jar-sha256', b'').decode(errors='replace').strip()
+    if (verdict and (not job.get('managed') or feeding.DIGEST.fullmatch(bridge))
+            and (verdict['outcome'] != 'passed' or decoded.get('controller-exit-code', b'').strip() == b'0')):
+        if bridge:
+            verdict['bridge_sha256'] = bridge
         result = {'state': 'verified', 'native': verdict}
     else:
         result = {'state': 'withheld', 'reason': 'The rendered Windows report did not prove the native assertion.'}

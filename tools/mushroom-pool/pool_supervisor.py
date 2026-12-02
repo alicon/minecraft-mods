@@ -965,7 +965,7 @@ def make_seed(tag):
 
 
 def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
-                         *, shared_zones=(), feeding_snapshot=None):
+                         *, shared_zones=(), feeding_snapshot=None, managed_feeding=False):
     LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     mode_tag = f"ratchet-{promoted_cp['milestone']}" if promoted_cp else "fresh"
     archive = f"expedition-{revision}.zip"
@@ -975,6 +975,8 @@ def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt
     if feeding_snapshot:
         mode_tag = "staged-feeding"
         stage = "feeding"
+        if managed_feeding:
+            archive = f"expedition-{revision}-{feeding_snapshot}.zip"
         archive = f"native-canaries\\{archive}"
         launcher = "$p = Join-Path $work 'tools\\mushroom-pool\\run-native-qa.ps1'"
         snapshot_checks = [
@@ -1051,16 +1053,20 @@ $ProgressPreference = 'SilentlyContinue'
 $qa = Join-Path $env:USERPROFILE 'MushroomQA'
 $taskName = '{task}'
 $job = Join-Path $qa "pool-jobs\\$taskName"
+$path = Join-Path $job 'worker.ps1'
+$script = [Convert]::FromBase64String('{worker_script}')
 if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {{
-    Write-Output "$taskName already registered"
+    if (!(Test-Path -LiteralPath $path) -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -ne '{worker_script}') {{
+        throw 'The registered task belongs to a different worker'
+    }}
+    Write-Output "$taskName submitted. Matching task already registered."
     exit 0
 }}
 New-Item -ItemType Directory -Path $job -Force | Out-Null
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 & icacls.exe $job /inheritance:r /grant:r ("*{{0}}:(OI)(CI)F" -f $sid) "*S-1-5-18:(OI)(CI)F" | Out-Null
 if ($LASTEXITCODE -ne 0) {{ throw 'Could not secure the QA task directory' }}
-$path = Join-Path $job 'worker.ps1'
-[IO.File]::WriteAllBytes($path, [Convert]::FromBase64String('{worker_script}'))
+[IO.File]::WriteAllBytes($path, $script)
 $runner = '& "' + $path + '" *>> "' + (Join-Path $job 'worker.log') + '"; exit $LASTEXITCODE'
 $encodedRunner = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($runner))
 $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Argument "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -EncodedCommand $encodedRunner" -WorkingDirectory $job
@@ -1135,7 +1141,7 @@ def launch_priority_windows_seed(request, latest_revision, ledger, port):
     return launch
 
 
-def launch_windows_native_feeding(request, ledger, port):
+def launch_windows_native_feeding(request, ledger, port, *, managed=False):
     if not isinstance(request, dict):
         return None
     revision, digest, seed = (request.get(name) for name in ("revision", "sha256", "seed"))
@@ -1143,14 +1149,40 @@ def launch_windows_native_feeding(request, ledger, port):
             or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
             or type(seed) is not int or not -(2**63) <= seed < 2**63):
         return None
-    key = f"{revision}:{seed}"
+    key = f"{revision}:{seed}:{digest}" if managed else f"{revision}:{seed}"
     dispatched = ledger.setdefault("windows_native_feeding", {})
+    if managed:
+        reservation = dispatched.get(key)
+        if reservation:
+            port = reservation["port"]
+            log = LOG_DIR / f"win-{port}-rules-staged-feeding-{revision}.log"
+            try:
+                if f"MushroomQA-Pool-{port} submitted." in log.read_text(errors="replace"):
+                    return None
+            except OSError:
+                pass
+            if reservation["attempts"] >= 3 or time.time() < reservation["retry_at"]:
+                return None
+        else:
+            reservation = {"port": port, "attempts": 0}
+        reservation.update(attempts=reservation["attempts"] + 1, retry_at=time.time() + 120)
+        dispatched[key] = reservation
+        save_ledger(ledger)
+        return spawn_windows_client(revision, "rules", port, seed, feeding_snapshot=digest, managed_feeding=True)
     if key in dispatched:
         return None
     launch = spawn_windows_client(revision, "rules", port, seed, feeding_snapshot=digest)
     dispatched[key] = port
     save_ledger(ledger)
     return launch
+
+
+def managed_feeding_request():
+    with suppress(OSError, ValueError):
+        request = json.loads((BEAST_DIR / "native-feeding-request.json").read_text())
+        if isinstance(request, dict) and request.get("expires_at", 0) > time.time():
+            return request
+    return None
 
 
 def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
@@ -1354,8 +1386,10 @@ def main():
                                        win["commit_headroom_gib"] - win_min_commit) // 2.2))
             slots = min(slots, mem_slots)
             next_port = int(win["next_port"])
-            if slots:
-                feeding = launch_windows_native_feeding(cfg.get("windows_native_feeding_once"), ledger, next_port)
+            if slots and not (BEAST_DIR / 'paused').exists():
+                managed = managed_feeding_request()
+                feeding = (launch_windows_native_feeding(managed, ledger, next_port, managed=True) if managed
+                           else launch_windows_native_feeding(cfg.get("windows_native_feeding_once"), ledger, next_port))
                 if feeding:
                     launched.append(feeding)
             priority = launch_priority_checkpoint(

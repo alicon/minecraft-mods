@@ -115,10 +115,11 @@ class NativeStateTest(unittest.TestCase):
     def test_comparison_recovers_from_runner_failure_and_promotes_after_guard(self):
         def red(_home, _meta, _proposal, _job, stage, _folder, _lease, guard_seed=None):
             self.assertEqual((stage, guard_seed), ('baseline', None))
-            return dict(self.identity, outcome='failed', failure_kind='fixture', assertion=feeding.CHASE_MISSING)
+            return dict(self.identity, outcome='failed', failure_kind='fixture', assertion=feeding.CHASE_MISSING,
+                        revision=BASE, seed=14721, fixture_sha256=FIXTURE)
         def green(_home, _meta, _proposal, _job, stage, _folder, _lease, guard_seed=None):
             self.assertEqual(guard_seed, 14722 if stage == 'guard' else None)
-            return dict(self.identity, outcome='passed')
+            return dict(self.identity, outcome='passed', revision=FIX, seed=guard_seed or 14721, fixture_sha256=PATCH)
         self.execute(lambda *args, **kwargs: None, START)
         self.assertEqual(self.state['state'], 'waiting')
         self.assertFalse(self.state['trials'])
@@ -127,9 +128,21 @@ class NativeStateTest(unittest.TestCase):
         self.assertEqual(self.state['state'], 'comparing')
         self.execute(green, START + 420)
         self.assertEqual(list(self.state['trials']), ['baseline', 'candidate', 'guard'])
+        release = self.directory / 'java-feeding-release.json'
+        self.assertFalse(release.exists())
+        receipts = [{'state': 'verified', 'native': self.state['trials'][stage], 'launchers': {'runner': PATCH}}
+                    for stage in replay.TRIALS]
+        with patch.object(replay, 'pin_pair', return_value=(self.home, {})), \
+                patch.object(replay.windows, 'stage', return_value={'sha256': PATCH}), \
+                patch.object(replay, 'windows_receipt', side_effect=[{}, *receipts]):
+            self.execute(green, START + 480)
+            self.assertEqual(self.state['state'], 'awaiting_windows')
+            self.assertFalse(release.exists())
+            for now in (540, 600, 660):
+                self.execute(green, START + now)
         self.assertEqual(self.state['state'], 'promoted')
-        release = read_json(self.directory / 'java-feeding-release.json')
-        self.assertEqual(release['active'], FIX)
+        self.assertEqual(read_json(release)['active'], FIX)
+        self.assertEqual(read_json(release)['qualified_hosts'], ['Mac · Java', 'Windows · Java'])
 
     def test_only_recent_observed_regressions_on_two_seeds_roll_back_the_release(self):
         native = dict(self.identity, fixture_sha256=FIXTURE)
@@ -151,12 +164,36 @@ class NativeStateTest(unittest.TestCase):
         self.assertEqual(read_json(release)['active'], BASE)
         self.assertEqual(read_json(self.path)['state'], 'rolled_back')
         revision = 'e' * 40
-        next_job = dict(self.state, baseline=FIX, candidate=revision, state='verified')
+        trials = {stage: native for stage in replay.TRIALS}
+        next_job = dict(self.state, baseline=FIX, candidate=revision, state='verified', trials=trials, windows_trials=trials)
         next_file = self.directory / f'{INCIDENT}-{revision}' / 'evaluation.json'
         next_file.parent.mkdir()
         replay.promote(self.home, next_job, next_file, verify_at + 1)
         replacement = read_json(release)
         self.assertEqual((replacement['active'], replacement['previous']), (revision, BASE))
+
+    def test_windows_regressions_roll_back_shared_release_after_distinct_seeds(self):
+        native = {'owner': OWNER, 'revision': FIX, 'bridge_sha256': PATCH, 'fixture_sha256': FIXTURE}
+        accepted = {'native': native, 'launchers': {'runner': PATCH}}
+        write_json(self.path, dict(self.state, state='promoted', windows_trials={'candidate': accepted},
+                                   windows_monitor_request={'seed': 14723}))
+        write_json(self.path.with_name(self.proposal.name), read_json(self.proposal))
+        release = self.directory / 'java-feeding-release.json'
+        write_json(release, {'active': FIX, 'previous': BASE, 'job': str(self.path.relative_to(self.home))})
+
+        def red(_home, staged):
+            return {'state': 'verified', 'launchers': accepted['launchers'],
+                    'native': dict(native, seed=staged['seed'], outcome='failed', failure_kind='fixture')}
+
+        with patch.object(replay, 'windows_receipt', side_effect=red), patch.object(replay, 'eligible', return_value=True), \
+                patch.object(replay, 'pin_pair', return_value=(self.home, {})), \
+                patch.object(replay.windows, 'stage', return_value={'seed': 14724}) as stage:
+            replay.monitor_windows(self.home, self.meta, self.directory, START)
+            self.assertEqual(read_json(release)['active'], FIX)
+            replay.monitor_windows(self.home, self.meta, self.directory, START + replay.CONFIRM_REGRESSION_INTERVAL)
+            stage.assert_called_once_with(self.home, self.home, FIX, 14724)
+        self.assertEqual(read_json(release)['active'], BASE)
+        self.assertEqual(read_json(self.path)['state'], 'rolled_back')
 
 
 if __name__ == '__main__':

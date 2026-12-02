@@ -52,6 +52,8 @@ if ($assisted) {
     Set-Content -Encoding ascii (Join-Path $run 'campaign-launch') @('mode=assisted', 'stage=assisted')
 } elseif ($env:MUSHROOM_EXPEDITION_STAGE -eq 'feeding') {
     Set-Content -Encoding ascii (Join-Path $run 'campaign-launch') @('mode=staged', 'stage=feeding')
+    $bridgeDigest = (Get-FileHash -LiteralPath $bridge -Algorithm SHA256).Hash.ToLowerInvariant()
+    Set-Content -Encoding ascii (Join-Path $run 'bridge-jar-sha256') $bridgeDigest
     $revision = '$Format:%H$'
     $fixturePath = 'mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionFeedingClientScenario.java'
     if ($revision -notmatch '^[0-9a-f]{40}$') {

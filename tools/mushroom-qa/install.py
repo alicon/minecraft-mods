@@ -85,6 +85,9 @@ def main():
     switch = repo / 'tools/playtest-harness/switch/lane_trial.py'
     install_file(home / switch.name, switch.read_bytes())
     install_file(home / 'native-java-launcher.sh', (repo / 'scripts/run-mushroom-java-survival.sh').read_bytes())
+    from windows_feeding import WINDOWS_LAUNCHERS
+    for installed, source in WINDOWS_LAUNCHERS.items():
+        install_file(home / installed, (repo / source).read_bytes())
     stage_sources(home, repo)
     config = home / 'config.json'
     if not config.exists():

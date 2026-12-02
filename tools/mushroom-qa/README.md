@@ -59,14 +59,19 @@ The Java feeding recipe uses the same staged rendered-client scenario on the
 pinned baseline and reviewed Git bundle. It permits changes to the two animal
 spawn offsets and an offline regression. The health, portion, owner-position,
 and chase assertions stay fixed. It reproduces the fixture failure on its
-recorded seed, requires a pass on that seed and a second seed, then selects the
-candidate for recurring Mac Java feeding checks. The first observed fixture
-regression triggers a prompt replay on another seed. Two matching fixture
-failures on distinct seeds roll the selection back. Setup failures and product
-assertions have separate verdicts. Read the exact revision, fixture, launcher,
-and bridge digests in `meta-supervisor/native-evaluations/`, alongside the
-private native logs and selected feeding release. The regular Survival
-campaign and retail Bedrock device runners still choose their own builds.
+recorded seed and requires passes on that seed and a second seed on both Mac
+and Windows. The app publishes a SHA-256-verified snapshot to the Windows pool
+and waits for a slot within the pool's existing capacity limits. It uses the
+same Windows worker reservation if registration must be retried. Verified
+variants become the selected snapshot for recurring feeding checks on both
+hosts. The first observed fixture regression triggers a prompt replay on
+another seed. Two matching fixture failures on distinct seeds from either
+host restore the previous selection and stop scheduling the rejected
+candidate. Setup failures and product assertions have separate verdicts.
+Read the revision, archive, fixture, launcher and bridge digests in
+`meta-supervisor/native-evaluations/` and `meta-supervisor/windows-native-feeding/`.
+The regular Survival campaign and retail Bedrock device runners choose their
+builds separately.
 
 
 ## Mac Java test windows
