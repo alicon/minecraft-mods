@@ -66,7 +66,7 @@ function moldAt(site, [x, , z]) {
     || (depth === 1 && across >= -6 && across <= 2);
 }
 
-function connectedPools(lava) {
+function connectedPools(lava, minimum = CELLS_PER_FRAME) {
   const remaining = new Map(lava.map(pos => [key(pos), pos]));
   const pools = [];
   for (const [id, start] of remaining) {
@@ -78,7 +78,7 @@ function connectedPools(lava) {
         if (remaining.delete(key(next))) pool.push(next);
       }
     }
-    if (pool.length >= CELLS_PER_FRAME) pools.push(pool);
+    if (pool.length >= minimum) pools.push(pool);
   }
   return pools;
 }
@@ -100,10 +100,7 @@ function intakeRoutes(pool, paths) {
   }).sort((a, b) => a.path.length - b.path.length);
 }
 
-export function findPortalCastingSite(view, player) {
-  if (!view?.cells || !view.origin || !view.size || view.stats?.unloadedChunks) return null;
-  const { x, y, z } = player.position;
-  const start = [x, y, z].map(Math.floor);
+function castingTerrain(view) {
   const blocks = new Map(view.cells.map(cell => [key([cell.x, cell.y, cell.z]), cell.b]));
   const inside = pos => pos.every((v, axis) => v >= view.origin[axis] && v < view.origin[axis] + view.size[axis]);
   const air = pos => inside(pos) && (!blocks.has(key(pos)) || AIR.test(blocks.get(key(pos))));
@@ -117,9 +114,29 @@ export function findPortalCastingSite(view, player) {
       && (!LOOSE_FLOOR.test(support) || hasDrySupport(blocks.get(key(below(floor)))))
       && (air(pos) || inside(pos) && CASTING_GROUND_COVER.test(atFoot)) && clearHead([pos[0], pos[1] + 1, pos[2]]);
   };
-  const pools = connectedPools(view.cells.filter(cell => cell.b === LAVA
-    && Math.abs(cell.y - (start[1] - 1)) <= 4
-    && air([cell.x, cell.y + 1, cell.z])).map(cell => [cell.x, cell.y, cell.z]));
+  const lavaPools = (height, minimum) => connectedPools(view.cells.filter(cell => cell.b === LAVA
+    && Math.abs(cell.y - (height - 1)) <= 4
+    && air([cell.x, cell.y + 1, cell.z])).map(cell => [cell.x, cell.y, cell.z]), minimum);
+  return { dry, clearAt, clearHead, lavaPools };
+}
+
+export function refreshCastingIntakes(view, site, remaining) {
+  if (!view?.cells || !view.origin || !view.size || view.stats?.unloadedChunks
+      || !Number.isInteger(remaining) || remaining < 1 || remaining > CELLS_PER_FRAME) return null;
+  const { dry, clearHead, lavaPools } = castingTerrain(view);
+  const departure = portalSiteBlock(site, -7, 0, 1);
+  const bank = dryRoutes(departure, pos => dry(pos) && !moldAt(site, pos), AT_MOST_BANK_STEPS, clearHead);
+  const sources = lavaPools(site.origin[1], remaining).map(pool => intakeRoutes(pool, bank))
+    .find(routes => routes.length >= remaining);
+  return sources ? { ...site, path: [departure], sources } : null;
+}
+
+export function findPortalCastingSite(view, player) {
+  if (!view?.cells || !view.origin || !view.size || view.stats?.unloadedChunks) return null;
+  const { x, y, z } = player.position;
+  const start = [x, y, z].map(Math.floor);
+  const { dry, clearAt, clearHead, lavaPools } = castingTerrain(view);
+  const pools = lavaPools(start[1]);
   if (!pools.length) return null;
   const approaches = dryRoutes(start, dry, AT_MOST_BANK_STEPS, clearHead);
   const reachable = pools.filter(pool => intakeRoutes(pool, approaches).length >= CELLS_PER_FRAME);

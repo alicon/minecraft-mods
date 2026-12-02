@@ -84,6 +84,59 @@ test('casting stops if the original companion leaves the dry stay', async () => 
   await assert.rejects(verifyCastingCampStay(action, 'original', stayAt), /dry footing/);
 });
 
+test('the dry bank cast resumes the prepared wet cell after checking completed obsidian and the tracked form', async () => {
+  const { castPortalOnDryBank } = await import('./expedition-portal-cast.mjs');
+  const { portalSiteBlock } = await import('./expedition-portal-site.mjs');
+  const site = { origin: [0, 64, 0], front: [0, 1], path: [], sources: [] };
+  const at = (column, layer, row = 0) => portalSiteBlock(site, column, layer, row);
+  const form = new Map();
+  for (let layer = 0; layer <= 1; layer++) {
+    for (let column = -2; column <= 3; column++) {
+      for (const depth of [-2, -1, 0]) form.set(String(at(column, layer, depth)), 'minecraft:cobblestone');
+    }
+    for (let column = -6 + layer; column <= 2; column++) form.set(String(at(column, layer, 1)), 'minecraft:cobblestone');
+  }
+  const target = at(-1, 1);
+  const well = at(-1, 1, -1);
+  const prior = [at(0, 0), at(1, 0)];
+  for (const pos of [target, well, ...prior]) form.delete(String(pos));
+  const blocks = new Map(form);
+  for (const pos of prior) blocks.set(String(pos), 'minecraft:obsidian');
+  for (const pos of [target, well]) blocks.set(String(pos), 'minecraft:water');
+  const stance = at(-1, 2, 1);
+  const player = { inWorld: true, dimension: 'minecraft:overworld', health: 20, onGround: true,
+    position: { x: stance[0] + 0.5, y: stance[1], z: stance[2] + 0.5 } };
+  const bucket = { id: 'minecraft:lava_bucket', slot: 1, count: 1 };
+  const ready = new Error('native lava input is aimed at the interrupted cell');
+  let reachedUse = false;
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') {
+      const entries = args.size[0] === 1 ? [[String(args.center), blocks.get(String(args.center))]] : [...blocks];
+      return { cells: entries.filter(([, id]) => id).map(([pos, b]) => {
+        const [x, y, z] = pos.split(',').map(Number);
+        return { x, y, z, b };
+      }) };
+    }
+    if (name === 'get_inventory') return { slots: [bucket], mainHand: bucket };
+    if (name === 'select_slot') return { mainHand: bucket };
+    if (name === 'look') {
+      assert.deepEqual(args.at, at(-1, 0));
+      return {};
+    }
+    assert.equal(name, 'use_item', 'The resumed run must leave every completed and prepared block in place');
+    reachedUse = true;
+    throw ready;
+  };
+  const resume = { layer: 1, column: -1, form: [...form] };
+  await assert.rejects(castPortalOnDryBank(action, site, { resume }), error => error === ready);
+  assert.ok(reachedUse);
+  reachedUse = false;
+  blocks.delete(String(prior[0]));
+  await assert.rejects(castPortalOnDryBank(action, site, { resume }), /saved obsidian/);
+  assert.equal(reachedUse, false);
+});
+
 for (const z of [163.898, 164.1]) {
   test(`a lava warning at z=${z} never produces a forward control pulse`, async () => {
     const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');

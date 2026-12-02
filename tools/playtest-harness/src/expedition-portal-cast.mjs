@@ -72,9 +72,10 @@ export function hasPortalCastingSupplies({ slots }) {
 export async function verifyCastingCampStay(action, uuid, [x, y, z]) {
   const view = await action('get_entities', { type: DOG, radius: 32 });
   const dog = view?.entities?.find(entity => entity.uuid === uuid);
-  assert.ok(dog?.health >= 9 && dog.sitting === true && dog.sleeping === false
+  assert.ok(dog?.sitting === true && dog.sleeping === false
     && Math.floor(dog.pos[1]) === Math.floor(y) && Math.hypot(dog.pos[0] - x, dog.pos[2] - z) <= 1.5,
     'The original Mushroom left his safe casting stay');
+  assert.ok(dog.health >= 9, 'The original Mushroom needs care before casting can continue');
   const floor = dog.pos.map(Math.floor);
   floor[1]--;
   assert.ok(hasDrySupport(await observeBlock(action, floor)), 'Mushroom lost dry footing beside the casting bank');
@@ -192,9 +193,42 @@ async function clearCastingFormBlock(action, form, pos) {
     assert.ok(pick, 'Missing the pickaxe for the casting form');
     if (stock.mainHand?.id !== pick.id) await hold(action, pick.id);
   }
-  assert.equal(await observeBlock(action, pos), item, `Casting form changed at ${pos}`);
+  assert.ok(matchesFormBlock(item, await observeBlock(action, pos)), `Casting form changed at ${pos}`);
   assert.ok((await breakVisible(action, pos))?.broken, `Could not clear the mold at ${pos}`);
   form.delete(String(pos));
+}
+
+function matchesFormBlock(placed, observed) {
+  return placed === observed || placed === 'minecraft:dirt' && observed === 'minecraft:grass_block';
+}
+
+async function loadResumedCastingForm(action, site, at, { layer, column, form }) {
+  assert.ok(Number.isInteger(layer) && FRAME_ROWS[layer]?.includes(column), 'Saved casting cell does not belong to the frame');
+  const [x, y, z] = site.origin;
+  const volume = await action('get_blocks', { center: [x, y + 2, z], size: [19, 13, 19], format: 'json' });
+  assert.ok(volume?.cells && !volume.stats?.unloadedChunks, 'Saved casting mold is outside loaded terrain');
+  const blocks = new Map(volume.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
+  const tracked = new Map(form);
+  const expected = new Set();
+  const current = [at(column, layer), at(column, layer, -1)].map(String);
+  for (let height = 0; height <= layer; height++) {
+    const completed = height < layer ? FRAME_ROWS[height] : FRAME_ROWS[height].slice(0, FRAME_ROWS[height].indexOf(column));
+    const obsidian = new Set(completed.map(across => String(at(across, height))));
+    for (const target of obsidian) assert.equal(blocks.get(target), OBSIDIAN, `Missing saved obsidian at ${target}`);
+    for (let across = -2; across <= 3; across++) {
+      for (const depth of [-2, -1, 0]) {
+        const key = String(at(across, height, depth));
+        if (!obsidian.has(key) && !current.includes(key)) expected.add(key);
+      }
+    }
+    for (let across = -6 + height; across <= 2; across++) expected.add(String(at(across, height, 1)));
+  }
+  assert.equal(tracked.size, expected.size, 'Saved casting form has missing or unknown blocks');
+  for (const key of expected) {
+    const item = tracked.get(key);
+    assert.ok(FORM_MATERIAL.test(item ?? '') && matchesFormBlock(item, blocks.get(key)), `Saved casting form changed at ${key}`);
+  }
+  return tracked;
 }
 
 export async function openCastPortalForm(action, site, form) {
@@ -222,13 +256,13 @@ export async function openCastPortalForm(action, site, form) {
   }
 }
 
-export async function castPortalOnDryBank(action, site, { companionUuid, report = () => {} } = {}) {
+export async function castPortalOnDryBank(action, site, { companionUuid, report = () => {}, resume, onPrepared } = {}) {
   const at = (column, height, row = 0) => portalSiteBlock(site, column, height, row);
   const departure = at(-7, 0, 1);
   const parking = [at(-7, 0, 2), at(-7, 0, 3), at(-7, 0, 4)];
   let stayAt;
   const verifyCampStay = () => companionUuid && verifyCastingCampStay(action, companionUuid, stayAt);
-  const form = new Map();
+  const form = resume ? await loadResumedCastingForm(action, site, at, resume) : new Map();
   let placed = 0;
 
   const safePlayer = () => safeCastingPlayer(action);
@@ -294,26 +328,36 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
     await route([...parking].reverse().concat([departure]));
   }
   for (const [layer, columns] of FRAME_ROWS.entries()) {
+    if (resume && layer < resume.layer) continue;
+    const resumedLayer = layer === resume?.layer;
     // The previous level supports the new layer. Fill the far wall before
     // the sockets and leave the front clear until their floors are in place.
-    for (let column = -2; column <= 3; column++) {
-      await walk(at(Math.max(-1, Math.min(2, column)), layer, 1));
-      for (const row of [-2, -1, 0]) await place(at(column, layer, row));
+    if (!resumedLayer) {
+      for (let column = -2; column <= 3; column++) {
+        await walk(at(Math.max(-1, Math.min(2, column)), layer, 1));
+        for (const row of [-2, -1, 0]) await place(at(column, layer, row));
+      }
+      for (let column = -6 + layer; column <= 2; column++) {
+        const current = at(column, layer, 1);
+        await walk(current);
+        await place(current);
+        assert.ok(await settleOnDryStep(action, at(column, layer + 1, 1), setTimeout, true, 14),
+          `Could not stand above the new casting step at ${current}`);
+      }
     }
-    for (let column = -6 + layer; column <= 2; column++) {
-      const current = at(column, layer, 1);
-      await walk(current);
-      await place(current);
-      assert.ok(await settleOnDryStep(action, at(column, layer + 1, 1), setTimeout, true, 14),
-        `Could not stand above the new casting step at ${current}`);
-    }
-    for (const column of columns) {
+    for (const column of columns.slice(resumedLayer ? columns.indexOf(resume.column) : 0)) {
       const stance = at(column, layer + 1, 1);
       const target = at(column, layer);
       const well = at(column, layer, -1);
-      await walk(stance);
-      await clear(well);
-      await clear(target);
+      if (resumedLayer && column === resume.column) {
+        const player = await safePlayer();
+        if (!sameCell(feet(player), stance) || !player.onGround) await route([departure, ...climb(layer), stance]);
+      } else {
+        await walk(stance);
+        await clear(well);
+        await clear(target);
+      }
+      if (onPrepared) await onPrepared({ layer, column, form: [...form] });
       const sources = new Map(site.sources.map(source => [String(source.pos), source]));
       let intake;
       const guardedAction = async (name, args) => {
@@ -333,8 +377,12 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
           await route(intake.path);
         },
         toTarget: async () => {
-          await route([...intake.path].reverse());
-          await route([...climb(layer), stance]);
+          if (intake) {
+            await route([...intake.path].reverse());
+            await route([...climb(layer), stance]);
+          } else {
+            await walk(stance);
+          }
         },
       });
       await waitForBlock(action, well, 'minecraft:air');
