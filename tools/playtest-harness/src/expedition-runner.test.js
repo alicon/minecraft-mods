@@ -548,6 +548,8 @@ test('field recovery changes an exhausted tactic and preserves the same world cl
   assert.equal(next.fieldRecovery.attempts, 2);
   assert.deepEqual(next.fieldRecovery.lastSight, [8.4, 62, 11.2]);
   assert.deepEqual(next.fieldRecovery.failedZones, [[-13, 63, 42], [33, 63, -42]]);
+  assert.equal(retoolOverworldCheckpoint(new Error('Sheep search ended before earning three matching wool blocks'),
+    next, player).fieldRecovery.attempts, 3);
   assert.equal(retoolOverworldCheckpoint(new ExpeditionOwnerDeath('Died'), checkpoint, player), null);
   assert.equal(retoolOverworldCheckpoint(new Error('The launcher no longer owns this expedition'), checkpoint, player), null);
   assert.equal(retoolOverworldCheckpoint(new ExpeditionStall('A Nether route failed'), checkpoint,
