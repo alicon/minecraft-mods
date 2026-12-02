@@ -376,6 +376,37 @@ test('a restored portal runner returns to its seated dog before scouting', async
   assert.deepEqual(uses, [original.id]);
 });
 
+test('portal scouting descends through a checked canopy layer before resuming the search', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const canopy = [0, 68, 6];
+  const ground = [{ x: 0, y: 68, z: 6, b: 'minecraft:oak_leaves' },
+    { x: 0, y: 67, z: 6, b: 'minecraft:oak_leaves' }];
+  const frame = portalCells('x').map(cell => ({ ...cell, y: cell.y + 68, z: cell.z + 3 }));
+  let y = 69;
+  const cuts = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, dimension: OVERWORLD, position: { x: 0.699999988, y, z: 6.699999988 },
+          onGround: true, health: 20, gameTime: 85000, timeOfDay: 1000 };
+      case 'get_entities':
+        return { entities: [{ uuid: 'original', pos: [0.8, y, 6.5], distance: 0.3, health: 12 }] };
+      case 'get_inventory': return { slots: [{ id: 'minecraft:flint_and_steel', count: 1 }] };
+      case 'get_blocks': return { cells: y === 69 ? ground : frame };
+      case 'break_block':
+        assert.deepEqual(args.pos, canopy);
+        cuts.push(args.pos);
+        y = 68;
+        return { broken: true };
+      default: assert.fail('Leave the observed canopy before continuing: ' + name);
+    }
+  };
+  const portal = await prepareNetherPortal(action, () => assert.fail('Already carrying ignition'), undefined,
+    { companionUuid: 'original' });
+  assert.deepEqual(cuts, [canopy]);
+  assert.equal(portal.lighter, 'minecraft:flint_and_steel');
+});
+
 for (const support of ['minecraft:stone', 'minecraft:water', undefined]) {
   test(`ruin scent follows Mushroom only when the observed lead is dry (${support ?? 'unknown'})`, async () => {
     const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');

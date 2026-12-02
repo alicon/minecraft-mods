@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import {
-  buildingSpotsWithGroundCover, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
+  buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
   scoutingStairExit, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
@@ -571,6 +571,39 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps) {
     return false;
   }
   return true;
+}
+
+export async function descendExpeditionCanopy(action, player, {
+  starterRecovery = false, visited, toward, rejected, maxDrop = Infinity,
+} = {}) {
+  if (!player?.inWorld || !player.onGround || player.health < 8 || player.inWater) return null;
+  if (starterRecovery && (player.health < 20 || player.timeOfDay >= 11500
+      || player.threats?.some(threat => threat.distance <= 12))) return null;
+  const start = feet(player);
+  const [x, y, z] = start;
+  const column = await action('get_blocks', { center: [x, y - (starterRecovery ? 3 : 2), z],
+    size: [1, starterRecovery ? 11 : 7, 1], format: 'json' });
+  const landing = canopyLanding(column?.cells ?? [], start, player.health, { starterRecovery });
+  if (!landing) {
+    return starterRecovery && await stepOffStarterCanopy(action, player, visited, toward, rejected)
+      ? action('observe') : null;
+  }
+  if (y - landing[1] > maxDrop) return null;
+  // The player is wider than a point. Center over the checked column so
+  // the edge of a neighboring leaf does not catch the fall.
+  for (let adjustment = 0; adjustment < 4; adjustment++) {
+    const dx = x + 0.5 - player.position.x;
+    const dz = z + 0.5 - player.position.z;
+    // A 0.6-block-wide player still fits in this column at a 0.2-block offset.
+    if (Math.max(Math.abs(dx), Math.abs(dz)) <= 0.2) {
+      const removed = await action('break_block', { pos: [x, y - 1, z], maxTicks: 100 });
+      return removed?.broken && await settleOnDryStep(action, landing) ? action('observe') : null;
+    }
+    await action('move', { forward: true, sneak: true, ticks: 3, yaw: Math.atan2(-dx, dz) * 180 / Math.PI });
+    player = await action('observe');
+    if (!player?.onGround || String(feet(player)) !== String(start)) return null;
+  }
+  return null;
 }
 
 export async function stepOffStarterCanopy(action, player, visited, toward, rejectedSteps) {

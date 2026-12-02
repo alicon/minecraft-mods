@@ -7,13 +7,14 @@ import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
-  ensurePlanks, hold, ironOreAlreadyEarned, joinCompanionOnForagingFooting, lookAlongWalk, packCampChestMeals, packRecoveryMeal,
+  descendExpeditionCanopy, ensurePlanks, hold, ironOreAlreadyEarned, joinCompanionOnForagingFooting, lookAlongWalk,
+  packCampChestMeals, packRecoveryMeal,
   placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, quarryMealNeedsCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
-  settleOnDryStep, sleepNearby, stepOffStarterCanopy, stepOut, stockQuarryProvisions, timberScoutingRecovery,
+  settleOnDryStep, sleepNearby, stepOut, stockQuarryProvisions, timberScoutingRecovery,
   usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
-import { canopyLanding, configureExploration, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
+import { configureExploration, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import {
   CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, END_SAVE_PHASES, ExpeditionOwnerDeath, ExpeditionStall,
   isRewindableFailure, readExpeditionDeath,
@@ -313,35 +314,7 @@ async function craft(item, count) {
   await narrate('Action', `Crafted ${result.crafted} × ${item.split(':').at(-1).replaceAll('_', ' ')}.`);
 }
 
-async function descendFromCanopy(player, { starterRecovery = false, visited, toward, rejected } = {}) {
-  if (!player?.inWorld || !player.onGround || player.health < 8 || player.inWater) return null;
-  if (starterRecovery && (player.health < 20 || player.timeOfDay >= 11500
-      || player.threats?.some(threat => threat.distance <= 12))) return null;
-  const feet = [player.position.x, player.position.y, player.position.z].map(Math.floor);
-  const [x, y, z] = feet;
-  const column = await action('get_blocks', { center: [x, y - (starterRecovery ? 3 : 2), z],
-    size: [1, starterRecovery ? 11 : 7, 1], format: 'json' });
-  const landing = canopyLanding(column?.cells ?? [], feet, player.health, { starterRecovery });
-  if (!landing) {
-    return starterRecovery && await stepOffStarterCanopy(action, player, visited, toward, rejected)
-      ? action('observe') : null;
-  }
-  // The player is wider than a point. Center over the checked column so
-  // the edge of a neighboring leaf does not catch the fall.
-  for (let adjustment = 0; adjustment < 4; adjustment++) {
-    const dx = x + 0.5 - player.position.x;
-    const dz = z + 0.5 - player.position.z;
-    if (Math.max(Math.abs(dx), Math.abs(dz)) <= 0.16) {
-      const removed = await action('break_block', { pos: [x, y - 1, z], maxTicks: 100 });
-      return removed?.broken && await settleOnDryStep(action, landing) ? action('observe') : null;
-    }
-    await action('move', { forward: true, sneak: true, ticks: 3, yaw: Math.atan2(-dx, dz) * 180 / Math.PI });
-    player = await action('observe');
-    if (!player?.onGround || !feet.every((value, axis) =>
-      value === Math.floor([player.position.x, player.position.y, player.position.z][axis]))) return null;
-  }
-  return null;
-}
+const descendFromCanopy = (player, options) => descendExpeditionCanopy(action, player, options);
 
 function nearbyTrunk(matches, position, rejectedTrunks) {
   const trunks = [];

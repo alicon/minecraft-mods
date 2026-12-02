@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
-import { breakVisible, companionWaterAtFeet, cutScoutingFoothold, dogMealCount, feedAdoptedDog, forageExpeditionMeal,
+import { breakVisible, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, feedAdoptedDog, forageExpeditionMeal,
   joinCompanionOnForagingFooting, mineVisible, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepOnOverworldRoute, stepOut, usablePortalPickaxe, waitForForagingCompanion } from './expedition-home.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
@@ -269,6 +269,14 @@ export async function prepareNetherPortal(action, craft, camp, {
     }
     const budget = count(stock, OBSIDIAN);
     const area = await action('get_blocks', { center: here, size: [19, 13, 19], format: 'json' });
+    if (player.onGround && !player.inWater && !player.onFire && player.health >= 14
+        && !player.threats?.some(threat => threat.distance <= 12)
+        && !area.stats?.unloadedChunks && area.cells.some(({ x, y, z, b }) =>
+          x === here[0] && y === here[1] - 1 && z === here[2] && /_(?:leaves|log)$/.test(b))
+        && await descendExpeditionCanopy(action, player, { maxDrop: 3 })) {
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_left_canopy', from: here }));
+      continue;
+    }
     const frame = findPortalFrame(area.cells, player.position, budget, {
       allowClearable: Boolean(usablePortalPickaxe(stock)),
     });
