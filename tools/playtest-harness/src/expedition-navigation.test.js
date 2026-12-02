@@ -8624,3 +8624,33 @@ test('a restored quarry reclaims its nearby placed furnace before rebuilding too
   };
   assert.equal(await recoverNearbyQuarryFurnace(action), true);
 });
+
+test('a field recovery holds a breathing surface bearing beyond the ordinary swim window', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const bank = 240;
+  const terrain = Array.from({ length: bank }, (_, x) => cell(x, 62, 0, 'water'))
+    .concat(cell(bank, 62, 0, 'dirt'), cell(bank + 1, 62, 0, 'dirt'));
+  let x = 0.5;
+  let pulses = 0;
+  let largeViews = 0;
+  const observe = () => ({ inWorld: true, health: 16, onGround: x >= bank, inWater: x < bank, air: 300,
+    position: { x, y: x < bank ? 62.45 : 63, z: 0.5 } });
+  const action = async (name, args) => {
+    if (name === 'observe') return observe();
+    if (name === 'get_blocks') {
+      if (args.size[0] > 35) largeViews++;
+      return { cells: terrain.filter(({ x, y, z }) => [x, y, z].every((value, index) =>
+        Math.abs(value - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+    }
+    assert.equal(name, 'move');
+    assert.equal(args.yaw, -90);
+    assert.equal(args.jump, true);
+    assert.equal(args.forward, true);
+    x += 3;
+    pulses++;
+    return {};
+  };
+  assert.equal(await swimToDryGround(action, observe(), false, undefined, { openWaterYaw: -90 }), true);
+  assert.ok(pulses > 48);
+  assert.ok(largeViews > 4);
+});

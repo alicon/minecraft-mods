@@ -595,3 +595,41 @@ test('exactTargets retries can rejoin the direct corridor beyond a failed crossi
     configureExploration(null);
   }
 });
+
+test('field recovery changes an exhausted tactic and preserves the same world clues across retries', async () => {
+  const { ExpeditionOwnerDeath, ExpeditionStall, retoolOverworldCheckpoint } = await import('./expedition-checkpoint.mjs');
+  const checkpoint = { owner: 'Survival', bridgeFingerprint: 'bridge', stage: 'expedition',
+    phase: 'iron', camp: { bed: [7, 64, 10] }, dog: 'original', quarry: [[8, 62, 11]] };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', gameTime: 2_000,
+    position: { x: -12.2, y: 63, z: 42.9 } };
+  const first = retoolOverworldCheckpoint(new ExpeditionStall('Could not reach Mushroom'), checkpoint, player, [8.4, 62, 11.2]);
+  assert.equal(first.phase, 'starter');
+  assert.equal(first.owner, checkpoint.owner);
+  assert.equal(first.dog, checkpoint.dog);
+  assert.equal(first.quarry, undefined);
+  assert.deepEqual(first.fieldRecovery.previousCamp, checkpoint.camp.bed);
+  assert.deepEqual(first.fieldRecovery.failedZones, [[-13, 63, 42]]);
+  const next = retoolOverworldCheckpoint(new Error('Could not collect a reachable log for more planks'),
+    first, { ...player, position: { x: 33, y: 63, z: -42 } });
+  assert.equal(next.fieldRecovery.attempts, 2);
+  assert.deepEqual(next.fieldRecovery.lastSight, [8.4, 62, 11.2]);
+  assert.deepEqual(next.fieldRecovery.failedZones, [[-13, 63, 42], [33, 63, -42]]);
+  assert.equal(retoolOverworldCheckpoint(new Error('Sheep search ended before earning three matching wool blocks'),
+    next, player).fieldRecovery.attempts, 3);
+  assert.equal(retoolOverworldCheckpoint(new ExpeditionOwnerDeath('Died'), checkpoint, player), null);
+  assert.equal(retoolOverworldCheckpoint(new Error('The launcher no longer owns this expedition'), checkpoint, player), null);
+  assert.equal(retoolOverworldCheckpoint(new ExpeditionStall('Could not reach Mushroom'),
+    { ...checkpoint, portalCasting: { prepared: { layer: 2 } } }, player), null);
+  assert.equal(retoolOverworldCheckpoint(new ExpeditionStall('A Nether route failed'), checkpoint,
+    { ...player, dimension: 'minecraft:the_nether' }), null);
+});
+
+test('a new search keeps the last observed position of the original dog only', async () => {
+  const { lastCompanionSighting } = await import('./expedition-eye-route.mjs');
+  const observation = (uuid, pos, health = 10) => JSON.stringify({
+    action: 'get_entities', observation: { entities: [{ uuid, pos, health }] },
+  });
+  const trace = [observation('original', [1, 62, 5]), observation('original', [2, 62, 6]),
+    observation('other', [7, 62, 8]), observation('original', [3, 62, 7], 0)].join('\n')+'\n';
+  assert.deepEqual(lastCompanionSighting(trace, 'original'), [2, 62, 6]);
+});
