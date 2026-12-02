@@ -47,6 +47,7 @@ async function interact(actor, pet, item, count = 1, raycast = false) {
   let firstHit;
   let missed = 0;
   let sideSteps = 0;
+  let bearing;
   for (let tick = 0; tick < 40; tick++) {
     const target = pet.location;
     actor.lookAtLocation({ ...target, y: target.y + 0.23 });
@@ -62,8 +63,12 @@ async function interact(actor, pet, item, count = 1, raycast = false) {
         const dz = target.z - from.z;
         const length = Math.hypot(dx, dz);
         if (length > 0.25) {
-          const offset = sideSteps++ === 1 ? -2 : 1.4;
-          actor.moveToLocation({ x: from.x - dz * offset / length, y: from.y, z: from.z + dx * offset / length });
+          bearing ??= { x: dx / length, z: dz / length };
+          const step = sideSteps++;
+          const offset = [1.8, 1.0, -1.1][step];
+          const ahead = [0.65, -1.5, -1.35][step];
+          actor.moveToLocation({ x: target.x - (bearing.x * ahead + bearing.z * offset),
+            y: from.y, z: target.z - (bearing.z * ahead - bearing.x * offset) });
           await pause(12);
           actor.stopMoving();
         }
