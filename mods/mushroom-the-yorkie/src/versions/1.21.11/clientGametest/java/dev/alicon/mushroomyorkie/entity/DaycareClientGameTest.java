@@ -221,7 +221,7 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 		String readyFile = System.getenv("MUSHROOM_DAYCARE_SERVER_READY");
 		if (readyFile != null) {
 			System.out.println("Daycare owner client is waiting for the disposable server");
-			long deadline = System.nanoTime() + Duration.ofSeconds(240).toNanos();
+			long deadline = System.nanoTime() + Duration.ofMinutes(10).toNanos();
 			while (!Files.isRegularFile(Path.of(readyFile))) {
 				if (System.nanoTime() >= deadline) {
 					throw new IllegalStateException("The disposable daycare server did not become ready");

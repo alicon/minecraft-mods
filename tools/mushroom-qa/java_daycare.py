@@ -55,7 +55,7 @@ def log_text(path):
 
 
 def start_client(checkout, log, env, lease, owner=False):
-    command = ['./gradlew', '--no-daemon', '--offline', TASK, f'-Ptarget_minecraft_version={VERSION}',
+    command = ['./gradlew', '--no-daemon', '--offline', '--max-workers=2', TASK, f'-Ptarget_minecraft_version={VERSION}',
                '-Pclient_game_tests']
     if owner:
         command.append('-Pyorkie_daycare_owner_test')
@@ -81,12 +81,15 @@ def terminate(process):
 def run_clients(root, config, lease):
     env = dict(os.environ, JAVA_HOME=config['java_home'], MUSHROOM_DAYCARE_ACTIVE_OWNER='1',
                MUSHROOM_DAYCARE_GUEST_REJOIN='1', MUSHROOM_DAYCARE_SOAK_SECONDS='0')
+    # Two rendered clients and the integrated dedicated server share the host
+    # with the normal QA fleet. Let each JVM size its pools for that allocation.
+    env['JAVA_TOOL_OPTIONS'] = (env.get('JAVA_TOOL_OPTIONS', '') + ' -XX:ActiveProcessorCount=4').strip()
     guest_log, owner_log = root / 'guest.log', root / 'owner.log'
     children = []
     guest = owner = None
     deadline = time.monotonic() + RUNTIME_SECONDS
-    def ready(process, log, marker):
-        while process.poll() is None and time.monotonic() < deadline:
+    def ready(process, log, marker, peer=None):
+        while process.poll() is None and (peer is None or peer.poll() is None) and time.monotonic() < deadline:
             if marker in log_text(log):
                 return True
             time.sleep(0.5)
@@ -101,8 +104,10 @@ def run_clients(root, config, lease):
             return 'blocked', 'The owner client did not become ready to join the disposable server.', {}
         guest = start_client(config['guest_checkout'], guest_log, env, lease)
         children.append(guest)
-        if not ready(guest, guest_log, READY):
-            return 'blocked', 'The guest client did not start the disposable Java server.', {}
+        if not ready(guest, guest_log, READY, peer=owner):
+            return 'blocked', 'The owner or guest stopped before the disposable server was ready.', {
+                'failure_kind': 'client or fixture',
+            }
         ready_signal.touch(exist_ok=False)
         guest.wait(timeout=max(0.01, deadline - time.monotonic()))
         if guest.returncode:
