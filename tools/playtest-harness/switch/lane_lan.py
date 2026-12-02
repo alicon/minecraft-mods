@@ -426,15 +426,29 @@ def wait_for_dog(runner, state, side, target_reached, sample):
     )
 
 
+def causeway_heading_ready(state):
+    return abs(state["rotation"]["y"] + 90) <= 4
+
+
 def starting_bank(state):
     position = state["position"]
-    if (abs(position["z"] - 268.5) > .75 or abs(state["rotation"]["y"] + 90) > 4
+    if (abs(position["z"] - 268.5) > .75 or not causeway_heading_ready(state)
             or not state["dog"] or not state["playerDry"] or not state["dogDry"]):
         raise Blocked("The LAN fixture did not stage the reviewed dry path and companion")
     for side, x in (("west", 15.5), ("east", 29.53)):
         if abs(position["x"] - x) <= .75:
             return side
     raise Blocked(f"The LAN fixture started outside its known banks at {position}")
+
+
+def sample_causeway_start(sample):
+    state = sample()
+    # The first sample can precede the fixture's deferred turn toward the span.
+    for _ in range(3):
+        if causeway_heading_ready(state):
+            break
+        state = sample(state["tick"])
+    return state, starting_bank(state)
 
 
 def verify_causeway(runner, check_pause):
@@ -446,8 +460,7 @@ def verify_causeway(runner, check_pause):
         with leave_owned(runner):
             runner.record("companion-lan-hud", joined)
             sample = lan_state_sampler(runner, check_pause, log)
-            state = sample()
-            beginning = starting_bank(state)
+            state, beginning = sample_causeway_start(sample)
             dog = state["dog"]
             assert_safe(state, dog)
             runner.report.update(starting_bank=beginning, original_dog=dog)

@@ -13,8 +13,8 @@ from PIL import Image, ImageDraw
 
 from lane_companion import aim_at_mushroom, check_feed, mushroom_angles, use_on_mushroom, verify_companion, verify_stay, walk
 from lane_lan import (GameplayLanDisconnect, ServiceNotReady, StalledLanJoin, advertised_proxy, await_log,
-                      companion_state, discovery_status, focused_causeway, join_companion_world, joined_lan, lan_state_sampler,
-                      starting_bank)
+                      companion_state, discovery_status, focused_causeway, join_companion_world, joined_lan,
+                      lan_state_sampler, sample_causeway_start, starting_bank)
 from lane_recovery import (
     RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
     launch_minecraft, native_relaunch, resume_relaunch, select_previous_profile,
@@ -1300,6 +1300,19 @@ for item in sys.stdin:
         state["position"]["x"] = 250
         with self.assertRaisesRegex(Blocked, "outside its known banks"):
             starting_bank(state)
+
+    def test_causeway_waits_for_the_deferred_fixture_heading(self):
+        initial = {"tick": 8901, "position": {"x": 15.5, "z": 268.5}, "rotation": {"y": 0},
+                   "dog": "-8589934590", "playerDry": True, "dogDry": True}
+        aligned = {**initial, "tick": 8911, "rotation": {"y": -90}}
+        sample = Mock(side_effect=[initial, aligned])
+        self.assertEqual(sample_causeway_start(sample), (aligned, "west"))
+        self.assertEqual(sample.call_args_list, [call(), call(8901)])
+
+        sample = Mock(side_effect=[{**initial, "tick": tick} for tick in (8901, 8911, 8921, 8931)])
+        with self.assertRaisesRegex(Blocked, "did not stage the reviewed dry path"):
+            sample_causeway_start(sample)
+        self.assertEqual(sample.call_args_list, [call(), call(8901), call(8911), call(8921)])
 
     def test_lan_server_only_accepts_the_scheduler_run_id_shape(self):
         script = Path(__file__).with_name("lane_server.sh")
