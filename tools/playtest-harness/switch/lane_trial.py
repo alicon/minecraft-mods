@@ -203,13 +203,48 @@ def classify_rescue(stage, request, result):
     return 'unverified'
 
 
-def retry_rescue_setup(request_dir, request, result):
+def rescue_use_unchanged(log, result):
+    marker = 'MUSHROOM_SWITCH_COMPANION_STATE '
+    fields = ('owner', 'dog', 'held', 'food', 'dogHealth', 'sitting', 'interactions')
+    try:
+        before = result['before']
+        retry_tick = result['companion_use_retries'][-1]['reaimed_tick']
+        if (before['dog'] != result['original_dog'] or before['interactions'] != 0
+                or retry_tick <= before['tick']):
+            return False
+        observed_retry = False
+        with log.open(errors='replace') as lines:
+            for line in lines:
+                _, found, payload = line.partition(marker)
+                if not found:
+                    continue
+                state = json.loads(payload)
+                if state['tick'] < before['tick']:
+                    continue
+                if (state['scenario'] != 'rescue' or state['seed'] != result['variation_seed']
+                        or any(state[key] != before[key] for key in fields)):
+                    return False
+                observed_retry |= state['tick'] > retry_tick
+        return observed_retry
+    except (IndexError, KeyError, OSError, TypeError, ValueError):
+        return False
+
+
+def retry_rescue_setup(request_dir, request, result, evidence_root=None):
     interrupted = request_dir.with_name(request_dir.name + '-setup-retry')
     if (interrupted.exists() or result.get('run') != request['run']
             or result.get('variation_seed') != request['seed'] or result.get('status') != 'blocked'
-            or result.get('reason') != 'The controller could not aim at the original Mushroom.'
             or result.get('disposable') is not True or result.get('after')
             or result.get('save_and_quit_verified') is not True or result.get('server_stop_verified') is not True):
+        return False
+    reason = result.get('reason')
+    if reason == 'The server did not receive the controller Use on Mushroom.':
+        run = request['run']
+        if (evidence_root is None
+                or not re.fullmatch(r'supervised-companion-rescue-[0-9]{8}T[0-9]{12}Z-s[0-9]{1,9}', run)
+                or not rescue_use_unchanged(evidence_root / run / 'bds.log', result)):
+            return False
+    elif reason != 'The controller could not aim at the original Mushroom.':
         return False
     request_dir.rename(interrupted)
     return True
@@ -270,7 +305,18 @@ def discover_rescue(runtime, root):
     same_fixture = [item for item in prior if item.get('pin') == pinned]
     if len(same_fixture) >= 3 or any(item.get('state') in ('queued', 'running') for item in same_fixture):
         return
-    for report_path in sorted(evidence.glob('supervised-companion-rescue-*/lane-result.json'), reverse=True)[:30]:
+    receipts = sorted(evidence.glob('supervised-companion-rescue-*/lane-result.json'), reverse=True)[:30]
+    source_run = active.get('source_run', '')
+    old_pin = active.get('pin', {})
+    if (active.get('state') == 'promoted'
+            and all(old_pin.get(key) == pinned[key] for key in ('client', 'fixture_sha256', 'addon_sha256'))
+            and re.fullmatch(r'supervised-companion-rescue-[0-9]{8}T[0-9]{12}Z(?:-s[0-9]{1,9})?', source_run)):
+        # A verifier update invalidates the selected release, but the
+        # original late-pickup evidence can seed a fresh native comparison.
+        previous_receipt = evidence / source_run / 'lane-result.json'
+        if previous_receipt not in receipts:
+            receipts.append(previous_receipt)
+    for report_path in receipts:
         result = read(report_path)
         seed = result.get('variation_seed')
         if (result.get('status') != 'blocked' or result.get('reason') != RESCUE_TIMEOUT or not rescue_seed(seed)
@@ -309,6 +355,8 @@ def tick(home):
         return
     root = runtime / 'native-comparisons'
     discover_rescue(runtime, root)
+    evidence_dir = read(runtime / 'config.json').get('evidence')
+    evidence_root = Path(evidence_dir) if isinstance(evidence_dir, str) else None
     for plan_path in sorted(root.glob('*/comparison.json')):
         plan = read(plan_path)
         ident = plan_path.parent.name
@@ -339,7 +387,7 @@ def tick(home):
             evidence = packet.get('native', {})
             verdict = classify(stage, request, evidence) if packet.get('request') == request else 'unverified'
             if (recipe == RESCUE_RECIPE and verdict == 'unverified' and packet.get('request') == request
-                    and retry_rescue_setup(request_dir, request, evidence)):
+                    and retry_rescue_setup(request_dir, request, evidence, evidence_root)):
                 break
             stages[stage] = {'verdict': verdict, 'run': request['run'], 'reason': evidence.get('reason', ''),
                              **({'seed': request['seed']} if recipe == RESCUE_RECIPE else {})}

@@ -1,4 +1,5 @@
 from copy import deepcopy
+import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -213,6 +214,38 @@ class SwitchComparisonTest(unittest.TestCase):
         self.assertEqual(runner.report['movement_checks'], [{'before': start['position'], 'after': pickup['position'],
                                                              'tick': pickup['tick']}])
 
+    def test_changed_verifier_requalifies_the_promoted_rescue_from_its_archived_receipt(self):
+        self.plan.unlink()
+        self.config['scenarios'].append({
+            **self.config['scenarios'][0], 'id': 'companion-rescue', 'kind': 'companion', 'companion_case': 'rescue',
+        })
+        trial.write(self.runtime / 'config.json', self.config)
+        previous_pin = trial.pin(self.config, self.source, trial.RESCUE_RECIPE)
+        run = 'supervised-companion-rescue-20261202T104748708011Z-s82509'
+        evidence = Path(self.config['evidence'])
+        source = evidence / run
+        result = self.rescue_result({'run': run, 'seed': 82509, 'stage': 'baseline', 'pin': previous_pin},
+                                    passed=False)
+        trial.write(source / 'lane-result.json', result)
+        (source / 'bds.log').write_text('MUSHROOM_SWITCH_COMPANION_STATE '
+                                      '{"scenario":"rescue","seed":82509,"dog":"original","owner":"player",'
+                                      '"supplies":true,"tick":85}\n')
+        for second in range(31):
+            trial.write(evidence / f'supervised-companion-rescue-20261202T1100{second:02d}000000Z/lane-result.json',
+                        {'status': 'passed'})
+        trial.write(trial.release_path(self.runtime), {
+            'state': 'promoted', 'recipe': trial.RESCUE_RECIPE, 'pin': previous_pin, 'source_run': run,
+            'settle_ticks': trial.SETTLE_TICKS,
+        })
+        (self.source / 'lane_lan.py').write_text('# updated verifier\n')
+        current_pin = trial.pin(self.config, self.source, trial.RESCUE_RECIPE)
+        trial.tick(self.home)
+        _, request = trial.pending(self.runtime)
+        self.assertEqual((request['pin'], request['stage'], request['seed']), (current_pin, 'baseline', 82509))
+        self.assertNotEqual(request['pin'], previous_pin)
+        case = self.config['scenarios'][-1]
+        self.assertEqual(trial.select_rescue_policy(self.config, case, self.runtime, self.source), case)
+
     def test_aiming_interruption_retries_without_counting_as_a_rescue_baseline(self):
         stage = self.plan.parent / 'baseline'
         stage.mkdir()
@@ -224,6 +257,57 @@ class SwitchComparisonTest(unittest.TestCase):
         self.assertTrue(stage.with_name('baseline-setup-retry').is_dir())
         stage.mkdir()
         self.assertFalse(trial.retry_rescue_setup(stage, request, result))
+
+    def test_clean_unacknowledged_feeding_setup_retries_only_once(self):
+        self.config['scenarios'].append({
+            **self.config['scenarios'][0], 'id': 'companion-rescue', 'kind': 'companion', 'companion_case': 'rescue',
+        })
+        trial.write(self.runtime / 'config.json', self.config)
+        pin = trial.pin(self.config, self.source, trial.RESCUE_RECIPE)
+        trial.write(self.plan, {'id': 'trial-178', 'recipe': trial.RESCUE_RECIPE, 'state': 'running',
+                                'seed': 82509, 'pin': pin})
+        trial.tick(self.home)
+        directory, request = trial.pending(self.runtime)
+        baseline = self.rescue_result(request, passed=False)
+        trial.write(directory / 'result.json', {'request': request, 'native': baseline})
+        trial.tick(self.home)
+        directory, request = trial.pending(self.runtime)
+        self.assertEqual(request['stage'], 'candidate')
+
+        before = {'scenario': 'rescue', 'seed': 82509, 'tick': 8761, 'owner': 'player',
+                  'dog': 'original', 'held': 'minecraft:cooked_beef', 'food': 2,
+                  'dogHealth': 6, 'sitting': False, 'interactions': 0}
+        result = {
+            'run': request['run'], 'variation_seed': 82509, 'disposable': True, 'status': 'blocked',
+            'reason': 'The server did not receive the controller Use on Mushroom.',
+            'save_and_quit_verified': True, 'server_stop_verified': True, 'original_dog': 'original',
+            'before': before, 'companion_use_retries': [{'reaimed_tick': 9006}],
+        }
+        root = Path(self.config['evidence'])
+        log = root / request['run'] / 'bds.log'
+        log.parent.mkdir(parents=True)
+        prefix = 'MUSHROOM_SWITCH_COMPANION_STATE '
+        log.write_text(prefix + json.dumps(before) + '\n')
+        self.assertFalse(trial.rescue_use_unchanged(log, result))
+        log.write_text(prefix + json.dumps({**before, 'tick': 9100, 'food': 1}) + '\n')
+        self.assertFalse(trial.rescue_use_unchanged(log, result))
+        log.write_text(prefix + json.dumps({**before, 'tick': 9100}) + '\n')
+
+        trial.write(directory / 'result.json', {'request': request, 'native': result})
+        trial.tick(self.home)
+        archived = directory.with_name('candidate-setup-retry') / 'result.json'
+        self.assertEqual(trial.read(archived)['native'], result)
+        self.assertEqual(trial.read(self.plan)['state'], 'running')
+        trial.tick(self.home)
+        retry_directory, retry = trial.pending(self.runtime)
+        self.assertEqual((retry['stage'], retry['seed'], retry['pin']), ('candidate', 82509, pin))
+        self.assertNotEqual(retry['run'], request['run'])
+        retry_log = root / retry['run'] / 'bds.log'
+        retry_log.parent.mkdir()
+        retry_log.write_text(log.read_text())
+        trial.write(retry_directory / 'result.json', {'request': retry, 'native': {**result, 'run': retry['run']}})
+        trial.tick(self.home)
+        self.assertEqual(trial.read(self.plan)['state'], 'withheld')
 
     @patch('lane_supervisor.lane_trial.execute', return_value={'status': 'passed', 'reason': 'done'})
     @patch('lane_supervisor.rig_lock')
