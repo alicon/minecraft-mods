@@ -86,7 +86,7 @@ const WOOL_DYES = {
   light_gray: ['minecraft:oxeye_daisy', 'minecraft:azure_bluet', 'minecraft:white_tulip'],
 };
 
-function isBedtime(player) {
+export function isBedtime(player) {
   return player?.dimension === 'minecraft:overworld' && player.timeOfDay >= 12_542 && player.timeOfDay < 23_460;
 }
 

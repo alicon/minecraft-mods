@@ -294,6 +294,22 @@ test('a bounded ruin scout returns to the iron route if the ruin cannot be repai
   assert.ok(surveys > 1);
 });
 
+test('a saved partial portal checks its own lava bank before the ordinary scout can move', async () => {
+  const { prepareNetherPortal } = await import('./expedition-nether.mjs');
+  const casting = { site: { origin: [63,70,46], front: [1,0] }, prepared: { remaining: 4 } };
+  let surveyed = false;
+  const action = async (name, args) => {
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:flint_and_steel', count: 1 }] };
+    assert.equal(name, 'get_blocks', 'A saved partial portal must be checked before any scout controls');
+    assert.deepEqual(args.center, [63,72,46]);
+    surveyed = true;
+    return { cells: [], origin: [47,66,30], size: [33,13,33] };
+  };
+  await assert.rejects(prepareNetherPortal(action, () => assert.fail('Already carrying ignition'), {}, { casting }),
+    /enough lava routes for the saved portal mold/);
+  assert.ok(surveyed);
+});
+
 test('portal scouting uses a remembered bearing when no structure is visible', async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const sawMove = new Error('Reached the first step along the remembered bearing');

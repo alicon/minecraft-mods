@@ -158,11 +158,24 @@ async function safeCastingPlayer(action) {
 export async function walkToCastingTile(action, tile) {
   const player = await safeCastingPlayer(action);
   if (sameCell(feet(player), tile) && player.onGround) return;
-  const result = await action('go_to', { pos: tile, stopDistance: 0.3, maxTicks: 50 });
+  const walk = () => action('go_to', { pos: tile, stopDistance: 0.3, maxTicks: 50 });
+  let result = await walk();
   // A lava warning can arrive after the player has reached the dry tile.
   // Confirm footing without the usual settlement nudge at a drop.
   const inspect = name => name === 'observe' ? safeCastingPlayer(action) : undefined;
   if (await settleOnDryStep(inspect, tile, setTimeout, true, 14)) return;
+  const blocked = result?.reason?.match(/blocked by (minecraft:\w+_leaves) at (-?\d+),(-?\d+),(-?\d+) \(head\)/);
+  if (blocked) {
+    const leaf = blocked.slice(2).map(Number);
+    const [x, y, z] = tile;
+    const current = await safeCastingPlayer(action);
+    if (current.onGround && feet(current)[1] === y + 1 && sameCell(leaf, [x, y + 2, z])
+        && await observeBlock(action, leaf) === blocked[1] && (await breakVisible(action, leaf))?.broken) {
+      await safeCastingPlayer(action);
+      result = await walk();
+      if (await settleOnDryStep(inspect, tile, setTimeout, true, 14)) return;
+    }
+  }
   throw new Error(`Could not settle on the dry casting route at ${tile}: ${result?.reason ?? 'unsupported footing'}`);
 }
 
@@ -357,7 +370,15 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
         await clear(well);
         await clear(target);
       }
-      if (onPrepared) await onPrepared({ layer, column, form: [...form] });
+      if (onPrepared) {
+        const completed = FRAME_ROWS.slice(0, layer).reduce((sum, row) => sum + row.length, 0) + columns.indexOf(column);
+        await onPrepared({ layer, column, form: [...form], remaining: FRAME_CELLS - completed }, async operation => {
+          const stairs = climb(layer);
+          await route([...stairs].reverse().concat([departure]));
+          await operation();
+          await route([...stairs, stance]);
+        });
+      }
       const sources = new Map(site.sources.map(source => [String(source.pos), source]));
       let intake;
       const guardedAction = async (name, args) => {

@@ -7,7 +7,7 @@ import { breakVisible, companionWaterAtFeet, cutScoutingFoothold, descendExpedit
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
 import { castPortalOnDryBank, hasPortalCastingSupplies } from './expedition-portal-cast.mjs';
-import { findPortalCastingSite } from './expedition-portal-site.mjs';
+import { findPortalCastingSite, refreshCastingIntakes } from './expedition-portal-site.mjs';
 
 const OBSIDIAN = 'minecraft:obsidian';
 const PORTAL = 'minecraft:nether_portal';
@@ -160,9 +160,35 @@ async function feedPortalCompanion(action, { uuid, pos }) {
   }
 }
 
+async function completePortalCast(action, site, lighter, { companionUuid, onCastingPrepared, resume }) {
+  const report = (name, evidence) => console.log(JSON.stringify({ at: new Date().toISOString(), action: name, evidence }));
+  const onPrepared = onCastingPrepared && ((prepared, visitCamp) =>
+    onCastingPrepared({ site: { origin: site.origin, front: site.front }, prepared }, visitCamp));
+  if (!await castPortalOnDryBank(action, site, { companionUuid, report, resume, onPrepared })) return null;
+  const terrain = await action('get_blocks', { center: site.origin, size: [19, 13, 19], format: 'json' });
+  const frame = terrain?.cells && findPortalFrame(terrain.cells, (await action('observe')).position);
+  assert.ok(frame, 'The cast obsidian does not have a usable dry approach');
+  return { frame, lighter };
+}
+
 export async function prepareNetherPortal(action, craft, camp, {
-  companionUuid, chooseRoute, readPortalScent, rememberedScent, ruinOnly = false,
+  companionUuid, chooseRoute, readPortalScent, rememberedScent, ruinOnly = false, casting, onCastingPrepared,
 } = {}) {
+  if (casting) {
+    const { site, prepared } = casting;
+    assert.ok(!ruinOnly && Array.isArray(site?.origin) && site.origin.length === 3 && site.origin.every(Number.isInteger)
+      && Array.isArray(site.front) && site.front.length === 2 && site.front.every(Number.isInteger)
+      && Math.abs(site.front[0]) + Math.abs(site.front[1]) === 1, 'Invalid saved casting site');
+    const lighter = ignition(await action('get_inventory'));
+    assert.ok(lighter, 'Could not find the ignition tool for the saved portal mold');
+    const [x, y, z] = site.origin;
+    const terrain = await action('get_blocks', { center: [x, y + 2, z], size: [33, 13, 33], format: 'json' });
+    const bank = refreshCastingIntakes(terrain, site, prepared?.remaining);
+    assert.ok(bank, 'Could not verify enough lava routes for the saved portal mold');
+    const result = await completePortalCast(action, bank, lighter, { companionUuid, onCastingPrepared, resume: prepared });
+    assert.ok(result, 'The saved portal mold could not resume with Mushroom at the casting camp');
+    return result;
+  }
   const visited = [];
   const rejectedSteps = new Set();
   const retreatSteps = new Set();
@@ -372,11 +398,9 @@ export async function prepareNetherPortal(action, craft, camp, {
         } else {
           report('portal_pool_site', { origin: site.origin, sources: site.sources.length });
         }
-        if (lighter && await castPortalOnDryBank(action, site, { companionUuid, report })) {
-          const volume = await action('get_blocks', { center: site.origin, size: [19, 13, 19], format: 'json' });
-          const cast = volume?.cells && findPortalFrame(volume.cells, (await action('observe')).position);
-          assert.ok(cast, 'The cast obsidian does not have a usable dry approach');
-          return { frame: cast, lighter };
+        if (lighter) {
+          const cast = await completePortalCast(action, site, lighter, { companionUuid, onCastingPrepared });
+          if (cast) return cast;
         }
       }
     }

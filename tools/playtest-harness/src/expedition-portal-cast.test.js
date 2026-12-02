@@ -109,6 +109,8 @@ test('the dry bank cast resumes the prepared wet cell after checking completed o
   const bucket = { id: 'minecraft:lava_bucket', slot: 1, count: 1 };
   const ready = new Error('native lava input is aimed at the interrupted cell');
   let reachedUse = false;
+  let visitingCamp = false;
+  let savedAtCamp = false;
   const action = async (name, args) => {
     if (name === 'observe') return player;
     if (name === 'get_blocks') {
@@ -120,16 +122,32 @@ test('the dry bank cast resumes the prepared wet cell after checking completed o
     }
     if (name === 'get_inventory') return { slots: [bucket], mainHand: bucket };
     if (name === 'select_slot') return { mainHand: bucket };
+    if (name === 'go_to' && visitingCamp) {
+      const [x, y, z] = args.pos;
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true };
+    }
     if (name === 'look') {
       assert.deepEqual(args.at, at(-1, 0));
       return {};
     }
     assert.equal(name, 'use_item', 'The resumed run must leave every completed and prepared block in place');
+    assert.ok(savedAtCamp, 'The prepared checkpoint must be recorded before fluid use');
     reachedUse = true;
     throw ready;
   };
   const resume = { layer: 1, column: -1, form: [...form] };
-  await assert.rejects(castPortalOnDryBank(action, site, { resume }), error => error === ready);
+  const onPrepared = async (prepared, visitCamp) => {
+    assert.deepEqual(prepared, { ...resume, remaining: 8 });
+    visitingCamp = true;
+    await visitCamp(() => {
+      assert.deepEqual([player.position.x, player.position.y, player.position.z].map(Math.floor), at(-7, 0, 1));
+      savedAtCamp = true;
+    });
+    visitingCamp = false;
+    assert.deepEqual([player.position.x, player.position.y, player.position.z].map(Math.floor), stance);
+  };
+  await assert.rejects(castPortalOnDryBank(action, site, { resume, onPrepared }), error => error === ready);
   assert.ok(reachedUse);
   reachedUse = false;
   blocks.delete(String(prior[0]));
@@ -159,6 +177,42 @@ for (const z of [163.898, 164.1]) {
     assert.ok(!actions.includes('move'));
   });
 }
+
+test('a dry casting stair can trim the leaves blocking its next descending step', async () => {
+  const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');
+  const tile = [64, 74, 49];
+  const leaf = [64, 76, 49];
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+    position: { x: 64.485, y: 75, z: 48.7 } };
+  let walked = 0;
+  let trimmed = false;
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, tile);
+      walked++;
+      if (walked === 1) return { arrived: false, reason: 'blocked by minecraft:oak_leaves at 64,76,49 (head); break it or go around' };
+      assert.ok(trimmed);
+      player.position = { x: 64.5, y: 74, z: 49.5 };
+      return { arrived: true };
+    }
+    if (name === 'get_blocks') {
+      assert.deepEqual(args.center, leaf);
+      return { cells: [{ b: 'minecraft:oak_leaves' }] };
+    }
+    if (name === 'look') {
+      assert.deepEqual(args.at, leaf);
+      player.crosshair = { type: 'block', pos: leaf, block: 'minecraft:oak_leaves' };
+      return {};
+    }
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, leaf);
+    trimmed = true;
+    return { broken: true };
+  };
+  await walkToCastingTile(action, tile);
+  assert.equal(walked, 2);
+});
 
 for (const layout of ['gated mold', 'water beside the frame', 'previously filled well']) {
   test(`one bucket casts an obsidian cell and recovers the water using ${layout}`, async () => {
