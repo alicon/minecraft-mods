@@ -499,36 +499,67 @@ def switch_clients(sampled):
                 {"kind":"unknown", "objective":"The test objective hasn’t been reported."})}, True
     return {}, True
 
-def bedrock_server_clients(sampled):
-    lane = QA_HOME / "background-bedrock"
-    status = read_json(lane / "status.json")
-    if not isinstance(status, dict):
-        return {}, False
-    run = status.get("run")
-    began = epoch(status.get("observed_at"))
-    if (status.get("status") != "running" or not isinstance(run, str)
-            or not re.fullmatch(r"bedrock-server-\d{8}T\d{12}Z", run)
-            or not 0 <= sampled - began <= PLAY_IDLE):
-        return {}, True
-    log = lane / "evidence" / run / "server.log"
+def bedrock_server_log_activity(log):
     if not log.is_file() or time.time() - log.stat().st_mtime > PLAY_IDLE:
-        return {}, True
+        return None, True
     owner = subprocess.run(["/usr/sbin/lsof", "-nP", "-Fa", str(log)],
                            text=True, capture_output=True, timeout=3)
     if owner.returncode not in (0, 1):
-        return {}, False
+        return None, False
     if not {"aw", "au"}.intersection(owner.stdout.splitlines()):
-        return {}, True
+        return None, True
     # The runner reopens its disposable server several times before gameplay.
     _, stopped, recent = tail(log, 24000).rpartition("Quit correctly")
     if "MUSHROOM_PLAY_PASS " in recent or "MUSHROOM_TEST_FAIL " in recent:
-        return {}, True
+        return None, True
     playing = "MUSHROOM_PLAY_ACTION " in recent or "MUSHROOM_PLAY_RESULT " in recent
     if stopped and not playing and "Server started." not in recent:
-        return {}, True
-    label = "Simulated players observed in Bedrock Dedicated Server" if playing else "Starting disposable Bedrock server test"
-    quest = {"kind": "side", "objective": clean(status.get("scenario"), 180)}
-    return {run: (began, "active" if playing else "starting", label, quest)}, True
+        return None, True
+    if playing:
+        return ("active", "Simulated players observed in Bedrock Dedicated Server"), True
+    return ("starting", "Starting disposable Bedrock server test"), True
+
+
+def bedrock_server_clients(sampled):
+    lane = QA_HOME / "background-bedrock"
+    status = read_json(lane / "status.json")
+    if isinstance(status, dict):
+        run = status.get("run")
+        began = epoch(status.get("observed_at"))
+        if (status.get("status") == "running" and isinstance(run, str)
+                and re.fullmatch(r"bedrock-server-\d{8}T\d{12}Z", run)
+                and 0 <= sampled - began <= PLAY_IDLE):
+            activity, complete = bedrock_server_log_activity(lane / "evidence" / run / "server.log")
+            if activity:
+                quest = {"kind": "side", "objective": clean(status.get("scenario"), 180)}
+                return {run: (began, *activity, quest)}, complete
+            if not complete:
+                return {}, False
+
+    trials = {
+        "baseline": "Baseline guest interaction",
+        "candidate": "Candidate guest interaction",
+        "guest-guard": "Second guest interaction seed",
+        "owner-guard": "Survival companion follow",
+        "snow-door-guard": "Doghouse and fetch",
+        "duration-guard": "Survival feeding and inventory",
+    }
+    for record in (lane / "canaries").glob("*/result.json"):
+        comparison = read_json(record)
+        if not isinstance(comparison, dict) or comparison.get("state") not in ("preparing", "testing"):
+            continue
+        for trial, objective in trials.items():
+            log = record.with_name(trial + ".log")
+            activity, complete = bedrock_server_log_activity(log)
+            if activity:
+                info = log.stat()
+                began = int(getattr(info, "st_birthtime", info.st_mtime))
+                quest = {"kind": "side", "objective": objective}
+                run = f"bedrock-canary-{record.parent.name}-{trial}"
+                return {run: (began, *activity, quest)}, complete
+            if not complete:
+                return {}, False
+    return {}, isinstance(status, dict)
 
 
 def persistent_no_progress(db, platform, run, sampled):

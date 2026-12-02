@@ -51,6 +51,27 @@ class TimelineTest(unittest.TestCase):
                 os.utime(log, (NOW, NOW))
                 self.assertEqual(bedrock_server_clients(NOW), ({}, True))
 
+    def test_server_lane_includes_active_bundle_comparisons(self):
+        with TemporaryDirectory() as directory:
+            lane = Path(directory) / "background-bedrock"
+            canary = lane / "canaries" / "crosshair-far-side-v3-smoke-20261202153350"
+            canary.mkdir(parents=True)
+            (lane / "status.json").write_text('{"status":"passed"}')
+            (canary / "result.json").write_text('{"state":"testing"}')
+            log = canary / "candidate.log"
+            log.write_text("Server started.\nMUSHROOM_PLAY_RESULT {}\n")
+            os.utime(log, (NOW, NOW))
+            with patch("telemetry.QA_HOME", Path(directory)), patch("telemetry.time.time", return_value=NOW), \
+                    patch("telemetry.subprocess.run") as owner:
+                owner.return_value.returncode = 0
+                owner.return_value.stdout = "p123\naw\n"
+                runs, complete = bedrock_server_clients(NOW)
+                self.assertTrue(complete)
+                self.assertEqual([sample[1] for sample in runs.values()], ["active"])
+                self.assertIn("Candidate", next(iter(runs.values()))[3]["objective"])
+                (canary / "result.json").write_text('{"state":"verified"}')
+                self.assertEqual(bedrock_server_clients(NOW), ({}, True))
+
     def test_incident_queue_distinguishes_live_agent_offline_candidate_and_verified_proof(self):
         with TemporaryDirectory() as directory, connect(":memory:") as db:
             db.executescript(SCHEMA)
