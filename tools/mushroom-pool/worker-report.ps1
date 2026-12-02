@@ -91,6 +91,7 @@ $reports = @(foreach ($work in Get-ChildItem $qa -Directory -Filter 'expedition-
     if ($work.Name -notmatch '^expedition-(?<revision>[a-fA-F0-9]+)-client-(?<port>[0-9]+)$') { continue }
     $port = [int] $Matches.port
     $revision = $Matches.revision
+    if ($includeTimeline -and !$workerPorts.Contains($port) -and $listeners -notcontains $port) { continue }
     $report = Get-ChildItem (Join-Path $work.FullName 'build\playtest-reports') -Directory -Filter 'expedition-survival.*' -ErrorAction SilentlyContinue |
         Where-Object Name -ne 'expedition-survival.promoted' |
         Sort-Object CreationTimeUtc -Descending | Select-Object -First 1
