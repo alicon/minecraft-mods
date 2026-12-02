@@ -36,7 +36,7 @@ async function stage(player) {
     dimension.fillBlocks(new BlockVolume({ x: x - 8, y: Y - 1, z: z + 2 },
       { x: x - 2, y: Y - 1, z: z + 5 }), "minecraft:air");
     dimension.fillBlocks(new BlockVolume({ x: x - 8, y: Y, z: z - 2 },
-      { x: x - 2, y: Y + 1, z: z - 2 }), "minecraft:snow_block");
+      { x: x - 2, y: Y + 1, z: z - 2 }), "minecraft:snow");
     const supplies = new ItemStack("minecraft:bread", 1);
     supplies.nameTag = "Lost camp supplies";
     dimension.spawnItem(supplies, { x: x - 8.5, y: Y, z: z + 0.5 });
@@ -85,7 +85,7 @@ world.afterEvents.worldLoad.subscribe(() => {
 world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
   if (!initialSpawn || staging) return;
   staging = true;
-  stage(player).catch(error => console.warn("MUSHROOM_SWITCH_COMPANION_SETUP_ERROR " + setupStep + ": " + (error.stack || error)));
+  stage(player).catch(error => console.warn("MUSHROOM_SWITCH_COMPANION_SETUP_ERROR " + setupStep + ": " + error + (error.stack ? "\n" + error.stack : "")));
 });
 
 world.afterEvents.playerInteractWithEntity.subscribe(({ player, target }) => {
