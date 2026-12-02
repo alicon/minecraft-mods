@@ -170,6 +170,21 @@ def windows_receipt(home, staged):
     return receipt if all(receipt.get(key) == value for key, value in dispatched.items()) else {}
 
 
+def wait_for_windows_job(home, job, request_key, now):
+    """Measure the receipt deadline from registration, rather than from queuing."""
+    staged = job[request_key]
+    if windows.request(home, staged):
+        started = job.setdefault(request_key + '_dispatched_at', now)
+        return now - started < windows.REQUEST_LIMIT
+    if windows.registration_exhausted(home, staged, now):
+        return False
+    queued = windows.keep_queued(home, staged, now)
+    if queued:
+        job[request_key] = queued
+        return True
+    return now < staged.get('expires_at', now + windows.REQUEST_LIMIT)
+
+
 def compare_windows(home, meta, proposal, job, path, now):
     trials = job.setdefault('windows_trials', {})
     stage = next((phase for phase in TRIALS if phase not in trials), None)
@@ -211,6 +226,7 @@ def compare_windows(home, meta, proposal, job, path, now):
                            and receipt.get('launchers') == baseline.get('launchers'))
             trials[stage] = receipt
             job.pop('windows_request', None)
+            job.pop('windows_request_dispatched_at', None)
             job.pop('windows_started_at', None)
             if not matches:
                 job.update(state='withheld', reason=f'Windows {stage} did not meet the independent native assertion')
@@ -218,7 +234,9 @@ def compare_windows(home, meta, proposal, job, path, now):
             if matches and stage == 'guard':
                 promote(home, job, path, now)
             return
-    if now - job['windows_started_at'] >= windows.REQUEST_LIMIT:
+    waiting = (wait_for_windows_job(home, job, 'windows_request', now) if staged
+               else now - job['windows_started_at'] < windows.REQUEST_LIMIT)
+    if not waiting:
         job.update(state='withheld', reason=f'Windows {stage} did not produce a receipt within the trial window')
     if job['state'] != 'withheld':
         job.update(state='awaiting_windows', retry_at=now + 60)
@@ -387,7 +405,8 @@ def monitor_windows(home, meta, directory, now):
         job['windows_monitor_request'] = staged
         write_json(path, job)
     receipt = windows_receipt(home, staged)
-    if not receipt and now < staged.get('expires_at', now + windows.REQUEST_LIMIT):
+    if not receipt and wait_for_windows_job(home, job, 'windows_monitor_request', now):
+        write_json(path, job)
         return
     native = receipt.get('native', {})
     if (receipt.get('state') == 'verified' and receipt.get('launchers') == accepted.get('launchers')
@@ -401,6 +420,7 @@ def monitor_windows(home, meta, directory, now):
                 if item.get('outcome') == 'failed' and item.get('failure_kind') == 'fixture'}) == 2:
             rollback(home, release, active, job, now, 'The Windows native fixture failure returned on two seeds')
     job.pop('windows_monitor_request', None)
+    job.pop('windows_monitor_request_dispatched_at', None)
     job.update(windows_monitored_at=now, windows_monitor_count=job.get('windows_monitor_count', 0) + 1)
     write_json(path, job)
 

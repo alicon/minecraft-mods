@@ -199,6 +199,35 @@ class NativeStateTest(unittest.TestCase):
         self.assertEqual(read_json(release)['active'], FIX)
         self.assertEqual(read_json(release)['qualified_hosts'], ['Mac · Java', 'Windows · Java'])
 
+    def test_windows_execution_budget_starts_when_the_queued_job_dispatches(self):
+        pool = self.home / 'dads-beast'
+        pool.mkdir(exist_ok=True)
+        request = {'revision': BASE, 'seed': 14721, 'sha256': PATCH,
+                   'launchers': {'runner': PATCH}, 'expires_at': START + replay.windows.REQUEST_LIMIT}
+        inbox = pool / replay.windows.MANAGED
+        write_json(inbox, request)
+        comparison = {**self.state, 'state': 'awaiting_windows', 'windows_started_at': START,
+                      'windows_request': request, 'trials': {'baseline': {'revision': BASE, 'seed': 14721}}}
+        later = request['expires_at'] + 30
+        replay.compare_windows(self.home, self.meta, self.proposal, comparison, self.path, later)
+        self.assertEqual(comparison['state'], 'awaiting_windows')
+        self.assertEqual(read_json(inbox), {**request, 'expires_at': later + replay.windows.REQUEST_LIMIT})
+        self.assertNotIn('windows_request_dispatched_at', comparison)
+
+        key = f'{BASE}:14721:{PATCH}'
+        write_json(pool / 'ratchet-ledger.json', {'windows_native_feeding': {
+            key: {'port': 29100, 'attempts': 3, 'retry_at': later + 60},
+        }})
+        log = pool / f'pool-logs/win-29100-rules-staged-feeding-{BASE}.log'
+        log.parent.mkdir()
+        log.write_text('MushroomQA-Pool-29100 submitted.\n')
+        dispatched = later + 30
+        replay.compare_windows(self.home, self.meta, self.proposal, comparison, self.path, dispatched)
+        self.assertEqual(comparison['windows_request_dispatched_at'], dispatched)
+        replay.compare_windows(self.home, self.meta, self.proposal, comparison, self.path,
+                               dispatched + replay.windows.REQUEST_LIMIT)
+        self.assertEqual(comparison['state'], 'withheld')
+
     def test_only_recent_observed_regressions_on_two_seeds_roll_back_the_release(self):
         native = dict(self.identity, fixture_sha256=FIXTURE)
         write_json(self.path, dict(self.state, state='promoted', monitored_at=START,

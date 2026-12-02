@@ -62,6 +62,29 @@ def receipt_path(home, job):
             / f"{job['revision']}-{job['seed']}-{job['port']}" / 'receipt.json')
 
 
+def registration_exhausted(home, staged, now):
+    revision, seed, digest = (staged.get(key) for key in ('revision', 'seed', 'sha256'))
+    ledger = read_packet(home / 'dads-beast/ratchet-ledger.json')
+    reservation = (ledger.get('windows_native_feeding') or {}).get(f'{revision}:{seed}:{digest}')
+    return (isinstance(reservation, dict) and reservation.get('attempts', 0) >= 3
+            and now >= reservation.get('retry_at', now))
+
+
+def keep_queued(home, staged, now):
+    """Refresh the same queued snapshot without uploading it again."""
+    pool = home / 'dads-beast'
+    inbox = pool / MANAGED
+    with application_control(home):
+        current = read_packet(inbox)
+        if (not current or (home / APPLICATION_PAUSE).exists() or (pool / 'paused').exists()
+                or any(current.get(key) != value for key, value in staged.items() if key != 'expires_at')):
+            return None
+        if current.get('expires_at', 0) < now + REQUEST_LIMIT / 2:
+            current['expires_at'] = now + REQUEST_LIMIT
+            write_json(inbox, current)
+        return current
+
+
 def stage(home, repo, revision, seed):
     """Put the exact revision and fixed Windows launchers in the native pool's inbox."""
     pool = home / 'dads-beast'

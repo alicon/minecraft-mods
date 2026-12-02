@@ -65,8 +65,10 @@ owner-position, and chase assertions stay fixed. The app reproduces the fixture 
 recorded seed and requires passes on that seed and a second seed on both Mac
 and Windows. The app publishes a SHA-256-verified snapshot to the Windows pool
 and waits for a slot within the pool's existing capacity limits. It uses the
-same Windows worker reservation if registration must be retried. Verified
-variants become the selected snapshot for recurring feeding checks on both
+same Windows worker reservation if registration must be retried. Staged
+snapshots can wait for Windows capacity. The receipt deadline starts when the
+pool registers the job. Verified variants become the selected snapshot for
+recurring feeding checks on both
 hosts. The first observed fixture regression triggers a prompt replay on
 another seed. Two matching fixture failures on distinct seeds from either
 host restore the previous selection and stop scheduling the rejected
