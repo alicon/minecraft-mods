@@ -228,9 +228,18 @@ def launch_minecraft(runner, screen, previous):
         if classify_screen(screen) == "joining":
             screen = wait_for_screen(runner, idle, 35)
     account = runner.args.qa_account
-    if is_title(screen) and account and not contains(screen, account):
-        screen = wait_for_screen(runner, lambda s: is_title(s) and contains(s, account), 45)
-        if not contains(screen, account):
+
+    def title_ready(response):
+        return (is_title(response) and (not account or contains(response, account))
+                and not contains(response, "Signing into Microsoft"))
+
+    # The title can show a cached gamertag while Microsoft sign-in is still in progress.
+    if is_title(screen) and not title_ready(screen):
+        runner.record("waiting-for-microsoft-sign-in", screen)
+        screen = wait_for_screen(runner, title_ready, 45)
+        if contains(screen, "Signing into Microsoft"):
+            raise RigBlocked("Minecraft stayed on Signing into Microsoft after reopening.")
+        if not title_ready(screen):
             raise RigBlocked("Minecraft reopened but did not verify the configured QA account.")
     if not idle(screen):
         raise RigBlocked("Minecraft relaunched, but HDMI did not verify its title or Worlds menu.")
