@@ -79,8 +79,9 @@ def main():
         subprocess.run(['/usr/bin/xcrun', 'swiftc', str(Path(__file__).with_name('QuitBackgroundJava.swift')),
                         '-o', str(executable)], timeout=60, check=True)
         os.replace(executable, home / executable.name)
-    contract = Path(__file__).resolve().parents[1] / 'mushroom-multiverse/control.py'
-    install_file(home / 'control.py', contract.read_bytes())
+    multiverse = Path(__file__).resolve().parents[1] / 'mushroom-multiverse'
+    for name in ('control.py', 'mission.py'):
+        install_file(home / name, (multiverse / name).read_bytes())
     repo = Path(__file__).resolve().parents[2]
     switch = repo / 'tools/playtest-harness/switch/lane_trial.py'
     install_file(home / switch.name, switch.read_bytes())

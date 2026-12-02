@@ -1,4 +1,5 @@
 import approvals
+import mission
 import argparse
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -118,6 +119,15 @@ class AuditHTTP(BaseHTTPRequestHandler):
         if route == "api/control":
             self.json(control_status(QA_HOME, can_manage=self.server.cloudflare is not None))
             return
+        if route == "api/qa/jobs":
+            job_id = query.get("id", [None])[0]
+            try:
+                result = mission.inspect_job(QA_HOME, job_id) if job_id else mission.list_jobs(QA_HOME)
+            except ControlError as error:
+                self.json({"error":str(error)}, error.code)
+            else:
+                self.json(dict(result, can_manage=self.server.cloudflare is not None))
+            return
         fields = {key:values[0] for key,values in query.items()}
         with connect() as db:
             if route == "api/approvals":
@@ -192,8 +202,8 @@ class AuditHTTP(BaseHTTPRequestHandler):
                 return
             self.json(result)
             return
-        if route == "api/control/actions":
-            self.control_action()
+        if route in {"api/control/actions", "api/control/jobs", "api/control/job-action"}:
+            self.control_action(route)
             return
         if route in {"api/qa/bugs", "api/qa/fixes", "api/qa/assignments"}:
             self.qa_report(route)
@@ -239,7 +249,7 @@ class AuditHTTP(BaseHTTPRequestHandler):
             return
         self.json(result)
 
-    def control_action(self):
+    def control_action(self, route):
         origin = self.server.cloudflare
         if origin is None or self.headers.get('Origin') != 'https://' + origin.hostname:
             self.json({'error': 'Use the signed-in Multiverse site to manage runners.'}, 403)
@@ -249,9 +259,15 @@ class AuditHTTP(BaseHTTPRequestHandler):
             return
         try:
             size = int(self.headers.get('Content-Length', '0'))
-            if not 0 < size <= 2048:
+            if not 0 < size <= 4096:
                 raise ControlError('Invalid runner control request size.')
-            result = enqueue(QA_HOME, json.loads(self.rfile.read(size)), 'web')
+            data = json.loads(self.rfile.read(size))
+            if route == "api/control/jobs":
+                result = mission.submit(QA_HOME, data, 'operator-web')
+            elif route == "api/control/job-action":
+                result = mission.edit(QA_HOME, data)
+            else:
+                result = enqueue(QA_HOME, data, 'web')
         except ControlError as error:
             self.json({'error': str(error)}, error.code)
         except ValueError:

@@ -65,9 +65,18 @@ def decide(db, data, operator):
     return item
 
 
-def claim(db, key):
-    """Allow exactly one worker to begin an approved action within its window."""
-    table(db)
+def claim(db, request):
+    """Compare the executor's actual operation with the immutable owner decision.
+
+    The transaction must commit before side effects. A claimed request is
+    consumed even if execution crashes before recording the result.
+    """
+    if not isinstance(request, dict) or set(request) != {'id', *FIELDS}:
+        raise ValueError('The executor must supply the exact approved request.')
+    key = request['id']
+    item = get(db, key)
+    if any(item[field] != request[field] for field in FIELDS):
+        raise ValueError('Execution scope differs from the owner decision.')
     changed = db.execute("""UPDATE approvals SET state='claimed'
         WHERE id=? AND state='approved' AND expires>?""", (key, clock().isoformat())).rowcount
     return {'acquired': changed == 1, 'request': get(db, key)}

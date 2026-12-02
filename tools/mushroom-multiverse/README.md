@@ -168,4 +168,29 @@ run ID appears in the triage evidence attached to that published strategy.
 
 ### Operator permissions
 
-Use the Multiverse MCP tool `request_permission` before crossing an operator boundary. Supply a stable request ID, agent, exact action, scope, boundary, and reason. The signed-in owner reviews the same request in Permissions on the website or iPhone. The request and grant expire 24 hours after submission. The worker reads `get_permission` and calls `claim_permission` immediately before acting. Only a successful claim authorizes that exact action once. Save the request ID with the action's evidence. If execution is interrupted after a claim, reconcile the actual result before requesting another grant. Other QA work can continue while a request waits.
+Use the Multiverse MCP tool `request_permission` before crossing an operator boundary. Supply a stable request ID, agent, exact action, scope, boundary, and reason. The signed-in owner reviews the same request in Permissions on the website or iPhone. The request and grant expire 24 hours after submission. The agent can read `get_permission`. The trusted executor must compare the operation to the stored scope and consume its grant transactionally before starting. A successful claim authorizes that exact action once. Save the request ID with the action's evidence. If execution is interrupted after a claim, reconcile the actual result before requesting another grant. Other QA work can continue while a request waits.
+
+### Durable QA jobs
+
+Use **QA jobs** on the signed-in Multiverse or `submit_qa_job` on a control-enabled
+MCP session. A job ID doubles as its submission idempotency key. Retrying the
+same ID returns the original plan and deadline. An assignment has a wall-clock
+deadline, one active attempt, a maximum attempt count and a required pass count.
+Temporary priority expires on wall time, including time spent offline. Pausing
+preserves the job and prevents another attempt. An active native driver can
+finish and clean up under its existing lease.
+
+The app stores the job ledger at `meta-supervisor/mission.sqlite3`. Review the
+interpreted plan, decisions and attempt receipts with `get_qa_jobs`, or open the
+job in Multiverse. A runner must record its attempt before opening a client.
+Only its exact native result can close that attempt after a restart. A missing
+receipt spends an attempt and gets no pass or gameplay credit. Runner elapsed
+time includes setup and cleanup. Verified gameplay time requires separate native
+interval evidence.
+
+Enable job dispatch for the installed Switch supervisor by setting
+`mission_jobs: true` in its reviewed configuration. Job attempts select existing
+disposable cases under the same hardware lease as the standing rotation. The
+rotation prefers cases with older verified passes. A job can ask for another
+platform or case such as guest rejoin before it has a dispatcher. Its plan then
+waits for an eligible runner and eventually expires if none becomes available.

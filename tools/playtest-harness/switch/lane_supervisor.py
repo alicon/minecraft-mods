@@ -4,11 +4,13 @@ import argparse
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import signal
+import sys
 import time
 from types import SimpleNamespace
 
@@ -75,6 +77,7 @@ def advance(state, index, scenario, report, now):
     outcomes[scenario["id"]] = {
         "run": report["run"], "status": report["status"], "reason": report["reason"],
         "failures": failures, "retry_at": retry_at,
+        "last_pass": now if report["status"] == "passed" else old.get("last_pass", 0),
     }
     state["next"] = index + 1
     return state
@@ -105,7 +108,7 @@ def scheduled_tick(lock_file):
             yield True
 
 
-def run_case(config, scenario, runtime, directory):
+def run_case(config, scenario, runtime, directory, dispatch=None):
     report = {
         "run": directory.name, "scenario": scenario["scenario"], "status": "running",
         "world": scenario["world"], "route": scenario["route"], "platform": "Nintendo Switch",
@@ -113,6 +116,10 @@ def run_case(config, scenario, runtime, directory):
         "input": "SwitchNet slot 2 over ESP32 Wi-Fi and dock USB",
         "steps": [], "started": time.monotonic(),
     }
+    if dispatch:
+        report["dispatch"] = dispatch
+        report["scenario_id"] = scenario["id"]
+        report["config_sha256"] = hashlib.sha256(json.dumps(scenario, sort_keys=True).encode()).hexdigest()
     seed_tag = directory.name.rsplit("-", 1)[-1]
     if seed_tag.startswith("s") and seed_tag[1:].isdigit() and scenario.get("assignment_id"):
         report["assignment_id"] = scenario["assignment_id"]
@@ -156,11 +163,70 @@ def run_case(config, scenario, runtime, directory):
             with suppress(OSError):
                 runner.record(report["status"], "")
     finally:
-        report.pop("started")
+        report["elapsed_seconds"] = round(time.monotonic() - report.pop("started"), 2)
         report["finished_utc"] = datetime.now(timezone.utc).isoformat()
         atomic_json(directory / "report.json", report)
         atomic_json(directory / "lane-result.json", report)
     return report
+
+
+def mission_dispatch(config, runtime, state, now, make_run):
+    if not config.get("mission_jobs"):
+        return None, None, None
+    home = runtime.parent
+    # Installed by the QA app. Use the trusted deployment, alongside control.py.
+    source = str(home / "meta-supervisor")
+    if source not in sys.path:
+        sys.path.insert(0, source)
+    import mission
+
+    def receipt_for(run, job_id, scenario):
+        if Path(run).name != run:
+            return None
+        path = Path(config["evidence"]) / run / "lane-result.json"
+        try:
+            raw = path.read_bytes()
+            result = json.loads(raw)
+        except (OSError, ValueError):
+            return None
+        if (result.get("run") != run or result.get("scenario_id") != scenario
+                or (result.get("dispatch") or {}).get("job_id") != job_id
+                or result.get("disposable") is not True
+                or result.get("status") not in ("passed", "failed", "blocked", "held")):
+            return None
+        if result["status"] == "passed" and (not result.get("save_and_quit_verified")
+                or (scenario != "local" and not result.get("server_stop_verified"))):
+            return None
+        keys = ("status", "reason", "route", "platform", "input", "world", "elapsed_seconds",
+                "observed_client_version", "addon_sha256", "config_sha256", "variation_seed",
+                "save_and_quit_verified", "server_stop_verified")
+        return dict({key: result[key] for key in keys if key in result}, path=str(path),
+                    sha256=hashlib.sha256(raw).hexdigest())
+
+    platform = "Switch · Bedrock"
+
+    def reconcile():
+        mission.recover_attempts(home, platform, receipt_for, time.time())
+
+    reconcile()
+    eligible = {
+        scenario["id"]: scenario.get("timeout_seconds", 180) + 300
+        for scenario in config["scenarios"]
+        if state.get("outcomes", {}).get(scenario["id"], {}).get("retry_at", 0) <= now
+    }
+    assignment = mission.claim_attempt(home, platform, eligible, make_run, now)
+    if assignment:
+        return assignment["scenario"], assignment, reconcile
+    if (home / "meta-supervisor/application-paused").exists():
+        return None, None, None
+    # A fixture with old or missing native proof needs time even during a
+    # continuous stream of companion checks.
+    if eligible:
+        outcomes = state.get("outcomes", {})
+        selected = min(eligible, key=lambda name: (outcomes.get(name, {}).get("last_pass", 0), name))
+        return selected, {"selection": "Oldest verified coverage", "deferred_scenarios":
+                          sorted(set(eligible) - {selected})}, None
+    return None, None, None
 
 
 def tick(config, runtime):
@@ -207,20 +273,36 @@ def tick(config, runtime):
                      retry_at=earliest)
         return
     with rig_lock():
-        index, scenario = selected
+        if ((runtime / "paused").exists()
+                or (runtime.parent / "meta-supervisor/application-paused").exists()):
+            return
+        cases = {scenario["id"]: (index, scenario) for index, scenario in enumerate(config["scenarios"])}
+
+        def make_run(scenario_id):
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            run_id = f"supervised-{scenario_id}-{stamp}"
+            scenario = cases[scenario_id][1]
+            seed = scenario.get("first_seed")
+            previous = state.get("outcomes", {}).get(scenario_id, {})
+            if (scenario.get("kind") == "companion" and previous.get("status") not in {"passed", "failed"}
+                    and type(seed) is int and 0 <= seed < 1_000_000_000):
+                run_id += f"-s{seed}"
+            return run_id
+
+        chosen, dispatch, reconcile = mission_dispatch(config, runtime, state, time.time(), make_run)
+        index, scenario = cases[chosen] if chosen else selected
         scenario = lane_trial.select_rescue_policy(config, scenario, runtime, Path(__file__).parent)
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        run_id = f"supervised-{scenario['id']}-{stamp}"
-        seed = scenario.get("first_seed")
-        previous = state.get("outcomes", {}).get(scenario["id"], {})
-        if (scenario.get("kind") == "companion" and previous.get("status") not in {"passed", "failed"}
-                and type(seed) is int and 0 <= seed < 1_000_000_000):
-            run_id += f"-s{seed}"
+        run_id = (dispatch or {}).get("run") or make_run(scenario["id"])
         directory = Path(config["evidence"]) / run_id
         directory.mkdir(parents=True)
         report_state("running", "Claimed the rig for a disposable scenario.", run=directory.name,
                      scenario=scenario["scenario"])
-        result = run_case(config, scenario, runtime, directory)
+        if dispatch:
+            result = run_case(config, scenario, runtime, directory, dispatch)
+        else:
+            result = run_case(config, scenario, runtime, directory)
+        if reconcile:
+            reconcile()
         if result.get("failure_scope") == "rig":
             attempts = rig.get("attempts", 0) + 1 if rig.get("reason") == result["reason"] else 1
             delay = min(900, 60 * 2 ** min(attempts - 1, 4))

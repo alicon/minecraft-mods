@@ -16,14 +16,22 @@ from scenarios import assign_scenario, scenario_assignments, scenario_catalog
 
 VERSIONS = {"2024-11-05","2025-03-26","2025-06-18","2025-11-25"}
 import approvals
+import mission
 
 TEXT = {"type":"string"}
 INTEGER = {"type":"integer"}
 TOOLS = {
-    "request_permission": ("Ask the operator for one specific out-of-policy action. Reuse the ID on retry. Call claim_permission before acting; a materially changed action requires a new request.",
+    "get_qa_jobs": ("Read the standing mission and recent durable jobs. Supply an ID for any particular job.",
+                    {"id": TEXT}, []),
+    "submit_qa_job": ("Submit an interpreted disposable QA plan with a stable request ID.",
+        {"request_id": TEXT, "objective": TEXT, "platforms": {"type":"array","items":{"enum":mission.PLATFORMS}},
+         "scenarios":{"type":"array","items":{"enum":mission.SCENARIOS}}, "duration_seconds": INTEGER,
+         "max_attempts": INTEGER, "required_passes": INTEGER, "priority_seconds": INTEGER}, mission.JOB_FIELDS),
+    "edit_qa_job": ("Pause, resume or temporarily prioritize a durable QA job.",
+        {"id": TEXT, "request_id": TEXT, "action": {"enum":["pause","resume","prioritize"]},
+         "priority_seconds": INTEGER}, ["id","request_id","action","priority_seconds"]),
+    "request_permission": ("Ask the operator for one specific out-of-policy action. Reuse the ID on retry. A materially changed action requires a new request.",
         dict.fromkeys(("id", *approvals.FIELDS), TEXT), ["id", *approvals.FIELDS]),
-    "claim_permission": ("Acquire a one-time approved request before performing its exact action. Proceed only if acquired is true. Save the ID with execution evidence.",
-        {"id":TEXT}, ["id"]),
     "get_permission": ("Read the decision for an exact permission request.", {"id":TEXT}, ["id"]),
     "get_overview": ("Get dashboard totals, platform lanes, and featured evidence.",{},[]),
     "get_timeline": ("Read the shared QA timeline with live state or a historical wall-clock focus.",
@@ -61,13 +69,22 @@ TOOLS = {
     "export_audit": ("Write the same full audit JSON that the browser downloads to a private local file.",
                      {},[]),
 }
-WRITES = {"claim_permission", "request_permission", "report_bug", "report_fix", "assign_qa_scenario", "add_feedback","set_review_state","export_audit", "request_harness_action"}
+JOB_WRITES = {"submit_qa_job", "edit_qa_job"}
+WRITES = JOB_WRITES | {"request_permission", "report_bug", "report_fix", "assign_qa_scenario", "add_feedback","set_review_state","export_audit", "request_harness_action"}
 
 
 def control_enabled():
     return os.environ.get('MUSHROOM_MULTIVERSE_CONTROL') == '1'
 
 def run_tool(name, args):
+    if name == 'get_qa_jobs':
+        return mission.inspect_job(QA_HOME, args["id"]) if "id" in args else mission.list_jobs(QA_HOME)
+    if name in JOB_WRITES:
+        if not control_enabled():
+            raise ValueError('Job controls are disabled for this MCP connection.')
+        if name == 'submit_qa_job':
+            return mission.submit(QA_HOME, args, 'operator-mcp')
+        return mission.edit(QA_HOME, args)
     if name == 'get_harness_status':
         return control_status(QA_HOME, can_manage=control_enabled())
     if name == 'request_harness_action':
@@ -79,8 +96,6 @@ def run_tool(name, args):
     with connect() as db:
         if name == "request_permission":
             return approvals.submit(db, args)
-        if name == "claim_permission":
-            return approvals.claim(db, args["id"])
         if name == "get_permission":
             return approvals.get(db, args["id"])
         if name == "assign_qa_scenario":
@@ -145,7 +160,7 @@ def handle(method, params):
                           "annotations":{"readOnlyHint":name not in WRITES,
                                          "destructiveHint": name == 'request_harness_action'}}
                          for name,(desc,fields,required) in sorted(TOOLS.items())
-                         if name != 'request_harness_action' or control_enabled()]}
+                         if name not in JOB_WRITES | {'request_harness_action'} or control_enabled()]}
     if method == "tools/call":
         try:
             value = run_tool(params.get("name"),params.get("arguments") or {})

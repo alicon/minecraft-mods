@@ -9,7 +9,7 @@ const detailContent = document.querySelector("#detail-content");
 const formatter = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
 const clock = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"});
 const views = {
-  approvals:["Permissions",""], overview:["Overview",""], timeline:["Expedition timeline",""], failures:["Failures and rewinds","failure"],
+  jobs:["QA jobs",""], approvals:["Permissions",""], overview:["Overview",""], timeline:["Expedition timeline",""], failures:["Failures and rewinds","failure"],
   harness:["Harness history","harness"], control:["Runner control",""], guidance:["Hourly guidance","guidance"],
   lessons:["Lessons learned","lesson"], reviews:["Review queue",""], incidents:["QA work queue",""]
 };
@@ -134,6 +134,72 @@ function select(label, field, options) {
   control.value=state[field];
   return el("label",{},label,control);
 }
+function jobsView(snapshot) {
+  const message=el("output",{role:"status"});
+  const input=(label,name,attrs)=>el("label",{},label,el("input",{name,required:"",...attrs}));
+  const pick=(label,name,values)=>el("label",{},label,
+    el("select",{name,multiple:"",required:"",size:Math.min(values.length,4)},
+      values.map(value=>el("option",{value},value))));
+  let pending;
+  const form=snapshot.can_manage&&el("form",{class:"lane",onsubmit:async event=>{
+    event.preventDefault();
+    const data=new FormData(event.currentTarget);
+    const plan={objective:data.get("objective"),platforms:data.getAll("platforms"),scenarios:data.getAll("scenarios")};
+    for(const field of ["duration_seconds","max_attempts","required_passes","priority_seconds"]) plan[field]=Number(data.get(field));
+    const encoded=JSON.stringify(plan);
+    if(pending?.encoded!==encoded) pending={encoded,request_id:crypto.randomUUID()};
+    const submit=event.currentTarget.querySelector("button");
+    submit.disabled=true;
+    try {
+      const job=await api("control/jobs",{...plan,request_id:pending.request_id});
+      await render();
+      content.querySelector("[role=status]").textContent=`Accepted QA job ${job.id}.`;
+    } catch(error) {
+      message.textContent=error.message;
+      submit.disabled=false;
+    }
+  }},
+    el("h3",{},"Assign work"),
+    input("Objective","objective",{maxlength:"500"}),
+    pick("Platforms","platforms",snapshot.platforms),
+    pick("Scenarios","scenarios",snapshot.scenarios),
+    input("Duration (seconds)","duration_seconds",{type:"number",min:60,max:14400,value:1800}),
+    input("Attempt limit","max_attempts",{type:"number",min:1,max:12,value:3}),
+    input("Required passes","required_passes",{type:"number",min:1,max:12,value:1}),
+    input("Priority (seconds)","priority_seconds",{type:"number",min:0,max:14400,value:900}),
+    el("button",{type:"submit"},"Submit job"));
+  const jobs=snapshot.jobs.map(job=>{
+    const plan=job.plan;
+    const use=job.resource_use;
+    async function change(action,seconds=0) {
+      try {
+        await api("control/job-action",{id:job.id,request_id:crypto.randomUUID(),action,priority_seconds:seconds});
+        await render();
+      } catch(error) {message.textContent=error.message;}
+    }
+    const expiry=el("input",{type:"number",min:1,max:14400,value:600,"aria-label":"Priority seconds"});
+    return el("article",{class:"lane"},
+      el("h3",{},plan.objective),
+      el("p",{},pretty(job.state),job.priority_active?` · Priority until ${date(job.priority_until*1000)}`:""),
+      el("small",{},`${job.id} · ${plan.policy_version}`),
+      el("p",{},plan.platforms.join(", ")," · ",plan.scenarios.join(", ")),
+      el("p",{},`${use.attempts}/${plan.max_attempts} attempts · ${use.passed}/${plan.required_passes} passes · ${use.runner_seconds}s recorded runner time · ${use.verified_gameplay_seconds}s verified play`),
+      el("p",{},job.next_action," Deadline ",date(job.deadline*1000),"."),
+      snapshot.can_manage&&["queued","running","paused"].includes(job.state)&&el("div",{class:"actions"},
+        job.state==="paused"?button("Resume",()=>change("resume")):button("Pause",()=>change("pause")),
+        expiry,button("Set priority",()=>{if(expiry.reportValidity())change("prioritize",Number(expiry.value))},"secondary")),
+      job.attempts.length>0&&el("details",{},el("summary",{},"Native attempts"),
+        el("ul",{},job.attempts.map(attempt=>el("li",{},attempt.scenario," · ",pretty(attempt.state)," · ",attempt.run,
+          attempt.evidence&&el("p",{},attempt.evidence.reason," · ",attempt.evidence.route," · ",attempt.evidence.input),
+          attempt.evidence&&el("code",{},attempt.evidence.path))))),
+      el("details",{},el("summary",{},"Decisions"),
+        el("ol",{},job.events.map(event=>el("li",{},el("strong",{},pretty(event.kind)),
+          " · ",date(event.at*1000),event.kind!=="accepted"&&el("pre",{},JSON.stringify(event.detail,null,2)))))));
+  });
+  return [el("div",{class:"heading-row"},el("h2",{},"QA jobs"),button("Refresh",render,"secondary")),
+    el("p",{},snapshot.mission),form,message,...jobs];
+}
+
 function controlView(snapshot) {
   const labels={check:"Check now", restart:"Restart safely", pause:"Pause", resume:"Resume"};
   const names=Object.fromEntries(snapshot.runners.map(run=>[run.id,run.name]));
@@ -200,6 +266,12 @@ async function render() {
     if (request!==state.request) return;
     swimlanes?.dispose();
     swimlanes=null;
+    if (state.view==="jobs"&&!state.q) {
+      const snapshot=await api("qa/jobs");
+      if (request!==state.request) return;
+      content.replaceChildren(...jobsView(snapshot).filter(Boolean));
+      return;
+    }
     if (state.view==="approvals"&&!state.q) {
       const {items}=await api("approvals");
       if (request!==state.request) return;

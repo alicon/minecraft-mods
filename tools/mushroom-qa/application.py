@@ -12,6 +12,7 @@ import sys
 import time
 
 from supervisor import QA_HOME, write_json
+from mission import MISSION, expire
 from control import APPLICATION_PAUSE, APPLICATION_PAUSE_OWNER, application_control, mark_pause, marker_is, registry
 
 LABEL = 'com.alicon.mushroom-qa-supervisor'
@@ -24,7 +25,6 @@ PHASES = {
     'windows_feeding': 'windows_feeding.py',
 }
 INTERVAL = 30
-MISSION = 'Keep finding gameplay bugs and verify improvements to the Minecraft QA harness.'
 
 
 def sync_pause_markers(home):
@@ -75,6 +75,8 @@ class Application:
 
         with application_control(self.home):
             paused = sync_pause_markers(self.home)
+            if not self.stopping and now >= self.due['coordinator']:
+                expire(self.home, now)
             if not self.stopping:
                 for phase, module in PHASES.items():
                     if phase in self.children or now < self.due[phase]:
