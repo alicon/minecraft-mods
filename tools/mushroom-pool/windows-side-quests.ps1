@@ -23,6 +23,9 @@ foreach ($cache in @('wrapper\dists', 'caches\modules-2')) {
     if ($LASTEXITCODE -ge 8) { throw "Could not seed disposable Gradle cache $cache" }
 }
 $env:GRADLE_USER_HOME = $privateGradleHome
+$privateNativeHome = Join-Path $PSScriptRoot 'side-quest-native'
+$nativeOption = '-Dorg.lwjgl.system.SharedLibraryExtractPath="{0}"' -f $privateNativeHome
+$env:JAVA_TOOL_OPTIONS = "$($env:JAVA_TOOL_OPTIONS) $nativeOption".Trim()
 
 $nativeLauncher = Join-Path $work 'scripts\run-mushroom-java-survival.ps1'
 $bridge = Join-Path $qa 'mc-agent-mcp-3285f04-sleep-dev.jar'
@@ -39,7 +42,8 @@ function Publish-SideQuestStatus($state) {
     $receipt = [ordered]@{
         at = [DateTime]::UtcNow.ToString('o'); state = $state; stage = $stage; seed = $seed
         port = $port; iteration = $iteration; passed = $passed; failures = $failures
-        last_result = $lastResult; gradle_cache = 'private'; revision = $revision; playlist = $stages
+        last_result = $lastResult; gradle_cache = 'private'; native_cache = 'private'
+        revision = $revision; playlist = $stages
     }
     $temp = "$statusPath.pending"
     [IO.File]::WriteAllText($temp, ($receipt | ConvertTo-Json -Depth 4 -Compress))
@@ -103,7 +107,11 @@ try {
     }
     Publish-SideQuestStatus 'finished'
 } finally {
-    if ((!$child -or $child.HasExited) -and (Test-Path -LiteralPath $privateGradleHome)) {
-        Remove-Item -LiteralPath $privateGradleHome -Recurse -Force -ErrorAction SilentlyContinue
+    if (!$child -or $child.HasExited) {
+        foreach ($cache in @($privateGradleHome, $privateNativeHome)) {
+            if (Test-Path -LiteralPath $cache) {
+                Remove-Item -LiteralPath $cache -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
     }
 }
