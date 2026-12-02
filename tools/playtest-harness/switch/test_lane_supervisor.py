@@ -574,6 +574,45 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(select.call_count, 2)
         runner.record.assert_called_once_with("disposable-lan-returned-to-worlds", MENU)
 
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_waits_for_hud_after_a_fresh_late_spawn(self, select):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+        loading = "MINECHNE\nLoading...\nSurvive"
+        hud = "Position: 15, 105, 268\nInventory"
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "bds.log"
+            log.write_text("Player Spawned: previous-attempt xuid: 123\n")
+
+            def observe(predicate, seconds, description):
+                if seconds == 55:
+                    with log.open("a") as stream:
+                        stream.write("Player connected: current-attempt\nPlayer Spawned: current-attempt xuid: 456\n")
+                    self.assertFalse(predicate(loading))
+                    raise ScreenTimeout(description, loading)
+                self.assertTrue(predicate(hud))
+                return hud
+
+            runner.wait.side_effect = observe
+            self.assertEqual(join_companion_world(runner, Mock(), log), hud)
+        self.assertEqual([c.args[1] for c in runner.wait.call_args_list], [55, 15])
+        select.assert_called_once()
+        runner.record.assert_called_once_with("disposable-lan-spawned-still-loading", loading)
+        runner.control.press.assert_not_called()
+
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_keeps_timeout_when_the_spawn_is_from_a_prior_join(self, select):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+        runner.wait.side_effect = ScreenTimeout("LAN HUD", "Loading...")
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "bds.log"
+            log.write_text("Player Spawned: previous-attempt xuid: 123\n")
+            with self.assertRaises(ScreenTimeout):
+                join_companion_world(runner, Mock(), log)
+        runner.wait.assert_called_once()
+        select.assert_called_once()
+
     def test_proxy_reopens_once_and_keeps_the_first_attempt_log(self):
         entries = []
 
