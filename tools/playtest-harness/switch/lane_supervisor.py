@@ -13,6 +13,7 @@ import time
 from types import SimpleNamespace
 
 from lane_lan import verify_causeway
+from lane_recovery import RigBlocked
 from lane_scenarios import LaneSmoke, assert_idle, verify_local
 from realm_smoke import Blocked, preflight, screen_reader
 from switch_rig import Capture, Controller, rig_lock
@@ -98,8 +99,11 @@ def run_case(config, scenario, runtime, directory):
         "input": "SwitchNet slot 2 over ESP32 Wi-Fi and dock USB",
         "steps": [], "started": time.monotonic(),
     }
-    args = SimpleNamespace(report_dir=directory, **scenario)
+    args = SimpleNamespace(report_dir=directory, controller_host=config["controller_host"],
+                           recovery_profile=runtime / "recovery-profile.png", qa_account=config.get("qa_account"),
+                           **scenario)
     runner = None
+    before_scenario = True
 
     def check_pause():
         if (runtime / "paused").exists():
@@ -108,20 +112,24 @@ def run_case(config, scenario, runtime, directory):
     try:
         check_pause()
         preflight(config["controller_host"])
-        with issue_timeout(scenario.get("timeout_seconds", 180)), \
-                Capture(config["capture_host"], directory, ssh_config=config.get("capture_ssh_config")) as capture, \
+        with Capture(config["capture_host"], directory, ssh_config=config.get("capture_ssh_config")) as capture, \
                 Controller(config["controller_host"], 2) as control, \
                 screen_reader([config["ocr"], "--observe"], detailed=True) as recognize:
             runner = LaneSmoke(args, control, capture, recognize, report)
-            assert_idle(runner)
+            with issue_timeout(210):
+                assert_idle(runner)
             check_pause()
-            report["reason"] = SCENARIOS[scenario["kind"]](runner, check_pause)
-            report["status"] = "passed"
+            before_scenario = False
+            with issue_timeout(scenario.get("timeout_seconds", 180)):
+                report["reason"] = SCENARIOS[scenario["kind"]](runner, check_pause)
+                report["status"] = "passed"
     except (Exception, KeyboardInterrupt) as error:
         if isinstance(error, OperatorHold):
             report["status"] = "held"
         else:
             report["status"] = "failed" if isinstance(error, AssertionError) else "blocked"
+        if isinstance(error, RigBlocked) or (before_scenario and report["status"] == "blocked"):
+            report["failure_scope"] = "rig"
         report["reason"] = str(error) or type(error).__name__
         if report.get("save_and_quit_error"):
             if report["status"] == "held":
@@ -155,7 +163,13 @@ def tick(config, runtime):
         report_state("blocked", f"Evidence storage has {space // 1024**2} MiB free. Testing needs 2048 MiB.")
         return
     state = read_json(scheduler_path)
-    selected = select_scenario(config["scenarios"], state, time.time())
+    now = time.time()
+    rig = state.get("rig", {})
+    if rig.get("retry_at", 0) > now:
+        report_state("cooldown", rig["reason"], retry_at=rig["retry_at"], failure_scope="rig",
+                     attempts=rig.get("attempts"))
+        return
+    selected = select_scenario(config["scenarios"], state, now)
     if selected is None:
         earliest = min(state["outcomes"][scenario["id"]]["retry_at"] for scenario in config["scenarios"])
         report_state("cooldown", "All configured scenarios are waiting for their next bounded retry.",
@@ -169,9 +183,19 @@ def tick(config, runtime):
         report_state("running", "Claimed the rig for a disposable scenario.", run=directory.name,
                      scenario=scenario["scenario"])
         result = run_case(config, scenario, runtime, directory)
-        if result["status"] != "held":
+        if result.get("failure_scope") == "rig":
+            attempts = rig.get("attempts", 0) + 1 if rig.get("reason") == result["reason"] else 1
+            delay = min(900, 60 * 2 ** min(attempts - 1, 4))
+            state["rig"] = {"reason": result["reason"], "retry_at": time.time() + delay, "attempts": attempts}
+            atomic_json(scheduler_path, state)
+            report_state("cooldown", result["reason"], run=result["run"],
+                         retry_at=state["rig"]["retry_at"], failure_scope="rig", attempts=attempts)
+        elif result["status"] != "held":
+            state.pop("rig", None)
             atomic_json(scheduler_path, advance(state, index, scenario, result, time.time()))
-        report_state(result["status"], result["reason"], run=result["run"], scenario=result["scenario"])
+            report_state(result["status"], result["reason"], run=result["run"], scenario=result["scenario"])
+        else:
+            report_state(result["status"], result["reason"], run=result["run"], scenario=result["scenario"])
 
 
 def main():

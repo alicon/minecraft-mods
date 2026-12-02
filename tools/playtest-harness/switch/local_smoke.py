@@ -20,9 +20,10 @@ from switch_checkpoint import publish
 from switch_rig import Capture, Controller, rig_lock
 
 
-# Down from the toolbar restores the last focused local world. An upward
-# scan from that row visits the recent local copies and the LAN listings.
-WORLD_ROW_SEARCH = ("down",) * 2 + ("up",) * 20 + ("down",) * 3 + ("up",) * 10
+# A cold launch starts on Back above the tabs and Create button. Descend
+# into the actual list before sweeping back from the previous row. Every
+# activation still requires the focused row to match the disposable world.
+WORLD_ROW_SEARCH = ("down",) * 6 + ("up",) * 20 + ("down",) * 12
 
 
 def focused_world_crop(path, output, *, full_width=False):
@@ -92,13 +93,13 @@ class LocalSmoke(RigProbe):
         raise Blocked("Worlds stayed on the verified row after three bounded A presses")
 
     def select_copy(self, check_pause=lambda: None):
-        response = self.until_visible(
-            lambda screen: (self.worlds_screen(screen) or is_title(screen)), "the local Worlds menu", 25,
+        response = self.wait(
+            lambda screen: self.worlds_screen(screen) or is_title(screen), 25, "the local Worlds menu",
         )
         if is_title(response):
             check_pause()
             self.control.press("a")
-            self.until_visible(self.worlds_screen, "local Worlds after Play")
+            self.wait(self.worlds_screen, 25, "local Worlds after Play")
         crop = self.directory / "focused-row.jpg"
 
         def focused():

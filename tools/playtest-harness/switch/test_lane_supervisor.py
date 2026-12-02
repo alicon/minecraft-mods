@@ -2,22 +2,37 @@ import fcntl
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from PIL import Image, ImageDraw
 
 from lane_lan import focused_causeway, starting_bank
-from lane_scenarios import coordinates
+from lane_recovery import (
+    RigBlocked, close_is_focused, expired_host, focused_previous_user, native_relaunch, resume_relaunch,
+    select_previous_profile,
+)
+from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned, verify_local
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
 from local_smoke import LocalSmoke
-from realm_smoke import Blocked
+from realm_smoke import Blocked, Smoke, classify_screen, inventory_open, screen_reader
 
 
 LOCAL = {"id": "local"}
 CAUSEWAY = {"id": "causeway"}
 MENU = "Play\nWorlds\nCreate new world"
+EXPIRED = ("Disconnected from host.\nThe world you're connecting to is no longer active.\n"
+           "Back to menu\nReconnect")
+HOME_OPEN = "Minecraft for Nintendo Switch\nPlaying\nClose Software\nContinue"
+CLOSE = "Close the software you are currently\nusing?\nCancel\nClose\n" + HOME_OPEN
+HOME_CLOSED = "Minecraft for Nintendo Switch\nStart"
+PICKER = "Who is using the software?\nOK"
+INVENTORY = "2L\nZR\nAll recipes\nCrafting\nFiecipe Book\nExit"
+MISREAD_INVENTORY = "Fiecipe Book\nEquipment\nCrafting\nB\nExit"
+DEAD = "YOU DIED!\nRESPAWN\nGame menu"
+CONTROLLER = "Game controller required\nEach player requires a Pro Controller"
 
 
 class SwitchSupervisor(unittest.TestCase):
@@ -79,6 +94,231 @@ class SwitchSupervisor(unittest.TestCase):
             LocalSmoke.activate_world(runner, lambda: False, Mock())
         runner.control.press.assert_called_once_with("a", duration=.27)
 
+    @patch("lane_scenarios.time.monotonic", side_effect=range(30))
+    @patch("lane_scenarios.time.sleep")
+    def test_idle_returns_to_menu_from_expired_host_dialog(self, _sleep, _clock):
+        dialog = EXPIRED
+        runner = Mock()
+        runner.observable_console.return_value = dialog
+        runner.recover.return_value = dialog
+        runner.worlds_screen.side_effect = lambda screen: screen == MENU
+        runner.screen.side_effect = lambda: MENU if runner.control.press.called else dialog
+        with patch("lane_scenarios.back_to_menu_focused", return_value=True):
+            self.assertEqual(assert_idle(runner), MENU)
+        runner.control.press.assert_called_once_with("a", duration=.30)
+
+    def test_disconnect_back_button_must_have_the_left_focus_outline(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "frame.png"
+            frame = Image.new("RGB", (1280, 720))
+            drawing = ImageDraw.Draw(frame)
+            drawing.rectangle((484, 466, 799, 536), outline="white", width=2)
+            frame.save(path)
+            self.assertFalse(back_to_menu_focused(path))
+            drawing.rectangle((152, 466, 470, 536), outline="white", width=2)
+            frame.save(path)
+            self.assertTrue(back_to_menu_focused(path))
+
+    @patch("lane_scenarios.time.monotonic", side_effect=[0, 0, 10])
+    @patch("lane_scenarios.native_relaunch")
+    @patch("lane_scenarios.back_to_menu_focused", return_value=True)
+    def test_stale_expired_host_invokes_native_relaunch_after_menu_input(self, _focus, relaunch, _time):
+        runner = Mock()
+        runner.observable_console.return_value = EXPIRED
+        relaunch.return_value = MENU
+        self.assertEqual(assert_idle(runner), MENU)
+        runner.control.press.assert_called_once_with("a", duration=.30)
+        relaunch.assert_called_once_with(runner, EXPIRED)
+
+    def test_generic_disconnect_cannot_authorize_nintendo_app_close(self):
+        runner = Mock()
+        generic = "Disconnected from host\nBack to menu\nConnection timed out"
+        self.assertFalse(expired_host(generic))
+        with self.assertRaisesRegex(RigBlocked, "without verifying"):
+            native_relaunch(runner, generic)
+        runner.control.press.assert_not_called()
+
+    @patch("lane_recovery.wait_for_controller")
+    @patch("lane_recovery.wait_for_screen", side_effect=[HOME_OPEN, CLOSE, CLOSE, HOME_CLOSED, PICKER, PICKER, "", MENU])
+    @patch("lane_recovery.raw_screen", side_effect=[CLOSE, PICKER, ""])
+    @patch("lane_recovery.time.sleep")
+    @patch("lane_recovery.playing_badge")
+    @patch("lane_recovery.close_is_focused", return_value=True)
+    @patch("lane_recovery.picker_positions", return_value=(865, 865))
+    def test_native_relaunch_checks_confirmation_and_original_profile(self, profile, _focus, _avatar, _sleep,
+                                                                      _raw, _wait, handshake):
+        runner = Mock()
+        runner.args.qa_account = None
+        runner.worlds_screen.side_effect = lambda screen: screen == MENU
+        with tempfile.TemporaryDirectory() as folder:
+            runner.args.recovery_profile = Path(folder) / "profile.png"
+            _avatar.return_value = Image.new("RGB", (55, 54))
+            self.assertEqual(native_relaunch(runner, EXPIRED), MENU)
+            self.assertFalse(runner.args.recovery_profile.exists())
+        handshake.assert_called_once_with(runner.args.controller_host, stable_samples=3)
+        profile.assert_called_with(runner.current, _avatar.return_value)
+        self.assertEqual(runner.control.press.call_args_list, [
+            call("home", duration=.25), call("x", duration=.25), call("left", duration=.35),
+            call("right", duration=.35), call("a", duration=.35), call("a", duration=.30),
+            call("a", duration=.27),
+        ])
+
+    @patch("lane_recovery.wait_for_controller")
+    @patch("lane_recovery.launch_minecraft", return_value=MENU)
+    def test_picker_resume_requires_recent_recorded_avatar(self, launch, handshake):
+        runner = Mock()
+        with tempfile.TemporaryDirectory() as folder:
+            profile = Path(folder) / "recovery-profile.png"
+            runner.args.recovery_profile = profile
+            with self.assertRaises(RigBlocked):
+                resume_relaunch(runner, PICKER)
+            Image.new("RGB", (55, 54)).save(profile)
+            os.utime(profile, (100, 100))
+            with patch("lane_recovery.time.time", return_value=1001):
+                with self.assertRaises(RigBlocked):
+                    resume_relaunch(runner, PICKER)
+            handshake.assert_not_called()
+            launch.assert_not_called()
+            with patch("lane_recovery.time.time", return_value=999):
+                self.assertEqual(resume_relaunch(runner, PICKER), MENU)
+            handshake.assert_called_once()
+            launch.assert_called_once()
+
+    @patch("lane_recovery.time.sleep")
+    @patch("lane_recovery.raw_screen", side_effect=[PICKER, PICKER, "loading"])
+    @patch("lane_recovery.wait_for_screen", side_effect=[PICKER, PICKER, PICKER, "loading", MENU])
+    @patch("lane_recovery.focused_previous_user", side_effect=[None, 865])
+    @patch("lane_recovery.picker_positions", side_effect=[(865, 865), (865, 1015), (865, 865)])
+    def test_profile_selection_waits_for_focus_to_settle_before_accepting(self, _picker, _focused, _wait, _raw, _sleep):
+        runner = Mock()
+        self.assertEqual(select_previous_profile(runner, "recorded-profile"), MENU)
+        self.assertEqual(runner.control.press.call_args_list, [
+            call("left", duration=.12), call("a", duration=.27),
+        ])
+
+    def test_nintendo_close_and_previous_profile_require_visible_focus(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "720p.png"
+            frame = Image.new("RGB", (1280, 720))
+            outline = (55, 255, 230)
+            draw = ImageDraw.Draw(frame)
+            frame.save(path)
+            self.assertFalse(close_is_focused(path))
+            draw.line((637, 457, 1030, 457), fill=outline)
+            frame.save(path)
+            self.assertTrue(close_is_focused(path))
+
+            original = Image.new("RGB", (55, 54), (244, 181, 40))
+            draw.rectangle((345, 425, 484, 563), fill=(244, 181, 40))
+            draw.line((188, 420, 339, 420), fill=outline)
+            frame.save(path)
+            self.assertFalse(focused_previous_user(path, original))
+            draw.line((188, 420, 339, 420), fill="black")
+            draw.line((338, 420, 489, 420), fill=outline)
+            frame.save(path)
+            self.assertTrue(focused_previous_user(path, original))
+            draw.rectangle((495, 425, 634, 563), fill=(244, 181, 40))
+            frame.save(path)
+            self.assertFalse(focused_previous_user(path, original))
+
+    def test_owned_lan_cleanup_leaves_the_misread_inventory_before_saving(self):
+        runner = Mock(report={})
+        runner.wait.return_value = MISREAD_INVENTORY
+        runner.worlds_screen.return_value = False
+        runner.close_inventory.return_value = "Position: 1, 2, 3\nInventory\nCrafting"
+        self.assertTrue(inventory_open(MISREAD_INVENTORY))
+        self.assertFalse(inventory_open("Position: 1, 2, 3\nInventory\nCrafting"))
+        with self.assertRaisesRegex(ValueError, "original error"):
+            with leave_owned(runner):
+                raise ValueError("original error")
+        self.assertEqual(runner.method_calls[-3::2], [call.close_inventory(MISREAD_INVENTORY), call.leave_local()])
+        self.assertTrue(runner.report["save_and_quit_verified"])
+
+    @patch("realm_smoke.time.sleep")
+    def test_controller_reassignment_exposes_the_death_screen(self, _sleep):
+        runner = Mock()
+        runner.screen.return_value = DEAD
+        self.assertEqual(classify_screen(CONTROLLER + "\n" + DEAD), "controller")
+        self.assertEqual(Smoke.recover_controller(runner, CONTROLLER), DEAD)
+        runner.control.press.assert_called_once_with("a")
+
+    def test_native_locating_server_screen_is_joining(self):
+        self.assertEqual(classify_screen("Generating World\nLocating server\nCancel"), "joining")
+
+    def test_death_cleanup_opens_pause_without_respawning_the_owned_player(self):
+        runner = Mock(report={})
+        runner.wait.side_effect = [DEAD, "Game is paused\nSave & Quit"]
+        runner.worlds_screen.return_value = False
+        with self.assertRaisesRegex(Blocked, "player died"):
+            with leave_owned(runner):
+                raise Blocked("player died")
+        runner.control.press.assert_called_once_with("plus", duration=.30)
+        runner.leave_local.assert_called_once()
+        self.assertTrue(runner.report["save_and_quit_verified"])
+
+    def test_idle_check_does_not_operate_a_world_without_ownership(self):
+        runner = Mock()
+        runner.observable_console.return_value = DEAD
+        runner.recover.return_value = DEAD
+        runner.worlds_screen.return_value = False
+        with self.assertRaisesRegex(RigBlocked, "unverified world"):
+            assert_idle(runner)
+        runner.control.press.assert_not_called()
+
+    def test_local_open_with_failed_first_observation_still_attempts_save_and_quit(self):
+        runner = Mock(report={})
+        runner.wait.side_effect = [
+            Blocked("No screen reader result"), "Position: 1, 2, 3\nInventory\nCrafting",
+        ]
+        runner.worlds_screen.return_value = False
+        with self.assertRaisesRegex(Blocked, "No screen reader result"):
+            verify_local(runner, Mock())
+        runner.select_copy.assert_called_once()
+        runner.leave_local.assert_called_once()
+        self.assertTrue(runner.report["save_and_quit_verified"])
+
+    @patch("realm_smoke.time.monotonic", side_effect=[0, 1])
+    def test_inventory_exit_verifies_native_hud_after_back(self, _time):
+        runner = Mock()
+        hud = "Position: 1, 2, 3\nInventory\nCrafting"
+        runner.gameplay_screen.return_value = hud
+        self.assertEqual(Smoke.close_inventory(runner, INVENTORY), hud)
+        runner.control.press.assert_called_once_with("b", duration=.26)
+
+    @patch("lane_supervisor.time.time", return_value=100)
+    @patch("lane_supervisor.run_case")
+    @patch("lane_supervisor.rig_lock")
+    def test_shared_console_cooldown_does_not_penalize_either_scenario(self, _lock, run_case, _time):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config = {"scenarios": [{"id": "local", "scenario": "local smoke"}], "evidence": folder}
+            run_case.return_value = {"run": "a", "status": "blocked", "reason": "HDMI not ready",
+                                     "failure_scope": "rig"}
+            tick(config, root)
+            tick(config, root)
+            run_case.assert_called_once()
+            result = (root / "rotation.json").read_text()
+            self.assertIn('"retry_at": 160', result)
+            self.assertNotIn('"outcomes"', result)
+            self.assertIn("HDMI not ready", (root / "status.json").read_text())
+
+    @patch("realm_smoke._OCR_TIMEOUT", .35)
+    def test_screen_reader_restarts_after_a_stalled_request(self):
+        source = """
+import json, pathlib, sys, time
+blocked = pathlib.Path(sys.argv[1])
+if not blocked.exists():
+    blocked.touch()
+    time.sleep(30)
+for item in sys.stdin:
+    print(json.dumps(["Worlds", "Play"]), flush=True)
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder) / "started"
+            with screen_reader([sys.executable, "-u", "-c", source, str(marker)]) as recognize:
+                self.assertEqual(recognize(Path(folder) / "frame.jpg"), "Worlds\nPlay")
+                self.assertEqual(recognize(Path(folder) / "next.jpg"), "Worlds\nPlay")
+
     def test_native_coordinates_include_negative_values_and_known_ocr_variant(self):
         self.assertEqual(coordinates("Fosition: -29. 111, 268"), (-29, 111, 268))
         self.assertIsNone(coordinates("Press X to open inventory"))
@@ -102,6 +342,20 @@ class SwitchSupervisor(unittest.TestCase):
             runner.read_detail.return_value = {"lines": ["Mushroom Suitch Expedition QA",
                                                          "Mushroom Suitch Expedition Of (companion's world"]}
             self.assertTrue(focused_causeway(runner, crop))
+
+    @patch("local_smoke.time.sleep")
+    @patch("local_smoke.focused_world_crop")
+    def test_cold_worlds_navigation_reaches_rows_below_create(self, crop, _sleep):
+        runner = Mock()
+        runner.directory = Path("/unused")
+        runner.args.world = "Disposable QA world"
+        runner.args.world_ocr = []
+        runner.wait.return_value = MENU
+        runner.read_detail.return_value = {"lines": ["Disposable QA world"]}
+        crop.side_effect = lambda *args: runner.control.press.call_count == 5
+        LocalSmoke.select_copy(runner)
+        self.assertEqual(runner.control.press.call_args_list, [call("down")] * 5)
+        runner.activate_world.assert_called_once()
 
     def test_worlds_tab_stays_verifiable_when_create_button_scrolls_out(self):
         with tempfile.TemporaryDirectory() as folder:

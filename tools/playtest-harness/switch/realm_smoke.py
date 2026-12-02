@@ -109,6 +109,13 @@ def has_hud(screen):
     )
 
 
+def inventory_open(screen):
+    return contains(screen, "Crafting") and (
+        any(contains(screen, label) for label in ("Recipe Book", "All recipes"))
+        or all(contains(screen, label) for label in ("Equipment", "Exit"))
+    )
+
+
 def player_died(screen):
     return contains(screen, "You Died") and contains(screen, "Respawn")
 
@@ -123,22 +130,30 @@ def local_worlds(screen):
     )
 
 
+def user_picker(screen):
+    return contains(screen, "Who is using the software")
+
+
 def classify_screen(screen, name=""):
-    if name == "player-died" or player_died(screen):
-        return "dead"
     if needs_controller(screen) or is_grip_order(screen):
         return "controller"
+    if name == "player-died" or player_died(screen):
+        return "dead"
     if any(contains(screen, label) for label in ("Disconnected from host", "Disconnected from Server")):
         return "disconnected"
-    if any(contains(screen, label) for label in ("Connecting to multiplayer game", "Loading resources")):
+    if any(contains(screen, label) for label in ("Connecting to multiplayer game", "Loading resources", "Locating server")):
         return "joining"
+    if user_picker(screen):
+        return "user_picker"
     if switch_home(screen):
         return "home"
+    if contains(screen, "Minecraft for Nintendo Switch") and contains(screen, "Start"):
+        return "minecraft_closed"
     if has_tabs(screen) or local_worlds(screen) or is_title(screen) or has_quit(screen):
         return "menu"
     if name.startswith("inventory-") or (name.startswith("y-") and contains(screen, "All recipes")):
         return "play"
-    if has_hud(screen) or contains(screen, "All recipes"):
+    if has_hud(screen) or inventory_open(screen) or contains(screen, "All recipes"):
         return "in_game"
     return "unverified"
 
@@ -179,29 +194,52 @@ def publish_live(directory, report, pid, receipt=None):
             return
 
 
+_OCR_TIMEOUT = 8
+
+
 @contextmanager
 def screen_reader(executable, *, detailed=False):
-    with subprocess.Popen(executable, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
-        def recognize(path):
-            process.stdin.write(f"{path.resolve()}\n")
-            process.stdin.flush()
-            if not select.select([process.stdout], [], [], 65)[0]:
-                raise Blocked("The screen reader did not return a result")
-            line = process.stdout.readline()
-            if not line:
-                raise Blocked("The screen reader exited unexpectedly")
-            result = json.loads(line)
-            return result if detailed else "\n".join(result)
+    def start():
+        return subprocess.Popen(executable, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
-        try:
-            yield recognize
-        finally:
-            process.stdin.close()
+    def stop(process):
+        if process.poll() is None:
+            process.terminate()
             try:
-                process.wait(timeout=3)
+                process.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+        process.stdin.close()
+        process.stdout.close()
+
+    process = start()
+
+    def recognize(path):
+        nonlocal process
+        latest_error = None
+        for attempt in range(2):
+            try:
+                process.stdin.write(f"{path.resolve()}\n")
+                process.stdin.flush()
+                if not select.select([process.stdout], [], [], _OCR_TIMEOUT)[0]:
+                    raise TimeoutError("the reader did not respond")
+                line = process.stdout.readline()
+                if not line:
+                    raise EOFError("the reader exited")
+                result = json.loads(line)
+                return result if detailed else "\n".join(result)
+            except (OSError, EOFError, ValueError) as error:
+                latest_error = error
+                if attempt == 0:
+                    stop(process)
+                    process = start()
+        raise Blocked(f"The screen reader did not respond after restart: {latest_error}") from latest_error
+
+    try:
+        yield recognize
+    finally:
+        stop(process)
 
 
 class Smoke:
@@ -241,11 +279,11 @@ class Smoke:
         except OSError:
             pass  # Local evidence is still available if the dashboard receipt cannot be written.
 
-    def gameplay_screen(self):
+    def gameplay_screen(self, *, allow_death=False):
         response = self.screen()
         if needs_controller(response) or is_grip_order(response):
             response = self.recover_controller(response)
-        if player_died(response):
+        if player_died(response) and not allow_death:
             self.record("player-died", response)
             raise Blocked("The test player died. Check the fixture spawn and difficulty.")
         return response
@@ -260,7 +298,7 @@ class Smoke:
                 self.control.press("a")
             time.sleep(.8)
             response = self.screen()
-            if classify_screen(response) in {"menu", "in_game", "joining"}:
+            if classify_screen(response) in {"menu", "in_game", "joining", "dead", "disconnected"}:
                 self.record("controller-reassigned", response)
                 return response
         self.record("controller-reassignment-blocked", response)
@@ -286,11 +324,11 @@ class Smoke:
             # The live dashboard is optional. The native evidence is already saved.
             pass
 
-    def wait(self, predicate, seconds, description):
+    def wait(self, predicate, seconds, description, *, allow_death=False):
         deadline = time.monotonic() + seconds
         response = ""
         while time.monotonic() < deadline:
-            response = self.gameplay_screen()
+            response = self.gameplay_screen(allow_death=True) if allow_death else self.gameplay_screen()
             if predicate(response):
                 return response
             time.sleep(.35)
@@ -381,12 +419,24 @@ class Smoke:
     def verify_inventory(self, iteration):
         self.control.press("x")
         response = self.wait(
-            lambda s: contains(s, "Crafting") and contains(s, "Recipe Book"),
-            9, "the opened inventory",
+            inventory_open, 9, "the opened inventory",
         )
         self.record(f"inventory-{iteration}", response)
-        self.control.press("b")
-        self.wait(has_hud, 9, "game HUD after inventory")
+        if not has_hud(self.close_inventory(response)):
+            raise Blocked("Inventory opened, but the game HUD did not return")
+
+    def close_inventory(self, screen):
+        for _ in range(3):
+            if inventory_open(screen):
+                self.control.press("b", duration=.26)
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                screen = self.gameplay_screen()
+                if (has_hud(screen) or has_quit(screen) or local_worlds(screen)) and not inventory_open(screen):
+                    return screen
+                time.sleep(.3)
+        self.record("inventory-exit-unverified", screen)
+        raise Blocked("Controller could not verify exit from the inventory")
 
     def verify_guide(self, iteration):
         # The fixture login is staged facing empty space with only the guide in slot 1.
@@ -430,21 +480,27 @@ def controller_status(host):
         return json.load(response)
 
 
-def wait_for_controller(host):
+def wait_for_controller(host, *, stable_samples=1):
     deadline = time.monotonic() + 35
     last_status_error = None
+    consecutive = 0
     while time.monotonic() < deadline:
         try:
             status = controller_status(host)
         except (OSError, http.client.HTTPException, ValueError) as error:
             last_status_error = error
+            consecutive = 0
         else:
             last_status_error = None
             if (status.get("controller_slot_2_connected")
                     and status.get("usb_connected")
                     and status.get("dual_usb_secondary_report_mode_30")
                     and status.get("usb_reports_per_second", 0) > 0):
-                return
+                consecutive += 1
+                if consecutive >= stable_samples:
+                    return
+            else:
+                consecutive = 0
         time.sleep(.7)
     if last_status_error:
         raise Blocked(f"Could not read the ESP32 status while attaching slot 2: {last_status_error}")
