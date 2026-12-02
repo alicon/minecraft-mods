@@ -33,12 +33,15 @@ $statusPath = Join-Path $PSScriptRoot 'side-quest-status.json'
 $historyPath = Join-Path $PSScriptRoot 'side-quest-history.jsonl'
 $stopPath = Join-Path $PSScriptRoot 'stop-side-quests'
 $startupSchedule = Join-Path $qa 'side-quest-startup-schedule'
+$queueTool = Join-Path $work 'tools\playtest-harness\src\side-quest-queue.mjs'
+$queueState = Join-Path $qa "side-quest-queue-$revision.json"
+$queueLock = "$queueState.lock"
 $startupSpacing = 18
 $failures = 0
 $passed = 0
 $iteration = 0
 $lastResult = $null
-$random = [System.Random]::new($port)
+$quest = $null
 
 function Publish-SideQuestStatus($state) {
     $receipt = [ordered]@{
@@ -46,6 +49,7 @@ function Publish-SideQuestStatus($state) {
         port = $port; iteration = $iteration; passed = $passed; failures = $failures
         last_result = $lastResult; gradle_cache = 'private'; native_cache = 'private'
         revision = $revision; playlist = $stages; startup_spacing_seconds = $startupSpacing
+        scenario_id = $quest.id; scenario_label = $scenarioLabel
     }
     $temp = "$statusPath.pending"
     [IO.File]::WriteAllText($temp, ($receipt | ConvertTo-Json -Depth 4 -Compress))
@@ -81,6 +85,21 @@ function Wait-SideQuestStartup {
     return $false
 }
 
+function Invoke-SideQuestQueue {
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    $lease = $null
+    while (!$lease -and [DateTime]::UtcNow -lt $deadline) {
+        try { $lease = [IO.File]::Open($queueLock, 'OpenOrCreate', 'ReadWrite', 'None') }
+        catch [IO.IOException] { Start-Sleep -Milliseconds 100 }
+    }
+    if (!$lease) { throw 'Could not acquire the shared side quest queue.' }
+    try {
+        $response = & $runtime.nodeExe $queueTool $queueState @args
+        if ($LASTEXITCODE -ne 0) { throw 'The shared side quest queue transaction failed.' }
+        return $response | ConvertFrom-Json
+    } finally { $lease.Dispose() }
+}
+
 function Get-CurrentSideQuestReport($started) {
     Get-ChildItem (Join-Path $work 'build\playtest-reports') -Directory -Filter 'expedition-survival.win-*' -ErrorAction SilentlyContinue |
         Where-Object CreationTimeUtc -ge $started |
@@ -97,9 +116,14 @@ try {
             throw 'Could not reserve a staggered Windows side quest startup.'
         }
         $iteration += 1
-        if (($iteration - 1) % $stages.Count -eq 0) { $order = @($stages | Sort-Object { $random.Next() }) }
-        $stage = $order[($iteration - 1) % $order.Count]
-        $seed = $seeds[$random.Next($seeds.Count)]
+        $playlist = if ($stages.Count) { $stages -join ',' } else { '-' }
+        $quest = Invoke-SideQuestQueue claim $revision $playlist ($seeds -join ',')
+        $stage = $quest.stage
+        $seed = $quest.seed
+        $scenario = $quest | ConvertTo-Json -Depth 8 -Compress
+        $scenarioLabel = if ($quest.route) { ($quest.route | ForEach-Object { $_.kind }) -join ', ' } else { $null }
+        if ($quest.route) { $env:MUSHROOM_EXPEDITION_TRAIL = $scenario }
+        else { Remove-Item Env:MUSHROOM_EXPEDITION_TRAIL -ErrorAction SilentlyContinue }
         $env:MUSHROOM_EXPEDITION_STAGE = $stage
         $env:MUSHROOM_EXPEDITION_SEED = [string]$seed
         $env:MUSHROOM_EXPEDITION_QUARRY_WAKE_MID_ASCENT = if ($stage -eq 'quarry-wake') { '1' } else { '0' }
@@ -115,8 +139,11 @@ try {
             $report = Get-CurrentSideQuestReport $started
             if (!$report) { $null = $child.WaitForExit(1000) }
         }
-        if ($report -and $stage -ne 'feeding') {
-            [IO.File]::WriteAllLines((Join-Path $report.FullName 'campaign-launch'), @('mode=staged', "stage=$stage"))
+        if ($report) {
+            [IO.File]::WriteAllText((Join-Path $report.FullName 'side-quest-scenario.json'), $scenario)
+            if ($stage -ne 'feeding') {
+                [IO.File]::WriteAllLines((Join-Path $report.FullName 'campaign-launch'), @('mode=staged', "stage=$stage"))
+            }
         }
         $remaining = [Math]::Max(0, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds)
         $timedOut = !$child.WaitForExit($remaining)
@@ -127,13 +154,20 @@ try {
 
         if (!$report) { $report = Get-CurrentSideQuestReport $started }
         $outcome = if ($timedOut) { 'timeout' } elseif ($child.ExitCode -eq 0 -and $report) { 'passed' } else { 'failed' }
+        if ($report -and !(Test-Path -LiteralPath (Join-Path $report.FullName 'side-quest-scenario.json'))) {
+            [IO.File]::WriteAllText((Join-Path $report.FullName 'side-quest-scenario.json'), $scenario)
+        }
         $lastResult = [ordered]@{
             at = [DateTime]::UtcNow.ToString('o'); stage = $stage; seed = $seed; outcome = $outcome
             run = $report.Name; exit_code = $child.ExitCode
+            scenario_id = $quest.id; scenario_label = $scenarioLabel; revision = $revision
         }
         $line = $lastResult | ConvertTo-Json -Compress
         [IO.File]::AppendAllText($historyPath, $line + "`n")
         Write-Output $line
+        if (!(Invoke-SideQuestQueue finish $quest.token $outcome)) {
+            throw "The side quest queue lost reservation $($quest.token)."
+        }
         if ($outcome -eq 'passed') { $passed += 1; $failures = 0 }
         else { $failures += 1 }
         Publish-SideQuestStatus 'between-attempts'

@@ -562,7 +562,8 @@ foreach ($item in Get-ChildItem $qa -Directory -Filter 'expedition-*-client-*') 
         $playing = $listening -and $st -eq 'ready'
         $progress = $null
         try {{ $progress = Get-Content -Raw -LiteralPath (Join-Path $sideQuestJobs[$port] 'side-quest-status.json') -ErrorAction Stop | ConvertFrom-Json }} catch {{}}
-        $sideQuests += [pscustomobject]@{{ port=$port; playing=$playing; run=$report.Name; progress=$progress }}
+        $draining = Test-Path -LiteralPath (Join-Path $sideQuestJobs[$port] 'stop-side-quests')
+        $sideQuests += [pscustomobject]@{{ port=$port; playing=$playing; run=$report.Name; progress=$progress; draining=$draining }}
         if ($playing) {{ $active += 1 }} else {{ $starting += 1 }}
         $sideQuestJobs.Remove($port)
         continue
@@ -1357,14 +1358,44 @@ def windows_side_quest_plan(cfg, win_target):
     if not isinstance(plan, dict) or not native_feeding_identity(plan):
         return None
     slots, stages, seeds = (plan.get(key) for key in ("slots", "stages", "seeds"))
-    supported = {"feeding", "camp-return", "field-sleep", "quarry-care", "quarry-wake", "quarry-iron"}
+    supported = {"feeding", "camp-return", "field-sleep", "quarry-care", "quarry-wake", "quarry-iron",
+                 "portal", "equipment", "shelter", "defense"}
     if (type(slots) is not int or not 0 < slots < win_target
-            or not isinstance(stages, list) or not stages
+            or not isinstance(stages, list)
             or any(not isinstance(stage, str) or stage not in supported for stage in stages)
             or not isinstance(seeds, list) or not seeds
             or any(type(seed) is not int or not 0 <= seed < 1_000_000_000 for seed in seeds)):
         return None
     return plan
+
+
+def advance_windows_side_quest_rotation(plan, workers):
+    if len(workers) < plan["slots"] or any(worker.get("draining") for worker in workers):
+        return
+    progress = [worker.get("progress") or {} for worker in workers]
+    if any(not receipt.get("revision") or (receipt["revision"] == plan["revision"] and not receipt.get("passed"))
+           for receipt in progress):
+        return
+    old = next((worker for worker, receipt in zip(workers, progress)
+                if receipt["revision"] != plan["revision"]), None)
+    if old is None:
+        return
+    port = int(old["port"])
+    script = rf"""
+$ErrorActionPreference = 'Stop'
+$qa = Join-Path $env:USERPROFILE 'MushroomQA'
+$job = Join-Path $qa 'pool-jobs\MushroomQA-Pool-{port}'
+if (!(Select-String -LiteralPath (Join-Path $job 'worker.ps1') -SimpleMatch 'mode=side-quest' -Quiet)) {{ exit 0 }}
+$progress = Get-Content -Raw -LiteralPath (Join-Path $job 'side-quest-status.json') | ConvertFrom-Json
+if ($progress.revision -and $progress.revision -ne '{plan["revision"]}') {{
+    [IO.File]::WriteAllText((Join-Path $job 'stop-side-quests'), 'Finish the active disposable quest before loading the new harness.')
+}}
+"""
+    try:
+        subprocess.run(["/usr/bin/python3", str(BEAST_DIR / "windows-qa-ssh.py")], input=script, text=True,
+                       capture_output=True, check=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return
 
 
 def reserve_windows_side_quest_vacancy(plan, ledger, win, excess):
@@ -1628,6 +1659,7 @@ def main():
         main_live = win_in_flight - side_live
         main_target = win_target - side_target
         if side_plan and not dispatch_paused and "inspection_error" not in win:
+            advance_windows_side_quest_rotation(side_plan, side_quests)
             reserve_windows_side_quest_vacancy(side_plan, ledger, win, main_live - main_target)
         if managed and win_in_flight >= win_target:
             reservation = reserve_windows_feeding_slot(managed, ledger, win.get("yieldable_campaigns") or [])

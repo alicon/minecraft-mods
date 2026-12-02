@@ -153,6 +153,7 @@ const milestoneObjectives = {
   'ender-supplies': 'Shelter Mushroom, earn an Ender pearl, and craft an Eye of Ender.',
   shelter: 'Enter the furnished house and sleep with the door closed.',
   'field-sleep': 'Craft and pack a spare bed, then use it to sleep beside Mushroom.',
+  'scouted-trail': 'Care for Mushroom, then scout an unfamiliar trail together.',
   'camp-return': 'Bring the original Mushroom all the way back to the camp bed.',
   equipment: 'Craft the harness, padded vest, and mat. Fit Mushroom’s gear and mark camp.',
   'end-entry': 'Craft Eyes of Ender and bring Mushroom through the active portal.',
@@ -381,6 +382,34 @@ try {
   if (defenseVisibility) await runDefenseVisibility();
   else if (stage === 'defense') await runCompanionDrill(start);
   else if (stage === 'reunion') await runReunion(start);
+  else if (stage === 'scouted-trail') {
+    const route = JSON.parse(await readFile(join(dirname(statusFile), 'scouted-trail-fixture.json'), 'utf8'));
+    companion = route.dog;
+    const plan = JSON.parse(process.env.MUSHROOM_EXPEDITION_TRAIL);
+    await narrate('Objective', `Scout with Mushroom through ${plan.route.map(segment => segment.kind).join(', ')}.`);
+    const visit = async pos => {
+      const moved = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 110 });
+      // The bridge can stop just inside the destination tile when it looks ahead at a drop.
+      assert.ok(await settleOnDryStep(action, pos),
+        `Could not reach generated trail waypoint ${pos}: ${moved?.reason ?? 'player did not settle'}`);
+    };
+    if (route.care === 'meal') {
+      assert.ok(await feedAdoptedDog(action, companion, route.start, 12, { inPlace: true }),
+        'Mushroom did not eat his trail meal');
+    } else {
+      assert.ok(await askCompanionToStay(action, companion), 'Mushroom did not take the stay cue');
+      await visit(route.away);
+      await awaitNativeProof('scouted-trail-stayed', companion, 'Mushroom followed during the stay cue');
+      await visit(route.start);
+      assert.ok(await recallNearbySeatedCompanion(action, companion, { approach: true }),
+        'Mushroom did not release his stay');
+    }
+    for (const [index, leg] of route.legs.entries()) {
+      for (const pos of leg) await visit(pos);
+      await awaitNativeProof('scouted-trail-leg-' + (index + 1), companion,
+        `The original Mushroom did not reach waypoint ${index + 1} on dry ground`);
+    }
+  }
   else if (stage === 'camp-return') {
     const fixture = JSON.parse(await readFile(join(dirname(statusFile), 'camp-return-fixture'), 'utf8'));
     companion = fixture.dog;

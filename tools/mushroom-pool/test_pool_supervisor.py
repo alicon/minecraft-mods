@@ -41,6 +41,23 @@ class PoolSupervisorTest(unittest.TestCase):
                 self.assertEqual([entry.args[0] for entry in spawn.call_args_list], ["20feb65", "20feb65"])
                 self.assertTrue(all("side_quests" not in entry.kwargs for entry in spawn.call_args_list))
 
+    def test_side_quest_rollout_waits_for_each_replacement_to_pass(self):
+        plan = {"revision": "a" * 40, "slots": 2}
+        older = [{"port": port, "progress": {"revision": "b" * 40, "passed": 12}}
+                 for port in (29159, 29160)]
+        with patch.object(pool.subprocess, "run") as remote:
+            pool.advance_windows_side_quest_rotation(plan, older)
+            self.assertIn("MushroomQA-Pool-29159", remote.call_args.kwargs["input"])
+            remote.reset_mock()
+            pool.advance_windows_side_quest_rotation(plan, [{**older[0], "draining": True}, older[1]])
+            pool.advance_windows_side_quest_rotation(plan, older[1:])
+            replacement = {"port": 29161, "progress": {"revision": plan["revision"], "passed": 0}}
+            pool.advance_windows_side_quest_rotation(plan, [older[1], replacement])
+            remote.assert_not_called()
+            replacement["progress"]["passed"] = 1
+            pool.advance_windows_side_quest_rotation(plan, [older[1], replacement])
+            self.assertIn("MushroomQA-Pool-29160", remote.call_args.kwargs["input"])
+
     def test_side_quest_yield_retries_the_same_campaign_before_counting_it(self):
         plan = {"revision": "a" * 40, "sha256": "b" * 64, "seed": 14723}
         campaign = {"worker": "expedition-20feb65-client-28900", "run": "run", "rank": 0}
