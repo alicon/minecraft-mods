@@ -302,7 +302,8 @@ async function playerAction(name, args = {}) {
       if (name === 'observe' && !result.isError && observation?.inWorld && !observation.dead) {
         sideQuestTiming.enterWorld(receivedAt);
       }
-      sideQuestTiming.record(name, sentAt, receivedAt, !result.isError);
+      sideQuestTiming.record(name, sentAt, receivedAt, !result.isError,
+        observation?.position ?? observation?.player?.position);
       await publishQuestTiming(receivedAt);
     }
     console.log(JSON.stringify({ at: new Date().toISOString(), action: name, args, observation, ok: !result.isError }));

@@ -14,3 +14,16 @@ test('the quest clock excludes client boot, long idle time, failed RPCs, and rea
   play.record('craft', 200_000, 203_000, true);
   assert.deepEqual(play.snapshot(205_000), { elapsed_seconds: 115, active_seconds: 17 });
 });
+
+test('a repeated shelf shuttle cannot accumulate an hour of gameplay', async () => {
+  const { SideQuestTiming } = await import('./side-quest-timing.mjs');
+  const play = new SideQuestTiming();
+  play.enterWorld(0);
+  for (let index = 0; index < 60; index++) {
+    play.record('go_to', index * 1000, (index + 1) * 1000, true, [index % 2, 61, 270]);
+  }
+  assert.deepEqual(play.snapshot(60_000), { elapsed_seconds: 60, active_seconds: 3 });
+  play.record('go_to', 60_000, 61_000, true, [1, 61, 271]);
+  play.record('break_block', 61_000, 62_000, true);
+  assert.deepEqual(play.snapshot(62_000), { elapsed_seconds: 62, active_seconds: 5 });
+});

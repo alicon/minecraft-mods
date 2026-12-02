@@ -900,3 +900,30 @@ test('a solid corridor wall is opened only if it connects two dry routes to the 
   assert.equal(plan([...floor, ...wall, cell(0, 64, 2, 'lava')]), null);
   assert.equal(plan([...floor.slice(0, 3), ...wall]), null);
 });
+
+test('a timber return abandons a two-block shelf loop while Mushroom waits below', async () => {
+  const { returnToCampWithCompanion } = await import('./expedition-eye-route.mjs');
+  const ground = [cell(-471, 60, 270, 'stone'), cell(-470, 60, 270, 'stone')];
+  const stance = { x: -470.5, y: 61, z: 270.5 };
+  const original = { uuid: 'original', pos: [-472.78, 57, 273.93], health: 12 };
+  const moves = [];
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+      health: 20, food: 16, timeOfDay: 10_000, gameTime: 46_700, position: { ...stance } };
+    if (name === 'get_entities') return { entities: [{ ...original,
+      distance: Math.hypot(stance.x - original.pos[0], stance.y - original.pos[1], stance.z - original.pos[2]),
+    }] };
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'go_to') {
+      moves.push(args.pos);
+      [stance.x, stance.y, stance.z] = [args.pos[0] + 0.5, args.pos[1], args.pos[2] + 0.5];
+      return { arrived: true, position: Object.values(stance) };
+    }
+    assert.fail(`Unexpected ${name}`);
+  };
+  const result = await returnToCampWithCompanion(action, original.uuid, [-468, 61, 275], [], {
+    report: () => {}, optionalDestination: true,
+  });
+  assert.equal(result, null);
+  assert.ok(moves.length > 0 && moves.length <= 6, `Made ${moves.length} walks without leaving the shelf`);
+});

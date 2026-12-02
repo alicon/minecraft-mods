@@ -2,22 +2,32 @@
 const INPUT = new Set(['move', 'go_to', 'jump', 'break_block', 'place_block', 'interact_block',
   'interact_entity', 'attack', 'attack_entity', 'use_item', 'click_slot', 'craft', 'drop_item']);
 const DECISION_MS = 4_000;
+const TRAVEL = new Set(['go_to', 'move']);
 
 export class SideQuestTiming {
   start;
   lastInputEnd;
   activeMs = 0;
+  recentFooting = [];
 
   enterWorld(now) {
     this.start ??= now;
   }
 
-  record(name, began, ended, successful) {
+  record(name, began, ended, successful, position) {
     if (this.start === undefined || !successful || !INPUT.has(name)) return;
     const previous = this.lastInputEnd ?? this.start;
+    this.lastInputEnd = Math.max(ended, previous);
+    if (!TRAVEL.has(name)) this.recentFooting.length = 0;
+    if (TRAVEL.has(name) && Array.isArray(position) && position.length === 3 && position.every(Number.isFinite)) {
+      const tile = position.map(Math.floor).join(',');
+      const [before, middle, last] = this.recentFooting;
+      const repeating = before === last && middle === tile && this.recentFooting.length === 3;
+      this.recentFooting = [...this.recentFooting.slice(-2), tile];
+      if (repeating) return;
+    }
     this.activeMs += Math.max(0, Math.min(DECISION_MS, began - previous))
       + Math.max(0, ended - Math.max(began, previous));
-    this.lastInputEnd = Math.max(ended, previous);
   }
 
   snapshot(now) {
