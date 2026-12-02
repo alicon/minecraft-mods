@@ -16,7 +16,7 @@ from lane_lan import (ServiceNotReady, StalledLanJoin, advertised_proxy, focused
                       joined_lan, starting_bank)
 from lane_recovery import (
     RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
-    native_relaunch, resume_relaunch, select_previous_profile,
+    launch_minecraft, native_relaunch, resume_relaunch, select_previous_profile,
 )
 from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned, verify_local
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
@@ -826,6 +826,24 @@ class SwitchSupervisor(unittest.TestCase):
             call("right", duration=.35), call("a", duration=.35), call("a", duration=.30),
             call("a", duration=.27),
         ])
+
+    @patch("lane_recovery.wait_for_screen")
+    def test_relaunch_waits_past_the_cached_name_until_microsoft_sign_in_finishes(self, wait):
+        runner = Mock()
+        runner.args.qa_account = "TestGamertag"
+        title = "Play\nSettings\nDressing Room\nTestGamertag"
+        signing_in = f"{title}\nSigning into Microsoft\naccount..."
+        runner.worlds_screen.return_value = False
+
+        def wait_for_ready(_runner, ready, _seconds):
+            self.assertFalse(ready(signing_in))
+            self.assertTrue(ready(title))
+            return title
+
+        wait.side_effect = wait_for_ready
+        self.assertEqual(launch_minecraft(runner, signing_in, None), title)
+        wait.assert_called_once()
+        runner.control.press.assert_not_called()
 
     @patch("lane_recovery.wait_for_controller")
     @patch("lane_recovery.launch_minecraft", return_value=MENU)
