@@ -123,6 +123,17 @@ function Read-SideQuestTiming($report) {
     catch [IO.IOException] { return }
 }
 
+function Get-SideQuestGameplayFailure($report) {
+    $controller = Join-Path $report.FullName 'controller.log'
+    $verdict = Join-Path $report.FullName 'controller-exit-code'
+    $trace = Join-Path $report.FullName 'playtest.log'
+    if (![IO.File]::Exists($controller) -or ![IO.File]::Exists($verdict) -or ![IO.File]::Exists($trace)) { return }
+    if ([IO.File]::ReadAllText($verdict).Trim() -ne '1' -or
+        !(Select-String -LiteralPath $controller -Pattern 'AssertionError \[ERR_ASSERTION\]' -Quiet)) { return }
+    $last = Select-String -LiteralPath $trace -Pattern 'Result \| Run stopped\. (.+)$' | Select-Object -Last 1
+    if ($last) { return [string]$last.Matches[0].Groups[1].Value }
+}
+
 # Allow even a long attempt to finish before Task Scheduler enforces its twelve-hour limit.
 $until = [DateTime]::UtcNow.AddHours(12).AddMinutes(-120)
 $queueMode = if ($adaptiveTrips) { 'adaptive' } else { 'trail' }
@@ -189,12 +200,16 @@ try {
             [IO.File]::WriteAllText((Join-Path $report.FullName 'side-quest-scenario.json'), $scenario)
         }
         $timing = Read-SideQuestTiming $report
+        $gameplayFailure = if ($adaptiveTrips -and $outcome -eq 'failed' -and $clientStartup -and $timing.active_seconds -gt 0) {
+            Get-SideQuestGameplayFailure $report
+        }
         $lastResult = [ordered]@{
             at = [DateTime]::UtcNow.ToString('o'); stage = $stage; seed = $seed; outcome = $outcome
             run = $report.Name; exit_code = $child.ExitCode
             scenario_id = $quest.id; scenario_label = $scenarioLabel; revision = $revision
             elapsed_seconds = $timing.elapsed_seconds; active_seconds = $timing.active_seconds
             native_startup_at = $clientStartup; bridge_sha256 = $bridgeHash
+            gameplay_failure = $gameplayFailure
         }
         $line = $lastResult | ConvertTo-Json -Compress
         [IO.File]::AppendAllText($historyPath, $line + "`n")
@@ -202,11 +217,12 @@ try {
         if (!(Invoke-SideQuestQueue finish $quest.token $outcome ([int]$timing.active_seconds) ([int]$timing.elapsed_seconds))) {
             throw "The side quest queue lost reservation $($quest.token)."
         }
-        if ($outcome -eq 'passed') { $passed += 1; $failures = 0 }
+        if ($outcome -eq 'passed') { $passed += 1 }
+        if ($outcome -eq 'passed' -or $gameplayFailure) { $failures = 0 }
         else { $failures += 1 }
         Publish-SideQuestStatus 'between-attempts'
         if ($failures -ge 3) { exit 1 }
-        if ($failures) { Start-Sleep -Seconds 20 }
+        if ($outcome -ne 'passed') { Start-Sleep -Seconds 20 }
     }
     Publish-SideQuestStatus 'finished'
 } finally {
