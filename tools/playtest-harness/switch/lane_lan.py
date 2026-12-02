@@ -138,7 +138,9 @@ def select_causeway(runner, check_pause):
 
 
 def companion_state(log, check_pause, after=-1):
-    deadline = time.monotonic() + 6
+    # A newly joined retail client can reach its HUD while the disposable
+    # fixture is still creating the two ticking areas and initial state.
+    deadline = time.monotonic() + (24 if after < 0 else 6)
     prefix = "MUSHROOM_CLIENT_PORTAL_STATE "
     while time.monotonic() < deadline:
         check_pause()
