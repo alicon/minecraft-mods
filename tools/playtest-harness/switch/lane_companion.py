@@ -149,6 +149,7 @@ def verify_stay(runner, start, sample, check_pause):
 
 def verify_companion(runner, check_pause):
     case = runner.args.companion_case
+    runner.args.lan = dict(runner.args.lan, ready_marker="MUSHROOM_SWITCH_COMPANION_READY " + case)
     runner.report.update(companion_case=case, server_version=runner.args.lan["server_version"],
                          addon_sha256=runner.args.lan["addon_sha256"])
     with lan(runner, check_pause) as log:

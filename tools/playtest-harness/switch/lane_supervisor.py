@@ -193,7 +193,8 @@ def tick(config, runtime):
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         run_id = f"supervised-{scenario['id']}-{stamp}"
         seed = scenario.get("first_seed")
-        if (scenario.get("kind") == "companion" and not state.get("outcomes", {}).get(scenario["id"])
+        previous = state.get("outcomes", {}).get(scenario["id"], {})
+        if (scenario.get("kind") == "companion" and previous.get("status") not in {"passed", "failed"}
                 and type(seed) is int and 0 <= seed < 1_000_000_000):
             run_id += f"-s{seed}"
         directory = Path(config["evidence"]) / run_id
