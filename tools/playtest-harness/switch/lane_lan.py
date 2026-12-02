@@ -9,7 +9,7 @@ import time
 
 from lane_scenarios import assert_idle, gameplay_receipt, leave_owned
 from local_smoke import WORLD_ROW_SEARCH, focused_world_crop
-from realm_smoke import Blocked, contains, has_hud, is_title
+from realm_smoke import Blocked, contains, has_hud, is_title, nethernet_disconnect
 
 
 # Leave more than the native four-block follow start distance beyond the
@@ -61,6 +61,10 @@ def read_log(log):
     return log.read_text(errors="replace")
 
 
+class ServiceNotReady(Blocked):
+    """A LAN service exited or missed its readiness marker."""
+
+
 def await_log(process, log, marker, description, seconds, check_pause):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -68,11 +72,33 @@ def await_log(process, log, marker, description, seconds, check_pause):
         value = read_log(log)
         if process.poll() is not None:
             last = value.splitlines()[-1:] or ["no service output"]
-            raise Blocked(f"{description} exited with {process.returncode}: {last[0]}")
+            raise ServiceNotReady(f"{description} exited with {process.returncode}: {last[0]}")
         if marker in value:
             return
         time.sleep(.35)
-    raise Blocked(f"{description} did not report {marker!r} in {seconds} seconds. See {log.name}.")
+    raise ServiceNotReady(f"{description} did not report {marker!r} in {seconds} seconds. See {log.name}.")
+
+
+@contextmanager
+def advertised_proxy(command, log, first_attempt, check_pause):
+    marker = "(Mushroom Switch Expedition QA (companion),"
+    description = "Mac LAN proxy advertisement"
+    with service(command, log) as proxy:
+        try:
+            await_log(proxy, log, marker, description, 28, check_pause)
+        except ServiceNotReady:
+            pass
+        else:
+            yield
+            return
+
+    # BDS and the relay have already signaled ready. Give this run one
+    # fresh Mac proxy session before treating its discovery as blocked.
+    check_pause()
+    log.replace(first_attempt)
+    with service(command, log) as proxy:
+        await_log(proxy, log, marker, description, 18, check_pause)
+        yield
 
 
 @contextmanager
@@ -93,12 +119,12 @@ def lan(runner, check_pause):
             [*relay_ssh[:-1], "-tt", relay_ssh[-1], "timeout --kill-after=5s 275s python3 -u "
              "~/.local/share/mushroom-switch-supervisor/lan-relay.py"], logs["relay"],
         ))
-        proxy = stack.enter_context(service(config["proxy"], logs["lan-proxy"]))
         await_log(relay, logs["relay"], "Switch discovery relay ready", "Pi LAN relay", 8, check_pause)
         await_log(server, logs["bds"], config.get("ready_marker", "MUSHROOM_CLIENT_IRON_PORTAL_WORLD_READY"),
                   "Bedrock Dedicated Server", 48, check_pause)
-        await_log(proxy, logs["lan-proxy"], "(Mushroom Switch Expedition QA (companion),",
-                  "Mac LAN proxy advertisement", 28, check_pause)
+        stack.enter_context(advertised_proxy(
+            config["proxy"], logs["lan-proxy"], runner.directory / "lan-proxy-attempt-1.log", check_pause,
+        ))
         yield logs["bds"]
 
 
@@ -112,7 +138,7 @@ def focused_causeway(runner, crop):
     )
 
 
-def select_causeway(runner, check_pause):
+def select_causeway(runner, check_pause, *, retry=False):
     # Loading and advertising the cloned world can outlast the initial
     # controller assignment. Recheck and recover at the point of selection.
     response = assert_idle(runner)
@@ -120,8 +146,9 @@ def select_causeway(runner, check_pause):
         check_pause()
         runner.control.press("a")
         runner.wait(runner.worlds_screen, 25, "Worlds after Play")
-    crop = runner.directory / "focused-lan-row.jpg"
-    navigation = runner.directory / "lan-navigation"
+    suffix = "-retry" if retry else ""
+    crop = runner.directory / f"focused-lan-row{suffix}.jpg"
+    navigation = runner.directory / f"lan-navigation{suffix}"
     navigation.mkdir()
     for index, action in enumerate(WORLD_ROW_SEARCH, start=1):
         check_pause()
@@ -156,15 +183,26 @@ def companion_state(log, check_pause, after=-1, *, prefix="MUSHROOM_CLIENT_PORTA
 
 
 def join_companion_world(runner, check_pause):
-    select_causeway(runner, check_pause)
-    joined = runner.wait(lambda s: has_hud(s) or (contains(s, "Download Everything") and contains(s, "Join")),
-                         55, "the disposable LAN world HUD or its required pack prompt")
-    if has_hud(joined):
-        return joined
-    runner.record("qa-required-pack-prompt", joined)
-    check_pause()
-    runner.control.press("a", duration=.27)
-    return runner.wait(has_hud, 55, "the LAN HUD after the QA pack download")
+    def pack_prompt(screen):
+        return contains(screen, "Download Everything") and contains(screen, "Join")
+
+    def loaded_or_disconnected(screen):
+        return has_hud(screen) or nethernet_disconnect(screen)
+
+    for retry in (False, True):
+        select_causeway(runner, check_pause, retry=retry)
+        joined = runner.wait(lambda screen: loaded_or_disconnected(screen) or pack_prompt(screen),
+                             55, "the disposable LAN world HUD or its required pack prompt")
+        if pack_prompt(joined):
+            runner.record("qa-required-pack-prompt", joined)
+            check_pause()
+            runner.control.press("a", duration=.27)
+            joined = runner.wait(loaded_or_disconnected, 55, "the LAN HUD after the QA pack download")
+        if has_hud(joined):
+            return joined
+        runner.record("disposable-lan-nethernet-disconnect", joined)
+        check_pause()
+    raise Blocked("Minecraft reported NetherNet disconnects on both verified disposable LAN joins.")
 
 
 def assert_safe(state, dog):

@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import fcntl
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ from unittest.mock import Mock, call, patch
 from PIL import Image, ImageDraw
 
 from lane_companion import check_feed, walk
-from lane_lan import focused_causeway, starting_bank
+from lane_lan import ServiceNotReady, advertised_proxy, focused_causeway, join_companion_world, starting_bank
 from lane_recovery import (
     RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
     native_relaunch, resume_relaunch, select_previous_profile,
@@ -212,6 +213,51 @@ class SwitchSupervisor(unittest.TestCase):
         with patch("lane_scenarios.back_to_menu_focused", return_value=True):
             self.assertEqual(assert_idle(runner), MENU)
         runner.control.press.assert_called_once_with("a", duration=.30)
+
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_reselects_the_disposable_world_once_after_nethernet_error(self, select):
+        runner = Mock()
+        hud = "Position: 15, 105, 268\nInventory"
+        runner.wait.side_effect = [NETHERNET_DISCONNECT, hud]
+        pause = Mock()
+        self.assertEqual(join_companion_world(runner, pause), hud)
+        self.assertEqual(select.call_args_list, [call(runner, pause, retry=False), call(runner, pause, retry=True)])
+        self.assertTrue(runner.wait.call_args_list[0].args[0](NETHERNET_DISCONNECT))
+        runner.record.assert_called_once_with("disposable-lan-nethernet-disconnect", NETHERNET_DISCONNECT)
+        runner.control.press.assert_not_called()
+
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_preserves_the_second_nethernet_error_and_stops(self, select):
+        runner = Mock()
+        runner.wait.return_value = NETHERNET_DISCONNECT
+        with self.assertRaisesRegex(Blocked, "both verified disposable LAN joins"):
+            join_companion_world(runner, Mock())
+        self.assertEqual(select.call_count, 2)
+        self.assertEqual(runner.record.call_count, 2)
+
+    def test_proxy_reopens_once_and_keeps_the_first_attempt_log(self):
+        entries = []
+
+        @contextmanager
+        def service(_command, path):
+            number = 1 + sum(action == "start" for action, _ in entries)
+            entries.append(("start", number))
+            path.write_text(f"proxy log {number}")
+            try:
+                yield number
+            finally:
+                entries.append(("stop", number))
+
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "lan-proxy.log"
+            first = Path(folder) / "lan-proxy-attempt-1.log"
+            with patch("lane_lan.service", side_effect=service), patch(
+                    "lane_lan.await_log", side_effect=[ServiceNotReady("missing advertisement"), None]):
+                with advertised_proxy(["proxy"], log, first, Mock()):
+                    self.assertEqual(first.read_text(), "proxy log 1")
+                    self.assertEqual(log.read_text(), "proxy log 2")
+                    self.assertEqual(entries, [("start", 1), ("stop", 1), ("start", 2)])
+            self.assertEqual(entries[-1], ("stop", 2))
 
     @patch("lane_scenarios.time.monotonic", side_effect=range(30))
     @patch("lane_scenarios.time.sleep")
