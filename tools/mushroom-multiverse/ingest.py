@@ -214,7 +214,8 @@ def import_report(db,path):
         return
     manifests = list(path.glob("campaign-checkpoint-*/restore.json"))
     closed = path / "assisted-save-closed"
-    stamp = "v9:" + modified([log,restored,launch,archived_end,build,status_file,closed,path/"verification-fixture",*snaps,*manifests])
+    revision_stamp = "v10:" if archived_end.is_file() else "v9:"
+    stamp = revision_stamp + modified([log,restored,launch,archived_end,build,status_file,closed,path/"verification-fixture",*snaps,*manifests])
     if marked(db,str(path),stamp):
         return
     log_text = tail(log)
@@ -306,6 +307,11 @@ def import_report(db,path):
             db.execute("DELETE FROM imports WHERE source=?", (str(path),))
             raise
     if log.is_file():
+        if archived_end.is_file():
+            for when, category, message in matched_lines:
+                if category.strip() == "Objective":
+                    observed = int(datetime.fromisoformat(timestamp(when, at)).timestamp())
+                    store_quest(db, platform, run, observed, {"kind": "side", "objective": clean(message, 180)})
         quest = local_quest(path, first + "\n" + log_text, final)
         if quest["kind"] != "unknown":
             store_quest(db, platform, run, int(datetime.fromisoformat(at).timestamp()), quest)
