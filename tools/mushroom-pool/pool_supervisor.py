@@ -177,7 +177,6 @@ def is_local_port_listening(port):
 
 def mac_available_memory_gib():
     avail_gib = 0.0
-    pressure = 1
     with suppress(OSError, subprocess.SubprocessError, ValueError):
         vm_out = subprocess.check_output(["/usr/bin/vm_stat"], text=True, timeout=4)
         m_ps = re.search(r"page size of (\d+) bytes", vm_out)
@@ -196,12 +195,25 @@ def mac_available_memory_gib():
             + pages.get("Pages purgeable", 0)
         )
         avail_gib = round((reclaimable * page_size) / (1024 ** 3), 2)
-    with suppress(OSError, subprocess.SubprocessError, ValueError):
-        p_out = subprocess.check_output(
-            ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"], text=True, timeout=4
-        ).strip()
-        pressure = int(p_out)
+    p_out = subprocess.check_output(
+        ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"], text=True, timeout=4
+    ).strip()
+    pressure = int(p_out)
     return avail_gib, pressure
+
+
+def mac_java_process_rows():
+    java = subprocess.run(["/usr/bin/pgrep", "-x", "java"], text=True, capture_output=True, timeout=5)
+    if java.returncode == 1:
+        return []
+    java.check_returncode()
+    pids = ",".join(java.stdout.split())
+    details = subprocess.run(["/bin/ps", "-ww", "-p", pids, "-o", "pid=,state=,command="],
+                             text=True, capture_output=True, timeout=5)
+    if details.returncode == 1 and not details.stdout.strip() and not details.stderr.strip():
+        return []
+    details.check_returncode()
+    return details.stdout.splitlines()
 
 
 def inspect_and_reap_mac(cfg):
@@ -210,12 +222,10 @@ def inspect_and_reap_mac(cfg):
     pool_root = MAC_POOL_ROOT.resolve()
     reaped = []
     live_java_roots = set()
+    processes = mac_java_process_rows()
 
     with suppress(OSError, subprocess.SubprocessError):
-        ps_out = subprocess.check_output(
-            ["/bin/ps", "-ww", "-axo", "pid=,state=,command="], text=True, timeout=6
-        )
-        for line in ps_out.splitlines():
+        for line in processes:
             parts = line.strip().split(None, 2)
             if len(parts) < 3:
                 continue

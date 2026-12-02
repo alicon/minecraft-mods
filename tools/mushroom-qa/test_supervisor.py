@@ -32,6 +32,12 @@ class SupervisorTest(unittest.TestCase):
             result, requested = supervisor.java_status('mac', dict(healthy, **delta), {}, 20)
             self.assertEqual((result['state'], requested), (state, starts))
 
+    def test_explicitly_disabled_java_lane_is_not_reported_at_capacity(self):
+        sample = {'active_count': 0, 'starting_count': 0, 'latest_revision': 'abc1234'}
+        status, requested = supervisor.java_status('mac', sample, {'mac_target_active': 0}, 1)
+        self.assertEqual((status['state'], requested), ('paused', False))
+        self.assertIn('target is zero', status['reason'])
+
     def test_switch_pause_and_cooldown_preserve_runner_ownership(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(supervisor, 'request_job') as dispatch:
             root = Path(tmp)
