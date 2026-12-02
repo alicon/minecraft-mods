@@ -8,7 +8,7 @@ import sys
 def read_frame(frame):
     home = Path(__file__).resolve().parent
     sys.path.insert(0, str(home / "ocr-vendor"))
-    from PIL import Image
+    from PIL import Image, ImageOps
     from tesserocr import PSM, RIL, PyTessBaseAPI
 
     with Image.open(frame) as source:
@@ -40,6 +40,22 @@ def read_frame(frame):
                         words.append({"text": label, "x": x, "y": y})
                 if not iterator.Next(RIL.TEXTLINE):
                     break
+        # The native title has fixed relative button positions. Read it as
+        # single lines so nearby UI and the mountain panorama cannot merge.
+        def button(bounds, threshold=None):
+            image = grey.crop(tuple(round(n * length) for n, length in zip(bounds, (grey.width, grey.height) * 2)))
+            if threshold is not None:
+                image = image.point(lambda level: 0 if level > threshold else 255)
+            reader.SetPageSegMode(PSM.SINGLE_LINE)
+            reader.SetImage(ImageOps.expand(image, 10, fill=255))
+            return reader.GetUTF8Text().strip().casefold()
+
+        title_play = button((.39, .502, .61, .569), 150)
+        if (title_play in {"play", "flay"}
+                and button((.40, .610, .60, .669)) == "settings"
+                and button((.752, .817, .90, .876)) in {"dressing room", "oressing foom", "dressing foom"}):
+            words = [row for row in words if row["text"].casefold() != "play" or abs(row["y"] - .535) > .02]
+            words.append({"text": "Play", "x": .50, "y": .535})
     return words
 
 
