@@ -624,6 +624,27 @@ test('field recovery changes an exhausted tactic and preserves the same world cl
     { ...player, dimension: 'minecraft:the_nether' }), null);
 });
 
+test('an adaptive side trip keeps its earned camp and dog when the first iron area is exhausted', async () => {
+  const { retoolOverworldCheckpoint } = await import('./expedition-checkpoint.mjs');
+  const checkpoint = { owner: 'Survival', bridgeFingerprint: 'bridge', stage: 'iron', phase: 'iron',
+    camp: { bed: [253, 93, 275], table: [255, 93, 275] }, dog: 'original', fedDog: true,
+    quarry: [[243, 90, 290]], quarryLanding: [242, 89, 290], reenterQuarry: true,
+    exhaustedQuarries: [{ entrance: [243, 90, 290] }] };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', gameTime: 24_500,
+    position: { x: 240.5, y: 90, z: 291.5 } };
+  const failure = new Error('Could not earn enough reachable iron ore for the expedition kit');
+  const next = retoolOverworldCheckpoint(failure, checkpoint, player);
+  assert.equal(next.phase, 'iron');
+  assert.deepEqual(next.camp, checkpoint.camp);
+  assert.equal(next.dog, checkpoint.dog);
+  assert.equal(next.fedDog, true);
+  assert.equal(next.quarry, undefined);
+  assert.equal(next.reenterQuarry, undefined);
+  assert.deepEqual(next.exhaustedQuarries, checkpoint.exhaustedQuarries);
+  assert.deepEqual(next.fieldRecovery.failedZones, [[240, 90, 291]]);
+  assert.equal(retoolOverworldCheckpoint(failure, { ...checkpoint, stage: 'expedition' }, player).phase, 'starter');
+});
+
 test('a new search keeps the last observed position of the original dog only', async () => {
   const { lastCompanionSighting } = await import('./expedition-eye-route.mjs');
   const observation = (uuid, pos, health = 10) => JSON.stringify({

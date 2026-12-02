@@ -80,15 +80,26 @@ export function retoolOverworldCheckpoint(error, checkpoint, player, sighting) {
   const here = [player.position.x, player.position.y, player.position.z].map(Math.floor);
   const nearby = point => Math.hypot(point[0] - here[0], point[2] - here[2]) < 8;
   const failedZones = [...(prior?.failedZones ?? []).filter(point => !nearby(point)), here].slice(-12);
+  const fieldRecovery = {
+    attempts: (prior?.attempts ?? 0) + 1,
+    failedZones, reason: error.message, previousPhase: checkpoint.phase,
+    previousCamp: checkpoint.camp?.bed ?? prior?.previousCamp,
+    lastSight: sighting ?? prior?.lastSight,
+  };
+  if (checkpoint.stage !== 'expedition' && checkpoint.phase === 'iron' && checkpoint.camp?.table && checkpoint.dog
+      && /^Could not earn enough reachable iron ore/i.test(error.message)) {
+    // This search has already left its exhausted quarry. Keep the camp and
+    // the earned kit, but start the next mining attempt on new ground.
+    const next = { ...checkpoint, fieldRecovery, gameTime: player.gameTime };
+    delete next.quarry;
+    delete next.quarryLanding;
+    delete next.reenterQuarry;
+    delete next.productiveQuarry;
+    return next;
+  }
   return {
     owner: checkpoint.owner, bridgeFingerprint: checkpoint.bridgeFingerprint,
     stage: checkpoint.stage, phase: 'starter', gameTime: player.gameTime,
-    dog: checkpoint.dog,
-    fieldRecovery: {
-      attempts: (prior?.attempts ?? 0) + 1,
-      failedZones, reason: error.message, previousPhase: checkpoint.phase,
-      previousCamp: checkpoint.camp?.bed ?? prior?.previousCamp,
-      lastSight: sighting ?? prior?.lastSight,
-    },
+    dog: checkpoint.dog, fieldRecovery,
   };
 }

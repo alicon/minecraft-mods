@@ -921,12 +921,14 @@ async function planFieldRecovery(error, checkpoint, stage) {
   if (!next) return null;
   const trace = await readFile(join(dirname(statusFile), 'actions.jsonl'), 'utf8');
   next.fieldRecovery.lastSight = lastCompanionSighting(trace, checkpoint.dog) ?? next.fieldRecovery.lastSight;
-  companion = undefined;
+  const keepsCamp = next.phase === 'iron';
+  companion = keepsCamp ? next.dog : undefined;
   companionEmergency = false;
   expeditionCheckpoint = next;
   await action('stop', { closeScreen: true });
   if (saveProgress) await writeCheckpoint(next);
-  await narrate('Decision', `Change tactics in the same world: ${error.message}. Scout new ground and set up a field camp.`);
+  const plan = keepsCamp ? 'Keep the earned camp and look for iron on fresh ground.' : 'Scout new ground and set up a field camp.';
+  await narrate('Decision', `Change tactics in the same world: ${error.message}. ${plan}`);
   console.log(JSON.stringify({ at: new Date().toISOString(), action: 'field_recovery_started',
     dog: checkpoint.dog, ...next.fieldRecovery }));
   return { start, continued: next };
@@ -1374,7 +1376,8 @@ async function playExpedition(start, stage, continued) {
     }
     policy.reserveCompanionMeal = true;
     const rewound = ['owner-death', 'gameplay-stall'].includes(process.env.MUSHROOM_EXPEDITION_RECOVERY_REASON);
-    policy.scoutNewGround = (resume || rewound) && !checkpoint.quarry?.length;
+    policy.scoutNewGround = (resume || rewound || checkpoint.fieldRecovery?.previousPhase === 'iron')
+      && !checkpoint.quarry?.length;
     const saveIronPickaxe = async () => {
       if (!campaignSaves || checkpoint.earnedIronPickaxe) return;
       if (!(await action('get_inventory'))?.slots?.some(stack => stack.id === 'minecraft:iron_pickaxe')) return;
