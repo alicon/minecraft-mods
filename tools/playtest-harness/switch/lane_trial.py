@@ -165,9 +165,11 @@ def classify(stage, request, result):
 
 
 def rescue_receipt(pin_data, result):
+    probe = result.get('fixture_probe_sha256')
     if (result.get('disposable') is not True or result.get('platform') != 'Nintendo Switch'
             or result.get('companion_case') != 'rescue' or result.get('addon_sha256') != pin_data['addon_sha256']
             or result.get('observed_client_version') != pin_data['client']
+            or not isinstance(probe, str) or not DIGEST.fullmatch(probe)
             or result.get('save_and_quit_verified') is not True or result.get('server_stop_verified') is not True):
         return False
     before, after = result.get('before', {}), result.get('after', {})
@@ -261,8 +263,10 @@ def select_rescue_policy(config, scenario, runtime, source):
     active = read(release_path(runtime))
     if active.get('state') == 'promoted' and active.get('settle_ticks') == SETTLE_TICKS:
         try:
-            if active['pin'] == pin(config, source, RESCUE_RECIPE):
-                return dict(scenario, rescue_settle_ticks=SETTLE_TICKS, rescue_release=active['comparison'])
+            probe = active['fixture_probe_sha256']
+            if isinstance(probe, str) and DIGEST.fullmatch(probe) and active['pin'] == pin(config, source, RESCUE_RECIPE):
+                return dict(scenario, rescue_settle_ticks=SETTLE_TICKS, rescue_release=active['comparison'],
+                            rescue_probe_sha256=probe)
         except (KeyError, OSError, ValueError):
             pass
     return scenario
@@ -327,7 +331,8 @@ def discover_rescue(runtime, root):
             ident = f'rescue-settle-{pinned["verifier_sha256"][:10]}-s{seed}'
             write(root / ident / 'comparison.json', {'id': ident, 'recipe': RESCUE_RECIPE,
                   'state': 'queued', 'change_kind': 'controller', 'seed': seed, 'pin': pinned,
-                  'source_run': result['run'], 'observed_pickup_tick': pickup})
+                  'source_run': result['run'], 'observed_pickup_tick': pickup,
+                  'fixture_probe_sha256': result['fixture_probe_sha256']})
             return
 
 
@@ -335,7 +340,8 @@ def monitor_rescue(runtime, evidence, active):
     outcomes = []
     for path in sorted(evidence.glob('supervised-companion-rescue-*/lane-result.json'), reverse=True)[:25]:
         result = read(path)
-        if result.get('rescue_release') != active['comparison']:
+        if (result.get('rescue_release') != active['comparison']
+                or result.get('fixture_probe_sha256') != active.get('fixture_probe_sha256')):
             continue
         request = {'run': path.parent.name, 'seed': result.get('variation_seed'), 'pin': active['pin']}
         verdict = classify_rescue('candidate', request, result)
@@ -386,10 +392,14 @@ def tick(home):
                 break
             evidence = packet.get('native', {})
             verdict = classify(stage, request, evidence) if packet.get('request') == request else 'unverified'
+            reason = evidence.get('reason', '')
+            if recipe == RESCUE_RECIPE and evidence.get('fixture_probe_sha256') != plan.get('fixture_probe_sha256'):
+                verdict = 'fixture-changed'
+                reason = 'The guest rescue fixture did not match the source run.'
             if (recipe == RESCUE_RECIPE and verdict == 'unverified' and packet.get('request') == request
                     and retry_rescue_setup(request_dir, request, evidence, evidence_root)):
                 break
-            stages[stage] = {'verdict': verdict, 'run': request['run'], 'reason': evidence.get('reason', ''),
+            stages[stage] = {'verdict': verdict, 'run': request['run'], 'reason': reason,
                              **({'seed': request['seed']} if recipe == RESCUE_RECIPE else {})}
             if verdict != ('reproduced' if stage == 'baseline' else 'passed'):
                 plan['state'] = 'withheld'
@@ -401,7 +411,8 @@ def tick(home):
                     return
                 write(release_path(runtime), {'state': 'promoted', 'recipe': recipe, 'comparison': ident,
                       'pin': plan['pin'], 'settle_ticks': SETTLE_TICKS, 'previous_ticks': 0,
-                      'source_run': plan['source_run'], 'trials': stages})
+                      'source_run': plan['source_run'], 'trials': stages,
+                      'fixture_probe_sha256': plan['fixture_probe_sha256']})
                 plan['state'] = 'promoted'
         write(plan_path, plan)
         return

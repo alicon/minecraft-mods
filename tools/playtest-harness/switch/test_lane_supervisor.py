@@ -11,7 +11,7 @@ from unittest.mock import Mock, call, patch
 
 from PIL import Image, ImageDraw
 
-from lane_companion import aim_at_mushroom, check_feed, mushroom_angles, use_on_mushroom, verify_stay, walk
+from lane_companion import aim_at_mushroom, check_feed, mushroom_angles, use_on_mushroom, verify_companion, verify_stay, walk
 from lane_lan import ServiceNotReady, advertised_proxy, focused_causeway, join_companion_world, starting_bank
 from lane_recovery import (
     RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
@@ -827,6 +827,26 @@ for item in sys.stdin:
                 result = subprocess.run(["bash", str(script)], capture_output=True, env=env, text=True, timeout=4)
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(expected, result.stderr)
+
+    @patch("lane_companion.join_companion_world", side_effect=Blocked("Stop before driving the client"))
+    @patch("lane_companion.lan")
+    def test_rescue_timing_release_uses_only_its_verified_guest_fixture(self, lan, _join):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "bds.log"
+            log.write_text("MUSHROOM_SWITCH_COMPANION_PROBE_SHA256 " + "a" * 64 + "\n")
+            lan.return_value.__enter__.return_value = log
+            for expected, ticks in (("a" * 64, 30), ("b" * 64, 0)):
+                with self.subTest(expected=expected):
+                    args = Mock(companion_case="rescue", rescue_settle_ticks=30, rescue_release="verified",
+                                rescue_probe_sha256=expected, lan={"server_version": "1.26.66.1",
+                                                                  "addon_sha256": "f" * 64})
+                    runner = Mock(args=args, report={})
+                    with self.assertRaisesRegex(Blocked, "Stop before driving the client"):
+                        verify_companion(runner, Mock())
+                    self.assertEqual(args.rescue_settle_ticks, ticks)
+                    self.assertEqual(runner.report["rescue_settle_ticks"], ticks)
+                    self.assertEqual(runner.report["fixture_probe_sha256"], "a" * 64)
+                    self.assertEqual(runner.report.get("rescue_release"), "verified" if ticks else None)
 
 
 if __name__ == "__main__":

@@ -63,8 +63,10 @@ with the existing timing, then tries up to 30 server ticks of settling on that
 seed and a second seed. Settling uses read-only observations and sends no
 extra controller input. The dog, inventory, health and cleanup checks are
 unchanged. An interrupted aiming setup gets one retry after clean exit.
-The timing applies to the pinned disposable rescue fixture only
-after both native passes. Two matching controller timeouts on distinct seeds
+The guest records the digest of the exact fixture script staged for each run.
+The source run, baseline, candidate, and second-seed check must share that
+digest. The selected timing applies only when the next world's fixture still
+matches. Two matching controller timeouts on distinct seeds
 restore the previous timing. Product failures remain visible as product
 failures. The app stores the release and its native provenance in
 `switch-supervisor/rescue-controller-release.json`.

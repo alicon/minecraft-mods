@@ -69,9 +69,13 @@ if [[ -n $case_id ]]; then
     else
         seed=${run: -5:4}
     fi
+    probe="$directory/.companion-probe.js"
+    cp "$root/companion-probe.js" "$probe"
+    probe_sha=$(sha256sum "$probe")
+    printf 'MUSHROOM_SWITCH_COMPANION_PROBE_SHA256 %s\n' "${probe_sha%% *}"
     {
         printf 'const SWITCH_COMPANION_CASE = "%s";\nconst SWITCH_COMPANION_SEED = %d;\n' "$case_id" "$((10#$seed))"
-        cat "$root/companion-probe.js"
+        cat "$probe"
     } > behavior_packs/bedrock_smoke_test/scripts/probe.js
 fi
 exec timeout --signal=TERM --kill-after=12s 275s /usr/bin/qemu-x86_64-static \

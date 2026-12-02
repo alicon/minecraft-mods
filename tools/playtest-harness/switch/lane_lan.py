@@ -139,6 +139,11 @@ def lan(runner, check_pause):
         yield logs["bds"]
 
 
+def companion_probe_digest(log):
+    digests = set(re.findall(r"(?m)^MUSHROOM_SWITCH_COMPANION_PROBE_SHA256 ([0-9a-f]{64})$", read_log(log)))
+    return next(iter(digests)) if len(digests) == 1 else None
+
+
 def focused_causeway(runner, crop):
     if not focused_world_crop(runner.current, crop, full_width=True):
         return False

@@ -109,6 +109,7 @@ class SwitchComparisonTest(unittest.TestCase):
         after = {**before, 'food': 1, 'dogHealth': 10, 'tick': 50, 'dogPosition': position}
         return {'run': request['run'], 'disposable': True, 'platform': 'Nintendo Switch',
                 'companion_case': 'rescue', 'addon_sha256': request['pin']['addon_sha256'],
+                'fixture_probe_sha256': 'f' * 64,
                 'observed_client_version': '26.62', 'save_and_quit_verified': True, 'server_stop_verified': True,
                 'original_dog': 'original', 'variation_seed': request['seed'], 'before': before, 'after': after,
                 'rescue_settle_ticks': 0 if request.get('stage') == 'baseline' else trial.SETTLE_TICKS,
@@ -141,7 +142,9 @@ class SwitchComparisonTest(unittest.TestCase):
         release = trial.read(trial.release_path(self.runtime))
         self.assertEqual(release['state'], 'promoted')
         self.assertEqual(release['source_run'], original)
-        self.assertEqual(trial.select_rescue_policy(self.config, case, self.runtime, self.source)['rescue_settle_ticks'], 30)
+        selection = trial.select_rescue_policy(self.config, case, self.runtime, self.source)
+        self.assertEqual(selection['rescue_settle_ticks'], 30)
+        self.assertEqual(selection['rescue_probe_sha256'], source_result['fixture_probe_sha256'])
         for seconds, seed in ((1, 82511), (2, 82512)):
             run = f'supervised-companion-rescue-20261202T11000{seconds}000000Z-s{seed}'
             result = self.rescue_result({'run': run, 'seed': seed, 'pin': pin}, passed=False)
@@ -150,6 +153,29 @@ class SwitchComparisonTest(unittest.TestCase):
             trial.tick(self.home)
             self.assertEqual(trial.read(trial.release_path(self.runtime))['state'],
                              'promoted' if seconds == 1 else 'rolled_back')
+
+    def test_changed_guest_fixture_cannot_vote_for_a_rescue_release(self):
+        self.config['scenarios'].append({
+            **self.config['scenarios'][0], 'id': 'companion-rescue', 'kind': 'companion', 'companion_case': 'rescue',
+        })
+        trial.write(self.runtime / 'config.json', self.config)
+        pin = trial.pin(self.config, self.source, trial.RESCUE_RECIPE)
+        trial.write(self.plan, {'id': 'trial-178', 'recipe': trial.RESCUE_RECIPE, 'state': 'running',
+                                'seed': 82509, 'pin': pin, 'fixture_probe_sha256': 'f' * 64,
+                                'source_run': 'archived-rescue'})
+        for stage in trial.STAGES:
+            trial.tick(self.home)
+            directory, request = trial.pending(self.runtime)
+            self.assertEqual(request['stage'], stage)
+            result = self.rescue_result(request, passed=stage != 'baseline')
+            if stage == 'guard':
+                result['fixture_probe_sha256'] = 'e' * 64
+            trial.write(directory / 'result.json', {'request': request, 'native': result})
+        trial.tick(self.home)
+        plan = trial.read(self.plan)
+        self.assertEqual(plan['state'], 'withheld')
+        self.assertEqual(plan['trials']['guard']['verdict'], 'fixture-changed')
+        self.assertFalse(trial.release_path(self.runtime).exists())
 
     def test_settling_observes_late_pickup_without_issuing_another_input(self):
         for ticks in (0, 30):
@@ -265,7 +291,7 @@ class SwitchComparisonTest(unittest.TestCase):
         trial.write(self.runtime / 'config.json', self.config)
         pin = trial.pin(self.config, self.source, trial.RESCUE_RECIPE)
         trial.write(self.plan, {'id': 'trial-178', 'recipe': trial.RESCUE_RECIPE, 'state': 'running',
-                                'seed': 82509, 'pin': pin})
+                                'seed': 82509, 'pin': pin, 'fixture_probe_sha256': 'f' * 64})
         trial.tick(self.home)
         directory, request = trial.pending(self.runtime)
         baseline = self.rescue_result(request, passed=False)
@@ -281,6 +307,7 @@ class SwitchComparisonTest(unittest.TestCase):
             'run': request['run'], 'variation_seed': 82509, 'disposable': True, 'status': 'blocked',
             'reason': 'The server did not receive the controller Use on Mushroom.',
             'save_and_quit_verified': True, 'server_stop_verified': True, 'original_dog': 'original',
+            'fixture_probe_sha256': 'f' * 64,
             'before': before, 'companion_use_retries': [{'reaimed_tick': 9006}],
         }
         root = Path(self.config['evidence'])
