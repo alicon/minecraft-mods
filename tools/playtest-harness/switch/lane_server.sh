@@ -50,7 +50,15 @@ fi
 
 # Retain the newest eight world copies. The Mac keeps the physical evidence
 # and server log for every dispatch, even after these scratch copies expire.
-mapfile -t old_runs < <(find "$root/runs" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r)
+mapfile -t old_runs < <(
+    find "$root/runs" -mindepth 2 -maxdepth 2 -type f -name .lane-copy -printf '%T@ %P\n' |
+        while IFS=' ' read -r copied_at marker; do
+            previous=${marker%/.lane-copy}
+            if [[ $previous =~ $run_pattern ]]; then
+                printf '%s %s\n' "$copied_at" "$previous"
+            fi
+        done | sort -k1,1nr | cut -d' ' -f2-
+)
 for previous in "${old_runs[@]:7}"; do
     if [[ $previous =~ $run_pattern && -f "$root/runs/$previous/.lane-copy" ]]; then
         mv "$root/runs/$previous" "$root/reclaim/$previous"
