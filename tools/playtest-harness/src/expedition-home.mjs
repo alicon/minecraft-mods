@@ -2163,7 +2163,7 @@ export async function prepareShelteredCamp(action, craft, camp, { reportScouting
     for (let attempt = 0; attempt < 12; attempt++) {
       const current = await action('observe');
       const at = feet(current);
-      if (String(at) === String(entrance)) break;
+      if (at[0] === entrance[0] && at[2] === entrance[2] && Math.abs(current.position.y - entrance[1]) <= 0.125) break;
       visited.push(at);
       await stepOut(action, current, visited, entrance, 'surface', rejected);
     }
@@ -3939,6 +3939,7 @@ export function usablePortalPickaxe(inventory) {
 export async function earnStoneKit(action, craft, { table, bed },
     { beforeNight = false, surfaceOnly = false, returnPoint = bed, chooseWork, chooseEscape, waitForCoaching,
       forIron = false, reportScouting } = {}) {
+  const shelterRange = beforeNight && surfaceOnly ? { pos: returnPoint, distance: 9 } : undefined;
   const needsPickaxe = inventory => forIron ? !usableQuarryPickaxe(inventory) : !count(inventory, STONE_PICKAXE);
   const cobblestoneNeeded = inventory => (needsPickaxe(inventory) ? 3 : 0) + (count(inventory, FURNACE) ? 0 : 8);
   const initial = await action('get_inventory');
@@ -4013,7 +4014,9 @@ export async function earnStoneKit(action, craft, { table, bed },
     const distance = Math.hypot(position[0] - table[0], position[2] - table[2]);
     visited.push(position);
     const returnToCamp = distance > (beforeNight ? 9 : 40);
-    await stepOut(action, scout, visited, returnToCamp ? table : undefined, 'stone', rejectedSteps);
+    const moved = await stepOut(action, scout, visited, returnToCamp ? table : undefined, 'stone', rejectedSteps,
+      undefined, undefined, 90, { stayNear: shelterRange });
+    if (shelterRange && !moved) break;
   }
   await leaveQuarry(action, stairs, { chooseEscape, waitForCoaching });
   const materials = await action('get_inventory');

@@ -2313,6 +2313,30 @@ test('a sheltered camp crafts supplies without placing its workbench in the porc
   assert.deepEqual(events, []);
 });
 
+test('daylight stone work stays within nine blocks of an established shelter porch', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const porch = [12, 64, -387];
+  const camp = { bed: [8, 65, -387], table: [13, 64, -386] };
+  const terrain = Array.from({ length: 13 }, (_, index) => cell(12, 63, -387 - index));
+  const pickaxe = { id: 'minecraft:wooden_pickaxe', slot: 0, count: 1, maxDamage: 59 };
+  const planned = new Error('Reached the daylight scouting step');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 1500,
+        position: { x: 12.5, y: 64, z: -386.5 } };
+      case 'get_inventory': return { slots: [pickaxe], mainHand: pickaxe };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: terrain };
+      case 'go_to':
+        assert.ok(Math.hypot(args.pos[0] - porch[0], args.pos[2] - porch[2]) <= 9, String(args.pos));
+        throw planned;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(earnStoneKit(action, () => assert.fail('No stone yet'), camp,
+    { beforeNight: true, surfaceOnly: true, returnPoint: porch }), error => error === planned);
+});
+
 test('a village camp harvests a nearby crop before bedtime and returns through its door', async () => {
   const { prepareShelteredCamp } = await import('./expedition-home.mjs');
   const inside = [0, 64, 0];

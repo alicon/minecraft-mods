@@ -69,7 +69,7 @@ export function isRewindableFailure(error, { inWorld = false, hasProgress = fals
   return Boolean(inWorld && hasProgress);
 }
 
-const RETOOLABLE_OVERWORLD = /^(?:Could not (?:collect (?:a reachable log|wool)|earn (?:a meal|enough reachable iron)|find (?:food|a safe way back|a dry way out while looking for sheep)|open the placed iron furnace|reach (?:a dry bank|and chop a tree)|swim to a verified dry bank)|Sheep search ended before earning three matching wool blocks|No native night sleep and adoption)/i;
+const RETOOLABLE_OVERWORLD = /^(?:Could not (?:collect (?:a reachable log|wool)|earn (?:a meal|enough reachable iron)|find (?:food|a safe way back|a dry way out while looking for sheep)|open the placed iron furnace|reach (?:a dry bank|and chop a tree)|return through the shelter door|swim to a verified dry bank|walk back to the bed after collecting camp supplies)|Sheep search ended before earning three matching wool blocks|No native night sleep and adoption)/i;
 
 export function retoolOverworldCheckpoint(error, checkpoint, player, sighting) {
   if (!checkpoint || checkpoint.portalCasting || !player?.inWorld || player.dead || player.dimension !== 'minecraft:overworld'
