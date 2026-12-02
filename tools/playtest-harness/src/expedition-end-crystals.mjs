@@ -49,7 +49,7 @@ export async function retreatFromDragonThreat(action, player, danger) {
   try {
     if (player.inWater) return await swimAwayFromDragonBreath(action, player, danger);
     return await stepOut(action, player, [], away, 'surface', new Set(), undefined,
-      danger.map(threat => threat.pos), 35, { allowTwoBlockDrop: true });
+      danger.map(threat => threat.pos), 35, { allowTwoBlockDrop: true, hazardsUseBlockCenters: true });
   } finally {
     if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: true });
   }

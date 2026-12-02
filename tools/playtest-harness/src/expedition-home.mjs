@@ -362,7 +362,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
-    preferInland, waterHorizon, explorationSector,
+    preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters,
   } = {}) {
   const center = feet(player);
   if (preferredGround === 'stronghold' && player.onGround) center[1] = Math.ceil(player.position.y);
@@ -379,7 +379,7 @@ export async function stepOut(action, player, visited, destination, preferredGro
   if (leaveCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
       && cell.y === y - 1 && /_(?:leaves|log)$/.test(cell.b)) && await leaveCanopy(player)) return true;
   const footing = { allowTwoBlockDrop, avoidOverheadCover, stayNear, longDryRoute, preferInland, waterHorizon,
-    explorationSector, survey: longDryRoute ? volume : undefined };
+    explorationSector, hazardsUseBlockCenters, survey: longDryRoute ? volume : undefined };
   if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
       && !volume.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) {
     // The player's feet can overlap a ledge even when the center is outside

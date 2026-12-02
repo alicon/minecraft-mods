@@ -487,7 +487,7 @@ function hasVisibleIron(ores, block, [x, y, z]) {
 // Use the native movement controller for the resulting straight segment.
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
     { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false,
-      waterHorizon, explorationSector, survey } = {}) {
+      waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
   const surveyTop = survey?.origin && survey?.size ? survey.origin[1] + survey.size[1] - 1 : Infinity;
@@ -548,7 +548,10 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     return risk;
   };
   const hazards = Array.isArray(avoid?.[0]) ? avoid : avoid ? [avoid] : [];
-  const clearance = ([x, y, z]) => Math.min(...hazards.map(hazard => distance(hazard, [x + 0.5, y, z + 0.5])));
+  const clearance = tile => {
+    const point = hazardsUseBlockCenters ? [tile[0] + 0.5, tile[1], tile[2] + 0.5] : tile;
+    return Math.min(...hazards.map(hazard => distance(hazard, point)));
+  };
   const rock = id => /:(?:stone|andesite|diorite|granite|deepslate|tuff)$/.test(id ?? '');
   const hasOverheadCover = (x, y, z) => [2, 3, 4, 5, 6].some(height => {
     const above = block(x, y + height, z);
