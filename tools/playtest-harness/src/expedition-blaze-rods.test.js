@@ -1,6 +1,17 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
+test('a generated fortress bridge can be spotted from below', async () => {
+  const { observedFortress } = await import('./expedition-blaze-rods.mjs');
+  const elevated = [8, 76, 2];
+  const found = await observedFortress(async (name, args) => {
+    assert.equal(name, 'scan_blocks');
+    assert.ok(args.radius >= 32);
+    return { matches: [{ positions: [elevated, [40, 63, 0]] }] };
+  }, [0, 61, 0]);
+  assert.deepEqual(found, elevated);
+});
+
 const camp = [0, 64, 0];
 const original = 'original-mushroom';
 const meal = 'minecraft:cooked_beef';

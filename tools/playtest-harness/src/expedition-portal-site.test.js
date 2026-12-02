@@ -44,3 +44,31 @@ test('isolated, roofed, and unloaded basins do not qualify as dry casting sites'
     assert.equal(findPortalCastingSite(view, player), null);
   }
 });
+
+test('a sunken stepped lava lake with 1.21.11 dry grass and leaf litter still yields a valid casting site', async () => {
+  const { findPortalCastingSite } = await import('./expedition-portal-site.mjs');
+  const cells = [];
+  for (let x = -14; x <= 14; x++) {
+    for (let z = -14; z <= 14; z++) {
+      if (x >= 7 && x <= 11 && z >= -2 && z <= 2) {
+        cells.push({ x, y: 61, z, b: 'minecraft:lava' });
+      } else if (x === 5) {
+        cells.push({ x, y: 62, z, b: 'minecraft:stone' });
+      } else if (x >= 6) {
+        cells.push({ x, y: 61, z, b: 'minecraft:stone' });
+      } else {
+        cells.push({ x, y: 63, z, b: 'minecraft:grass_block' });
+        if ((x + z) % 3 === 0) cells.push({ x, y: 64, z, b: 'minecraft:short_dry_grass' });
+        else if ((x + z) % 5 === 0) cells.push({ x, y: 64, z, b: 'minecraft:leaf_litter' });
+        else if (x === -2 && z === 0) {
+          cells.push({ x, y: 64, z, b: 'minecraft:tall_grass' });
+          cells.push({ x, y: 65, z, b: 'minecraft:tall_grass' });
+        }
+      }
+    }
+  }
+  const view = { cells, origin: [-14, 59, -14], size: [29, 13, 29], stats: { unloadedChunks: 0 } };
+  const site = findPortalCastingSite(view, { position: { x: 0.5, y: 64, z: 0.5 } });
+  assert.ok(site, 'Expected stepped lava basin below bank elevation with 1.21.11 ground cover to qualify');
+  assert.ok(site.sources.length >= 10);
+});

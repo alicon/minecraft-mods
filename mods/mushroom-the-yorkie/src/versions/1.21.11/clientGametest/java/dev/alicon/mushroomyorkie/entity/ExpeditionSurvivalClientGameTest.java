@@ -17,16 +17,14 @@ import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.gui.screens.DeathScreen;
-import net.minecraft.core.BlockPos;
+import net.minecraft.client.gui.screens.WinScreen;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
-import net.minecraft.tags.StructureTags;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.entity.EntityTypeTest;
 
@@ -39,7 +37,6 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 	private static final int STRONGHOLD_WINDOW_TICKS = 240_000;
 	private static final int COMPLETE_WINDOW_TICKS = 300_000;
 	private static final int PORTAL_POWDER = 12;
-	private static final int STRONGHOLD_EYES = 20;
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
@@ -69,7 +66,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		boolean powderTrip = "nether-powder".equals(stage);
 		boolean strongholdTrip = "stronghold".equals(stage);
 		boolean full = "expedition".equals(stage);
-		if (full) ExpeditionPortalScentNotice.watch(status);
+		if (full || strongholdTrip || powderTrip) ExpeditionScentNotice.watch(status);
 		boolean endReturn = "end-return".equals(stage);
 		boolean reunion = "reunion".equals(stage);
 		boolean visitsNether = "nether".equals(stage) || powderTrip || strongholdTrip || full;
@@ -308,8 +305,13 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						Files.writeString(status.resolveSibling("native-end-victory"), originalDragon.get().toString());
 						verifiedEndVictory = true;
 					}
+					if (verifiedEndVictory && context.computeOnClient(client -> client.screen instanceof WinScreen)) {
+						ExpeditionTravelClientGameTest.finishPortalTravel(context, world, Level.END, Level.OVERWORLD);
+					}
 					if (full && finished) {
 						if (!verifiedEndVictory) throw new AssertionError("Expected a native dragon victory before finishing");
+						ExpeditionTravelClientGameTest.assertDog(server, ownerId, originalDog.get(), Level.OVERWORLD, Level.OVERWORLD, false);
+						context.takeScreenshot("expedition-survival-expedition-home");
 						passed = true;
 						break;
 					}
@@ -384,7 +386,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 								|| owner.getInventory().countItem(Items.BLAZE_POWDER) < PORTAL_POWDER)) {
 							throw new AssertionError("Expected the fresh expedition to earn and craft its stronghold powder supply");
 						}
-						if (strongholdTrip) verifyStrongholdArrival(owner, dogs.getFirst());
+						if (strongholdTrip) ExpeditionSurvivalVictory.verifyStrongholdArrival(owner, dogs.getFirst());
 						return dogs.getFirst().getUUID().toString();
 					});
 					if (fallen != null && !fallen.equals(originalDog.get())) {
@@ -426,7 +428,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			reopened.getClientWorld().waitForChunksRender();
 			try {
 				if (full) {
-					victory = ExpeditionSurvivalVictory.verify(reopened.getServer(), ownerId, originalDragon.get());
+					victory = ExpeditionSurvivalVictory.verifyHome(reopened.getServer(), ownerId, originalDog.get(), originalDragon.get());
 					context.takeScreenshot("expedition-survival-expedition-reopened");
 				} else {
 					reopened.getServer().runOnServer(minecraft -> {
@@ -447,7 +449,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 								|| owner.getInventory().countItem(Items.BLAZE_POWDER) < PORTAL_POWDER)) {
 							throw new AssertionError("The earned powder and its owner did not reload back home");
 						}
-						if (strongholdTrip) verifyStrongholdArrival(owner, dogs.getFirst());
+						if (strongholdTrip) ExpeditionSurvivalVictory.verifyStrongholdArrival(owner, dogs.getFirst());
 					});
 					System.out.printf("Expedition Survival %s reopened: dog=%s owner=%s%n", stage, originalDog.get(), ownerId);
 					context.takeScreenshot("expedition-survival-" + stage + "-reopened");
@@ -471,24 +473,5 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 
 	private static boolean equipped(MushroomYorkieEntity dog) {
 		return dog.hasHarness() && dog.hasExpeditionVest();
-	}
-
-	private static void verifyStrongholdArrival(ServerPlayer owner, MushroomYorkieEntity dog) {
-		var underground = owner.level().findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, owner.blockPosition(), 16, false);
-		var stats = owner.getStats();
-		var position = owner.blockPosition();
-		boolean atPortal = BlockPos.betweenClosedStream(position.offset(-6, -2, -6), position.offset(6, 2, 6))
-				.filter(pos -> owner.level().getBlockState(pos).is(Blocks.END_PORTAL_FRAME)).count() == 12;
-		if (underground == null || !atPortal || dog.distanceTo(owner) > 16
-				|| stats.getValue(Stats.ENTITY_KILLED.get(EntityType.BLAZE)) == 0
-				|| stats.getValue(Stats.ITEM_CRAFTED.get(Items.BLAZE_POWDER)) < STRONGHOLD_EYES
-				|| stats.getValue(Stats.ITEM_CRAFTED.get(Items.ENDER_EYE)) < STRONGHOLD_EYES
-				|| stats.getValue(Stats.ITEM_USED.get(Items.ENDER_EYE)) < 2
-				|| owner.getInventory().countItem(Items.ENDER_EYE) < 12
-				|| owner.getInventory().countItem(Items.WATER_BUCKET) < 2
-				|| owner.getInventory().countItem(Items.BOW) < 1
-				|| owner.getInventory().countItem(Items.ARROW) < 96) {
-			throw new AssertionError("Expected the original dog, earned Eyes, bow, arrows and two water buckets at the stronghold portal room");
-		}
 	}
 }

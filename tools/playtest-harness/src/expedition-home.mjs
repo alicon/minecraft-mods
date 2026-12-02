@@ -3178,7 +3178,7 @@ async function extendDryCausewayTowardSwimmer(action, shore, dog) {
 }
 
 export async function regroupExpeditionCompanion(action, uuid, lastPosition, trail = [],
-  { quarryTrail = [], waitForBank = false } = {}) {
+    { quarryTrail = [], waitForBank = false, reachRetreatedDog = false } = {}) {
   const distanceFrom = (first, second) => Math.hypot(...first.map((value, axis) => value - second[axis]));
   const findDog = async () => (await action('get_entities', { type: DOG, radius: 128 }))?.entities
     .find(entity => entity.uuid === uuid && entity.health > 0);
@@ -3239,7 +3239,11 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     const close = dog?.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3;
     const nearbyFooting = waitForBank && close ? await companionWaterAtFeet(action, dog.pos) : undefined;
     if (nearbyFooting === true) swimmingDuringRegroup = true;
-    if (close && (!swimmingDuringRegroup || nearbyFooting === false)) return dog;
+    // A dog taking cover can remain there when visibly nearby. Get within his
+    // native release range once the owner and the original dog are safe.
+    const confirmRetreat = reachRetreatedDog && !dog?.sitting && !dog?.recentlyHurt && safeCompanionWait(player);
+    if (close && (!swimmingDuringRegroup || nearbyFooting === false)
+        && (!confirmRetreat || dog.distance <= 1.8 && Math.abs(dog.pos[1] - player.position.y) <= 1)) return dog;
     if (!triedRecallFood && nearbyFooting !== true && player.dimension === 'minecraft:overworld' && safeCompanionWait(player)
         && dog?.health >= 9 && !dog.recentlyHurt && dog.distance <= 14
         && Math.abs(dog.pos[1] - player.position.y) <= 4) {

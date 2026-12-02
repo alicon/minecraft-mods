@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { eatExpeditionMeal, hold, regroupExpeditionCompanion, stepOut, visible } from './expedition-home.mjs';
+import { eatExpeditionMeal, hold, breakVisible, regroupExpeditionCompanion, settleOnDryStep, stepOut, visible } from './expedition-home.mjs';
+import { hasDrySupport } from './expedition-navigation.mjs';
 import { dragonBreathThreat, enterEndermanRefuge, retreatFromDragonThreat, withinDragonBreath } from './expedition-end-crystals.mjs';
 import { catchEndFall } from './expedition-end-cage.mjs';
 import { useEmptyHandOnCompanion } from './expedition-gear.mjs';
@@ -237,8 +238,98 @@ export async function refillEndBucket(action, inventory, water, { fillAdditional
   const selected = after.selectedSlot;
   const workSlot = selected === inventory.selectedSlot ? (selected + 1) % 9 : inventory.selectedSlot;
   await action('select_slot', { slot: workSlot });
-  if (!fillAdditional) await keepLandingBucketOnHotbar(action, await action('get_inventory'));
+  await keepLandingBucketOnHotbar(action, await action('get_inventory'));
   return true;
+}
+
+export function planEndWaterWell(area, start, fountain) {
+  if (!area?.cells || area.stats?.unloadedChunks) return null;
+  const blocks = new Map(area.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
+  const air = pos => {
+    const b = blocks.get(String(pos));
+    return !b || /^minecraft:(?:air|cave_air|void_air)$/.test(b);
+  };
+  const endStone = pos => blocks.get(String(pos)) === 'minecraft:end_stone';
+  const y = start[1] - 1;
+  const candidates = [];
+  for (let bx = start[0] - 3; bx <= start[0] + 2; bx++) {
+    for (let bz = start[2] - 3; bz <= start[2] + 2; bz++) {
+      const basin = [[bx, y, bz], [bx + 1, y, bz], [bx, y, bz + 1], [bx + 1, y, bz + 1]];
+      if (basin.some(([x, , z]) => Math.hypot(x - fountain[0], z - fountain[2]) < 20)) continue;
+      if (!basin.every(pos => endStone(pos) && endStone([pos[0], y - 1, pos[2]])
+          && air([pos[0], y + 1, pos[2]]) && air([pos[0], y + 2, pos[2]]))) continue;
+      let walled = true;
+      for (let rx = bx - 1; rx <= bx + 2 && walled; rx++) {
+        for (let rz = bz - 1; rz <= bz + 2 && walled; rz++) {
+          if (rx >= bx && rx <= bx + 1 && rz >= bz && rz <= bz + 1) continue;
+          if (!hasDrySupport(blocks.get(String([rx, y, rz])))) walled = false;
+        }
+      }
+      if (!walled) continue;
+      const stances = [
+        [bx - 1, y + 1, bz], [bx - 1, y + 1, bz + 1],
+        [bx + 2, y + 1, bz], [bx + 2, y + 1, bz + 1],
+        [bx, y + 1, bz - 1], [bx + 1, y + 1, bz - 1],
+        [bx, y + 1, bz + 2], [bx + 1, y + 1, bz + 2],
+      ].filter(pos => air(pos) && air([pos[0], pos[1] + 1, pos[2]]) && hasDrySupport(blocks.get(String([pos[0], y, pos[2]]))));
+      if (!stances.length) continue;
+      stances.sort((a, b) => Math.hypot(a[0] - start[0], a[2] - start[2]) - Math.hypot(b[0] - start[0], b[2] - start[2]));
+      candidates.push({ stance: stances[0], basin, diagonals: [basin[0], basin[3]] });
+    }
+  }
+  candidates.sort((a, b) => Math.hypot(a.stance[0] - start[0], a.stance[2] - start[2])
+    - Math.hypot(b.stance[0] - start[0], b.stance[2] - start[2]));
+  return candidates[0] ?? null;
+}
+
+export async function prepareEndWaterWell(action, player, fountain, stock, report) {
+  const fullCount = stock.slots.filter(stack => stack.id === WATER_BUCKET).length;
+  const pickaxe = stock.slots.find(stack => stack.id.endsWith('_pickaxe'));
+  if (fullCount < 2 || !pickaxe) return [];
+  const here = feet(player);
+  if (Math.hypot(here[0] - fountain[0], here[2] - fountain[2]) < 20) return [];
+  const area = await action('get_blocks', { center: here, size: [11, 6, 11], format: 'json' });
+  const plan = planEndWaterWell(area, here, fountain);
+  if (!plan) return [];
+  if (String(here) !== String(plan.stance)) {
+    const moved = await action('go_to', { pos: plan.stance, stopDistance: 0.3, maxTicks: 35 });
+    if (!moved?.arrived || !await settleOnDryStep(action, plan.stance)) return [];
+  }
+  await hold(action, pickaxe.id);
+  for (const cell of plan.basin) {
+    const broken = await breakVisible(action, cell);
+    if (!broken?.broken) return [];
+  }
+  for (const [cx, cy, cz] of plan.diagonals) {
+    await hold(action, WATER_BUCKET);
+    await action('look', { at: [cx + 0.5, cy - 0.45, cz + 0.5] });
+    await action('use_item');
+  }
+  const sourcesInBasin = async () => {
+    const scan = await action('scan_blocks', { blocks: ['water'], center: plan.basin[0], radius: 3,
+      max: 64, waterSourcesOnly: true });
+    if (!scan?.waterSourcesOnly) return [];
+    const positions = new Set(scan.matches.find(group => group.name === 'minecraft:water')?.positions.map(String));
+    return plan.basin.filter(pos => positions.has(String(pos)));
+  };
+  // The diagonal sources create the other two cells on a scheduled fluid tick.
+  let sources = await sourcesInBasin();
+  for (let retry = 0; retry < 4 && sources.length < 4; retry++) {
+    await setTimeout(150);
+    sources = await sourcesInBasin();
+  }
+  for (const pos of sources.slice(0, 2)) {
+    const current = await action('get_inventory');
+    if (!current.slots.some(stack => stack.id === BUCKET)) break;
+    await refillEndBucket(action, current, pos, { fillAdditional: true });
+    await setTimeout(300);
+  }
+  const after = await action('get_inventory');
+  await keepLandingBucketOnHotbar(action, after);
+  if (after.slots.filter(stack => stack.id === WATER_BUCKET).length < fullCount
+      || (await sourcesInBasin()).length !== 4) return [];
+  await report('water_well_prepared', { basin: plan.basin });
+  return plan.basin;
 }
 
 function endWaterInReach([wx, wy, wz], { position: { x, y, z } }) {
@@ -313,6 +404,9 @@ export async function fightEndDragon(action, report, progress = {},
   let waterSteps = 0;
   const triedWater = new Set();
   const knownWater = new Map();
+  for (const pos of await prepareEndWaterWell(action, start, fountain, stock, report)) {
+    knownWater.set(String(pos), pos);
+  }
   const recentBreath = new Map();
   const retreatTrail = [];
   let rearming = false;
@@ -349,7 +443,14 @@ export async function fightEndDragon(action, report, progress = {},
       }
       await report('fall_recovery', { launchY, groundY, landed: true, inWater: player.inWater });
       launchY = undefined;
-      if (player.inWater) await keepLandingBucketOnHotbar(action, await action('get_inventory'));
+      if (player.inWater) {
+        const landingStock = await action('get_inventory');
+        if (landingStock.slots.some(stack => stack.id === BUCKET)) {
+          await refillEndBucket(action, landingStock, undefined, { fillAdditional: true });
+        } else {
+          await keepLandingBucketOnHotbar(action, landingStock);
+        }
+      }
     }
     groundY = player.position.y;
     // Vanilla's nearby scan can return the head, wings and tails under the
@@ -362,6 +463,10 @@ export async function fightEndDragon(action, report, progress = {},
       const exit = await action('scan_blocks', { blocks: ['end_portal'], center: fountain, radius: 5, max: 20 });
       const portals = exit?.matches?.find(group => group.name === 'minecraft:end_portal')?.positions ?? [];
       if (portals.length && hits) {
+        if (usedRefuge && player.inWater) {
+          usedRefuge = false;
+          await refillEndBucket(action, await action('get_inventory'), undefined, { fillAdditional: true });
+        }
         const victory = { dragon: seenDragon, fountain, portals, hits };
         await report('victory', victory);
         return victory;
@@ -433,8 +538,9 @@ export async function fightEndDragon(action, report, progress = {},
     }
     if (usedRefuge && player.gameTime >= refugeUntil) {
       usedRefuge = false;
-      if (player.inWater && !player.threats?.some(threat => threat.distance < 6)) {
-        await refillEndBucket(action, await action('get_inventory'));
+      const activeThreat = player.threats?.some(threat => threat.distance < 6 && threat.type !== ENDERMAN);
+      if (player.inWater && !activeThreat) {
+        await refillEndBucket(action, await action('get_inventory'), undefined, { fillAdditional: true });
       }
     }
     if (player.health < 8) recovering = true;
@@ -472,7 +578,7 @@ export async function fightEndDragon(action, report, progress = {},
         const waterThreat = player.threats?.some(threat => threat.distance < 6
           && (threat.type !== ENDERMAN || threat.id === endermanAttacker && player.gameTime < refugeUntil));
         const clearInnerApproach = dragon && !dragon.perched && dragon.distance >= 18 && player.health >= 16;
-        if (!waterThreat && !waterTarget && player.gameTime >= nextWaterSearch && player.health >= 14) {
+        if (!waterThreat && !waterTarget && player.gameTime >= nextWaterSearch && player.health >= 8) {
           const water = await action('scan_blocks', { blocks: ['water'], radius: 28, max: 256, waterSourcesOnly: true });
           const visible = water?.matches?.find(group => group.name === 'minecraft:water')?.positions ?? [];
           if (water?.waterSourcesOnly) for (const pos of visible) knownWater.set(String(pos), pos);

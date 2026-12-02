@@ -618,3 +618,38 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
     assert.deepEqual(reflexes, { autoDefend: !interrupted, chargeRanged: !interrupted });
   }
 });
+
+test('portal search with allowClearable mines netherrack and leaves obstructing a ruined frame before lighting', async () => {
+  const { findPortalFrame, lightNetherPortal } = await import('./expedition-nether.mjs');
+  const cells = [
+    ...portalCells('x', [-1, 2]),
+    { x: -1, y: 2, z: 0, b: 'minecraft:netherrack' },
+    { x: 0, y: 1, z: 0, b: 'minecraft:oak_leaves' },
+  ];
+  const player = { x: 0.5, y: 0, z: 4.5 };
+  assert.equal(findPortalFrame(cells, player, 1), undefined);
+  const frame = findPortalFrame(cells, player, 1, { allowClearable: true });
+  assert.ok(frame);
+  assert.deepEqual(frame.clear, [[-1, 2, 0], [0, 1, 0]]);
+  const broken = [];
+  const placed = [];
+  let lit = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'go_to': return { arrived: true };
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 0, z: 3.5 },
+        crosshair: { pos: broken.length === 0 ? [-1, 2, 0] : [0, 1, 0], block: 'minecraft:netherrack' } };
+      case 'get_inventory': return { mainHand: { id: 'minecraft:iron_pickaxe' }, slots: [{ id: 'minecraft:iron_pickaxe', slot: 0 }] };
+      case 'look': return {};
+      case 'break_block': broken.push(args.pos); return { broken: true };
+      case 'place_block': placed.push(args.pos); return { blockAtPos: 'minecraft:obsidian' };
+      case 'interact_block': lit = true; return {};
+      case 'get_blocks': return { cells: lit ? [{ x: 0, y: 0, z: 0, b: 'minecraft:nether_portal' }] : [] };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await lightNetherPortal(action, async () => {}, { frame, lighter: 'minecraft:flint_and_steel' });
+  assert.deepEqual(broken, [[-1, 2, 0], [0, 1, 0]]);
+  assert.deepEqual(placed, [[-1, 2, 0]]);
+  assert.equal(lit, true);
+});

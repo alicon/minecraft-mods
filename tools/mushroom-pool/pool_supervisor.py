@@ -48,6 +48,8 @@ MILESTONE_RANKS = {
 }
 
 
+FRONTIER_MIN_RANK = MILESTONE_RANKS["iron-pickaxe"]
+
 def load_config():
     defaults = {
         "enabled": True,
@@ -94,6 +96,18 @@ def milestone_for_campaign(c):
     if phase == "iron" and c.get("firstIronHome") is True:
         return "iron-home"
     return phase
+
+
+def checkpoint_milestone(manifest):
+    campaign = manifest.get("campaign") or {}
+    item_ids = {slot.get("id") for slot in (manifest.get("inventory") or {}).get("slots", [])
+                if isinstance(slot, dict)}
+    return milestone_for_campaign({
+        "phase": campaign.get("phase"),
+        "firstIronHome": bool(campaign.get("firstIronHome")),
+        "earnedIronPickaxe": bool(campaign.get("earnedIronPickaxe")) or "minecraft:iron_pickaxe" in item_ids,
+        "hasWaterBucket": bool(campaign.get("hasWaterBucket")) or "minecraft:water_bucket" in item_ids,
+    })
 
 
 def windows_ssh_target():
@@ -193,6 +207,7 @@ def mac_available_memory_gib():
 def inspect_and_reap_mac(cfg):
     protected = tuple(cfg.get("protected_substrings") or ())
     stale_sec = float(cfg.get("stale_hold_minutes", 5)) * 60
+    pool_root = MAC_POOL_ROOT.resolve()
     reaped = []
     live_java_roots = set()
 
@@ -212,21 +227,23 @@ def inspect_and_reap_mac(cfg):
                 continue
             root = Path(m.group(1)).resolve()
             live_java_roots.add(root)
-            if any(tok in str(root) for tok in protected):
+            if (root.parent != pool_root or not re.fullmatch(r"mushroom-pool-[0-9a-f]{7,40}-client-\d+", root.name)
+                    or any(tok in str(root) for tok in protected)):
                 continue
             rep_dir = root / "build/playtest-reports"
             if not rep_dir.is_dir():
                 continue
             candidates = [
                 p for p in rep_dir.iterdir()
-                if p.name.startswith("expedition-survival.") and p.name != "expedition-survival.promoted" and (p / "status").is_file()
+                if p.name.startswith("expedition-survival.") and p.name != "expedition-survival.promoted"
+                and ((p / "start").is_file() or (p / "status").is_file())
             ]
             if not candidates:
                 continue
-            report = max(candidates, key=lambda p: (p / "status").stat().st_mtime_ns)
-            if (report / "keep-held").is_file():
-                continue
+            report = max(candidates, key=lambda p: ((p / "start") if (p / "start").is_file() else (p / "status")).stat().st_mtime_ns)
             status_file = report / "status"
+            if not status_file.is_file() or (report / "keep-held").is_file():
+                continue
             status_val = status_file.read_text(errors="replace").strip().lower()
             last_mod = status_file.stat().st_mtime
             actions = report / "actions.jsonl"
@@ -270,8 +287,17 @@ def inspect_and_reap_mac(cfg):
     starting = 0
     held = 0
     ratchet_live = 0
+    frontier_live = 0
     used_ports = set()
     now = time.time()
+
+    def promoted_is_frontier(rep_dir):
+        for cp in rep_dir.glob("promoted-seed/campaign-checkpoint-*/restore.json"):
+            with suppress(OSError, ValueError):
+                ms = checkpoint_milestone(json.loads(cp.read_text(encoding="utf-8")))
+                if MILESTONE_RANKS.get(ms, 0) >= FRONTIER_MIN_RANK:
+                    return True
+        return False
 
     for item in MAC_POOL_ROOT.glob("mushroom-pool-*-client-*"):
         clean = re.sub(r"\.pending$", "", item.name)
@@ -293,6 +319,7 @@ def inspect_and_reap_mac(cfg):
         has_java = resolved_item in live_java_roots
         rep_dir = item / "build/playtest-reports"
         is_promoted = (rep_dir / "promoted-seed").is_dir() or (rep_dir / "expedition-survival.promoted").is_dir()
+        is_frontier = is_promoted and promoted_is_frontier(rep_dir)
 
         reports = []
         if rep_dir.is_dir():
@@ -305,6 +332,8 @@ def inspect_and_reap_mac(cfg):
                 starting += 1
                 if is_promoted:
                     ratchet_live += 1
+                    if is_frontier:
+                        frontier_live += 1
             continue
 
         report = max(reports, key=lambda p: p.stat().st_mtime_ns)
@@ -317,6 +346,8 @@ def inspect_and_reap_mac(cfg):
                 starting += 1
                 if is_promoted or (report / "restored-checkpoint.json").is_file():
                     ratchet_live += 1
+                    if is_frontier:
+                        frontier_live += 1
             continue
 
         if (listening or has_java) and st == "held":
@@ -325,10 +356,14 @@ def inspect_and_reap_mac(cfg):
             active += 1
             if is_promoted or (report / "restored-checkpoint.json").is_file():
                 ratchet_live += 1
+                if is_frontier:
+                    frontier_live += 1
         elif runner_alive or has_java or (not pid_file.is_file() and now - report.stat().st_mtime < 840):
             starting += 1
             if is_promoted or (report / "restored-checkpoint.json").is_file():
                 ratchet_live += 1
+                if is_frontier:
+                    frontier_live += 1
 
     # Also count any non-pool active Mac Java clients so we don't oversubscribe Mac RAM
     for root in live_java_roots:
@@ -359,7 +394,7 @@ def inspect_and_reap_mac(cfg):
                     "phase": str(c.get("phase") or ""),
                     "firstIronHome": bool(c.get("firstIronHome")),
                     "earnedIronPickaxe": bool(c.get("earnedIronPickaxe")) or "minecraft:iron_pickaxe" in item_ids,
-                    "hasWaterBucket": "minecraft:water_bucket" in item_ids,
+                    "hasWaterBucket": bool(c.get("hasWaterBucket")) or "minecraft:water_bucket" in item_ids,
                     "gameTime": int(c.get("gameTime") or 0),
                     "mtime": int(cp.stat().st_mtime),
                 })
@@ -387,6 +422,7 @@ def inspect_and_reap_mac(cfg):
         "starting_count": starting,
         "held_count": held,
         "ratchet_live": ratchet_live,
+        "frontier_live": frontier_live,
         "next_port": next_port,
         "reaped": reaped,
         "checkpoints": checkpoints,
@@ -432,10 +468,33 @@ foreach ($task in (Get-ScheduledTask -TaskName 'MushroomQA-Pool-*' -ErrorAction 
 }}
 
 $retired = @()
+$completedPromotions = @()
 $active = 0
 $starting = 0
 $held = 0
 $ratchetLive = 0
+$frontierLive = 0
+
+$milestoneRanks = ConvertFrom-Json '{json.dumps(MILESTONE_RANKS)}'
+function Get-CampRank($restorePath) {{
+    try {{
+        $j = Get-Content -Raw -LiteralPath $restorePath | ConvertFrom-Json
+        $c = $j.campaign
+        $ids = @($j.inventory.slots | ForEach-Object {{ $_.id }})
+        $ms = [string]$c.phase
+        if ($ms -eq 'iron') {{
+            if ([bool]$c.earnedIronPickaxe -or ($ids -contains 'minecraft:iron_pickaxe')) {{
+                $ms = if ([bool]$c.hasWaterBucket -or ($ids -contains 'minecraft:water_bucket')) {{ 'filled-bucket' }} else {{ 'iron-pickaxe' }}
+            }} elseif ([bool]$c.firstIronHome) {{
+                $ms = 'iron-home'
+            }}
+        }}
+        $dog = if ($j.dog) {{ $j.dog }} else {{ $c.dog }}
+        return @{{ ms=$ms; rank=[int]$milestoneRanks.$ms; dog=[string]$dog }}
+    }} catch {{
+        return @{{ ms=''; rank=0; dog='' }}
+    }}
+}}
 
 foreach ($item in Get-ChildItem $qa -Directory -Filter 'expedition-*-client-*') {{
     $cleanName = $item.Name -replace '\\.pending$',''
@@ -450,6 +509,9 @@ foreach ($item in Get-ChildItem $qa -Directory -Filter 'expedition-*-client-*') 
     }}
     $repDir = Join-Path $item.FullName 'build\\playtest-reports'
     $isPromotedSlot = (Test-Path (Join-Path $repDir 'promoted-seed')) -or (Test-Path (Join-Path $repDir 'expedition-survival.promoted'))
+    $promoRestore = Get-Item (Join-Path $repDir 'promoted-seed\\campaign-checkpoint-*\\restore.json') -ErrorAction SilentlyContinue | Select-Object -First 1
+    $promoInfo = if ($promoRestore) {{ Get-CampRank $promoRestore.FullName }} else {{ @{{ ms=''; rank=0; dog='' }} }}
+    $isFrontierSlot = [int]$promoInfo.rank -ge {FRONTIER_MIN_RANK}
     $report = Get-ChildItem $repDir -Directory -Filter 'expedition-survival.*' -ErrorAction SilentlyContinue |
         Where-Object {{ $_.Name -ne 'expedition-survival.promoted' }} |
         Sort-Object CreationTimeUtc -Descending | Select-Object -First 1
@@ -471,7 +533,10 @@ foreach ($item in Get-ChildItem $qa -Directory -Filter 'expedition-*-client-*') 
         $unknownStartup = !$hasBootstrap -and !$legacyDetachedLaunch -and ($now - $item.CreationTimeUtc).TotalMinutes -lt 12
         if ($hasProc -or $unknownStartup) {{
             $starting += 1
-            if ($isPromotedSlot) {{ $ratchetLive += 1 }}
+            if ($isPromotedSlot) {{
+                $ratchetLive += 1
+                if ($isFrontierSlot) {{ $frontierLive += 1 }}
+            }}
         }}
         continue
     }}
@@ -508,18 +573,47 @@ foreach ($item in Get-ChildItem $qa -Directory -Filter 'expedition-*-client-*') 
     if ($st -in @('failed','finished','stopped','error','launch_failed')) {{
         if ($hasProc) {{
             $starting += 1
-            if ($isPromotedSlot -or (Test-Path (Join-Path $report.FullName 'restored-checkpoint.json'))) {{ $ratchetLive += 1 }}
+            if ($isPromotedSlot -or (Test-Path (Join-Path $report.FullName 'restored-checkpoint.json'))) {{
+                $ratchetLive += 1
+                if ($isFrontierSlot) {{ $frontierLive += 1 }}
+            }}
+        }} elseif ($promoRestore -and $promoInfo.dog -and $promoInfo.ms) {{
+            $memFile = Join-Path $promoRestore.Directory.FullName 'rewind-memory.json'
+            $zones = @()
+            if (Test-Path -LiteralPath $memFile) {{
+                try {{ $m = Get-Content -Raw -LiteralPath $memFile | ConvertFrom-Json; if ($m.failedZones) {{ $zones = @($m.failedZones) }} }} catch {{}}
+            }}
+            $adv = $false
+            foreach ($outCp in (Get-Item (Join-Path $repDir 'expedition-survival.*\\campaign-checkpoint-*\\restore.json') -ErrorAction SilentlyContinue)) {{
+                $outInfo = Get-CampRank $outCp.FullName
+                if ([int]$outInfo.rank -gt [int]$promoInfo.rank) {{ $adv = $true; break }}
+            }}
+            $completedPromotions += [pscustomobject]@{{
+                finished_at = $report.LastWriteTimeUtc
+                worker_id = $item.Name
+                dog = $promoInfo.dog
+                milestone = $promoInfo.ms
+                failed_zones = $zones
+                advanced = $adv
+                finished = $true
+            }}
         }}
         continue
     }}
     if ($listening -and $st -eq 'held') {{ $held += 1 }}
     elseif ($listening -and $st -in @('ready','resuming')) {{
         $active += 1
-        if ($isPromotedSlot -or (Test-Path (Join-Path $report.FullName 'restored-checkpoint.json'))) {{ $ratchetLive += 1 }}
+        if ($isPromotedSlot -or (Test-Path (Join-Path $report.FullName 'restored-checkpoint.json'))) {{
+            $ratchetLive += 1
+            if ($isFrontierSlot) {{ $frontierLive += 1 }}
+        }}
     }}
     elseif ($st -eq 'starting' -and ($hasProc -or (!$hasBootstrap -and ($now - $report.CreationTimeUtc).TotalMinutes -lt 14))) {{
         $starting += 1
-        if ($isPromotedSlot) {{ $ratchetLive += 1 }}
+        if ($isPromotedSlot) {{
+            $ratchetLive += 1
+            if ($isFrontierSlot) {{ $frontierLive += 1 }}
+        }}
     }}
 }}
 $starting += $scheduledPorts.Count
@@ -546,7 +640,7 @@ foreach ($cp in $cpPaths) {{
                 phase = [string]$c.phase
                 firstIronHome = [bool]$c.firstIronHome
                 earnedIronPickaxe = ([bool]$c.earnedIronPickaxe -or $itemIds -contains 'minecraft:iron_pickaxe')
-                hasWaterBucket = ($itemIds -contains 'minecraft:water_bucket')
+                hasWaterBucket = ([bool]$c.hasWaterBucket -or $itemIds -contains 'minecraft:water_bucket')
                 gameTime = [long]$c.gameTime
                 mtime = [int][double]::Parse((Get-Date $cp.LastWriteTimeUtc -UFormat %s))
             }}
@@ -574,8 +668,10 @@ foreach ($p in $usedPorts) {{ if ($p -ge $maxPort -and $p -lt 29500) {{ $maxPort
     starting_count = $starting
     held_count = $held
     ratchet_live = $ratchetLive
+    frontier_live = $frontierLive
     next_port = $maxPort
     retired = $retired
+    completed_promotions = @($completedPromotions | Sort-Object finished_at -Descending | Select-Object -First 60)
     checkpoints = $checkpoints
 }} | ConvertTo-Json -Depth 5 -Compress
 """
@@ -598,12 +694,46 @@ def top_checkpoint(checkpoints):
     return best, best_key[0]
 
 
+def frontier_sync_candidates(win_checkpoints, mac_checkpoints, limit=2):
+    _, win_rank = top_checkpoint(win_checkpoints)
+    _, mac_rank = top_checkpoint(mac_checkpoints)
+    target_rank = max(win_rank, mac_rank)
+    if target_rank <= 0:
+        return [], []
+    min_sync_rank = min(target_rank, MILESTONE_RANKS["filled-bucket"]) if target_rank >= MILESTONE_RANKS["filled-bucket"] else target_rank
+
+    def best_by_lineage(cps):
+        by_key = {}
+        for cp in cps:
+            ms = milestone_for_campaign(cp)
+            rank = MILESTONE_RANKS.get(ms, 0)
+            if rank < min_sync_rank or not cp.get("dog"):
+                continue
+            key = (cp["dog"], rank)
+            if key not in by_key or int(cp.get("mtime") or 0) > int(by_key[key].get("mtime") or 0):
+                by_key[key] = cp
+        return by_key
+
+    win_map = best_by_lineage(win_checkpoints)
+    mac_map = best_by_lineage(mac_checkpoints)
+    win_to_mac = sorted(
+        (cp for key, cp in win_map.items() if key not in mac_map and (win_rank >= mac_rank or key[1] >= MILESTONE_RANKS["filled-bucket"])),
+        key=lambda cp: (MILESTONE_RANKS.get(milestone_for_campaign(cp), 0), int(cp.get("mtime") or 0)),
+        reverse=True,
+    )[:limit]
+    mac_to_win = sorted(
+        (cp for key, cp in mac_map.items() if key not in win_map and (mac_rank >= win_rank or key[1] >= MILESTONE_RANKS["filled-bucket"])),
+        key=lambda cp: (MILESTONE_RANKS.get(milestone_for_campaign(cp), 0), int(cp.get("mtime") or 0)),
+        reverse=True,
+    )[:limit]
+    return win_to_mac, mac_to_win
+
+
 def sync_frontier_across_machines(win_checkpoints, mac_checkpoints):
     synced = []
-    best_win, win_rank = top_checkpoint(win_checkpoints)
-    best_mac, mac_rank = top_checkpoint(mac_checkpoints)
+    win_to_mac, mac_to_win = frontier_sync_candidates(win_checkpoints, mac_checkpoints)
 
-    if best_win and win_rank > mac_rank:
+    for best_win in win_to_mac:
         seed_dir = MAC_RUNTIME / "seed-checkpoints"
         dst = seed_dir / best_win["name"]
         if not (dst / "world/level.dat").is_file():
@@ -612,8 +742,6 @@ def sync_frontier_across_machines(win_checkpoints, mac_checkpoints):
                 pending = seed_dir / f"{best_win['name']}.pending"
                 shutil.rmtree(pending, ignore_errors=True)
                 pending.mkdir(parents=True, exist_ok=True)
-                parent_win = str(Path(best_win["dir"]).parent).replace("'", "''")
-                # Use Windows path split cleanly via PowerShell
                 src_escaped = best_win["dir"].replace("'", "''")
                 ps_tar = (
                     f"$d = Get-Item -LiteralPath '{src_escaped}'; "
@@ -640,7 +768,7 @@ def sync_frontier_across_machines(win_checkpoints, mac_checkpoints):
                     synced.append({"direction": "win->mac", "milestone": milestone_for_campaign(best_win), "name": best_win["name"]})
                 shutil.rmtree(pending, ignore_errors=True)
 
-    elif best_mac and mac_rank > win_rank:
+    for best_mac in mac_to_win:
         with suppress(OSError, subprocess.SubprocessError):
             mac_dir = Path(best_mac["dir"])
             cp_name_escaped = mac_dir.name.replace("'", "''")
@@ -730,39 +858,44 @@ def harvest_mac_rewind_memory(ledger, latest_rev=""):
             with suppress(OSError, ValueError):
                 mem = json.loads(mem_path.read_text(encoding="utf-8"))
                 man = json.loads(manifest_path.read_text(encoding="utf-8"))
-                c = man.get("campaign") or {}
-                item_ids = {s.get("id") for s in (man.get("inventory") or {}).get("slots", []) if isinstance(s, dict)}
-                ms = milestone_for_campaign({
-                    "phase": c.get("phase"),
-                    "firstIronHome": bool(c.get("firstIronHome")),
-                    "earnedIronPickaxe": bool(c.get("earnedIronPickaxe")) or "minecraft:iron_pickaxe" in item_ids,
-                    "hasWaterBucket": bool(c.get("hasWaterBucket")) or "minecraft:water_bucket" in item_ids,
-                })
-                dog = man.get("dog") or c.get("dog")
+                ms = checkpoint_milestone(man)
+                dog = man.get("dog") or (man.get("campaign") or {}).get("dog")
                 zones = mem.get("failedZones") or []
-                if dog and ms and zones:
+                if dog and ms:
                     # Check whether this worker never produced a higher checkpoint
                     advanced = False
                     for out_cp in (client / "build/playtest-reports").glob("expedition-survival.*/campaign-checkpoint-*/restore.json"):
                         oj = json.loads(out_cp.read_text(encoding="utf-8"))
-                        oc = oj.get("campaign") or {}
-                        oids = {s.get("id") for s in (oj.get("inventory") or {}).get("slots", []) if isinstance(s, dict)}
-                        oms = milestone_for_campaign({
-                            "phase": oc.get("phase"),
-                            "firstIronHome": bool(oc.get("firstIronHome")),
-                            "earnedIronPickaxe": bool(oc.get("earnedIronPickaxe")) or "minecraft:iron_pickaxe" in oids,
-                            "hasWaterBucket": bool(oc.get("hasWaterBucket")) or "minecraft:water_bucket" in oids,
-                        })
+                        oms = checkpoint_milestone(oj)
                         if MILESTONE_RANKS.get(oms, 0) > MILESTONE_RANKS.get(ms, 0):
                             advanced = True
                             break
                     finished = not mac_runner_is_live(client)
-                    record_checkpoint_memory(
-                        ledger, f"{dog}:{ms}",
-                        failed_zones=zones,
-                        non_advancing_runs=1 if (finished and not advanced) else 0,
-                        worker_id=client.name if finished else None,
-                    )
+                    if zones or (finished and not advanced):
+                        record_checkpoint_memory(
+                            ledger, f"{dog}:{ms}",
+                            failed_zones=zones,
+                            non_advancing_runs=1 if (finished and not advanced) else 0,
+                            worker_id=client.name if finished else None,
+                        )
+
+
+def harvest_windows_rewind_memory(ledger, completed_promotions):
+    for row in completed_promotions or ():
+        if not isinstance(row, dict):
+            continue
+        dog = row.get("dog")
+        ms = row.get("milestone")
+        zones = row.get("failed_zones") or []
+        finished = bool(row.get("finished"))
+        advanced = bool(row.get("advanced"))
+        if dog and ms and (zones or (finished and not advanced)):
+            record_checkpoint_memory(
+                ledger, f"{dog}:{ms}",
+                failed_zones=zones,
+                non_advancing_runs=1 if (finished and not advanced) else 0,
+                worker_id=row.get("worker_id") if finished else None,
+            )
 
 
 def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
@@ -785,11 +918,21 @@ def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
             cp_copy["rank"] = rank
             best_by_dog_ms[key] = cp_copy
 
+    eligible_max_rank_by_dog = {}
+    for cp in best_by_dog_ms.values():
+        promo_key = f"{cp['dog']}:{cp['milestone']}"
+        if promo_key in excluded_keys:
+            continue
+        count = int(promotions.get(promo_key, 0))
+        replay_limit = min(max_promos, 2) if cp["milestone"] == "iron-home" else max_promos
+        if count < replay_limit:
+            eligible_max_rank_by_dog[cp["dog"]] = max(eligible_max_rank_by_dog.get(cp["dog"], 0), cp["rank"])
+
     for cp in best_by_dog_ms.values():
         rank = cp["rank"]
-        if tier == "frontier" and rank < 28:
+        if tier == "frontier" and rank < FRONTIER_MIN_RANK:
             continue
-        if tier == "mid" and not (10 <= rank < 28):
+        if tier == "mid" and not (10 <= rank < FRONTIER_MIN_RANK):
             continue
         promo_key = f"{cp['dog']}:{cp['milestone']}"
         if promo_key in excluded_keys:
@@ -798,10 +941,12 @@ def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
         replay_limit = min(max_promos, 2) if cp["milestone"] == "iron-home" else max_promos
         if count >= replay_limit:
             continue
+        if eligible_max_rank_by_dog.get(cp["dog"], 0) > rank:
+            continue
         stalled = int((memory.get(promo_key) or {}).get("non_advancing_runs", 0))
         if max_rank_by_dog.get(cp["dog"], 0) > rank:
             stalled = 0
-        effective_rank = rank - (12 * (stalled // demote_after) if demote_after > 0 else 0)
+        effective_rank = max(1, rank - (12 * (stalled // demote_after) if demote_after > 0 else 0))
         score = (effective_rank, -count, cp["mtime"])
         scored.append((score, promo_key, count, cp))
 
@@ -850,6 +995,7 @@ def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt
         src_dir_escaped = promoted_cp["dir"].replace("'", "''")
         cp_name_escaped = promoted_cp["name"].replace("'", "''")
         seed_val = promoted_cp["seed"]
+        rewind_start = int(attempt_offset) * 2
         prep_lines.extend([
             f"$srcCp = '{src_dir_escaped}'",
             f"$dstCp = Join-Path $work 'build\\playtest-reports\\promoted-seed\\{cp_name_escaped}'",
@@ -864,10 +1010,10 @@ def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt
             f"$seededZones = ConvertFrom-Json '{json.dumps(list(shared_zones or []), separators=(',', ':'))}'",
             "$failedZones = @($seededZones)",
             "if (Test-Path $memPath) { try { $oldMem = Get-Content -Raw $memPath | ConvertFrom-Json; if ($oldMem.failedZones) { $failedZones += @($oldMem.failedZones) } } catch {} }",
-            f"$newMem = @{{ attempts = {int(attempt_offset)}; failedZones = @($failedZones | Select-Object -Last 24) }} | ConvertTo-Json -Depth 6 -Compress",
+            f"$newMem = @{{ attempts = {rewind_start}; failedZones = @($failedZones | Select-Object -Last 24) }} | ConvertTo-Json -Depth 6 -Compress",
             "[IO.File]::WriteAllText($memPath, $newMem)",
             "$env:MUSHROOM_EXPEDITION_RESTORE_MANIFEST = $manifestPath",
-            f"$env:MUSHROOM_EXPEDITION_REWIND_ATTEMPT = '{int(attempt_offset)}'",
+            f"$env:MUSHROOM_EXPEDITION_REWIND_ATTEMPT = '{rewind_start}'",
             "$env:MUSHROOM_EXPEDITION_REWIND_MEMORY = $memPath",
         ])
     else:
@@ -951,7 +1097,7 @@ def launch_priority_checkpoint(request, latest_revision, checkpoints, ledger, po
     launch = spawn(latest_revision, "rules", port, selected["seed"], promoted_cp=selected)
     dispatched[key] = port
     save_ledger(ledger)
-    return launch
+    return {**launch, "milestone": selected["milestone"]}
 
 
 def launch_priority_windows_seed(request, latest_revision, ledger, port):
@@ -1016,6 +1162,11 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
         "MUSHROOM_EXPEDITION_RATCHET_FALLBACK": "1",
     }
 
+    background_jar = MAC_RUNTIME / "mushroom-background.jar"
+    if background_jar.is_file():
+        env["JAVA_TOOL_OPTIONS"] = ('--add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED '
+                                    f'-javaagent:"{background_jar}"')
+
     if promoted_cp:
         src_cp = Path(promoted_cp["dir"]).resolve()
         dst_cp = (work / "build/playtest-reports/promoted-seed" / promoted_cp["name"])
@@ -1036,13 +1187,14 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
                 old_mem = json.loads(mem_path.read_text(encoding="utf-8"))
                 if isinstance(old_mem.get("failedZones"), list):
                     failed_zones = dedupe_zones(failed_zones, old_mem["failedZones"])
+        rewind_start = int(attempt_offset) * 2
         mem_path.write_text(
-            json.dumps({"attempts": int(attempt_offset), "failedZones": failed_zones}, separators=(",", ":")),
+            json.dumps({"attempts": rewind_start, "failedZones": failed_zones}, separators=(",", ":")),
             encoding="utf-8",
         )
         seed_val = str(promoted_cp["seed"])
         env["MUSHROOM_EXPEDITION_RESTORE_MANIFEST"] = str(manifest_path)
-        env["MUSHROOM_EXPEDITION_REWIND_ATTEMPT"] = str(int(attempt_offset))
+        env["MUSHROOM_EXPEDITION_REWIND_ATTEMPT"] = str(rewind_start)
         env["MUSHROOM_EXPEDITION_REWIND_MEMORY"] = str(mem_path)
     else:
         seed_val = str(seed)
@@ -1122,12 +1274,14 @@ def main():
             print("Pool supervisor disabled in pool-config.json.")
             return
 
+        dispatch_paused = (BEAST_DIR / "paused").exists()
         ledger = load_ledger()
         mac = observe_host(inspect_and_reap_mac, cfg)
         win = observe_host(inspect_and_reap_windows, cfg)
         win_checkpoints = win.get("checkpoints") or []
         mac_checkpoints = mac.get("checkpoints") or []
         harvest_mac_rewind_memory(ledger, mac.get("latest_revision") or "")
+        harvest_windows_rewind_memory(ledger, win.get("completed_promotions") or [])
         synced = []
         if "inspection_error" not in win and "inspection_error" not in mac:
             with suppress(OSError, ValueError, subprocess.SubprocessError):
@@ -1147,10 +1301,13 @@ def main():
 
         win_in_flight = win.get("active_count", 0) + win.get("starting_count", 0)
         win_ratchet_live = int(win.get("ratchet_live", 0))
+        win_frontier_live = int(win.get("frontier_live", 0))
+        win_frontier_target = int(cfg.get("frontier_slots", max(1, win_ratchet_target - 2)))
         win_rev = win.get("latest_revision") or ""
 
         if (
-            win_rev
+            not dispatch_paused
+            and win_rev
             and win["free_gib"] >= win_min_free
             and win["commit_headroom_gib"] >= win_min_commit
             and win["starting_count"] < win_max_starting
@@ -1167,6 +1324,8 @@ def main():
             if priority:
                 launched.append(priority)
                 win_ratchet_live += 1
+                if MILESTONE_RANKS.get(priority["milestone"], 0) >= FRONTIER_MIN_RANK:
+                    win_frontier_live += 1
 
             if len(launched) < slots:
                 selected_seed = launch_priority_windows_seed(
@@ -1181,18 +1340,20 @@ def main():
                 promoted_cp = None
                 attempt_offset = 0
                 if want_ratchet:
-                    preferred_tier = "frontier" if win_ratchet_live < max(1, win_ratchet_target - 3) else "mid"
+                    preferred_tier = "frontier" if win_frontier_live < win_frontier_target else "mid"
                     promoted_cp, attempt_offset = select_frontier_checkpoint(
                         win_checkpoints, ledger, max_promos, win_rev,
                         excluded_keys=excluded_promotions, tier=preferred_tier,
                     )
-                    if not promoted_cp:
+                    if not promoted_cp and win_ratchet_live < max(1, win_ratchet_target - 1):
                         promoted_cp, attempt_offset = select_frontier_checkpoint(
                             win_checkpoints, ledger, max_promos, win_rev,
                             excluded_keys=excluded_promotions, tier="any",
                         )
                     if promoted_cp:
                         win_ratchet_live += 1
+                        if MILESTONE_RANKS.get(promoted_cp.get("milestone", ""), 0) >= FRONTIER_MIN_RANK:
+                            win_frontier_live += 1
 
                 if promoted_cp:
                     promo_key = f"{promoted_cp['dog']}:{promoted_cp['milestone']}"
@@ -1217,10 +1378,13 @@ def main():
 
         mac_in_flight = mac.get("active_count", 0) + mac.get("starting_count", 0)
         mac_ratchet_live = int(mac.get("ratchet_live", 0))
+        mac_frontier_live = int(mac.get("frontier_live", 0))
+        mac_frontier_target = int(cfg.get("mac_frontier_slots", max(1, mac_ratchet_target - 1)))
         mac_rev = mac.get("latest_revision") or ""
 
         if (
-            mac_rev
+            not dispatch_paused
+            and mac_rev
             and mac["avail_gib"] >= mac_min_avail
             and mac["memory_pressure"] <= 1
             and mac["starting_count"] < mac_max_starting
@@ -1237,6 +1401,8 @@ def main():
             if priority:
                 launched.append(priority)
                 mac_ratchet_live += 1
+                if MILESTONE_RANKS.get(priority["milestone"], 0) >= FRONTIER_MIN_RANK:
+                    mac_frontier_live += 1
 
             for idx in range(int(bool(priority)), slots):
                 port = next_port + idx
@@ -1244,7 +1410,7 @@ def main():
                 promoted_cp = None
                 attempt_offset = 0
                 if want_ratchet:
-                    preferred_tier = "frontier" if mac_ratchet_live == 0 else "mid"
+                    preferred_tier = "frontier" if mac_frontier_live < mac_frontier_target else "mid"
                     promoted_cp, attempt_offset = select_frontier_checkpoint(
                         mac_checkpoints, ledger, max_promos, mac_rev,
                         excluded_keys=excluded_promotions, tier=preferred_tier,
@@ -1256,6 +1422,8 @@ def main():
                         )
                     if promoted_cp:
                         mac_ratchet_live += 1
+                        if MILESTONE_RANKS.get(promoted_cp.get("milestone", ""), 0) >= FRONTIER_MIN_RANK:
+                            mac_frontier_live += 1
 
                 if promoted_cp:
                     promo_key = f"{promoted_cp['dog']}:{promoted_cp['milestone']}"
@@ -1283,8 +1451,9 @@ def main():
 
         summary = {
             "at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "dispatch_paused": dispatch_paused,
             "mac": {k: v for k, v in mac.items() if k != "checkpoints"},
-            "windows": {k: v for k, v in win.items() if k != "checkpoints"},
+            "windows": {k: v for k, v in win.items() if k not in {"checkpoints", "completed_promotions"}},
             "synced_frontiers": synced,
             "checkpoint_pool_size": len(win_checkpoints) + len(mac_checkpoints),
             "frontier_checkpoint": top_ms,

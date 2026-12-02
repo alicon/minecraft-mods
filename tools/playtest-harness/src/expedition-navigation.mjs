@@ -36,6 +36,11 @@ function failedZonePenalty([tx, , tz], radius = 76, weight = 16) {
   }
   return penalty;
 }
+
+function stallSpotPenalty([tx, , tz]) {
+  if (!explorationState?.failedZones.length) return 0;
+  return explorationState.failedZones.some(([fx, , fz]) => Math.hypot(tx - fx, tz - fz) <= 1.5) ? 12 : 0;
+}
 const HEADROOM = /:(?:air|cave_air|void_air|short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_button|torch|wall_torch)$/;
 // Flowers have no collision, but wither roses and berry bushes can hurt a traveller.
 const WALKABLE_FLOWERS = /:(?:allium|azure_bluet|blue_orchid|cornflower|lily_of_the_valley|oxeye_daisy|(?:white|red|orange|pink)_tulip|rose_bush|lilac|peony|sunflower|pink_petals|torchflower)$/;
@@ -556,11 +561,14 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     const key = `${x},${z}`;
     visits.set(key, (visits.get(key) ?? 0) + 1);
   }
-  const queue = [{ pos: start, path: [], repeatCost: 0, shoreCost: 0 }];
+  const queue = [{ pos: start, path: [], repeatCost: 0, shoreCost: 0, zoneCost: 0 }];
   const seen = new Set([start.join(',')]);
   const targets = exactTargets && new Set(exactTargets.map(String));
   if (targets?.has(String(start))) return null;
   const openExplore = Boolean(explorationState && !destination && !targets);
+  const diversifyTargets = Boolean(targets && explorationState
+    && (explorationState.failedZones?.length || explorationState.attempt > 0));
+  const bestRouteCosts = new Map();
   const sectorTurn = openExplore ? (explorationSector === undefined
     ? Math.floor(explorationState.calls++ / 24) * 1.15 : explorationSector * GOLDEN_ANGLE) : 0;
   const exploreAngle = openExplore
@@ -568,8 +576,11 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     : 0;
   let best = [];
   let bestScore = -Infinity;
-  search: for (const { pos, path, repeatCost, shoreCost } of queue) {
+  let firstTargetLength = Infinity;
+  search: for (const { pos, path, repeatCost, shoreCost, zoneCost, routeCost } of queue) {
+    if (routeCost > bestRouteCosts.get(String(pos))) continue;
     if (path.length >= (targets ? (longDryRoute ? 96 : 48) : 12)) continue;
+    if (diversifyTargets && path.length > firstTargetLength + 16) continue;
     const [x, y, z] = pos;
     for (const [dx, dz] of CARDINAL) {
       const tx = x + dx;
@@ -596,16 +607,39 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             || (ty > y && !gap(block(x, ty + 1, z)))
             || (ty < y && !gap(block(tx, y + 1, tz)))
             || (ty === y - 2 && !gap(block(tx, y, tz)))) continue;
-        seen.add(key);
         const route = [...path, step];
         const routeRepeatCost = repeatCost + Math.min(12, visits.get(`${tx},${tz}`) ?? 0);
         const risk = scoreShoreRisk && surfaceWater.size ? shoreRisk(tx, ty, tz) : 0;
         const routeShoreCost = shoreCost + risk;
-        queue.push({ pos: step, path: route, repeatCost: routeRepeatCost, shoreCost: routeShoreCost });
+        const routeZoneCost = Math.max(zoneCost, explorationState ? failedZonePenalty(step) + stallSpotPenalty(step) : 0);
+        let cost;
+        if (diversifyTargets) {
+          const [firstX, , firstZ] = route[0];
+          const attemptJitter = explorationState.attempt > 0
+            ? hashUnit(explorationState.seed, explorationState.attempt, firstX, firstZ) * 1.5 : 0;
+          cost = route.length * 0.5 + routeZoneCost * 3 + routeRepeatCost * 1.5 + routeShoreCost * 2 - attemptJitter;
+          // A safer route may reach the same junction after the direct route.
+          if (cost >= (bestRouteCosts.get(key) ?? Infinity)) continue;
+          bestRouteCosts.set(key, cost);
+        } else if (!targets?.has(key)) {
+          seen.add(key);
+        }
+        if (!targets?.has(key)) {
+          queue.push({ pos: step, path: route, repeatCost: routeRepeatCost, shoreCost: routeShoreCost,
+            zoneCost: routeZoneCost, routeCost: cost });
+        }
         if (targets) {
           if (targets.has(key)) {
-            best = route;
-            break search;
+            if (!diversifyTargets) {
+              best = route;
+              break search;
+            }
+            firstTargetLength = Math.min(firstTargetLength, route.length);
+            const targetScore = -cost;
+            if (targetScore > bestScore) {
+              best = route;
+              bestScore = targetScore;
+            }
           }
           continue;
         }
@@ -639,7 +673,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             - (preferredGround === 'surface' ? 0 : (['elevation', 'uphill'].includes(preferredGround) ? 5 : 1.25)
               * Math.abs(destination[1] - ty))
             - route.length * 0.25 + fresh * 0.1
-            - (explorationState ? failedZonePenalty(step) : 0)
+            - routeZoneCost * 0.35 - (explorationState ? failedZonePenalty(step) : 0)
+            + (explorationState?.attempt > 0
+              ? (hashUnit(explorationState.seed, explorationState.attempt, tx, tz) - 0.5) * 1.6 : 0)
           : fresh + 0.3 * distance(start, step) - route.length * 0.12 + pasture * 0.65
             + exposedRock * 0.9 + cave * 1.8 + masonry * 1.4
             + (preferredGround === 'downhill' ? (start[1] - ty) * 2.4 : 0)

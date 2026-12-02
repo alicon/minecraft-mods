@@ -851,7 +851,7 @@ async function playExpedition(start, stage, continued) {
           'Invalid recorded End camp');
       }
       assert.ok(checkpoint.endTrail === undefined || (Array.isArray(checkpoint.endTrail)
-        && checkpoint.endTrail.length <= 48 && checkpoint.endTrail.every(blockPosition)), 'Invalid recorded End staircase');
+        && checkpoint.endTrail.length <= 64 && checkpoint.endTrail.every(blockPosition)), 'Invalid recorded End staircase');
     } else {
       assert.ok(start.dimension === OVERWORLD || checkpoint.phase === 'nether', 'Unexpected dimension before the Nether phase');
     }
@@ -1250,10 +1250,14 @@ async function playExpedition(start, stage, continued) {
     let reunionStairs = [...(checkpoint.quarry ?? [])];
     if (checkpoint.quarryLanding) reunionStairs.push(checkpoint.quarryLanding);
     let retryDogMealAt = 0;
+    let lastCheckedRetreat = 0;
     const regroup = async () => {
       const trail = companionRegroupTrail(await recentActions(), checkpoint.dog);
+      const retreat = await readNoticeTime('camp-retreat-notice');
+      const reachRetreatedDog = retreat > lastCheckedRetreat && Date.now() - retreat <= 90_000;
       const together = await regroupExpeditionCompanion(action, checkpoint.dog, lastCompanionPosition, trail,
-        { quarryTrail: reunionStairs });
+        { quarryTrail: reunionStairs, reachRetreatedDog });
+      if (reachRetreatedDog && together.distance <= 1.8) lastCheckedRetreat = retreat;
       lastCompanionPosition = together.pos;
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_regrouped',
         dog: together.uuid, position: together.pos, health: together.health, distance: together.distance }));
@@ -1831,6 +1835,13 @@ async function finishExpeditionInEnd(checkpoint, observedRing) {
   if (checkpoint.phase === 'end-return') {
     await reportStatus('victory');
     await awaitNativeProof('native-end-victory', checkpoint.victory.dragon, 'The server did not confirm the final dragon');
+    await reportStatus('ready');
+    await recallAndExitEnd(action, uuid, checkpoint.endCamp.shelter, checkpoint.victory.portals,
+      reportFight, checkpoint.endTrail);
+    await next('home');
+  }
+  if (checkpoint.phase === 'home') {
+    await narrate('Result', 'Returned to the Overworld with the original living Mushroom after the dragon fight.');
     return;
   }
   assert.fail('The full expedition must finish with a verified native dragon victory');
@@ -1887,7 +1898,7 @@ async function bringBlazeRods(uuid, exit, neededPowder) {
   const powder = blazePowderCount(await action('get_inventory'));
   const wantedRods = Math.max(0, Math.ceil((neededPowder - powder) / 2));
   if (!wantedRods) return;
-  const mat = await earnBlazeRods(action, uuid, exit, wantedRods);
+  const mat = await earnBlazeRods(action, uuid, exit, wantedRods, () => readScentNotice('fortress'));
   console.log(JSON.stringify({ at: new Date().toISOString(), action: 'blaze_rod_earned', dog: uuid, wantedRods, mat }));
 }
 
@@ -1905,13 +1916,21 @@ async function reportStatus(status) {
   nativeStatus = status;
 }
 
-async function readPortalScent() {
-  const timestamp = await readFile(join(dirname(statusFile), 'portal-scent-notice'), 'utf8').catch(error => {
+function readPortalScent() {
+  return readScentNotice('portal');
+}
+
+async function readScentNotice(kind) {
+  const age = Date.now() - await readNoticeTime(`${kind}-scent-notice`);
+  return age >= 0 && age <= 20_000;
+}
+
+async function readNoticeTime(name) {
+  const timestamp = await readFile(join(dirname(statusFile), name), 'utf8').catch(error => {
     if (error.code === 'ENOENT') return '';
     throw error;
   });
-  const age = Date.now() - Number(timestamp);
-  return age >= 0 && age <= 20_000;
+  return Number(timestamp);
 }
 
 async function awaitNativeProof(file, expected, failure) {

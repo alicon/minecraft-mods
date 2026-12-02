@@ -195,6 +195,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
   let nextCageAttempt = 0;
   let lastHealth;
   let refugeUntil = 0;
+  let usedRefuge = false;
   let started = progress?.started;
   const goal = cageOnly || tallestOnly ? 1 : SPIKE_COUNT;
 
@@ -227,6 +228,19 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       continue;
     }
     const sheltered = player.gameTime < refugeUntil && await enterEndermanRefuge(action, player);
+    if (sheltered) usedRefuge = true;
+    if (usedRefuge && player.gameTime >= refugeUntil) {
+      usedRefuge = false;
+      const activeThreat = player.threats?.some(threat => threat.distance < 5 && threat.type !== ENDERMAN);
+      if (player.inWater && !activeThreat) {
+        const stock = await action('get_inventory');
+        if (stock.slots.some(stack => stack.id === 'minecraft:bucket')) {
+          await hold(action, 'minecraft:bucket');
+          await action('look', { pitch: 90 });
+          await action('use_item');
+        }
+      }
+    }
     if (player.health < 16 && player.gameTime >= nextRecovery) {
       const inventory = await action('get_inventory');
       if (inventory.slots.some(stack => stack.id === 'minecraft:golden_apple')) {

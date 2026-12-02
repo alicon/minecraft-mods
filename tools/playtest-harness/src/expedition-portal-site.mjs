@@ -3,12 +3,14 @@ import { hasDrySupport } from './expedition-navigation.mjs';
 const AIR = /^minecraft:(?:air|cave_air|void_air)$/;
 const LAVA = 'minecraft:lava';
 const LOOSE_FLOOR = /:(?:gravel|(?:red_)?sand)$/;
-export const CASTING_GROUND_COVER = /^minecraft:(?:short_grass|fern|dead_bush|dandelion|poppy)$/;
+export const CASTING_GROUND_COVER = /^minecraft:(?:short_grass|tall_grass|fern|large_fern|dead_bush|short_dry_grass|tall_dry_grass|bush|wildflowers|leaf_litter|pink_petals|dandelion|poppy|cornflower|oxeye_daisy|azure_bluet|allium|blue_orchid|lily_of_the_valley|[a-z_]+_tulip|torchflower|snow)$/;
+const TALL_COVER = /^minecraft:(?:tall_grass|large_fern|tall_dry_grass)$/;
 const DIRECTIONS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+const RISES = [0, -1, 1];
 const CELLS_PER_FRAME = 10;
-const AT_MOST_BANK_STEPS = 24;
+const AT_MOST_BANK_STEPS = 28;
 
-const offset = ([x, y, z], [dx, dz]) => [x + dx, y, z + dz];
+const offset = ([x, y, z], [dx, dz], dy = 0) => [x + dx, y + dy, z + dz];
 const below = ([x, y, z]) => [x, y - 1, z];
 const key = pos => pos.join(',');
 
@@ -16,25 +18,29 @@ export function portalSiteBlock({ origin: [x, y, z], front: [dx, dz] }, across, 
   return [x + across * dz + depth * dx, y + height, z - across * dx + depth * dz];
 }
 
-function dryRoutes(start, dry, maxSteps) {
+function dryRoutes(start, dry, maxSteps, clearHead = () => true) {
   if (!dry(start)) return new Map();
   const queue = [{ pos: start, path: [start] }];
   const paths = new Map([[key(start), queue[0].path]]);
   for (const { pos, path } of queue) {
     if (path.length > maxSteps) continue;
-    for (const direction of DIRECTIONS) {
-      const next = offset(pos, direction);
-      const id = key(next);
-      if (paths.has(id) || !dry(next)) continue;
-      const route = [...path, next];
-      paths.set(id, route);
-      queue.push({ pos: next, path: route });
+    for (const dy of RISES) {
+      for (const direction of DIRECTIONS) {
+        const next = offset(pos, direction, dy);
+        const id = key(next);
+        if (paths.has(id) || !dry(next)) continue;
+        if (dy > 0 && !clearHead([pos[0], pos[1] + 2, pos[2]])) continue;
+        if (dy < 0 && !clearHead([next[0], next[1] + 2, next[2]])) continue;
+        const route = [...path, next];
+        paths.set(id, route);
+        queue.push({ pos: next, path: route });
+      }
     }
   }
   return paths;
 }
 
-function fitsMold(site, dry, air) {
+function fitsMold(site, dry, clearAt) {
   // The front row is also a staircase. The ring and its two-cell molds
   // occupy the four center columns, facing the dry approach.
   if (!dry(portalSiteBlock(site, -7, 0, 4))) return false;
@@ -44,7 +50,7 @@ function fitsMold(site, dry, air) {
       const ceiling = depth <= 0 && across >= -2 ? 5
         : depth === 1 && across >= -6 && across <= 2 ? Math.min(6, across + 8) : 1;
       for (let height = 2; height <= ceiling; height++) {
-        if (!air(portalSiteBlock(site, across, height, depth))) return false;
+        if (!clearAt(portalSiteBlock(site, across, height, depth), height)) return false;
       }
     }
   }
@@ -83,9 +89,11 @@ function intakeRoutes(pool, paths) {
     for (let dx = -2; dx <= 2; dx++) {
       for (let dz = -2; dz <= 2; dz++) {
         if (Math.abs(dx) + Math.abs(dz) > 3) continue;
-        const stance = [pos[0] + dx, pos[1] + 1, pos[2] + dz];
-        const path = paths.get(key(stance));
-        if (path && (!best || path.length < best.path.length)) best = { pos, path };
+        for (const dy of [1, 2, 0]) {
+          const stance = [pos[0] + dx, pos[1] + dy, pos[2] + dz];
+          const path = paths.get(key(stance));
+          if (path && (!best || path.length < best.path.length)) best = { pos, path };
+        }
       }
     }
     return best ? [best] : [];
@@ -99,29 +107,32 @@ export function findPortalCastingSite(view, player) {
   const blocks = new Map(view.cells.map(cell => [key([cell.x, cell.y, cell.z]), cell.b]));
   const inside = pos => pos.every((v, axis) => v >= view.origin[axis] && v < view.origin[axis] + view.size[axis]);
   const air = pos => inside(pos) && (!blocks.has(key(pos)) || AIR.test(blocks.get(key(pos))));
+  const clearHead = pos => air(pos) || (inside(pos) && TALL_COVER.test(blocks.get(key(pos))));
+  const clearAt = (pos, height) => air(pos) || (height === 2 && clearHead(pos));
   const dry = pos => {
     const floor = below(pos);
     const support = blocks.get(key(floor));
     const atFoot = blocks.get(key(pos));
     return inside(floor) && hasDrySupport(support)
       && (!LOOSE_FLOOR.test(support) || hasDrySupport(blocks.get(key(below(floor)))))
-      && (air(pos) || inside(pos) && CASTING_GROUND_COVER.test(atFoot)) && air([pos[0], pos[1] + 1, pos[2]]);
+      && (air(pos) || inside(pos) && CASTING_GROUND_COVER.test(atFoot)) && clearHead([pos[0], pos[1] + 1, pos[2]]);
   };
-  const pools = connectedPools(view.cells.filter(cell => cell.b === LAVA && cell.y === start[1] - 1
+  const pools = connectedPools(view.cells.filter(cell => cell.b === LAVA
+    && Math.abs(cell.y - (start[1] - 1)) <= 4
     && air([cell.x, cell.y + 1, cell.z])).map(cell => [cell.x, cell.y, cell.z]));
   if (!pools.length) return null;
-  const approaches = dryRoutes(start, dry, AT_MOST_BANK_STEPS);
+  const approaches = dryRoutes(start, dry, AT_MOST_BANK_STEPS, clearHead);
   const reachable = pools.filter(pool => intakeRoutes(pool, approaches).length >= CELLS_PER_FRAME);
   if (!reachable.length) return null;
   for (const path of approaches.values()) {
     const origin = path.at(-1);
     for (const front of DIRECTIONS) {
       const site = { origin, front };
-      if (!fitsMold(site, dry, air)) continue;
+      if (!fitsMold(site, dry, clearAt)) continue;
       const departure = portalSiteBlock(site, -7, 0, 1);
       const pathToDeparture = approaches.get(key(departure));
       if (!pathToDeparture) continue;
-      const bank = dryRoutes(departure, pos => dry(pos) && !moldAt(site, pos), AT_MOST_BANK_STEPS);
+      const bank = dryRoutes(departure, pos => dry(pos) && !moldAt(site, pos), AT_MOST_BANK_STEPS, clearHead);
       for (const pool of reachable) {
         const sources = intakeRoutes(pool, bank);
         if (sources.length >= CELLS_PER_FRAME) return { ...site, path: pathToDeparture, sources };

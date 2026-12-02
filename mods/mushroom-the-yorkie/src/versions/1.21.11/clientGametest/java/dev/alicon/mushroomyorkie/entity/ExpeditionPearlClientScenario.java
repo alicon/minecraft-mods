@@ -25,6 +25,7 @@ final class ExpeditionPearlClientScenario {
 	}
 
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
+		boolean buildShelter = "1".equals(System.getenv("MUSHROOM_EXPEDITION_BUILD_PEARL_POD"));
 		var fixture = server.computeOnServer(minecraft -> {
 			var level = minecraft.overworld();
 			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
@@ -34,7 +35,11 @@ final class ExpeditionPearlClientScenario {
 			fill(level, origin.offset(-2, 2, -2), origin.offset(2, 2, 2), false);
 			fill(level, origin.offset(-1, 0, -1), origin.offset(-1, 1, 1), false);
 			fill(level, origin.offset(0, 0, -1), origin.offset(1, 1, -1), false);
-			fill(level, origin.offset(6, 2, -2), origin.offset(10, 2, 2), false);
+			if (buildShelter) {
+				owner.getInventory().add(new ItemStack(Items.COBBLESTONE, 24));
+			} else {
+				fill(level, origin.offset(6, 2, -2), origin.offset(10, 2, 2), false);
+			}
 			// Dusk lets the encounter use the stay and recall commands before the dog goes to sleep.
 			level.setDayTime(12_750);
 			level.getGameRules().set(GameRules.ADVANCE_TIME, false, minecraft);
@@ -85,6 +90,14 @@ final class ExpeditionPearlClientScenario {
 						|| observed.crafted() != 1 || observed.eyes() != 1) {
 					throw new AssertionError("Expected an earned pearl crafted into an Eye and the original Mushroom recalled: sawStay="
 							+ sawStay + ", " + observed);
+				}
+				if (buildShelter && !server.computeOnServer(minecraft -> BlockPos.betweenClosedStream(
+						fixture.origin().offset(-6, 2, -8), fixture.origin().offset(21, 2, 8))
+						.filter(pos -> Math.abs(pos.getX() - fixture.origin().getX()) > 2
+								|| Math.abs(pos.getZ() - fixture.origin().getZ()) > 2)
+						.filter(pos -> minecraft.overworld().getBlockState(pos).is(Blocks.COBBLESTONE))
+						.count() >= 9)) {
+					throw new AssertionError("The native player did not place an Enderman roof outside Mushroom's camp");
 				}
 				System.out.printf("Expedition native pearl and Eye passed: dog=%s endermanKills=%d eyes=%d%n",
 						fixture.dog(), observed.kills(), observed.eyes());

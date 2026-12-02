@@ -208,3 +208,28 @@ test('overworld departure can fill one reachable source without turning it into 
     assert.equal(inventory.slots[0].id, source[0] === 2 ? 'minecraft:water_bucket' : 'minecraft:bucket');
   }
 });
+
+test('fillExpeditionBuckets descends from an elevated camp plateau to river water more than 6 blocks below', async () => {
+  const { fillExpeditionBuckets } = await import('./expedition-end-kit.mjs');
+  const river = [10, 62, 0];
+  let pos = { x: 0.5, y: 78, z: 0.5 };
+  const inventory = { selectedSlot: 0, slots: [{ id: 'minecraft:bucket', count: 1, slot: 0 }] };
+  const descended = new Error('Stepped down toward river below plateau');
+  const ramp = [
+    ...Array.from({ length: 14 }, (_, z) => Array.from({ length: 11 }, (_, i) => ({ x: i - 8, y: 77, z: -z - 1, b: 'minecraft:grass_block' }))).flat(),
+    ...Array.from({ length: 18 }, (_, x) => ({ x, y: 77 - x, z: 0, b: 'minecraft:grass_block' })),
+  ];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20, position: pos, timeOfDay: 4000 };
+      case 'scan_blocks':
+        return { waterSourcesOnly: true, matches: args.radius >= 14 ? [{ name: 'minecraft:water', positions: [river] }] : [] };
+      case 'get_blocks': return { cells: ramp };
+      case 'go_to':
+        assert.ok(args.pos[0] > 0 && args.pos[1] < 78, `Expected directed descent toward river, got ${args.pos}`);
+        throw descended;
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await assert.rejects(fillExpeditionBuckets(action, 1), error => error === descended);
+});

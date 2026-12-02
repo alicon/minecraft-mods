@@ -529,3 +529,40 @@ test('campaign recovery persists failed zones and increments rewind attempt acro
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('exactTargets camp routes steer around recorded failedZones on retries instead of repeating the stall', async () => {
+  const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
+  const floor = [];
+  for (let x = 0; x <= 8; x++) {
+    floor.push({ x, y: 63, z: 0, b: 'minecraft:grass_block' });
+  }
+  for (let x = 0; x <= 8; x++) {
+    floor.push({ x, y: 63, z: 2, b: 'minecraft:grass_block' });
+  }
+  floor.push({ x: 0, y: 63, z: 1, b: 'minecraft:grass_block' });
+  floor.push({ x: 8, y: 63, z: 1, b: 'minecraft:grass_block' });
+  try {
+    configureExploration({ seed: '99', attempt: 0, failedZones: [] });
+    const direct = dryWaypoint(floor, [0, 64, 0], [], undefined, 'surface', new Set(), undefined, [[8, 64, 0]]);
+    assert.deepEqual(direct, [8, 64, 0]);
+    configureExploration({ seed: '99', attempt: 1, failedZones: [[4, 64, 0]] });
+    const detoured = dryWaypoint(floor, [0, 64, 0], [], undefined, 'surface', new Set(), undefined, [[8, 64, 0]]);
+    assert.deepEqual(detoured, [0, 64, 2], 'Expected exactTargets retry to detour around the stalled corridor');
+  } finally {
+    configureExploration(null);
+  }
+});
+
+test('exactTargets retries can rejoin the direct corridor beyond a failed crossing', async () => {
+  const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
+  const floor = [];
+  for (let x = 0; x <= 9; x++) floor.push({ x, y: 63, z: 0, b: 'minecraft:grass_block' });
+  for (let x = 0; x <= 6; x++) floor.push({ x, y: 63, z: 2, b: 'minecraft:grass_block' });
+  for (const x of [0, 6]) floor.push({ x, y: 63, z: 1, b: 'minecraft:grass_block' });
+  try {
+    configureExploration({ seed: '99', attempt: 1, failedZones: [[3, 64, 0]] });
+    assert.deepEqual(dryWaypoint(floor, [0, 64, 0], [], undefined, 'surface', new Set(), undefined, [[9, 64, 0]]), [0, 64, 2]);
+  } finally {
+    configureExploration(null);
+  }
+});

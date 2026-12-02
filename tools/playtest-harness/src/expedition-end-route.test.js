@@ -39,3 +39,26 @@ test('End route rejects an unloaded survey and a platform with no supported exit
   assert.equal(planEndStairs({ ...surveyed, stats: { unloadedChunks: 1 } }, start, camp), null);
   assert.equal(planEndStairs({ ...surveyed, cells: [{ x: 0, y: 0, z: 0, b: 'minecraft:obsidian' }] }, start, camp), null);
 });
+
+test('planEndBridge spans a void gap from a floating obsidian platform with a 2-wide companion deck', async () => {
+  const { planEndBridge } = await import('./expedition-end-route.mjs');
+  const cells = [];
+  for (let x = -2; x <= 2; x++) {
+    for (let z = -2; z <= 2; z++) {
+      cells.push({ x, y: 48, z, b: 'minecraft:obsidian' });
+    }
+  }
+  for (let x = 7; x <= 12; x++) {
+    for (let z = -4; z <= 4; z++) {
+      cells.push({ x, y: 48, z, b: stone });
+    }
+  }
+  const area = { origin: [-4, 46, -6], size: [18, 12, 13], cells, stats: { unloadedChunks: 0 } };
+  const floatingCamp = { shelter: [-1, 49, 1], mat: [-1, 49, 2] };
+  const bridge = planEndBridge(area, [0, 49, 0], floatingCamp);
+  assert.ok(bridge?.steps.length >= 4);
+  assert.ok(bridge.steps.every(step => step.place.length === 2),
+    'Each void span step should place main + shoulder blocks so Mushroom crosses safely');
+  assert.deepEqual(bridge.landing[1], 49);
+  assert.ok(bridge.landing[0] >= 7);
+});

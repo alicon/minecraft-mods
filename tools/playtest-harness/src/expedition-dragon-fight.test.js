@@ -505,3 +505,105 @@ test('a blocked perch approach lets the player stage on a safe flank', async () 
   const staged = { position: { x: x + 0.5, y, z: z + 0.5 } };
   assert.deepEqual(perchApproach(staged, head, fountain, clouds), { target: null, waiting: true });
 });
+
+test('a water landing scoops its spent bucket back up even when a reserve bucket remains', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const sword = { id: 'minecraft:diamond_sword', slot: 0 };
+  const empty = { id: 'minecraft:bucket', slot: 2 };
+  const reserve = { id: 'minecraft:water_bucket', slot: 5 };
+  let slots = [sword, { id: 'minecraft:water_bucket', slot: 2 }, reserve];
+  let selectedSlot = 0;
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  let step = 0;
+  let scooped = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        step++;
+        if (step === 1) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 20, gameTime: 100, position: { x: 14.5, y: 61, z: 0.5 } };
+        if (step === 2) {
+          slots = [sword, empty, reserve];
+          return { inWorld: true, dimension: 'minecraft:the_end', onGround: false, inWater: false, health: 20, food: 20, gameTime: 110, position: { x: 14.5, y: 74, z: 0.5 } };
+        }
+        return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: !scooped, health: 20, food: 20, gameTime: 130 + step, position: { x: 14.5, y: 61, z: 0.5 } };
+      case 'get_inventory': return { selectedSlot, slots };
+      case 'select_slot': selectedSlot = args.slot; return { mainHand: slots.find(s => s.slot === args.slot) };
+      case 'look': return {};
+      case 'use_item':
+        assert.equal(selectedSlot, empty.slot);
+        scooped = true;
+        slots = [sword, { id: 'minecraft:water_bucket', slot: 2 }, reserve];
+        return { success: true };
+      case 'get_entities': return { entities: [] };
+      case 'scan_blocks':
+        return { matches: args.blocks[0] === 'bedrock'
+          ? [{ name: 'minecraft:bedrock', positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }]
+          : [{ name: 'minecraft:end_portal', positions: [[0, 59, 1]] }] };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await fightEndDragon(action, () => {}, { dragon: 'original', hits: 1 }, { nativeWaterLanding: true });
+  assert.equal(scooped, true, 'Expected the spent MLG bucket to reclaim the landing water immediately');
+  assert.notEqual(selectedSlot, 2, 'Keep full buckets out of the working slot after scooping');
+});
+
+test('leaving an Enderman refuge reclaims the water despite a reserve bucket and a neutral Enderman nearby', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const sword = { id: 'minecraft:diamond_sword', slot: 0 };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  let selectedSlot = 0;
+  let slots = [sword, { id: 'minecraft:water_bucket', slot: 1 }, { id: 'minecraft:water_bucket', slot: 4 }];
+  let inWater = false;
+  let step = 0;
+  let reclaimed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        step++;
+        if (step === 1) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: false, health: 20, food: 20, gameTime: 100, position: { x: 8.5, y: 61, z: 0.5 }, threats: [] };
+        if (step === 2) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: false, health: 17, food: 20, gameTime: 105, position: { x: 8.5, y: 61, z: 0.5 }, events: ['damage from minecraft:enderman #77'], threats: [{ id: 77, type: 'minecraft:enderman', distance: 2 }] };
+        if (step === 3) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: true, health: 20, food: 20, gameTime: 106, position: { x: 8.5, y: 61, z: 0.5 }, threats: [] };
+        return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater, health: 20, food: 20, gameTime: 300 + step, position: { x: 8.5, y: 61, z: 0.5 }, threats: [{ id: 99, type: 'minecraft:enderman', distance: 4 }] };
+      case 'get_inventory': return { selectedSlot, slots };
+      case 'select_slot': selectedSlot = args.slot; return { mainHand: slots.find(s => s.slot === args.slot) };
+      case 'look': return {};
+      case 'use_item':
+        if (!inWater) {
+          inWater = true;
+          slots = [sword, { id: 'minecraft:bucket', slot: 1 }, { id: 'minecraft:water_bucket', slot: 4 }];
+        } else {
+          reclaimed = true;
+          inWater = false;
+          slots = [sword, { id: 'minecraft:water_bucket', slot: 1 }, { id: 'minecraft:water_bucket', slot: 4 }];
+        }
+        return { success: true };
+      case 'get_entities':
+        return { entities: args.type === 'minecraft:ender_dragon' && step < 5
+          ? [{ uuid: 'original', health: 10, perched: false, distance: 35, parts: [{ name: 'head', id: 1, center: [0, 75, 0] }] }] : [] };
+      case 'scan_blocks':
+        return { matches: args.blocks[0] === 'bedrock'
+          ? [{ name: 'minecraft:bedrock', positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }]
+          : step >= 5 ? [{ name: 'minecraft:end_portal', positions: [[0, 59, 1]] }] : [] };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await fightEndDragon(action, () => {}, { dragon: 'original', hits: 1 }, { nativeWaterLanding: true });
+  assert.equal(reclaimed, true, 'Expected refuge water to be scooped back up after refugeUntil');
+});
+
+test('planEndWaterWell selects a contained 2x2 End stone basin outside the fountain swoop zone', async () => {
+  const { planEndWaterWell } = await import('./expedition-dragon-fight.mjs');
+  const cells = [];
+  for (let x = 18; x <= 26; x++) {
+    for (let z = -4; z <= 4; z++) {
+      cells.push({ x, y: 59, z, b: 'minecraft:end_stone' });
+      cells.push({ x, y: 60, z, b: 'minecraft:end_stone' });
+    }
+  }
+  const area = { origin: [18, 58, -4], size: [9, 6, 9], cells, stats: { unloadedChunks: 0 } };
+  const plan = planEndWaterWell(area, [22, 61, 0], [0, 59, 0]);
+  assert.ok(plan);
+  assert.equal(plan.basin.length, 4);
+  assert.equal(plan.diagonals.length, 2);
+  assert.ok(plan.basin.every(([x, y, z]) => y === 60 && Math.hypot(x, z) >= 20));
+});

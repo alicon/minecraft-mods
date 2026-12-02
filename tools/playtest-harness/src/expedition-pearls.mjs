@@ -9,6 +9,7 @@ const ENDERMAN = 'minecraft:enderman';
 const PEARL = 'minecraft:ender_pearl';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const ROOF = /^minecraft:(?:cobblestone|stone|stone_bricks|deepslate|andesite|diorite|granite|[\w]+_planks)$/;
+const POD_MATERIALS = ['minecraft:cobblestone', 'minecraft:cobbled_deepslate', 'minecraft:stone', 'minecraft:netherrack'];
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const distance = (a, b) => Math.hypot(...a.map((coordinate, axis) => coordinate - b[axis]));
 const count = stock => stock.slots.reduce((total, stack) => total + (stack.id === PEARL ? stack.count : 0), 0);
@@ -56,6 +57,52 @@ async function walkTo(action, target, within = 0) {
   return false;
 }
 
+export function planPearlPod(cells, origin, target, dog) {
+  const at = new Map(cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  const support = ([x, y, z]) => hasDrySupport(at.get(String([x, y - 1, z])));
+  const stands = cells.filter(({ y, b }) => Math.abs(y + 1 - origin[1]) <= 2 && hasDrySupport(b))
+    .map(({ x, y, z }) => [x, y + 1, z])
+    .filter(stance => distance(stance, origin) <= 9 && (!target
+      || distance(stance, dog) >= 9 && distance(stance, target) >= 6
+      && distance(stance, target) <= 15 && clearGaze(at, stance, target)))
+    .sort((first, second) => distance(first, origin) - distance(second, origin));
+  for (const stance of stands) {
+    const [x, y, z] = stance;
+    const roof = [];
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        if (!support([x + dx, y, z + dz]) || [y, y + 1, y + 2].some(height => at.has(String([x + dx, height, z + dz])))) continue;
+        roof.push([x + dx, y + 2, z + dz]);
+      }
+    }
+    if (roof.length !== 9) continue;
+    const edges = [[x - 2, y, z], [x + 2, y, z], [x, y, z - 2], [x, y, z + 2]]
+      .filter(edge => support(edge) && (!target || distance(edge, target) > distance(stance, target)))
+      .sort((first, second) => distance(second, target ?? origin) - distance(first, target ?? origin));
+    for (const [sx, , sz] of edges) {
+      const scaffold = [y, y + 1, y + 2].map(height => [sx, height, sz]);
+      if (scaffold.some(block => at.has(String(block)))) continue;
+      roof.sort((first, second) => distance(first, scaffold[2]) - distance(second, scaffold[2]));
+      return { stance, blocks: [...scaffold, ...roof] };
+    }
+  }
+}
+
+async function buildPearlPod(action, plan, report) {
+  if (!plan) return false;
+  const inventory = await action('get_inventory');
+  const material = POD_MATERIALS.find(id => inventory.slots.some(stack => stack.id === id && stack.count >= plan.blocks.length));
+  if (!material || !await walkTo(action, plan.stance) || !await hold(action, material)) return false;
+  for (const pos of plan.blocks) {
+    const player = await action('observe');
+    if (!player?.onGround || player.health < 10 || player.threats?.some(threat => threat.distance < 5)) return false;
+    await action('look', { at: pos });
+    if ((await action('place_block', { pos }))?.blockAtPos !== material) return false;
+  }
+  await report('built_shelter', { stance: plan.stance, material });
+  return true;
+}
+
 async function lureAndStrike(action, stance, target, dog, report) {
   let absent = 0;
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -70,8 +117,8 @@ async function lureAndStrike(action, stance, target, dog, report) {
       continue;
     }
     absent = 0;
-    if (distance(enderman.pos, dog.pos) < 5 || Math.abs(enderman.pos[1] - stance[1]) > 2) return;
-    if (enderman.distance <= 3.4 && await visible(action, enderman.id)) {
+    if (Math.abs(enderman.pos[1] - stance[1]) > 2) return;
+    if (enderman.distance <= 3.4 && distance(enderman.pos, dog.pos) >= 5 && await visible(action, enderman.id)) {
       const attack = await action('attack_entity', { entityId: enderman.id });
       if (attack) await report('strike', { target: enderman.uuid, stance, strength: attack.attackStrength });
       await setTimeout(800);
@@ -97,7 +144,11 @@ export async function earnEnderPearls(action, uuid, wanted, report = async () =>
   assert.ok(sword, 'The pearl hunt requires a durable stone sword or better');
   const home = feet(start);
   const volume = await action('get_blocks', { center: home, size: [23, 9, 23], format: 'json' });
-  const camp = volume && nearestCover(volume.cells, home);
+  let camp = volume && nearestCover(volume.cells, home);
+  if (!camp && volume) {
+    const plan = planPearlPod(volume.cells, home);
+    if (await buildPearlPod(action, plan, report)) camp = plan.stance;
+  }
   assert.ok(camp && await walkTo(action, camp), 'No covered camp near the player for Mushroom during the pearl hunt');
   await useEmptyHandOnCompanion(action, uuid);
   const dogs = await action('get_entities', { type: DOG, radius: 12 });
@@ -114,6 +165,7 @@ export async function earnEnderPearls(action, uuid, wanted, report = async () =>
     const visited = [];
     const rejected = new Set();
     const tried = new Map();
+    let activeHunt;
     for (let attempt = 0; attempt < 48 + wanted * 8; attempt++) {
       if (count(await action('get_inventory')) >= wanted) break;
       const player = await action('observe');
@@ -132,14 +184,24 @@ export async function earnEnderPearls(action, uuid, wanted, report = async () =>
         await action('go_to', { entityId: drop.id, stopDistance: 0.3, maxTicks: 45 });
         continue;
       }
+      const pursuing = activeHunt && enemies.find(entity => entity.uuid === activeHunt.target.uuid);
+      if (pursuing && String(here) === String(activeHunt.stance)) {
+        await lureAndStrike(action, activeHunt.stance, pursuing, currentDog, report);
+        continue;
+      }
       const target = enemies.find(entity => distance(entity.pos, settled) >= 8 && Math.abs(entity.pos[1] - here[1]) <= 2
         && (tried.get(entity.uuid) ?? -4) <= attempt - 4);
       if (target) {
         const nearby = await action('get_blocks', { center: here, size: [23, 9, 23], format: 'json' });
-        const stance = nearby && lowShelter(nearby.cells, here, target, currentDog);
+        let stance = nearby && lowShelter(nearby.cells, here, target, currentDog);
         tried.set(target.uuid, attempt);
+        if (!stance && nearby) {
+          const plan = planPearlPod(nearby.cells, here, target.pos, settled);
+          if (await buildPearlPod(action, plan, report)) stance = plan.stance;
+        }
         if (stance && await walkTo(action, stance)) {
           await hold(action, sword);
+          activeHunt = { stance, target };
           await lureAndStrike(action, stance, target, currentDog, report);
           continue;
         }

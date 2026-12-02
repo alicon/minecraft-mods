@@ -2,6 +2,7 @@ package dev.alicon.mushroomyorkie;
 
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * Gameplay tuning for Mushroom's structure-scent behavior; distances are blocks and timers are ticks.
@@ -27,13 +28,14 @@ public record MushroomStructureScentConfig(
 	static final int DEFAULT_MIN_DISTANCE_BLOCKS = 80;
 	static final int DEFAULT_MAX_DISTANCE_BLOCKS = 192;
 	static final int DEFAULT_FOUND_DISTANCE_BLOCKS = 32;
-	static final List<String> DEFAULT_TARGETS = List.of(
+	private static final List<String> LEGACY_DEFAULT_TARGETS = List.of(
 			"village",
 			"woodland_mansion",
 			"pillager_outpost",
 			"swamp_hut",
 			"ruined_portal"
 	);
+	static final List<String> DEFAULT_TARGETS = Stream.concat(LEGACY_DEFAULT_TARGETS.stream(), Stream.of("fortress")).toList();
 	private static final Set<String> SUPPORTED_TARGETS = Set.copyOf(DEFAULT_TARGETS);
 
 	public MushroomStructureScentConfig {
@@ -73,7 +75,7 @@ public record MushroomStructureScentConfig(
 	}
 
 	private static List<String> supportedTargets(List<String> targets) {
-		if (targets == null || targets.isEmpty()) {
+		if (targets == null || targets.isEmpty() || targets.equals(LEGACY_DEFAULT_TARGETS)) {
 			return DEFAULT_TARGETS;
 		}
 

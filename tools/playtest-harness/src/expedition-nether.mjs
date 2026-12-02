@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
-import { companionWaterAtFeet, cutScoutingFoothold, dogMealCount, feedAdoptedDog, forageExpeditionMeal,
+import { breakVisible, companionWaterAtFeet, cutScoutingFoothold, dogMealCount, feedAdoptedDog, forageExpeditionMeal,
   joinCompanionOnForagingFooting, mineVisible, regroupExpeditionCompanion, retreatFromNearbyMob,
-  settleOnDryStep, sleepOnOverworldRoute, stepOut, waitForForagingCompanion } from './expedition-home.mjs';
+  settleOnDryStep, sleepOnOverworldRoute, stepOut, usablePortalPickaxe, waitForForagingCompanion } from './expedition-home.mjs';
 import { recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
 import { castPortalOnDryBank, hasPortalCastingSupplies } from './expedition-portal-cast.mjs';
@@ -19,6 +19,8 @@ const NUGGET = 'minecraft:iron_nugget';
 const GRAVEL = 'minecraft:gravel';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const AIR = /^(?:minecraft:)?(?:air|cave_air|void_air)$/;
+const PORTAL_CLEARABLE = /^minecraft:(?:netherrack|magma_block|cobblestone|mossy_cobblestone|stone(?:_bricks|_brick_stairs|_brick_slab|_brick_wall)?|(?:cracked_|mossy_|chiseled_)?stone_bricks|blackstone|polished_blackstone(?:_bricks)?|gilded_blackstone|dirt|coarse_dirt|grass_block|podzol|mycelium|sand|red_sand|sandstone|gravel|tuff|andesite|diorite|granite|deepslate|cobbled_deepslate|iron_bars|gold_block|[a-z_]+_leaves|vine|glow_lichen|fire|snow|short_grass|tall_grass|fern|large_fern|dead_bush|short_dry_grass|tall_dry_grass|bush|wildflowers|leaf_litter)$/;
+const CASTING_FILL_BLOCKS = new Set(['minecraft:dirt', 'minecraft:grass_block', 'minecraft:coarse_dirt', 'minecraft:stone', 'minecraft:cobblestone']);
 export const OVERWORLD = 'minecraft:overworld';
 export const NETHER = 'minecraft:the_nether';
 const FRAME_HEIGHT = 3;
@@ -46,10 +48,11 @@ function distance(pos, player) {
   return Math.hypot(pos[0] + 0.5 - player.x, pos[1] - player.y, pos[2] + 0.5 - player.z);
 }
 
-export function findPortalFrame(cells, player, spareObsidian = 0) {
+export function findPortalFrame(cells, player, spareObsidian = 0, { allowClearable = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = pos => blocks.get(pos.join(','));
   const air = pos => at(pos) === undefined || AIR.test(at(pos));
+  const clearable = pos => air(pos) || (allowClearable && PORTAL_CLEARABLE.test(at(pos)));
   const dry = pos => hasDrySupport(at(pos));
   const examined = new Set();
   const found = [];
@@ -74,10 +77,11 @@ export function findPortalFrame(cells, player, spareObsidian = 0) {
           if (examined.has(key)) continue;
           examined.add(key);
           const missing = ring.map(([u, v]) => atOffset(origin, axis, u, v)).filter(pos => at(pos) !== OBSIDIAN);
-          if (missing.length > spareObsidian || missing.some(pos => !air(pos))) continue;
+          if (missing.length > spareObsidian || missing.some(pos => !clearable(pos))) continue;
           const room = interior.map(([u, v]) => atOffset(origin, axis, u, v));
           const lit = room.every(pos => at(pos) === PORTAL);
-          if (!lit && !room.every(air)) continue;
+          if (!lit && !room.every(clearable)) continue;
+          const clear = lit ? [] : [...missing, ...room].filter(pos => !air(pos));
           for (const column of columns) {
             const opening = atOffset(origin, axis, column, 0);
             for (const side of [-1, 1]) {
@@ -89,7 +93,8 @@ export function findPortalFrame(cells, player, spareObsidian = 0) {
                 const landing = approach[2];
                 const repairEye = { x: landing[0] + 0.5, y: landing[1] + 1.12, z: landing[2] + 0.5 };
                 if (missing.some(pos => distance(pos, repairEye) > 4.5)) continue;
-                found.push({ opening, axis, missing, lit, landing });
+                if (clear.some(pos => distance(pos, repairEye) > 4.5)) continue;
+                found.push({ opening, axis, missing, lit, landing, ...(clear.length ? { clear } : {}) });
                 break;
               }
             }
@@ -98,7 +103,9 @@ export function findPortalFrame(cells, player, spareObsidian = 0) {
       }
     }
   }
-  return found.sort((a, b) => Number(b.lit) - Number(a.lit) || a.missing.length - b.missing.length
+  return found.sort((a, b) => Number(b.lit) - Number(a.lit)
+    || (a.clear?.length ?? 0) - (b.clear?.length ?? 0)
+    || a.missing.length - b.missing.length
     || distance(a.landing, player) - distance(b.landing, player))[0];
 }
 
@@ -239,7 +246,9 @@ export async function prepareNetherPortal(action, craft, camp, {
     }
     const budget = count(stock, OBSIDIAN);
     const area = await action('get_blocks', { center: here, size: [19, 13, 19], format: 'json' });
-    const frame = findPortalFrame(area.cells, player.position, budget);
+    const frame = findPortalFrame(area.cells, player.position, budget, {
+      allowClearable: Boolean(usablePortalPickaxe(stock)),
+    });
     let lighter = ignition(stock);
     if (frame && (frame.lit || lighter)) return { frame, lighter };
     if (frame && count(stock, FLINT) && count(stock, INGOT)) {
@@ -274,14 +283,24 @@ export async function prepareNetherPortal(action, craft, camp, {
         continue;
       }
     }
-    const canCast = !ruinOnly && (lighter || count(stock, INGOT)) && hasPortalCastingSupplies(stock);
+    const hasWaterAndPick = !ruinOnly && (lighter || count(stock, INGOT))
+      && count(stock, 'minecraft:water_bucket') > 0 && Boolean(usablePortalPickaxe(stock));
+    const canCast = hasWaterAndPick && hasPortalCastingSupplies(stock);
+    const nearbyLavaCount = area.cells.filter(block => block.b === 'minecraft:lava'
+      && Math.abs(block.y - (here[1] - 1)) <= 4).length;
+    if (!chest && !frame && hasWaterAndPick && !canCast && nearbyLavaCount >= 10
+        && player.onGround && !player.inWater && player.timeOfDay < 9500 && player.health >= 16
+        && !player.threats?.some(threat => threat.distance <= 12)) {
+      if (await mineVisible(action, camp?.bed ?? here, mined, CASTING_FILL_BLOCKS,
+          new Set(['minecraft:dirt', 'minecraft:coarse_dirt', 'minecraft:cobblestone']))) continue;
+    }
     let castingGravel;
-    if (!chest && !frame && canCast && player.gameTime >= nextCastingSurvey && player.timeOfDay < 5500
+    if (!chest && !frame && canCast && player.gameTime >= nextCastingSurvey && player.timeOfDay < 9500
         && player.onGround && !player.inWater && player.health >= 16 && player.food >= 14
         && !player.threats?.some(threat => threat.distance <= 12)
-        && area.cells.filter(block => block.b === 'minecraft:lava' && block.y === here[1] - 1).length >= 10) {
+        && nearbyLavaCount >= 10) {
       nextCastingSurvey = player.gameTime + 240;
-      const survey = await action('get_blocks', { center: [here[0], here[1] + 3, here[2]], size: [29, 11, 29], format: 'json' });
+      const survey = await action('get_blocks', { center: [here[0], here[1] + 2, here[2]], size: [29, 13, 29], format: 'json' });
       const site = findPortalCastingSite(survey, player);
       if (site) {
         const report = (actionName, evidence) => console.log(JSON.stringify({
@@ -298,7 +317,7 @@ export async function prepareNetherPortal(action, craft, camp, {
           }
           const gravel = await action('scan_blocks', { blocks: [GRAVEL], radius: 16, max: 24 });
           castingGravel = gravel?.matches.flatMap(match => match.positions)
-            .filter(pos => !mined.has(String(pos)) && Math.abs(pos[1] - here[1]) <= 3)
+            .filter(pos => !mined.has(String(pos)) && Math.abs(pos[1] - here[1]) <= 8)
             .sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
         } else {
           report('portal_pool_site', { origin: site.origin, sources: site.sources.length });
@@ -316,7 +335,7 @@ export async function prepareNetherPortal(action, craft, camp, {
       if (await mineVisible(action, camp?.bed ?? here, mined, new Set([GRAVEL]), new Set([FLINT]))) continue;
       const gravel = await action('scan_blocks', { blocks: ['gravel'], radius: 16, max: 24 });
       destination = gravel?.matches.flatMap(match => match.positions)
-        .filter(pos => !mined.has(String(pos)) && Math.abs(pos[1] - here[1]) <= 3)
+        .filter(pos => !mined.has(String(pos)) && Math.abs(pos[1] - here[1]) <= 8)
         .sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
     }
     let waterHorizon;
@@ -343,13 +362,13 @@ export async function prepareNetherPortal(action, craft, camp, {
         waterHorizon = water?.matches?.flatMap(match => match.positions);
       }
     }
-    if (!destination && canCast && player.gameTime >= nextLavaScout && player.onGround && !player.inWater) {
+    if (!destination && hasWaterAndPick && player.gameTime >= nextLavaScout && player.onGround && !player.inWater) {
       nextLavaScout = player.gameTime + 240;
       const radius = 28;
-      const center = [here[0], here[1] + radius - 4, here[2]];
+      const center = [here[0], here[1] + radius - 6, here[2]];
       const scan = await action('scan_blocks', { blocks: ['minecraft:lava'], center, radius, max: 96 });
       const surface = scan?.matches.flatMap(match => match.positions)
-        .filter(pos => Math.abs(pos[1] - here[1]) <= 3 && distance(pos, player.position) >= 10);
+        .filter(pos => Math.abs(pos[1] - here[1]) <= 6 && distance(pos, player.position) >= 10);
       if (surface?.length >= 10) {
         // The sighting is a bearing only. stepOut still chooses dry footing.
         destination = surface.sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
@@ -502,6 +521,11 @@ export async function stageNetherPortal(action, uuid, landing) {
 
 export async function lightNetherPortal(action, hold, { frame, lighter }) {
   await walkToPortalLanding(action, frame.landing);
+  if (frame.clear?.length) {
+    for (const pos of frame.clear) {
+      assert.ok((await breakVisible(action, pos))?.broken, `Could not clear obstructed portal cell at ${pos}`);
+    }
+  }
   if (frame.missing.length) {
     await hold(action, OBSIDIAN);
     for (const pos of frame.missing) {

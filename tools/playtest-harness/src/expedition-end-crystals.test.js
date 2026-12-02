@@ -344,3 +344,42 @@ test('the archer removes only his own pillar and stops on the original ground', 
   assert.equal(height, 56);
   assert.equal(await dismantleCrystalPillar(action, state(58), [-8, 56, 39], material), false);
 });
+
+test('clearing End crystals reclaims Enderman refuge water once the refuge window ends', async () => {
+  const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
+  const dog = { uuid: 'original', health: 12, pos: [0, 60, 8] };
+  const crystal = { uuid: 'distant-crystal', pos: [24, 80, 0] };
+  const reclaimed = new Error('Reclaimed refuge water before continuing crystal work');
+  let slots = [{ id: 'minecraft:water_bucket', slot: 3, count: 1 }];
+  let selectedSlot = 0;
+  let inWater = false;
+  let step = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'set_reflexes': return {};
+      case 'get_entities':
+        return { entities: ({
+          'mushroom_yorkie:mushroom_yorkie': [dog], 'minecraft:end_crystal': [crystal],
+        })[args.type] ?? [] };
+      case 'observe':
+        step++;
+        if (step === 1) return { inWorld: true, dimension: 'minecraft:the_end', onGround: false, inWater: false, health: 20, food: 20, gameTime: 100, position: { x: 0.5, y: 60, z: 0.5 }, threats: [] };
+        if (step === 2) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: false, health: 17, food: 20, gameTime: 105, position: { x: 0.5, y: 60, z: 0.5 }, threats: [{ id: 12, type: 'minecraft:enderman', distance: 2 }] };
+        if (step === 3) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: true, health: 20, food: 20, gameTime: 106, position: { x: 0.5, y: 60, z: 0.5 }, threats: [] };
+        return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater, health: 20, food: 20, gameTime: 300, position: { x: 0.5, y: 60, z: 0.5 }, threats: [{ id: 99, type: 'minecraft:enderman', distance: 3 }] };
+      case 'get_inventory': return { selectedSlot, slots };
+      case 'select_slot': selectedSlot = args.slot; return { mainHand: slots.find(s => s.slot === args.slot) };
+      case 'look': return {};
+      case 'use_item':
+        if (!inWater) {
+          inWater = true;
+          slots = [{ id: 'minecraft:bucket', slot: 3, count: 1 }];
+          return { success: true };
+        }
+        assert.equal(selectedSlot, 3);
+        throw reclaimed;
+      default: assert.fail(`Unexpected action before reclaiming water: ${name}`);
+    }
+  };
+  await assert.rejects(clearGeneratedCrystals(action, dog.uuid, () => {}), error => error === reclaimed);
+});

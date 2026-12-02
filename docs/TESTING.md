@@ -66,6 +66,12 @@ same living dog follows. Server samples confirm that he crosses the widened
 span without dropping below deck height. The fixture captures the warning and
 the reunion.
 
+Prefix the Java command with `MUSHROOM_EXPEDITION_FORTRESS_SCENT_ONLY=1` for
+the focused fortress scent check. A seeded Normal Survival Nether supplies a
+generated fortress and a prepared roofed approach. The test checks that seated
+Mushroom stays quiet, the client sees the scent notice after he starts
+following, and the same living dog advances toward the fortress under the roof.
+
 For Bedrock, build the add-on and run the expedition fixtures with the official
 Bedrock Dedicated Server archive.
 
@@ -725,6 +731,8 @@ iron sword, one blaze powder, and two separate covered areas. The controller
 asks Mushroom to stay, uses a two-block-high shelter to fight an Enderman, picks up its loot,
 and recalls the dog before crafting the Eye. Native checks require a player
 kill, an Eye crafted from the earned pearl, and the original unharmed dog.
+Set `MUSHROOM_EXPEDITION_BUILD_PEARL_POD=1` on that fixture to start with no
+Enderman roof and verify that the controller places one using carried blocks.
 
 Set `MUSHROOM_EXPEDITION_STAGE=equipment` to replay crafting, fitting and
 marking camp in the native client. The disposable fixture places a crafting
