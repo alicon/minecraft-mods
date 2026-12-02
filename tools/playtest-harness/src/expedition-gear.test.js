@@ -160,6 +160,42 @@ test('a loaded seated dog can be recalled in place before the player walks out o
   assert.deepEqual(interacted, [original.id]);
 });
 
+test('fortress recall can take one covered step to aim at the seated dog', async () => {
+  const { recallNearbySeatedCompanion } = await import('./expedition-gear.mjs');
+  const original = { uuid: 'original', id: 41, health: 12, pos: [17.21, 76, 41.49], sleeping: false };
+  const cell = (x, y, z) => ({ x, y, z, b: 'minecraft:netherrack' });
+  for (const covered of [true, false]) {
+    let x = 17.82;
+    let sitting = true;
+    const steps = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [{ ...original, sitting, distance: x - original.pos[0] }] };
+        case 'observe': return { inWorld: true, onGround: true, health: 20,
+          position: { x, y: 76, z: 41.62 }, crosshair: x > 18 ? { id: original.id }
+            : { block: 'minecraft:netherrack', pos: [17, 75, 41] } };
+        case 'get_blocks':
+          return { cells: [cell(17, 75, 41), cell(18, 75, 41), cell(17, 78, 41),
+            ...(covered ? [cell(18, 78, 41)] : [])] };
+        case 'look': return {};
+        case 'get_inventory': return stock();
+        case 'select_slot': return {};
+        case 'go_to':
+          steps.push(args.pos);
+          x = args.pos[0] + 0.5;
+          return { arrived: true, position: [x, 76, 41.62] };
+        case 'interact_entity':
+          assert.equal(args.entityId, original.id);
+          sitting = false;
+          return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await recallNearbySeatedCompanion(action, original.uuid, { coveredStep: true }), covered);
+    assert.deepEqual(steps, covered ? [[18, 76, 41]] : []);
+  }
+});
+
 test('the player fits a carried harness before the quarry while vest and mat ingredients are missing', async () => {
   const { COMPANION_WEARABLES: [harness], equipCarriedCompanionGear } = await import('./expedition-gear.mjs');
   const original = { id: 42, uuid: 'original', distance: 2, health: 12 };

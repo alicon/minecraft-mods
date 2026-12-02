@@ -572,6 +572,8 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
     const settled = { x: 0.5, y: 0, z: 3.5 };
     let position = settled;
     let recoveredFromOvershoot = false;
+    let crossedHome = false;
+    let settledAtHome = false;
     const action = async (name, args) => {
       switch (name) {
         case 'observe':
@@ -590,8 +592,14 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
             assert.ok(recoveredFromOvershoot);
             assert.deepEqual(reflexes, { autoDefend: false, chargeRanged: false });
             dimension = dimension === OVERWORLD ? NETHER : OVERWORLD;
+            crossedHome = dimension === OVERWORLD;
+            if (crossedHome) position = { x: 0.5, y: 0, z: 0.5 };
           } else if (!recoveredFromOvershoot) {
             position = { x: 0.5, y: 0, z: 4.22 };
+          } else if (crossedHome) {
+            assert.deepEqual([args.pos[0], args.pos[1], Math.abs(args.pos[2])], landing);
+            position = { x: 0.5, y: 0, z: args.pos[2] + 0.5 };
+            settledAtHome = true;
           }
           return { arrived: true };
         default: assert.fail(name);
@@ -605,6 +613,7 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
     if (interrupted) await assert.rejects(trip, error => error === retreat);
     else await trip;
     assert.equal(dimension, interrupted ? NETHER : OVERWORLD);
+    assert.equal(settledAtHome, !interrupted, 'Leave the portal before the caller crafts with the earned rod');
     assert.deepEqual(reflexes, { autoDefend: !interrupted, chargeRanged: !interrupted });
   }
 });

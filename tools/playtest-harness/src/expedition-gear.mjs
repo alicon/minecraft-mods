@@ -154,10 +154,33 @@ export async function packFieldBed(action, craft, camp, uuid) {
 const safeInteractionFooting = player => player?.inWorld && !player.dead && player.onGround && !player.inWater
   && player.health >= 14 && !player.threats?.some(threat => threat.distance <= 8);
 
-export async function recallNearbySeatedCompanion(action, uuid) {
+export async function recallNearbySeatedCompanion(action, uuid, { coveredStep = false } = {}) {
   const findOriginal = async () => (await action('get_entities', { type: DOG, radius: 4 }))?.entities
     .find(dog => dog.uuid === uuid && dog.health > 0);
   if (!awakeAndSeated(await findOriginal())) return false;
+  if (await releaseSeatedCompanion(action, uuid, findOriginal, { inPlace: true })) return true;
+  if (!coveredStep) return false;
+
+  const player = await action('observe');
+  if (!safeInteractionFooting(player) || player.onFire) return false;
+  const dog = await findOriginal();
+  if (!awakeAndSeated(dog) || !dog.pos) return false;
+  const here = feet(player);
+  const [x, y, z] = here;
+  const volume = await action('get_blocks', { center: here, size: [5, 7, 5], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const roof = ([x, y, z]) => volume.cells.some(cell => cell.x === x && cell.y === y + 2 && cell.z === z
+    && hasDrySupport(cell.b));
+  if (!roof(here)) return false;
+  const targets = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]].filter(pos => {
+    const range = Math.hypot(pos[0] + 0.5 - dog.pos[0], pos[1] - dog.pos[1], pos[2] + 0.5 - dog.pos[2]);
+    return roof(pos) && range >= 1.1 && range <= 3.2;
+  });
+  if (!targets.length || !await stepOut(action, player, [], dog.pos, 'surface', new Set(),
+    undefined, undefined, 24, { volume, exactTargets: targets })) return false;
+  const landed = await action('observe');
+  if (!safeInteractionFooting(landed) || landed.onFire
+      || !targets.some(pos => String(pos) === String(feet(landed)))) return false;
   return releaseSeatedCompanion(action, uuid, findOriginal, { inPlace: true });
 }
 

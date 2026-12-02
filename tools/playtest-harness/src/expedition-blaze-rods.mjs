@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { bowAim, clearBowArc, movingBowAim } from './expedition-ballistics.mjs';
-import { dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, stepOut } from './expedition-home.mjs';
+import { dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { markExpeditionCamp, recallNearbySeatedCompanion, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { hasDrySupport, nearestCover } from './expedition-navigation.mjs';
 
@@ -315,7 +315,12 @@ export async function earnBlazeRods(action, uuid, exit, wanted) {
   }
   await returnToShelter(action, shelter);
   await careForFortressCompanion(action, uuid, shelter);
-  assert.ok(await recallNearbySeatedCompanion(action, uuid), 'Could not recall Mushroom without leaving the Nether shelter');
+  // The final retreat walk can still drift after reporting arrival. Let it
+  // settle before aiming at a dog directly beside the player.
+  const owner = await action('observe');
+  await settleOnDryStep(action, feet(owner), setTimeout, true);
+  assert.ok(await recallNearbySeatedCompanion(action, uuid, { coveredStep: true }),
+    'Could not recall Mushroom without leaving the Nether shelter');
   assert.ok(rods(await action('get_inventory')) >= wanted, 'Could not earn the required blaze rods');
   for (const waypoint of trail) await returnToShelter(action, waypoint, 1, uuid);
   return mat;
