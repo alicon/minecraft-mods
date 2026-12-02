@@ -200,6 +200,18 @@ service, for example inside `MushroomQA/java-daycare`. Its receipt pins the
 revision and records both client logs. A plan waits for an eligible runner and
 expires if it reaches the deadline without enough passes.
 
+The multiplayer coverage plan uses these routes:
+
+| Edition | Clients and join route | Coverage |
+| --- | --- | --- |
+| Java | Two independently driven Mac Fabric clients on a disposable loopback server | Owner and guest join, lead interaction, and rejoin with the original dog. The `guest-rejoin` assignment records each client's evidence. |
+| Bedrock | A physical Switch using its own controller and HDMI capture, joining an isolated official Bedrock Dedicated Server through LAN discovery | Native remote join, gameplay, and save/leave on reviewed fixtures. The Switch runs local movement and inventory coverage when LAN is unavailable. |
+| Bedrock retail pair | Independently driven Mac Bedrock host and physical Switch guest on a disposable LAN world | Qualify both retail identities and the build pair before scheduling guest rejoin and shared-state checks. Use a separately approved test Realm for the Realm join route. |
+
+Record the route and proof from each client before crediting a retail-pair
+result. Keep the Java pair and the available Bedrock cases running when a
+retail account or route is waiting on an owner decision.
+
 For an owner-controlled attempt allowance change, use `request_qa_budget` with
 the job ID and proposed limit. The Permissions queue shows the current allowance,
 proposed allowance and policy version. The application claims an approval once
