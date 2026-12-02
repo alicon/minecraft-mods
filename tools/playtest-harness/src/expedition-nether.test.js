@@ -331,6 +331,29 @@ test('portal scouting uses a remembered bearing when no structure is visible', a
   error => error === sawMove);
 });
 
+test('the natural casting retry looks for a lava pool before distant ruined frames', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const noticedLava = new Error('Reached the first pool survey');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 5000,
+    gameTime: 1000, dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 0.5 } };
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:water_bucket', count: 1 },
+      { id: 'minecraft:flint_and_steel', count: 1 },
+      { id: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250, damage: 0 },
+    ] };
+    if (name === 'get_blocks') return { cells: [] };
+    if (name === 'scan_blocks') {
+      assert.deepEqual(args.blocks, ['minecraft:lava']);
+      throw noticedLava;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(prepareNetherPortal(action, () => assert.fail('Already carrying ignition'), undefined,
+    { preferNaturalCasting: true }), error => error === noticedLava);
+});
+
 test('Nether pearl gathering skips a forest on a different elevation', async () => {
   const { gatherWarpedForestPearls } = await import('./expedition-pearls.mjs');
   const action = async name => {

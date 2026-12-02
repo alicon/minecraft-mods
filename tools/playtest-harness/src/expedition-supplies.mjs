@@ -1878,11 +1878,14 @@ async function playExpedition(start, stage, continued) {
         }
         await saveFilledBucket();
       }
+      const preferNaturalCasting = full && Boolean(restored) && rewindAttempt % 2 === 0;
+      if (preferNaturalCasting) await narrate('Decision', 'Scout for natural lava pools in daylight before searching for distant ruins.');
       return prepareNetherPortal(action, craft, checkpoint.camp, {
         companionUuid: checkpoint.dog,
         chooseRoute: policy.choosePortalScoutRoute,
         readPortalScent: full ? readPortalScent : undefined,
         rememberedScent: checkpoint.scentBearings?.portal,
+        preferNaturalCasting,
         casting: checkpoint.portalCasting,
         onCastingPrepared,
       });
