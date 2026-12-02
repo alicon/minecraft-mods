@@ -96,9 +96,7 @@ final class ExpeditionTrailWarningClientScenario {
 					level.setBlockAndUpdate(BANK.offset(step, -1, 1), Blocks.STONE.defaultBlockState());
 				}
 			});
-			context.waitFor(client -> client.level.getEntitiesOfClass(MushroomYorkieEntity.class,
-					client.player.getBoundingBox().inflate(2.0)).stream()
-					.anyMatch(dog -> dog.getUUID().equals(dogId) && dog.distanceToSqr(client.player) <= 4.0), 120);
+			verifyWidenedTrailCrossing(context, server, ownerId, dogId);
 			ExpeditionTravelClientGameTest.assertDog(server, ownerId, dogId, Level.OVERWORLD, Level.OVERWORLD, false);
 			context.takeScreenshot("expedition-trail-widened");
 			System.out.printf("Expedition trail passed: dog=%s warning notices=%d barks=%d%n", dogId, notices.get(), barks.get());
@@ -106,5 +104,40 @@ final class ExpeditionTrailWarningClientScenario {
 			listening.set(false);
 			context.runOnClient(client -> client.getSoundManager().removeListener(soundListener));
 		}
+	}
+
+	private static void verifyWidenedTrailCrossing(ClientGameTestContext context, TestServerContext server,
+			UUID ownerId, UUID dogId) {
+		int spanSamples = 0;
+		double lowestY = Double.POSITIVE_INFINITY;
+		for (int tick = 0; tick <= 120; tick++) {
+			var sample = server.computeOnServer(minecraft -> {
+				var owner = minecraft.getPlayerList().getPlayer(ownerId);
+				if (owner == null || !(minecraft.overworld().getEntity(dogId) instanceof MushroomYorkieEntity dog)
+						|| !dog.isAlive()) {
+					throw new AssertionError("The original player and Mushroom disappeared during the widened crossing");
+				}
+				return new TrailSample(dog.position(), dog.distanceToSqr(owner) <= 4.0);
+			});
+			var position = sample.position();
+			lowestY = Math.min(lowestY, position.y);
+			if (position.y < BANK.getY() - 0.05) {
+				throw new AssertionError("Mushroom dropped below the widened trail at tick " + tick + ": " + position);
+			}
+			if (position.x >= BANK.getX() + 2 && position.x < BANK.getX() + 5) {
+				spanSamples++;
+			}
+			if (sample.nearOwner() && position.x >= BANK.getX() + 5) {
+				if (spanSamples == 0) throw new AssertionError("No Mushroom samples on the widened span before arrival");
+				System.out.printf("Expedition widened trail passed: dog=%s span samples=%d minimum Y=%.3f%n",
+						dogId, spanSamples, lowestY);
+				return;
+			}
+			if (tick < 120) context.waitTicks(1);
+		}
+		throw new AssertionError("Mushroom did not finish the widened crossing within 120 ticks");
+	}
+
+	private record TrailSample(Vec3 position, boolean nearOwner) {
 	}
 }

@@ -177,6 +177,11 @@ public final class FetchPersistenceGameTests {
 		ExpeditionFootingScenarios.snowShelfDoesNotCatchAFall(helper);
 	}
 
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena", timeoutTicks = 120)
+	public void expeditionInjuredDogAvoidsLowerSideShelf(GameTestHelper helper) {
+		ExpeditionFootingScenarios.injuredDogAvoidsLowerSideShelf(helper);
+	}
+
 	@GameTest(template = "mushroom_yorkie_gametest:cliff_arena", timeoutTicks = 180)
 	public void expeditionLeavesArmadilloToFollowOwner(GameTestHelper helper) {
 		ExpeditionCampScenarios.leavesArmadilloToFollowOwner(helper);

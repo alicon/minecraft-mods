@@ -66,6 +66,43 @@ test('the player packs one bed from earned wool before leaving camp, then keeps 
   assert.deepEqual(made, ['minecraft:white_bed']);
 });
 
+test('ruin nuggets become usable iron at a safe nearby workbench', async () => {
+  const { craftLootedIron } = await import('./expedition-gear.mjs');
+  const table = [1, 64, 0];
+  const supplies = stock(['minecraft:iron_nugget', 9], ['minecraft:iron_nugget', 12], ['minecraft:iron_ingot', 1]);
+  const player = { inWorld: true, onGround: true, health: 20, food: 16,
+    position: { x: 0.5, y: 64, z: 0.5 }, crosshair: { pos: table }, threats: [{ distance: 5 }] };
+  let open = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return supplies;
+      case 'observe': return player;
+      case 'get_blocks': return { cells: [{ x: 1, y: 64, z: 0, b: 'minecraft:crafting_table' }] };
+      case 'look': return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, table);
+        open = true;
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop':
+        assert.equal(args.closeScreen, true);
+        open = false;
+        return {};
+      default: assert.fail(name);
+    }
+  };
+  const craft = async (item, amount) => {
+    assert.ok(open);
+    assert.equal(item, 'minecraft:iron_ingot');
+    assert.equal(amount, 2);
+    supplies.slots = stock(['minecraft:iron_nugget', 3], ['minecraft:iron_ingot', 3]).slots;
+  };
+  assert.equal(await craftLootedIron(action, craft), 0);
+  player.threats = [];
+  assert.equal(await craftLootedIron(action, craft), 2);
+  assert.equal(open, false);
+  assert.equal(await craftLootedIron(action, craft), 0);
+});
+
 test('companion gear counts wool across colors and uses ink as a source of black dye', async () => {
   const { COMPANION_WEARABLES: [harness, vest], gearNeeds } = await import('./expedition-gear.mjs');
   const materials = stock(['minecraft:leather', 3], ['minecraft:string', 5],
@@ -181,6 +218,42 @@ test('a loaded seated dog can be recalled in place before the player walks out o
   assert.equal(await recallNearbySeatedCompanion(action, original.uuid), true);
   assert.equal(await recallNearbySeatedCompanion(action, original.uuid), false);
   assert.deepEqual(interacted, [original.id]);
+});
+
+test('fortress recall can take one covered step to aim at the seated dog', async () => {
+  const { recallNearbySeatedCompanion } = await import('./expedition-gear.mjs');
+  const original = { uuid: 'original', id: 41, health: 12, pos: [17.21, 76, 41.49], sleeping: false };
+  const cell = (x, y, z) => ({ x, y, z, b: 'minecraft:netherrack' });
+  for (const covered of [true, false]) {
+    let x = 17.82;
+    let sitting = true;
+    const steps = [];
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_entities': return { entities: [{ ...original, sitting, distance: x - original.pos[0] }] };
+        case 'observe': return { inWorld: true, onGround: true, health: 20,
+          position: { x, y: 76, z: 41.62 }, crosshair: x > 18 ? { id: original.id }
+            : { block: 'minecraft:netherrack', pos: [17, 75, 41] } };
+        case 'get_blocks':
+          return { cells: [cell(17, 75, 41), cell(18, 75, 41), cell(17, 78, 41),
+            ...(covered ? [cell(18, 78, 41)] : [])] };
+        case 'look': return {};
+        case 'get_inventory': return stock();
+        case 'select_slot': return {};
+        case 'go_to':
+          steps.push(args.pos);
+          x = args.pos[0] + 0.5;
+          return { arrived: true, position: [x, 76, 41.62] };
+        case 'interact_entity':
+          assert.equal(args.entityId, original.id);
+          sitting = false;
+          return { success: true };
+        default: assert.fail(name);
+      }
+    };
+    assert.equal(await recallNearbySeatedCompanion(action, original.uuid, { coveredStep: true }), covered);
+    assert.deepEqual(steps, covered ? [[18, 76, 41]] : []);
+  }
 });
 
 test('the player fits a carried harness before the quarry while vest and mat ingredients are missing', async () => {

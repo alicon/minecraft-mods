@@ -3,9 +3,9 @@ import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import {
-  buildingSpotsWithGroundCover, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
+  buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
-  uphillScoutingStep, waterExitWaypoint,
+  scoutingStairExit, uphillScoutingStep, waterExitWaypoint,
 } from './expedition-navigation.mjs';
 import { cookExpeditionMutton, makeExpeditionCharcoal, planksForIron, smeltExpeditionIron } from './expedition-furnace.mjs';
 import { enterShelter, findShelteredBed, leaveShelter, shelteredBed, shelterExitBeside } from './expedition-shelter.mjs';
@@ -60,13 +60,20 @@ const POLAR_BEAR = 'minecraft:polar_bear';
 const POLAR_BEAR_CLEARANCE = 18;
 const GOLDEN_CARROT = 'minecraft:golden_carrot';
 const BREAD = 'minecraft:bread';
+const MELON_SLICE = 'minecraft:melon_slice';
+const HAY_BALE = 'minecraft:hay_block';
+const SHELTER_PROVISION_RADIUS = 16;
+const SWEET_BERRIES = 'minecraft:sweet_berries';
 const RAW_FISH = ['minecraft:cod', 'minecraft:salmon'];
-const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, 'minecraft:apple'];
+const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, 'minecraft:apple', SWEET_BERRIES, MELON_SLICE];
 const COOKED_FOOD = [
   'minecraft:cooked_mutton', 'minecraft:cooked_beef', 'minecraft:cooked_porkchop', 'minecraft:cooked_chicken',
   'minecraft:cooked_cod', 'minecraft:cooked_salmon', 'minecraft:cooked_rabbit',
 ];
-const PLAYER_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH, GOLDEN_CARROT, BREAD];
+const PLAYER_FOOD = [
+  MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH, GOLDEN_CARROT,
+  BREAD, SWEET_BERRIES, MELON_SLICE,
+];
 // Feed Mushroom the portion the player does not use for their own recovery first.
 const DOG_FOOD = ['minecraft:rotten_flesh', ...PLAYER_FOOD];
 const RECALL_FOOD = [MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, ...RAW_FISH];
@@ -79,7 +86,7 @@ const WOOL_DYES = {
   light_gray: ['minecraft:oxeye_daisy', 'minecraft:azure_bluet', 'minecraft:white_tulip'],
 };
 
-function isBedtime(player) {
+export function isBedtime(player) {
   return player?.dimension === 'minecraft:overworld' && player.timeOfDay >= 12_542 && player.timeOfDay < 23_460;
 }
 
@@ -355,7 +362,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
-    preferInland, waterHorizon, explorationSector,
+    preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters,
   } = {}) {
   const center = feet(player);
   if (preferredGround === 'stronghold' && player.onGround) center[1] = Math.ceil(player.position.y);
@@ -371,7 +378,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const [x, y, z] = center;
   if (leaveCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
       && cell.y === y - 1 && /_(?:leaves|log)$/.test(cell.b)) && await leaveCanopy(player)) return true;
-  const footing = { allowTwoBlockDrop, avoidOverheadCover, stayNear, longDryRoute, preferInland, waterHorizon, explorationSector };
+  const footing = { allowTwoBlockDrop, avoidOverheadCover, stayNear, longDryRoute, preferInland, waterHorizon,
+    explorationSector, hazardsUseBlockCenters, survey: longDryRoute ? volume : undefined };
   if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
       && !volume.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) {
     // The player's feet can overlap a ledge even when the center is outside
@@ -565,6 +573,39 @@ export async function chopStarterTrunk(action, logs, visited, rejectedSteps) {
   return true;
 }
 
+export async function descendExpeditionCanopy(action, player, {
+  starterRecovery = false, visited, toward, rejected, maxDrop = Infinity,
+} = {}) {
+  if (!player?.inWorld || !player.onGround || player.health < 8 || player.inWater) return null;
+  if (starterRecovery && (player.health < 20 || player.timeOfDay >= 11500
+      || player.threats?.some(threat => threat.distance <= 12))) return null;
+  const start = feet(player);
+  const [x, y, z] = start;
+  const column = await action('get_blocks', { center: [x, y - (starterRecovery ? 3 : 2), z],
+    size: [1, starterRecovery ? 11 : 7, 1], format: 'json' });
+  const landing = canopyLanding(column?.cells ?? [], start, player.health, { starterRecovery });
+  if (!landing) {
+    return starterRecovery && await stepOffStarterCanopy(action, player, visited, toward, rejected)
+      ? action('observe') : null;
+  }
+  if (y - landing[1] > maxDrop) return null;
+  // The player is wider than a point. Center over the checked column so
+  // the edge of a neighboring leaf does not catch the fall.
+  for (let adjustment = 0; adjustment < 4; adjustment++) {
+    const dx = x + 0.5 - player.position.x;
+    const dz = z + 0.5 - player.position.z;
+    // A 0.6-block-wide player still fits in this column at a 0.2-block offset.
+    if (Math.max(Math.abs(dx), Math.abs(dz)) <= 0.2) {
+      const removed = await action('break_block', { pos: [x, y - 1, z], maxTicks: 100 });
+      return removed?.broken && await settleOnDryStep(action, landing) ? action('observe') : null;
+    }
+    await action('move', { forward: true, sneak: true, ticks: 3, yaw: Math.atan2(-dx, dz) * 180 / Math.PI });
+    player = await action('observe');
+    if (!player?.onGround || String(feet(player)) !== String(start)) return null;
+  }
+  return null;
+}
+
 export async function stepOffStarterCanopy(action, player, visited, toward, rejectedSteps) {
   const center = feet(player);
   const [x, y, z] = center;
@@ -659,6 +700,42 @@ export async function cutScoutingFoothold(action, player, detour) {
   return climbQuarry(action, step.landing);
 }
 
+async function escapeScoutingLedge(action, player, rejectedClimbs, { bed, table, protectedGround } = {}) {
+  const safeToCut = observed => observed?.inWorld && !observed.dead && observed.onGround
+    && !observed.inWater && !observed.onFire && observed.health >= 14
+    && !observed.threats?.some(threat => threat.distance <= 12);
+  if (!safeToCut(player)) return false;
+  const start = feet(player);
+  const survey = await action('get_blocks', { center: start, size: [27, 21, 27], format: 'json' });
+  if (!survey?.cells || survey.stats?.unloadedChunks) return false;
+  const campGround = new Set(protectedGround);
+  if (bed && table) {
+    const furniture = [table, bed, ...survey.cells.filter(({ x, y, z, b }) => y === bed[1]
+      && Math.abs(x - bed[0]) + Math.abs(z - bed[2]) === 1 && /_bed$/.test(b)).map(({ x, y, z }) => [x, y, z])];
+    for (const [x, y, z] of furniture) campGround.add(String([x, y - 1, z]));
+  }
+  const nearbyDog = async () => (await action('get_entities', { type: DOG, radius: 8 }))?.entities;
+  const dogs = bed ? await nearbyDog() : [];
+  if (!dogs) return false;
+  const dog = dogs.find(entity => entity.health > 0);
+  const stairs = scoutingStairExit(survey.cells, start, rejectedClimbs, dog?.pos,
+    { survey, onlyIfTrapped: true, protectedGround: campGround });
+  if (!stairs) return false;
+
+  let expected = start;
+  for (const { landing } of stairs) {
+    const current = await action('observe');
+    if (!safeToCut(current) || String(feet(current)) !== String(expected)) break;
+    const currentDogs = bed ? await nearbyDog() : [];
+    if (!currentDogs || !await cutScoutingFoothold(action, current, {
+      anchor: landing, landing, allowCeiling: true, rejectedClimbs, protectedGround: campGround,
+      protectedDog: currentDogs.find(entity => entity.health > 0)?.pos,
+    })) break;
+    expected = landing;
+  }
+  return expected !== start;
+}
+
 async function standingOverWater(action, [x, y, z]) {
   const floor = await action('get_blocks', { center: [x, y - 1, z], size: [1, 1, 1], format: 'json' });
   return floor?.cells?.some(block => block.x === x && block.y === y - 1 && block.z === z
@@ -734,6 +811,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
   const triedAnimals = new Map();
   const triedFlowers = new Set();
   const blockedShelters = new Set();
+  const surveyedLedges = new Set();
   const scoutingTrail = [...observedTrail];
   const deferredAnimals = new Map();
   let detour;
@@ -782,6 +860,17 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     if (detour) {
       const tile = feet(player);
       const [x, y, z] = tile;
+      const footing = String(tile);
+      if (player.onGround && !surveyedLedges.has(footing)) {
+        surveyedLedges.add(footing);
+        if (await escapeScoutingLedge(action, player, detour.rejectedClimbs)) {
+          await reportScouting?.('Cut supported steps out of the ledge. Continuing the wool search.');
+          detour = undefined;
+          scoutingTrail.length = 0;
+          stalls = 0;
+          continue;
+        }
+      }
       const anchorDistance = detour.anchor ? Math.hypot(...tile.map((value, axis) => value - detour.anchor[axis])) : Infinity;
       if (anchorDistance > 2 && Math.hypot(x - detour.origin[0], z - detour.origin[2]) < 9 && detour.steps++ < 28) {
         const goingUp = detour.anchor?.[1] > y + 1;
@@ -856,6 +945,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       const deferred = deferredAnimals.get(entity.id);
       // A different route can reach a closer approach even if the animal stayed put.
       return !deferred || entity.distance <= deferred.distance - 12
+        || (deferred.heightGap !== undefined && Math.abs(player.position.y - entity.pos[1]) <= deferred.heightGap - 2)
         || Math.hypot(...entity.pos.map((value, axis) => value - deferred.pos[axis])) >= 8;
     };
     const nearby = await action('get_entities', { type: 'sheep', radius: 96, max: 16 });
@@ -880,6 +970,17 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       triedAnimals.set(target.id, round);
       const earns = target === sheep ? item => WOOL.test(item) || item === MUTTON : item => item === BACKUP_MEAT[target.type];
       if (await hunt(action, target, earns)) continue;
+      const heightGap = player.position.y - target.pos[1];
+      if (target === sheep && heightGap > 2
+          && nearby.entities.some(entity => entity.id !== sheep.id && canPursue(entity, 8))) {
+        const afterHunt = await action('observe');
+        if (afterHunt?.onGround && afterHunt.position.y > player.position.y - 2) {
+          deferredAnimals.set(sheep.id, { pos: sheep.pos, distance: sheep.distance, heightGap });
+          sheepSighting = undefined;
+          await reportScouting?.('Could not reach the sheep below the ledge. Looking for another flock.');
+          continue;
+        }
+      }
     }
     const mixed = craft && inventory.slots.filter(stack => WOOL.test(stack.id)).reduce((total, stack) => total + stack.count, 0) >= 3;
     const flower = mixed && (meal || player.food > 12) && target === sheep
@@ -959,9 +1060,12 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
 }
 
 export async function placeBeside(action, item, { avoidColumns = [], required = true } = {}) {
+  const table = item === 'minecraft:crafting_table';
+  const gravel = item === 'minecraft:gravel';
   await hold(action, item);
+  const before = gravel ? count(await action('get_inventory'), item) : 0;
   let player = await action('observe');
-  if (item === 'minecraft:crafting_table' && player.inWater) {
+  if (table && player.inWater) {
     // Drops can take the player off a bank just before setting up the table.
     await swimToDryGround(action, player);
     player = await action('observe');
@@ -969,7 +1073,7 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
   const { cells } = await action('get_blocks', { center: feet(player), size: [11, 5, 11], format: 'json' });
   const bed = item.endsWith('_bed');
   const spots = nearbyBuildingSpots(cells, player.position, bed).map(pos => ({ pos, clear: [] }));
-  if (bed || item === 'minecraft:crafting_table') {
+  if (bed || table) {
     spots.push(...buildingSpotsWithGroundCover(cells, player.position, bed));
   }
   for (const { pos, clear } of spots) {
@@ -981,17 +1085,21 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
       await setTimeout(175);
     }
     const result = await action('place_block', { pos });
-    if (!result?.placed || result.blockAtPos !== item) continue;
-    if (!bed) return pos;
+    if ((!result?.placed || result.blockAtPos !== item) && !gravel) continue;
+    if (!bed && !table && !gravel) return pos;
+    // The server can remove a predicted placement or start a falling block on the next tick.
     await setTimeout(300);
-    const placed = await action('get_blocks', { center: pos, size: [3, 1, 3], format: 'json' });
-    if (hasPlacedBed(placed.cells, pos, item)) return pos;
+    const placed = await action('get_blocks', { center: pos, size: bed ? [3, 1, 3] : [1, 1, 1], format: 'json' });
+    if (bed ? hasPlacedBed(placed.cells, pos, item) : placed?.cells?.some(block => block.b === item)) return pos;
 
     const { entities } = await action('get_entities', { type: 'item', radius: 8 });
-    const droppedBed = entities.find(entity => entity.item?.id === item);
-    if (droppedBed) await action('go_to', { entityId: droppedBed.id, stopDistance: 0.3, maxTicks: 45 });
-    if (!count(await action('get_inventory'), item)) {
-      throw new Error(`Native placement consumed the ${item} without leaving a complete bed at ${pos}`);
+    const dropped = entities.find(entity => entity.item?.id === item && (!gravel
+      || entity.pos?.every((value, axis) => Math.abs(value - pos[axis] - 0.5) <= 1.5)));
+    if (dropped) await action('go_to', { entityId: dropped.id, stopDistance: 0.3, maxTicks: 45 });
+    const remaining = count(await action('get_inventory'), item);
+    if (!remaining || (gravel && remaining < before)) {
+      if (!required && table) return undefined;
+      throw new Error(`Native placement consumed the ${item} without leaving a confirmed block at ${pos}`);
     }
     await hold(action, item);
   }
@@ -1340,6 +1448,43 @@ async function clearFeedingObstruction(action, pos, owner, dog) {
     && (await breakVisible(action, pos))?.broken);
 }
 
+async function tryDownhillFeedingStep(action, player, dog, rejectedSteps) {
+  const canDescend = owner => owner?.inWorld && owner.onGround && !owner.dead && !owner.inWater && !owner.onFire
+    && owner.health >= 12 && !owner.threats?.some(threat => threat.distance <= 9);
+  if (!canDescend(player) || player.position.y - dog.pos[1] < 2) return false;
+
+  const start = feet(player);
+  const [x, y, z] = start;
+  const survey = await action('get_blocks', { center: start, size: [5, 9, 5], format: 'json' });
+  if (!survey?.cells || survey.stats?.unloadedChunks || !survey.cells.some(cell =>
+    cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) return false;
+
+  const landings = [[x - 1, y - 2, z], [x + 1, y - 2, z], [x, y - 2, z - 1], [x, y - 2, z + 1]];
+  const landing = landings.find(spot => {
+    const [tx, ty, tz] = spot;
+    // Foot distance can be within range while the ray from the player's eyes still misses.
+    const reach = Math.hypot(tx + 0.5 - dog.pos[0], ty + 1.62 - (dog.pos[1] + 0.45), tz + 0.5 - dog.pos[2]);
+    return reach < 2.8 && String(dryWaypoint(survey.cells, start, [], undefined,
+      'elevation', rejectedSteps, undefined, [spot], { allowTwoBlockDrop: true, survey })) === String(spot);
+  });
+  if (!landing) return false;
+
+  rejectedSteps.add(dryStepKey(start, landing));
+  await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 28 });
+  if (await settleOnDryStep(action, landing, setTimeout, true, 12)) return true;
+
+  const current = await action('observe');
+  if (canDescend(current) && String(feet(current)) === String(start)) {
+    const dx = landing[0] + 0.5 - current.position.x;
+    const dz = landing[2] + 0.5 - current.position.z;
+    if (Math.hypot(dx, dz) <= 1.05) {
+      await action('move', { forward: true, yaw: Math.atan2(-dx, dz) * 180 / Math.PI, ticks: 5 });
+      await settleOnDryStep(action, landing, setTimeout, true, 12);
+    }
+  }
+  return true; // Feeding must re-observe after attempting to move, even if the step stalled.
+}
+
 export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlace = false, regroupTrail } = {}) {
   let startingStock = await action('get_inventory');
   let offered = DOG_FOOD.find(item => count(startingStock, item));
@@ -1388,6 +1533,9 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
           continue;
         }
         assert.equal(remaining, mealCount, 'A single feeding changed the raw meal count unexpectedly');
+      } else if (!inPlace && hit?.type === 'miss' && attempt + 1 < attempts
+          && await tryDownhillFeedingStep(action, aimed, dog, rejectedSteps)) {
+        continue;
       } else if (!inPlace && hit?.pos && /(?:_leaves|:(?:vine|short_grass|tall_grass|fern|large_fern))$/.test(hit.block) && clearedObstacles < 6
           && !aimed.threats?.some(threat => threat.distance < 6)) {
         const [x, y, z] = hit.pos;
@@ -1455,7 +1603,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
 }
 
 function forageAttempts() {
-  return { drops: new Set(), hunts: new Map(), swims: [], fenceUsed: false };
+  return { drops: new Set(), plants: new Set(), hunts: new Map(), swims: [], fenceUsed: false };
 }
 
 async function openForageFence(action, player, animal, reason, attempts) {
@@ -1494,10 +1642,49 @@ async function openForageFence(action, player, animal, reason, attempts) {
   return true;
 }
 
+async function foragePlants(action, player, visited, rejectedSteps, attempted,
+  { stayNearby, keepCompanion, shelterEntrance, hayForFood }) {
+  if (player.dimension !== 'minecraft:overworld' || !safeCompanionWait(player)) return false;
+  const here = feet(player);
+  const width = shelterEntrance ? 2 * SHELTER_PROVISION_RADIUS + 1 : 25;
+  const volume = await action('get_blocks', { center: here, size: [width, 11, width], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const plants = volume.cells.filter(({ b, x, y, z }) => b === 'minecraft:sweet_berry_bush'
+    || (b === 'minecraft:melon' || hayForFood && b === HAY_BALE) && (x !== here[0] || z !== here[2] || y !== here[1] - 1))
+    .map(({ x, y, z, b }) => ({
+      block: b,
+      pos: [x, y, z], distance: Math.hypot(x + 0.5 - player.position.x, y - player.position.y, z + 0.5 - player.position.z),
+    }))
+    .filter(({ pos, distance }) => !attempted.has(String(pos)) && (shelterEntrance
+      ? Math.hypot(...pos.map((coordinate, axis) => coordinate - shelterEntrance[axis])) <= SHELTER_PROVISION_RADIUS
+      : distance <= (stayNearby ? 4 : 12)))
+    .sort((a, b) => a.distance - b.distance);
+  const plant = plants[0];
+  if (!plant) return false;
+  if (plant.distance > 4) {
+    visited.push(here);
+    const stayNear = shelterEntrance && { pos: shelterEntrance, distance: SHELTER_PROVISION_RADIUS };
+    if (await stepOut(action, player, visited, plant.pos, 'surface', rejectedSteps, undefined, undefined,
+      22, { volume, stayNear })) return true;
+    attempted.add(String(plant.pos));
+    return false;
+  }
+  attempted.add(String(plant.pos));
+  const canContinue = stayNearby ?? keepCompanion;
+  if (canContinue && !await canContinue()) return false;
+  await action('look', { at: plant.pos });
+  const aimed = await action('observe');
+  if (!safeCompanionWait(aimed) || String(aimed.crosshair?.pos) !== String(plant.pos)
+      || aimed.crosshair.block !== plant.block) return false;
+  if (plant.block === 'minecraft:sweet_berry_bush') return (await action('interact_block', { pos: plant.pos }))?.success === true;
+  return (await action('break_block', { pos: plant.pos, maxTicks: 45 }))?.broken === true;
+}
+
 async function seekExpeditionFood(action, player, visited, rejectedSteps, attempts, toward, sighting,
-  { stayNearby, keepCompanion } = {}) {
+  { stayNearby, keepCompanion, shelterEntrance, hayForFood } = {}) {
   const nearby = await action('get_entities', { radius: 32, max: 96 });
-  const mealDrops = nearby?.entities.filter(entity => DOG_FOOD.includes(entity.item?.id) && !attempts.drops.has(entity.id));
+  const mealDrops = nearby?.entities.filter(entity => !attempts.drops.has(entity.id)
+    && (DOG_FOOD.includes(entity.item?.id) || hayForFood && entity.item?.id === HAY_BALE));
   const heightGap = entity => entity.pos[1] - player.position.y;
   const drop = mealDrops?.find(entity => entity.distance < (stayNearby ? 6 : 12) && Math.abs(heightGap(entity)) < 3);
   if (drop) {
@@ -1521,6 +1708,8 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
       Math.hypot(...position.map((axis, index) => axis - entity.pos[index])) < 5))
     .sort((a, b) => a.distance - b.distance + 2 * (Math.abs(heightGap(a)) - Math.abs(heightGap(b))))[0];
   let animal = reachableAnimal(nearby?.entities);
+  if (!animal && !looseMeal && await foragePlants(action, player, visited, rejectedSteps, attempts.plants,
+    { stayNearby, keepCompanion, shelterEntrance, hayForFood })) return;
   if (!stayNearby && !looseMeal && !animal && (sighting || visited.length % 4 === 0)) {
     const scouting = await action('get_entities', { radius: 64, max: 128 });
     animal = reachableAnimal(scouting?.entities);
@@ -1726,6 +1915,12 @@ async function safeRoutineMealDelay(action, player, companionUuid, { radius = 6,
     && dog.distance <= radius && Math.abs(dog.pos[1] - player.position.y) <= 3));
 }
 
+export function quarryMealNeedsCamp(owner, dog, { fieldWork = false } = {}) {
+  if (owner.health < 14 || !(dog?.health >= 9)) return true;
+  const safeField = fieldWork && safeCompanionWait(owner) && dog.distance <= 6 && !dog.recentlyHurt;
+  return owner.timeOfDay >= 10_500 && !safeField;
+}
+
 export async function prepareQuarryCareMeal(action, companionForage, alreadyFed, campBed) {
   if (dogMealCount(await action('get_inventory')) > 0) return;
   const { companionUuid } = companionForage;
@@ -1736,7 +1931,12 @@ export async function prepareQuarryCareMeal(action, companionForage, alreadyFed,
   }
   if (await forageExpeditionMeal(action, companionForage)) return;
   if (alreadyFed) {
-    const player = await action('observe');
+    let player = await action('observe');
+    if (player?.onGround === false && !player.inWater && !player.onFire && player.health >= 14) {
+      // The final dry-route step can report a player still in the air.
+      await setTimeout(250);
+      player = await action('observe');
+    }
     if (player?.health >= 14 && Number.isInteger(player.gameTime)
         && await safeRoutineMealDelay(action, player, companionUuid)) return player.gameTime + 600;
     if (campBed && player?.health >= 14 && player.dimension === 'minecraft:overworld'
@@ -1761,13 +1961,16 @@ export async function joinCompanionOnForagingFooting(action, player, dog, { maxD
 
   const volume = await action('get_blocks', { center: here, size: [9, 9, 9], format: 'json' });
   if (!volume || volume.stats?.unloadedChunks) return false;
-  const dogFooting = [x, height, z];
-  if (maxDrop === 3 && height === here[1] - 3 && player.health >= 14
-      && Math.abs(x - here[0]) + Math.abs(z - here[2]) === 1
-      && quarryLandingIsClear(volume.cells, dogFooting)
-      && !volume.cells.some(cell => cell.x === x && cell.z === z && cell.y >= height + 2
-        && cell.y <= here[1] + 1 && !/:(?:air|cave_air|void_air)$/.test(cell.b))) {
-    return reachQuarryLanding(action, dogFooting, 3);
+  if (maxDrop === 3 && height === here[1] - 3 && player.health >= 14) {
+    const distanceFromDog = ([lx, , lz]) => Math.hypot(lx + 0.5 - dog.pos[0], lz + 0.5 - dog.pos[2]);
+    const ledges = [[-1, 0], [1, 0], [0, -1], [0, 1]]
+      .map(([dx, dz]) => [here[0] + dx, height, here[2] + dz])
+      .filter(landing => distanceFromDog(landing) <= 2.5)
+      .sort((a, b) => distanceFromDog(a) - distanceFromDog(b));
+    const open = ledges.find(landing => quarryLandingIsClear(volume.cells, landing)
+      && !volume.cells.some(cell => cell.x === landing[0] && cell.z === landing[2]
+        && cell.y >= height + 2 && cell.y <= here[1] + 1 && !/:(?:air|cave_air|void_air)$/.test(cell.b)));
+    if (open) return reachQuarryLanding(action, open, 3);
   }
   const landings = volume.cells.filter(block => block.y === landingHeight - 1
     && Math.hypot(block.x - x, block.z - z) <= 2 && hasDrySupport(block.b))
@@ -1835,12 +2038,41 @@ export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
   return { table, bed: bedPos };
 }
 
+async function forageBesideShelter(action, craft, { entrance, table }) {
+  const visited = [];
+  const rejected = new Set();
+  const attempts = forageAttempts();
+  const canForage = player => safeCompanionWait(player) && player.timeOfDay < 10_500
+    && Math.hypot(...feet(player).map((coordinate, axis) => coordinate - entrance[axis])) <= SHELTER_PROVISION_RADIUS;
+  for (let step = 0; step < 8; step++) {
+    const stock = await action('get_inventory');
+    if (dogMealCount(stock) >= 2) return;
+    if (table && count(stock, HAY_BALE)) {
+      if (await reachQuarryWorkbench(action, entrance, table)
+          && (await action('interact_block', { pos: table }))?.screenOpened === 'CraftingScreen') {
+        try {
+          await craft('minecraft:wheat', 9);
+          await craft(BREAD, 3);
+        } finally {
+          await action('stop', { closeScreen: true });
+        }
+      }
+      return;
+    }
+    const player = await action('observe');
+    if (!canForage(player) || await seekExpeditionFood(action, player, visited, rejected, attempts, undefined, undefined,
+      { stayNearby: async () => canForage(await action('observe')), shelterEntrance: entrance,
+        hayForFood: Boolean(table) }) === false) return;
+  }
+}
+
 export async function prepareShelteredCamp(action, craft, camp, { reportScouting } = {}) {
   const player = await action('observe');
   if (!player?.onGround || player.inWater || player.dead || player.health < 14 || player.timeOfDay >= 9000
       || player.threats?.some(threat => threat.distance <= 8)) return;
   const stock = await action('get_inventory');
   const needFood = dogMealCount(stock) < 2;
+  const forageFirst = needFood && player.food <= 10;
   const canMakeStoneKit = (!count(stock, STONE_PICKAXE) || !count(stock, FURNACE)) && count(stock, PICKAXE)
     && (camp.table || count(stock, 'minecraft:crafting_table'));
   if (!needFood && !canMakeStoneKit) return;
@@ -1849,18 +2081,16 @@ export async function prepareShelteredCamp(action, craft, camp, { reportScouting
   if (!await leaveShelter(action, camp)) return;
   try {
     await reportScouting?.('Use daylight to collect food and stone near the shelter.');
-    if (needFood) {
-      const nearby = await action('get_entities', { radius: 9, max: 48 });
-      const food = nearby?.entities.find(entity => (BACKUP_MEAT[entity.type] || entity.type === 'minecraft:sheep')
-        && entity.distance <= 5 && Math.abs(entity.pos[1] - entrance[1]) <= 2);
-      if (food) await hunt(action, food, item => item === (BACKUP_MEAT[food.type] ?? MUTTON));
-    }
     if (canMakeStoneKit) {
       camp.table ??= await placeBeside(action, 'minecraft:crafting_table', {
         avoidColumns: [bed, door, entrance, inside], required: false,
       });
-      if (camp.table) await earnStoneKit(action, craft, camp, { beforeNight: true, surfaceOnly: true, returnPoint: entrance });
     }
+    if (forageFirst) await forageBesideShelter(action, craft, camp);
+    if (canMakeStoneKit && camp.table) {
+      await earnStoneKit(action, craft, camp, { beforeNight: true, surfaceOnly: true, returnPoint: entrance });
+    }
+    if (needFood && !forageFirst) await forageBesideShelter(action, craft, camp);
   } finally {
     const visited = [];
     const rejected = new Set();
@@ -2143,7 +2373,56 @@ async function collectMineDrop(action, item, bed, protectedGround) {
   await approach();
 }
 
-export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set()) {
+export async function recycleGravelForFlint(action, stock, avoidColumns) {
+  const gravel = 'minecraft:gravel';
+  const flint = 'minecraft:flint';
+  const placed = await placeBeside(action, gravel, { avoidColumns, required: false });
+  if (!placed) return false;
+  let result = await breakVisible(action, placed);
+  if (!result) {
+    const player = await action('observe');
+    if (!player?.onGround || player.inWater || player.onFire || player.health < 14
+        || player.threats?.some(threat => threat.distance <= 12)) return false;
+    // Opposite banks can hide the center underneath an exposed top face.
+    const [x, y, z] = placed;
+    const dx = x + 0.5 - player.position.x;
+    const dz = z + 0.5 - player.position.z;
+    const dy = y + 0.97 - player.position.y - 1.62;
+    result = await breakVisible(action, placed, { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
+      pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI });
+  }
+  if (!result?.broken) return false;
+  await setTimeout(175);
+  const { entities } = await action('get_entities', { type: 'item', radius: 6 });
+  for (const drop of entities) {
+    if ([gravel, flint].includes(drop.item?.id)
+        && drop.pos?.every((value, axis) => Math.abs(value - placed[axis] - 0.5) <= 1.5)) {
+      await collectMineDrop(action, drop);
+    }
+  }
+  await setTimeout(125);
+  const after = await action('get_inventory');
+  return count(after, flint) > count(stock, flint) || count(after, gravel) >= count(stock, gravel);
+}
+
+async function uncoverObservedStone(action, player, bed, volume, stone, hit, protectedGround) {
+  if (!safeCompanionWait(player) || volume.stats?.unloadedChunks || !hit?.pos
+      || !/^minecraft:(?:dirt|grass_block|dirt_path|coarse_dirt|podzol)$/.test(hit.block ?? '')) return false;
+  const [x, y, z] = hit.pos;
+  const [px, py, pz] = feet(player);
+  if (x !== stone[0] || z !== stone[2] || y <= stone[1] || y > stone[1] + 2 || y < py - 1
+      || (x === px && z === pz) || protectedGround.has(String(hit.pos))
+      || (y <= bed[1] && Math.max(Math.abs(x - bed[0]), Math.abs(z - bed[2])) <= 2)) return false;
+  if (volume.cells.some(cell => Math.abs(cell.y - y) <= 2 && Math.max(Math.abs(cell.x - x), Math.abs(cell.z - z)) <= 1
+      && /^minecraft:(?:water|lava|powder_snow|sand|red_sand|gravel)$/.test(cell.b))) return false;
+  const nearby = await action('get_entities', { type: DOG, radius: 6 });
+  if (!nearby?.entities || nearby.entities.some(dog => Math.floor(dog.pos[0]) === x && Math.floor(dog.pos[2]) === z
+      && Math.abs(Math.floor(dog.pos[1]) - y) <= 2)) return false;
+  return (await breakVisible(action, hit.pos))?.broken === true;
+}
+
+export async function mineVisible(action, bed, alreadyMined, wanted, drops, protectedGround = new Set(),
+  { uncoverShallowStone = false } = {}) {
   const player = await action('observe');
   assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'The quarry became unsafe for the player');
   const [px, py, pz] = feet(player);
@@ -2158,13 +2437,13 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
         || fire.some(pool => Math.abs(pool.y - y) <= 1
           && Math.max(Math.abs(pool.x - x), Math.abs(pool.z - z)) <= 1)) return [];
     const reach = Math.hypot(x + 0.5 - player.position.x, y + 0.5 - player.position.y - 1.62, z + 0.5 - player.position.z);
-    return reach <= 4.15 ? [{ pos, reach }] : [];
+    return reach <= 4.15 ? [{ pos, reach, block: b }] : [];
   }).sort((a, b) => a.reach - b.reach);
   if (!targets.length) return false;
   const safeOre = new Set(targets.map(({ pos }) => String(pos)));
   const sumDrops = stock => [...drops].reduce((total, item) => total + count(stock, item), 0);
   const before = sumDrops(await action('get_inventory'));
-  for (const { pos } of targets.slice(0, 12)) {
+  for (const { pos, block } of targets.slice(0, 12)) {
     const [x, y, z] = pos;
     const supportAbove = `${x},${y + 1},${z}`;
     const hit = await aimAtBlock(action, { at: pos });
@@ -2186,6 +2465,12 @@ export async function mineVisible(action, bed, alreadyMined, wanted, drops, prot
         result = await breakVisible(action, pos, { yaw: Math.atan2(-dx, dz) * 180 / Math.PI,
           pitch: -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI });
       }
+    }
+    if (!result && uncoverShallowStone && block === 'minecraft:stone'
+        && await uncoverObservedStone(action, player, bed, volume, pos, hit, protectedGround)) {
+      minedAt = pos;
+      result = await breakVisible(action, pos);
+      if (!result) return false; // Re-survey before cutting a second cover block.
     }
     if (/took damage from (?:lava|.*fire)/i.test(result?.reason ?? '')) {
       await moveAwayFromFire(action, fire);
@@ -2269,10 +2554,14 @@ export async function descendQuarry(action, player, bed, stairs, protectedGround
   }
   if (!player?.onGround || player.dead || player.inWater || player.health < 8) return 'unavailable';
   const start = feet(player);
-  const { cells } = await action('get_blocks', { center: start, size: [7, route?.masonry ? 9 : 7, 7], format: 'json' });
+  const size = route?.preferIron ? [11, 9, 11] : [7, route?.masonry ? 9 : 7, 7];
+  const volume = await action('get_blocks', { center: start, size, format: 'json' });
+  if (!volume?.cells) return 'unavailable';
+  const { cells } = volume;
   if (!route?.masonry && !cells.some(({ x, y, z, b }) =>
     x === start[0] && y === start[1] - 1 && z === start[2] && hasDrySupport(b))) return 'unavailable';
-  const step = quarryStep(cells, start, bed, stairs, { ...route, protectedGround });
+  const step = quarryStep(cells, start, bed, stairs,
+    { ...route, protectedGround, preferIron: route?.preferIron && !volume.stats?.unloadedChunks });
   if (!step) return 'unavailable';
   route?.rejected?.add(String(step.landing));
   const [tx, ty, tz] = step.landing;
@@ -2754,11 +3043,17 @@ export async function waitForDaylightRecovery(action, bed, report, {
   const rejected = new Set();
   let nextShelter = 0;
   let nextSleep = 0;
-  // The Mac client can advance the integrated server at about ten ticks per
-  // second under load. Allow a whole night at that rate when there is no bed.
-  for (let check = 0; check < 500; check++) {
+  let nightDeadline;
+  let lastTick = -Infinity;
+  let lastAdvanceAt = performance.now();
+  for (;;) {
     let player = await action('observe');
     assert.ok(player?.inWorld && !player.dead, 'The player did not survive the night before the reunion');
+    if (player.screen === 'PauseScreen' && player.gameTime === lastTick) {
+      await action('stop', { closeScreen: true });
+      player = await action('observe');
+      assert.ok(player?.inWorld && !player.dead, 'The player did not survive the night before the reunion');
+    }
     if (player.inWater) {
       assert.ok(await swimToDryGround(action, player, false, bed), 'Could not reach a dry bank while waiting for daylight');
       continue;
@@ -2771,6 +3066,18 @@ export async function waitForDaylightRecovery(action, bed, report, {
       if (player.inWater) continue;
     }
     if (player.timeOfDay < 12_000 || await resumeEarly?.(player)) return;
+    assert.ok(Number.isFinite(player.gameTime) && Number.isFinite(player.timeOfDay),
+      'The player has no readable Overworld clock for the daylight wait');
+    // Brief evasions can produce many more observations than a quiet wait.
+    // Budget the rest of the night in world ticks, with a separate stall limit.
+    nightDeadline ??= player.gameTime + 24_000 - player.timeOfDay + 400;
+    if (player.gameTime > lastTick) {
+      lastTick = player.gameTime;
+      lastAdvanceAt = performance.now();
+    }
+    if (player.gameTime >= nightDeadline || performance.now() - lastAdvanceAt > 60_000) {
+      throw new Error('Could not reach daylight safely before the reunion');
+    }
     if (foragingCompanion) {
       const nearby = await action('get_entities', { type: DOG, radius: 32 });
       const dog = nearby?.entities.find(entity => entity.uuid === foragingCompanion);
@@ -2798,7 +3105,6 @@ export async function waitForDaylightRecovery(action, bed, report, {
     action.reportStationary?.('daylight', player.gameTime);
     await setTimeout(2_500);
   }
-  throw new Error('Could not reach daylight safely before the reunion');
 }
 
 export async function shelterUnderRangedFire(action, player, { report, waitThroughNight = false } = {}) {
@@ -2947,7 +3253,8 @@ async function extendDryCausewayTowardSwimmer(action, shore, dog) {
   return Boolean(advanced?.arrived);
 }
 
-export async function regroupExpeditionCompanion(action, uuid, lastPosition, trail = [], { quarryTrail = [] } = {}) {
+export async function regroupExpeditionCompanion(action, uuid, lastPosition, trail = [],
+    { quarryTrail = [], waitForBank = false, reachRetreatedDog = false } = {}) {
   const distanceFrom = (first, second) => Math.hypot(...first.map((value, axis) => value - second[axis]));
   const findDog = async () => (await action('get_entities', { type: DOG, radius: 128 }))?.entities
     .find(entity => entity.uuid === uuid && entity.health > 0);
@@ -2964,6 +3271,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let triedRest = false;
   let triedRecallFood = false;
   let lastCompanionFooting;
+  let swimmingDuringRegroup = false;
   const shoreWaits = [];
   let causewaySteps = 0;
   let nightRetreats = 0;
@@ -2985,7 +3293,8 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       resumeEarly: async current => {
         const seen = await findDog();
         return !seen || seen.health < 9 || seen.recentlyHurt
-          || (seen.distance <= 6 && Math.abs(seen.pos[1] - current.position.y) <= 3);
+          || (seen.distance <= 6 && Math.abs(seen.pos[1] - current.position.y) <= 3
+            && (!waitForBank || await companionWaterAtFeet(action, seen.pos) === false));
       },
     });
     blocked = 0;
@@ -3003,8 +3312,15 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
         'Could not reach a dry bank before regrouping with Mushroom');
       continue;
     }
-    if (dog?.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3) return dog;
-    if (!triedRecallFood && player.dimension === 'minecraft:overworld' && safeCompanionWait(player)
+    const close = dog?.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3;
+    const nearbyFooting = waitForBank && close ? await companionWaterAtFeet(action, dog.pos) : undefined;
+    if (nearbyFooting === true) swimmingDuringRegroup = true;
+    // A dog taking cover can remain there when visibly nearby. Get within his
+    // native release range once the owner and the original dog are safe.
+    const confirmRetreat = reachRetreatedDog && !dog?.sitting && !dog?.recentlyHurt && safeCompanionWait(player);
+    if (close && (!swimmingDuringRegroup || nearbyFooting === false)
+        && (!confirmRetreat || dog.distance <= 1.8 && Math.abs(dog.pos[1] - player.position.y) <= 1)) return dog;
+    if (!triedRecallFood && nearbyFooting !== true && player.dimension === 'minecraft:overworld' && safeCompanionWait(player)
         && dog?.health >= 9 && !dog.recentlyHurt && dog.distance <= 14
         && Math.abs(dog.pos[1] - player.position.y) <= 4) {
       triedRecallFood = true;
@@ -3031,9 +3347,10 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
         && distanceFrom(previousBank, dog.pos) - distanceFrom(stance, dog.pos) >= (stance[1] < previousBank[1] ? 1 : 2);
       const footing = `${dog.pos.map(Math.floor)}:${shoreWaits.length}`;
       if ((!previousBank || improvedBank) && footing !== lastCompanionFooting) {
-        const swimming = await companionWaterAtFeet(action, dog.pos);
+        const swimming = nearbyFooting ?? await companionWaterAtFeet(action, dog.pos);
         if (swimming !== undefined) lastCompanionFooting = footing;
         if (swimming) {
+          swimmingDuringRegroup ||= waitForBank;
           shoreWaits.push(stance);
           console.log(JSON.stringify({ at: new Date().toISOString(), action: 'regroup_wait_for_bank',
             dog: uuid, position: dog.pos, health: dog.health, owner: stance }));
@@ -3196,21 +3513,26 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
       const ravineAscent = lateral >= 16 && lateral <= 40 && rise >= 6 && rise <= 22;
       const ledgeDrop = here[1] - dogTile[1];
       const localRouteFailed = blocked >= 2 || scoutingDetour(visited);
-      const lowerLedgeDetour = player.dimension === 'minecraft:overworld' && lateral >= 5 && lateral <= 16
-        && ledgeDrop >= 2 && ledgeDrop <= 12 && localRouteFailed;
+      const lowerLedgeDetour = player.dimension === 'minecraft:overworld' && lateral <= 24
+        && ledgeDrop >= 2 && ledgeDrop <= 18 && localRouteFailed;
       const levelDetour = player.dimension === 'minecraft:overworld' && lateral >= 7 && lateral <= 36
         && Math.abs(rise) < 2 && localRouteFailed;
       if (wideSurvey === undefined && (ravineAscent || lowerLedgeDetour || levelDetour)) {
         const center = here.map((coordinate, axis) => Math.floor((coordinate + dogTile[axis]) / 2));
         const size = here.map((coordinate, axis) => Math.min(axis === 1 ? 35 : 63,
-          Math.abs(coordinate - dogTile[axis]) + (axis === 1 ? 13 : 37)));
+          Math.abs(coordinate - dogTile[axis]) + (axis === 1 ? 21 : 37)));
         const observed = await action('get_blocks', { center, size, format: 'json' });
-        wideSurvey = observed?.cells?.length && !observed.stats?.unloadedChunks
-          ? { volume: observed, nearDog: levelDetour } : false;
+        if (observed?.cells?.length && !observed.stats?.unloadedChunks) {
+          const isolatedLowerTile = lowerLedgeDetour && !dryWaypoint(observed.cells, here, [], dog.pos,
+            'surface', new Set(), undefined, [dogTile], { longDryRoute: true, survey: observed });
+          wideSurvey = { volume: observed, nearDog: levelDetour || isolatedLowerTile };
+        } else {
+          wideSurvey = false;
+        }
       }
       if (wideSurvey && surveyedSteps.size < 96 && !surveyedSteps.has(String(here))) {
         surveyedSteps.add(String(here));
-        // The dog can be swimming. Reach dry ground within recall range rather than his water tile.
+        // The dog's block can be isolated or wet even when a nearby stance is reachable.
         const landings = wideSurvey.nearDog ? wideSurvey.volume.cells.filter(({ x, y, z, b }) =>
           hasDrySupport(b) && Math.abs(y + 1 - dog.pos[1]) <= 3
           && distanceFrom([x + 0.5, y + 1, z + 0.5], dog.pos) <= 5.5)
@@ -3233,6 +3555,15 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     const uphill = rise >= 2 && (nearby || belowDog);
     const ground = uphill ? 'uphill' : waypointIndex >= 0 || nearby ? 'elevation' : 'surface';
     visited.push(here);
+    const foothold = { anchor: target, rejectedClimbs, allowCeiling: true, protectedDog: dog?.pos };
+    // Arriving at flat waypoints can consume the entire budget below a ledge.
+    // Cut a supported step when this short loop has gained no height.
+    if (belowDog && !pacedApproach && !player.onFire && scoutingDetour(visited)
+        && visited.slice(-8).every(point => point[1] === here[1])
+        && await cutScoutingFoothold(action, player, foothold)) {
+      blocked = 0;
+      continue;
+    }
     const volume = await action('get_blocks', { center: here, size: [23, 15, 23], format: 'json' });
     let walked = volume && await stepOut(action, player, visited, target, ground, rejected, undefined, undefined,
       pacedApproach ? 12 : 90, { volume });
@@ -3244,7 +3575,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     // The foothold below the companion must stay intact while cutting a way up.
     const stopped = !walked && uphill && !pacedApproach ? await action('observe') : undefined;
     const cut = stopped?.inWorld && !stopped.dead && lastPosition[1] - Math.floor(stopped.position.y) >= 4
-      && await cutScoutingFoothold(action, stopped, { anchor: target, rejectedClimbs, allowCeiling: true });
+      && await cutScoutingFoothold(action, stopped, foothold);
     blocked = walked || cut ? 0 : blocked + 1;
     // Successful steps can still loop on the same bank without getting any closer.
     if ((blocked >= 2 || (walked && scoutingDetour(visited))) && dog
@@ -3398,9 +3729,15 @@ export function usableQuarryPickaxe(inventory) {
     .find(Boolean);
 }
 
+export function usablePortalPickaxe(inventory) {
+  // Leave enough durability to remove a stone mold and mine on the approach.
+  return inventory.slots.find(stack => /:(?:stone|iron|diamond|netherite)_pickaxe$/.test(stack.id)
+    && durability(stack) >= 40);
+}
+
 export async function earnStoneKit(action, craft, { table, bed },
     { beforeNight = false, surfaceOnly = false, returnPoint = bed, chooseWork, chooseEscape, waitForCoaching,
-      forIron = false } = {}) {
+      forIron = false, reportScouting } = {}) {
   const needsPickaxe = inventory => forIron ? !usableQuarryPickaxe(inventory) : !count(inventory, STONE_PICKAXE);
   const cobblestoneNeeded = inventory => (needsPickaxe(inventory) ? 3 : 0) + (count(inventory, FURNACE) ? 0 : 8);
   const initial = await action('get_inventory');
@@ -3412,6 +3749,7 @@ export async function earnStoneKit(action, craft, { table, bed },
   const drops = new Set([COBBLESTONE]);
   const stairs = [];
   const protectedGround = new Set();
+  const rejectedClimbs = new Set();
   let missedStone = 0;
   let abandonedQuarries = 0;
   let nextSleepCheck = 0;
@@ -3443,7 +3781,7 @@ export async function earnStoneKit(action, craft, { table, bed },
     if (inventory.mainHand?.id !== miningPick.id || durability(inventory.mainHand) <= (miningPick.id === PICKAXE ? 5 : 8)) {
       await hold(action, miningPick.id);
     }
-    if (await mineVisible(action, bed, mined, ore, drops, protectedGround)) {
+    if (await mineVisible(action, bed, mined, ore, drops, protectedGround, { uncoverShallowStone: true })) {
       missedStone = 0;
       continue;
     }
@@ -3467,6 +3805,10 @@ export async function earnStoneKit(action, craft, { table, bed },
     }
     const scout = await action('observe');
     const position = feet(scout);
+    // A backed-up ledge can keep offering an apparently successful walk
+    // without bringing any rock into reach. Reuse the surveyed stair exit.
+    if (!stairs.length && missedStone > 8 && missedStone % 8 === 1 && scoutingDetour(visited)
+        && await escapeScoutingLedge(action, scout, rejectedClimbs, { bed, table, protectedGround })) continue;
     const distance = Math.hypot(position[0] - table[0], position[2] - table[2]);
     visited.push(position);
     const returnToCamp = distance > (beforeNight ? 9 : 40);
@@ -3493,10 +3835,23 @@ export async function earnStoneKit(action, craft, { table, bed },
     await ensurePlanks(action, craft, 2);
     await craft('minecraft:stick', 4);
   }
-  await openCampTable(action, table, visited);
+  let fieldTable;
+  let nearbyTable;
+  const player = await action('observe');
+  if (!beforeNight && safeCompanionWait(player)) {
+    const here = feet(player);
+    if (Math.hypot(...here.map((axis, index) => axis - table[index])) > 8) {
+      nearbyTable = await openNearbyExpeditionTable(action);
+      if (!nearbyTable && await packQuarryCraftingKit(action, craft, { camp: here })) {
+        fieldTable = await placeBeside(action, 'minecraft:crafting_table', { required: false });
+      }
+    }
+  }
+  if (!nearbyTable) await openCampTable(action, fieldTable ?? table, visited);
   if (makePickaxe) await craft(STONE_PICKAXE, 1);
   if (!furnace) await craft(FURNACE, 1);
   await action('stop', { closeScreen: true });
+  if (fieldTable || nearbyTable) await reportScouting?.('Crafted the stone kit on safe ground near the quarry.');
   if (beforeNight) await action('go_to', { pos: returnPoint, stopDistance: 1.6, maxTicks: 55 });
 }
 
@@ -3695,7 +4050,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       }
     }
     if (!stairs.length && policy.campCompanionCanWait && await craftCampIronPickaxe(
-      action, craft, { bed, table }, player, inventory, policy.campCompanionCanWait, visited,
+      action, craft, { bed, table }, player, inventory, policy.campCompanionCanWait, visited, policy,
     )) {
       await policy.reportScouting?.('Crafted an iron pickaxe at camp from the ore we brought back.');
       plan = ironKitPlan(await action('get_inventory'), policy);
@@ -3704,7 +4059,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       continue;
     }
     if (!stairs.length && policy.fillCampBucket && await craftCampIronBucket(
-      action, craft, { bed, table }, player, inventory, policy.campCompanionCanWait, visited,
+      action, craft, { bed, table }, player, inventory, policy.campCompanionCanWait, visited, policy,
     )) {
       await policy.fillCampBucket();
       plan = ironKitPlan(await action('get_inventory'), policy);
@@ -3921,7 +4276,8 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
       }
       if (opening) await policy.stationCompanionAtQuarry?.(here);
       const descent = await descendQuarry(action, player, bed, stairs, protectedGround,
-        { level: branchAtIronLevel, waterBypass: stairs.length > 0 && !atIronLevel });
+        { level: branchAtIronLevel, waterBypass: !opening && !atIronLevel,
+          preferIron: !opening && count(inventory, RAW_IRON) < requiredOre });
       if (Array.isArray(descent)) {
         if (opening) await policy.reportScouting?.('Started a supported staircase after scouting for exposed iron.');
         if (branchAtIronLevel && branchSteps === 0) {
@@ -4018,33 +4374,42 @@ async function craftCampIronItem(action, craft, { bed, table }, player, inventor
   return true;
 }
 
-export async function craftCampIronPickaxe(action, craft, camp, player, inventory, companionCanWait, visited = []) {
-  if (!count(inventory, SHIELD) || count(inventory, IRON_PICKAXE) || count(inventory, 'minecraft:stick') < 2) return false;
+function hasIronPreparationPickaxe(inventory, { deferIronPickaxe = false } = {}) {
+  return count(inventory, IRON_PICKAXE) > 0 || Boolean(deferIronPickaxe && usablePortalPickaxe(inventory));
+}
+
+export async function craftCampIronPickaxe(action, craft, camp, player, inventory, companionCanWait, visited = [],
+    policy) {
+  if (!count(inventory, SHIELD) || hasIronPreparationPickaxe(inventory, policy)
+      || count(inventory, 'minecraft:stick') < 2) return false;
   return craftCampIronItem(action, craft, camp, player, inventory, companionCanWait, visited, IRON_PICKAXE);
 }
 
-export async function craftCampIronBucket(action, craft, camp, player, inventory, companionCanWait, visited = []) {
-  if (!count(inventory, SHIELD) || !count(inventory, IRON_PICKAXE)
+export async function craftCampIronBucket(action, craft, camp, player, inventory, companionCanWait, visited = [],
+    policy) {
+  if (!count(inventory, SHIELD) || !hasIronPreparationPickaxe(inventory, policy)
       || count(inventory, 'minecraft:bucket') || count(inventory, 'minecraft:water_bucket')) return false;
   return craftCampIronItem(action, craft, camp, player, inventory, companionCanWait, visited, 'minecraft:bucket');
 }
 
-export function ironOreAlreadyEarned(inventory, { reserveIgnitionIron = false } = {}) {
+export function ironOreAlreadyEarned(inventory, policy = {}) {
   if (!inventory?.slots) return false;
   const buckets = count(inventory, 'minecraft:bucket') + count(inventory, 'minecraft:water_bucket');
-  const hasIgnition = !reserveIgnitionIron
+  const hasIgnition = !policy.reserveIgnitionIron
     || count(inventory, 'minecraft:flint_and_steel') > 0
     || count(inventory, 'minecraft:fire_charge') > 0
     || count(inventory, IRON_INGOT) > 0;
-  return count(inventory, IRON_PICKAXE) > 0 && count(inventory, SHIELD) > 0 && buckets >= 1 && hasIgnition;
+  return hasIronPreparationPickaxe(inventory, policy) && count(inventory, SHIELD) > 0 && buckets >= 1 && hasIgnition;
 }
 
-function ironKitPlan(inventory, { reserveIgnitionIron, makeExpeditionSword, endBuckets }) {
+function ironKitPlan(inventory, policy) {
+  const { reserveIgnitionIron, makeExpeditionSword, endBuckets } = policy;
   const buckets = count(inventory, 'minecraft:bucket') + count(inventory, 'minecraft:water_bucket');
   const missingBuckets = Math.max(0, (endBuckets ? 2 : 1) - buckets);
   const recipes = IRON_RECIPES.flatMap(recipe => {
     const [item] = recipe;
     if (item === 'minecraft:bucket') return Array.from({ length: missingBuckets }, () => recipe);
+    if (item === IRON_PICKAXE && hasIronPreparationPickaxe(inventory, policy)) return [];
     return endBuckets || count(inventory, item) ? [] : [recipe];
   });
   const needsIgnitionIngot = reserveIgnitionIron && !count(inventory, 'minecraft:flint_and_steel')

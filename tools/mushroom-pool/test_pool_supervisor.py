@@ -140,7 +140,8 @@ class PoolSupervisorTest(unittest.TestCase):
             self.assertIsNone(pool.launch_priority_checkpoint(
                 requested, "2116ec8", [newer], ledger, 29501, host="mac"))
             self.assertEqual(pool.launch_priority_checkpoint(
-                requested, "2116ec8", [old, newer], ledger, 29502, host="mac"), {**launch, "milestone": "iron-pickaxe"})
+                requested, "2116ec8", [old, newer], ledger, 29502, host="mac"),
+                {**launch, "milestone": "iron-pickaxe"})
             self.assertIsNone(pool.launch_priority_checkpoint(
                 requested, "2116ec8", [old, newer], pool.load_ledger(), 29503, host="mac"))
             spawn.assert_called_once_with("2116ec8", "rules", 29502, "11",
@@ -211,6 +212,25 @@ class PoolSupervisorTest(unittest.TestCase):
         chosen_mid, _ = pool.select_frontier_checkpoint([shoreline, runner_up, mid_iron], ledger, 3, "rev1",
                                                         tier="mid")
         self.assertEqual(chosen_mid["dir"], "iron-home-save")
+
+    def test_iron_home_replay_cap_is_per_lineage_and_revision(self):
+        checkpoint = {"dog": "original", "phase": "iron", "firstIronHome": True,
+                      "dir": "iron-home-save", "mtime": 1}
+        newer_save = {**checkpoint, "dir": "newer-iron-home-save", "mtime": 2}
+        another_lineage = {**checkpoint, "dog": "other"}
+        ledger = {}
+
+        chosen, count = pool.select_frontier_checkpoint([checkpoint], ledger, 3, "rev1", tier="mid")
+        self.assertEqual((chosen["dir"], count), ("iron-home-save", 0))
+        chosen, count = pool.select_frontier_checkpoint([newer_save], ledger, 3, "rev1", tier="mid")
+        self.assertEqual((chosen["dir"], count), ("newer-iron-home-save", 1))
+        self.assertEqual(pool.select_frontier_checkpoint([newer_save], ledger, 3, "rev1", tier="mid"),
+                         (None, 0))
+        chosen, count = pool.select_frontier_checkpoint([newer_save, another_lineage], ledger, 3, "rev1",
+                                                        tier="mid")
+        self.assertEqual((chosen["dog"], count), ("other", 0))
+        chosen, count = pool.select_frontier_checkpoint([newer_save], ledger, 3, "rev2", tier="mid")
+        self.assertEqual((chosen["dir"], count), ("newer-iron-home-save", 0))
 
     def test_refresh_windows_checkpoint_includes_quest_projection_script(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -284,6 +304,34 @@ class PoolSupervisorTest(unittest.TestCase):
             pool.harvest_windows_rewind_memory(ledger, win_outcomes)
             self.assertEqual(ledger["checkpoint_memory"]["win-dog:filled-bucket"]["non_advancing_runs"], 1)
             self.assertEqual(pool.shared_failed_zones(ledger, "win-dog:filled-bucket"), [[12, 64, -30]])
+
+    def test_superseded_pickaxe_never_outranks_same_dogs_filled_bucket_and_offsets_do_not_overlap(self):
+        older_pickaxe = {"dog": "lead-dog", "phase": "iron", "earnedIronPickaxe": True,
+                         "dir": "old-pickaxe", "mtime": 1}
+        current_bucket = {"dog": "lead-dog", "phase": "iron", "earnedIronPickaxe": True, "hasWaterBucket": True,
+                          "dir": "lead-bucket", "mtime": 2}
+        ledger = {}
+        pool.record_checkpoint_memory(ledger, "lead-dog:filled-bucket", non_advancing_runs=11)
+        chosen1, offset1 = pool.select_frontier_checkpoint([older_pickaxe, current_bucket], ledger, 3, "rev1",
+                                                           tier="frontier")
+        chosen2, offset2 = pool.select_frontier_checkpoint([older_pickaxe, current_bucket], ledger, 3, "rev1",
+                                                           tier="frontier")
+        self.assertEqual(chosen1["dir"], "lead-bucket")
+        self.assertEqual(chosen2["dir"], "lead-bucket")
+        self.assertEqual((offset1, offset2), (0, 1))
+
+    def test_frontier_sync_candidates_include_unseen_lineages_at_equal_top_rank(self):
+        mac = [{"name": "cp-a", "dog": "dog-a", "phase": "iron", "earnedIronPickaxe": True,
+                "hasWaterBucket": True, "dir": "/mac/cp-a", "mtime": 10}]
+        win = [
+            {"name": "cp-a", "dog": "dog-a", "phase": "iron", "earnedIronPickaxe": True,
+             "hasWaterBucket": True, "dir": "C:\\win\\cp-a", "mtime": 10},
+            {"name": "cp-b", "dog": "dog-b", "phase": "iron", "earnedIronPickaxe": True,
+             "hasWaterBucket": True, "dir": "C:\\win\\cp-b", "mtime": 20},
+        ]
+        win_to_mac, mac_to_win = pool.frontier_sync_candidates(win, mac)
+        self.assertEqual([c["dog"] for c in win_to_mac], ["dog-b"])
+        self.assertEqual(mac_to_win, [])
 
 
 if __name__ == "__main__":

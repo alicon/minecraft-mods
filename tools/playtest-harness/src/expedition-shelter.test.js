@@ -21,6 +21,40 @@ test('a sheltered bed needs a complete bed, overhead cover and a supported doorw
   assert.equal(shelteredBed(house.filter(c => !(c.x === 0 && c.y === 63)), bed), undefined);
 });
 
+test('a savanna village house accepts full acacia wood below its bed and doorway', async () => {
+  const { shelteredBed } = await import('./expedition-shelter.mjs');
+  const bed = [-2, 107, 33];
+  const door = [-1, 107, 35];
+  const inside = [-1, 107, 34];
+  const entrance = [-1, 107, 36];
+  const house = [
+    cell(-2, 106, 33, 'acacia_wood'), cell(-1, 106, 34, 'acacia_wood'),
+    cell(-1, 106, 35, 'acacia_wood'), cell(-1, 106, 36, 'dirt'),
+    cell(-2, 107, 33, 'red_bed'), cell(-2, 107, 32, 'red_bed'),
+    cell(-1, 107, 35, 'acacia_door'), cell(-1, 108, 35, 'acacia_door'),
+    cell(-2, 111, 33, 'acacia_planks'), cell(-1, 111, 34, 'acacia_planks'),
+  ];
+  assert.deepEqual(shelteredBed(house, bed), { bed, door, entrance, inside });
+});
+
+test('a generated desert house provides a bed on smooth sandstone under a cut sandstone ceiling', async () => {
+  const { shelteredBed } = await import('./expedition-shelter.mjs');
+  const bed = [139, 70, 166];
+  const door = [138, 70, 168];
+  const inside = [138, 70, 167];
+  const entrance = [138, 70, 169];
+  const shelter = [
+    cell(139, 70, 165, 'green_bed'), cell(...bed, 'green_bed'),
+    cell(139, 69, 166, 'smooth_sandstone'), cell(138, 69, 167, 'smooth_sandstone'),
+    cell(138, 69, 168, 'smooth_sandstone'), cell(138, 69, 169, 'smooth_sandstone'),
+    cell(...door, 'jungle_door'), cell(138, 71, 168, 'jungle_door'),
+    cell(139, 72, 166, 'smooth_sandstone_slab'), cell(138, 72, 167, 'smooth_sandstone_slab'),
+  ];
+  assert.deepEqual(shelteredBed(shelter, bed), { bed, door, inside, entrance });
+  for (const entry of shelter.filter(block => block.b.endsWith('_slab'))) entry.b = 'minecraft:cut_sandstone';
+  assert.deepEqual(shelteredBed(shelter, bed), { bed, door, inside, entrance });
+});
+
 test('village doorsteps give the shelter route a supported landing beyond the stairs', async () => {
   const { shelteredBed } = await import('./expedition-shelter.mjs');
   const interior = house.filter(c => !(c.x <= 0 && c.y === 63));
@@ -51,6 +85,22 @@ test('a bed far below the wool scout needs an observed dry approach', async () =
   const reachable = await findShelteredBed(action(slope), player, new Set());
   assert.deepEqual(reachable?.entrance, entrance);
   assert.ok(reachable.approach.cells.includes(landing));
+});
+
+test('a hillside house that needs a long climb is scouted before committing to the door', async () => {
+  const { findShelteredBed } = await import('./expedition-shelter.mjs');
+  const player = { position: { x: -20.5, y: 56, z: 0.5 } };
+  const ridge = Array.from({ length: 21 }, (_, index) => cell(-21 + index, Math.min(55 + index, 63), 0, 'grass_block'));
+  const scan = route => async (name, args) => {
+    if (name === 'scan_blocks') return { matches: [{ positions: [bed] }] };
+    assert.equal(name, 'get_blocks');
+    if (String(args.center) === String(bed)) return { cells: house };
+    return { cells: [...house, ...route], stats: { unloadedChunks: 0 } };
+  };
+  const reachable = await findShelteredBed(scan(ridge), player, new Set());
+  assert.deepEqual(reachable?.entrance, entrance);
+  assert.ok(reachable.approach?.cells.includes(ridge[0]));
+  assert.equal(await findShelteredBed(scan(ridge.slice(0, 8)), player, new Set()), undefined);
 });
 
 test('the player enters through a wooden door and closes it from inside', async () => {
@@ -117,8 +167,11 @@ test('an open door that blocks the walker at its hinge can be crossed on centere
       case 'observe': return player;
       case 'move':
         moves.push(args.yaw);
-        if (args.yaw === 0) player.position.z = 0.5;
-        else if (args.yaw === -90 && player.position.z === 0.5) player.position.x = 2.5;
+        assert.equal(args.back, true);
+        if (player.position.z < 0.5 && args.yaw > 90) {
+          player.position.z = 0.5;
+          player.position.x = 1.1;
+        } else if (args.yaw === 90 && player.position.z === 0.5) player.position.x = 2.5;
         return {};
       case 'look': return {};
       case 'interact_block':
@@ -129,8 +182,81 @@ test('an open door that blocks the walker at its hinge can be crossed on centere
     }
   };
   assert.equal(await enterShelter(action, { door, entrance, inside }), true);
-  assert.deepEqual(moves, [0, -90]);
+  assert.equal(moves.length, 2);
+  assert.ok(moves[0] > 90);
+  assert.equal(moves[1], 90);
   assert.equal(open, false);
+});
+
+test('a low door header stops auto-jump but allows a level return from a village path', async () => {
+  const { enterShelter } = await import('./expedition-shelter.mjs');
+  const door = [71, 71, 55];
+  const incoming = { x: 71.48, y: 70.9375, z: 55.51 };
+  const player = { onGround: true, position: incoming, crosshair: { pos: door } };
+  let closedFromInside = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'go_to': return { arrived: false,
+        reason: 'blocked by minecraft:acacia_log at 71,73,55 (above head (blocks jumping)); break it or go around' };
+      case 'observe': return player;
+      case 'move':
+        assert.equal(args.back, true);
+        assert.equal(args.jump, undefined);
+        player.position = { x: 71.5, y: 71, z: 56.1 };
+        return {};
+      case 'look': return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, door);
+        closedFromInside = player.position.z >= 56;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await enterShelter(action, { door, inside: [71, 71, 56] }));
+  assert.equal(closedFromInside, true);
+});
+
+test('the savanna door exit clears an open hinge when the player is barely off center', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  const door = [-1, 107, 35];
+  const player = { onGround: true, position: { x: -0.5158, y: 107, z: 34.7 } };
+  const action = async (name, args) => {
+    if (name === 'go_to') return { arrived: false, reason: 'blocked by minecraft:acacia_door at -1,107,35 (feet)' };
+    if (name === 'observe') return player;
+    assert.equal(name, 'move', 'Do not toggle an already open door');
+    assert.equal(args.back, true, 'Forward pulses can auto-jump against the open hinge');
+    if (args.yaw < 180) player.position.x = -0.5;
+    if (args.yaw === 180 && player.position.x === -0.5) player.position.z = 36.3;
+    return {};
+  };
+  assert.equal(await leaveShelter(action, { door, entrance: [-1, 107, 36] }), true);
+});
+
+test('a village door that closes again is retried from the same threshold', async () => {
+  const { leaveShelter } = await import('./expedition-shelter.mjs');
+  const door = [71, 71, 55];
+  const entrance = [71, 71, 54];
+  const player = { onGround: true, position: { x: 71.5, y: 71, z: 56.3 }, crosshair: { pos: door } };
+  let toggles = 0;
+  let open = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'look': return {};
+      case 'move': return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, door);
+        open = ++toggles === 2;
+        return { success: true };
+      case 'go_to':
+        assert.deepEqual(args.pos, entrance);
+        if (open) return { arrived: true };
+        return { arrived: false, reason: 'blocked by minecraft:acacia_door at 71,71,55 (feet); break it or go around' };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await leaveShelter(action, { door, entrance }), true);
+  assert.equal(toggles, 2);
 });
 
 test('a player halfway through a doorway settles before retrying a timed-out walk', async () => {
@@ -146,7 +272,8 @@ test('a player halfway through a doorway settles before retrying a timed-out wal
           position: { x: exited ? 0.5 : 1.49, y: observations === 1 ? 64.97 : 64, z: 0.54 } };
       case 'move':
         assert.ok(observations > 1);
-        assert.equal(args.yaw, 90);
+        assert.equal(args.back, true);
+        assert.ok(args.yaw > 270 && args.yaw < 290);
         exited = true;
         return {};
       default: assert.fail(name);

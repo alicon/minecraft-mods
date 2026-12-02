@@ -4,7 +4,7 @@ import { dryWaypoint, hasDrySupport, hasPlacedBed } from './expedition-navigatio
 const BEDS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray',
   'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'].map(color => `minecraft:${color}_bed`);
 const DOOR = /^minecraft:(?:oak|birch|spruce|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|bamboo)_door$/;
-const ROOF = /^minecraft:(?:cobblestone|stone_bricks|sandstone|terracotta|\w+_(?:planks|stairs|slab|log))$/;
+const ROOF = /^minecraft:(?:cobblestone|stone_bricks|(?:(?:cut|smooth|chiseled)_)?(?:red_)?sandstone|terracotta|\w+_(?:planks|stairs|slab|log))$/;
 const STAIRS = /^minecraft:\w+_stairs$/;
 const CARDINAL = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const distance = (from, to) => Math.hypot(...from.map((value, axis) => value - to[axis]));
@@ -45,15 +45,19 @@ export async function findShelteredBed(action, player, excluded) {
     const site = area && shelteredBed(area.cells, bed);
     if (site) {
       const entrance = site.entrance;
-      if (Math.abs(entrance[1] - here[1]) <= 8) return site;
-      // A village bed across a cliff can appear close without a walkable entrance.
+      if (distance(entrance, here) <= 8 && Math.abs(entrance[1] - here[1]) <= 3) return site;
+      // A porch can be level with the scout while the route to it winds around a ridge.
       const center = here.map((value, axis) => Math.floor((value + entrance[axis]) / 2));
-      const size = here.map((value, axis) => Math.abs(value - entrance[axis]) + (axis === 1 ? 13 : 17));
+      const size = here.map((value, axis) => Math.abs(value - entrance[axis]) + (axis === 1 ? 21 : 27));
       const survey = await action('get_blocks', { center, size, format: 'json' });
-      if (survey?.cells && !survey.stats?.unloadedChunks
-          && dryWaypoint(survey.cells, here, [], entrance, 'surface', undefined, undefined,
-            [entrance], { longDryRoute: true })) {
-        return { ...site, approach: survey };
+      if (survey?.cells && !survey.stats?.unloadedChunks) {
+        // Dirt paths sit one sixteenth below the walking height of a full block.
+        const [x, y, z] = here;
+        const loweredPath = player.position.y - y >= 0.9 && survey.cells.some(cell =>
+          cell.x === x && cell.y === y && cell.z === z && cell.b === 'minecraft:dirt_path');
+        const start = loweredPath ? [x, y + 1, z] : here;
+        if (dryWaypoint(survey.cells, start, [], entrance, 'surface', undefined, undefined,
+          [entrance], { longDryRoute: true, survey })) return { ...site, approach: survey };
       }
       // From a different hillside the same bed might be reachable.
       continue;
@@ -112,17 +116,30 @@ export function shelterExitBeside(cells, [x, y, z], table) {
 }
 
 async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
+  const [x, y, z] = door;
+  let blockedByThisDoor = false;
   const walk = async () => {
     const result = await action('go_to', { pos, stopDistance, maxTicks });
-    const couldBeDoorway = result?.reason?.includes('_door at') || result?.reason?.startsWith('timed out');
+    const reason = result?.reason ?? '';
+    blockedByThisDoor = reason.includes(`_door at ${x},${y},${z} (`)
+      || reason.includes(`_door at ${x},${y + 1},${z} (`);
+    const couldBeDoorway = reason.includes('_door at') || reason.startsWith('timed out')
+      || reason.includes(` at ${x},${y + 2},${z} (above head (blocks jumping))`);
     return result?.arrived || (couldBeDoorway && await walkCenteredDoorway(action, door, pos));
   };
-  return Boolean(await walk() || (await useShelterDoor(action, door) && await walk()));
+  if (await walk()) return true;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!await useShelterDoor(action, door)) return false;
+    if (await walk()) return true;
+    // Give another attempt only when the same door still blocks the threshold.
+    if (!blockedByThisDoor) break;
+  }
+  return false;
 }
 
 async function walkCenteredDoorway(action, [doorX, height, doorZ], [targetX, , targetZ]) {
   const acrossX = targetX !== doorX;
-  for (let attempt = 0; attempt < 7; attempt++) {
+  for (let attempt = 0; attempt < 15; attempt++) {
     const player = await action('observe');
     if (!player?.position || player.inWater) return false;
     const { x, y, z } = player.position;
@@ -133,15 +150,15 @@ async function walkCenteredDoorway(action, [doorX, height, doorZ], [targetX, , t
     }
     if (Math.abs(y - height) > 1.1) return false;
     if (Math.floor(x) === targetX && Math.floor(z) === targetZ) return true;
-    const across = acrossX ? doorZ + 0.5 - z : doorX + 0.5 - x;
-    // An open door can still block the player near its hinge. Center before moving through.
-    if (Math.abs(across) > 0.12) {
-      const yaw = acrossX ? (across > 0 ? 0 : 180) : (across > 0 ? -90 : 90);
-      await action('move', { forward: true, yaw, ticks: Math.abs(across) > 0.22 ? 3 : 2 });
-    } else {
-      const yaw = acrossX ? (targetX > doorX ? -90 : 90) : (targetZ > doorZ ? 0 : 180);
-      await action('move', { forward: true, yaw, ticks: 6, jump: y < height });
-    }
+    // An open hinge can catch the player a fraction off center. Steer across
+    // and forward in the same pulse, then try either side of the centerline.
+    const offset = attempt < 5 ? 0 : attempt < 10 ? 0.1 : -0.1;
+    const dx = acrossX ? Math.sign(targetX - doorX) * 0.42 : doorX + 0.5 + offset - x;
+    const dz = acrossX ? doorZ + 0.5 + offset - z : Math.sign(targetZ - doorZ) * 0.42;
+    const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
+    // Backward pulses avoid auto-jumping under the header, including from a dirt path.
+    if (height - y > 0.5) await action('move', { forward: true, yaw, ticks: 6, jump: true });
+    else await action('move', { back: true, yaw: (yaw + 180) % 360, ticks: 4 });
   }
   return false;
 }

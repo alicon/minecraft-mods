@@ -43,7 +43,11 @@ test('the fortress kit crafts a bow and keeps the original dog and one-bucket po
       case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20,
         position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 6000 };
       case 'get_entities': return { entities: [{ uuid: 'original', health: 12 }] };
-      case 'get_blocks': return { cells: [{ x: -2, y: 63, z: 0, b: 'minecraft:stone' }] };
+      case 'get_blocks':
+        if (table && String(args.center) === String(table)) {
+          return { cells: [{ x: table[0], y: table[1], z: table[2], b: 'minecraft:crafting_table' }] };
+        }
+        return { cells: [{ x: -2, y: 63, z: 0, b: 'minecraft:stone' }] };
       case 'select_slot': selectedSlot = args.slot; return { mainHand: slots[selectedSlot] };
       case 'place_block':
         assert.equal(slots[selectedSlot].id, 'minecraft:crafting_table');
@@ -122,7 +126,11 @@ test('End preparation crafts a missing bucket from iron and fills it', async () 
       case 'get_inventory': return { selectedSlot, slots: slots.filter(item => item.count > 0).map(item => ({ ...item })) };
       case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20,
         position: { x: 0.5, y: 64, z: 0.5 }, timeOfDay: 6000 };
-      case 'get_blocks': return { cells: [{ x: -2, y: 63, z: 0, b: 'minecraft:stone' }] };
+      case 'get_blocks':
+        if (table && String(args.center) === String(table)) {
+          return { cells: [{ x: table[0], y: table[1], z: table[2], b: 'minecraft:crafting_table' }] };
+        }
+        return { cells: [{ x: -2, y: 63, z: 0, b: 'minecraft:stone' }] };
       case 'select_slot':
         selectedSlot = args.slot;
         return { mainHand: slots[selectedSlot] };
@@ -199,4 +207,29 @@ test('overworld departure can fill one reachable source without turning it into 
     assert.equal(await fillExpeditionBuckets(action, 1, { nearbyOnly: true }), source[0] === 2);
     assert.equal(inventory.slots[0].id, source[0] === 2 ? 'minecraft:water_bucket' : 'minecraft:bucket');
   }
+});
+
+test('fillExpeditionBuckets descends from an elevated camp plateau to river water more than 6 blocks below', async () => {
+  const { fillExpeditionBuckets } = await import('./expedition-end-kit.mjs');
+  const river = [10, 62, 0];
+  let pos = { x: 0.5, y: 78, z: 0.5 };
+  const inventory = { selectedSlot: 0, slots: [{ id: 'minecraft:bucket', count: 1, slot: 0 }] };
+  const descended = new Error('Stepped down toward river below plateau');
+  const ramp = [
+    ...Array.from({ length: 14 }, (_, z) => Array.from({ length: 11 }, (_, i) => ({ x: i - 8, y: 77, z: -z - 1, b: 'minecraft:grass_block' }))).flat(),
+    ...Array.from({ length: 18 }, (_, x) => ({ x, y: 77 - x, z: 0, b: 'minecraft:grass_block' })),
+  ];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 20, position: pos, timeOfDay: 4000 };
+      case 'scan_blocks':
+        return { waterSourcesOnly: true, matches: args.radius >= 14 ? [{ name: 'minecraft:water', positions: [river] }] : [] };
+      case 'get_blocks': return { cells: ramp };
+      case 'go_to':
+        assert.ok(args.pos[0] > 0 && args.pos[1] < 78, `Expected directed descent toward river, got ${args.pos}`);
+        throw descended;
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await assert.rejects(fillExpeditionBuckets(action, 1), error => error === descended);
 });

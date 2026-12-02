@@ -3,6 +3,7 @@ import { setTimeout } from 'node:timers/promises';
 import { eatExpeditionMeal, hold, stepOut } from './expedition-home.mjs';
 import { bowAim, clearBowArc } from './expedition-ballistics.mjs';
 import { openCrystalCage } from './expedition-end-cage.mjs';
+import { hasDrySupport, isWaterColumnBlock } from './expedition-navigation.mjs';
 
 const CRYSTAL = 'minecraft:end_crystal';
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
@@ -17,10 +18,19 @@ const CRYSTAL_WINDOW_TICKS = 11_400;
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const distance = (first, second) => Math.hypot(...first.map((coordinate, axis) => coordinate - second[axis]));
 
-export async function dragonBreathThreat(action, clouds) {
+export function withinDragonBreath(cloud, [x, y, z]) {
+  const [cx, cy, cz] = cloud.pos;
+  if (!Number.isFinite(cloud.radius)) return Math.hypot(x - cx, y - cy, z - cz) < 8;
+  // Leave space for the cloud to grow and for the next movement segment.
+  return Math.abs(y - cy) < 2.25 && Math.hypot(x - cx, z - cz) < cloud.radius + 1.25;
+}
+
+export async function dragonBreathThreat(action, clouds, position) {
   const observed = clouds ?? (await action('get_entities', { type: 'minecraft:area_effect_cloud', radius: 14, max: 8 }))?.entities;
   const breath = observed?.filter(entity => entity.distance < 13) ?? [];
-  if (breath.some(entity => entity.distance < 8)) return breath;
+  const close = breath.filter(entity => position && Number.isFinite(entity.radius)
+    ? withinDragonBreath(entity, [position.x, position.y, position.z]) : entity.distance < 8);
+  if (close.length) return close;
   // The fireball can reach the player while a full bow draw is in progress.
   const shots = await action('get_entities', { type: 'minecraft:dragon_fireball', radius: 42, max: 8 });
   const fireballs = shots?.entities ?? [];
@@ -37,10 +47,35 @@ export async function retreatFromDragonThreat(action, player, danger) {
   const restoreInterrupt = (await action('set_reflexes'))?.interruptOnDamage;
   if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: false });
   try {
-    return await stepOut(action, player, [], away, 'surface', new Set(), undefined, danger.map(threat => threat.pos), 35);
+    if (player.inWater) return await swimAwayFromDragonBreath(action, player, danger);
+    return await stepOut(action, player, [], away, 'surface', new Set(), undefined,
+      danger.map(threat => threat.pos), 35, { allowTwoBlockDrop: true, hazardsUseBlockCenters: true });
   } finally {
     if (restoreInterrupt) await action('set_reflexes', { interruptOnDamage: true });
   }
+}
+
+async function swimAwayFromDragonBreath(action, player, danger) {
+  const here = feet(player);
+  const volume = await action('get_blocks', { center: here, size: [9, 7, 9], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const blocks = new Map(volume.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
+  const at = (x, y, z) => blocks.get(String([x, y, z]));
+  const passable = id => !id || /^minecraft:(?:air|cave_air|void_air)$/.test(id) || isWaterColumnBlock(id);
+  const clearance = (x, z) => Math.min(...danger.map(({ pos }) => Math.hypot(x - pos[0], z - pos[2])));
+  const [x, y, z] = here;
+  const current = clearance(player.position.x, player.position.z);
+  const exits = [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]]
+    .filter(([tx, tz]) => [y, y + 1].some(height => passable(at(tx, height, tz))
+      && passable(at(tx, height + 1, tz)) && passable(at(x, height + 1, z))
+      && (hasDrySupport(at(tx, height - 1, tz)) || isWaterColumnBlock(at(tx, height - 1, tz)))))
+    .map(([x, z]) => ({ x: x + 0.5, z: z + 0.5, clearance: clearance(x + 0.5, z + 0.5) }))
+    .filter(exit => exit.clearance > current)
+    .sort((a, b) => b.clearance - a.clearance);
+  const exit = exits[0];
+  if (!exit) return false;
+  const yaw = Math.atan2(player.position.x - exit.x, exit.z - player.position.z) * 180 / Math.PI;
+  return Boolean((await action('move', { yaw, forward: true, jump: true, ticks: 10 }))?.completed);
 }
 
 export async function enterEndermanRefuge(action, player) {
@@ -186,6 +221,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
   let nextCageAttempt = 0;
   let lastHealth;
   let refugeUntil = 0;
+  let usedRefuge = false;
   let started = progress?.started;
   const goal = cageOnly || tallestOnly ? 1 : SPIKE_COUNT;
 
@@ -218,6 +254,19 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       continue;
     }
     const sheltered = player.gameTime < refugeUntil && await enterEndermanRefuge(action, player);
+    if (sheltered) usedRefuge = true;
+    if (usedRefuge && player.gameTime >= refugeUntil) {
+      usedRefuge = false;
+      const activeThreat = player.threats?.some(threat => threat.distance < 5 && threat.type !== ENDERMAN);
+      if (player.inWater && !activeThreat) {
+        const stock = await action('get_inventory');
+        if (stock.slots.some(stack => stack.id === 'minecraft:bucket')) {
+          await hold(action, 'minecraft:bucket');
+          await action('look', { pitch: 90 });
+          await action('use_item');
+        }
+      }
+    }
     if (player.health < 16 && player.gameTime >= nextRecovery) {
       const inventory = await action('get_inventory');
       if (inventory.slots.some(stack => stack.id === 'minecraft:golden_apple')) {

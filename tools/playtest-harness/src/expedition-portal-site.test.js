@@ -44,3 +44,50 @@ test('isolated, roofed, and unloaded basins do not qualify as dry casting sites'
     assert.equal(findPortalCastingSite(view, player), null);
   }
 });
+
+test('a partially built frame keeps its bank route after nearby lava is consumed', async () => {
+  const { findPortalCastingSite, portalSiteBlock, refreshCastingIntakes } = await import('./expedition-portal-site.mjs');
+  const original = basin();
+  const site = findPortalCastingSite(original, { position: { x: 0.5, y: 64, z: 0.5 } });
+  assert.ok(site);
+  const remaining = new Set(site.sources.slice(-8).map(source => String(source.pos)));
+  const [x, y, z] = portalSiteBlock(site, 0, 0, 0);
+  const partial = { ...original, cells: original.cells
+    .filter(cell => cell.b !== 'minecraft:lava' || remaining.has(String([cell.x, cell.y, cell.z])))
+    .concat({ x, y, z, b: 'minecraft:obsidian' }) };
+  const refreshed = refreshCastingIntakes(partial, site, 6);
+  assert.deepEqual(refreshed.origin, site.origin);
+  assert.deepEqual(refreshed.front, site.front);
+  assert.ok(refreshed.sources.length >= 6);
+  assert.ok(refreshed.sources.every(source => remaining.has(String(source.pos))));
+  assert.ok(refreshed.sources.every(source => String(source.path[0]) === String(portalSiteBlock(site, -7, 0, 1))));
+  assert.equal(refreshCastingIntakes(partial, site, 9), null);
+});
+
+test('a sunken stepped lava lake with 1.21.11 dry grass and leaf litter still yields a valid casting site', async () => {
+  const { findPortalCastingSite } = await import('./expedition-portal-site.mjs');
+  const cells = [];
+  for (let x = -14; x <= 14; x++) {
+    for (let z = -14; z <= 14; z++) {
+      if (x >= 7 && x <= 11 && z >= -2 && z <= 2) {
+        cells.push({ x, y: 61, z, b: 'minecraft:lava' });
+      } else if (x === 5) {
+        cells.push({ x, y: 62, z, b: 'minecraft:stone' });
+      } else if (x >= 6) {
+        cells.push({ x, y: 61, z, b: 'minecraft:stone' });
+      } else {
+        cells.push({ x, y: 63, z, b: 'minecraft:grass_block' });
+        if ((x + z) % 3 === 0) cells.push({ x, y: 64, z, b: 'minecraft:short_dry_grass' });
+        else if ((x + z) % 5 === 0) cells.push({ x, y: 64, z, b: 'minecraft:leaf_litter' });
+        else if (x === -2 && z === 0) {
+          cells.push({ x, y: 64, z, b: 'minecraft:tall_grass' });
+          cells.push({ x, y: 65, z, b: 'minecraft:tall_grass' });
+        }
+      }
+    }
+  }
+  const view = { cells, origin: [-14, 59, -14], size: [29, 13, 29], stats: { unloadedChunks: 0 } };
+  const site = findPortalCastingSite(view, { position: { x: 0.5, y: 64, z: 0.5 } });
+  assert.ok(site, 'Expected stepped lava basin below bank elevation with 1.21.11 ground cover to qualify');
+  assert.ok(site.sources.length >= 10);
+});

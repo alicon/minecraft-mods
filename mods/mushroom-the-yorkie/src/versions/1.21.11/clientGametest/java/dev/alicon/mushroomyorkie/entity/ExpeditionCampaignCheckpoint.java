@@ -23,6 +23,7 @@ import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 
 final class ExpeditionCampaignCheckpoint {
 	static final Set<String> END_PHASES = Set.of("end-surface", "end-crystals");
@@ -159,9 +160,13 @@ final class ExpeditionCampaignCheckpoint {
 
 	static boolean readyAtPortalSite(ServerPlayer owner, MushroomYorkieEntity dog, JsonObject campaign) {
 		var site = campaign.getAsJsonArray("portalSite");
-		return site != null && site.size() == 3 && owner.getInventory().countItem(Items.WATER_BUCKET) > 0
-				&& !dog.isOrderedToSit() && owner.blockPosition().equals(
-						new BlockPos(site.get(0).getAsInt(), site.get(1).getAsInt(), site.get(2).getAsInt()));
+		if (site == null || site.size() != 3 || dog.isOrderedToSit() || !owner.blockPosition().equals(
+				new BlockPos(site.get(0).getAsInt(), site.get(1).getAsInt(), site.get(2).getAsInt()))) return false;
+		if (owner.getInventory().countItem(Items.WATER_BUCKET) > 0) return true;
+		var opening = campaign.getAsJsonArray("earlyPortalOpening");
+		if (opening == null || opening.size() != 3) return false;
+		var pos = new BlockPos(opening.get(0).getAsInt(), opening.get(1).getAsInt(), opening.get(2).getAsInt());
+		return owner.blockPosition().distSqr(pos) <= 16 && owner.level().getBlockState(pos).is(Blocks.NETHER_PORTAL);
 	}
 
 	static JsonObject inventory(ServerPlayer owner) {

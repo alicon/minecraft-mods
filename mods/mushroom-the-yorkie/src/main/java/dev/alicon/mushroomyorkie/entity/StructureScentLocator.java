@@ -7,9 +7,12 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.HolderSet;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.structure.Structure;
 
 final class StructureScentLocator {
@@ -24,7 +27,10 @@ final class StructureScentLocator {
 		double nearestDistanceSqr = Double.MAX_VALUE;
 
 		for (StructureScentTarget target : StructureScentTarget.fromConfig(config.targets())) {
-			BlockPos pos = findTarget(level, origin, searchChunkRadius, target);
+			if (!target.supportsDimension(level.dimension())) {
+				continue;
+			}
+			BlockPos pos = findTarget(level, origin, searchChunkRadius, target, maxDistanceSqr);
 			if (pos == null) {
 				continue;
 			}
@@ -39,15 +45,18 @@ final class StructureScentLocator {
 		return Optional.ofNullable(nearest);
 	}
 
-	private static BlockPos findTarget(ServerLevel level, BlockPos origin, int searchChunkRadius, StructureScentTarget target) {
+	private static BlockPos findTarget(ServerLevel level, BlockPos origin, int searchChunkRadius,
+			StructureScentTarget target, double maxDistanceSqr) {
 		if (target.tag() != null) {
 			return level.findNearestMapStructure(target.tag(), origin, searchChunkRadius, false);
 		}
 
-		return findStructureKey(level, origin, searchChunkRadius, target.structureKey());
+		return findStructureKey(level, origin, searchChunkRadius, target, maxDistanceSqr);
 	}
 
-	private static BlockPos findStructureKey(ServerLevel level, BlockPos origin, int searchChunkRadius, ResourceKey<Structure> key) {
+	private static BlockPos findStructureKey(ServerLevel level, BlockPos origin, int searchChunkRadius,
+			StructureScentTarget target, double maxDistanceSqr) {
+		ResourceKey<Structure> key = target.structureKey();
 		Optional<? extends HolderGetter<Structure>> lookup = level.registryAccess().lookup(Registries.STRUCTURE);
 		Optional<Holder.Reference<Structure>> holder = lookup.flatMap(getter -> getter.get(key));
 		if (holder.isEmpty()) {
@@ -56,7 +65,20 @@ final class StructureScentLocator {
 
 		Pair<BlockPos, Holder<Structure>> result = level.getChunkSource().getGenerator()
 				.findNearestMapStructure(level, HolderSet.direct(holder.get()), origin, searchChunkRadius, false);
-		return result == null ? null : result.getFirst();
+		if (result == null || target != StructureScentTarget.FORTRESS) {
+			return result == null ? null : result.getFirst();
+		}
+		// The map locator supplies a chunk position with a nominal Y. Use generated fortress
+		// geometry so a route above or below the fortress cannot count as an arrival.
+		BlockPos located = result.getFirst();
+		if (distanceSqr(origin, new BlockPos(located.getX(), origin.getY(), located.getZ())) > maxDistanceSqr) {
+			return null;
+		}
+		ChunkPos chunkPos = new ChunkPos(located);
+		var chunk = level.getChunk(chunkPos.x, chunkPos.z, ChunkStatus.STRUCTURE_STARTS);
+		var start = level.structureManager().getStartForStructure(
+				SectionPos.of(located), result.getSecond().value(), chunk);
+		return start == null || !start.isValid() ? null : start.getPieces().getFirst().getLocatorPosition();
 	}
 
 	private static double distanceSqr(BlockPos first, BlockPos second) {

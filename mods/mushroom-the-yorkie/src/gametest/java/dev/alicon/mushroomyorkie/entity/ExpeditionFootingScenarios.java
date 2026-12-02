@@ -215,6 +215,54 @@ final class ExpeditionFootingScenarios {
 		});
 	}
 
+	static void injuredDogAvoidsLowerSideShelf(GameTestHelper helper) {
+		for (int x = 1; x <= 4; x++) {
+			for (int z = 2; z <= 4; z++) {
+				helper.setBlock(x, x <= 2 ? 5 : 4, z, Blocks.STONE);
+			}
+		}
+		var level = helper.getLevel();
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		var dog = helper.spawn(ModEntities.MUSHROOM_YORKIE, 2, 6, 3);
+		dog.claimFor(owner);
+		dog.setHealth(6.0F);
+		owner.setPos(helper.absoluteVec(new Vec3(1.5, 6, 3.5)));
+		var brink = helper.absoluteVec(new Vec3(2.83, 6, 3.5));
+		var side = helper.absoluteVec(new Vec3(3.45, 6, 3.5));
+		helper.startSequence().thenExecute(() -> {
+			dog.setPos(brink);
+			dog.setOnGround(true);
+			dog.hurtFromNeglect(level, 1.0F);
+			helper.assertTrue(dog.getHealth() == 5.0F && dog.hurtTime > 0, "The starvation damage did not reach Mushroom");
+			dog.move(MoverType.SELF, side.subtract(brink).add(0, -0.08, 0));
+			helper.assertTrue(dog.position().subtract(brink).horizontalDistanceSqr() < 0.01
+					&& dog.lastWarnedTrailStep != null, "A starvation tick let Mushroom step down off a safe ledge");
+		}).thenExecuteAfter(8, () -> {
+			helper.assertTrue(dog.isAlive() && dog.getHealth() == 5.0F, "Mushroom was hurt while waiting beside the shelf");
+			helper.setBlock(3, 5, 3, Blocks.STONE);
+			dog.setPos(brink);
+			dog.setOnGround(true);
+			dog.move(MoverType.SELF, side.subtract(brink));
+			helper.assertTrue(dog.position().distanceToSqr(side) < 0.01, "Mushroom still refused the supported continuation");
+			helper.setBlock(3, 5, 3, Blocks.AIR);
+			helper.setBlock(3, 4, 3, Blocks.AIR);
+			helper.setBlock(3, 2, 3, Blocks.STONE);
+			owner.setPos(helper.absoluteVec(new Vec3(4.5, 5, 3.5)));
+			dog.setPos(brink);
+			dog.setOnGround(true);
+			dog.move(MoverType.SELF, side.subtract(brink).add(0, -0.08, 0));
+			helper.assertTrue(dog.position().subtract(brink).horizontalDistanceSqr() < 0.01,
+					"An injured Mushroom dropped below his close owner to take a shortcut");
+			helper.setBlock(3, 4, 3, Blocks.STONE);
+			dog.move(MoverType.SELF, side.subtract(brink).add(0, -0.08, 0));
+			helper.assertTrue(dog.position().subtract(side).horizontalDistanceSqr() < 0.01,
+					"Mushroom did not take a supported step down to his owner's level");
+			dog.discard();
+			level.getServer().getPlayerList().remove(owner);
+			helper.succeed();
+		});
+	}
+
 	static void airborneStrideBelowOverhang(GameTestHelper helper) {
 		for (int x = 1; x <= 7; x++) {
 			for (int z = 2; z <= 4; z++) {

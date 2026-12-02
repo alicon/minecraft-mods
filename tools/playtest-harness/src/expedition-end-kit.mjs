@@ -12,6 +12,8 @@ const BOW = 'minecraft:bow';
 const BUCKET = 'minecraft:bucket';
 const WATER = 'minecraft:water_bucket';
 const IRON_INGOT = 'minecraft:iron_ingot';
+const GOLD_INGOT = 'minecraft:gold_ingot';
+const GOLDEN_BOOTS = 'minecraft:golden_boots';
 const GRAVEL = 'minecraft:gravel';
 const FLINT = 'minecraft:flint';
 const STICK = 'minecraft:stick';
@@ -163,13 +165,17 @@ export async function fillExpeditionBuckets(action, wanted, { nearbyOnly = false
     let candidates = [];
     // Use a smaller cube first. A broad scan can fill the result limit with
     // distant lower water before it reaches a pool beside the player.
+    let lastPositions = [];
     for (const radius of nearbyOnly ? [6] : [6, 14, 32]) {
       const scan = await action('scan_blocks', { blocks: ['water'], radius, max: 256, waterSourcesOnly: true });
       if (nearbyOnly && !scan?.waterSourcesOnly) return false;
       assert.ok(scan?.waterSourcesOnly, 'End preparations require the bridge with native water source filtering');
-      candidates = (scan.matches.find(match => match.name === 'minecraft:water')?.positions ?? [])
-        .filter(pos => !tried.has(String(pos)) && Math.abs(pos[1] - player.position.y) < 6);
+      lastPositions = scan.matches.find(match => match.name === 'minecraft:water')?.positions ?? [];
+      candidates = lastPositions.filter(pos => !tried.has(String(pos)) && Math.abs(pos[1] - player.position.y) < 6);
       if (candidates.length) break;
+    }
+    if (!candidates.length && !nearbyOnly) {
+      candidates = lastPositions.filter(pos => !tried.has(String(pos)) && Math.abs(pos[1] - player.position.y) <= 22);
     }
     candidates.sort((a, b) => within(a, player.position, 1.62) - within(b, player.position, 1.62));
     const water = candidates[0];
@@ -180,7 +186,8 @@ export async function fillExpeditionBuckets(action, wanted, { nearbyOnly = false
     }
     if (nearbyOnly) return false;
     visited.push(feet(player));
-    if (!await stepOut(action, player, visited, water, 'surface', rejected, undefined, undefined, 50) && water) {
+    const ground = water && water[1] < player.position.y - 4 ? 'elevation' : 'surface';
+    if (!await stepOut(action, player, visited, water, ground, rejected, undefined, undefined, 50) && water) {
       tried.add(String(water));
     }
   }
@@ -239,7 +246,26 @@ export async function prepareEndCombatKit(action, craft, uuid, report = async ()
 }
 
 export async function prepareFortressCombatKit(action, craft, uuid, report = async () => {}) {
-  await packCombatSupplies(action, craft, uuid, report, FORTRESS_KIT);
+  const stock = await action('get_inventory');
+  const extraArrowBatches = Math.min(count(stock, FLINT), count(stock, FEATHER), count(stock, STICK));
+  const arrows = Math.max(FORTRESS_KIT.arrows, Math.min(64, count(stock, ARROW) + extraArrowBatches * 4));
+  await packCombatSupplies(action, craft, uuid, report, { ...FORTRESS_KIT, arrows });
+  const packed = await action('get_inventory');
+  if (packed.slots.some(stack => stack.slot >= 36 && stack.slot <= 39 && stack.id.startsWith('minecraft:golden_'))) return;
+  if (!count(packed, GOLDEN_BOOTS)) {
+    if (count(packed, GOLD_INGOT) < 4 || !await openExpeditionTable(action, craft)) return;
+    try {
+      await craft(GOLDEN_BOOTS, 1);
+    } finally {
+      await action('stop', { closeScreen: true });
+    }
+  }
+  await hold(action, GOLDEN_BOOTS);
+  await action('look', { pitch: -75 });
+  await action('use_item');
+  if ((await action('get_inventory')).slots.some(stack => stack.slot === 36 && stack.id === GOLDEN_BOOTS)) {
+    await report('gold_boots_equipped', { slot: 36 });
+  }
 }
 
 async function packCombatSupplies(action, craft, uuid, report, config) {

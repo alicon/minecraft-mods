@@ -7,13 +7,14 @@ import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
-  ensurePlanks, hold, ironOreAlreadyEarned, joinCompanionOnForagingFooting, lookAlongWalk, packCampChestMeals, packRecoveryMeal,
-  placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, recoverDroppedLoadout,
+  descendExpeditionCanopy, ensurePlanks, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
+  packCampChestMeals, packRecoveryMeal,
+  placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, quarryMealNeedsCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
-  settleOnDryStep, sleepNearby, stepOffStarterCanopy, stepOut, stockQuarryProvisions, timberScoutingRecovery,
+  settleOnDryStep, sleepNearby, sleepOnOverworldRoute, stepOut, stockQuarryProvisions, timberScoutingRecovery,
   usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
 } from './expedition-home.mjs';
-import { canopyLanding, configureExploration, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
+import { configureExploration, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import {
   CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, END_SAVE_PHASES, ExpeditionOwnerDeath, ExpeditionStall,
   isRewindableFailure, readExpeditionDeath,
@@ -28,19 +29,19 @@ import { clearGeneratedCrystals, readCrystalProgress, shootEndCrystal } from './
 import { fightEndDragon, recallAndExitEnd, recallEndCompanion } from './expedition-dragon-fight.mjs';
 import { fillExpeditionBuckets, prepareEndCombatKit, prepareFortressCombatKit } from './expedition-end-kit.mjs';
 import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom } from './expedition-end-entry.mjs';
-import { earnEnderPearls } from './expedition-pearls.mjs';
+import { earnEnderPearls, gatherWarpedForestPearls } from './expedition-pearls.mjs';
 import {
   campOutboundTrail, companionRegroupTrail, groundedScoutingTrail, navigateToStronghold, observedTimberAnchor, restockQuarryWood,
   returnToCampWithCompanion, scoutByEye,
 } from './expedition-eye-route.mjs';
-import { COMPANION_WEARABLES, MAT, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
+import { COMPANION_WEARABLES, MAT, craftLootedIron, equipCarriedCompanionGear, markExpeditionCamp, packFieldBed, practiceCampRecall, practiceStayAndRecall,
   askCompanionToStay, prepareCompanionGear, prepareShelteredCampMat, recallNearbySeatedCompanion,
   wakeQuarryCompanion } from './expedition-gear.mjs';
 import { shelterExitBeside } from './expedition-shelter.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
 import { portalSiteBlock } from './expedition-portal-site.mjs';
-import { NETHER, OVERWORLD, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
+import { NETHER, OVERWORLD, lightNetherPortal, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
 
 const configFile = new URL(
   '../../../mods/mushroom-the-yorkie/build/run/clientGameTest/config/mcagent.json',
@@ -117,6 +118,7 @@ let session;
 let id = 0;
 let lastPlayer;
 let companion;
+let lastScentSample = -Infinity;
 let checkedCompanionAt = -Infinity;
 let companionEmergency = false;
 let campaignCheckpoint;
@@ -196,6 +198,7 @@ function confirmedCompanionDeath(uuid) {
 async function action(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
   const result = await playerAction(name, args);
+  if (name === 'get_entities' && result?.entities) await rememberSurfaceScent(result.entities);
   if (name === 'observe' && result?.dimension === OVERWORLD && companion
       && ['stone', 'iron'].includes(expeditionCheckpoint?.phase)) {
     const death = await confirmedCompanionDeath(companion);
@@ -204,6 +207,31 @@ async function action(name, args = {}) {
   if (name === 'observe' && companion && await checkCompanion(result)) return playerAction('observe');
   if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);
   return result;
+}
+
+async function rememberSurfaceScent(entities) {
+  if (!expeditionCheckpoint || !companion || lastPlayer?.dimension !== OVERWORLD
+      || lastPlayer.gameTime - lastScentSample < 80
+      || !['adoption', 'stone', 'iron'].includes(expeditionCheckpoint.phase)) return;
+  const dog = entities.find(entity => entity.uuid === companion && entity.health > 8
+    && entity.distance >= 4 && entity.distance <= 14 && !entity.sitting && !entity.sleeping);
+  if (!dog) return;
+  lastScentSample = lastPlayer.gameTime;
+  const active = await Promise.all(['portal', 'village'].map(readScentNotice));
+  const kind = active[0] ? 'portal' : active[1] ? 'village' : undefined;
+  const { x, y, z } = lastPlayer.position;
+  if (!kind || Math.abs(dog.pos[1] - y) > 3) return;
+  const dx = dog.pos[0] - x;
+  const dz = dog.pos[2] - z;
+  const length = Math.hypot(dx, dz);
+  if (length < 4) return;
+  const toward = [x + dx * 52 / length, y, z + dz * 52 / length].map(Math.floor);
+  expeditionCheckpoint.scentBearings ??= {};
+  const previous = expeditionCheckpoint.scentBearings[kind];
+  if (previous && Math.hypot(previous[0] - toward[0], previous[2] - toward[2]) < 12) return;
+  expeditionCheckpoint.scentBearings[kind] = toward;
+  console.log(JSON.stringify({ at: new Date().toISOString(), action: 'remembered_structure_scent',
+    kind, dog: companion, from: [x, y, z].map(Math.floor), toward }));
 }
 
 action.reportStationary = (activity, gameTime) => {
@@ -289,35 +317,7 @@ async function craft(item, count) {
   await narrate('Action', `Crafted ${result.crafted} × ${item.split(':').at(-1).replaceAll('_', ' ')}.`);
 }
 
-async function descendFromCanopy(player, { starterRecovery = false, visited, toward, rejected } = {}) {
-  if (!player?.inWorld || !player.onGround || player.health < 8 || player.inWater) return null;
-  if (starterRecovery && (player.health < 20 || player.timeOfDay >= 11500
-      || player.threats?.some(threat => threat.distance <= 12))) return null;
-  const feet = [player.position.x, player.position.y, player.position.z].map(Math.floor);
-  const [x, y, z] = feet;
-  const column = await action('get_blocks', { center: [x, y - (starterRecovery ? 3 : 2), z],
-    size: [1, starterRecovery ? 11 : 7, 1], format: 'json' });
-  const landing = canopyLanding(column?.cells ?? [], feet, player.health, { starterRecovery });
-  if (!landing) {
-    return starterRecovery && await stepOffStarterCanopy(action, player, visited, toward, rejected)
-      ? action('observe') : null;
-  }
-  // The player is wider than a point. Center over the checked column so
-  // the edge of a neighboring leaf does not catch the fall.
-  for (let adjustment = 0; adjustment < 4; adjustment++) {
-    const dx = x + 0.5 - player.position.x;
-    const dz = z + 0.5 - player.position.z;
-    if (Math.max(Math.abs(dx), Math.abs(dz)) <= 0.16) {
-      const removed = await action('break_block', { pos: [x, y - 1, z], maxTicks: 100 });
-      return removed?.broken && await settleOnDryStep(action, landing) ? action('observe') : null;
-    }
-    await action('move', { forward: true, sneak: true, ticks: 3, yaw: Math.atan2(-dx, dz) * 180 / Math.PI });
-    player = await action('observe');
-    if (!player?.onGround || !feet.every((value, axis) =>
-      value === Math.floor([player.position.x, player.position.y, player.position.z][axis]))) return null;
-  }
-  return null;
-}
+const descendFromCanopy = (player, options) => descendExpeditionCanopy(action, player, options);
 
 function nearbyTrunk(matches, position, rejectedTrunks) {
   const trunks = [];
@@ -610,7 +610,7 @@ try {
   } else if (stage === 'quarry-tools') {
     const targets = JSON.parse(await readFile(join(dirname(statusFile), 'quarry-tool-targets'), 'utf8'));
     assert.ok(targets.length === 2 && targets.every(blockPosition));
-    await gatherStarterTools(start);
+    await gatherStarterTools(start, { includeShovel: true });
     for (const [index, block] of ['minecraft:dirt', 'minecraft:stone'].entries()) {
       const result = await breakVisible(action, targets[index]);
       assert.ok(result?.broken && result.block === block, `Could not break the staged ${block}`);
@@ -856,8 +856,9 @@ async function playExpedition(start, stage, continued) {
   let checkpoint;
   const saveFilledBucket = async () => {
     if (!campaignSaves || checkpoint.hasWaterBucket) return;
-    if (!(await action('get_inventory'))?.slots?.some(stack => stack.id === 'minecraft:water_bucket')) return;
-    checkpoint.earnedIronPickaxe = true;
+    const slots = (await action('get_inventory'))?.slots;
+    if (!slots?.some(stack => stack.id === 'minecraft:water_bucket')) return;
+    if (slots.some(stack => stack.id === 'minecraft:iron_pickaxe')) checkpoint.earnedIronPickaxe = true;
     checkpoint.hasWaterBucket = true;
     await action('observe');
     await writeCheckpoint(checkpoint);
@@ -889,7 +890,7 @@ async function playExpedition(start, stage, continued) {
           'Invalid recorded End camp');
       }
       assert.ok(checkpoint.endTrail === undefined || (Array.isArray(checkpoint.endTrail)
-        && checkpoint.endTrail.length <= 48 && checkpoint.endTrail.every(blockPosition)), 'Invalid recorded End staircase');
+        && checkpoint.endTrail.length <= 64 && checkpoint.endTrail.every(blockPosition)), 'Invalid recorded End staircase');
     } else {
       assert.ok(start.dimension === OVERWORLD || checkpoint.phase === 'nether', 'Unexpected dimension before the Nether phase');
     }
@@ -1089,7 +1090,13 @@ async function playExpedition(start, stage, continued) {
     'Invalid recorded portal site');
   assert.ok(checkpoint.phase !== 'portal-site' || (full && blockPosition(checkpoint.portalSite)),
     'Invalid archived portal landing');
+  assert.ok(checkpoint.earlyPortalOpening === undefined
+    || (full && blockPosition(checkpoint.portalSite) && blockPosition(checkpoint.earlyPortalOpening)),
+  'Invalid archived ruined portal opening');
   assert.ok(checkpoint.timberTrail === undefined || campTrail(checkpoint.timberTrail), 'Invalid recorded timber trail');
+  assert.ok(checkpoint.scentBearings === undefined || (checkpoint.scentBearings
+    && Object.entries(checkpoint.scentBearings).every(([kind, position]) =>
+      ['portal', 'village'].includes(kind) && blockPosition(position))), 'Invalid recorded scent bearings');
   const recordEquipped = async item => {
     checkpoint.equipment ??= [];
     checkpoint.equipment.push(item);
@@ -1201,7 +1208,9 @@ async function playExpedition(start, stage, continued) {
     checkpoint.phase = 'iron';
     if (saveProgress && needsIron) await writeCheckpoint(checkpoint);
   }
-  if (needsIron && checkpoint.phase === 'iron') {
+  if (needsIron && checkpoint.phase === 'iron' && !checkpoint.portalCasting) {
+    const orePolicy = { reserveIgnitionIron: visitNether,
+      deferIronPickaxe: full && process.env.MUSHROOM_EXPEDITION_PORTAL_FIRST === '1' };
     if ((restored || resume) && !checkpoint.quarry?.length
         && await recallNearbySeatedCompanion(action, checkpoint.dog)) {
       await narrate('Result', 'Released the original Mushroom from his saved stay order before leaving camp.');
@@ -1283,10 +1292,14 @@ async function playExpedition(start, stage, continued) {
     let reunionStairs = [...(checkpoint.quarry ?? [])];
     if (checkpoint.quarryLanding) reunionStairs.push(checkpoint.quarryLanding);
     let retryDogMealAt = 0;
+    let lastCheckedRetreat = 0;
     const regroup = async () => {
       const trail = companionRegroupTrail(await recentActions(), checkpoint.dog);
+      const retreat = await readNoticeTime('camp-retreat-notice');
+      const reachRetreatedDog = retreat > lastCheckedRetreat && Date.now() - retreat <= 90_000;
       const together = await regroupExpeditionCompanion(action, checkpoint.dog, lastCompanionPosition, trail,
-        { quarryTrail: reunionStairs });
+        { quarryTrail: reunionStairs, reachRetreatedDog });
+      if (reachRetreatedDog && together.distance <= 1.8) lastCheckedRetreat = retreat;
       lastCompanionPosition = together.pos;
       console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_regrouped',
         dog: together.uuid, position: together.pos, health: together.health, distance: together.distance }));
@@ -1423,10 +1436,21 @@ async function playExpedition(start, stage, continued) {
           return 'deferred';
         }
       }
-      const player = await action('observe');
-      const fed = await feedMushroom(checkpoint.dog,
-        [player.position.x, player.position.y, player.position.z].map(Math.floor), inQuarry ? 6 : 30, { inPlace: inQuarry });
+      const offerMeal = async () => {
+        const player = await action('observe');
+        const position = [player.position.x, player.position.y, player.position.z].map(Math.floor);
+        return feedMushroom(checkpoint.dog, position, inQuarry ? 6 : 30, { inPlace: inQuarry });
+      };
+      let fed = await offerMeal();
       if (inQuarry && !fed) return undefined;
+      if (!fed) {
+        const player = await action('observe');
+        if (player?.inWorld && !player.dead && player.health >= 8 && dogMealCount(await action('get_inventory'))) {
+          await narrate('Decision', 'Mushroom moved during feeding. Regroup before trying the same meal again.');
+          await regroup();
+          fed = await offerMeal();
+        }
+      }
       assert.ok(fed, 'Could not feed the original dog before returning to the quarry');
       checkpoint.fedDog = true;
       const afterMeal = await action('observe');
@@ -1434,7 +1458,7 @@ async function playExpedition(start, stage, continued) {
       retryDogMealAt = 0;
       const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 24 });
       const dog = dogs?.entities.find(entity => entity.uuid === checkpoint.dog);
-      const returnToCamp = afterMeal.timeOfDay >= 10_500 || afterMeal.health < 14 || !(dog?.health >= 9);
+      const returnToCamp = quarryMealNeedsCamp(afterMeal, dog, { fieldWork: full });
       if (returnToCamp) await beginCareReturn(quarryEntrance, inQuarry);
       if (saveProgress) await writeCheckpoint(checkpoint);
       await narrate('Result', 'The original Mushroom ate one portion.'
@@ -1554,7 +1578,9 @@ async function playExpedition(start, stage, continued) {
       delete checkpoint.productiveQuarry;
       if (saveProgress) await writeCheckpoint(checkpoint);
     };
-    if (!checkpoint.firstIronHome) {
+    // Short iron scenarios verify the camp round trip. A full Survival
+    // campaign can work near the vein and return when care or supplies require it.
+    if (!full && !checkpoint.firstIronHome) {
       policy.bringFirstIronHome = async route => {
         await narrate('Objective', 'Bring the first mined iron back to camp with Mushroom.');
         await packNearbyMeals();
@@ -1588,14 +1614,14 @@ async function playExpedition(start, stage, continued) {
     if (restoreAutoEat) await action('set_reflexes', { autoEat: false });
     try {
       if (!checkpoint.returningAfterCare && !checkpoint.quarry?.length
-          && !ironOreAlreadyEarned(await action('get_inventory'), { reserveIgnitionIron: visitNether })) {
+          && !ironOreAlreadyEarned(await action('get_inventory'), orePolicy)) {
         let companionStatus = await policy.checkCompanion(await action('observe'), true);
         if (companionStatus === 'care' && dogMealCount(await action('get_inventory')) >= 2) {
           if (await policy.tendCompanion() === true) await policy.returnAfterCare();
           companionStatus = null;
         }
         if (await craftCampIronPickaxe(action, craft, checkpoint.camp, await action('observe'),
-          await action('get_inventory'), policy.campCompanionCanWait)) {
+          await action('get_inventory'), policy.campCompanionCanWait, undefined, orePolicy)) {
           await narrate('Result', 'Crafted an iron pickaxe at camp from the ore we brought back.');
           await saveIronPickaxe();
         }
@@ -1672,15 +1698,39 @@ async function playExpedition(start, stage, continued) {
         }
       }
       if (!checkpoint.quarry?.length && checkpoint.fedDog === false) await policy.tendCompanion();
-      if (!checkpoint.returningAfterCare) {
-        if (policy.scoutNewGround) await policy.reportScouting('Leaving the previous quarry area to look for exposed iron.');
-        await narrate('Objective', 'Mine and smelt iron for a pickaxe, bucket, and shield.');
+      if (orePolicy.deferIronPickaxe && checkpoint.fedDog && !checkpoint.returningAfterCare
+          && !checkpoint.quarry?.length && !ironOreAlreadyEarned(await action('get_inventory'), orePolicy)) {
+        await narrate('Objective', 'Scout for a ruined portal with Mushroom before mining iron.');
+        const ruin = await prepareNetherPortal(action, craft, checkpoint.camp, {
+          companionUuid: checkpoint.dog, chooseRoute: policy.choosePortalScoutRoute, readPortalScent, ruinOnly: true,
+          rememberedScent: checkpoint.scentBearings?.portal,
+        });
+        if (ruin) {
+          await stageNetherPortal(action, checkpoint.dog, ruin.frame.landing);
+          checkpoint.earlyPortalOpening = await lightNetherPortal(action, hold, ruin);
+          checkpoint.portalSite = ruin.frame.landing;
+          checkpoint.phase = 'portal-site';
+          if (saveProgress) await writeCheckpoint(checkpoint);
+          await narrate('Result', 'Verified the lit ruined portal and Mushroom on dry ground before mining iron.');
+        }
       }
-      await earnIronKit(action, craft, checkpoint.camp,
-        { ...policy, returningAfterCare: checkpoint.returningAfterCare, reserveIgnitionIron: visitNether,
-          makeExpeditionSword: huntBlazes });
-      await saveIronPickaxe();
-      await saveFilledBucket();
+      if (checkpoint.phase === 'iron') {
+        if (visitNether && !checkpoint.returningAfterCare && !checkpoint.quarry?.length) {
+          const ingots = await craftLootedIron(action, craft, { packWorkbench: packFieldWorkbench });
+          if (ingots) await narrate('Result', `Converted nuggets recovered while scouting into ${ingots} iron ${ingots === 1 ? 'ingot' : 'ingots'}.`);
+        }
+        if (!checkpoint.returningAfterCare) {
+          if (policy.scoutNewGround) await policy.reportScouting('Leaving the previous quarry area to look for exposed iron.');
+          await narrate('Objective', orePolicy.deferIronPickaxe ? 'Prepare the bucket, shield, and ignition for the Nether.'
+            : 'Mine and smelt iron for a pickaxe, bucket, and shield.');
+        }
+        // An optional sword upgrade must not make a ready portal kit retrace camp.
+        await earnIronKit(action, craft, checkpoint.camp,
+          { ...policy, ...orePolicy, returningAfterCare: checkpoint.returningAfterCare,
+            makeExpeditionSword: huntBlazes && !full });
+        await saveIronPickaxe();
+        await saveFilledBucket();
+      }
     } finally {
       if (restoreAutoEat) {
         try {
@@ -1693,7 +1743,8 @@ async function playExpedition(start, stage, continued) {
   }
   if (checkpoint.fedDog === false) {
     await narrate('Objective', 'Find a meal for the original Mushroom.');
-    assert.ok(await forageExpeditionMeal(action), 'Could not earn a meal for the original dog');
+    assert.ok(await forageExpeditionMeal(action, { toward: checkpoint.scentBearings?.village }),
+      'Could not earn a meal for the original dog');
     const player = await action('observe');
     const position = [player.position.x, player.position.y, player.position.z].map(Math.floor);
     assert.ok(await feedMushroom(checkpoint.dog, position), 'Could not feed the original dog before finishing');
@@ -1703,28 +1754,69 @@ async function playExpedition(start, stage, continued) {
   }
   const returnedFromNether = ['nether-returned', ...STRONGHOLD_PHASES, ...END_PHASES].includes(checkpoint.phase);
   if (visitNether && !returnedFromNether) {
+    let savedCastingLayer = checkpoint.portalCasting?.prepared?.layer;
+    const onCastingPrepared = campaignSaves && full && checkpoint.phase === 'iron' ? async (casting, visitCamp) => {
+      const player = await action('observe');
+      const stock = await action('get_inventory');
+      const nearby = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 32 });
+      const dog = nearby?.entities?.find(entity => entity.uuid === checkpoint.dog);
+      const canFeed = dog?.health > 0 && dog.health <= 10.5 && stock?.slots && dogMealCount(stock);
+      const canSleep = isBedtime(player) && stock?.slots?.some(stack => /^minecraft:\w+_bed$/.test(stack.id));
+      if (!canFeed && !canSleep && casting.prepared.layer === savedCastingLayer) return;
+      await visitCamp(async () => {
+        const atCamp = await action('observe');
+        const { x, y, z } = atCamp.position;
+        if (canFeed && await feedMushroom(checkpoint.dog, [x, y, z].map(Math.floor), 12, { inPlace: true })) {
+          checkpoint.lastDogMealAt = (await action('observe')).gameTime;
+          await narrate('Result', 'Fed Mushroom on the dry bank before the next cast.');
+        }
+        const slept = canSleep && await sleepOnOverworldRoute(action, await action('observe'));
+        if (slept) await narrate('Result', 'Used the field bed beside the mold and will resume casting in daylight.');
+        if (!slept && casting.prepared.layer === savedCastingLayer) return;
+        await action('observe');
+        checkpoint.portalCasting = casting;
+        if (await writeCheckpoint(checkpoint, { forceSave: true })) savedCastingLayer = casting.prepared.layer;
+      });
+    } : undefined;
     const preparePortal = async () => {
-      let inventoryCheck = await action('get_inventory');
-      if (!inventoryCheck?.slots) inventoryCheck = await action('get_inventory');
-      const slots = inventoryCheck?.slots ?? [];
-      if (!slots.some(stack => stack.id === 'minecraft:water_bucket')) {
-        assert.ok(slots.some(stack => stack.id === 'minecraft:bucket'), 'The Nether kit needs one empty or filled bucket');
-        await narrate('Objective', 'Fill one bucket before scouting for the Nether portal.');
-        const filled = await fillExpeditionBuckets(action, 1, { nearbyOnly: true })
-          || await fillExpeditionBuckets(action, 1);
-        assert.ok(filled, 'Could not find safe water before scouting for the Nether portal');
-        await withCompanion(action, OVERWORLD, checkpoint.dog);
+      if (checkpoint.earlyPortalOpening) {
+        const opening = await action('get_blocks', { center: checkpoint.earlyPortalOpening, size: [1, 1, 1], format: 'json' });
+        assert.ok(opening?.cells.some(block => block.b === 'minecraft:nether_portal'),
+          'The recorded ruined portal is no longer lit');
+        const ruin = await prepareNetherPortal(action, craft, checkpoint.camp, {
+          companionUuid: checkpoint.dog, readPortalScent, ruinOnly: true,
+        });
+        assert.ok(ruin?.frame.lit, 'The repaired portal must still be lit before leaving for the fortress');
+        return ruin;
       }
-      await saveFilledBucket();
+      if (!checkpoint.portalCasting) {
+        let inventoryCheck = await action('get_inventory');
+        if (!inventoryCheck?.slots) inventoryCheck = await action('get_inventory');
+        const slots = inventoryCheck?.slots ?? [];
+        if (!slots.some(stack => stack.id === 'minecraft:water_bucket')) {
+          assert.ok(slots.some(stack => stack.id === 'minecraft:bucket'), 'The Nether kit needs one empty or filled bucket');
+          await narrate('Objective', 'Fill one bucket before scouting for the Nether portal.');
+          const filled = await fillExpeditionBuckets(action, 1, { nearbyOnly: true })
+            || await fillExpeditionBuckets(action, 1);
+          assert.ok(filled, 'Could not find safe water before scouting for the Nether portal');
+          await withCompanion(action, OVERWORLD, checkpoint.dog);
+        }
+        await saveFilledBucket();
+      }
       return prepareNetherPortal(action, craft, checkpoint.camp, {
         companionUuid: checkpoint.dog,
         chooseRoute: policy.choosePortalScoutRoute,
+        readPortalScent: full ? readPortalScent : undefined,
+        rememberedScent: checkpoint.scentBearings?.portal,
+        casting: checkpoint.portalCasting,
+        onCastingPrepared,
       });
     };
     if (full && checkpoint.phase === 'iron') {
       await narrate('Objective', 'Scout a dry Nether portal approach with Mushroom.');
       const { frame } = await preparePortal();
       await stageNetherPortal(action, checkpoint.dog, frame.landing);
+      delete checkpoint.portalCasting;
       checkpoint.portalSite = frame.landing;
       checkpoint.phase = 'portal-site';
       if (saveProgress) await writeCheckpoint(checkpoint);
@@ -1759,7 +1851,14 @@ async function playExpedition(start, stage, continued) {
     await narrate('Objective', huntBlazes
       ? 'Find a fortress, shelter Mushroom, and earn blaze rods for the stronghold supply.'
       : 'Make a dry Nether round trip with Mushroom.');
-    const work = huntBlazes ? exit => bringBlazeRods(checkpoint.dog, exit, powderNeeded) : undefined;
+    const work = huntBlazes ? async exit => {
+      await bringBlazeRods(checkpoint.dog, exit, powderNeeded);
+      if (findStronghold) {
+        await gatherWarpedForestPearls(action, checkpoint.dog, STRONGHOLD_EYES, (kind, observation) => {
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: `nether_pearl_${kind}`, observation }));
+        });
+      }
+    } : undefined;
     await netherRoundTrip(action, checkpoint.dog, hold, preparePortal, start.dimension, work);
     if (huntBlazes) {
       checkpoint.phase = 'nether-returned';
@@ -1863,6 +1962,13 @@ async function finishExpeditionInEnd(checkpoint, observedRing) {
   if (checkpoint.phase === 'end-return') {
     await reportStatus('victory');
     await awaitNativeProof('native-end-victory', checkpoint.victory.dragon, 'The server did not confirm the final dragon');
+    await reportStatus('ready');
+    await recallAndExitEnd(action, uuid, checkpoint.endCamp.shelter, checkpoint.victory.portals,
+      reportFight, checkpoint.endTrail);
+    await next('home');
+  }
+  if (checkpoint.phase === 'home') {
+    await narrate('Result', 'Returned to the Overworld with the original living Mushroom after the dragon fight.');
     return;
   }
   assert.fail('The full expedition must finish with a verified native dragon victory');
@@ -1919,7 +2025,7 @@ async function bringBlazeRods(uuid, exit, neededPowder) {
   const powder = blazePowderCount(await action('get_inventory'));
   const wantedRods = Math.max(0, Math.ceil((neededPowder - powder) / 2));
   if (!wantedRods) return;
-  const mat = await earnBlazeRods(action, uuid, exit, wantedRods);
+  const mat = await earnBlazeRods(action, uuid, exit, wantedRods, () => readScentNotice('fortress'));
   console.log(JSON.stringify({ at: new Date().toISOString(), action: 'blaze_rod_earned', dog: uuid, wantedRods, mat }));
 }
 
@@ -1935,6 +2041,23 @@ function verifiedDeathSite(player, checkpoint) {
 async function reportStatus(status) {
   await replaceFile(statusFile, status);
   nativeStatus = status;
+}
+
+function readPortalScent() {
+  return readScentNotice('portal');
+}
+
+async function readScentNotice(kind) {
+  const age = Date.now() - await readNoticeTime(`${kind}-scent-notice`);
+  return age >= 0 && age <= 20_000;
+}
+
+async function readNoticeTime(name) {
+  const timestamp = await readFile(join(dirname(statusFile), name), 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  });
+  return Number(timestamp);
 }
 
 async function awaitNativeProof(file, expected, failure) {
@@ -1982,14 +2105,14 @@ async function replayBucketLanding(reflexes, start, report) {
   throw new Error('The native bucket landing did not occur');
 }
 
-async function writeCheckpoint(checkpoint) {
+async function writeCheckpoint(checkpoint, { forceSave = false } = {}) {
   await replaceFile(checkpointFile, JSON.stringify(checkpoint));
   if (campaignSaves) {
     const phase = checkpoint.phase;
     if (phase !== lastCampaignPhase && CAMPAIGN_VIEWS[phase]) await requestCampaignView(CAMPAIGN_VIEWS[phase]);
     lastCampaignPhase = phase;
     campaignCheckpoint = checkpoint;
-    await maybeSaveCampaign(lastPlayer);
+    return maybeSaveCampaign(lastPlayer, { forceSave });
   }
 }
 
@@ -1997,7 +2120,7 @@ async function requestCampaignView(label) {
   await replaceFile(join(dirname(statusFile), 'campaign-progress-view'), label);
 }
 
-async function maybeSaveCampaign(player) {
+async function maybeSaveCampaign(player, { forceSave = false } = {}) {
   const milestone = campaignMilestone(campaignCheckpoint);
   const saveDimension = END_SAVE_PHASES.includes(milestone) ? END : OVERWORLD;
   const maxDogThreatRange = saveDimension === END ? 16 : 12;
@@ -2006,8 +2129,11 @@ async function maybeSaveCampaign(player) {
       || player.threats?.some(threat => threat.distance <= maxDogThreatRange)) return;
   const now = performance.now();
   // The native game services save requests only after recovery reports ready.
-  if (!campaignSaveDue(milestone, savedCampaignMilestone, now - campaignSavedAt, CAMPAIGN_SAVE_INTERVAL, nativeStatus)) return;
-  if (milestone === attemptedCampaignMilestone && now < retryCampaignSaveAt) return;
+  if (forceSave) {
+    if (nativeStatus !== 'ready') return;
+  } else if (campaignCheckpoint.portalCasting
+    || !campaignSaveDue(milestone, savedCampaignMilestone, now - campaignSavedAt, CAMPAIGN_SAVE_INTERVAL, nativeStatus)
+    || milestone === attemptedCampaignMilestone && now < retryCampaignSaveAt) return;
   attemptedCampaignMilestone = milestone;
   retryCampaignSaveAt = now + Math.min(10_000, CAMPAIGN_SAVE_INTERVAL);
   const id = `${Date.now()}-${process.pid}`;
@@ -2022,13 +2148,14 @@ async function maybeSaveCampaign(player) {
     if (outcome === 'saved') {
       savedCampaignMilestone = milestone;
       campaignSavedAt = performance.now();
-      const location = milestone === 'filled-bucket' ? 'after filling the water bucket'
+      const location = campaignCheckpoint.portalCasting ? 'at the safe camp beside the prepared portal mold'
+        : milestone === 'filled-bucket' ? 'after filling the water bucket'
         : milestone === 'iron-pickaxe' ? 'after obtaining the iron pickaxe'
         : milestone === 'iron-home' ? 'after bringing the first iron home'
         : milestone === 'portal-site' ? 'at the verified Nether portal site'
           : milestone === 'nether' ? 'before the Nether trip' : `during the ${milestone} phase`;
       await narrate('Checkpoint', `Saved the Survival world and its controller progress ${location}.`);
-      return;
+      return true;
     }
     await setTimeout(200);
   }
@@ -2235,10 +2362,12 @@ async function packStarterTable(pos, { required = true } = {}) {
   return true;
 }
 
-async function gatherStarterTools(start, { combatOnly = false, timberToward, chooseTimberRoute } = {}) {
+async function gatherStarterTools(start, { combatOnly = false, includeShovel = false, timberToward, chooseTimberRoute } = {}) {
   const stock = await action('get_inventory');
   const amount = item => stock.slots.reduce((total, stack) => total + (stack.id === item ? stack.count : 0), 0);
-  const tools = [['wooden_pickaxe', 3, 2], ['wooden_sword', 2, 1], ['wooden_shovel', 1, 2]]
+  const starterTools = [['wooden_pickaxe', 3, 2], ['wooden_sword', 2, 1]];
+  if (includeShovel) starterTools.push(['wooden_shovel', 1, 2]);
+  const tools = starterTools
     .filter(([item]) => !combatOnly || item === 'wooden_sword')
     .filter(([item]) => !amount(`minecraft:${item}`));
   const needsTable = !amount('minecraft:crafting_table');

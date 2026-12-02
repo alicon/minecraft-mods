@@ -1,6 +1,160 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
+test('a durable stone pickaxe can clear a one-bucket portal mold', async () => {
+  const { hasPortalCastingSupplies } = await import('./expedition-portal-cast.mjs');
+  const materials = Array.from({ length: 4 }, () => ({ id: 'minecraft:cobblestone', count: 64 }));
+  const supplies = pick => ({ slots: [...materials, { id: 'minecraft:water_bucket', count: 1 }, pick] });
+  const stone = { id: 'minecraft:stone_pickaxe', maxDamage: 131, damage: 80 };
+  assert.equal(hasPortalCastingSupplies(supplies(stone)), true);
+  assert.equal(hasPortalCastingSupplies(supplies({ ...stone, damage: 100 })), false);
+  assert.equal(hasPortalCastingSupplies(supplies({ ...stone, id: 'minecraft:wooden_pickaxe' })), false);
+});
+
+test('the dry bank mold clears low leaf litter when the center ray hits a form block behind it', async () => {
+  const { castPortalOnDryBank } = await import('./expedition-portal-cast.mjs');
+  const target = [62, 70, 44];
+  const leafLitter = 'minecraft:leaf_litter';
+  const player = { position: { x: 63.5, y: 70, z: 47.5 }, health: 20,
+    onGround: true, dimension: 'minecraft:overworld', inWorld: true };
+  const stone = { id: 'minecraft:andesite', count: 4 };
+  const finished = new Error('verified first placement');
+  let cover = leafLitter;
+  let lowAims = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_blocks':
+        assert.deepEqual(args.center, target);
+        return { cells: cover ? [{ b: cover }] : [] };
+      case 'look':
+        if (args.at) {
+          assert.deepEqual(args.at, target);
+          player.crosshair = { pos: [61, 70, 44], block: 'minecraft:andesite' };
+        } else {
+          assert.ok(Number.isFinite(args.yaw) && args.pitch > 20);
+          lowAims++;
+          player.crosshair = lowAims < 2 ? { pos: [62, 69, 44], block: 'minecraft:grass_block' }
+            : { pos: target, block: leafLitter };
+        }
+        return {};
+      case 'get_inventory': return { mainHand: stone, slots: [stone] };
+      case 'break_block':
+        assert.equal(lowAims, 2);
+        assert.deepEqual(args.pos, target);
+        cover = undefined;
+        return { broken: true };
+      case 'place_block':
+        assert.equal(cover, undefined);
+        assert.deepEqual(args.pos, target);
+        throw finished;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(castPortalOnDryBank(action, { origin: [64, 70, 46], front: [0, 1], path: [] }),
+    error => error === finished);
+});
+
+test('casting stops if the original companion leaves the dry stay', async () => {
+  const { verifyCastingCampStay } = await import('./expedition-portal-cast.mjs');
+  const stayAt = [163.25, 113, 167.25];
+  const original = { uuid: 'original', health: 12, sitting: true, sleeping: false, pos: stayAt };
+  let dogs = [original];
+  let floor = 'minecraft:stone';
+  let expectedFloor = [163, 112, 167];
+  const action = async (name, args) => {
+    if (name === 'get_entities') return { entities: dogs };
+    assert.equal(name, 'get_blocks');
+    assert.deepEqual(args.center, expectedFloor);
+    return { cells: [{ b: floor }] };
+  };
+  assert.equal((await verifyCastingCampStay(action, 'original', stayAt)).uuid, 'original');
+  // The native dog slid a fraction of a block after sitting on the dry bank.
+  dogs = [{ ...original, pos: [162.89, 113, 166.98] }];
+  expectedFloor = [162, 112, 166];
+  assert.equal((await verifyCastingCampStay(action, 'original', stayAt)).uuid, 'original');
+  dogs = [{ ...original, pos: [165.05, 113, 167.25] }];
+  expectedFloor = [165, 112, 167];
+  await assert.rejects(verifyCastingCampStay(action, 'original', stayAt), /original Mushroom left/);
+  dogs = [{ ...original, sitting: false }, { ...original, uuid: 'replacement' }];
+  await assert.rejects(verifyCastingCampStay(action, 'original', stayAt), /original Mushroom left/);
+  dogs = [original];
+  expectedFloor = [163, 112, 167];
+  floor = 'minecraft:lava';
+  await assert.rejects(verifyCastingCampStay(action, 'original', stayAt), /dry footing/);
+});
+
+test('the dry bank cast resumes the prepared wet cell after checking completed obsidian and the tracked form', async () => {
+  const { castPortalOnDryBank } = await import('./expedition-portal-cast.mjs');
+  const { portalSiteBlock } = await import('./expedition-portal-site.mjs');
+  const site = { origin: [0, 64, 0], front: [0, 1], path: [], sources: [] };
+  const at = (column, layer, row = 0) => portalSiteBlock(site, column, layer, row);
+  const form = new Map();
+  for (let layer = 0; layer <= 1; layer++) {
+    for (let column = -2; column <= 3; column++) {
+      for (const depth of [-2, -1, 0]) form.set(String(at(column, layer, depth)), 'minecraft:cobblestone');
+    }
+    for (let column = -6 + layer; column <= 2; column++) form.set(String(at(column, layer, 1)), 'minecraft:cobblestone');
+  }
+  const target = at(-1, 1);
+  const well = at(-1, 1, -1);
+  const prior = [at(0, 0), at(1, 0)];
+  for (const pos of [target, well, ...prior]) form.delete(String(pos));
+  const blocks = new Map(form);
+  for (const pos of prior) blocks.set(String(pos), 'minecraft:obsidian');
+  for (const pos of [target, well]) blocks.set(String(pos), 'minecraft:water');
+  const stance = at(-1, 2, 1);
+  const player = { inWorld: true, dimension: 'minecraft:overworld', health: 20, onGround: true,
+    position: { x: stance[0] + 0.5, y: stance[1], z: stance[2] + 0.5 } };
+  const bucket = { id: 'minecraft:lava_bucket', slot: 1, count: 1 };
+  const ready = new Error('native lava input is aimed at the interrupted cell');
+  let reachedUse = false;
+  let visitingCamp = false;
+  let savedAtCamp = false;
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_blocks') {
+      const entries = args.size[0] === 1 ? [[String(args.center), blocks.get(String(args.center))]] : [...blocks];
+      return { cells: entries.filter(([, id]) => id).map(([pos, b]) => {
+        const [x, y, z] = pos.split(',').map(Number);
+        return { x, y, z, b };
+      }) };
+    }
+    if (name === 'get_inventory') return { slots: [bucket], mainHand: bucket };
+    if (name === 'select_slot') return { mainHand: bucket };
+    if (name === 'go_to' && visitingCamp) {
+      const [x, y, z] = args.pos;
+      player.position = { x: x + 0.5, y, z: z + 0.5 };
+      return { arrived: true };
+    }
+    if (name === 'look') {
+      assert.deepEqual(args.at, at(-1, 0));
+      return {};
+    }
+    assert.equal(name, 'use_item', 'The resumed run must leave every completed and prepared block in place');
+    assert.ok(savedAtCamp, 'The prepared checkpoint must be recorded before fluid use');
+    reachedUse = true;
+    throw ready;
+  };
+  const resume = { layer: 1, column: -1, form: [...form] };
+  const onPrepared = async (prepared, visitCamp) => {
+    assert.deepEqual(prepared, { ...resume, remaining: 8 });
+    visitingCamp = true;
+    await visitCamp(() => {
+      assert.deepEqual([player.position.x, player.position.y, player.position.z].map(Math.floor), at(-7, 0, 1));
+      savedAtCamp = true;
+    });
+    visitingCamp = false;
+    assert.deepEqual([player.position.x, player.position.y, player.position.z].map(Math.floor), stance);
+  };
+  await assert.rejects(castPortalOnDryBank(action, site, { resume, onPrepared }), error => error === ready);
+  assert.ok(reachedUse);
+  reachedUse = false;
+  blocks.delete(String(prior[0]));
+  await assert.rejects(castPortalOnDryBank(action, site, { resume }), /saved obsidian/);
+  assert.equal(reachedUse, false);
+});
+
 for (const z of [163.898, 164.1]) {
   test(`a lava warning at z=${z} never produces a forward control pulse`, async () => {
     const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');
@@ -23,6 +177,42 @@ for (const z of [163.898, 164.1]) {
     assert.ok(!actions.includes('move'));
   });
 }
+
+test('a dry casting stair can trim the leaves blocking its next descending step', async () => {
+  const { walkToCastingTile } = await import('./expedition-portal-cast.mjs');
+  const tile = [64, 74, 49];
+  const leaf = [64, 76, 49];
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
+    position: { x: 64.485, y: 75, z: 48.7 } };
+  let walked = 0;
+  let trimmed = false;
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, tile);
+      walked++;
+      if (walked === 1) return { arrived: false, reason: 'blocked by minecraft:oak_leaves at 64,76,49 (head); break it or go around' };
+      assert.ok(trimmed);
+      player.position = { x: 64.5, y: 74, z: 49.5 };
+      return { arrived: true };
+    }
+    if (name === 'get_blocks') {
+      assert.deepEqual(args.center, leaf);
+      return { cells: [{ b: 'minecraft:oak_leaves' }] };
+    }
+    if (name === 'look') {
+      assert.deepEqual(args.at, leaf);
+      player.crosshair = { type: 'block', pos: leaf, block: 'minecraft:oak_leaves' };
+      return {};
+    }
+    assert.equal(name, 'break_block');
+    assert.deepEqual(args.pos, leaf);
+    trimmed = true;
+    return { broken: true };
+  };
+  await walkToCastingTile(action, tile);
+  assert.equal(walked, 2);
+});
 
 for (const layout of ['gated mold', 'water beside the frame', 'previously filled well']) {
   test(`one bucket casts an obsidian cell and recovers the water using ${layout}`, async () => {

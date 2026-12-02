@@ -493,6 +493,11 @@ test('returning with an injured Mushroom gathers nearby food before resuming the
     switch (name) {
       case 'observe': return { ...owner, crosshair: aimingAtDog ? { type: 'entity', id: dog.id } : { type: 'miss' } };
       case 'get_entities': return { entities: args.type || hasMeal ? [companion] : [companion, droppedMeal] };
+      case 'get_blocks': {
+        assert.deepEqual(args.size, [1, 3, 1]);
+        const [x, y, z] = args.center;
+        return { cells: [{ x, y: y - 1, z, b: 'minecraft:dirt' }] };
+      }
       case 'get_inventory': return hasMeal
         ? { slots: [{ ...droppedMeal.item, slot: 0 }], mainHand: droppedMeal.item }
         : { slots: [] };

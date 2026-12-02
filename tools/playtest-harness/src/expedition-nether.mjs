@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
-import { companionWaterAtFeet, cutScoutingFoothold, dogMealCount, feedAdoptedDog, forageExpeditionMeal,
-  joinCompanionOnForagingFooting, mineVisible, regroupExpeditionCompanion, retreatFromNearbyMob,
-  settleOnDryStep, sleepOnOverworldRoute, stepOut, waitForForagingCompanion } from './expedition-home.mjs';
+import { breakVisible, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, feedAdoptedDog, forageExpeditionMeal,
+  joinCompanionOnForagingFooting, mineVisible, recycleGravelForFlint, regroupExpeditionCompanion, retreatFromNearbyMob,
+  settleOnDryStep, sleepOnOverworldRoute, stepOut, usablePortalPickaxe, waitForForagingCompanion } from './expedition-home.mjs';
 import { askCompanionToStay, prepareShelteredCampMat, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
-import { castPortalOnDryBank, hasPortalCastingSupplies } from './expedition-portal-cast.mjs';
-import { findPortalCastingSite } from './expedition-portal-site.mjs';
 import { enterShelter, leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
+import { castPortalOnDryBank, hasPortalCastingSupplies } from './expedition-portal-cast.mjs';
+import { findPortalCastingSite, refreshCastingIntakes } from './expedition-portal-site.mjs';
 
 const OBSIDIAN = 'minecraft:obsidian';
 const PORTAL = 'minecraft:nether_portal';
@@ -15,9 +15,13 @@ const FLINT = 'minecraft:flint';
 const STEEL = 'minecraft:flint_and_steel';
 const FIRE_CHARGE = 'minecraft:fire_charge';
 const INGOT = 'minecraft:iron_ingot';
+const NUGGET = 'minecraft:iron_nugget';
 const GRAVEL = 'minecraft:gravel';
+const GRAVEL_DROPS = new Set([FLINT, GRAVEL]);
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
 const AIR = /^(?:minecraft:)?(?:air|cave_air|void_air)$/;
+const PORTAL_CLEARABLE = /^minecraft:(?:netherrack|magma_block|cobblestone|mossy_cobblestone|stone(?:_bricks|_brick_stairs|_brick_slab|_brick_wall)?|(?:cracked_|mossy_|chiseled_)?stone_bricks|blackstone|polished_blackstone(?:_bricks)?|gilded_blackstone|dirt|coarse_dirt|grass_block|podzol|mycelium|sand|red_sand|sandstone|gravel|tuff|andesite|diorite|granite|deepslate|cobbled_deepslate|iron_bars|gold_block|[a-z_]+_leaves|vine|glow_lichen|fire|snow|short_grass|tall_grass|fern|large_fern|dead_bush|short_dry_grass|tall_dry_grass|bush|wildflowers|leaf_litter)$/;
+const CASTING_FILL_BLOCKS = new Set(['minecraft:dirt', 'minecraft:grass_block', 'minecraft:coarse_dirt', 'minecraft:stone', 'minecraft:cobblestone']);
 export const OVERWORLD = 'minecraft:overworld';
 export const NETHER = 'minecraft:the_nether';
 const FRAME_HEIGHT = 3;
@@ -45,10 +49,11 @@ function distance(pos, player) {
   return Math.hypot(pos[0] + 0.5 - player.x, pos[1] - player.y, pos[2] + 0.5 - player.z);
 }
 
-export function findPortalFrame(cells, player, spareObsidian = 0) {
+export function findPortalFrame(cells, player, spareObsidian = 0, { allowClearable = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = pos => blocks.get(pos.join(','));
   const air = pos => at(pos) === undefined || AIR.test(at(pos));
+  const clearable = pos => air(pos) || (allowClearable && PORTAL_CLEARABLE.test(at(pos)));
   const dry = pos => hasDrySupport(at(pos));
   const examined = new Set();
   const found = [];
@@ -73,10 +78,11 @@ export function findPortalFrame(cells, player, spareObsidian = 0) {
           if (examined.has(key)) continue;
           examined.add(key);
           const missing = ring.map(([u, v]) => atOffset(origin, axis, u, v)).filter(pos => at(pos) !== OBSIDIAN);
-          if (missing.length > spareObsidian || missing.some(pos => !air(pos))) continue;
+          if (missing.length > spareObsidian || missing.some(pos => !clearable(pos))) continue;
           const room = interior.map(([u, v]) => atOffset(origin, axis, u, v));
           const lit = room.every(pos => at(pos) === PORTAL);
-          if (!lit && !room.every(air)) continue;
+          if (!lit && !room.every(clearable)) continue;
+          const clear = lit ? [] : [...missing, ...room].filter(pos => !air(pos));
           for (const column of columns) {
             const opening = atOffset(origin, axis, column, 0);
             for (const side of [-1, 1]) {
@@ -88,7 +94,8 @@ export function findPortalFrame(cells, player, spareObsidian = 0) {
                 const landing = approach[2];
                 const repairEye = { x: landing[0] + 0.5, y: landing[1] + 1.12, z: landing[2] + 0.5 };
                 if (missing.some(pos => distance(pos, repairEye) > 4.5)) continue;
-                found.push({ opening, axis, missing, lit, landing });
+                if (clear.some(pos => distance(pos, repairEye) > 4.5)) continue;
+                found.push({ opening, axis, missing, lit, landing, ...(clear.length ? { clear } : {}) });
                 break;
               }
             }
@@ -97,7 +104,9 @@ export function findPortalFrame(cells, player, spareObsidian = 0) {
       }
     }
   }
-  return found.sort((a, b) => Number(b.lit) - Number(a.lit) || a.missing.length - b.missing.length
+  return found.sort((a, b) => Number(b.lit) - Number(a.lit)
+    || (a.clear?.length ?? 0) - (b.clear?.length ?? 0)
+    || a.missing.length - b.missing.length
     || distance(a.landing, player) - distance(b.landing, player))[0];
 }
 
@@ -113,7 +122,7 @@ export async function collectPortalLoot(action, pos) {
   const opened = await action('interact_block', { pos });
   if (opened?.screenOpened !== 'ContainerScreen') return false;
   try {
-    for (const item of [OBSIDIAN, STEEL, FIRE_CHARGE, FLINT, INGOT]) {
+    for (const item of [OBSIDIAN, STEEL, FIRE_CHARGE, FLINT, INGOT, NUGGET]) {
       const view = await action('get_container');
       if (view?.slots.some(slot => slot.section === 'container' && slot.id === item)) {
         await action('transfer_items', { to: 'player', item });
@@ -171,9 +180,35 @@ export function detectCompanionScentLead(player, dog, visited = []) {
   ];
 }
 
+async function completePortalCast(action, site, lighter, { companionUuid, onCastingPrepared, resume }) {
+  const report = (name, evidence) => console.log(JSON.stringify({ at: new Date().toISOString(), action: name, evidence }));
+  const onPrepared = onCastingPrepared && ((prepared, visitCamp) =>
+    onCastingPrepared({ site: { origin: site.origin, front: site.front }, prepared }, visitCamp));
+  if (!await castPortalOnDryBank(action, site, { companionUuid, report, resume, onPrepared })) return null;
+  const terrain = await action('get_blocks', { center: site.origin, size: [19, 13, 19], format: 'json' });
+  const frame = terrain?.cells && findPortalFrame(terrain.cells, (await action('observe')).position);
+  assert.ok(frame, 'The cast obsidian does not have a usable dry approach');
+  return { frame, lighter };
+}
+
 export async function prepareNetherPortal(action, craft, camp, {
-  companionUuid, chooseRoute, parkCompanion, recallCompanion,
+  companionUuid, chooseRoute, parkCompanion, recallCompanion, readPortalScent, rememberedScent, ruinOnly = false, casting, onCastingPrepared,
 } = {}) {
+  if (casting) {
+    const { site, prepared } = casting;
+    assert.ok(!ruinOnly && Array.isArray(site?.origin) && site.origin.length === 3 && site.origin.every(Number.isInteger)
+      && Array.isArray(site.front) && site.front.length === 2 && site.front.every(Number.isInteger)
+      && Math.abs(site.front[0]) + Math.abs(site.front[1]) === 1, 'Invalid saved casting site');
+    const lighter = ignition(await action('get_inventory'));
+    assert.ok(lighter, 'Could not find the ignition tool for the saved portal mold');
+    const [x, y, z] = site.origin;
+    const terrain = await action('get_blocks', { center: [x, y + 2, z], size: [33, 13, 33], format: 'json' });
+    const bank = refreshCastingIntakes(terrain, site, prepared?.remaining);
+    assert.ok(bank, 'Could not verify enough lava routes for the saved portal mold');
+    const result = await completePortalCast(action, bank, lighter, { companionUuid, onCastingPrepared, resume: prepared });
+    assert.ok(result, 'The saved portal mold could not resume with Mushroom at the casting camp');
+    return result;
+  }
   const visited = [];
   const rejectedSteps = new Set();
   const retreatSteps = new Set();
@@ -239,7 +274,26 @@ export async function prepareNetherPortal(action, craft, camp, {
       dog: companionUuid, trail: breadcrumbs, site: foundTarget }));
   };
 
-  for (let attempt = 0; attempt < 240; attempt++) {
+  let gravelReuses = 0;
+  const gatherIgnitionFlint = async (player, stock, area, dog) => {
+    const here = feet(player);
+    if (gravelReuses < 24 && count(stock, GRAVEL) && !count(stock, FLINT) && player.onGround
+        && !player.inWater && !player.onFire && player.health >= 14 && !area.stats?.unloadedChunks
+        && !player.threats?.some(threat => threat.distance <= 12)) {
+      const avoid = dog ? [dog.pos.map(Math.floor)] : [];
+      for (const { x, y, z, b } of area.cells) {
+        if (Math.abs(y - here[1]) > 3 || !/:(?:water|lava|fire|soul_fire)$/.test(b)) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          for (let dz = -1; dz <= 1; dz++) avoid.push([x + dx, y, z + dz]);
+        }
+      }
+      gravelReuses++;
+      if (await recycleGravelForFlint(action, stock, avoid)) return true;
+    }
+    return mineVisible(action, camp?.bed ?? here, mined, new Set([GRAVEL]), GRAVEL_DROPS);
+  };
+  const searchLimit = ruinOnly ? 48 : 240;
+  for (let attempt = 0; attempt < searchLimit; attempt++) {
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health >= 8, 'Ruined portal scouting became unsafe');
     const here = feet(player);
@@ -260,6 +314,44 @@ export async function prepareNetherPortal(action, craft, camp, {
       const nearby = await action('get_entities', { type: DOG, radius: 24 });
       dog = nearby?.entities.find(entity => entity.uuid === companionUuid && entity.health > 0);
       if (dog) lastCompanion = dog.pos;
+      if (dog?.sitting === true && dog.sleeping === false) {
+        if (dog.distance <= 4 && await recallNearbySeatedCompanion(action, companionUuid)) {
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_recalled_seated_companion',
+            dog: companionUuid, from: here }));
+          continue;
+        }
+        if (player.onGround && !player.inWater && !player.onFire && player.health >= 14
+            && !player.threats?.some(threat => threat.distance <= 8)) {
+          const volume = await action('get_blocks', { center: here, size: [23, 15, 23], format: 'json' });
+          if (volume?.cells && !volume.stats?.unloadedChunks) {
+            visited.push(here);
+            const stayNear = { pos: dog.pos, distance: Math.max(4, dog.distance), avoidWaterShortcut: true };
+            if (await stepOut(action, player, visited, dog.pos, 'surface', rejectedSteps, undefined, undefined,
+              24, { volume, stayNear })) continue;
+            const shelter = shelterExitBeside(volume.cells, here);
+            if (shelter && !triedShelterDoors.has(String(shelter.door))) {
+              triedShelterDoors.add(String(shelter.door));
+              if (await leaveShelter(action, shelter)) continue;
+            }
+          }
+        }
+        throw new Error('Could not safely reach and recall the seated dog before portal scouting');
+      }
+      if (dog?.health >= 9 && dog.distance > 3.5 && dog.distance <= 18 && !dog.sitting && !dog.sleeping
+          && Math.abs(dog.pos[1] - player.position.y) <= 3
+          && player.onGround && !player.inWater && !player.onFire && player.health >= 14
+          && !player.threats?.some(threat => threat.distance <= 8)
+          && await readPortalScent?.() && await companionWaterAtFeet(action, dog.pos) === false) {
+        const toward = dog.pos.map(Math.floor);
+        visited.push(here);
+        const stayNear = { pos: dog.pos, distance: 18, avoidWaterShortcut: true };
+        if (await stepOut(action, player, visited, toward, 'surface', rejectedSteps,
+          undefined, undefined, 24, { stayNear })) {
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_followed_ruin_scent',
+            dog: dog.uuid, from: here, toward }));
+          continue;
+        }
+      }
       if (!dog || dog.distance > 8 || Math.abs(dog.pos[1] - player.position.y) > 3) {
         if (await waitForForagingCompanion(action, player, dog, 8, { arrivalHeight: 3 })) continue;
         const refreshed = await action('get_entities', { type: DOG, radius: 24 });
@@ -319,7 +411,7 @@ export async function prepareNetherPortal(action, craft, camp, {
       }
     }
     const stock = await action('get_inventory');
-    if (dog && !parkedScout && !dogMealCount(stock) && player.food <= 16 && player.gameTime >= nextProvisionsCheck
+    if (dog && !parkedScout && !dogMealCount(stock) && player.gameTime >= nextProvisionsCheck
         && player.onGround && !player.inWater && player.timeOfDay < 10_500 && player.health >= 14
         && !player.threats?.some(threat => threat.distance <= 12)) {
       nextProvisionsCheck = player.gameTime + 600;
@@ -331,7 +423,17 @@ export async function prepareNetherPortal(action, craft, camp, {
     }
     const budget = count(stock, OBSIDIAN);
     const area = await action('get_blocks', { center: here, size: [19, 13, 19], format: 'json' });
-    const frame = findPortalFrame(area.cells, player.position, budget);
+    if (player.onGround && !player.inWater && !player.onFire && player.health >= 14
+        && !player.threats?.some(threat => threat.distance <= 12)
+        && !area.stats?.unloadedChunks && area.cells.some(({ x, y, z, b }) =>
+          x === here[0] && y === here[1] - 1 && z === here[2] && /_(?:leaves|log)$/.test(b))
+        && await descendExpeditionCanopy(action, player, { maxDrop: 3 })) {
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_left_canopy', from: here }));
+      continue;
+    }
+    const frame = findPortalFrame(area.cells, player.position, budget, {
+      allowClearable: Boolean(usablePortalPickaxe(stock)),
+    });
     let lighter = ignition(stock);
     if (frame && (frame.lit || lighter || (count(stock, FLINT) && count(stock, INGOT)))) {
       if (parkedScout) {
@@ -370,14 +472,24 @@ export async function prepareNetherPortal(action, craft, camp, {
         continue;
       }
     }
-    const canCast = (lighter || count(stock, INGOT)) && hasPortalCastingSupplies(stock);
+    const hasWaterAndPick = !ruinOnly && (lighter || count(stock, INGOT))
+      && count(stock, 'minecraft:water_bucket') > 0 && Boolean(usablePortalPickaxe(stock));
+    const canCast = hasWaterAndPick && hasPortalCastingSupplies(stock);
+    const nearbyLavaCount = area.cells.filter(block => block.b === 'minecraft:lava'
+      && Math.abs(block.y - (here[1] - 1)) <= 4).length;
+    if (!chest && !frame && hasWaterAndPick && !canCast && nearbyLavaCount >= 10
+        && player.onGround && !player.inWater && player.timeOfDay < 9500 && player.health >= 16
+        && !player.threats?.some(threat => threat.distance <= 12)) {
+      if (await mineVisible(action, camp?.bed ?? here, mined, CASTING_FILL_BLOCKS,
+          new Set(['minecraft:dirt', 'minecraft:coarse_dirt', 'minecraft:cobblestone']))) continue;
+    }
     let castingGravel;
-    if (!chest && !frame && canCast && player.gameTime >= nextCastingSurvey && player.timeOfDay < 5500
+    if (!chest && !frame && canCast && player.gameTime >= nextCastingSurvey && player.timeOfDay < 9500
         && player.onGround && !player.inWater && player.health >= 16 && player.food >= 14
         && !player.threats?.some(threat => threat.distance <= 12)
-        && area.cells.filter(block => block.b === 'minecraft:lava' && block.y === here[1] - 1).length >= 10) {
+        && nearbyLavaCount >= 10) {
       nextCastingSurvey = player.gameTime + 240;
-      const survey = await action('get_blocks', { center: [here[0], here[1] + 3, here[2]], size: [29, 11, 29], format: 'json' });
+      const survey = await action('get_blocks', { center: [here[0], here[1] + 2, here[2]], size: [29, 13, 29], format: 'json' });
       const site = findPortalCastingSite(survey, player);
       if (site) {
         if (parkedScout) {
@@ -393,22 +505,20 @@ export async function prepareNetherPortal(action, craft, camp, {
           lighter = ignition(await action('get_inventory'));
         }
         if (!lighter) {
-          if (await mineVisible(action, camp?.bed ?? here, mined, new Set([GRAVEL]), new Set([FLINT]))) {
+          if (await gatherIgnitionFlint(player, stock, area, dog)) {
             nextCastingSurvey = 0;
             continue;
           }
           const gravel = await action('scan_blocks', { blocks: [GRAVEL], radius: 16, max: 24 });
           castingGravel = gravel?.matches.flatMap(match => match.positions)
-            .filter(pos => !mined.has(String(pos)) && Math.abs(pos[1] - here[1]) <= 3)
+            .filter(pos => !mined.has(String(pos)) && Math.abs(pos[1] - here[1]) <= 8)
             .sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
         } else {
           report('portal_pool_site', { origin: site.origin, sources: site.sources.length });
         }
-        if (lighter && await castPortalOnDryBank(action, site, { companionUuid, report })) {
-          const volume = await action('get_blocks', { center: site.origin, size: [19, 13, 19], format: 'json' });
-          const cast = volume?.cells && findPortalFrame(volume.cells, (await action('observe')).position);
-          assert.ok(cast, 'The cast obsidian does not have a usable dry approach');
-          return { frame: cast, lighter };
+        if (lighter) {
+          const cast = await completePortalCast(action, site, lighter, { companionUuid, onCastingPrepared });
+          if (cast) return cast;
         }
       }
     }
@@ -416,11 +526,11 @@ export async function prepareNetherPortal(action, craft, camp, {
       escortedPortalTarget = undefined;
     }
     let destination = chest ?? castingGravel ?? escortedPortalTarget ?? scentDestination;
-    if (!destination && frame && !lighter && count(stock, INGOT)) {
-      if (await mineVisible(action, camp?.bed ?? here, mined, new Set([GRAVEL]), new Set([FLINT]))) continue;
+    if (!chest && frame && !lighter && count(stock, INGOT)) {
+      if (await gatherIgnitionFlint(player, stock, area, dog)) continue;
       const gravel = await action('scan_blocks', { blocks: ['gravel'], radius: 16, max: 24 });
       destination = gravel?.matches.flatMap(match => match.positions)
-        .filter(pos => !mined.has(String(pos)) && Math.abs(pos[1] - here[1]) <= 3)
+        .filter(pos => !mined.has(String(pos)) && Math.abs(pos[1] - here[1]) <= 8)
         .sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
     }
     let waterHorizon;
@@ -447,19 +557,23 @@ export async function prepareNetherPortal(action, craft, camp, {
         waterHorizon = water?.matches?.flatMap(match => match.positions);
       }
     }
-    if (!destination && canCast && player.gameTime >= nextLavaScout && player.onGround && !player.inWater) {
+    if (!destination && hasWaterAndPick && player.gameTime >= nextLavaScout && player.onGround && !player.inWater) {
       nextLavaScout = player.gameTime + 240;
       const radius = 28;
-      const center = [here[0], here[1] + radius - 4, here[2]];
+      const center = [here[0], here[1] + radius - 6, here[2]];
       const scan = await action('scan_blocks', { blocks: ['minecraft:lava'], center, radius, max: 96 });
       const surface = scan?.matches.flatMap(match => match.positions)
-        .filter(pos => Math.abs(pos[1] - here[1]) <= 3 && distance(pos, player.position) >= 10);
+        .filter(pos => Math.abs(pos[1] - here[1]) <= 6 && distance(pos, player.position) >= 10);
       if (surface?.length >= 10) {
         // The sighting is a bearing only. stepOut still chooses dry footing.
         destination = surface.sort((a, b) => distance(a, player.position) - distance(b, player.position))[0];
         console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_pool_scout',
           from: here, bearing: destination }));
       }
+    }
+    if (!destination && rememberedScent && attempt < 16) {
+      const remaining = Math.hypot(here[0] - rememberedScent[0], here[2] - rememberedScent[2]);
+      if (remaining > 8 && remaining <= 80) destination = [rememberedScent[0], here[1], rememberedScent[2]];
     }
     visited.push(here);
     if (!destination) {
@@ -520,6 +634,7 @@ export async function prepareNetherPortal(action, craft, camp, {
     }
   }
   if (parkedScout) await retraceToParkedCompanion(undefined).catch(() => {});
+  if (ruinOnly) return null;
   throw new Error('No repairable portal, reachable chest and ignition were earned during the Overworld search');
 }
 
@@ -605,29 +720,37 @@ export async function stageNetherPortal(action, uuid, landing) {
   }, 'The player and original Mushroom could not safely wait at the dry portal site');
 }
 
+export async function lightNetherPortal(action, hold, { frame, lighter }) {
+  await walkToPortalLanding(action, frame.landing);
+  if (frame.clear?.length) {
+    for (const pos of frame.clear) {
+      assert.ok((await breakVisible(action, pos))?.broken, `Could not clear obstructed portal cell at ${pos}`);
+    }
+  }
+  if (frame.missing.length) {
+    await hold(action, OBSIDIAN);
+    for (const pos of frame.missing) {
+      const result = await action('place_block', { pos });
+      assert.equal(result?.blockAtPos, OBSIDIAN, `Could not repair the portal frame at ${pos}`);
+    }
+  }
+  if (!frame.lit) {
+    assert.ok(lighter, 'The expedition has no ignition for the repaired portal');
+    await hold(action, lighter);
+    await action('interact_block', { pos: atOffset(frame.opening, frame.axis, 0, -1), face: 'up' });
+    await waitFor(action, async () => {
+      const lit = await action('get_blocks', { center: frame.opening, size: [1, 1, 1], format: 'json' });
+      return lit?.cells.some(cell => cell.b === PORTAL);
+    }, 'The obsidian frame did not light as a native Nether portal');
+  }
+  return frame.opening;
+}
+
 export async function netherRoundTrip(action, uuid, hold, prepare, startDimension = OVERWORLD, workInNether) {
   let entrance;
   if (startDimension === OVERWORLD) {
     await withCompanion(action, OVERWORLD, uuid);
-    const { frame, lighter } = await prepare();
-    await walkToPortalLanding(action, frame.landing);
-    if (frame.missing.length) {
-      await hold(action, OBSIDIAN);
-      for (const pos of frame.missing) {
-        const result = await action('place_block', { pos });
-        assert.equal(result?.blockAtPos, OBSIDIAN, `Could not repair the portal frame at ${pos}`);
-      }
-    }
-    if (!frame.lit) {
-      assert.ok(lighter, 'The expedition has no ignition for the repaired portal');
-      await hold(action, lighter);
-      await action('interact_block', { pos: atOffset(frame.opening, frame.axis, 0, -1), face: 'up' });
-      await waitFor(action, async () => {
-        const lit = await action('get_blocks', { center: frame.opening, size: [1, 1, 1], format: 'json' });
-        return lit?.cells.some(cell => cell.b === PORTAL);
-      }, 'The obsidian frame did not light as a native Nether portal');
-    }
-    entrance = frame.opening;
+    entrance = await lightNetherPortal(action, hold, await prepare());
   }
   // The native bridge classifies even unprovoked zombified piglins as hostile.
   // Keep automatic attacks quiet until the original dog is home with the player.
@@ -646,6 +769,14 @@ export async function netherRoundTrip(action, uuid, hold, prepare, startDimensio
     await walkToPortalLanding(action, exit.landing);
   }
   await walk(action, exit.opening);
-  await withCompanion(action, OVERWORLD, uuid);
+  const home = await withCompanion(action, OVERWORLD, uuid);
+  if (workInNether) {
+    // The caller is about to craft the recovered supplies. Finish moving out
+    // of the portal first so that the portal cannot interrupt inventory use.
+    const arrival = await nearbyFrame(action, home);
+    assert.ok(arrival?.lit, 'Could not find a dry home landing for the Nether supplies');
+    await walkToPortalLanding(action, arrival.landing);
+    await withCompanion(action, OVERWORLD, uuid);
+  }
   await action('set_reflexes', { autoDefend, chargeRanged });
 }

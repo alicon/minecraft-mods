@@ -158,4 +158,4 @@ Potty warnings happen at most until one outdoor relief per Minecraft day. If Mus
 - `structureScentBarkIntervalTicks`: bark cadence while leading, waiting, or recovering the scent.
 - `structureScentRecoveryTicks`: how long Mushroom sniffs around before giving up after losing a trail.
 - `structureScentMaxTrailRiseBlocks`: vertical terrain change that can break the scent, used to make mountains feel like real obstacles.
-- `structureScentTargets`: enabled target ids. Defaults are `village`, `woodland_mansion`, `pillager_outpost`, `swamp_hut`, and `ruined_portal`. Underground-only structures such as `trial_chambers` are intentionally disabled by default because they do not fit the surface scent fantasy.
+- `structureScentTargets`: enabled target ids. Defaults are `village`, `woodland_mansion`, `pillager_outpost`, `swamp_hut`, `ruined_portal`, and `fortress`. In the Nether, a following Mushroom can catch the scent of a nearby generated Nether fortress and lead on local, dry footing. Existing installations using the old default list gain `fortress` automatically. Add `fortress` to a custom list to enable it there.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { bowAim, clearBowArc, movingBowAim } from './expedition-ballistics.mjs';
-import { dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, stepOut } from './expedition-home.mjs';
+import { dogMealCount, eatExpeditionMeal, feedAdoptedDog, hold, hunt, settleOnDryStep, stepOut } from './expedition-home.mjs';
 import { markExpeditionCamp, recallNearbySeatedCompanion, useEmptyHandOnCompanion } from './expedition-gear.mjs';
 import { hasDrySupport, nearestCover } from './expedition-navigation.mjs';
 
@@ -156,14 +156,13 @@ async function findNetherShelter(action, { opening, axis, landing }) {
   return sites[0];
 }
 
-async function observedFortress(action, here) {
+export async function observedFortress(action, here) {
   const scan = await action('scan_blocks', { blocks: FORTRESS, radius: 32, max: 36 });
   return scan?.matches.flatMap(match => match.positions)
-    .filter(pos => Math.abs(pos[1] - here[1]) <= 6)
     .sort((a, b) => distance(a, here) - distance(b, here))[0];
 }
 
-async function scoutNetherFortress(action, uuid, exit) {
+async function scoutNetherFortress(action, uuid, exit, readFortressScent) {
   const first = await observedFortress(action, exit.landing);
   if (first && distance(first, exit.landing) < 21) {
     return { shelter: await findNetherShelter(action, exit), trail: [] };
@@ -187,7 +186,10 @@ async function scoutNetherFortress(action, uuid, exit) {
     const dogs = await action('get_entities', { type: DOG, radius: 48 });
     const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
     if (dog) lastDogPosition = dog.pos.map(Math.floor);
-    if (!dog || dog.distance > 6) {
+    // A recent action bar gives us permission to watch his lead, never a hidden destination.
+    const scentLead = dog?.distance >= 3 && dog.distance <= 14
+      && Math.abs(dog.pos[1] - here[1]) <= 3 && dog.health > 9 && !dog.sitting && await readFortressScent();
+    if (!dog || dog.distance > 6 && !scentLead) {
       if (++regroupChecks >= 18) throw new Error('The original Mushroom could not regroup on the fortress approach');
       if (lastDogPosition && regroupChecks % 6 === 0) await returnToShelter(action, lastDogPosition, 3);
       await setTimeout(300);
@@ -212,7 +214,8 @@ async function scoutNetherFortress(action, uuid, exit) {
     }
     if (distance(trail.at(-1), here) >= 5) trail.push(here);
     visited.push(here);
-    if (await stepOut(action, player, visited, fortress, undefined, rejected)) blocked = 0;
+    if (await stepOut(action, player, visited, fortress ?? (scentLead ? lastDogPosition : undefined),
+      undefined, rejected)) blocked = 0;
     else if (++blocked >= 4) break;
   }
   throw new Error('No dry route reached a covered camp near observed fortress blocks');
@@ -255,9 +258,9 @@ export async function careForFortressCompanion(action, uuid, shelter) {
   return true;
 }
 
-export async function earnBlazeRods(action, uuid, exit, wanted) {
+export async function earnBlazeRods(action, uuid, exit, wanted, readFortressScent = async () => false) {
   if (rods(await action('get_inventory')) >= wanted) return;
-  const { shelter, trail } = await scoutNetherFortress(action, uuid, exit);
+  const { shelter, trail } = await scoutNetherFortress(action, uuid, exit, readFortressScent);
   const { mat, dog: shelteredDog } = await parkCompanion(action, uuid, exit.opening, shelter);
   const visited = [];
   const rejected = new Set();
@@ -315,7 +318,12 @@ export async function earnBlazeRods(action, uuid, exit, wanted) {
   }
   await returnToShelter(action, shelter);
   await careForFortressCompanion(action, uuid, shelter);
-  assert.ok(await recallNearbySeatedCompanion(action, uuid), 'Could not recall Mushroom without leaving the Nether shelter');
+  // The final retreat walk can still drift after reporting arrival. Let it
+  // settle before aiming at a dog directly beside the player.
+  const owner = await action('observe');
+  await settleOnDryStep(action, feet(owner), setTimeout, true);
+  assert.ok(await recallNearbySeatedCompanion(action, uuid, { coveredStep: true }),
+    'Could not recall Mushroom without leaving the Nether shelter');
   assert.ok(rods(await action('get_inventory')) >= wanted, 'Could not earn the required blaze rods');
   for (const waypoint of trail) await returnToShelter(action, waypoint, 1, uuid);
   return mat;

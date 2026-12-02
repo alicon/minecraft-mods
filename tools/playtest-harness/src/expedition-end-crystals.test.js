@@ -107,6 +107,31 @@ test('the crystal run takes a dry route away from an incoming dragon fireball be
   assert.deepEqual(changes, [false, true]);
 });
 
+test('a fighter in dragon breath swims toward observed support when the dry route is flooded', async () => {
+  const { retreatFromDragonThreat } = await import('./expedition-end-crystals.mjs');
+  const player = { inWorld: true, inWater: true, onGround: false,
+    position: { x: 10.69, y: 59.8, z: 4.12 } };
+  const blocks = [];
+  for (let x = 8; x <= 12; x++) {
+    blocks.push({ x, y: 58, z: 4, b: 'minecraft:end_stone' },
+      { x, y: 59, z: 4, b: 'minecraft:water' });
+  }
+  const actions = [];
+  const action = async (name, args) => {
+    if (name === 'set_reflexes') return { interruptOnDamage: args?.interruptOnDamage ?? true };
+    if (name === 'get_blocks') return { cells: blocks };
+    if (name === 'move') {
+      actions.push(args);
+      return { completed: true };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await retreatFromDragonThreat(action, player, [{ pos: [13.56, 59, 4.7] }]), true);
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].forward && actions[0].jump, true);
+  assert.ok(actions[0].yaw > 45 && actions[0].yaw < 135, 'Expected a swim west away from the breath');
+});
+
 test('an Enderman hit interrupts crystal work until the player is protected by water', async () => {
   const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
   const bucket = { id: 'minecraft:water_bucket', slot: 3, count: 1 };
@@ -343,4 +368,43 @@ test('the archer removes only his own pillar and stops on the original ground', 
   assert.deepEqual(removed, [58, 57, 56]);
   assert.equal(height, 56);
   assert.equal(await dismantleCrystalPillar(action, state(58), [-8, 56, 39], material), false);
+});
+
+test('clearing End crystals reclaims Enderman refuge water once the refuge window ends', async () => {
+  const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
+  const dog = { uuid: 'original', health: 12, pos: [0, 60, 8] };
+  const crystal = { uuid: 'distant-crystal', pos: [24, 80, 0] };
+  const reclaimed = new Error('Reclaimed refuge water before continuing crystal work');
+  let slots = [{ id: 'minecraft:water_bucket', slot: 3, count: 1 }];
+  let selectedSlot = 0;
+  let inWater = false;
+  let step = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'set_reflexes': return {};
+      case 'get_entities':
+        return { entities: ({
+          'mushroom_yorkie:mushroom_yorkie': [dog], 'minecraft:end_crystal': [crystal],
+        })[args.type] ?? [] };
+      case 'observe':
+        step++;
+        if (step === 1) return { inWorld: true, dimension: 'minecraft:the_end', onGround: false, inWater: false, health: 20, food: 20, gameTime: 100, position: { x: 0.5, y: 60, z: 0.5 }, threats: [] };
+        if (step === 2) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: false, health: 17, food: 20, gameTime: 105, position: { x: 0.5, y: 60, z: 0.5 }, threats: [{ id: 12, type: 'minecraft:enderman', distance: 2 }] };
+        if (step === 3) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: true, health: 20, food: 20, gameTime: 106, position: { x: 0.5, y: 60, z: 0.5 }, threats: [] };
+        return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater, health: 20, food: 20, gameTime: 300, position: { x: 0.5, y: 60, z: 0.5 }, threats: [{ id: 99, type: 'minecraft:enderman', distance: 3 }] };
+      case 'get_inventory': return { selectedSlot, slots };
+      case 'select_slot': selectedSlot = args.slot; return { mainHand: slots.find(s => s.slot === args.slot) };
+      case 'look': return {};
+      case 'use_item':
+        if (!inWater) {
+          inWater = true;
+          slots = [{ id: 'minecraft:bucket', slot: 3, count: 1 }];
+          return { success: true };
+        }
+        assert.equal(selectedSlot, 3);
+        throw reclaimed;
+      default: assert.fail(`Unexpected action before reclaiming water: ${name}`);
+    }
+  };
+  await assert.rejects(clearGeneratedCrystals(action, dog.uuid, () => {}), error => error === reclaimed);
 });

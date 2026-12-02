@@ -36,10 +36,15 @@ function failedZonePenalty([tx, , tz], radius = 76, weight = 16) {
   }
   return penalty;
 }
+
+function stallSpotPenalty([tx, , tz]) {
+  if (!explorationState?.failedZones.length) return 0;
+  return explorationState.failedZones.some(([fx, , fz]) => Math.hypot(tx - fx, tz - fz) <= 1.5) ? 12 : 0;
+}
 const HEADROOM = /:(?:air|cave_air|void_air|short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_button|torch|wall_torch)$/;
 // Flowers have no collision, but wither roses and berry bushes can hurt a traveller.
 const WALKABLE_FLOWERS = /:(?:allium|azure_bluet|blue_orchid|cornflower|lily_of_the_valley|oxeye_daisy|(?:white|red|orange|pink)_tulip|rose_bush|lilac|peony|sunflower|pink_petals|torchflower)$/;
-const SUPPORT = /:(?:grass_block|dirt|dirt_path|coarse_dirt|podzol|stone|granite|andesite|diorite|deepslate|tuff|(?:deepslate_)?(?:coal|iron|copper|gold|redstone|lapis|diamond|emerald)_ore|cobblestone|cobbled_deepslate|(?:mossy_|cracked_)?stone_bricks|end_stone|end_stone_bricks|obsidian|bedrock|netherrack|nether_(?:quartz|gold)_ore|(?:(?:chiseled_)?polished_|gilded_)?blackstone|(?:cracked_)?polished_blackstone_bricks|basalt|smooth_basalt|soul_soil|soul_sand|crimson_nylium|warped_nylium|nether_bricks|sandstone|(?:[a-z_]+_)?terracotta|sand|gravel|snow_block|ice|packed_ice|blue_ice|\w+_leaves|\w+_log|\w+_planks)$/;
+const SUPPORT = /:(?:grass_block|dirt|dirt_path|coarse_dirt|podzol|stone|granite|andesite|diorite|deepslate|tuff|(?:deepslate_)?(?:coal|iron|copper|gold|redstone|lapis|diamond|emerald)_ore|cobblestone|cobbled_deepslate|(?:mossy_|cracked_)?stone_bricks|end_stone|end_stone_bricks|obsidian|bedrock|netherrack|nether_(?:quartz|gold)_ore|(?:(?:chiseled_)?polished_|gilded_)?blackstone|(?:cracked_)?polished_blackstone_bricks|basalt|smooth_basalt|soul_soil|soul_sand|crimson_nylium|warped_nylium|nether_bricks|(?:(?:cut|smooth|chiseled)_)?(?:red_)?sandstone|(?:[a-z_]+_)?terracotta|sand|gravel|snow_block|ice|packed_ice|blue_ice|\w+_(?:leaves|log|wood|planks))$/;
 const LEAVES = /_leaves$/;
 const TABLE_COVER = /:(?:short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_leaves)$/;
 const QUARRY_BLOCK = /^minecraft:(?:grass_block|dirt|coarse_dirt|podzol|stone|andesite|diorite|granite|deepslate|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron)_ore)$/;
@@ -284,7 +289,7 @@ function quarryBlock(id, masonry) {
 }
 
 export function quarryStep(cells, [x, y, z], bed, walked,
-  { toward, rejected, protectedGround, masonry = false, level = false, waterBypass = false } = {}) {
+  { toward, rejected, protectedGround, masonry = false, level = false, waterBypass = false, preferIron = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = pos => blocks.get(String(pos));
   const candidates = [];
@@ -315,8 +320,16 @@ export function quarryStep(cells, [x, y, z], bed, walked,
       break;
     }
   }
+  const here = [x, y, z];
+  const vein = !toward && preferIron && candidates.length && cells
+    .filter(cell => /^minecraft:(?:deepslate_)?iron_ore$/.test(cell.b) && Math.abs(cell.y - y) <= 3)
+    .map(cell => [cell.x, cell.y, cell.z])
+    .filter(pos => !protectedGround?.has(String(pos)))
+    .sort((a, b) => distance(a, here) - distance(b, here))
+    .find(ore => candidates.some(step => distance(step.landing, ore) < distance(here, ore)));
+  const destination = toward ?? (vein || undefined);
   const headingAngle = explorationState ? explorationState.baseAngle + explorationState.attempt * GOLDEN_ANGLE : 0;
-  const direct = candidates.sort((a, b) => (toward ? distance(a.landing, toward) - distance(b.landing, toward) : 0)
+  const direct = candidates.sort((a, b) => (destination ? distance(a.landing, destination) - distance(b.landing, destination) : 0)
     || b.clear.length - a.clear.length
     || (explorationState
       ? ((b.landing[0] - x) * Math.cos(headingAngle) + (b.landing[2] - z) * Math.sin(headingAngle))
@@ -329,15 +342,14 @@ export function quarryStep(cells, [x, y, z], bed, walked,
   if (!water) return null;
 
   // Turn at this level only if the observed ground already shows a dry next stair.
-  const start = [x, y, z];
   const skipped = new Set(rejected);
   const inland = [2 * x - water.x, y, 2 * z - water.z];
   for (let turn = 0; turn < CARDINAL.length; turn++) {
-    const side = quarryStep(cells, start, bed, walked, { toward: inland, rejected: skipped, protectedGround, level: true });
+    const side = quarryStep(cells, here, bed, walked, { toward: inland, rejected: skipped, protectedGround, level: true });
     if (!side) break;
     const opened = new Set(side.clear.map(String));
     const afterCut = cells.filter(cell => !opened.has(`${cell.x},${cell.y},${cell.z}`));
-    if (quarryStep(afterCut, side.landing, bed, [...walked, start], { rejected, protectedGround })) return side;
+    if (quarryStep(afterCut, side.landing, bed, [...walked, here], { rejected, protectedGround })) return side;
     skipped.add(String(side.landing));
   }
   return null;
@@ -358,7 +370,7 @@ export function quarrySurfaceLandings(cells, minimumY, surveyedCeiling) {
 }
 
 export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(),
-  { allowCeiling = false, allowHandRock = false } = {}) {
+  { allowCeiling = false, allowHandRock = false, protectedGround } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   const removable = block => block === 'minecraft:dirt_path'
@@ -366,6 +378,7 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
   const overhead = at(x, y + 2, z);
   const ceiling = gap(overhead) ? [] : [[x, y + 2, z]];
   if (ceiling.length && (!allowCeiling || !removable(overhead)
+      || protectedGround?.has(String(ceiling[0]))
       || [[0, 0], ...CARDINAL].some(([dx, dz]) => [y + 2, y + 3]
         .some(height => QUARRY_HAZARD.test(at(x + dx, height, z + dz) ?? ''))))) return null;
   const candidates = [];
@@ -376,6 +389,7 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     if (rejected.has(String(landing)) || !quarryBlock(at(tx, y, tz), false)) continue;
     const clear = [y + 2, y + 1].filter(height => !gap(at(tx, height, tz)));
     if (!clear.length || !clear.every(height => removable(at(tx, height, tz)))) continue;
+    if (clear.some(height => protectedGround?.has(String([tx, height, tz])))) continue;
     const exposed = [[0, 0], ...CARDINAL].some(([sx, sz]) =>
       [y, y + 1, y + 2, y + 3].some(height => QUARRY_HAZARD.test(at(tx + sx, height, tz + sz) ?? '')));
     if (exposed) continue;
@@ -385,24 +399,28 @@ export function uphillScoutingStep(cells, [x, y, z], toward, rejected = new Set(
     || a.clear.length - b.clear.length)[0] ?? null;
 }
 
-export function scoutingStairExit(cells, start, rejected, protectedDog) {
+export function scoutingStairExit(cells, start, rejected, protectedDog,
+  { survey, onlyIfTrapped = false, protectedGround } = {}) {
   const targets = cells.filter(({ x, y, z, b }) => hasDrySupport(b)
     && Math.hypot(x - start[0], z - start[2]) >= 6 && Math.abs(y + 1 - start[1]) <= 7)
     .map(({ x, y, z }) => [x, y + 1, z]);
   if (!targets.length) return;
-  const dogTile = protectedDog.map(Math.floor);
+  const routeOut = (terrain, from) => dryWaypoint(terrain, from, [], undefined, 'surface', new Set(),
+    undefined, targets, { longDryRoute: true, survey });
+  if (onlyIfTrapped && routeOut(cells, start)) return;
+  const dogTile = protectedDog?.map(Math.floor);
   const queue = [{ cells, pos: start, steps: [] }];
   for (const [surveyed, entry] of queue.entries()) {
     if (surveyed >= 128) break;
-    if (entry.steps.length && dryWaypoint(entry.cells, entry.pos, [], undefined, 'surface', new Set(),
-      undefined, targets, { longDryRoute: true })) return entry.steps;
+    if (entry.steps.length && routeOut(entry.cells, entry.pos)) return entry.steps;
     if (entry.steps.length >= 5) continue;
     const excluded = new Set(rejected);
     for (let option = 0; option < 4; option++) {
-      const step = uphillScoutingStep(entry.cells, entry.pos, start, excluded, { allowCeiling: true });
+      const step = uphillScoutingStep(entry.cells, entry.pos, start, excluded, { allowCeiling: true, protectedGround });
       if (!step) break;
       excluded.add(String(step.landing));
-      if (step.clear.some(([x, y, z]) => x === dogTile[0] && z === dogTile[2] && Math.abs(y - dogTile[1]) <= 1)) continue;
+      if (dogTile && step.clear.some(([x, y, z]) =>
+        x === dogTile[0] && z === dogTile[2] && Math.abs(y - dogTile[1]) <= 1)) continue;
       const removed = new Set(step.clear.map(String));
       queue.push({ cells: entry.cells.filter(({ x, y, z }) => !removed.has(`${x},${y},${z}`)),
         pos: step.landing, steps: [...entry.steps, step] });
@@ -469,9 +487,10 @@ function hasVisibleIron(ores, block, [x, y, z]) {
 // Use the native movement controller for the resulting straight segment.
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
     { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false,
-      waterHorizon, explorationSector } = {}) {
+      waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
+  const surveyTop = survey?.origin && survey?.size ? survey.origin[1] + survey.size[1] - 1 : Infinity;
   const scoreShoreRisk = Boolean(preferInland && !exactTargets);
   const horizonWaters = new Map();
   if (scoreShoreRisk) {
@@ -529,7 +548,10 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     return risk;
   };
   const hazards = Array.isArray(avoid?.[0]) ? avoid : avoid ? [avoid] : [];
-  const clearance = tile => Math.min(...hazards.map(hazard => distance(hazard, tile)));
+  const clearance = tile => {
+    const point = hazardsUseBlockCenters ? [tile[0] + 0.5, tile[1], tile[2] + 0.5] : tile;
+    return Math.min(...hazards.map(hazard => distance(hazard, point)));
+  };
   const rock = id => /:(?:stone|andesite|diorite|granite|deepslate|tuff)$/.test(id ?? '');
   const hasOverheadCover = (x, y, z) => [2, 3, 4, 5, 6].some(height => {
     const above = block(x, y + height, z);
@@ -542,11 +564,14 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     const key = `${x},${z}`;
     visits.set(key, (visits.get(key) ?? 0) + 1);
   }
-  const queue = [{ pos: start, path: [], repeatCost: 0, shoreCost: 0 }];
+  const queue = [{ pos: start, path: [], repeatCost: 0, shoreCost: 0, zoneCost: 0 }];
   const seen = new Set([start.join(',')]);
   const targets = exactTargets && new Set(exactTargets.map(String));
   if (targets?.has(String(start))) return null;
   const openExplore = Boolean(explorationState && !destination && !targets);
+  const diversifyTargets = Boolean(targets && explorationState
+    && (explorationState.failedZones?.length || explorationState.attempt > 0));
+  const bestRouteCosts = new Map();
   const sectorTurn = openExplore ? (explorationSector === undefined
     ? Math.floor(explorationState.calls++ / 24) * 1.15 : explorationSector * GOLDEN_ANGLE) : 0;
   const exploreAngle = openExplore
@@ -554,8 +579,11 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     : 0;
   let best = [];
   let bestScore = -Infinity;
-  search: for (const { pos, path, repeatCost, shoreCost } of queue) {
+  let firstTargetLength = Infinity;
+  search: for (const { pos, path, repeatCost, shoreCost, zoneCost, routeCost } of queue) {
+    if (routeCost > bestRouteCosts.get(String(pos))) continue;
     if (path.length >= (targets ? (longDryRoute ? 96 : 48) : 12)) continue;
+    if (diversifyTargets && path.length > firstTargetLength + 16) continue;
     const [x, y, z] = pos;
     for (const [dx, dz] of CARDINAL) {
       const tx = x + dx;
@@ -569,6 +597,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const supported = hasDrySupport(support) || preferredGround === 'stronghold'
           && (STRONGHOLD_STEPS.test(support ?? '') || INFESTED_STONE_BRICKS.test(support ?? ''));
         if (seen.has(key) || rejectedSteps.has(dryStepKey(pos, step)) || !supported
+            || Math.max(ty, y) + 1 > surveyTop
             || (stayNear && (Math.abs(ty - stayNear.pos[1]) > 4
               || distance([tx + 0.5, ty, tz + 0.5], stayNear.pos) > stayNear.distance))
             || (stayNear?.avoidWaterShortcut && surfaceWater.size > 0 && crossesWater(step))
@@ -581,16 +610,39 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             || (ty > y && !gap(block(x, ty + 1, z)))
             || (ty < y && !gap(block(tx, y + 1, tz)))
             || (ty === y - 2 && !gap(block(tx, y, tz)))) continue;
-        seen.add(key);
         const route = [...path, step];
         const routeRepeatCost = repeatCost + Math.min(12, visits.get(`${tx},${tz}`) ?? 0);
         const risk = scoreShoreRisk && surfaceWater.size ? shoreRisk(tx, ty, tz) : 0;
         const routeShoreCost = shoreCost + risk;
-        queue.push({ pos: step, path: route, repeatCost: routeRepeatCost, shoreCost: routeShoreCost });
+        const routeZoneCost = Math.max(zoneCost, explorationState ? failedZonePenalty(step) + stallSpotPenalty(step) : 0);
+        let cost;
+        if (diversifyTargets) {
+          const [firstX, , firstZ] = route[0];
+          const attemptJitter = explorationState.attempt > 0
+            ? hashUnit(explorationState.seed, explorationState.attempt, firstX, firstZ) * 1.5 : 0;
+          cost = route.length * 0.5 + routeZoneCost * 3 + routeRepeatCost * 1.5 + routeShoreCost * 2 - attemptJitter;
+          // A safer route may reach the same junction after the direct route.
+          if (cost >= (bestRouteCosts.get(key) ?? Infinity)) continue;
+          bestRouteCosts.set(key, cost);
+        } else if (!targets?.has(key)) {
+          seen.add(key);
+        }
+        if (!targets?.has(key)) {
+          queue.push({ pos: step, path: route, repeatCost: routeRepeatCost, shoreCost: routeShoreCost,
+            zoneCost: routeZoneCost, routeCost: cost });
+        }
         if (targets) {
           if (targets.has(key)) {
-            best = route;
-            break search;
+            if (!diversifyTargets) {
+              best = route;
+              break search;
+            }
+            firstTargetLength = Math.min(firstTargetLength, route.length);
+            const targetScore = -cost;
+            if (targetScore > bestScore) {
+              best = route;
+              bestScore = targetScore;
+            }
           }
           continue;
         }
@@ -624,7 +676,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
             - (preferredGround === 'surface' ? 0 : (['elevation', 'uphill'].includes(preferredGround) ? 5 : 1.25)
               * Math.abs(destination[1] - ty))
             - route.length * 0.25 + fresh * 0.1
-            - (explorationState ? failedZonePenalty(step) : 0)
+            - routeZoneCost * 0.35 - (explorationState ? failedZonePenalty(step) : 0)
+            + (explorationState?.attempt > 0
+              ? (hashUnit(explorationState.seed, explorationState.attempt, tx, tz) - 0.5) * 1.6 : 0)
           : fresh + 0.3 * distance(start, step) - route.length * 0.12 + pasture * 0.65
             + exposedRock * 0.9 + cave * 1.8 + masonry * 1.4
             + (preferredGround === 'downhill' ? (start[1] - ty) * 2.4 : 0)

@@ -62,7 +62,15 @@ Prefix it with `MUSHROOM_EXPEDITION_TRAIL_WARNING_ONLY=1` to check the visual
 and audio warning in the Java client. The owner walks across a one-block-wide
 bridge. The fixture checks for one action-bar warning and one bark while the
 original dog waits on the bank. It widens the bridge and verifies that the
-same living dog follows. The fixture captures the warning and the reunion.
+same living dog follows. Server samples confirm that he crosses the widened
+span without dropping below deck height. The fixture captures the warning and
+the reunion.
+
+Prefix the Java command with `MUSHROOM_EXPEDITION_FORTRESS_SCENT_ONLY=1` for
+the focused fortress scent check. A seeded Normal Survival Nether supplies a
+generated fortress and a prepared roofed approach. The test checks that seated
+Mushroom stays quiet, the client sees the scent notice after he starts
+following, and the same living dog advances toward the fortress under the roof.
 
 For Bedrock, build the add-on and run the expedition fixtures with the official
 Bedrock Dedicated Server archive.
@@ -513,6 +521,9 @@ git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patc
 With the dragon patch, a targeted entity query reports the dragon's current
 perch state and part positions. A melee action on a part requires that the
 native crosshair hit that part and that it be within normal attack reach.
+The query also reports the native breath cloud radius. The duel gives the cloud
+room to grow when choosing a walk to the perch. Older bridge builds retain the
+fixed clearance.
 
 Set `MUSHROOM_EXPEDITION_STAGE=stone` to earn the stone kit. The player can
 use the daylight before adoption and finish any remaining work after breakfast. It
@@ -654,8 +665,16 @@ Add `MUSHROOM_EXPEDITION_OPEN_BANK=1` to the same stage to start beside an open
 lava pool with no prebuilt mold. Use the bridge build that reports Mushroom’s
 sit pose. The controller chooses a dry site, asks Mushroom to wait clear of
 construction, crafts the lighter, casts and lights the portal, and crosses
-with him. The verifier checks the cast frame, the active portal, the original
-living dog, and the player’s water bucket.
+with him. The verifier checks all ten obsidian blocks, the active portal,
+the original living dog, one water bucket, and wear on the stone pickaxe from
+clearing the cobblestone mold.
+
+For a fresh full Survival run, `MUSHROOM_EXPEDITION_STAGE=expedition` with
+`MUSHROOM_EXPEDITION_PORTAL_FIRST=1` gives the pair a bounded chance to fix and
+light an observed ruined portal with earned supplies before mining iron. The
+server checks the lit opening and the dry landing when saving this route.
+If the scout runs out of leads, the controller prepares its bucket, shield,
+and ignition. A durable stone pickaxe can cover that casting route.
 
 During a full Survival run, the portal scout can follow a lead from the
 original dog's movement. When Mushroom is waiting at a sheltered camp, the
@@ -717,6 +736,8 @@ iron sword, one blaze powder, and two separate covered areas. The controller
 asks Mushroom to stay, uses a two-block-high shelter to fight an Enderman, picks up its loot,
 and recalls the dog before crafting the Eye. Native checks require a player
 kill, an Eye crafted from the earned pearl, and the original unharmed dog.
+Set `MUSHROOM_EXPEDITION_BUILD_PEARL_POD=1` on that fixture to start with no
+Enderman roof and verify that the controller places one using carried blocks.
 
 Set `MUSHROOM_EXPEDITION_STAGE=equipment` to replay crafting, fitting and
 marking camp in the native client. The disposable fixture places a crafting
