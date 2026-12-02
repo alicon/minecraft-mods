@@ -20,7 +20,7 @@ from lane_recovery import (
 from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned, verify_local
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
 from local_smoke import LocalSmoke
-from realm_smoke import Blocked, Smoke, classify_screen, inventory_open, screen_reader
+from realm_smoke import Blocked, ScreenTimeout, Smoke, classify_screen, inventory_open, screen_reader
 
 
 LOCAL = {"id": "local"}
@@ -459,9 +459,10 @@ class SwitchSupervisor(unittest.TestCase):
             self.assertEqual(assert_idle(runner), MENU)
         runner.control.press.assert_called_once_with("a", duration=.30)
 
+    @patch("lane_lan.read_log", return_value="")
     @patch("lane_lan.select_causeway")
-    def test_lan_join_reselects_the_disposable_world_once_after_nethernet_error(self, select):
-        runner = Mock()
+    def test_lan_join_reselects_the_disposable_world_once_after_nethernet_error(self, select, _log):
+        runner = Mock(directory=Path("disposable-evidence"))
         hud = "Position: 15, 105, 268\nInventory"
         runner.wait.side_effect = [NETHERNET_DISCONNECT, hud]
         pause = Mock()
@@ -471,14 +472,47 @@ class SwitchSupervisor(unittest.TestCase):
         runner.record.assert_called_once_with("disposable-lan-nethernet-disconnect", NETHERNET_DISCONNECT)
         runner.control.press.assert_not_called()
 
+    @patch("lane_lan.read_log", return_value="")
     @patch("lane_lan.select_causeway")
-    def test_lan_join_preserves_the_second_nethernet_error_and_stops(self, select):
-        runner = Mock()
+    def test_lan_join_preserves_the_second_nethernet_error_and_stops(self, select, _log):
+        runner = Mock(directory=Path("disposable-evidence"))
         runner.wait.return_value = NETHERNET_DISCONNECT
         with self.assertRaisesRegex(Blocked, "both verified disposable LAN joins"):
             join_companion_world(runner, Mock())
         self.assertEqual(select.call_count, 2)
         self.assertEqual(runner.record.call_count, 2)
+
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_reselects_after_a_server_disconnect_and_silent_worlds_return(self, select):
+        runner = Mock(directory=Path("disposable-evidence"))
+        runner.worlds_screen.side_effect = lambda screen: screen == MENU
+        hud = "Position: 15, 105, 268\nInventory"
+        disconnection = "Player disconnected: QA account"
+        screenshots = iter((MENU, hud))
+
+        def wait(predicate, _seconds, _description):
+            screen = next(screenshots)
+            self.assertTrue(predicate(screen))
+            return screen
+
+        runner.wait.side_effect = wait
+        pause = Mock()
+        with patch("lane_lan.read_log", side_effect=["", disconnection, disconnection]):
+            self.assertEqual(join_companion_world(runner, pause), hud)
+        self.assertEqual(select.call_args_list, [call(runner, pause, retry=False), call(runner, pause, retry=True)])
+        runner.record.assert_called_once_with("disposable-lan-returned-to-worlds", MENU)
+
+    @patch("lane_lan.read_log", return_value="")
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_retries_a_worlds_timeout_once_and_preserves_a_loading_timeout(self, select, _log):
+        runner = Mock(directory=Path("disposable-evidence"))
+        runner.worlds_screen.side_effect = lambda screen: screen == MENU
+        runner.wait.side_effect = [ScreenTimeout("LAN HUD", MENU), ScreenTimeout("LAN HUD", "Loading")]
+        with self.assertRaises(ScreenTimeout) as error:
+            join_companion_world(runner, Mock())
+        self.assertEqual(error.exception.screen, "Loading")
+        self.assertEqual(select.call_count, 2)
+        runner.record.assert_called_once_with("disposable-lan-returned-to-worlds", MENU)
 
     def test_proxy_reopens_once_and_keeps_the_first_attempt_log(self):
         entries = []

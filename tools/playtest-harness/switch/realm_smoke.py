@@ -26,6 +26,12 @@ class Blocked(RuntimeError):
     """The client could not reach the requested test state."""
 
 
+class ScreenTimeout(Blocked):
+    def __init__(self, description, screen):
+        super().__init__(f"Timed out waiting for {description}")
+        self.screen = screen
+
+
 def plain(value):
     return " ".join(re.findall(r"[a-z0-9.]+", value.lower()))
 
@@ -349,7 +355,7 @@ class Smoke:
                 return response
             time.sleep(.35)
         self.record("timeout", response)
-        raise Blocked(f"Timed out waiting for {description}")
+        raise ScreenTimeout(description, response)
 
     def open_play(self):
         response = self.wait(lambda s: contains(s, "Minecraft") or has_tabs(s) or is_title(s),

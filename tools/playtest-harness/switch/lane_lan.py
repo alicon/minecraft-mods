@@ -9,7 +9,7 @@ import time
 
 from lane_scenarios import assert_idle, gameplay_receipt, leave_owned
 from local_smoke import WORLD_ROW_SEARCH, focused_world_crop
-from realm_smoke import Blocked, contains, has_hud, is_title, nethernet_disconnect
+from realm_smoke import Blocked, ScreenTimeout, contains, has_hud, is_title, nethernet_disconnect
 
 
 # Leave more than the native four-block follow start distance beyond the
@@ -199,24 +199,42 @@ def companion_state(log, check_pause, after=-1, *, prefix="MUSHROOM_CLIENT_PORTA
 
 
 def join_companion_world(runner, check_pause):
+    log = runner.directory / "bds.log"
+
     def pack_prompt(screen):
         return contains(screen, "Download Everything") and contains(screen, "Join")
 
-    def loaded_or_disconnected(screen):
-        return has_hud(screen) or nethernet_disconnect(screen)
+    def wait_for_entry(predicate, description):
+        try:
+            return runner.wait(predicate, 55, description)
+        except ScreenTimeout as error:
+            if not runner.worlds_screen(error.screen):
+                raise
+            return error.screen
 
     for retry in (False, True):
+        disconnects = read_log(log).count("Player disconnected:")
         select_causeway(runner, check_pause, retry=retry)
-        joined = runner.wait(lambda screen: loaded_or_disconnected(screen) or pack_prompt(screen),
-                             55, "the disposable LAN world HUD or its required pack prompt")
+
+        def entry_finished(screen):
+            return (has_hud(screen) or nethernet_disconnect(screen)
+                    or (runner.worlds_screen(screen) and read_log(log).count("Player disconnected:") > disconnects))
+
+        joined = wait_for_entry(lambda screen: pack_prompt(screen) or entry_finished(screen),
+                                "the disposable LAN world HUD or its required pack prompt")
         if pack_prompt(joined):
             runner.record("qa-required-pack-prompt", joined)
             check_pause()
             runner.control.press("a", duration=.27)
-            joined = runner.wait(loaded_or_disconnected, 55, "the LAN HUD after the QA pack download")
+            joined = wait_for_entry(entry_finished, "the LAN HUD after the QA pack download")
         if has_hud(joined):
             return joined
-        runner.record("disposable-lan-nethernet-disconnect", joined)
+        if nethernet_disconnect(joined):
+            runner.record("disposable-lan-nethernet-disconnect", joined)
+        else:
+            runner.record("disposable-lan-returned-to-worlds", joined)
+            if retry:
+                raise Blocked("The second verified disposable LAN join returned to Worlds before gameplay.")
         check_pause()
     raise Blocked("Minecraft reported NetherNet disconnects on both verified disposable LAN joins.")
 
