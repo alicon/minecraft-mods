@@ -210,7 +210,10 @@ def verify_stay(runner, start, sample, check_pause):
         left = sample(left["tick"])
     runner.report["stayed"] = left
     gameplay_receipt(runner, "mushroom-stays-while-owner-leaves", runner.gameplay_screen())
-    back = walk(runner, left, home, origin, sample, check_pause)
+    # Mushroom can move while the client loads. Return to interaction range of
+    # his actual sit spot using the same two-block spacing as the fixture start.
+    back = walk(runner, left, left["dogPosition"]["x"] - 2.0, origin, sample, check_pause)
+    runner.report["before_follow"] = back
     released = use_on_mushroom(runner, back, sample, check_pause, lambda s: not s["sitting"])
     if released["sitting"]:
         raise AssertionError("The second empty-hand Use reached Mushroom but he did not stand.")

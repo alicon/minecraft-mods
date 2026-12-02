@@ -11,7 +11,7 @@ from unittest.mock import Mock, call, patch
 
 from PIL import Image, ImageDraw
 
-from lane_companion import check_feed, use_on_mushroom, walk
+from lane_companion import check_feed, use_on_mushroom, verify_stay, walk
 from lane_lan import ServiceNotReady, advertised_proxy, focused_causeway, join_companion_world, starting_bank
 from lane_recovery import (
     RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
@@ -136,6 +136,35 @@ class SwitchSupervisor(unittest.TestCase):
         with self.assertRaisesRegex(Blocked, "left the safe lane"):
             walk(runner, outside, 10.25, origin, Mock(), Mock())
         runner.control.press.assert_not_called()
+
+    @patch("lane_companion.gameplay_receipt")
+    @patch("lane_companion.use_on_mushroom")
+    @patch("lane_companion.walk")
+    def test_follow_cue_approaches_the_observed_sit_spot(self, move, use, _receipt):
+        origin = {"x": 15.5, "y": 105, "z": 268.5}
+        # In the blocked native run, Mushroom sat at X=16.35 and both Uses
+        # from the return to the spawn coordinate went unacknowledged.
+        dog = {**origin, "x": 16.35}
+        start = {"position": origin, "dogPosition": dog, "tick": 50, "seed": 7023,
+                 "held": None, "sitting": False}
+        seated = {**start, "tick": 60, "sitting": True}
+        away = {**seated, "position": {**origin, "x": 10.25}, "tick": 100}
+        stayed = {**away, "tick": 135}
+        back = {**seated, "position": {**origin, "x": 14.35}, "tick": 175}
+        released = {**back, "tick": 180, "sitting": False}
+        followed = {**away, "dogPosition": {**dog, "x": 12}, "tick": 230, "sitting": False}
+        move.side_effect = [away, back, followed]
+        use.side_effect = [seated, released]
+        runner = Mock(report={})
+
+        verify_stay(runner, start, Mock(return_value=stayed), Mock())
+
+        approach_state, approach_x, approach_origin = move.call_args_list[1].args[1:4]
+        self.assertEqual((approach_state, approach_origin), (stayed, origin))
+        self.assertAlmostEqual(approach_x, 14.35)
+        self.assertEqual(use.call_args_list[1].args[1], back)
+        self.assertEqual(runner.report["before_follow"], back)
+        self.assertEqual(runner.report["followed"], followed)
 
     def test_feed_requires_healing_and_one_consumed_piece(self):
         before = {"maxHealth": 20, "dogHealth": 7, "food": 3, "sitting": True}
