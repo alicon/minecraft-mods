@@ -510,10 +510,13 @@ def bedrock_server_clients(sampled):
         return {}, False
     if not {"aw", "au"}.intersection(owner.stdout.splitlines()):
         return {}, True
-    recent = tail(log, 24000)
-    if "Quit correctly" in recent or "MUSHROOM_PLAY_PASS " in recent or "MUSHROOM_TEST_FAIL " in recent:
+    # The runner reopens its disposable server several times before gameplay.
+    _, stopped, recent = tail(log, 24000).rpartition("Quit correctly")
+    if "MUSHROOM_PLAY_PASS " in recent or "MUSHROOM_TEST_FAIL " in recent:
         return {}, True
     playing = "MUSHROOM_PLAY_ACTION " in recent or "MUSHROOM_PLAY_RESULT " in recent
+    if stopped and not playing and "Server started." not in recent:
+        return {}, True
     label = "Simulated players observed in Bedrock Dedicated Server" if playing else "Starting disposable Bedrock server test"
     quest = {"kind": "side", "objective": clean(status.get("scenario"), 180)}
     return {run: (began, "active" if playing else "starting", label, quest)}, True

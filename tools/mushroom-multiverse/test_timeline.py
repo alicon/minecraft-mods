@@ -31,7 +31,7 @@ class TimelineTest(unittest.TestCase):
             (lane / "status.json").write_text(json.dumps({
                 "status": "running", "observed_at": NOW, "run": run, "scenario": "Guest walking",
             }))
-            log.write_text("Server started.\nMUSHROOM_PLAY_ACTION {}\n")
+            log.write_text("Server started.\nQuit correctly\nServer started.\nMUSHROOM_PLAY_ACTION {}\n")
             os.utime(log, (NOW, NOW))
             with patch("telemetry.QA_HOME", Path(directory)), patch("telemetry.time.time", return_value=NOW), \
                     patch("telemetry.subprocess.run") as owner:

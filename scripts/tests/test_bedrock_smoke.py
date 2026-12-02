@@ -11,7 +11,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from bedrock_smoke import SmokeWorld, expect_line, install_addon, install_companion_addons
+from bedrock_smoke import SmokeWorld, exercise_world, expect_line, install_addon, install_companion_addons
 
 
 class BedrockClientExportTests(unittest.TestCase):
@@ -130,6 +130,29 @@ class BedrockSmokeTimingTests(unittest.TestCase):
         with patch("bedrock_smoke.time.monotonic", output.monotonic):
             with self.assertRaisesRegex(RuntimeError, "did not start .* within 10s"):
                 expect_line(output, "PLAYABLE", startup_timeout=10, timeout=5)
+
+    def timed_gameplay(self, finish_stamp, finish_received):
+        output = ScriptedServerOutput(
+            (1, self.STARTED),
+            (3, "[2026-12-02 07:31:24:950 WARN] [Scripting] MUSHROOM_PLAY_START {}\n"),
+            (12, "MUSHROOM_PLAY_RESULT"),
+            (finish_received, f"[2026-12-02 {finish_stamp} WARN] [Scripting] MUSHROOM_PLAY_PASS {{}}\n"),
+        )
+        with (
+            patch("bedrock_smoke.subprocess.Popen") as server,
+            patch("bedrock_smoke.threading.Thread"),
+            patch("bedrock_smoke.queue.Queue", return_value=output),
+            patch("bedrock_smoke.time.monotonic", output.monotonic),
+        ):
+            server.return_value.__enter__.return_value.returncode = 0
+            exercise_world(Path("/bedrock-test"), "MUSHROOM_PLAY_PASS", play_seconds=45)
+
+    def test_full_server_duration_passes_when_start_output_arrives_late(self):
+        self.timed_gameplay("07:32:09:950", 47.98)
+
+    def test_delayed_pass_output_cannot_make_a_short_server_run_pass(self):
+        with self.assertRaisesRegex(RuntimeError, "Only observed 44.000s"):
+            self.timed_gameplay("07:32:08:950", 49)
 
 
 class SwitchExpeditionCheckpointTests(unittest.TestCase):

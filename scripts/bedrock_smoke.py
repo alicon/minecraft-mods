@@ -1,6 +1,7 @@
 """Shared runner for Bedrock Dedicated Server tests in disposable worlds."""
 
 from dataclasses import dataclass, replace
+from datetime import datetime
 import io
 import json
 import os
@@ -207,7 +208,7 @@ def expect_line(lines, marker, *, startup_timeout=180, timeout=150, heartbeat=No
         ):
             raise RuntimeError(f"Bedrock rejected content: {line.strip()}")
         if marker in line:
-            return
+            return line
         if heartbeat and heartbeat in line:
             next_progress = time.monotonic() + 60
         if not started and line.rstrip().endswith(" INFO] Server started."):
@@ -239,12 +240,19 @@ def exercise_world(server_dir, marker, *, timeout=150, play_seconds=None):
             if play_seconds is None:
                 expect_line(lines, marker, timeout=timeout)
             else:
-                expect_line(lines, "MUSHROOM_PLAY_START", timeout=timeout)
+                start_line = expect_line(lines, "MUSHROOM_PLAY_START", timeout=timeout)
                 started = time.monotonic()
-                expect_line(lines, marker, timeout=play_seconds + 180, heartbeat="MUSHROOM_PLAY_RESULT")
-                observed = time.monotonic() - started
+                end_line = expect_line(lines, marker, timeout=play_seconds + 180, heartbeat="MUSHROOM_PLAY_RESULT")
+                # Queue delivery can make a complete run appear shorter or longer.
+                stamp_format = "%Y-%m-%d %H:%M:%S:%f"
+                try:
+                    server_start = datetime.strptime(start_line[1:24], stamp_format)
+                    server_end = datetime.strptime(end_line[1:24], stamp_format)
+                    observed = (server_end - server_start).total_seconds()
+                except ValueError:
+                    observed = time.monotonic() - started
                 if observed < play_seconds:
-                    raise RuntimeError(f"Only observed {observed:.1f}s of continuous Bedrock play")
+                    raise RuntimeError(f"Only observed {observed:.3f}s of continuous Bedrock play")
                 print(f"MUSHROOM_PLAY_OBSERVED_SECONDS {observed:.1f}", flush=True)
         finally:
             if server.poll() is None:
