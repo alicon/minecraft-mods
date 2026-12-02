@@ -21,7 +21,7 @@ _STICKS = {
     "strafe-left": (-18000, 0, 0, 0), "strafe-right": (18000, 0, 0, 0),
     "forward": (0, -22000, 0, 0), "back": (0, 22000, 0, 0),
     "look-left": (0, 0, -22000, 0), "look-right": (0, 0, 22000, 0),
-    "look-up": (0, 0, 0, -22000), "look-down": (0, 0, 0, 22000),
+    "look-up": (0, 0, 0, 22000), "look-down": (0, 0, 0, -22000),
 }
 ACTIONS = _BUTTONS.keys() | _HATS.keys() | _STICKS.keys() | {"use", "mine"}
 _HEADER = struct.Struct("<IBBHHHIII")
