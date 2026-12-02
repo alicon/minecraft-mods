@@ -253,6 +253,10 @@ def run_once(home, now=None, *, reviewer=assess):
             return
         item, shape, existing_plan = claim
         path = receipts / f'{item["id"]}.json'
+        if item['latest'].get('operator_step'):
+            write_json(path, {'shape': shape, 'started_at': int(now), 'state': 'operator_needed',
+                'owner': 'Operator', 'next_action': item['latest']['operator_step']})
+            return
         recovery = native_recovery(item, snapshot, now)
         result = {'shape': shape, 'started_at': int(now), 'state': 'reviewing', 'owner': 'Astra',
                   'next_action': 'Reviewing the failed transition', 'recovery': recovery,

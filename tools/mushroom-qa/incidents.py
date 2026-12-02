@@ -39,6 +39,14 @@ def signature(reason):
     return re.sub(r'-?\d+(?:\.\d+)?', '#', reason).strip(' .')[:180]
 
 
+def operator_step(reason):
+    if reason.startswith('Minecraft is on a death screen in an unverified world.'):
+        return 'Return the Switch to Minecraft Worlds when the console is free'
+    if reason.startswith('Enable Accessibility and Screen & System Audio Recording'):
+        return 'Enable Accessibility and Screen Recording for Mushroom Mac QA in System Settings'
+    return ''
+
+
 def report_events(home, now):
     for platform, (directory, prefix, filename) in RUNNERS.items():
         for path in (home / directory).glob(f'{prefix}*/{filename}'):
@@ -80,6 +88,7 @@ def report_events(home, now):
             primary = reason.split(' Save & Quit verification also failed.')[0]
             yield dict(event, key=f'{platform}|{run}|primary',
                        transition=signature(primary), scope='rig' if rig else 'scenario',
+                       operator_step=operator_step(primary),
                        kind='Product assertion' if status == 'failed' and platform.startswith('Switch') and not rig
                        else 'Harness transition')
             if cleanup:
@@ -156,19 +165,21 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
         elif passed:
             progress[key] = max(progress.get(key, 0), passed)
         since = progress.setdefault(key, now)
+        manual = operator_step(lane.get('reason') or '')
         if java_play or native_play:
             events.append({'key': f'{key}|verified|{int(now)}', 'platform': label, 'at': now,
                            'run': lane.get('run') or (lane.get('gameplay') or {}).get('run', 'Java native activity'),
                            'scenario': 'Verified native play', 'proof': True, 'lane_proof': True,
                            'status': 'passed', 'reason': 'Native action observed'})
-        elif now - since >= NO_PROGRESS_TIMEOUT and not any(
+        elif (manual or now - since >= NO_PROGRESS_TIMEOUT) and not any(
             item['platform'] == label and item['state'] != 'resolved' and item['scope'] != 'lane'
             for item in incidents.values()
         ):
             events.append({'key': f'{key}|{since}', 'platform': label, 'at': now,
                            'run': lane.get('run') or label, 'scenario': 'Verified native play',
                            'status': 'blocked', 'scope': 'lane', 'kind': 'Gameplay coverage',
-                           'reason': 'The enabled lane has gone ten minutes without verified play.',
+                           'reason': lane['reason'] if manual else 'The enabled lane has gone ten minutes without verified play.',
+                           'operator_step': manual,
                            'transition': 'verified native play', 'deadline': True})
     progress = {key: value for key, value in progress.items() if key in active}
 

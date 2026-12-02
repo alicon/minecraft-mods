@@ -350,7 +350,7 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
     if(content===previousIncidents) return;
     previousIncidents=content;
     const open=new Set([...incidentPanel.querySelectorAll("details[open]")].map(row=>row.dataset.incident));
-    const labels={resolved:"Recovered",queued:"Review queued",reviewing:"Astra reviewing",deferred:"Review deferred",
+    const labels={resolved:"Recovered",queued:"Review queued",reviewing:"Astra reviewing",deferred:"Review deferred",operator_needed:"Action needed",
       verifying:"Verifying recovery",investigating:"QA investigating",candidate_ready:"Candidate verified offline"};
     const count=items.filter(item=>item.state!=="resolved").length;
     incidentPanel.replaceChildren(el("h3",{},"QA incidents",count ? " · "+count+" open" : ""),

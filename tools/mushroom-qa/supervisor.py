@@ -218,8 +218,13 @@ def reconcile(base, previous, config, now, *, act):
         observed = live.get(label)
         playing = observed and observed['state'] in ('active', 'in_game', 'stationary')
         managed_mac = label == 'Mac · Bedrock' and bool(adapter.get('job'))
-        lanes[label] = (dict(state='playing', reason=observed['reason']) if playing and not managed_mac else
-                        adapter_status(base, adapter, dispatch, now, act=act))
+        if playing and not managed_mac:
+            owned = adapter_status(base, adapter, dispatch, now, act=False)
+            details = {key: owned[key] for key in ('scenario', 'observed_at')
+                       if owned.get('run') == observed['run'] and key in owned}
+            lanes[label] = dict(state='playing', reason=observed['reason'], run=observed['run'], **details)
+        else:
+            lanes[label] = adapter_status(base, adapter, dispatch, now, act=act)
         if observed and (not managed_mac or observed['run'] == lanes[label].get('run')):
             lanes[label]['gameplay'] = observed
         if (label == 'Switch · Bedrock' and lanes[label]['state'] == 'cooldown'
