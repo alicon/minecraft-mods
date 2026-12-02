@@ -175,6 +175,25 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(runner.control.press.call_args_list, [call("use", duration=.14)] * 2)
         self.assertTrue(runner.report["companion_use_retries"][0]["aim_was_on_target"])
 
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6, 10, 11])
+    def test_missed_release_changes_the_angle_before_retrying(self, _clock):
+        # Captured on the Switch with the server ray still reporting Mushroom.
+        before = {"tick": 9236, "dog": "original", "aim": "original", "interactions": 1,
+                  "held": None, "food": 0, "dogHealth": 20, "sitting": True,
+                  "head": {"x": 15.1801, "y": 106.52, "z": 268.5},
+                  "dogPosition": {"x": 16.3488, "y": 105, "z": 268.4938},
+                  "rotation": {"x": 34.137, "y": -90.1134}}
+        missed, fresh = ({**before, "tick": tick} for tick in (9336, 9341))
+        centered = {**fresh, "tick": 9346, "rotation": {"x": 48., "y": -90.1134}}
+        released = {**centered, "tick": 9351, "interactions": 2, "sitting": False}
+        runner = Mock(report={})
+        sample = Mock(side_effect=[missed, fresh, centered, released])
+        self.assertEqual(use_on_mushroom(runner, before, sample, Mock(), lambda s: not s["sitting"]), released)
+        self.assertEqual([c.args[0] for c in runner.control.press.call_args_list],
+                         ["use", "look-down", "use"])
+        self.assertEqual(sample.call_args_list, [call(9236), call(9336), call(9341), call(9346)])
+        self.assertTrue(runner.report["companion_use_retries"][0]["release_aim_adjusted"])
+
     @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6])
     def test_late_use_on_a_stable_target_prevents_a_second_press(self, _clock):
         before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 0,

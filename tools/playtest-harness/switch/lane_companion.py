@@ -24,15 +24,20 @@ def check_feed(before, after):
         )
 
 
+def mushroom_angles(state):
+    us, dog = state["head"], state["dogPosition"]
+    dx, dz = dog["x"] - us["x"], dog["z"] - us["z"]
+    yaw = math.degrees(math.atan2(-dx, dz))
+    pitch = math.degrees(math.atan2(us["y"] - dog["y"] - .22, math.hypot(dx, dz)))
+    return yaw, pitch
+
+
 def aim_at_mushroom(runner, state, sample, check_pause):
     for _ in range(16):
         if state["aim"] == state["dog"]:
             return state
         check_pause()
-        us, dog = state["head"], state["dogPosition"]
-        dx, dz = dog["x"] - us["x"], dog["z"] - us["z"]
-        yaw = math.degrees(math.atan2(-dx, dz))
-        pitch = math.degrees(math.atan2(us["y"] - dog["y"] - .22, math.hypot(dx, dz)))
+        yaw, pitch = mushroom_angles(state)
         turn = (yaw - state["rotation"]["y"] + 180) % 360 - 180
         tilt = pitch - state["rotation"]["x"]
         if abs(turn) > abs(tilt):
@@ -43,6 +48,17 @@ def aim_at_mushroom(runner, state, sample, check_pause):
         runner.control.press(direction, duration=duration)
         state = sample(state["tick"])
     raise Blocked("The controller could not aim at the original Mushroom.")
+
+
+def center_release_aim(runner, state, sample, check_pause):
+    _, pitch = mushroom_angles(state)
+    tilt = pitch - state["rotation"]["x"]
+    if abs(tilt) <= 6:
+        return state
+    check_pause()
+    runner.control.press("look-down" if tilt > 0 else "look-up",
+                         duration=max(.06, min(.14, abs(tilt) / 160)))
+    return sample(state["tick"])
 
 
 def use_on_mushroom(runner, before, sample, check_pause, effect):
@@ -76,6 +92,16 @@ def use_on_mushroom(runner, before, sample, check_pause, effect):
             return latest
         if not unchanged(latest):
             break
+        # The server ray can catch the edge of a seated dog's hitbox.
+        # Adjust toward the body before trying to stand him up again.
+        release = latest["sitting"] and latest["held"] is None
+        if release and latest["aim"] == before["dog"]:
+            runner.record("companion-release-use-missed", runner.gameplay_screen())
+            latest = center_release_aim(runner, latest, sample, check_pause)
+            if latest["interactions"] > before["interactions"]:
+                return latest
+            if not unchanged(latest):
+                break
         latest = aim_at_mushroom(runner, latest, sample, check_pause)
         if latest["interactions"] > before["interactions"]:
             return latest
@@ -83,8 +109,10 @@ def use_on_mushroom(runner, before, sample, check_pause, effect):
             break
         runner.report.setdefault("companion_use_retries", []).append(
             {"missed_tick": missed["tick"], "reaimed_tick": latest["tick"],
-             "aim_was_on_target": missed["aim"] == before["dog"]},
+             "aim_was_on_target": missed["aim"] == before["dog"],
+             "release_aim_adjusted": release and missed.get("rotation") != latest.get("rotation")},
         )
+    runner.record("companion-use-unacknowledged", runner.gameplay_screen())
     raise Blocked("The server did not receive the controller Use on Mushroom.")
 
 
