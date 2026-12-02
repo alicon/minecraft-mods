@@ -1128,12 +1128,29 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
 
 export async function collectDroppedLog(action, log, maxTicks = 55) {
   const approach = { entityId: log.id, stopDistance: 0.3, maxTicks };
-  const result = await action('go_to', approach);
+  let result = await action('go_to', approach);
   const obstruction = result?.reason?.match(/blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+) \(head\)/);
-  if (!obstruction || !Number.isFinite(result.position?.[1])) return;
-  const pos = obstruction.slice(1).map(Number);
-  if (pos[1] > Math.floor(result.position[1]) && (await action('break_block', { pos, maxTicks: 30 }))?.broken) {
-    await action('go_to', approach);
+  if (obstruction && Number.isFinite(result.position?.[1])) {
+    const pos = obstruction.slice(1).map(Number);
+    if (pos[1] > Math.floor(result.position[1]) && (await action('break_block', { pos, maxTicks: 30 }))?.broken) {
+      result = await action('go_to', approach);
+    }
+  }
+  const canDetour = /no block directly ahead|blocked by minecraft:\w+_leaves at .+ \(feet\)/;
+  const visited = [];
+  const rejected = new Set();
+  let stayNear;
+  for (let step = 0; step < 3 && canDetour.test(result?.reason ?? ''); step++) {
+    const player = await action('observe');
+    if (!safeCompanionWait(player)) return;
+    const item = (await action('get_entities', { type: 'item', radius: 6 }))?.entities.find(candidate => candidate.id === log.id);
+    const { x, y, z } = player.position;
+    if (!item?.pos || Math.abs(item.pos[1] - y) > 2 || Math.hypot(item.pos[0] - x, item.pos[2] - z) > 4) return;
+    stayNear ??= { pos: [x, y, z], distance: 4 };
+    visited.push(feet(player));
+    if (!await stepOut(action, player, visited, item.pos, 'elevation', rejected, undefined, undefined,
+      Math.min(maxTicks, 30), { stayNear })) return;
+    result = await action('go_to', approach);
   }
 }
 

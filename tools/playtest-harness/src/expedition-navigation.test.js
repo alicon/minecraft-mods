@@ -5053,6 +5053,40 @@ test('a wounded player retreats from a close zombie before digging cover from a 
   }
 });
 
+test('log pickup checks a dry side route when the direct approach ends at a gap', async () => {
+  const { collectDroppedLog } = await import('./expedition-home.mjs');
+  const log = { id: 324, pos: [2.5, 64, 0.5], item: { id: 'minecraft:spruce_log' } };
+  for (const dryAlternative of [true, false]) {
+    let lateral = false;
+    let pickups = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe':
+          return { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 } };
+        case 'get_entities':
+          return { entities: [log] };
+        case 'get_blocks':
+          return { cells: [cell(0, 63, 0), cell(0, 63, 1, dryAlternative ? 'grass_block' : 'water')] };
+        case 'go_to':
+          if (args.entityId === log.id) {
+            if (lateral) {
+              pickups++;
+              return { arrived: true };
+            }
+            return { arrived: false, reason: 'stuck 2 blocks away: no block directly ahead', position: [0.5, 64, 0.5] };
+          }
+          assert.deepEqual(args.pos, [0, 64, 1]);
+          lateral = true;
+          return { arrived: true, position: [0.5, 64, 1.5] };
+        default:
+          assert.fail(`Unexpected action: ${name}`);
+      }
+    };
+    await collectDroppedLog(action, log);
+    assert.equal(pickups, Number(dryAlternative));
+  }
+});
+
 test('a hit while chopping starter wood abandons the trunk and retreats from the distant attacker', async () => {
   const { chopStarterTrunk } = await import('./expedition-home.mjs');
   const pillager = { id: 17, type: 'minecraft:pillager', pos: [13.5, 64, 0.5], distance: 13, hostile: true };
