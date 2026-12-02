@@ -103,7 +103,8 @@ def gameplay_receipt(runner, name, screen):
 @contextmanager
 def leave_owned(runner):
     def leave():
-        screen = runner.gameplay_screen()
+        screen = runner.wait(lambda s: has_hud(s) or paused(s) or inventory_open(s) or runner.worlds_screen(s),
+                             25, "the owned world or Worlds before cleanup")
         if inventory_open(screen):
             screen = runner.close_inventory(screen)
         if runner.worlds_screen(screen):
@@ -125,8 +126,8 @@ def leave_owned(runner):
 
 def verify_local(runner, check_pause):
     runner.select_copy(check_pause)
-    joined = runner.wait(has_hud, 75, "the disposable local world HUD")
     with leave_owned(runner):
+        joined = runner.wait(has_hud, 75, "the disposable local world HUD")
         runner.record("local-hud", joined)
         runner.verify_inventory(1)
         checks = runner.report["movement_checks"] = []

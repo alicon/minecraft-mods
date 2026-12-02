@@ -14,7 +14,7 @@ from lane_recovery import (
     RigBlocked, close_is_focused, expired_host, focused_previous_user, native_relaunch, resume_relaunch,
     select_previous_profile,
 )
-from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned
+from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned, verify_local
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
 from local_smoke import LocalSmoke
 from realm_smoke import Blocked, Smoke, inventory_open, screen_reader
@@ -220,7 +220,7 @@ class SwitchSupervisor(unittest.TestCase):
 
     def test_owned_lan_cleanup_leaves_the_misread_inventory_before_saving(self):
         runner = Mock(report={})
-        runner.gameplay_screen.return_value = INVENTORY
+        runner.wait.return_value = INVENTORY
         runner.worlds_screen.return_value = False
         runner.close_inventory.return_value = "Position: 1, 2, 3\nInventory\nCrafting"
         self.assertTrue(inventory_open(INVENTORY))
@@ -229,6 +229,18 @@ class SwitchSupervisor(unittest.TestCase):
             with leave_owned(runner):
                 raise ValueError("original error")
         self.assertEqual(runner.method_calls[-3::2], [call.close_inventory(INVENTORY), call.leave_local()])
+        self.assertTrue(runner.report["save_and_quit_verified"])
+
+    def test_local_open_with_failed_first_observation_still_attempts_save_and_quit(self):
+        runner = Mock(report={})
+        runner.wait.side_effect = [
+            Blocked("No screen reader result"), "Position: 1, 2, 3\nInventory\nCrafting",
+        ]
+        runner.worlds_screen.return_value = False
+        with self.assertRaisesRegex(Blocked, "No screen reader result"):
+            verify_local(runner, Mock())
+        runner.select_copy.assert_called_once()
+        runner.leave_local.assert_called_once()
         self.assertTrue(runner.report["save_and_quit_verified"])
 
     @patch("realm_smoke.time.monotonic", side_effect=[0, 1])
