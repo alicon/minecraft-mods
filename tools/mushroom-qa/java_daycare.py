@@ -117,10 +117,18 @@ def run_clients(root, config, lease):
                 return 'passed', 'Both Java clients exited successfully after native owner and guest rejoin.', {
                     'original_dog': dog, 'owner': dog_owner, 'guest': guest_id,
                 }
-        failure = guest_output + owner_output
-        if 'AssertionError' in failure:
-            return 'failed', 'A native Java daycare assertion failed. See both client logs.', {}
-        return 'blocked', 'The paired Java clients exited without the required rejoin proof.', {}
+        if ('DaycareGuest did not join the disposable server' in guest_output
+                or 'Daycare owner did not send native ready input' in guest_output):
+            return 'blocked', 'The owner client did not join and send its native ready input in time.', {
+                'failure_kind': 'fixture setup',
+            }
+        if 'AssertionError' in guest_output:
+            return 'failed', 'The guest fixture reported a native daycare assertion failure.', {
+                'failure_kind': 'native assertion',
+            }
+        return 'blocked', 'The paired Java clients exited without the required rejoin proof.', {
+            'failure_kind': 'client or fixture',
+        }
     except (OSError, subprocess.TimeoutExpired) as error:
         return 'blocked', f'Paired Java fixture stopped with {type(error).__name__}.', {}
     finally:
