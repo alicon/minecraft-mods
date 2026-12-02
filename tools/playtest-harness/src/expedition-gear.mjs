@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { ensurePlanks, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside,
-  regroupExpeditionCompanion, retreatFromNearbyMob, stepOut, visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
+import { eatExpeditionMeal, ensurePlanks, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, placeBeside,
+  regroupExpeditionCompanion, retreatFromNearbyMob, spareExpeditionMeal, stepOut, visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { shelterExitBeside } from './expedition-shelter.mjs';
 
@@ -17,6 +17,7 @@ const INK = 'minecraft:ink_sac';
 const DYE = 'minecraft:black_dye';
 const WOOL = /^minecraft:[a-z_]+_wool$/;
 const GEAR = [HARNESS, VEST, MAT];
+const GEAR_SEARCH_ROUNDS = 160;
 export const COMPANION_WEARABLES = [HARNESS, VEST];
 const count = (stock, item) => stock.slots.reduce((total, stack) => total + (stack.id === item ? stack.count : 0), 0);
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
@@ -39,6 +40,8 @@ async function gatherGearSupplies(action, uuid, equipped) {
   const rejectedSteps = new Set();
   const tried = new Map();
   let lastSeen;
+  let bestMaterialsLeft = Infinity;
+  let lastSupplyProgress = 0;
   const findOriginal = async () => {
     const view = await action('get_entities', { type: DOG, radius: 24 });
     const dog = view?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
@@ -47,11 +50,22 @@ async function gatherGearSupplies(action, uuid, equipped) {
   };
   const nearby = (player, dog) => player?.inWorld && !player.dead && player.health > 9
     && dog?.distance <= 8 && Math.abs(dog.pos[1] - player.position.y) <= 3;
-  for (let round = 0; round < 160; round++) {
-    const wanted = gearNeeds(await action('get_inventory'), equipped);
-    if (!wanted.leather && !wanted.string && !wanted.wool && !wanted.ink) return wanted;
+  for (let round = 0; round < 3 * GEAR_SEARCH_ROUNDS && round - lastSupplyProgress < GEAR_SEARCH_ROUNDS; round++) {
+    const inventory = await action('get_inventory');
+    const wanted = gearNeeds(inventory, equipped);
+    const materialsLeft = wanted.leather + wanted.string + wanted.wool + Number(wanted.ink);
+    if (!materialsLeft) return wanted;
+    if (materialsLeft < bestMaterialsLeft) {
+      bestMaterialsLeft = materialsLeft;
+      lastSupplyProgress = round;
+    }
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health > 9, 'Companion equipment scavenging needs a healthy player');
+    if (player.health < 14 && player.food < 18 && player.onGround && !player.inWater
+        && !player.threats?.some(threat => threat.distance <= 12)) {
+      const meal = spareExpeditionMeal(inventory);
+      if (meal && await eatExpeditionMeal(action, player, meal)) continue;
+    }
     const sources = {
       'minecraft:cow': wanted.leather ? item => item === LEATHER || item === 'minecraft:beef' : null,
       'minecraft:sheep': wanted.wool ? item => WOOL.test(item) || item === 'minecraft:mutton' : null,
