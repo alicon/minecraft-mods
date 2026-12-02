@@ -127,6 +127,8 @@ def local_quest(report, log, status):
                       if "=" in line)
     except OSError:
         launch = {}
+    if not launch.get("stage") and (report / "archived-end-start.json").is_file():
+        launch = {"stage": "end-return", "mode": "restore"}
     if launch.get("stage") != "expedition" or launch.get("drill"):
         return describe(launch, log, finished=status == "finished")
     saved = (read_campaign(path) for path in report.glob("campaign-checkpoint-*/restore.json")
