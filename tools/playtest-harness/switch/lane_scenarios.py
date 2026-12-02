@@ -7,11 +7,13 @@ import time
 from PIL import Image
 
 from lane_recovery import (
-    RigBlocked, closed_minecraft_home, expired_host, native_relaunch, resume_relaunch, user_picker,
+    RigBlocked, closed_minecraft_home, dismiss_eshop_unavailable, expired_host, native_relaunch,
+    resume_relaunch, user_picker,
 )
-from local_smoke import LocalSmoke, paused
+from local_smoke import LocalSmoke, paused, realms_screen
 from realm_smoke import (
-    Blocked, classify_screen, contains, has_hud, inventory_open, is_title, nethernet_disconnect, player_died,
+    Blocked, classify_screen, container_inventory_open, contains, has_hud, inventory_open, is_title, lan_disconnect_code,
+    nethernet_disconnect, player_died,
 )
 
 _POSITION = re.compile(r"\b.osition\s*[:.]\s*(-?\d+)\s*[,.:]\s*(-?\d+)\s*[,.:]\s*(-?\d+)", re.I)
@@ -40,16 +42,15 @@ class LaneSmoke(LocalSmoke):
         self.observe("play")
 
 
-def back_to_menu_focused(path):
+def back_to_menu_focused(path, *, error_code=None):
     """Confirm the white selection outline on the left button of the 720p disconnect dialog."""
     with Image.open(path) as frame:
         if frame.size != (1280, 720):
             return False
         rgb = frame.convert("RGB")
-        return any(
-            all(min(rgb.getpixel((x, y))) > 225 for x in (165, 222, 320, 420, 458))
-            for y in range(465, 470)
-        )
+        samples = (315, 370, 470, 570, 620) if error_code in ("guardian", "kelp") else (165, 222, 320, 420, 458)
+        top = {"kelp": 452, "terracotta": 478}.get(error_code, 465)
+        return any(all(min(rgb.getpixel((x, y))) > 225 for x in samples) for y in range(top, top + 5))
 
 
 def assert_idle(runner):
@@ -58,7 +59,7 @@ def assert_idle(runner):
     # save an unknown world, even if the harness owns the hardware lock.
     if user_picker(screen) or closed_minecraft_home(screen):
         return resume_relaunch(runner, screen)
-    if has_hud(screen) or paused(screen):
+    if has_hud(screen) or paused(screen) or container_inventory_open(screen):
         raise Blocked("Minecraft is already in an open world. The supervisor needs Worlds or the title.")
     if not expired_host(screen):
         screen = runner.recover(screen)
@@ -67,13 +68,24 @@ def assert_idle(runner):
     dismissed_disconnect = False
     retried_nethernet = False
     waited_for_loading = False
+    eshop_attempts = 0
     while True:
         phase = classify_screen(screen)
+        if phase == "eshop_unavailable":
+            if eshop_attempts >= (2 if dismissed_disconnect else 1):
+                raise RigBlocked("Nintendo eShop error 2622-1502 returned before Minecraft reached its menu.")
+            screen = dismiss_eshop_unavailable(runner)
+            eshop_attempts += 1
+            if dismissed_disconnect and nethernet_disconnect(screen):
+                return native_relaunch(runner, screen)
+            deadline = time.monotonic() + 20
+            continue
         if phase == "disconnected" and contains(screen, "Back to menu"):
             nethernet = nethernet_disconnect(screen)
+            error_code = lan_disconnect_code(screen)
             if not dismissed_disconnect:
-                runner.record("return-from-disconnect", screen)
-                action = "a" if not nethernet and back_to_menu_focused(runner.current) else "b"
+                runner.record(f"return-from-{error_code or 'disconnect'}", screen)
+                action = "a" if not nethernet and back_to_menu_focused(runner.current, error_code=error_code) else "b"
                 runner.control.press(action, duration=.30)
                 dismissed_disconnect = True
                 deadline = time.monotonic() + (5 if nethernet else 9)
@@ -83,7 +95,7 @@ def assert_idle(runner):
                     runner.control.press("b", duration=.40)
                     retried_nethernet = True
                     deadline = time.monotonic() + 6
-                elif expired_host(screen) or nethernet:
+                elif expired_host(screen) or nethernet or error_code:
                     return native_relaunch(runner, screen)
                 else:
                     raise RigBlocked("Minecraft stayed on its disconnect screen without verifying an expired host.")
@@ -93,10 +105,18 @@ def assert_idle(runner):
         if runner.worlds_screen(screen) or is_title(screen):
             runner.args.recovery_profile.unlink(missing_ok=True)
             return screen
+        if realms_screen(screen, runner.current):
+            runner.record("return-to-worlds-from-realms", screen)
+            try:
+                screen = runner.select_worlds_tab(screen)
+            except Blocked as error:
+                raise RigBlocked(str(error)) from error
+            runner.args.recovery_profile.unlink(missing_ok=True)
+            return screen
         if phase == "dead":
             runner.record("unowned-death-screen", screen)
             raise RigBlocked("Minecraft is on a death screen in an unverified world. Return to Worlds to resume QA.")
-        if has_hud(screen) or paused(screen) or inventory_open(screen):
+        if has_hud(screen) or paused(screen) or inventory_open(screen) or container_inventory_open(screen):
             raise Blocked("Minecraft is already in an open world. The supervisor needs Worlds or the title.")
         if not reassigned and phase == "controller":
             screen = runner.recover_controller(screen)
@@ -123,14 +143,22 @@ def gameplay_receipt(runner, name, screen):
 def leave_owned(runner):
     def leave():
         screen = runner.wait(
-            lambda s: player_died(s) or has_hud(s) or paused(s) or inventory_open(s) or runner.worlds_screen(s),
+            lambda s: (player_died(s) or has_hud(s) or paused(s) or inventory_open(s)
+                       or container_inventory_open(s) or runner.worlds_screen(s)
+                       or classify_screen(s) == "disconnected"),
             25, "the owned world or Worlds before cleanup", allow_death=True,
         )
+        if classify_screen(screen) == "disconnected":
+            runner.record("owned-world-disconnected-before-save", screen)
+            raise Blocked("The disposable session disconnected before Save & Quit could be verified.")
         if player_died(screen):
             runner.record("owned-death-cleanup", screen)
             runner.control.press("plus", duration=.30)
             screen = runner.wait(paused, 12, "the game menu from the owned world death screen", allow_death=True)
-        if inventory_open(screen):
+        if container_inventory_open(screen):
+            runner.record("owned-container-inventory-cleanup", screen)
+            screen = runner.close_inventory(screen)
+        elif inventory_open(screen):
             screen = runner.close_inventory(screen)
         if runner.worlds_screen(screen):
             raise Blocked("Reached Worlds before Save & Quit could be verified.")

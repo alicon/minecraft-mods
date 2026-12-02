@@ -8,6 +8,7 @@ import os
 import queue
 import shlex
 import shutil
+import socket
 import struct
 import subprocess
 import threading
@@ -25,7 +26,7 @@ class SmokeWorld:
     script_id: str
 
 
-def prepare_server(server_zip, server_dir, world):
+def prepare_server(server_zip, server_dir, world, *, transport="raknet"):
     with ZipFile(server_zip) as source:
         source.extractall(server_dir)
     (server_dir / "bedrock_server").chmod(0o755)
@@ -34,10 +35,20 @@ def prepare_server(server_zip, server_dir, world):
         "gamemode": "survival",
         "allow-list": "true",
         "enable-lan-visibility": "false",
-        "transport": "nethernet",
+        "transport": transport,
         "content-log-console-output-enabled": "true",
         "content-log-level": "warning",
     }
+    if transport == "raknet":
+        # Headless script tests do not have clients. An isolated port pair
+        # keeps their server from claiming the retail Switch's NetherNet discovery socket.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as ipv4, \
+                socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as ipv6:
+            ipv4.bind(("0.0.0.0", 0))
+            ipv6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            ipv6.bind(("::", 0))
+            properties["server-port"] = ipv4.getsockname()[1]
+            properties["server-portv6"] = ipv6.getsockname()[1]
     (server_dir / "server.properties").write_text(
         "".join(f"{key}={value}\n" for key, value in properties.items()), encoding="utf-8"
     )

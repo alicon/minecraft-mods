@@ -1,4 +1,6 @@
+from contextlib import contextmanager
 import fcntl
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -9,16 +11,18 @@ from unittest.mock import Mock, call, patch
 
 from PIL import Image, ImageDraw
 
-from lane_companion import check_feed
-from lane_lan import focused_causeway, starting_bank
+from lane_companion import aim_at_mushroom, check_feed, mushroom_angles, use_on_mushroom, verify_companion, verify_stay, walk
+from lane_lan import (GameplayLanDisconnect, ServiceNotReady, StalledLanJoin, advertised_proxy, await_log,
+                      companion_state, discovery_status, focused_causeway, join_companion_world, joined_lan,
+                      lan_state_sampler, sample_causeway_start, starting_bank)
 from lane_recovery import (
-    RigBlocked, close_is_focused, expired_host, focused_previous_user, native_relaunch, resume_relaunch,
-    select_previous_profile,
+    RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
+    launch_minecraft, native_relaunch, resume_relaunch, select_previous_profile,
 )
 from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned, verify_local
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
-from local_smoke import LocalSmoke
-from realm_smoke import Blocked, Smoke, classify_screen, inventory_open, screen_reader
+from local_smoke import LocalSmoke, realms_screen
+from realm_smoke import Blocked, ScreenTimeout, Smoke, classify_screen, inventory_open, screen_reader
 
 
 LOCAL = {"id": "local"}
@@ -31,6 +35,15 @@ NETHERNET_DISCONNECT = (
     '\nSearch help.Minecraft.net for "NetherNet" for more information.'
     '\nBack to menu\nReconnect\nShow details\nBack to menu\nSelect'
 )
+GUARDIAN = ('An error has occurred.\nYou need to authenticate to Microsoft services.\n'
+            'Search help.Minecraft.net for "Guardian" for more information.\n'
+            'Back to menu\nShow details\nback to menu\nSelect')
+KELP = ('Connection timed out.\nSearch help.Minecraft.net for "Kelp" for more information.\n'
+        'Back to menu\nShow details\nback to menu\nSelect')
+TERRACOTTA = ('Disconnected from Server\nThe connection to the host was lost.\n'
+              'Search help.Minecraft.net for "Terracotta" for more information.\nBack to menu\nReconnect')
+ESHOP = ("MINECRAF\nError Code: 2622-1502\nSome Nintendo eShop services are currently\n"
+         "unavailable.\nPlease try again later.\nClose\nDetails")
 HOME_OPEN = "Minecraft for Nintendo Switch\nPlaying\nClose Software\nContinue"
 CLOSE = "Close the software you are currently\nusing?\nCancel\nClose\n" + HOME_OPEN
 HOME_CLOSED = "Minecraft for Nintendo Switch\nStart"
@@ -42,6 +55,46 @@ CONTROLLER = "Game controller required\nEach player requires a Pro Controller"
 
 
 class SwitchSupervisor(unittest.TestCase):
+    def test_worlds_tab_control_is_bounded_to_the_verified_play_menu(self):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+        with self.assertRaisesRegex(Blocked, "did not return to Worlds"):
+            LocalSmoke.select_worlds_tab(runner, "unrecognized screen")
+        runner.control.press.assert_not_called()
+
+    def test_eshop_dialog_requires_matching_code_and_buttons(self):
+        self.assertEqual(classify_screen(ESHOP), "eshop_unavailable")
+        for text in (ESHOP.replace("2622-1502", "2622-1503"), ESHOP.replace("Details", "")):
+            self.assertEqual(classify_screen(text), "unverified")
+
+    @patch("lane_recovery.wait_for_controller")
+    @patch("lane_recovery.time.sleep")
+    @patch("lane_recovery.raw_screen", side_effect=[
+        "", ESHOP, "", "MINECRAFT", NETHERNET_DISCONNECT, ESHOP, NETHERNET_DISCONNECT,
+    ])
+    @patch("lane_scenarios.native_relaunch", return_value=MENU)
+    def test_eshop_recovery_relaunches_if_back_to_menu_returns_to_the_modal(self, relaunch, *_):
+        runner = Mock()
+        runner.observable_console.return_value = ESHOP
+        runner.recover.return_value = ESHOP
+        runner.screen.return_value = ESHOP
+        self.assertEqual(assert_idle(runner), MENU)
+        self.assertEqual(runner.control.press.call_args_list, [
+            call("b", duration=.27), call("b", duration=.30), call("b", duration=.27),
+        ])
+        runner.record.assert_has_calls([
+            call("eshop-unavailable", ESHOP), call("eshop-dialog-dismissed", NETHERNET_DISCONNECT),
+        ])
+        relaunch.assert_called_once_with(runner, NETHERNET_DISCONNECT)
+
+    @patch("lane_recovery.wait_for_controller")
+    @patch("lane_recovery.wait_for_screen", return_value="")
+    def test_eshop_recovery_never_presses_back_without_a_visible_dialog(self, *_):
+        runner = Mock()
+        with self.assertRaisesRegex(RigBlocked, "did not confirm"):
+            dismiss_eshop_unavailable(runner)
+        runner.control.press.assert_not_called()
+
     def test_new_gameplay_case_preempts_a_passing_recurring_check(self):
         feed = {"id": "companion-feed", "kind": "companion"}
         self.assertEqual(select_scenario([CAUSEWAY, feed], {"next": 0}, 100), (1, feed))
@@ -54,11 +107,80 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(select_scenario([feed, rescue], rotation, 99), (0, feed))
         self.assertEqual(select_scenario([feed, rescue], rotation, 100), (1, rescue))
 
+    def test_overdue_local_case_is_not_starved_by_companion_assignments(self):
+        local = {**LOCAL, "kind": "local"}
+        rescue = {"id": "companion-rescue", "kind": "companion", "assignment_id": "approved"}
+        rotation = {"outcomes": {local["id"]: {"status": "passed", "retry_at": 100},
+                                 rescue["id"]: {"status": "blocked", "retry_at": 100}}}
+        self.assertEqual(select_scenario([rescue, local], rotation, 399), (0, rescue))
+        self.assertEqual(select_scenario([rescue, local], rotation, 400), (1, local))
+
+    def test_qualified_local_copy_runs_during_network_cooldown(self):
+        local = {**LOCAL, "kind": "local"}
+        rotation = {"outcomes": {local["id"]: {"status": "passed", "retry_at": 200},
+                                 CAUSEWAY["id"]: {"status": "blocked", "retry_at": 150}}}
+        self.assertEqual(select_scenario([CAUSEWAY, local], rotation, 100), (1, local))
+        rotation["outcomes"][local["id"]]["status"] = "blocked"
+        self.assertIsNone(select_scenario([CAUSEWAY, local], rotation, 100))
+
     def test_passing_regression_cools_down_between_runs(self):
         bridge = {**CAUSEWAY, "min_interval_seconds": 3600}
         state = advance({}, 0, bridge, {"run": "a", "status": "passed", "reason": "Same dog crossed"}, 100)
         self.assertIsNone(select_scenario([bridge], state, 3699))
         self.assertEqual(select_scenario([bridge], state, 3700), (0, bridge))
+
+    @patch("lane_companion.time.sleep")
+    def test_stay_walk_restores_heading_and_centers_before_backing_away(self, _sleep):
+        runner = Mock()
+        origin = {"x": 15.5, "y": 105, "z": 268.5}
+        states = [
+            {"tick": 1, "position": origin, "rotation": {"y": -167.6}},
+            {"tick": 2, "position": {**origin, "z": 269.1}, "rotation": {"y": -94}},
+            {"tick": 3, "position": origin, "rotation": {"y": -94}},
+            {"tick": 4, "position": {**origin, "x": 10.2}, "rotation": {"y": -94}},
+        ]
+        sample = Mock(side_effect=states[1:])
+        self.assertEqual(walk(runner, states[0], 10.25, origin, sample, Mock()), states[-1])
+        self.assertEqual([c.args[0] for c in runner.control.press.call_args_list],
+                         ["look-right", "strafe-left", "back"])
+        self.assertEqual(sample.call_args_list, [call(1), call(2), call(3)])
+
+    def test_stay_walk_stops_before_moving_outside_the_safe_lane(self):
+        runner = Mock()
+        origin = {"x": 15.5, "y": 105, "z": 268.5}
+        outside = {"position": {**origin, "z": 271.2}, "tick": 2, "rotation": {"y": -90}}
+        with self.assertRaisesRegex(Blocked, "left the safe lane"):
+            walk(runner, outside, 10.25, origin, Mock(), Mock())
+        runner.control.press.assert_not_called()
+
+    @patch("lane_companion.gameplay_receipt")
+    @patch("lane_companion.use_on_mushroom")
+    @patch("lane_companion.walk")
+    def test_follow_cue_approaches_the_observed_sit_spot(self, move, use, _receipt):
+        origin = {"x": 15.5, "y": 105, "z": 268.5}
+        # In the blocked native run, Mushroom sat at X=16.35 and both Uses
+        # from the return to the spawn coordinate went unacknowledged.
+        dog = {**origin, "x": 16.35}
+        start = {"position": origin, "dogPosition": dog, "tick": 50, "seed": 7023,
+                 "held": None, "sitting": False}
+        seated = {**start, "tick": 60, "sitting": True}
+        away = {**seated, "position": {**origin, "x": 10.25}, "tick": 100}
+        stayed = {**away, "tick": 135}
+        back = {**seated, "position": {**origin, "x": 14.35}, "tick": 175}
+        released = {**back, "tick": 180, "sitting": False}
+        followed = {**away, "dogPosition": {**dog, "x": 12}, "tick": 230, "sitting": False}
+        move.side_effect = [away, back, followed]
+        use.side_effect = [seated, released]
+        runner = Mock(report={})
+
+        verify_stay(runner, start, Mock(return_value=stayed), Mock())
+
+        approach_state, approach_x, approach_origin = move.call_args_list[1].args[1:4]
+        self.assertEqual((approach_state, approach_origin), (stayed, origin))
+        self.assertAlmostEqual(approach_x, 14.35)
+        self.assertEqual(use.call_args_list[1].args[1], back)
+        self.assertEqual(runner.report["before_follow"], back)
+        self.assertEqual(runner.report["followed"], followed)
 
     def test_feed_requires_healing_and_one_consumed_piece(self):
         before = {"maxHealth": 20, "dogHealth": 7, "food": 3, "sitting": True}
@@ -66,6 +188,221 @@ class SwitchSupervisor(unittest.TestCase):
         check_feed(before, after)
         with self.assertRaisesRegex(AssertionError, "one piece used"):
             check_feed(before, {**after, "food": 1})
+
+    def test_aim_accepts_the_original_dog_after_the_last_turn(self):
+        start = {"tick": 8551, "dog": "original", "aim": None,
+                 "rotation": {"x": 33., "y": -90.}, "head": {"x": 15.5, "y": 106.52, "z": 268.5},
+                 "dogPosition": {"x": 16.54, "y": 105, "z": 268.5}}
+        aimed = {**start, "tick": 8756, "aim": "original"}
+        samples = [{**start, "tick": tick} for tick in range(8556, 8631, 5)] + [aimed]
+        runner = Mock()
+        self.assertEqual(aim_at_mushroom(runner, start, Mock(side_effect=samples), Mock()), aimed)
+        self.assertEqual(runner.control.press.call_count, 16)
+
+    @patch("lane_companion.time.sleep")
+    def test_aim_waits_for_the_original_dog_to_return_before_turning(self, _settle):
+        start = {"tick": 8796, "dog": "original", "aim": None, "rotation": {"x": 33., "y": -90.},
+                 "head": {"x": 15.5, "y": 106.52, "z": 268.5},
+                 "dogPosition": {"x": 18.4, "y": 105, "z": 270.1}}
+        outside = {**start, "tick": 8916}
+        close = {**start, "tick": 8956, "dogPosition": {"x": 14.49, "y": 105, "z": 268.84}}
+        aimed = {**close, "tick": 8961, "aim": "original"}
+        runner = Mock(report={})
+        sample = Mock(side_effect=[outside, close, aimed])
+
+        self.assertEqual(aim_at_mushroom(runner, start, sample, Mock()), aimed)
+        self.assertEqual(runner.control.press.call_count, 1)
+        self.assertEqual(runner.report["companion_aim_range_waits"], [{"start_tick": 8796, "return_tick": 8956}])
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 0, 12])
+    def test_aim_expires_when_the_dog_stays_out_of_reach(self, _clock):
+        start = {"tick": 8796, "dog": "original", "aim": None, "rotation": {"x": 33., "y": -90.},
+                 "head": {"x": 15.5, "y": 106.52, "z": 268.5},
+                 "dogPosition": {"x": 18.4, "y": 105, "z": 270.1}}
+        runner = Mock(report={})
+        sample = Mock(return_value={**start, "tick": 8801})
+
+        with self.assertRaisesRegex(Blocked, "could not aim at the original Mushroom"):
+            aim_at_mushroom(runner, start, sample, Mock())
+        runner.control.press.assert_not_called()
+        sample.assert_called_once_with(8796)
+
+    @patch("lane_companion.time.sleep")
+    def test_calibrated_turn_holds_aim_on_a_seated_mushroom(self, settle):
+        pose = {"x": 23.8, "y": -83.5}
+        start = {"tick": 9046, "dog": "original", "aim": None, "rotation": pose.copy(),
+                 "head": {"x": 14.54, "y": 106.52, "z": 268.61},
+                 "dogPosition": {"x": 16.64, "y": 105, "z": 268.5}}
+        yaw, pitch = mushroom_angles(start)
+        runner = Mock()
+
+        def press(action, *, duration):
+            axis = "y" if action in ("look-left", "look-right") else "x"
+            pose[axis] += duration * (120 if action in ("look-right", "look-down") else -120)
+
+        def sample(tick):
+            aimed = abs(pose["y"] - yaw) <= 7 and abs(pose["x"] - pitch) <= 11
+            return {**start, "tick": tick + 5, "rotation": pose.copy(), "aim": "original" if aimed else None}
+
+        runner.control.press.side_effect = press
+        aimed = aim_at_mushroom(runner, start, sample, Mock())
+        self.assertEqual(aimed["aim"], "original")
+        self.assertLessEqual(runner.control.press.call_count, 3)
+        self.assertEqual(settle.call_count, runner.control.press.call_count)
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6, 10, 11])
+    @patch("lane_companion.aim_at_mushroom")
+    def test_missed_use_reaims_and_retries_only_after_unchanged_feedback(self, aim, _clock):
+        before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 0,
+                  "held": "minecraft:cooked_beef", "food": 2, "dogHealth": 6, "sitting": False,
+                  "head": {"x": 15.5, "y": 106.52, "z": 268.5}, "dogPosition": {"x": 17.5, "y": 105, "z": 268.5},
+                  "rotation": {"x": 33., "y": -90.}}
+        missed = {**before, "tick": 105, "aim": None}
+        reaimed = {**before, "tick": 110}
+        healed = {**reaimed, "tick": 115, "interactions": 1, "food": 1, "dogHealth": 10}
+        runner = Mock(report={})
+        sample = Mock(side_effect=[missed, healed])
+        aim.side_effect = [before, reaimed]
+        self.assertEqual(use_on_mushroom(runner, before, sample, Mock(), lambda s: s["dogHealth"] == 10), healed)
+        self.assertEqual(aim.call_args_list[1].args[1], missed)
+        self.assertEqual(sample.call_args_list, [call(100), call(110)])
+        self.assertEqual(runner.control.press.call_args_list, [call("use", duration=.14)] * 2)
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6, 10, 11])
+    @patch("lane_companion.aim_at_mushroom", side_effect=lambda _runner, state, *_: state)
+    def test_dropped_use_retries_when_aim_stays_on_the_original_dog(self, _aim, _clock):
+        before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 0,
+                  "held": "minecraft:cooked_beef", "food": 3, "dogHealth": 8, "sitting": False,
+                  "head": {"x": 15.5, "y": 106.52, "z": 268.5}, "dogPosition": {"x": 17.5, "y": 105, "z": 268.5},
+                  "rotation": {"x": 33., "y": -90.}}
+        missed = {**before, "tick": 105}
+        fresh = {**before, "tick": 110}
+        healed = {**fresh, "tick": 115, "interactions": 1, "food": 2, "dogHealth": 12}
+        runner = Mock(report={})
+        sample = Mock(side_effect=[missed, fresh, healed])
+        self.assertEqual(use_on_mushroom(runner, before, sample, Mock(), lambda s: s["dogHealth"] == 12), healed)
+        self.assertEqual(sample.call_args_list, [call(100), call(105), call(110)])
+        self.assertEqual(runner.control.press.call_args_list, [call("use", duration=.14)] * 2)
+        self.assertTrue(runner.report["companion_use_retries"][0]["aim_was_on_target"])
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6, 10, 11])
+    def test_missed_release_changes_the_angle_before_retrying(self, _clock):
+        # Captured on the Switch with the server ray still reporting Mushroom.
+        before = {"tick": 9236, "dog": "original", "aim": "original", "interactions": 1,
+                  "held": None, "food": 0, "dogHealth": 20, "sitting": True,
+                  "head": {"x": 15.1801, "y": 106.52, "z": 268.5},
+                  "dogPosition": {"x": 16.3488, "y": 105, "z": 268.4938},
+                  "rotation": {"x": 34.137, "y": -90.1134}}
+        missed, fresh = ({**before, "tick": tick} for tick in (9336, 9341))
+        centered = {**fresh, "tick": 9346, "rotation": {"x": 48., "y": -90.1134}}
+        released = {**centered, "tick": 9351, "interactions": 2, "sitting": False}
+        runner = Mock(report={})
+        sample = Mock(side_effect=[missed, fresh, centered, released])
+        self.assertEqual(use_on_mushroom(runner, before, sample, Mock(), lambda s: not s["sitting"]), released)
+        self.assertEqual([c.args[0] for c in runner.control.press.call_args_list],
+                         ["use", "look-down", "use"])
+        self.assertEqual(sample.call_args_list, [call(9236), call(9336), call(9341), call(9346)])
+        self.assertTrue(runner.report["companion_use_retries"][0]["release_aim_adjusted"])
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6, 10, 11, 16])
+    def test_missed_feeding_centers_an_edge_hit_before_retrying(self, _clock):
+        before = {"tick": 8886, "dog": "original", "aim": "original", "interactions": 0,
+                  "held": "minecraft:cooked_beef", "food": 2, "dogHealth": 6, "sitting": False,
+                  "head": {"x": 15.5, "y": 106.52, "z": 268.5},
+                  "dogPosition": {"x": 14.5, "y": 105, "z": 268.78},
+                  "rotation": {"x": 37.5, "y": 63.8}}
+        missed, fresh = ({**before, "tick": tick} for tick in (8991, 8996))
+        lowered = {**fresh, "tick": 9001, "rotation": {"x": 50., "y": 63.8}}
+        centered = {**lowered, "tick": 9006, "rotation": {"x": 50., "y": 74.}}
+        fed = {**centered, "tick": 9011, "interactions": 1, "food": 1, "dogHealth": 10}
+        runner = Mock(report={})
+        sample = Mock(side_effect=[missed, fresh, lowered, centered, fed])
+        self.assertEqual(use_on_mushroom(runner, before, sample, Mock(), lambda s: s["dogHealth"] == 10), fed)
+        self.assertEqual([c.args[0] for c in runner.control.press.call_args_list],
+                         ["use", "look-down", "look-right", "use"])
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6, 10, 11, 16])
+    def test_missed_sit_lowers_the_camera_after_turning_at_close_range(self, _clock):
+        before = {"tick": 8926, "dog": "original", "aim": "original", "interactions": 0,
+                  "held": None, "food": 0, "dogHealth": 20, "sitting": False,
+                  "head": {"x": 15.5, "y": 106.52, "z": 268.5},
+                  "dogPosition": {"x": 14.71, "y": 105, "z": 268.5},
+                  "rotation": {"x": 43.3, "y": 107.4}}
+        missed, fresh = ({**before, "tick": tick} for tick in (9041, 9046))
+        turned = {**fresh, "tick": 9061, "rotation": {"x": 43.3, "y": 92.6}}
+        centered = {**turned, "tick": 9066, "rotation": {"x": 58., "y": 92.6}}
+        seated = {**centered, "tick": 9071, "interactions": 1, "sitting": True}
+        runner = Mock(report={})
+        sample = Mock(side_effect=[missed, fresh, turned, centered, seated])
+        self.assertEqual(use_on_mushroom(runner, before, sample, Mock(), lambda s: s["sitting"]), seated)
+        self.assertEqual([c.args[0] for c in runner.control.press.call_args_list],
+                         ["use", "look-left", "look-down", "use"])
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6])
+    def test_release_acknowledged_during_hdmi_capture_is_not_repeated(self, _clock):
+        before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 1,
+                  "held": None, "food": 0, "dogHealth": 20, "sitting": True}
+        missed = {**before, "tick": 105}
+        released = {**before, "tick": 110, "interactions": 2, "sitting": False}
+        runner = Mock(report={})
+
+        def sample(tick):
+            if tick == before["tick"]:
+                return missed
+            runner.record.assert_called_once_with("companion-release-use-missed", runner.gameplay_screen.return_value)
+            return released
+
+        self.assertEqual(use_on_mushroom(runner, before, sample, Mock(), lambda s: not s["sitting"]), released)
+        runner.control.press.assert_called_once_with("use", duration=.14)
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6])
+    def test_late_use_on_a_stable_target_prevents_a_second_press(self, _clock):
+        before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 0,
+                  "held": None, "food": 0, "dogHealth": 20, "sitting": False}
+        late = {**before, "tick": 110, "interactions": 1, "sitting": True}
+        runner = Mock(report={})
+        sample = Mock(side_effect=[{**before, "tick": 105}, late])
+        self.assertEqual(use_on_mushroom(runner, before, sample, Mock(), lambda s: s["sitting"]), late)
+        runner.control.press.assert_called_once_with("use", duration=.14)
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6])
+    @patch("lane_companion.aim_at_mushroom")
+    def test_acknowledged_use_with_no_gameplay_effect_is_not_repeated(self, aim, _clock):
+        before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 0,
+                  "held": None, "food": 0, "dogHealth": 20, "sitting": False}
+        acknowledged = {**before, "tick": 105, "aim": None, "interactions": 1}
+        runner = Mock(report={})
+        aim.return_value = before
+        self.assertEqual(use_on_mushroom(runner, before, Mock(return_value=acknowledged), Mock(),
+                                        lambda s: s["sitting"]), acknowledged)
+        runner.control.press.assert_called_once_with("use", duration=.14)
+        aim.assert_called_once()
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6])
+    @patch("lane_companion.aim_at_mushroom")
+    def test_late_use_during_reaim_prevents_a_second_press(self, aim, _clock):
+        before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 0,
+                  "held": None, "food": 0, "dogHealth": 20, "sitting": False}
+        missed = {**before, "tick": 105, "aim": None}
+        late = {**before, "tick": 110, "interactions": 1, "sitting": True}
+        runner = Mock(report={})
+        aim.side_effect = [before, late]
+        self.assertEqual(use_on_mushroom(runner, before, Mock(return_value=missed), Mock(),
+                                        lambda s: s["sitting"]), late)
+        runner.control.press.assert_called_once_with("use", duration=.14)
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6])
+    @patch("lane_companion.aim_at_mushroom")
+    def test_unacknowledged_use_with_a_changed_item_is_not_repeated(self, aim, _clock):
+        before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 0,
+                  "held": "minecraft:cooked_beef", "food": 2, "dogHealth": 6, "sitting": False}
+        changed = {**before, "tick": 105, "aim": None, "food": 1}
+        runner = Mock(report={})
+        aim.return_value = before
+        with self.assertRaisesRegex(Blocked, "did not receive the controller Use"):
+            use_on_mushroom(runner, before, Mock(return_value=changed), Mock(), lambda s: s["dogHealth"] > 6)
+        runner.control.press.assert_called_once_with("use", duration=.14)
+        aim.assert_called_once()
 
     def test_blocked_case_does_not_delay_the_next_disposable_case(self):
         failed = {"run": "a", "status": "blocked", "reason": "The LAN fixture is unavailable"}
@@ -125,6 +462,15 @@ class SwitchSupervisor(unittest.TestCase):
             LocalSmoke.activate_world(runner, lambda: False, Mock())
         runner.control.press.assert_called_once_with("a", duration=.27)
 
+    def test_world_activation_yields_to_a_fresh_lan_connection(self):
+        runner = Mock()
+        runner.gameplay_screen.return_value = MENU
+        runner.worlds_screen.return_value = True
+        focused = Mock(return_value=True)
+        LocalSmoke.activate_world(runner, focused, Mock(), join_progressed=Mock(side_effect=[False, True]))
+        runner.control.press.assert_called_once_with("a", duration=.27)
+        focused.assert_not_called()
+
     @patch("lane_scenarios.time.monotonic", side_effect=range(30))
     @patch("lane_scenarios.time.sleep")
     def test_idle_returns_to_menu_from_expired_host_dialog(self, _sleep, _clock):
@@ -137,6 +483,387 @@ class SwitchSupervisor(unittest.TestCase):
         with patch("lane_scenarios.back_to_menu_focused", return_value=True):
             self.assertEqual(assert_idle(runner), MENU)
         runner.control.press.assert_called_once_with("a", duration=.30)
+
+    @patch("local_smoke.time.sleep")
+    def test_idle_returns_to_worlds_from_the_verified_realms_tab(self, _sleep):
+        text = "Play\nWorlds (17)\nYour Realms (1)\nServers"
+        runner = Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner.current = root / "menu.png"
+            runner.args.recovery_profile = root / "recovery-profile.png"
+            runner.observable_console.return_value = text
+            runner.recover.return_value = text
+            runner.worlds_screen.side_effect = lambda screen: screen == MENU
+            def wait(predicate, _seconds, _description):
+                self.assertFalse(predicate(""))
+                self.assertTrue(predicate(MENU))
+                return MENU
+
+            runner.wait.side_effect = wait
+            runner.select_worlds_tab.side_effect = lambda screen: LocalSmoke.select_worlds_tab(runner, screen)
+            frame = Image.new("RGB", (1280, 720), "#333333")
+            draw = ImageDraw.Draw(frame)
+            draw.line((200, 135, 264, 135), fill="white")
+            frame.save(runner.current)
+            self.assertFalse(realms_screen(text, runner.current))
+            draw.line((607, 135, 674, 135), fill="white")
+            frame.save(runner.current)
+
+            self.assertEqual(assert_idle(runner), MENU)
+        runner.control.press.assert_called_once_with("l", duration=.16)
+        runner.record.assert_called_once_with("return-to-worlds-from-realms", text)
+
+    @patch("lane_scenarios.back_to_menu_focused", return_value=False)
+    def test_idle_backs_out_of_the_guardian_dialog_to_worlds(self, focus):
+        runner = Mock()
+        runner.observable_console.return_value = GUARDIAN
+        runner.recover.return_value = GUARDIAN
+        runner.worlds_screen.side_effect = lambda screen: screen == MENU
+        runner.screen.return_value = MENU
+        self.assertEqual(classify_screen(GUARDIAN), "disconnected")
+        self.assertEqual(assert_idle(runner), MENU)
+        runner.control.press.assert_called_once_with("b", duration=.30)
+        runner.record.assert_called_once_with("return-from-guardian", GUARDIAN)
+        focus.assert_called_once_with(runner.current, error_code="guardian")
+
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_retries_the_guardian_disconnect_once(self, select):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+        hud = "Position: 15, 105, 268\nInventory"
+        runner.wait.side_effect = [GUARDIAN, hud]
+        self.assertEqual(join_companion_world(runner, Mock()), hud)
+        self.assertTrue(runner.wait.call_args_list[0].args[0](GUARDIAN))
+        self.assertEqual([c.kwargs["retry"] for c in select.call_args_list], [False, True])
+        runner.record.assert_called_once_with("disposable-lan-guardian-disconnect", GUARDIAN)
+        runner.control.press.assert_not_called()
+
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_reports_persistent_microsoft_authentication_failure(self, select):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+        runner.wait.return_value = GUARDIAN
+        with self.assertRaisesRegex(Blocked, "Microsoft Guardian authentication failed"):
+            join_companion_world(runner, Mock())
+        self.assertEqual(select.call_count, 2)
+
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_recognizes_kelp_and_retries_before_gameplay(self, select):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+        hud = "Position: 15, 105, 268\nInventory"
+        runner.wait.side_effect = [KELP, hud]
+        self.assertEqual(classify_screen(KELP), "disconnected")
+        self.assertEqual(join_companion_world(runner, Mock()), hud)
+        self.assertTrue(runner.wait.call_args_list[0].args[0](KELP))
+        self.assertEqual(select.call_count, 2)
+        runner.record.assert_called_once_with("disposable-lan-kelp-disconnect", KELP)
+        runner.control.press.assert_not_called()
+
+    @patch("lane_lan.read_log", return_value="")
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_reselects_the_disposable_world_once_after_nethernet_error(self, select, _log):
+        runner = Mock(directory=Path("disposable-evidence"))
+        hud = "Position: 15, 105, 268\nInventory"
+        runner.wait.side_effect = [NETHERNET_DISCONNECT, hud]
+        pause = Mock()
+        self.assertEqual(join_companion_world(runner, pause), hud)
+        self.assertEqual([c.args for c in select.call_args_list], [(runner, pause)] * 2)
+        self.assertEqual([c.kwargs["retry"] for c in select.call_args_list], [False, True])
+        self.assertTrue(runner.wait.call_args_list[0].args[0](NETHERNET_DISCONNECT))
+        runner.record.assert_called_once_with("disposable-lan-nethernet-disconnect", NETHERNET_DISCONNECT)
+        runner.control.press.assert_not_called()
+
+    @patch("lane_lan.read_log", return_value="")
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_preserves_the_second_nethernet_error_and_stops(self, select, _log):
+        runner = Mock(directory=Path("disposable-evidence"))
+        runner.wait.return_value = NETHERNET_DISCONNECT
+        with self.assertRaisesRegex(Blocked, "both verified disposable LAN joins"):
+            join_companion_world(runner, Mock())
+        self.assertEqual(select.call_count, 2)
+        self.assertEqual(runner.record.call_count, 2)
+
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_reselects_after_a_fresh_server_disconnect_and_return_to_worlds(self, select):
+        runner = Mock()
+        runner.worlds_screen.side_effect = lambda screen: screen == MENU
+        hud = "Position: 15, 105, 268\nInventory"
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "bds.log"
+            log.write_text("Player disconnected: previous-attempt\n")
+
+            def activate(_runner, _pause, *, retry, join_progressed):
+                self.assertFalse(join_progressed())
+                if not retry:
+                    with log.open("a") as stream:
+                        stream.write("Player connected: current-attempt\n")
+                    self.assertTrue(join_progressed())
+
+            def observe(predicate, _seconds, _description):
+                self.assertFalse(predicate(MENU))
+                if select.call_count == 2:
+                    self.assertTrue(predicate(hud))
+                    return hud
+                with log.open("a") as stream:
+                    stream.write("Player disconnected: current-attempt\n")
+                self.assertFalse(predicate("Loading..."))
+                self.assertTrue(predicate(MENU))
+                return MENU
+
+            select.side_effect = activate
+            runner.wait.side_effect = observe
+            self.assertEqual(join_companion_world(runner, Mock(), log), hud)
+        self.assertEqual(select.call_count, 2)
+        runner.record.assert_called_once_with("disposable-lan-returned-to-worlds", MENU)
+
+    @patch("lane_lan.read_log", return_value="")
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_retries_a_worlds_timeout_once_and_preserves_a_loading_timeout(self, select, _log):
+        runner = Mock(directory=Path("disposable-evidence"))
+        runner.worlds_screen.side_effect = lambda screen: screen == MENU
+        runner.wait.side_effect = [ScreenTimeout("LAN HUD", MENU), ScreenTimeout("LAN HUD", "Loading")]
+        with self.assertRaises(ScreenTimeout) as error:
+            join_companion_world(runner, Mock())
+        self.assertEqual(error.exception.screen, "Loading")
+        self.assertEqual(select.call_count, 2)
+        runner.record.assert_called_once_with("disposable-lan-returned-to-worlds", MENU)
+
+    @patch("lane_lan.read_log", side_effect=["", "Player connected: QA account"])
+    @patch("lane_lan.select_causeway")
+    def test_confirmed_lan_connection_stuck_on_loading_requests_a_fresh_server(self, select, _log):
+        runner = Mock(directory=Path("disposable-evidence"))
+        runner.wait.side_effect = ScreenTimeout("LAN HUD", "MINECHNE\nLoading...\nSurvive")
+        runner.worlds_screen.return_value = False
+        with self.assertRaises(StalledLanJoin):
+            join_companion_world(runner, Mock(), Path("bds.log"))
+        select.assert_called_once()
+
+    @patch("lane_lan.select_causeway")
+    def test_two_verified_nethernet_dialogs_without_server_entry_request_one_fresh_route(self, select):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+        runner.wait.return_value = NETHERNET_DISCONNECT
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "bds.log"
+            log.write_text("disposable server started\n")
+            with self.assertRaisesRegex(StalledLanJoin, "NetherNet.*both"):
+                join_companion_world(runner, Mock(), log)
+        self.assertEqual(select.call_count, 2)
+
+    @patch("lane_lan.select_causeway")
+    def test_two_nethernet_dialogs_request_a_fresh_route_after_brief_server_admission(self, select):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+        runner.wait.return_value = NETHERNET_DISCONNECT
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "bds.log"
+            log.write_text("disposable server started\n")
+
+            def activate(_runner, _pause, *, retry, join_progressed):
+                self.assertFalse(join_progressed())
+                if retry:
+                    with log.open("a") as stream:
+                        stream.write("Player connected: QA\nPlayer disconnected: QA\n")
+                    self.assertTrue(join_progressed())
+
+            select.side_effect = activate
+            with self.assertRaisesRegex(StalledLanJoin, "before gameplay on both disposable LAN joins"):
+                join_companion_world(runner, Mock(), log)
+        self.assertEqual([c.kwargs["retry"] for c in select.call_args_list], [False, True])
+
+    @patch("lane_lan.time.sleep")
+    @patch("lane_lan.time.monotonic", side_effect=[0, 0, 1])
+    @patch("lane_lan.read_log")
+    def test_state_sampler_waits_for_a_sample_after_the_new_lan_connection(self, read, _clock, sleep):
+        prefix = "MUSHROOM_CLIENT_PORTAL_STATE "
+        old_session = f'Player connected: QA\n{prefix}{{"tick": 255}}\nPlayer disconnected: QA\n'
+        rejoined = old_session + "Player connected: QA\n"
+        read.side_effect = [rejoined, rejoined + f'{prefix}{{"tick": 275}}\n']
+        self.assertEqual(companion_state(Path("bds.log"), Mock(), after=250), {"tick": 275})
+        sleep.assert_called_once()
+
+    def test_join_failure_keeps_the_ready_servers_fixture_fingerprint(self):
+        fingerprint = "a" * 64
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            log = directory / "bds.log"
+            log.write_text(f"MUSHROOM_SWITCH_COMPANION_PROBE_SHA256 {fingerprint}\n")
+            runner = Mock(directory=directory, report={})
+            with patch("lane_lan.lan") as service, patch(
+                    "lane_lan.join_companion_world", side_effect=Blocked("both joins failed")):
+                service.return_value.__enter__.return_value = log
+                with self.assertRaisesRegex(Blocked, "both joins failed"):
+                    with joined_lan(runner, Mock()):
+                        self.fail("failed join must not enter gameplay")
+            self.assertEqual(runner.report["fixture_probe_sha256"], fingerprint)
+
+    def test_stalled_join_closes_the_disposable_server_before_copying_the_same_seed(self):
+        events = []
+
+        @contextmanager
+        def disposable(runner, _check_pause, *, server_run):
+            log = runner.directory / "bds.log"
+            log.write_text(f"server {server_run}")
+            events.append(("start", server_run))
+            try:
+                yield log
+            finally:
+                events.append(("stop", server_run))
+                runner.report["server_stop_verified"] = True
+
+        with tempfile.TemporaryDirectory() as folder:
+            original = "supervised-companion-feed-20261202T184256875416Z"
+            directory = Path(folder) / original
+            directory.mkdir()
+            runner = Mock(directory=directory, report={})
+            with patch("lane_lan.lan", side_effect=disposable), patch(
+                    "lane_lan.join_companion_world", side_effect=[StalledLanJoin("Loading"), "hud"]):
+                with joined_lan(runner, Mock()) as (log, hud):
+                    replacement = runner.report["lan_join_replacement"]
+                    self.assertRegex(replacement, r"^supervised-companion-feed-\d{8}T\d{12}Z-s5416$")
+                    self.assertEqual(events, [("start", original), ("stop", original), ("start", replacement)])
+                    self.assertEqual(hud, "hud")
+                    self.assertEqual(log.read_text(), f"server {replacement}")
+                    self.assertEqual((directory / "first-join-bds.log").read_text(), f"server {original}")
+                self.assertEqual(events[-1], ("stop", replacement))
+
+    @patch("lane_lan.join_companion_world")
+    def test_midgame_disconnect_rejoins_the_same_server_once_and_keeps_the_original_pair(self, join):
+        state_prefix = "fixture "
+        first = {"tick": 10, "owner": "owner", "dog": "dog", "dogHealth": 20}
+        runner = Mock(report={})
+        runner.worlds_screen.return_value = False
+
+        def observe(predicate, _seconds, _description):
+            self.assertTrue(predicate(TERRACOTTA))
+            return TERRACOTTA
+
+        def append(line):
+            with log.open("a") as stream:
+                stream.write(line + "\n")
+
+        def rejoin(_runner, _pause, _log):
+            append("Player connected: QA account")
+            append("Player Spawned: QA account")
+            append(state_prefix + json.dumps(dict(first, tick=15)))
+
+        runner.wait.side_effect = observe
+        join.side_effect = rejoin
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "bds.log"
+            append(state_prefix + json.dumps(first))
+            pause = Mock()
+            sample = lan_state_sampler(runner, pause, log, prefix=state_prefix)
+            self.assertEqual(sample(), first)
+            append("Player disconnected: QA account")
+            self.assertEqual(sample(10), dict(first, tick=15))
+            append("Player disconnected: QA account")
+            with self.assertRaises(GameplayLanDisconnect):
+                sample(15)
+            join.assert_called_once_with(runner, pause, log)
+        self.assertEqual(runner.report["lan_gameplay_rejoin"], {"after_tick": 10, "resumed_tick": 15})
+        runner.control.press.assert_not_called()
+
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_waits_for_hud_after_a_fresh_late_spawn(self, select):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+        loading = "MINECHNE\nLoading...\nSurvive"
+        hud = "Position: 15, 105, 268\nInventory"
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "bds.log"
+            log.write_text("Player Spawned: previous-attempt xuid: 123\n")
+
+            def observe(predicate, seconds, description):
+                if seconds == 55:
+                    with log.open("a") as stream:
+                        stream.write("Player connected: current-attempt\nPlayer Spawned: current-attempt xuid: 456\n")
+                    self.assertFalse(predicate(loading))
+                    raise ScreenTimeout(description, loading)
+                self.assertTrue(predicate(hud))
+                return hud
+
+            runner.wait.side_effect = observe
+            self.assertEqual(join_companion_world(runner, Mock(), log), hud)
+        self.assertEqual([c.args[1] for c in runner.wait.call_args_list], [55, 15])
+        select.assert_called_once()
+        runner.record.assert_called_once_with("disposable-lan-spawned-still-loading", loading)
+        runner.control.press.assert_not_called()
+
+    @patch("lane_lan.read_log", side_effect=["", "Player Spawned: QA account", "Player Spawned: QA account"])
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_requests_fresh_server_when_loading_outlasts_spawn_grace(self, select, _log):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+        runner.wait.side_effect = ScreenTimeout("LAN HUD", "Loading...")
+        with self.assertRaises(StalledLanJoin):
+            join_companion_world(runner, Mock(), Path("bds.log"))
+        self.assertEqual([call.args[1] for call in runner.wait.call_args_list], [55, 15])
+        select.assert_called_once()
+
+    @patch("lane_lan.select_causeway")
+    def test_lan_join_keeps_timeout_when_the_spawn_is_from_a_prior_join(self, select):
+        runner = Mock()
+        runner.worlds_screen.return_value = False
+        runner.wait.side_effect = ScreenTimeout("LAN HUD", "Loading...")
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "bds.log"
+            log.write_text("Player Spawned: previous-attempt xuid: 123\n")
+            with self.assertRaises(ScreenTimeout):
+                join_companion_world(runner, Mock(), log)
+        runner.wait.assert_called_once()
+        select.assert_called_once()
+
+    @patch("lane_lan.time.sleep")
+    @patch("lane_lan.time.monotonic", side_effect=[0, 48, 49])
+    @patch("lane_lan.read_log")
+    def test_server_startup_grace_requires_real_progress_and_stays_bounded(self, read_log, _clock, sleep):
+        log = Path("bds.log")
+        process = Mock()
+        process.poll.return_value = None
+        progress = "Signed in to signaling service successfully"
+        marker = "MUSHROOM_SWITCH_COMPANION_READY feed"
+        read_log.side_effect = [progress, f"{progress}\n{marker}"]
+        await_log(process, log, marker, "Bedrock", 48, Mock(), grace_marker=progress, grace_seconds=20)
+        sleep.assert_called_once()
+        self.assertEqual(read_log.call_count, 2)
+
+    @patch("lane_lan.time.sleep")
+    @patch("lane_lan.time.monotonic", side_effect=[0, 48])
+    @patch("lane_lan.read_log", return_value="Starting Server")
+    def test_server_startup_timeout_does_not_extend_without_progress(self, _read_log, _clock, sleep):
+        process = Mock()
+        process.poll.return_value = None
+        with self.assertRaisesRegex(ServiceNotReady, "48 seconds"):
+            await_log(process, Path("bds.log"), "MUSHROOM_SWITCH_COMPANION_READY feed", "Bedrock", 48, Mock(),
+                      grace_marker="Signed in to signaling service successfully", grace_seconds=20)
+        sleep.assert_not_called()
+
+    def test_proxy_reopens_once_and_keeps_the_first_attempt_log(self):
+        entries = []
+
+        @contextmanager
+        def service(_command, path):
+            number = 1 + sum(action == "start" for action, _ in entries)
+            entries.append(("start", number))
+            path.write_text(f"proxy log {number}")
+            try:
+                yield number
+            finally:
+                entries.append(("stop", number))
+
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "lan-proxy.log"
+            first = Path(folder) / "lan-proxy-attempt-1.log"
+            with patch("lane_lan.service", side_effect=service), patch(
+                    "lane_lan.await_log", side_effect=[ServiceNotReady("missing advertisement"), None]):
+                with advertised_proxy(["proxy"], log, first, Mock()):
+                    self.assertEqual(first.read_text(), "proxy log 1")
+                    self.assertEqual(log.read_text(), "proxy log 2")
+                    self.assertEqual(entries, [("start", 1), ("stop", 1), ("start", 2)])
+            self.assertEqual(entries[-1], ("stop", 2))
 
     @patch("lane_scenarios.time.monotonic", side_effect=range(30))
     @patch("lane_scenarios.time.sleep")
@@ -180,6 +907,11 @@ class SwitchSupervisor(unittest.TestCase):
             drawing.rectangle((152, 466, 470, 536), outline="white", width=2)
             frame.save(path)
             self.assertTrue(back_to_menu_focused(path))
+            frame = Image.new("RGB", (1280, 720))
+            ImageDraw.Draw(frame).rectangle((292, 453, 635, 521), outline="white", width=2)
+            frame.save(path)
+            self.assertTrue(back_to_menu_focused(path, error_code="kelp"))
+            self.assertFalse(back_to_menu_focused(path, error_code="guardian"))
 
     @patch("lane_scenarios.time.monotonic", side_effect=[0, 0, 10])
     @patch("lane_scenarios.native_relaunch")
@@ -199,6 +931,20 @@ class SwitchSupervisor(unittest.TestCase):
         with self.assertRaisesRegex(RigBlocked, "without verifying"):
             native_relaunch(runner, generic)
         runner.control.press.assert_not_called()
+
+    @patch("lane_scenarios.time.monotonic", side_effect=[0, 0, 10])
+    @patch("lane_scenarios.native_relaunch")
+    @patch("lane_scenarios.back_to_menu_focused", return_value=True)
+    def test_idle_uses_focused_guardian_back_button_before_relaunching(self, _focus, relaunch, _clock):
+        runner = Mock()
+        runner.observable_console.return_value = GUARDIAN
+        runner.recover.return_value = GUARDIAN
+        runner.worlds_screen.side_effect = lambda screen: screen == MENU
+        relaunch.return_value = MENU
+        self.assertEqual(assert_idle(runner), MENU)
+        runner.record.assert_called_once_with("return-from-guardian", GUARDIAN)
+        runner.control.press.assert_called_once_with("a", duration=.30)
+        relaunch.assert_called_once_with(runner, GUARDIAN)
 
     @patch("lane_recovery.wait_for_controller")
     @patch("lane_recovery.wait_for_screen", side_effect=[HOME_OPEN, CLOSE, CLOSE, HOME_CLOSED, PICKER, PICKER, "", MENU])
@@ -224,6 +970,24 @@ class SwitchSupervisor(unittest.TestCase):
             call("right", duration=.35), call("a", duration=.35), call("a", duration=.30),
             call("a", duration=.27),
         ])
+
+    @patch("lane_recovery.wait_for_screen")
+    def test_relaunch_waits_past_the_cached_name_until_microsoft_sign_in_finishes(self, wait):
+        runner = Mock()
+        runner.args.qa_account = "TestGamertag"
+        title = "Play\nSettings\nDressing Room\nTestGamertag"
+        signing_in = f"{title}\nSigning into Microsoft\naccount..."
+        runner.worlds_screen.return_value = False
+
+        def wait_for_ready(_runner, ready, _seconds):
+            self.assertFalse(ready(signing_in))
+            self.assertTrue(ready(title))
+            return title
+
+        wait.side_effect = wait_for_ready
+        self.assertEqual(launch_minecraft(runner, signing_in, None), title)
+        wait.assert_called_once()
+        runner.control.press.assert_not_called()
 
     @patch("lane_recovery.wait_for_controller")
     @patch("lane_recovery.launch_minecraft", return_value=MENU)
@@ -296,6 +1060,24 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(runner.method_calls[-3::2], [call.close_inventory(MISREAD_INVENTORY), call.leave_local()])
         self.assertTrue(runner.report["save_and_quit_verified"])
 
+    def test_owned_world_cleanup_closes_the_container_without_hiding_the_gameplay_failure(self):
+        runner = Mock(report={})
+        container = "Unknown\nInventory\nTake Half\nI Take\nQuick Move\nExit"
+        hud = "Position: 1, 2, 3\nInventory"
+        runner.wait.side_effect = lambda predicate, *_args, **_kwargs: container if predicate(container) else None
+        runner.gameplay_screen.return_value = hud
+        runner.worlds_screen.return_value = False
+        runner.close_inventory.side_effect = lambda screen: Smoke.close_inventory(runner, screen)
+        self.assertEqual(classify_screen(container), "in_game")
+        self.assertFalse(inventory_open(container))
+        with self.assertRaisesRegex(AssertionError, "feeding failed"):
+            with leave_owned(runner):
+                raise AssertionError("feeding failed")
+        runner.control.press.assert_called_once_with("b", duration=.26)
+        runner.record.assert_called_once_with("owned-container-inventory-cleanup", container)
+        runner.leave_local.assert_called_once()
+        self.assertTrue(runner.report["save_and_quit_verified"])
+
     @patch("realm_smoke.time.sleep")
     def test_controller_reassignment_exposes_the_death_screen(self, _sleep):
         runner = Mock()
@@ -347,6 +1129,75 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(Smoke.close_inventory(runner, INVENTORY), hud)
         runner.control.press.assert_called_once_with("b", duration=.26)
 
+    @patch("lane_lan.subprocess.run")
+    def test_discovery_probe_distinguishes_guest_outage_from_ownership(self, probe):
+        server = {"host": "lima", "config": "test"}
+        for code, receipt, expected in (
+            (0, "SWITCH_DISCOVERY_AVAILABLE\n", "available"),
+            (0, "SWITCH_DISCOVERY_OCCUPIED\n", "occupied"),
+            (255, "", "unavailable"),
+            (0, "unexpected receipt", "unavailable"),
+        ):
+            with self.subTest(code=code, receipt=receipt):
+                probe.return_value = subprocess.CompletedProcess([], code, stdout=receipt)
+                self.assertEqual(discovery_status(server), expected)
+        probe.side_effect = subprocess.TimeoutExpired("ssh", 5)
+        self.assertEqual(discovery_status(server), "unavailable")
+
+    @patch("lane_supervisor.discovery_status")
+    @patch("lane_supervisor.lane_trial.execute")
+    @patch("lane_supervisor.lane_trial.pending")
+    @patch("lane_supervisor.run_case")
+    @patch("lane_supervisor.rig_lock")
+    def test_unready_discovery_preserves_pending_comparison_and_runs_verified_local_case(
+            self, _lock, run_case, pending, execute, discovery):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = {"host": "lima", "config": "test"}
+            local = {"id": "local", "kind": "local", "scenario": "local native gameplay"}
+            rescue = {"id": "companion-rescue", "kind": "companion", "lan": {"server": source}}
+            request = root / "request"
+            request.mkdir()
+            pending.return_value = request, {"recipe": "switch-companion-rescue-settle-v1", "stage": "baseline"}
+            state = {"outcomes": {"local": {"status": "passed", "retry_at": 9e9}}}
+            (root / "rotation.json").write_text(json.dumps(state))
+            config = {"scenarios": [local, rescue], "evidence": folder}
+            run_case.return_value = {"run": "local", "status": "passed", "reason": "verified gameplay", "scenario": local["scenario"]}
+            for readiness in ("occupied", "unavailable"):
+                discovery.return_value = readiness
+                tick(config, root)
+                self.assertEqual(run_case.call_args.args[1], local)
+            self.assertEqual(discovery.call_args_list, [call(source), call(source)])
+            self.assertEqual(run_case.call_count, 2)
+            execute.assert_not_called()
+            self.assertNotIn("companion-rescue", json.loads((root / "rotation.json").read_text())["outcomes"])
+
+    @patch("lane_supervisor.discovery_status", return_value="available")
+    @patch("lane_supervisor.lane_trial.execute")
+    @patch("lane_supervisor.lane_trial.pending")
+    @patch("lane_supervisor.run_case")
+    @patch("lane_supervisor.rig_lock")
+    def test_exhausted_lan_route_runs_one_local_case_then_returns_to_the_comparison(
+            self, _lock, run_case, pending, execute, _occupied):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            local = {"id": "local", "kind": "local", "scenario": "local native gameplay"}
+            rescue = {"id": "companion-rescue", "kind": "companion", "lan": {"server": {"host": "lima"}}}
+            request = {"recipe": "switch-companion-rescue-settle-v1", "stage": "baseline", "run": "rescue"}
+            pending.return_value = root / "request", request
+            execute.side_effect = [{"run": "rescue", "status": "blocked", "reason": "LAN routes exhausted",
+                                    "lan_transport_exhausted": True},
+                                   {"run": "rescue", "status": "passed", "reason": "LAN verified"}]
+            (root / "rotation.json").write_text(json.dumps({"outcomes": {"local": {"status": "passed"}}}))
+            config = {"scenarios": [local, rescue], "evidence": folder}
+            run_case.return_value = {"run": "local", "status": "passed", "reason": "verified gameplay",
+                                     "scenario": local["scenario"]}
+            for _ in range(3):
+                tick(config, root)
+            self.assertEqual(execute.call_count, 2)
+            run_case.assert_called_once()
+            self.assertEqual(run_case.call_args.args[1], local)
+
     @patch("lane_supervisor.time.time", return_value=100)
     @patch("lane_supervisor.run_case")
     @patch("lane_supervisor.rig_lock")
@@ -364,6 +1215,7 @@ class SwitchSupervisor(unittest.TestCase):
             self.assertNotIn('"outcomes"', result)
             self.assertIn("HDMI not ready", (root / "status.json").read_text())
 
+    @patch("realm_smoke._OCR_STARTUP_TIMEOUT", .35)
     @patch("realm_smoke._OCR_TIMEOUT", .35)
     def test_screen_reader_restarts_after_a_stalled_request(self):
         source = """
@@ -380,6 +1232,33 @@ for item in sys.stdin:
             with screen_reader([sys.executable, "-u", "-c", source, str(marker)]) as recognize:
                 self.assertEqual(recognize(Path(folder) / "frame.jpg"), "Worlds\nPlay")
                 self.assertEqual(recognize(Path(folder) / "next.jpg"), "Worlds\nPlay")
+
+    @patch("realm_smoke.select.select")
+    @patch("realm_smoke.subprocess.Popen")
+    def test_screen_reader_uses_a_fresh_frame_and_alternate_backend_after_timeout(self, start, ready):
+        cpu, accelerated = Mock(), Mock()
+        accelerated.stdout.readline.return_value = '["Worlds"]\n'
+        start.side_effect = [cpu, accelerated]
+        ready.side_effect = [([], [], []), ([accelerated.stdout], [], [])]
+        refresh = Mock()
+        command = ["read-screen", "--observe"]
+        with screen_reader(command, alternate=[*command, "--accelerated"]) as recognize:
+            self.assertEqual(recognize(Path("live.jpg"), refresh=refresh), "Worlds")
+        self.assertEqual([invocation.args[0] for invocation in start.call_args_list],
+                         [command, [*command, "--accelerated"]])
+        refresh.assert_called_once_with()
+
+    @patch("realm_smoke.select.select")
+    @patch("realm_smoke.subprocess.Popen")
+    def test_screen_reader_uses_cold_budget_again_after_a_warm_request_stalls(self, start, ready):
+        first, restarted = Mock(), Mock()
+        first.stdout.readline.return_value = restarted.stdout.readline.return_value = '["Worlds"]\n'
+        start.side_effect = [first, restarted]
+        ready.side_effect = [([first.stdout], [], []), ([], [], []), ([restarted.stdout], [], [])]
+        with screen_reader(["read-screen"]) as recognize:
+            self.assertEqual(recognize(Path("first.jpg")), "Worlds")
+            self.assertEqual(recognize(Path("second.jpg")), "Worlds")
+        self.assertEqual([c.args[3] for c in ready.call_args_list], [18, 8, 18])
 
     def test_native_coordinates_include_negative_values_and_known_ocr_variant(self):
         self.assertEqual(coordinates("Fosition: -29. 111, 268"), (-29, 111, 268))
@@ -443,6 +1322,23 @@ for item in sys.stdin:
         with self.assertRaisesRegex(Blocked, "outside its known banks"):
             starting_bank(state)
 
+    def test_causeway_waits_for_the_deferred_fixture_heading(self):
+        initial = {"tick": 8901, "position": {"x": 15.5, "z": 268.5}, "rotation": {"y": 0},
+                   "dog": "-8589934590", "playerDry": True, "dogDry": True}
+        unaligned_ticks = range(8901, 9061, 10)
+        unaligned = [{**initial, "tick": tick} for tick in unaligned_ticks]
+        aligned = {**initial, "tick": 9061, "rotation": {"y": -90}}
+        sample = Mock(side_effect=[*unaligned, aligned])
+        with patch("lane_lan.time.monotonic", side_effect=[step / 2 for step in range(17)]):
+            self.assertEqual(sample_causeway_start(sample), (aligned, "west"))
+        self.assertEqual(sample.call_args_list, [call(), *(call(tick) for tick in unaligned_ticks)])
+
+        sample = Mock(side_effect=unaligned[:2])
+        with patch("lane_lan.time.monotonic", side_effect=[0, 0, 18]):
+            with self.assertRaisesRegex(Blocked, "did not stage the reviewed dry path"):
+                sample_causeway_start(sample)
+        self.assertEqual(sample.call_args_list, [call(), call(8901)])
+
     def test_lan_server_only_accepts_the_scheduler_run_id_shape(self):
         script = Path(__file__).with_name("lane_server.sh")
         with tempfile.TemporaryDirectory() as folder:
@@ -455,6 +1351,26 @@ for item in sys.stdin:
                 result = subprocess.run(["bash", str(script)], capture_output=True, env=env, text=True, timeout=4)
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(expected, result.stderr)
+
+    @patch("lane_companion.leave_owned", side_effect=Blocked("Stop before driving the client"))
+    @patch("lane_companion.joined_lan")
+    def test_rescue_timing_release_uses_only_its_verified_guest_fixture(self, lan, _leave):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "bds.log"
+            log.write_text("MUSHROOM_SWITCH_COMPANION_PROBE_SHA256 " + "a" * 64 + "\n")
+            lan.return_value.__enter__.return_value = (log, "hud")
+            for expected, ticks in (("a" * 64, 30), ("b" * 64, 0)):
+                with self.subTest(expected=expected):
+                    args = Mock(companion_case="rescue", rescue_settle_ticks=30, rescue_release="verified",
+                                rescue_probe_sha256=expected, lan={"server_version": "1.26.66.1",
+                                                                  "addon_sha256": "f" * 64})
+                    runner = Mock(args=args, report={"fixture_probe_sha256": "a" * 64})
+                    with self.assertRaisesRegex(Blocked, "Stop before driving the client"):
+                        verify_companion(runner, Mock())
+                    self.assertEqual(args.rescue_settle_ticks, ticks)
+                    self.assertEqual(runner.report["rescue_settle_ticks"], ticks)
+                    self.assertEqual(runner.report["fixture_probe_sha256"], "a" * 64)
+                    self.assertEqual(runner.report.get("rescue_release"), "verified" if ticks else None)
 
 
 if __name__ == "__main__":

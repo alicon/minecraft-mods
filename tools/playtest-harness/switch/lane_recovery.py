@@ -5,7 +5,8 @@ import time
 from PIL import Image
 
 from realm_smoke import (
-    Blocked, classify_screen, contains, is_title, nethernet_disconnect, switch_home, user_picker, wait_for_controller,
+    Blocked, classify_screen, contains, eshop_unavailable, is_title, lan_disconnect_code, nethernet_disconnect,
+    switch_home, user_picker, wait_for_controller,
 )
 
 
@@ -114,23 +115,50 @@ def wait_for_screen(runner, predicate, seconds):
         time.sleep(.35)
 
 
+def dismiss_eshop_unavailable(runner):
+    """Back out of the observed Nintendo error and verify the screen underneath."""
+    def visible(response):
+        return classify_screen(response) != "unverified"
+
+    def cleared(response):
+        return visible(response) and not eshop_unavailable(response)
+
+    wait_for_controller(runner.args.controller_host, stable_samples=3)
+    screen = wait_for_screen(runner, visible, 8)
+    if not visible(screen):
+        raise RigBlocked("HDMI did not confirm the Nintendo eShop dialog after the controller connected.")
+    if cleared(screen):
+        return screen
+    runner.record("eshop-unavailable", screen)
+    # On retail Switch, A on Close left the modal up. B revealed the Minecraft
+    # disconnect. A black frame during this transition is not a dismissal.
+    runner.control.press("b", duration=.27)
+    screen = wait_for_screen(runner, cleared, 12)
+    if not cleared(screen):
+        raise RigBlocked("HDMI did not verify dismissal of Nintendo eShop error 2622-1502.")
+    runner.record("eshop-dialog-dismissed", screen)
+    return screen
+
+
 def native_relaunch(runner, screen):
     """Keep the same controller connected from HOME through relaunch."""
-    if not (expired_host(screen) or nethernet_disconnect(screen)):
-        raise RigBlocked("Cannot relaunch without verifying Minecraft's expired-host or NetherNet dialog.")
+    error_code = lan_disconnect_code(screen)
+    if not (expired_host(screen) or nethernet_disconnect(screen) or error_code):
+        raise RigBlocked("Cannot relaunch without verifying Minecraft's disconnect dialog.")
     try:
         wait_for_controller(runner.args.controller_host, stable_samples=3)
     except Blocked as error:
         raise RigBlocked(str(error)) from error
-    runner.record("expired-host-relaunch", screen)
+    prefix = error_code or "expired-host"
+    runner.record(f"{prefix}-relaunch", screen)
     for duration in (.25, .35):
         runner.control.press("home", duration=duration)
         screen = wait_for_screen(runner, open_software_home, 4)
-        runner.record("expired-host-home", screen)
+        runner.record(f"{prefix}-home", screen)
         if open_software_home(screen):
             break
-        if not (expired_host(screen) or nethernet_disconnect(screen) or quick_menu(screen)):
-            raise RigBlocked("The Switch left the expired-host screen without showing the Minecraft HOME tile.")
+        if not (expired_host(screen) or nethernet_disconnect(screen) or lan_disconnect_code(screen) or quick_menu(screen)):
+            raise RigBlocked("The Switch left the disconnect screen without showing the Minecraft HOME tile.")
     else:
         raise RigBlocked("The ESP32 USB handshake succeeded, but Nintendo HOME did not open.")
 
@@ -186,16 +214,32 @@ def launch_minecraft(runner, screen, previous):
     if closed_minecraft_home(screen):
         runner.control.press("a", duration=.30)
         screen = wait_for_screen(
-            runner, lambda s: user_picker(s) or idle(s) or classify_screen(s) == "controller", 25,
+            runner, lambda s: user_picker(s) or idle(s)
+            or classify_screen(s) in {"controller", "eshop_unavailable"}, 25,
         )
     if user_picker(screen):
         screen = select_previous_profile(runner, previous)
     if classify_screen(screen) == "controller":
         screen = runner.recover_controller(screen)
+    if eshop_unavailable(screen):
+        screen = dismiss_eshop_unavailable(runner)
+        if classify_screen(screen) == "controller":
+            screen = runner.recover_controller(screen)
+        if classify_screen(screen) == "joining":
+            screen = wait_for_screen(runner, idle, 35)
     account = runner.args.qa_account
-    if is_title(screen) and account and not contains(screen, account):
-        screen = wait_for_screen(runner, lambda s: is_title(s) and contains(s, account), 45)
-        if not contains(screen, account):
+
+    def title_ready(response):
+        return (is_title(response) and (not account or contains(response, account))
+                and not contains(response, "Signing into Microsoft"))
+
+    # The title can show a cached gamertag while Microsoft sign-in is still in progress.
+    if is_title(screen) and not title_ready(screen):
+        runner.record("waiting-for-microsoft-sign-in", screen)
+        screen = wait_for_screen(runner, title_ready, 45)
+        if contains(screen, "Signing into Microsoft"):
+            raise RigBlocked("Minecraft stayed on Signing into Microsoft after reopening.")
+        if not title_ready(screen):
             raise RigBlocked("Minecraft reopened but did not verify the configured QA account.")
     if not idle(screen):
         raise RigBlocked("Minecraft relaunched, but HDMI did not verify its title or Worlds menu.")
@@ -232,6 +276,6 @@ def select_previous_profile(runner, previous):
                 if not user_picker(screen):
                     return wait_for_screen(
                         runner, lambda s: is_title(s) or runner.worlds_screen(s)
-                        or classify_screen(s) == "controller", 85,
+                        or classify_screen(s) in {"controller", "eshop_unavailable"}, 85,
                     )
     raise RigBlocked("Nintendo did not confirm the verified previous profile. Resume Minecraft on the QA profile.")

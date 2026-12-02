@@ -14,7 +14,7 @@ import sys
 import time
 from types import SimpleNamespace
 
-from lane_lan import verify_causeway
+from lane_lan import discovery_status, verify_causeway
 from lane_companion import verify_companion
 from lane_recovery import RigBlocked
 import lane_trial
@@ -23,6 +23,7 @@ from realm_smoke import Blocked, preflight, screen_reader
 from switch_rig import Capture, Controller, rig_lock
 
 SCENARIOS = {"local": verify_local, "causeway": verify_causeway, "companion": verify_companion}
+REGRESSION_PRIORITY_DELAY = 300
 
 
 class OperatorHold(Blocked):
@@ -57,13 +58,29 @@ def select_scenario(scenarios, state, now):
     for candidate in eligible:
         scenario = candidate[1]
         outcome = outcomes.get(scenario["id"], {})
+        if (scenario.get("kind") != "companion" and outcome
+                and now - outcome.get("retry_at", now) >= REGRESSION_PRIORITY_DELAY):
+            return candidate
+    for candidate in eligible:
+        scenario = candidate[1]
+        outcome = outcomes.get(scenario["id"], {})
         if scenario.get("kind") == "companion" and (
                 not outcome or (scenario.get("assignment_id") and outcome.get("status") == "blocked")):
             return candidate
     for candidate in eligible:
         if candidate[1].get("kind") == "companion":
             return candidate
-    return next(iter(eligible), None)
+    if eligible:
+        return eligible[0]
+    # When network cases are backing off, keep exercising the physical rig
+    # with the already qualified local copy. Respect a failed copy's cooldown.
+    return verified_local_case(scenarios, outcomes)
+
+
+def verified_local_case(scenarios, outcomes):
+    return next(((index, scenario) for index, scenario in enumerate(scenarios)
+                 if scenario.get("kind") == "local"
+                 and outcomes.get(scenario["id"], {}).get("status") == "passed"), None)
 
 
 def advance(state, index, scenario, report, now):
@@ -136,9 +153,10 @@ def run_case(config, scenario, runtime, directory, dispatch=None):
     try:
         check_pause()
         preflight(config["controller_host"])
+        reader = [config["ocr"], "--observe"]
         with Capture(config["capture_host"], directory, ssh_config=config.get("capture_ssh_config")) as capture, \
                 Controller(config["controller_host"], 2) as control, \
-                screen_reader([config["ocr"], "--observe"], detailed=True) as recognize:
+                screen_reader(reader, detailed=True, alternate=[*reader, "--accelerated"]) as recognize:
             runner = LaneSmoke(args, control, capture, recognize, report)
             with issue_timeout(210):
                 assert_idle(runner)
@@ -170,7 +188,7 @@ def run_case(config, scenario, runtime, directory, dispatch=None):
     return report
 
 
-def mission_dispatch(config, runtime, state, now, make_run):
+def mission_dispatch(config, runtime, state, now, make_run, local_only):
     if not config.get("mission_jobs"):
         return None, None, None
     home = runtime.parent
@@ -212,7 +230,8 @@ def mission_dispatch(config, runtime, state, now, make_run):
     eligible = {
         scenario["id"]: scenario.get("timeout_seconds", 180) + 300
         for scenario in config["scenarios"]
-        if state.get("outcomes", {}).get(scenario["id"], {}).get("retry_at", 0) <= now
+        if (not local_only or scenario["kind"] == "local")
+        and state.get("outcomes", {}).get(scenario["id"], {}).get("retry_at", 0) <= now
     }
     assignment = mission.claim_attempt(home, platform, eligible, make_run, now)
     if assignment:
@@ -235,6 +254,8 @@ def tick(config, runtime):
 
     def report_state(status, reason, **details):
         stamp = datetime.now(timezone.utc).isoformat()
+        if status == "running":
+            details["pid"] = os.getpid()
         atomic_json(status_path, {"status": status, "reason": reason, "observed_at": stamp, **details})
         print(stamp, status, reason, flush=True)
 
@@ -253,6 +274,27 @@ def tick(config, runtime):
                      attempts=rig.get("attempts"))
         return
     comparison = lane_trial.pending(runtime)
+    selected = select_scenario(config["scenarios"], state, now)
+    local = verified_local_case(config["scenarios"], state.get("outcomes", {}))
+    if comparison:
+        request = comparison[1]
+        case_id = lane_trial.scenario_id(request["recipe"], request["stage"])
+        planned = next((item for item in config["scenarios"] if item["id"] == case_id), {})
+    else:
+        planned = selected[1] if selected else {}
+    server = planned.get("lan", {}).get("server")
+    local_only = False
+    if local and state.get("local_after_lan_exhaustion"):
+        report_state("deferred", "Both disposable LAN routes failed. Running the verified local Switch case before retrying LAN.")
+        selected, comparison, local_only = local, None, True
+    elif server and local:
+        discovery = discovery_status(server)
+        if discovery != "available":
+            reason = ("Another Bedrock server owns LAN discovery." if discovery == "occupied"
+                      else "The disposable Bedrock guest is unavailable for LAN discovery.")
+            report_state("deferred", f"{reason} Running the verified local Switch case.")
+            selected, comparison, local_only = local, None, True
+
     if comparison:
         request_dir, request = comparison
         with rig_lock():
@@ -262,11 +304,13 @@ def tick(config, runtime):
                          run=request["run"], scenario=label)
             result = lane_trial.execute(config, runtime, Path(__file__).resolve().parent,
                                         request_dir, request, run_case)
+            if result.get("lan_transport_exhausted"):
+                state["local_after_lan_exhaustion"] = True
+                atomic_json(scheduler_path, state)
             report_state(result["status"], result["reason"], run=request["run"],
                          scenario=result.get("scenario", label),
                          failure_scope=result.get("failure_scope"))
         return
-    selected = select_scenario(config["scenarios"], state, now)
     if selected is None:
         earliest = min(state["outcomes"][scenario["id"]]["retry_at"] for scenario in config["scenarios"])
         report_state("cooldown", "All configured scenarios are waiting for their next bounded retry.",
@@ -289,7 +333,7 @@ def tick(config, runtime):
                 run_id += f"-s{seed}"
             return run_id
 
-        chosen, dispatch, reconcile = mission_dispatch(config, runtime, state, time.time(), make_run)
+        chosen, dispatch, reconcile = mission_dispatch(config, runtime, state, time.time(), make_run, local_only)
         index, scenario = cases[chosen] if chosen else selected
         scenario = lane_trial.select_rescue_policy(config, scenario, runtime, Path(__file__).parent)
         run_id = (dispatch or {}).get("run") or make_run(scenario["id"])
@@ -303,6 +347,10 @@ def tick(config, runtime):
             result = run_case(config, scenario, runtime, directory)
         if reconcile:
             reconcile()
+        if scenario.get("kind") == "local":
+            state.pop("local_after_lan_exhaustion", None)
+        if result.get("lan_transport_exhausted"):
+            state["local_after_lan_exhaustion"] = True
         if result.get("failure_scope") == "rig":
             attempts = rig.get("attempts", 0) + 1 if rig.get("reason") == result["reason"] else 1
             delay = min(900, 60 * 2 ** min(attempts - 1, 4))

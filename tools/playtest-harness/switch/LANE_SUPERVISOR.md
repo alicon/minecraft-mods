@@ -8,28 +8,46 @@ The local scenario opens the named retail Switch QA copy, proves inventory and c
 
 New companion scenarios run before repeated checks. Set `min_interval_seconds` to leave a passing check idle between runs. A failure still has its own bounded retry, with its outcome and evidence preserved. For the Switch, schedule lower-frequency controls and bridge regressions around short cases that deliberately start with an interesting Mushroom interaction already in reach.
 
-The companion scenarios reuse the reviewed candidate add-on and a fresh disposable LAN world. They exercise a feeding interaction and an empty-hand stay/follow interaction with retail controller input. The installed `companion-probe.js` is sourced from `scripts/fixtures/mushroom-bedrock-switch-companion.js`. It stages the player and dog once, then reports read-only observations. Each run records its variation seed. The feeding case varies injury severity, and the stay case varies how far the owner walks away. Product assertions check the original dog and the observed interaction result.
+The companion scenarios reuse the reviewed candidate add-on and a fresh disposable LAN world. A missed Use gets one retry only while the server still shows the same held item, food count, dog health, sit state, and interaction count. The runner verifies the original target again before retrying and adjusts the camera toward the body if an empty-hand release missed a seated dog. They exercise a feeding interaction and an empty-hand stay/follow interaction with retail controller input. The installed `companion-probe.js` is sourced from `scripts/fixtures/mushroom-bedrock-switch-companion.js`. It stages the player and dog once, then reports read-only observations. Each run records its variation seed. The feeding case varies injury severity, and the stay case varies how far the owner walks away. Product assertions check the original dog and the observed interaction result.
 
-The installed files and logs live in `~/Library/Application Support/MushroomQA/switch-supervisor`. The launch definition lives in `~/Library/LaunchAgents/com.alicon.mushroom-switch-supervisor.plist`. The LAN route uses the existing Lima guest, Pi discovery relay and Mac Bedrock proxy. A LAN failure backs off independently. When the console shows a verified expired host or NetherNet connection failure, the supervisor first uses the visible Back to menu action and gives Minecraft time to finish loading. If the verified disconnect dialog stays open, the runner holds one controller connection through the USB handshake and native HOME recovery. It checks the focused Minecraft Close Software control, reopens Minecraft, and verifies the previous profile by its visible avatar before confirming the picker. The supervisor retains the last verified avatar for up to 15 minutes so an interrupted relaunch can resume at the native profile picker. It only continues testing at a verified Minecraft title or Worlds menu. When configured, `qa_account` also verifies the signed-in multiplayer name on the title after a relaunch.
+The installed files and logs live in `~/Library/Application Support/MushroomQA/switch-supervisor`. The launch definition lives in `~/Library/LaunchAgents/com.alicon.mushroom-switch-supervisor.plist`. The LAN route uses the existing Lima guest, Pi discovery relay and Mac Bedrock proxy. A LAN failure backs off independently. The Mac starts its proxy after the disposable server reports ready. If the world never appears in the proxy advertisement, the supervisor opens one fresh proxy session and keeps both logs. A verified NetherNet prompt before the first HUD triggers one retry through the identified disposable world listing. When every scheduled case is cooling down, the supervisor reuses the verified local copy for native movement and inventory coverage. A case that has never passed remains subject to its normal retry. A scheduled local or causeway regression becomes higher priority after five minutes overdue so recurring companion cases cannot starve it. When the console shows a verified expired host or NetherNet connection failure, the supervisor first uses the visible Back to menu action and gives Minecraft time to finish loading. If the verified disconnect dialog stays open, the runner holds one controller connection through the USB handshake and native HOME recovery. It checks the focused Minecraft Close Software control, reopens Minecraft, and verifies the previous profile by its visible avatar before confirming the picker. The supervisor retains the last verified avatar for up to 15 minutes so an interrupted relaunch can resume at the native profile picker. It only continues testing at a verified Minecraft title or Worlds menu. When configured, `qa_account` also verifies the signed-in multiplayer name on the title after a relaunch.
 
 For an A/B causeway run, `causeway` copies the reviewed baseline template and `causeway-candidate` copies a separate candidate template. Both use the same native route and save checks. Set `lan.addon_sha256` to the digest of the package installed in the selected template so each receipt identifies its build.
+
+The retail LAN lane uses UDP 7551 for NetherNet discovery in its Lima guest. If the guest is starting or another server owns that socket, the supervisor keeps the LAN case queued and runs the verified local world until discovery is ready. Headless Bedrock smoke tests use dynamically allocated RakNet ports. The script-driven smoke fixtures need no network clients, and native Switch fixtures explicitly use NetherNet.
+
+The retail Switch VM uses `lane_vm.yaml` under the persistent `LIMA_HOME` at `~/Library/Application Support/MushroomQA/lima`. The `switch-qa` instance starts under Lima's `io.lima-vm.autostart.switch-qa` LaunchAgent at login and restarts after an unexpected host-agent exit. Its loopback SSH endpoint is port 50643. The supervisor uses a pinned host key and a key restricted to the disposable server launcher. Provision the two reviewed world templates, the pinned Bedrock server and packs, `companion-probe.js`, `lane_server.sh` and `lane_media.py` in the guest's `~/.local/share/MushroomQA/switch-lane`. The instance directory holds the launchd and Lima logs.
+
+If the client returns to Worlds before entering the disposable LAN world, the
+runner tries the verified listing once more. A fresh server disconnect and a
+confirmed Worlds screen can trigger that retry before the full join timeout.
+If a verified server accepts the Switch but Minecraft stays on Loading, the
+runner saves the first logs, stops the disposable server and retries once on a
+fresh copy with the original test seed after a clean shutdown.
 
 Request manual use by creating the `paused` file in the supervisor directory. Wait until `status.json` reports `held` and no process holds the sibling `switch-input.lock`. Remove `paused` to resume. Other QA drivers may claim the shared `switch-input.lock` directly. The supervisor defers without consuming a retry when another driver holds it.
 
 ## Status and evidence
 
+- Install `lane_media.py` beside `lane_server.sh` in the QA Linux guest. The helper binds the disposable server's guest-address UDP media ports on guest loopback so Lima can forward them to the Mac. The BDS log records each mapped port as `MUSHROOM_SWITCH_MEDIA_FORWARD`.
 - `status.json` contains `status`, `reason`, `observed_at` and, while applicable, `run`, `scenario` and `retry_at`. Times in `retry_at` use Unix seconds.
 - `rotation.json` holds `next` and each case's latest run, outcome, reason, failure count and next retry. Failed and blocked scenarios use a 30-second to 15-minute backoff. A passing result resets that scenario's backoff. Shared console failures use the separate `rig` entry with a one-minute retry and preserve both scenarios' backoff history. `failure_scope: "rig"` on a status or receipt identifies the shared retry.
 - The shared `switch-session.json` identifies the PID, run and latest console observation. It is valid only while the same PID holds `switch-input.lock` and the native observation remains fresh. Verified input extends active play for eight seconds while HDMI still shows the in-world state.
 - Each `switch-evidence/supervised-…` directory contains `report.json` and `lane-result.json`. A product assertion yields `failed`. A hardware, connection or world-selection failure yields `blocked` with the reason and a frame when available.
+- During console recovery, the supervisor can dismiss the Nintendo eShop 2622-1502 dialog with B once the controller is connected and HDMI confirms the dialog. If using Back to menu from Minecraft's NetherNet disconnect brings the eShop dialog back, the supervisor checks that the disconnect is still visible before relaunching. It requires Minecraft's title or Worlds before it starts a scenario.
+- When the installed verifier changes, the app can use the archived late-pickup receipt from a previously qualified rescue to start a fresh baseline, candidate and guard comparison on the same fixture. It uses the newly verified timing after those native runs qualify it.
 
 
 The companion rotation also supports `companion-rescue`. This case takes the
 player and original injured Mushroom across a narrow ice shelf to recover
 dropped cooked supplies. The test stages the terrain and inventory, observes
 the companion from the server, and uses the retail Switch for feeding,
-steering, and collecting the supplies. The run records the supply pickup and
-the original dog's arrival. Its seed varies starting health and the spare tool.
+steering, and collecting the supplies. The exit fence keeps Mushroom in reach
+while the client loads and opens after the first verified meal. The run records
+the dropped item's position, pickup, player movement, and the dog's last position
+if he times out. If feeding leaves the camera facing away from the ledge, the
+runner uses calibrated turns and checks the new heading before starting the
+walking attempts. The seed varies starting health and the spare tool.
 
 ## Native comparisons requested by Mushroom QA
 
@@ -55,8 +73,14 @@ with the existing timing, then tries up to 30 server ticks of settling on that
 seed and a second seed. Settling uses read-only observations and sends no
 extra controller input. The dog, inventory, health and cleanup checks are
 unchanged. An interrupted aiming setup gets one retry after clean exit.
-The timing applies to the pinned disposable rescue fixture only
-after both native passes. Two matching controller timeouts on distinct seeds
+The guest records the digest of the exact fixture script staged for each run.
+The source run, baseline, candidate, and second-seed check must share that
+digest. The selected timing applies only when the next world's fixture still
+matches. Two matching controller timeouts on distinct seeds
 restore the previous timing. Product failures remain visible as product
 failures. The app stores the release and its native provenance in
 `switch-supervisor/rescue-controller-release.json`.
+
+## Verify a 24-hour run
+
+Run `python3 lane_soak.py <supervisor-directory> <evidence-directory>` to audit the current streak. The audit recognizes a live case when its PID holds the Switch lock and its dispatch, HDMI observation, or LAN startup log is fresh. A dispatch can cover the first 30 seconds before HDMI reports the new run. The command counts through the latest completed receipt and reports the previous interruption. It requires both local and LAN gameplay during the streak. Hardware and harness blocks, operator holds, missing receipts, failed cleanup, and gaps beyond 30 seconds between scheduled cases reset the streak. A confirmed product failure with native movement and verified cleanup still counts as a test.

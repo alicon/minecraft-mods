@@ -33,7 +33,7 @@ class RigProbe(Smoke):
         super().__init__(args, control, capture, args.report_dir, self.read_screen, report)
 
     def read_screen(self, image):
-        observation = self.read_detail(image)
+        observation = self.read_detail(image, refresh=lambda: self.capture.frame(image))
         self.black = observation["black"]
         return "\n".join(observation["lines"])
 
@@ -96,7 +96,7 @@ class RigProbe(Smoke):
             self.record("minecraft-selected-on-home", response)
             self.control.press("a")
             response = self.until_visible(
-                lambda screen: classify_screen(screen) in {"controller", "menu", "in_game"},
+                lambda screen: classify_screen(screen) in {"controller", "menu", "in_game", "eshop_unavailable"},
                 "Minecraft after continuing the selected tile",
             )
         if classify_screen(response) == "controller":
