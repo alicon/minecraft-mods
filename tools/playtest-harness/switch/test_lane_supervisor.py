@@ -11,7 +11,7 @@ from unittest.mock import Mock, call, patch
 
 from PIL import Image, ImageDraw
 
-from lane_companion import check_feed, walk
+from lane_companion import check_feed, use_on_mushroom, walk
 from lane_lan import ServiceNotReady, advertised_proxy, focused_causeway, join_companion_world, starting_bank
 from lane_recovery import (
     RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
@@ -143,6 +143,61 @@ class SwitchSupervisor(unittest.TestCase):
         check_feed(before, after)
         with self.assertRaisesRegex(AssertionError, "one piece used"):
             check_feed(before, {**after, "food": 1})
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6, 10, 11])
+    @patch("lane_companion.aim_at_mushroom")
+    def test_missed_use_reaims_and_retries_only_after_unchanged_feedback(self, aim, _clock):
+        before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 0,
+                  "held": "minecraft:cooked_beef", "food": 2, "dogHealth": 6, "sitting": False}
+        missed = {**before, "tick": 105, "aim": None}
+        reaimed = {**before, "tick": 110}
+        healed = {**reaimed, "tick": 115, "interactions": 1, "food": 1, "dogHealth": 10}
+        runner = Mock(report={})
+        sample = Mock(side_effect=[missed, healed])
+        aim.side_effect = [before, reaimed]
+        self.assertEqual(use_on_mushroom(runner, before, sample, Mock(), lambda s: s["dogHealth"] == 10), healed)
+        self.assertEqual(aim.call_args_list[1].args[1], missed)
+        self.assertEqual(sample.call_args_list, [call(100), call(110)])
+        self.assertEqual(runner.control.press.call_args_list, [call("use", duration=.14)] * 2)
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6])
+    @patch("lane_companion.aim_at_mushroom")
+    def test_acknowledged_use_with_no_gameplay_effect_is_not_repeated(self, aim, _clock):
+        before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 0,
+                  "held": None, "food": 0, "dogHealth": 20, "sitting": False}
+        acknowledged = {**before, "tick": 105, "aim": None, "interactions": 1}
+        runner = Mock(report={})
+        aim.return_value = before
+        self.assertEqual(use_on_mushroom(runner, before, Mock(return_value=acknowledged), Mock(),
+                                        lambda s: s["sitting"]), acknowledged)
+        runner.control.press.assert_called_once_with("use", duration=.14)
+        aim.assert_called_once()
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6])
+    @patch("lane_companion.aim_at_mushroom")
+    def test_late_use_during_reaim_prevents_a_second_press(self, aim, _clock):
+        before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 0,
+                  "held": None, "food": 0, "dogHealth": 20, "sitting": False}
+        missed = {**before, "tick": 105, "aim": None}
+        late = {**before, "tick": 110, "interactions": 1, "sitting": True}
+        runner = Mock(report={})
+        aim.side_effect = [before, late]
+        self.assertEqual(use_on_mushroom(runner, before, Mock(return_value=missed), Mock(),
+                                        lambda s: s["sitting"]), late)
+        runner.control.press.assert_called_once_with("use", duration=.14)
+
+    @patch("lane_companion.time.monotonic", side_effect=[0, 1, 6])
+    @patch("lane_companion.aim_at_mushroom")
+    def test_unacknowledged_use_with_a_changed_item_is_not_repeated(self, aim, _clock):
+        before = {"tick": 100, "dog": "original", "aim": "original", "interactions": 0,
+                  "held": "minecraft:cooked_beef", "food": 2, "dogHealth": 6, "sitting": False}
+        changed = {**before, "tick": 105, "aim": None, "food": 1}
+        runner = Mock(report={})
+        aim.return_value = before
+        with self.assertRaisesRegex(Blocked, "did not receive the controller Use"):
+            use_on_mushroom(runner, before, Mock(return_value=changed), Mock(), lambda s: s["dogHealth"] > 6)
+        runner.control.press.assert_called_once_with("use", duration=.14)
+        aim.assert_called_once()
 
     def test_blocked_case_does_not_delay_the_next_disposable_case(self):
         failed = {"run": "a", "status": "blocked", "reason": "The LAN fixture is unavailable"}

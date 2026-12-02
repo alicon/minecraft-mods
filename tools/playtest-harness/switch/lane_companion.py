@@ -47,17 +47,38 @@ def aim_at_mushroom(runner, state, sample, check_pause):
 
 def use_on_mushroom(runner, before, sample, check_pause, effect):
     before = aim_at_mushroom(runner, before, sample, check_pause)
-    check_pause()
-    runner.control.press("use", duration=.14)
     latest = before
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        latest = sample(latest["tick"])
-        if latest["interactions"] > before["interactions"] and effect(latest):
+    effect_fields = ("held", "food", "dogHealth", "sitting")
+
+    def unchanged(state):
+        return (state["interactions"] == before["interactions"]
+                and all(state[key] == before[key] for key in effect_fields))
+
+    for attempt in range(2):
+        check_pause()
+        runner.control.press("use", duration=.14)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            latest = sample(latest["tick"])
+            if latest["interactions"] > before["interactions"] and effect(latest):
+                return latest
+        if latest["interactions"] > before["interactions"]:
+            return latest  # Let the scenario evaluate the acknowledged effect.
+        if attempt or latest["aim"] == before["dog"] or not unchanged(latest):
             break
-    if latest["interactions"] <= before["interactions"]:
-        raise Blocked("The server did not receive the controller Use on Mushroom.")
-    return latest
+
+        # The original target moved off the crosshair. Reacquire it before
+        # retrying, and check again in case the first Use was delayed.
+        missed = latest
+        latest = aim_at_mushroom(runner, missed, sample, check_pause)
+        if latest["interactions"] > before["interactions"]:
+            return latest
+        if not unchanged(latest):
+            break
+        runner.report.setdefault("companion_use_retries", []).append(
+            {"missed_tick": missed["tick"], "reaimed_tick": latest["tick"]},
+        )
+    raise Blocked("The server did not receive the controller Use on Mushroom.")
 
 
 def walk(runner, state, x, origin, sample, check_pause):
