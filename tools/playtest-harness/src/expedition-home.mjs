@@ -2001,12 +2001,13 @@ export async function companionWaterAtFeet(action, position) {
 }
 
 export async function waitForForagingCompanion(action, player, dog, targetDistance = 8,
-    { startingHeight = 4, arrivalHeight = 4, waitForBank = false } = {}) {
+    { startingHeight = 4, arrivalHeight = 4, waitForBank = false, stableBank = false } = {}) {
   if (!dog || dog.health < 9 || dog.distance > 18 || !safeCompanionWait(player)
       || Math.abs(dog.pos[1] - player.position.y) > startingHeight) return false;
   const stance = String(feet(player));
   // A ten-block swim can take nine seconds even with a clear path.
   let lastCheck = waitForBank ? 18 : 6;
+  let drySamples = 0;
   for (let check = 0; check <= lastCheck; check++) {
     const owner = await action('observe');
     if (!safeCompanionWait(owner) || owner.dimension !== player.dimension || String(feet(owner)) !== stance) return false;
@@ -2014,7 +2015,12 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
     const original = nearby?.entities.find(entity => entity.uuid === dog.uuid);
     if (!original || original.health < 9 || original.distance > 18) return false;
     if (original.distance <= targetDistance && Math.abs(original.pos[1] - owner.position.y) <= arrivalHeight
-        && (!waitForBank || await companionWaterAtFeet(action, original.pos) === false)) return true;
+        && (!waitForBank || await companionWaterAtFeet(action, original.pos) === false)) {
+      // A dog can touch the top of a bank for one tick and drift past the edge.
+      if (!stableBank || ++drySamples >= 3) return true;
+    } else {
+      drySamples = 0;
+    }
     if (!waitForBank && check === 6 && original.distance <= dog.distance - 1.5) lastCheck = 12;
     if (check < lastCheck) {
       action.reportStationary?.('companion');
@@ -3257,6 +3263,28 @@ async function extendDryCausewayTowardSwimmer(action, shore, dog) {
   return Boolean(advanced?.arrived);
 }
 
+async function widenSwimmerBank(action, player, dog) {
+  const here = feet(player);
+  const [x, y, z] = dog.pos.map(Math.floor);
+  if (y !== here[1] || Math.abs(x - here[0]) + Math.abs(z - here[2]) !== 1) return false;
+  const volume = await action('get_blocks', { center: here, size: [3, 5, 3], format: 'json' });
+  if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+  const blockAt = (bx, by, bz) => volume.cells.find(cell => cell.x === bx && cell.y === by && cell.z === bz)?.b;
+  const shoulder = blockAt(x, y - 1, z);
+  if (!hasDrySupport(blockAt(here[0], y - 1, here[2]))
+      || (shoulder && !/^minecraft:(?:air|cave_air|void_air)$/.test(shoulder))
+      || !isWaterColumnBlock(blockAt(x, y - 2, z))) return false;
+  const inventory = await action('get_inventory');
+  const material = ['minecraft:dirt', COBBLESTONE].find(id => count(inventory, id));
+  if (!material || !await hold(action, material)) return false;
+  const pos = [x, y - 1, z];
+  const result = await action('place_block', { pos });
+  if (inventory.mainHand?.id && inventory.mainHand.id !== material) {
+    await hold(action, inventory.mainHand.id, { allowConsumed: true });
+  }
+  return result?.placed && await companionWaterAtFeet(action, dog.pos) === false;
+}
+
 export async function regroupExpeditionCompanion(action, uuid, lastPosition, trail = [],
     { quarryTrail = [], waitForBank = false, reachRetreatedDog = false } = {}) {
   const distanceFrom = (first, second) => Math.hypot(...first.map((value, axis) => value - second[axis]));
@@ -3268,6 +3296,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   const triedShoreCrossings = new Set();
   const triedShieldCover = new Set();
   const triedCatchUp = new Set();
+  const surveyedSwimmerBanks = new Set();
   let waypointIndex;
   let blocked = 0;
   let heldShieldTicks = 0;
@@ -3277,6 +3306,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   let lastCompanionFooting;
   let swimmingDuringRegroup = false;
   const shoreWaits = [];
+  let triedBankShoulder = false;
   let causewaySteps = 0;
   let nightRetreats = 0;
   let waitedForDaylight = false;
@@ -3322,8 +3352,55 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     // A dog taking cover can remain there when visibly nearby. Get within his
     // native release range once the owner and the original dog are safe.
     const confirmRetreat = reachRetreatedDog && !dog?.sitting && !dog?.recentlyHurt && safeCompanionWait(player);
-    if (close && (!swimmingDuringRegroup || nearbyFooting === false)
-        && (!confirmRetreat || dog.distance <= 1.8 && Math.abs(dog.pos[1] - player.position.y) <= 1)) return dog;
+    const closeEnoughToRelease = target => !confirmRetreat
+      || target.distance <= 1.8 && Math.abs(target.pos[1] - player.position.y) <= 1;
+    if (close && !swimmingDuringRegroup && closeEnoughToRelease(dog)) return dog;
+    if (close && nearbyFooting === false && closeEnoughToRelease(dog) && await waitForForagingCompanion(action, player, dog, 6,
+      { arrivalHeight: 3, waitForBank: true, stableBank: true })) {
+      const recovered = await findDog();
+      if (recovered && closeEnoughToRelease(recovered) && await companionWaterAtFeet(action, recovered.pos) === false) return recovered;
+      continue;
+    }
+    if (close && swimmingDuringRegroup && nearbyFooting === undefined && shoreWaits.length
+        && !triedBankShoulder && safeCompanionWait(player) && dog.health >= 9 && !dog.recentlyHurt) {
+      triedBankShoulder = true;
+      if (await widenSwimmerBank(action, player, dog)) {
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'regroup_widen_swimmer_bank',
+          dog: uuid, owner: feet(player), position: dog.pos }));
+        continue;
+      }
+    }
+    if (waitForBank && player.dimension === 'minecraft:overworld' && safeCompanionWait(player)
+        && dog?.health >= 9 && dog.distance <= 10 && !dog.sitting && !dog.sleeping && !dog.recentlyHurt
+        && approach < approachLimit && player.position.y - dog.pos[1] > 3
+        && player.position.y - dog.pos[1] <= 8) {
+      const here = feet(player);
+      const dogTile = dog.pos.map(Math.floor);
+      const surveyKey = `${here}:${dogTile}`;
+      if (!surveyedSwimmerBanks.has(surveyKey) && await companionWaterAtFeet(action, dog.pos) === true) {
+        surveyedSwimmerBanks.add(surveyKey);
+        swimmingDuringRegroup = true;
+        const survey = await action('get_blocks', { center: here, size: [19, 21, 19], format: 'json' });
+        const bank = survey?.cells?.filter(({ x, y, z, b }) => hasDrySupport(b)
+          && y >= dogTile[1] && y <= dogTile[1] + 1
+          && Math.hypot(x + 0.5 - dog.pos[0], z + 0.5 - dog.pos[2]) <= 3)
+          .map(({ x, y, z }) => [x, y + 1, z]);
+        const next = bank?.length && !survey.stats?.unloadedChunks
+          && dryWaypoint(survey.cells, here, [], undefined, 'surface', rejected, undefined, bank,
+            { allowTwoBlockDrop: true, longDryRoute: true, survey });
+        if (next) {
+          approach++;
+          if (await reachQuarryLanding(action, next, here[1] - next[1])) {
+            blocked = 0;
+            console.log(JSON.stringify({ at: new Date().toISOString(), action: 'regroup_descend_to_swimmer_bank',
+              dog: uuid, from: here, landing: next }));
+          } else {
+            rejected.add(dryStepKey(here, next));
+          }
+          continue;
+        }
+      }
+    }
     if (!triedRecallFood && nearbyFooting !== true && player.dimension === 'minecraft:overworld' && safeCompanionWait(player)
         && dog?.health >= 9 && !dog.recentlyHurt && dog.distance <= 14
         && Math.abs(dog.pos[1] - player.position.y) <= 4) {
@@ -3359,7 +3436,9 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
           console.log(JSON.stringify({ at: new Date().toISOString(), action: 'regroup_wait_for_bank',
             dog: uuid, position: dog.pos, health: dog.health, owner: stance }));
           // Moving along the bank can keep redirecting the swimmer.
-          await waitForForagingCompanion(action, player, dog, 6, { arrivalHeight: 3, waitForBank: true });
+          await waitForForagingCompanion(action, player, dog, 6, {
+            arrivalHeight: 3, waitForBank: true, stableBank: waitForBank,
+          });
           continue;
         }
       }
