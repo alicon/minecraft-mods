@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -1323,10 +1323,12 @@ async function playExpedition(start, stage, continued) {
     if (checkpoint.fedDog && !checkpoint.campRecall) {
       await narrate('Objective', 'Practice asking Mushroom to stay and calling him back from safe ground at camp.');
       practicingCampRecall = true;
+      const attempt = randomUUID();
       try {
         checkpoint.campRecall = await practiceCampRecall(action, checkpoint.dog, checkpoint.camp.bed, async step => {
-          if (step === 'ready') await replaceFile(join(dirname(statusFile), 'camp-recall-request'), checkpoint.dog);
-          await awaitNativeProof('native-camp-recall', step, `The original Mushroom did not demonstrate camp recall step ${step}`);
+          if (step === 'ready') await replaceFile(join(dirname(statusFile), 'camp-recall-request'), `${checkpoint.dog} ${attempt}`);
+          await awaitNativeProof('native-camp-recall', `${attempt} ${step}`,
+            `The original Mushroom did not demonstrate camp recall step ${step}`);
         });
       } finally {
         practicingCampRecall = false;
