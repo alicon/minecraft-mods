@@ -5,7 +5,7 @@ import time
 
 from lane_lan import companion_probe_digest, companion_state, joined_lan
 from lane_scenarios import gameplay_receipt, leave_owned
-from lane_trial import RESCUE_TIMEOUT
+from lane_trial import RESCUE_TIMEOUT, SETTLE_TICKS
 from realm_smoke import Blocked
 
 
@@ -242,6 +242,11 @@ def escort_across_ice(runner, start, sample, check_pause):
             runner.control.press("back" if remaining < 0 else "forward", duration=duration)
         state = sample(state["tick"])
     settle_ticks = getattr(runner.args, "rescue_settle_ticks", 0)
+    drop = state.get("suppliesPosition")
+    if drop is not None and not state["supplies"] and separation(state["position"], drop) <= 1.75:
+        # The last pulse can still carry the player into pickup range on ice.
+        settle_ticks = max(settle_ticks, SETTLE_TICKS)
+        runner.report["rescue_drop_settle_ticks"] = settle_ticks
     until = state["tick"] + settle_ticks
     while not state["supplies"] and state["tick"] < until:
         state = sample(state["tick"])

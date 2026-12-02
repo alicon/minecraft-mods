@@ -250,6 +250,27 @@ class SwitchComparisonTest(unittest.TestCase):
         self.assertTrue(runner.report['supplies_recovered']['supplies'])
         self.assertIn('strafe-right', [c.args[0] for c in runner.control.press.call_args_list])
 
+    def test_rescue_allows_ice_momentum_to_finish_a_nearby_observed_pickup(self):
+        start = {'tick': 0, 'position': {'x': 15.5, 'y': 105, 'z': 268.5}, 'rotation': {'y': -90},
+                 'supplies': False, 'suppliesPosition': {'x': 6.469, 'y': 105, 'z': 267.787},
+                 'dogHealth': 10, 'dogPosition': {'x': 10.04, 'y': 105, 'z': 267.232}}
+        runner = Mock(args=SimpleNamespace(rescue_settle_ticks=0), report={})
+        input_count_before_pickup = None
+
+        def sample(after):
+            nonlocal input_count_before_pickup
+            tick = after + 5
+            position = {'x': 15.5 - tick * .0824, 'y': 105, 'z': 268.5 - tick * .0083}
+            if tick == 90:
+                input_count_before_pickup = runner.control.press.call_count
+            if tick == 95:
+                self.assertEqual(runner.control.press.call_count, input_count_before_pickup)
+            return {**start, 'tick': tick, 'position': position, 'supplies': tick >= 95}
+
+        with patch('lane_companion.gameplay_receipt'):
+            escort_across_ice(runner, start, sample, Mock())
+        self.assertEqual(runner.report['supplies_recovered']['tick'], 95)
+
     @patch('lane_companion.time.monotonic', side_effect=[0, 1, 15])
     def test_rescue_follow_timeout_preserves_verified_supply_pickup_and_movement(self, _clock):
         start = {'tick': 9041, 'position': {'x': 15.5, 'y': 105, 'z': 268.5}, 'rotation': {'y': -90},
