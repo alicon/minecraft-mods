@@ -12,8 +12,8 @@ from unittest.mock import Mock, call, patch
 from PIL import Image, ImageDraw
 
 from lane_companion import aim_at_mushroom, check_feed, mushroom_angles, use_on_mushroom, verify_companion, verify_stay, walk
-from lane_lan import (ServiceNotReady, StalledLanJoin, advertised_proxy, await_log, focused_causeway, join_companion_world,
-                      joined_lan, starting_bank)
+from lane_lan import (GameplayLanDisconnect, ServiceNotReady, StalledLanJoin, advertised_proxy, await_log,
+                      focused_causeway, join_companion_world, joined_lan, lan_state_sampler, starting_bank)
 from lane_recovery import (
     RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
     launch_minecraft, native_relaunch, resume_relaunch, select_previous_profile,
@@ -39,6 +39,8 @@ GUARDIAN = ('An error has occurred.\nYou need to authenticate to Microsoft servi
             'Back to menu\nShow details\nback to menu\nSelect')
 KELP = ('Connection timed out.\nSearch help.Minecraft.net for "Kelp" for more information.\n'
         'Back to menu\nShow details\nback to menu\nSelect')
+TERRACOTTA = ('Disconnected from Server\nThe connection to the host was lost.\n'
+              'Search help.Minecraft.net for "Terracotta" for more information.\nBack to menu\nReconnect')
 ESHOP = ("MINECRAF\nError Code: 2622-1502\nSome Nintendo eShop services are currently\n"
          "unavailable.\nPlease try again later.\nClose\nDetails")
 HOME_OPEN = "Minecraft for Nintendo Switch\nPlaying\nClose Software\nContinue"
@@ -666,6 +668,43 @@ class SwitchSupervisor(unittest.TestCase):
                     self.assertEqual(log.read_text(), f"server {replacement}")
                     self.assertEqual((directory / "first-join-bds.log").read_text(), f"server {original}")
                 self.assertEqual(events[-1], ("stop", replacement))
+
+    @patch("lane_lan.join_companion_world")
+    def test_midgame_disconnect_rejoins_the_same_server_once_and_keeps_the_original_pair(self, join):
+        state_prefix = "fixture "
+        first = {"tick": 10, "owner": "owner", "dog": "dog", "dogHealth": 20}
+        runner = Mock(report={})
+        runner.worlds_screen.return_value = False
+
+        def observe(predicate, _seconds, _description):
+            self.assertTrue(predicate(TERRACOTTA))
+            return TERRACOTTA
+
+        def append(line):
+            with log.open("a") as stream:
+                stream.write(line + "\n")
+
+        def rejoin(_runner, _pause, _log):
+            append("Player connected: QA account")
+            append("Player Spawned: QA account")
+            append(state_prefix + json.dumps(dict(first, tick=15)))
+
+        runner.wait.side_effect = observe
+        join.side_effect = rejoin
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "bds.log"
+            append(state_prefix + json.dumps(first))
+            pause = Mock()
+            sample = lan_state_sampler(runner, pause, log, prefix=state_prefix)
+            self.assertEqual(sample(), first)
+            append("Player disconnected: QA account")
+            self.assertEqual(sample(10), dict(first, tick=15))
+            append("Player disconnected: QA account")
+            with self.assertRaises(GameplayLanDisconnect):
+                sample(15)
+            join.assert_called_once_with(runner, pause, log)
+        self.assertEqual(runner.report["lan_gameplay_rejoin"], {"after_tick": 10, "resumed_tick": 15})
+        runner.control.press.assert_not_called()
 
     @patch("lane_lan.select_causeway")
     def test_lan_join_waits_for_hud_after_a_fresh_late_spawn(self, select):

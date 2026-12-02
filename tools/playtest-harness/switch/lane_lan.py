@@ -83,6 +83,10 @@ class StalledLanJoin(Blocked):
     """The verified LAN server accepted a client that stayed on Loading."""
 
 
+class GameplayLanDisconnect(Blocked):
+    """The disposable server lost its player while gameplay was in progress."""
+
+
 def await_log(process, log, marker, description, seconds, check_pause, *, grace_marker=None, grace_seconds=0):
     deadline = time.monotonic() + seconds
     while True:
@@ -180,8 +184,10 @@ def select_causeway(runner, check_pause, *, retry=False, join_progressed=None):
                                25, "the tabs after Play")
         runner.select_worlds_tab(response, check_pause)
     suffix = "-retry" if retry else ""
-    if (runner.directory / f"lan-navigation{suffix}").exists():
-        suffix += "-second-server"
+    for repeat in ("-second-server", "-rejoin"):
+        if not (runner.directory / f"lan-navigation{suffix}").exists():
+            break
+        suffix += repeat
     crop = runner.directory / f"focused-lan-row{suffix}.jpg"
     navigation = runner.directory / f"lan-navigation{suffix}"
     navigation.mkdir()
@@ -206,9 +212,14 @@ def companion_state(log, check_pause, after=-1, *, prefix="MUSHROOM_CLIENT_PORTA
     deadline = time.monotonic() + (24 if after < 0 else 6)
     while time.monotonic() < deadline:
         check_pause()
+        connected = False
         for line in reversed(read_log(log).splitlines()):
             if "MUSHROOM_SWITCH_COMPANION_SETUP_ERROR " in line:
                 raise Blocked(line.split("MUSHROOM_SWITCH_COMPANION_SETUP_ERROR ", 1)[1])
+            if "Player connected:" in line or "Player Spawned:" in line:
+                connected = True
+            if after >= 0 and not connected and "Player disconnected:" in line:
+                raise GameplayLanDisconnect("The disposable LAN server lost the player during gameplay.")
             if prefix in line:
                 state = json.loads(line.split(prefix, 1)[1])
                 if state["tick"] > after:
@@ -216,6 +227,35 @@ def companion_state(log, check_pause, after=-1, *, prefix="MUSHROOM_CLIENT_PORTA
                 break
         time.sleep(.14)
     raise Blocked("No fresh read-only server observation of the player and original companion")
+
+
+def lan_state_sampler(runner, check_pause, log, *, prefix="MUSHROOM_CLIENT_PORTAL_STATE "):
+    original = None
+    attempted_rejoin = False
+
+    def sample(after=-1):
+        nonlocal original, attempted_rejoin
+        try:
+            state = companion_state(log, check_pause, after, prefix=prefix)
+        except GameplayLanDisconnect:
+            if attempted_rejoin or original is None:
+                raise
+            attempted_rejoin = True
+            check_pause()
+            screen = runner.wait(lambda s: classify_screen(s) == "disconnected" or runner.worlds_screen(s),
+                                 10, "the disconnect from the owned disposable LAN world")
+            runner.record("disposable-lan-gameplay-disconnect", screen)
+            joined = join_companion_world(runner, check_pause, log)
+            state = companion_state(log, check_pause, after, prefix=prefix)
+            if (state.get("owner"), state.get("dog")) != original or state["dogHealth"] <= 0:
+                raise Blocked("Rejoining the same disposable server did not verify the original player and living dog.")
+            runner.report["lan_gameplay_rejoin"] = {"after_tick": after, "resumed_tick": state["tick"]}
+            runner.record("disposable-lan-gameplay-rejoined", joined)
+        if original is None:
+            original = state.get("owner"), state.get("dog")
+        return state
+
+    return sample
 
 
 def join_companion_world(runner, check_pause, log=None):
@@ -390,9 +430,7 @@ def verify_causeway(runner, check_pause):
     with joined_lan(runner, check_pause) as (log, joined):
         with leave_owned(runner):
             runner.record("companion-lan-hud", joined)
-            def sample(after=-1):
-                return companion_state(log, check_pause, after)
-
+            sample = lan_state_sampler(runner, check_pause, log)
             state = sample()
             beginning = starting_bank(state)
             dog = state["dog"]

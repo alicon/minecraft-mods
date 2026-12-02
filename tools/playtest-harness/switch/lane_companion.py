@@ -3,7 +3,7 @@
 import math
 import time
 
-from lane_lan import companion_probe_digest, companion_state, joined_lan
+from lane_lan import companion_probe_digest, joined_lan, lan_state_sampler
 from lane_scenarios import gameplay_receipt, leave_owned
 from lane_trial import RESCUE_TIMEOUT, SETTLE_TICKS
 from realm_smoke import Blocked
@@ -337,12 +337,13 @@ def verify_companion(runner, check_pause):
             runner.args.rescue_settle_ticks = runner.report["rescue_settle_ticks"] = 0
             runner.report.pop("rescue_release")
         with leave_owned(runner):
-            start = companion_state(log, check_pause, prefix="MUSHROOM_SWITCH_COMPANION_STATE ")
+            read_state = lan_state_sampler(runner, check_pause, log, prefix="MUSHROOM_SWITCH_COMPANION_STATE ")
+            start = read_state()
             if start["scenario"] != case or not start["dog"] or start["dogHealth"] <= 0:
                 raise Blocked("The disposable world did not stage the requested companion case.")
 
             def sample(after):
-                state = companion_state(log, check_pause, after, prefix="MUSHROOM_SWITCH_COMPANION_STATE ")
+                state = read_state(after)
                 if state["dog"] != start["dog"] or state["owner"] != start["owner"] or state["dogHealth"] <= 0:
                     raise AssertionError("The original living companion was lost during the case.")
                 return state
