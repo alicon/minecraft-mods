@@ -191,6 +191,25 @@ class PoolSupervisorTest(unittest.TestCase):
                                                         tier="mid")
         self.assertEqual(chosen_mid["dir"], "iron-home-save")
 
+    def test_iron_home_replay_cap_is_per_lineage_and_revision(self):
+        checkpoint = {"dog": "original", "phase": "iron", "firstIronHome": True,
+                      "dir": "iron-home-save", "mtime": 1}
+        newer_save = {**checkpoint, "dir": "newer-iron-home-save", "mtime": 2}
+        another_lineage = {**checkpoint, "dog": "other"}
+        ledger = {}
+
+        chosen, count = pool.select_frontier_checkpoint([checkpoint], ledger, 3, "rev1", tier="mid")
+        self.assertEqual((chosen["dir"], count), ("iron-home-save", 0))
+        chosen, count = pool.select_frontier_checkpoint([newer_save], ledger, 3, "rev1", tier="mid")
+        self.assertEqual((chosen["dir"], count), ("newer-iron-home-save", 1))
+        self.assertEqual(pool.select_frontier_checkpoint([newer_save], ledger, 3, "rev1", tier="mid"),
+                         (None, 0))
+        chosen, count = pool.select_frontier_checkpoint([newer_save, another_lineage], ledger, 3, "rev1",
+                                                        tier="mid")
+        self.assertEqual((chosen["dog"], count), ("other", 0))
+        chosen, count = pool.select_frontier_checkpoint([newer_save], ledger, 3, "rev2", tier="mid")
+        self.assertEqual((chosen["dir"], count), ("newer-iron-home-save", 0))
+
     def test_refresh_windows_checkpoint_includes_quest_projection_script(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

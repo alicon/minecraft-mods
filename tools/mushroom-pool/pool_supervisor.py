@@ -795,7 +795,8 @@ def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
         if promo_key in excluded_keys:
             continue
         count = int(promotions.get(promo_key, 0))
-        if count >= max_promos:
+        replay_limit = min(max_promos, 2) if cp["milestone"] == "iron-home" else max_promos
+        if count >= replay_limit:
             continue
         stalled = int((memory.get(promo_key) or {}).get("non_advancing_runs", 0))
         if max_rank_by_dog.get(cp["dog"], 0) > rank:
