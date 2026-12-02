@@ -3427,7 +3427,7 @@ export function usablePortalPickaxe(inventory) {
 
 export async function earnStoneKit(action, craft, { table, bed },
     { beforeNight = false, surfaceOnly = false, returnPoint = bed, chooseWork, chooseEscape, waitForCoaching,
-      forIron = false } = {}) {
+      forIron = false, reportScouting } = {}) {
   const needsPickaxe = inventory => forIron ? !usableQuarryPickaxe(inventory) : !count(inventory, STONE_PICKAXE);
   const cobblestoneNeeded = inventory => (needsPickaxe(inventory) ? 3 : 0) + (count(inventory, FURNACE) ? 0 : 8);
   const initial = await action('get_inventory');
@@ -3520,10 +3520,23 @@ export async function earnStoneKit(action, craft, { table, bed },
     await ensurePlanks(action, craft, 2);
     await craft('minecraft:stick', 4);
   }
-  await openCampTable(action, table, visited);
+  let fieldTable;
+  let nearbyTable;
+  const player = await action('observe');
+  if (!beforeNight && safeCompanionWait(player)) {
+    const here = feet(player);
+    if (Math.hypot(...here.map((axis, index) => axis - table[index])) > 8) {
+      nearbyTable = await openNearbyExpeditionTable(action);
+      if (!nearbyTable && await packQuarryCraftingKit(action, craft, { camp: here })) {
+        fieldTable = await placeBeside(action, 'minecraft:crafting_table', { required: false });
+      }
+    }
+  }
+  if (!nearbyTable) await openCampTable(action, fieldTable ?? table, visited);
   if (makePickaxe) await craft(STONE_PICKAXE, 1);
   if (!furnace) await craft(FURNACE, 1);
   await action('stop', { closeScreen: true });
+  if (fieldTable || nearbyTable) await reportScouting?.('Crafted the stone kit on safe ground near the quarry.');
   if (beforeNight) await action('go_to', { pos: returnPoint, stopDistance: 1.6, maxTicks: 55 });
 }
 

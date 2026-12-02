@@ -7915,6 +7915,52 @@ test('a restored iron pickaxe needs only a furnace for the iron phase', async ()
   assert.deepEqual(crafts, ['minecraft:furnace']);
 });
 
+test('crafts the earned stone kit on supported ground when the camp table is far away', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const campTable = [42, 71, -30];
+  const fieldTable = [29, 78, -6];
+  const tableId = 'minecraft:crafting_table';
+  const player = { inWorld: true, onGround: true, inWater: false, health: 17,
+    position: { x: 27.5, y: 78, z: -5.5 }, threats: [] };
+  const items = [
+    { id: 'minecraft:cobblestone', count: 11 },
+    { id: 'minecraft:stick', count: 5 },
+    { id: tableId, slot: 1, count: 1 },
+  ];
+  const crafts = [];
+  let placed = false;
+  let open = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: items };
+      case 'get_blocks':
+        return { cells: placed && args.size[0] === 1
+          ? [cell(...fieldTable, 'crafting_table')]
+          : [cell(27, 77, -6), cell(29, 77, -6)] };
+      case 'select_slot': return { mainHand: { id: tableId } };
+      case 'place_block':
+        assert.deepEqual(args.pos, fieldTable);
+        placed = true;
+        return { placed: true, blockAtPos: tableId };
+      case 'interact_block':
+        assert.ok(placed);
+        assert.deepEqual(args.pos, fieldTable);
+        open = true;
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop':
+        open = false;
+        return {};
+      default: assert.fail(`Unexpected ${name} while crafting on the near side of the quarry`);
+    }
+  };
+  await earnStoneKit(action, async item => {
+    assert.ok(open);
+    crafts.push(item);
+  }, { table: campTable, bed: [37, 72, -32] });
+  assert.deepEqual(crafts, ['minecraft:stone_pickaxe', 'minecraft:furnace']);
+});
+
 test('a restored quarry reclaims its nearby placed furnace before rebuilding tools', async () => {
   const { recoverNearbyQuarryFurnace } = await import('./expedition-home.mjs');
   const furnace = [11, 76, 163];
