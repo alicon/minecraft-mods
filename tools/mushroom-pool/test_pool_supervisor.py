@@ -366,6 +366,22 @@ class PoolSupervisorTest(unittest.TestCase):
         chosen, count = pool.select_frontier_checkpoint([newer_save], ledger, 3, "rev2", tier="mid")
         self.assertEqual((chosen["dir"], count), ("newer-iron-home-save", 0))
 
+    def test_filled_bucket_stops_equivalent_restores_after_two_launches(self):
+        checkpoint = {"dog": "same-dog", "phase": "iron", "hasWaterBucket": True,
+                      "earnedIronPickaxe": True, "dir": "bucket-save", "mtime": 1}
+        next_checkpoint = {**checkpoint, "dir": "newer-copy", "mtime": 2}
+        independent = {**checkpoint, "dog": "second-dog", "dir": "another-route"}
+        ledger = {}
+        for index in range(2):
+            choice, offset = pool.select_frontier_checkpoint([checkpoint], ledger, 3, "rev1", tier="frontier")
+            self.assertEqual((choice["dir"], offset), ("bucket-save", index))
+        self.assertEqual(pool.select_frontier_checkpoint([next_checkpoint], ledger, 3, "rev1", tier="any"),
+                         (None, 0))
+        choice, offset = pool.select_frontier_checkpoint([checkpoint, independent], ledger, 3, "rev1", tier="frontier")
+        self.assertEqual((choice["dir"], offset), ("another-route", 0))
+        choice, offset = pool.select_frontier_checkpoint([next_checkpoint], ledger, 3, "rev2", tier="frontier")
+        self.assertEqual((choice["dir"], offset), ("newer-copy", 0))
+
     def test_refresh_windows_checkpoint_includes_quest_projection_script(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

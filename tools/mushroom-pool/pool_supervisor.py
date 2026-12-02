@@ -945,7 +945,7 @@ def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
         if promo_key in excluded_keys:
             continue
         count = int(promotions.get(promo_key, 0))
-        replay_limit = min(max_promos, 2) if cp["milestone"] == "iron-home" else max_promos
+        replay_limit = min(max_promos, 2) if cp["milestone"] in {"iron-home", "filled-bucket"} else max_promos
         if count < replay_limit:
             eligible_max_rank_by_dog[cp["dog"]] = max(eligible_max_rank_by_dog.get(cp["dog"], 0), cp["rank"])
 
@@ -959,7 +959,7 @@ def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
         if promo_key in excluded_keys:
             continue
         count = int(promotions.get(promo_key, 0))
-        replay_limit = min(max_promos, 2) if cp["milestone"] == "iron-home" else max_promos
+        replay_limit = min(max_promos, 2) if cp["milestone"] in {"iron-home", "filled-bucket"} else max_promos
         if count >= replay_limit:
             continue
         if eligible_max_rank_by_dog.get(cp["dog"], 0) > rank:
