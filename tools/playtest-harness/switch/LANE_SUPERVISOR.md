@@ -14,7 +14,9 @@ The installed files and logs live in `~/Library/Application Support/MushroomQA/s
 
 For an A/B causeway run, `causeway` copies the reviewed baseline template and `causeway-candidate` copies a separate candidate template. Both use the same native route and save checks. Set `lan.addon_sha256` to the digest of the package installed in the selected template so each receipt identifies its build.
 
-The retail LAN lane uses UDP 7551 for NetherNet discovery in its Lima guest. If a different server owns that socket, the supervisor keeps the LAN case queued and runs the verified local world until discovery is free. Headless Bedrock smoke tests from this checkout use dynamically allocated RakNet ports so they can share the guest. Bedrock may log that network clients need NetherNet during those headless runs. The script-driven smoke fixtures need no network clients, and native Switch fixtures explicitly use NetherNet.
+The retail LAN lane uses UDP 7551 for NetherNet discovery in its Lima guest. If the guest is starting or another server owns that socket, the supervisor keeps the LAN case queued and runs the verified local world until discovery is ready. Headless Bedrock smoke tests use dynamically allocated RakNet ports. The script-driven smoke fixtures need no network clients, and native Switch fixtures explicitly use NetherNet.
+
+The retail Switch VM uses `lane_vm.yaml` under the persistent `LIMA_HOME` at `~/Library/Application Support/MushroomQA/lima`. The `switch-qa` instance starts under Lima's `io.lima-vm.autostart.switch-qa` LaunchAgent at login and restarts after an unexpected host-agent exit. Its loopback SSH endpoint is port 50643. The supervisor uses a pinned host key and a key restricted to the disposable server launcher. Provision the two reviewed world templates, the pinned Bedrock server and packs, `companion-probe.js`, `lane_server.sh` and `lane_media.py` in the guest's `~/.local/share/MushroomQA/switch-lane`. The instance directory holds the launchd and Lima logs.
 
 If the client returns to Worlds before entering the disposable LAN world, the
 runner tries the verified listing once more. A fresh server disconnect and a

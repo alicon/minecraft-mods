@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw
 
 from lane_companion import aim_at_mushroom, check_feed, mushroom_angles, use_on_mushroom, verify_companion, verify_stay, walk
 from lane_lan import (GameplayLanDisconnect, ServiceNotReady, StalledLanJoin, advertised_proxy, await_log,
-                      companion_state, focused_causeway, join_companion_world, joined_lan, lan_state_sampler,
+                      companion_state, discovery_status, focused_causeway, join_companion_world, joined_lan, lan_state_sampler,
                       starting_bank)
 from lane_recovery import (
     RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
@@ -1108,13 +1108,28 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(Smoke.close_inventory(runner, INVENTORY), hud)
         runner.control.press.assert_called_once_with("b", duration=.26)
 
-    @patch("lane_supervisor.discovery_occupied", return_value=True)
+    @patch("lane_lan.subprocess.run")
+    def test_discovery_probe_distinguishes_guest_outage_from_ownership(self, probe):
+        server = {"host": "lima", "config": "test"}
+        for code, receipt, expected in (
+            (0, "SWITCH_DISCOVERY_AVAILABLE\n", "available"),
+            (0, "SWITCH_DISCOVERY_OCCUPIED\n", "occupied"),
+            (255, "", "unavailable"),
+            (0, "unexpected receipt", "unavailable"),
+        ):
+            with self.subTest(code=code, receipt=receipt):
+                probe.return_value = subprocess.CompletedProcess([], code, stdout=receipt)
+                self.assertEqual(discovery_status(server), expected)
+        probe.side_effect = subprocess.TimeoutExpired("ssh", 5)
+        self.assertEqual(discovery_status(server), "unavailable")
+
+    @patch("lane_supervisor.discovery_status")
     @patch("lane_supervisor.lane_trial.execute")
     @patch("lane_supervisor.lane_trial.pending")
     @patch("lane_supervisor.run_case")
     @patch("lane_supervisor.rig_lock")
-    def test_busy_discovery_preserves_pending_comparison_and_runs_verified_local_case(
-            self, _lock, run_case, pending, execute, occupied):
+    def test_unready_discovery_preserves_pending_comparison_and_runs_verified_local_case(
+            self, _lock, run_case, pending, execute, discovery):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             source = {"host": "lima", "config": "test"}
@@ -1127,13 +1142,16 @@ class SwitchSupervisor(unittest.TestCase):
             (root / "rotation.json").write_text(json.dumps(state))
             config = {"scenarios": [local, rescue], "evidence": folder}
             run_case.return_value = {"run": "local", "status": "passed", "reason": "verified gameplay", "scenario": local["scenario"]}
-            tick(config, root)
-            occupied.assert_called_once_with(source)
+            for readiness in ("occupied", "unavailable"):
+                discovery.return_value = readiness
+                tick(config, root)
+                self.assertEqual(run_case.call_args.args[1], local)
+            self.assertEqual(discovery.call_args_list, [call(source), call(source)])
+            self.assertEqual(run_case.call_count, 2)
             execute.assert_not_called()
-            self.assertEqual(run_case.call_args.args[1], local)
             self.assertNotIn("companion-rescue", json.loads((root / "rotation.json").read_text())["outcomes"])
 
-    @patch("lane_supervisor.discovery_occupied", return_value=False)
+    @patch("lane_supervisor.discovery_status", return_value="available")
     @patch("lane_supervisor.lane_trial.execute")
     @patch("lane_supervisor.lane_trial.pending")
     @patch("lane_supervisor.run_case")

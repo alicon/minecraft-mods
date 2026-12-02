@@ -12,7 +12,7 @@ import signal
 import time
 from types import SimpleNamespace
 
-from lane_lan import discovery_occupied, verify_causeway
+from lane_lan import discovery_status, verify_causeway
 from lane_companion import verify_companion
 from lane_recovery import RigBlocked
 import lane_trial
@@ -219,9 +219,13 @@ def tick(config, runtime):
     if local and state.get("local_after_lan_exhaustion"):
         report_state("deferred", "Both disposable LAN routes failed. Running the verified local Switch case before retrying LAN.")
         selected, comparison = local, None
-    elif server and local and discovery_occupied(server):
-        report_state("deferred", "Another Bedrock server owns LAN discovery. Running the verified local Switch case.")
-        selected, comparison = local, None
+    elif server and local:
+        discovery = discovery_status(server)
+        if discovery != "available":
+            reason = ("Another Bedrock server owns LAN discovery." if discovery == "occupied"
+                      else "The disposable Bedrock guest is unavailable for LAN discovery.")
+            report_state("deferred", f"{reason} Running the verified local Switch case.")
+            selected, comparison = local, None
 
     if comparison:
         request_dir, request = comparison
