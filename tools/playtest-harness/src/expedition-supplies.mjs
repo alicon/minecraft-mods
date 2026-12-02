@@ -394,6 +394,9 @@ try {
     const campsite = [x, y, z].map(Math.floor);
     assert.ok(await forageExpeditionMeal(action, { nearbyCompanion: companion, minimum: 2 }),
       'The player did not collect the nearby field meals with Mushroom');
+    const homeward = await action('go_to', { pos: campsite, stopDistance: 0.5, maxTicks: 50 });
+    assert.ok(homeward?.arrived && await settleOnDryStep(action, campsite),
+      'The player did not return to the camp workbench after gathering the rations');
     assert.equal(await packFieldBed(action, craft, { bed: campsite }, companion), 'minecraft:white_bed');
     await reportStatus('field-bed-crafted');
     await awaitNativeProof('field-bed-clock', 'dusk', 'The spare-bed fixture did not confirm crafting and reach dusk');
