@@ -60,15 +60,17 @@ const POLAR_BEAR = 'minecraft:polar_bear';
 const POLAR_BEAR_CLEARANCE = 18;
 const GOLDEN_CARROT = 'minecraft:golden_carrot';
 const BREAD = 'minecraft:bread';
+const MELON_SLICE = 'minecraft:melon_slice';
 const SWEET_BERRIES = 'minecraft:sweet_berries';
 const RAW_FISH = ['minecraft:cod', 'minecraft:salmon'];
-const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, 'minecraft:apple', SWEET_BERRIES];
+const BACKUP_FOOD = [...Object.values(BACKUP_MEAT), ...RAW_FISH, 'minecraft:apple', SWEET_BERRIES, MELON_SLICE];
 const COOKED_FOOD = [
   'minecraft:cooked_mutton', 'minecraft:cooked_beef', 'minecraft:cooked_porkchop', 'minecraft:cooked_chicken',
   'minecraft:cooked_cod', 'minecraft:cooked_salmon', 'minecraft:cooked_rabbit',
 ];
 const PLAYER_FOOD = [
-  MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH, GOLDEN_CARROT, BREAD, SWEET_BERRIES,
+  MUTTON, ...Object.values(BACKUP_MEAT), ...COOKED_FOOD, 'minecraft:apple', ...RAW_FISH, GOLDEN_CARROT,
+  BREAD, SWEET_BERRIES, MELON_SLICE,
 ];
 // Feed Mushroom the portion the player does not use for their own recovery first.
 const DOG_FOOD = ['minecraft:rotten_flesh', ...PLAYER_FOOD];
@@ -1547,7 +1549,7 @@ export async function feedAdoptedDog(action, uuid, bed, attempts = 120, { inPlac
 }
 
 function forageAttempts() {
-  return { drops: new Set(), berries: new Set(), hunts: new Map(), swims: [], fenceUsed: false };
+  return { drops: new Set(), plants: new Set(), hunts: new Map(), swims: [], fenceUsed: false };
 }
 
 async function openForageFence(action, player, animal, reason, attempts) {
@@ -1586,33 +1588,37 @@ async function openForageFence(action, player, animal, reason, attempts) {
   return true;
 }
 
-async function forageBerries(action, player, visited, rejectedSteps, attempted, { stayNearby, keepCompanion }) {
+async function foragePlants(action, player, visited, rejectedSteps, attempted, { stayNearby, keepCompanion }) {
   if (player.dimension !== 'minecraft:overworld' || !safeCompanionWait(player)) return false;
   const here = feet(player);
   const volume = await action('get_blocks', { center: here, size: [25, 11, 25], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return false;
-  const bushes = volume.cells.filter(cell => cell.b === 'minecraft:sweet_berry_bush')
-    .map(({ x, y, z }) => ({
+  const plants = volume.cells.filter(({ b, x, y, z }) => b === 'minecraft:sweet_berry_bush'
+    || b === 'minecraft:melon' && (x !== here[0] || z !== here[2] || y !== here[1] - 1))
+    .map(({ x, y, z, b }) => ({
+      block: b,
       pos: [x, y, z], distance: Math.hypot(x + 0.5 - player.position.x, y - player.position.y, z + 0.5 - player.position.z),
     }))
     .filter(({ pos, distance }) => distance <= (stayNearby ? 4 : 12) && !attempted.has(String(pos)))
     .sort((a, b) => a.distance - b.distance);
-  const bush = bushes[0];
-  if (!bush) return false;
-  if (bush.distance > 4) {
+  const plant = plants[0];
+  if (!plant) return false;
+  if (plant.distance > 4) {
     visited.push(here);
-    if (await stepOut(action, player, visited, bush.pos, 'surface', rejectedSteps, undefined, undefined,
+    if (await stepOut(action, player, visited, plant.pos, 'surface', rejectedSteps, undefined, undefined,
       22, { volume })) return true;
-    attempted.add(String(bush.pos));
+    attempted.add(String(plant.pos));
     return false;
   }
-  attempted.add(String(bush.pos));
+  attempted.add(String(plant.pos));
   const canContinue = stayNearby ?? keepCompanion;
   if (canContinue && !await canContinue()) return false;
-  await action('look', { at: bush.pos });
+  await action('look', { at: plant.pos });
   const aimed = await action('observe');
-  if (!safeCompanionWait(aimed) || String(aimed.crosshair?.pos) !== String(bush.pos)) return false;
-  return (await action('interact_block', { pos: bush.pos }))?.success === true;
+  if (!safeCompanionWait(aimed) || String(aimed.crosshair?.pos) !== String(plant.pos)
+      || aimed.crosshair.block !== plant.block) return false;
+  if (plant.block === 'minecraft:melon') return (await action('break_block', { pos: plant.pos, maxTicks: 45 }))?.broken === true;
+  return (await action('interact_block', { pos: plant.pos }))?.success === true;
 }
 
 async function seekExpeditionFood(action, player, visited, rejectedSteps, attempts, toward, sighting,
@@ -1642,7 +1648,7 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
       Math.hypot(...position.map((axis, index) => axis - entity.pos[index])) < 5))
     .sort((a, b) => a.distance - b.distance + 2 * (Math.abs(heightGap(a)) - Math.abs(heightGap(b))))[0];
   let animal = reachableAnimal(nearby?.entities);
-  if (!animal && !looseMeal && await forageBerries(action, player, visited, rejectedSteps, attempts.berries,
+  if (!animal && !looseMeal && await foragePlants(action, player, visited, rejectedSteps, attempts.plants,
     { stayNearby, keepCompanion })) return;
   if (!stayNearby && !looseMeal && !animal && (sighting || visited.length % 4 === 0)) {
     const scouting = await action('get_entities', { radius: 64, max: 128 });
@@ -3385,6 +3391,15 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     const uphill = rise >= 2 && (nearby || belowDog);
     const ground = uphill ? 'uphill' : waypointIndex >= 0 || nearby ? 'elevation' : 'surface';
     visited.push(here);
+    const foothold = { anchor: target, rejectedClimbs, allowCeiling: true, protectedDog: dog?.pos };
+    // Arriving at flat waypoints can consume the entire budget below a ledge.
+    // Cut a supported step when this short loop has gained no height.
+    if (belowDog && !pacedApproach && !player.onFire && scoutingDetour(visited)
+        && visited.slice(-8).every(point => point[1] === here[1])
+        && await cutScoutingFoothold(action, player, foothold)) {
+      blocked = 0;
+      continue;
+    }
     const volume = await action('get_blocks', { center: here, size: [23, 15, 23], format: 'json' });
     let walked = volume && await stepOut(action, player, visited, target, ground, rejected, undefined, undefined,
       pacedApproach ? 12 : 90, { volume });
@@ -3396,7 +3411,7 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     // The foothold below the companion must stay intact while cutting a way up.
     const stopped = !walked && uphill && !pacedApproach ? await action('observe') : undefined;
     const cut = stopped?.inWorld && !stopped.dead && lastPosition[1] - Math.floor(stopped.position.y) >= 4
-      && await cutScoutingFoothold(action, stopped, { anchor: target, rejectedClimbs, allowCeiling: true });
+      && await cutScoutingFoothold(action, stopped, foothold);
     blocked = walked || cut ? 0 : blocked + 1;
     // Successful steps can still loop on the same bank without getting any closer.
     if ((blocked >= 2 || (walked && scoutingDetour(visited))) && dog

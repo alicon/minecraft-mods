@@ -4017,6 +4017,41 @@ test('a taiga forager gathers ripe berries without uprooting the bush', async ()
   assert.ok(harvested && collected);
 });
 
+test('a paired village forager harvests and picks up native melon slices', async () => {
+  const { forageExpeditionMeal } = await import('./expedition-home.mjs');
+  const melon = [2, 64, 0];
+  const slices = 'minecraft:melon_slice';
+  const dog = { uuid: 'original', health: 12, distance: 1, pos: [1.5, 64, 0.5] };
+  const drop = { id: 21, item: { id: slices }, distance: 2, pos: [2.5, 64, 0.5] };
+  const floor = [cell(0, 63, 0), cell(1, 63, 0), cell(2, 63, 0)];
+  let aimed;
+  let harvested = false;
+  let collected = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        return { inWorld: true, onGround: true, dimension: 'minecraft:overworld', health: 17, timeOfDay: 3000,
+          position: { x: 0.5, y: 64, z: 0.5 }, crosshair: aimed && { pos: aimed, block: 'minecraft:melon' } };
+      case 'get_inventory': return { slots: collected ? [{ id: slices, count: 3 }] : [] };
+      case 'get_entities': return { entities: harvested && !collected && !args.type ? [dog, drop] : [dog] };
+      case 'get_blocks': return { cells: harvested ? floor : [...floor, cell(...melon, 'melon')] };
+      case 'look': aimed = args.at; return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, melon);
+        assert.deepEqual(aimed, melon);
+        harvested = true;
+        return { broken: true };
+      case 'go_to':
+        if (args.entityId !== drop.id) return { arrived: false };
+        collected = true;
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await forageExpeditionMeal(action, { minimum: 2, companionUuid: dog.uuid }));
+  assert.ok(harvested && collected);
+});
+
 test('quarry provisions get another daylight search when the original Mushroom is safely nearby', async () => {
   const { stockQuarryProvisions } = await import('./expedition-home.mjs');
   const drop = { id: 12, item: { id: 'minecraft:beef' }, distance: 2, pos: [12, 64, 0] };
@@ -4897,6 +4932,39 @@ test('a regroup climb can cut dry headroom instead of taking the same staircase 
   };
   assert.equal(await regroupExpeditionCompanion(action, dog.uuid, dog.pos), dog);
   assert.deepEqual(broken, [[0, 63, 0], [1, 63, 0], [1, 62, 0]]);
+});
+
+test('regrouping cuts an ascent when flat steps keep circling below Mushroom', async () => {
+  const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
+  const dog = { uuid: 'original', pos: [0.5, 65, 0.5], health: 12, distance: 4.5 };
+  const pick = { id: 'minecraft:stone_pickaxe', slot: 0, count: 1, maxDamage: 131 };
+  const floor = [cell(0, 60, 0, 'stone'), cell(0, 60, -1, 'stone')];
+  const wall = [cell(1, 61, 0, 'stone'), cell(1, 62, 0, 'stone'), cell(1, 63, 0, 'stone')];
+  const broken = [];
+  let stance = [0, 61, 0];
+  let flatMoves = 0;
+  let aim;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20,
+        position: { x: stance[0] + 0.5, y: stance[1], z: stance[2] + 0.5 },
+        crosshair: aim && { pos: aim, block: 'minecraft:stone' } };
+      case 'get_entities': return { entities: [dog] };
+      case 'get_inventory': return { mainHand: pick, slots: [pick] };
+      case 'get_blocks': return { cells: [...floor, ...wall.filter(({ x, y, z }) =>
+        !broken.some(pos => String(pos) === String([x, y, z])))] };
+      case 'look': aim = args.at; return {};
+      case 'break_block': broken.push(args.pos); return { broken: true };
+      case 'go_to':
+        if (args.pos[1] === 61) flatMoves++;
+        stance = args.pos;
+        return { arrived: true, position: [stance[0] + 0.5, stance[1], stance[2] + 0.5] };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await regroupExpeditionCompanion(action, dog.uuid, dog.pos), dog);
+  assert.ok(flatMoves >= 7 && flatMoves < 15);
+  assert.deepEqual(broken, [[1, 63, 0], [1, 62, 0]]);
 });
 
 test('regrouping can take a long dry ascent that initially leads away from Mushroom', async () => {
