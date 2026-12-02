@@ -9,6 +9,7 @@ from unittest.mock import Mock, call, patch
 
 from PIL import Image, ImageDraw
 
+from lane_companion import check_feed
 from lane_lan import focused_causeway, starting_bank
 from lane_recovery import (
     RigBlocked, close_is_focused, expired_host, focused_previous_user, native_relaunch, resume_relaunch,
@@ -36,6 +37,23 @@ CONTROLLER = "Game controller required\nEach player requires a Pro Controller"
 
 
 class SwitchSupervisor(unittest.TestCase):
+    def test_new_gameplay_case_preempts_a_passing_recurring_check(self):
+        feed = {"id": "companion-feed", "kind": "companion"}
+        self.assertEqual(select_scenario([CAUSEWAY, feed], {"next": 0}, 100), (1, feed))
+
+    def test_passing_regression_cools_down_between_runs(self):
+        bridge = {**CAUSEWAY, "min_interval_seconds": 3600}
+        state = advance({}, 0, bridge, {"run": "a", "status": "passed", "reason": "Same dog crossed"}, 100)
+        self.assertIsNone(select_scenario([bridge], state, 3699))
+        self.assertEqual(select_scenario([bridge], state, 3700), (0, bridge))
+
+    def test_feed_requires_healing_and_one_consumed_piece(self):
+        before = {"maxHealth": 20, "dogHealth": 7, "food": 3, "sitting": True}
+        after = {**before, "dogHealth": 11, "food": 2}
+        check_feed(before, after)
+        with self.assertRaisesRegex(AssertionError, "one piece used"):
+            check_feed(before, {**after, "food": 1})
+
     def test_blocked_case_does_not_delay_the_next_disposable_case(self):
         failed = {"run": "a", "status": "blocked", "reason": "The LAN fixture is unavailable"}
         state = advance({}, 1, CAUSEWAY, failed, 100)

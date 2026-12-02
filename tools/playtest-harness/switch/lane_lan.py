@@ -95,8 +95,8 @@ def lan(runner, check_pause):
         ))
         proxy = stack.enter_context(service(config["proxy"], logs["lan-proxy"]))
         await_log(relay, logs["relay"], "Switch discovery relay ready", "Pi LAN relay", 8, check_pause)
-        await_log(server, logs["bds"], "MUSHROOM_CLIENT_IRON_PORTAL_WORLD_READY",
-                  "Bedrock Dedicated Server causeway", 48, check_pause)
+        await_log(server, logs["bds"], config.get("ready_marker", "MUSHROOM_CLIENT_IRON_PORTAL_WORLD_READY"),
+                  "Bedrock Dedicated Server", 48, check_pause)
         await_log(proxy, logs["lan-proxy"], "(Mushroom Switch Expedition QA (companion),",
                   "Mac LAN proxy advertisement", 28, check_pause)
         yield logs["bds"]
@@ -137,14 +137,15 @@ def select_causeway(runner, check_pause):
     raise Blocked("Could not verify focus on the disposable LAN companion listing")
 
 
-def companion_state(log, check_pause, after=-1):
+def companion_state(log, check_pause, after=-1, *, prefix="MUSHROOM_CLIENT_PORTAL_STATE "):
     # A newly joined retail client can reach its HUD while the disposable
     # fixture is still creating the two ticking areas and initial state.
     deadline = time.monotonic() + (24 if after < 0 else 6)
-    prefix = "MUSHROOM_CLIENT_PORTAL_STATE "
     while time.monotonic() < deadline:
         check_pause()
         for line in reversed(read_log(log).splitlines()):
+            if "MUSHROOM_SWITCH_COMPANION_SETUP_ERROR " in line:
+                raise Blocked(line.split("MUSHROOM_SWITCH_COMPANION_SETUP_ERROR ", 1)[1])
             if prefix in line:
                 state = json.loads(line.split(prefix, 1)[1])
                 if state["tick"] > after:
@@ -152,6 +153,18 @@ def companion_state(log, check_pause, after=-1):
                 break
         time.sleep(.14)
     raise Blocked("No fresh read-only server observation of the player and original companion")
+
+
+def join_companion_world(runner, check_pause):
+    select_causeway(runner, check_pause)
+    joined = runner.wait(lambda s: has_hud(s) or (contains(s, "Download Everything") and contains(s, "Join")),
+                         55, "the disposable LAN world HUD or its required pack prompt")
+    if has_hud(joined):
+        return joined
+    runner.record("qa-required-pack-prompt", joined)
+    check_pause()
+    runner.control.press("a", duration=.27)
+    return runner.wait(has_hud, 55, "the LAN HUD after the QA pack download")
 
 
 def assert_safe(state, dog):
@@ -220,14 +233,7 @@ def verify_causeway(runner, check_pause):
         addon_sha256=runner.args.lan["addon_sha256"],
     )
     with lan(runner, check_pause) as log:
-        select_causeway(runner, check_pause)
-        joined = runner.wait(lambda s: has_hud(s) or (contains(s, "Download Everything") and contains(s, "Join")),
-                             55, "the disposable LAN world HUD or its required pack prompt")
-        if not has_hud(joined):
-            runner.record("qa-required-pack-prompt", joined)
-            check_pause()
-            runner.control.press("a", duration=.27)
-            joined = runner.wait(has_hud, 55, "the LAN HUD after the QA pack download")
+        joined = join_companion_world(runner, check_pause)
         with leave_owned(runner):
             runner.record("companion-lan-hud", joined)
             def sample(after=-1):

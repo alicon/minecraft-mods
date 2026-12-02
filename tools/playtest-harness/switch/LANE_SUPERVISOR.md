@@ -6,6 +6,10 @@ The local scenario opens the named retail Switch QA copy, proves inventory and c
 
 ## Operation
 
+New companion scenarios run before repeated checks. Set `min_interval_seconds` to leave a passing check idle between runs. A failure still has its own bounded retry, with its outcome and evidence preserved. For the Switch, schedule lower-frequency controls and bridge regressions around short cases that deliberately start with an interesting Mushroom interaction already in reach.
+
+The companion scenarios reuse the reviewed candidate add-on and a fresh disposable LAN world. They exercise a feeding interaction and an empty-hand stay/follow interaction with retail controller input. The installed `companion-probe.js` is sourced from `scripts/fixtures/mushroom-bedrock-switch-companion.js`. It stages the player and dog once, then reports read-only observations. Each run records its variation seed. The feeding case varies injury severity, and the stay case varies how far the owner walks away. Product assertions check the original dog and the observed interaction result.
+
 The installed files and logs live in `~/Library/Application Support/MushroomQA/switch-supervisor`. The launch definition lives in `~/Library/LaunchAgents/com.alicon.mushroom-switch-supervisor.plist`. The LAN route uses the existing Lima guest, Pi discovery relay and Mac Bedrock proxy. A LAN failure backs off independently. If a verified expired host leaves the game unable to return to Worlds, the runner holds one controller connection through the USB handshake and native HOME recovery. It checks the focused Minecraft Close Software control, reopens Minecraft, and verifies the previous profile by its visible avatar before confirming the picker. The supervisor retains the last verified avatar for up to 15 minutes so an interrupted relaunch can resume at the native profile picker. It only continues testing at a verified Minecraft title or Worlds menu. When configured, `qa_account` also verifies the signed-in multiplayer name on the title after a relaunch.
 
 For an A/B causeway run, `causeway` copies the reviewed baseline template and `causeway-candidate` copies a separate candidate template. Both use the same native route and save checks. Set `lan.addon_sha256` to the digest of the package installed in the selected template so each receipt identifies its build.
@@ -18,3 +22,11 @@ Request manual use by creating the `paused` file in the supervisor directory. Wa
 - `rotation.json` holds `next` and each case's latest run, outcome, reason, failure count and next retry. Failed and blocked scenarios use a 30-second to 15-minute backoff. A passing result resets that scenario's backoff. Shared console failures use the separate `rig` entry with a one-minute retry and preserve both scenarios' backoff history. `failure_scope: "rig"` on a status or receipt identifies the shared retry.
 - The shared `switch-session.json` identifies the PID, run and latest console observation. It is valid only while the same PID holds `switch-input.lock` and the native observation remains fresh. Verified input extends active play for eight seconds while HDMI still shows the in-world state.
 - Each `switch-evidence/supervised-…` directory contains `report.json` and `lane-result.json`. A product assertion yields `failed`. A hardware, connection or world-selection failure yields `blocked` with the reason and a frame when available.
+
+
+The companion rotation also supports `companion-rescue`. This case takes the
+player and original injured Mushroom across a narrow ice shelf to recover
+dropped cooked supplies. The test stages the terrain and inventory, observes
+the companion from the server, and uses the retail Switch for feeding,
+steering, and collecting the supplies. The run records the supply pickup and
+the original dog's arrival. Its seed varies starting health and the spare tool.

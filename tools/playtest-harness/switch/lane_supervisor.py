@@ -13,12 +13,13 @@ import time
 from types import SimpleNamespace
 
 from lane_lan import verify_causeway
+from lane_companion import verify_companion
 from lane_recovery import RigBlocked
 from lane_scenarios import LaneSmoke, assert_idle, verify_local
 from realm_smoke import Blocked, preflight, screen_reader
 from switch_rig import Capture, Controller, rig_lock
 
-SCENARIOS = {"local": verify_local, "causeway": verify_causeway}
+SCENARIOS = {"local": verify_local, "causeway": verify_causeway, "companion": verify_companion}
 
 
 class OperatorHold(Blocked):
@@ -42,13 +43,21 @@ def read_json(path):
 
 def select_scenario(scenarios, state, now):
     start = state.get("next", 0) % len(scenarios)
+    outcomes = state.get("outcomes", {})
+    eligible = []
     for offset in range(len(scenarios)):
         index = (start + offset) % len(scenarios)
         scenario = scenarios[index]
-        saved = state.get("outcomes", {}).get(scenario["id"], {})
+        saved = outcomes.get(scenario["id"], {})
         if saved.get("retry_at", 0) <= now:
-            return index, scenario
-    return None
+            eligible.append((index, scenario))
+    for candidate in eligible:
+        if candidate[1].get("kind") == "companion" and not outcomes.get(candidate[1]["id"]):
+            return candidate
+    for candidate in eligible:
+        if candidate[1].get("kind") == "companion":
+            return candidate
+    return next(iter(eligible), None)
 
 
 def advance(state, index, scenario, report, now):
@@ -57,7 +66,8 @@ def advance(state, index, scenario, report, now):
     failures = 0 if report["status"] == "passed" else old.get("failures", 0) + 1
     # A blocked listing must not monopolize the rig. Each retry remains
     # eligible later, with a bounded delay after consecutive problems.
-    retry_at = now + min(900, 30 * (2 ** min(failures - 1, 5))) if failures else now
+    retry_at = now + (min(900, 30 * (2 ** min(failures - 1, 5))) if failures
+                      else scenario.get("min_interval_seconds", 0))
     outcomes[scenario["id"]] = {
         "run": report["run"], "status": report["status"], "reason": report["reason"],
         "failures": failures, "retry_at": retry_at,

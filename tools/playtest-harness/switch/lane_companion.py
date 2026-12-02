@@ -1,0 +1,177 @@
+"""Drive ordinary Mushroom interactions on the retail Switch."""
+
+import math
+import time
+
+from lane_lan import companion_state, join_companion_world, lan
+from lane_scenarios import gameplay_receipt, leave_owned
+from realm_smoke import Blocked
+
+
+def separation(first, second):
+    return math.dist(tuple(first[axis] for axis in ("x", "y", "z")),
+                     tuple(second[axis] for axis in ("x", "y", "z")))
+
+
+def check_feed(before, after):
+    expected = min(before["maxHealth"], before["dogHealth"] + 4)
+    if (after["dogHealth"] != expected or after["food"] != before["food"] - 1
+            or after["sitting"] != before["sitting"]):
+        raise AssertionError(
+            f"Feeding changed health {before['dogHealth']} to {after['dogHealth']} and beef "
+            f"{before['food']} to {after['food']}. Expected {expected} health, one piece used, and the same stay order."
+        )
+
+
+def aim_at_mushroom(runner, state, sample, check_pause):
+    for _ in range(16):
+        if state["aim"] == state["dog"]:
+            return state
+        check_pause()
+        us, dog = state["head"], state["dogPosition"]
+        dx, dz = dog["x"] - us["x"], dog["z"] - us["z"]
+        yaw = math.degrees(math.atan2(-dx, dz))
+        pitch = math.degrees(math.atan2(us["y"] - dog["y"] - .22, math.hypot(dx, dz)))
+        turn = (yaw - state["rotation"]["y"] + 180) % 360 - 180
+        tilt = pitch - state["rotation"]["x"]
+        if abs(turn) > abs(tilt):
+            direction, degrees = ("look-right" if turn > 0 else "look-left"), abs(turn)
+        else:
+            direction, degrees = ("look-down" if tilt > 0 else "look-up"), abs(tilt)
+        duration = max(.07, min(.45, degrees / 34))
+        runner.control.press(direction, duration=duration)
+        state = sample(state["tick"])
+    raise Blocked("The controller could not aim at the original Mushroom.")
+
+
+def use_on_mushroom(runner, before, sample, check_pause, effect):
+    before = aim_at_mushroom(runner, before, sample, check_pause)
+    check_pause()
+    runner.control.press("use", duration=.14)
+    latest = before
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        latest = sample(latest["tick"])
+        if latest["interactions"] > before["interactions"] and effect(latest):
+            break
+    if latest["interactions"] <= before["interactions"]:
+        raise Blocked("The server did not receive the controller Use on Mushroom.")
+    return latest
+
+
+def walk(runner, state, x, sample, check_pause):
+    for _ in range(12):
+        check_pause()
+        remaining = x - state["position"]["x"]
+        if abs(remaining) <= .38:
+            return state
+        runner.control.press("forward" if remaining > 0 else "back", duration=max(.11, min(.7, abs(remaining) / 4.5)))
+        time.sleep(.14)
+        state = sample(state["tick"])
+    raise Blocked("The controller did not reach the marked spot for checking Mushroom.")
+
+
+def escort_across_ice(runner, start, sample, check_pause):
+    state = start
+    goal = start["position"]["x"] - 9
+    for _ in range(18):
+        check_pause()
+        if state["position"]["y"] < start["position"]["y"] - 1:
+            raise Blocked("The player slipped off the ledge while steering.")
+        turn = (-90 - state["rotation"]["y"] + 180) % 360 - 180
+        lane_offset = state["position"]["z"] - start["position"]["z"]
+        if abs(turn) > 7:
+            runner.control.press("look-right" if turn > 0 else "look-left",
+                                 duration=max(.08, min(.4, abs(turn) / 34)))
+        elif abs(lane_offset) > .35:
+            runner.control.press("strafe-left" if lane_offset > 0 else "strafe-right", duration=.12)
+        elif not state["supplies"]:
+            runner.control.press("back" if state["position"]["x"] > goal else "forward", duration=.28)
+        else:
+            break
+        state = sample(state["tick"])
+    if not state["supplies"]:
+        raise Blocked("The player did not reach the lost supplies on the safe end of the ledge.")
+
+    deadline = time.monotonic() + 14
+    while time.monotonic() < deadline:
+        if state["dogHealth"] < start["dogHealth"] or state["dogPosition"]["y"] < start["dogPosition"]["y"] - 1:
+            raise AssertionError("Mushroom was hurt or slipped off the ledge during the rescue.")
+        if separation(state["dogPosition"], state["position"]) < 4.5:
+            runner.report["arrival"] = state
+            gameplay_receipt(runner, "mushroom-and-supplies-across-ice", runner.gameplay_screen())
+            return "The original Mushroom healed and reached the far end of the icy ledge with the recovered supplies."
+        state = sample(state["tick"])
+    raise AssertionError("The original Mushroom did not reach the player after the supplies were recovered.")
+
+
+def verify_stay(runner, start, sample, check_pause):
+    if start["sitting"] or start["held"] is not None:
+        raise Blocked("The stay fixture did not start with a following dog and an empty hand.")
+    seated = use_on_mushroom(runner, start, sample, check_pause, lambda s: s["sitting"])
+    if not seated["sitting"]:
+        raise AssertionError("An empty-hand Use reached Mushroom but he did not sit.")
+    runner.report["seated"] = seated
+    gameplay_receipt(runner, "mushroom-sits", runner.gameplay_screen())
+    home = start["position"]["x"]
+    away = home - (5.25 + start["seed"] % 3)
+    left = walk(runner, seated, away, sample, check_pause)
+    until_tick = left["tick"] + 35
+    while left["tick"] < until_tick:
+        if not left["sitting"] or separation(left["dogPosition"], seated["dogPosition"]) > .7:
+            raise AssertionError("Mushroom left his sit spot while the owner was still nearby.")
+        left = sample(left["tick"])
+    runner.report["stayed"] = left
+    gameplay_receipt(runner, "mushroom-stays-while-owner-leaves", runner.gameplay_screen())
+    back = walk(runner, left, home, sample, check_pause)
+    released = use_on_mushroom(runner, back, sample, check_pause, lambda s: not s["sitting"])
+    if released["sitting"]:
+        raise AssertionError("The second empty-hand Use reached Mushroom but he did not stand.")
+    left = walk(runner, released, away, sample, check_pause)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if (not left["sitting"] and separation(left["dogPosition"], left["position"]) <= 4.5
+                and separation(left["dogPosition"], seated["dogPosition"]) >= 2.5):
+            runner.report["followed"] = left
+            gameplay_receipt(runner, "original-mushroom-follows-again", runner.gameplay_screen())
+            return "Mushroom stayed while the player walked away, then followed again after an empty-hand cue."
+        left = sample(left["tick"])
+    raise AssertionError("Mushroom stood after the cue but did not follow the owner.")
+
+
+def verify_companion(runner, check_pause):
+    case = runner.args.companion_case
+    runner.report.update(companion_case=case, server_version=runner.args.lan["server_version"],
+                         addon_sha256=runner.args.lan["addon_sha256"])
+    with lan(runner, check_pause) as log:
+        join_companion_world(runner, check_pause)
+        with leave_owned(runner):
+            start = companion_state(log, check_pause, prefix="MUSHROOM_SWITCH_COMPANION_STATE ")
+            if start["scenario"] != case or not start["dog"] or start["dogHealth"] <= 0:
+                raise Blocked("The disposable world did not stage the requested companion case.")
+
+            def sample(after):
+                state = companion_state(log, check_pause, after, prefix="MUSHROOM_SWITCH_COMPANION_STATE ")
+                if state["dog"] != start["dog"] or state["owner"] != start["owner"] or state["dogHealth"] <= 0:
+                    raise AssertionError("The original living companion was lost during the case.")
+                return state
+
+            runner.report.update(original_dog=start["dog"], variation_seed=start["seed"], before=start)
+            if case in {"feed", "rescue"}:
+                if start["food"] != (2 if case == "rescue" else 3) or not 0 < start["dogHealth"] <= start["maxHealth"] - 4:
+                    raise Blocked("The feeding fixture did not stage an injured dog and the required beef.")
+                after = use_on_mushroom(runner, start, sample, check_pause,
+                                        lambda s: s["food"] != start["food"] and s["dogHealth"] > start["dogHealth"])
+                runner.report["after"] = after
+                runner.report["qa_check"] = "companion-feed.one-meal-heals-original-dog"
+                check_feed(start, after)
+                gameplay_receipt(runner, "mushroom-healed-after-feeding", runner.gameplay_screen())
+                if case == "rescue":
+                    result = escort_across_ice(runner, after, sample, check_pause)
+                else:
+                    result = f"Mushroom healed from {start['dogHealth']} to {after['dogHealth']} HP after eating one piece of beef."
+            else:
+                result = verify_stay(runner, start, sample, check_pause)
+    if not runner.report["server_stop_verified"]:
+        raise Blocked("The disposable Bedrock server did not confirm its clean shutdown.")
+    return result

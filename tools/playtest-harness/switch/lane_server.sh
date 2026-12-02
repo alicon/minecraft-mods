@@ -2,14 +2,19 @@
 set -euo pipefail
 
 run=${SSH_ORIGINAL_COMMAND:-${1:-}}
-run_pattern='^supervised-causeway(-candidate)?-[0-9]{8}T[0-9]{12}Z$'
+run_pattern='^supervised-(causeway(-candidate)?|companion-(feed|stay|rescue))-[0-9]{8}T[0-9]{12}Z$'
 if [[ ! $run =~ $run_pattern ]]; then
     echo 'Expected a generated disposable causeway run ID.' >&2
     exit 2
 fi
 root="$HOME/.local/share/MushroomQA/switch-lane"
 template="$root/causeway-template"
-if [[ $run == supervised-causeway-candidate-* ]]; then
+case_id=""
+if [[ $run == supervised-companion-* ]]; then
+    case_id=${run#supervised-companion-}
+    case_id=${case_id%%-*}
+    template="$root/causeway-candidate-template"
+elif [[ $run == supervised-causeway-candidate-* ]]; then
     template="$root/causeway-candidate-template"
 fi
 if [[ ! -e "$template/worlds" ]]; then
@@ -38,6 +43,13 @@ mkdir "$directory"
 touch "$directory/.lane-copy"
 cp -a "$template/." "$directory/"
 cd "$directory"
+if [[ -n $case_id ]]; then
+    seed=${run: -5:4}
+    {
+        printf 'const SWITCH_COMPANION_CASE = "%s";\nconst SWITCH_COMPANION_SEED = %d;\n' "$case_id" "$((10#$seed))"
+        cat "$root/companion-probe.js"
+    } > behavior_packs/bedrock_smoke_test/scripts/probe.js
+fi
 exec timeout --signal=TERM --kill-after=12s 275s /usr/bin/qemu-x86_64-static \
     /usr/x86_64-linux-gnu/lib/ld-linux-x86-64.so.2 \
     --library-path /usr/x86_64-linux-gnu/lib ./bedrock_server
