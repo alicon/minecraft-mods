@@ -2,6 +2,7 @@
 """Run a pinned two-client Java guest rejoin assignment under the QA application."""
 
 import argparse
+from contextlib import ExitStack
 import fcntl
 import hashlib
 import os
@@ -54,14 +55,14 @@ def log_text(path):
         return ''
 
 
-def start_client(checkout, log, env, lease, owner=False):
+def start_client(checkout, log, env, leases, owner=False):
     command = ['./gradlew', '--no-daemon', '--offline', '--max-workers=2', TASK, f'-Ptarget_minecraft_version={VERSION}',
                '-Pclient_game_tests']
     if owner:
         command.append('-Pyorkie_daycare_owner_test')
     with log.open('xb') as out:
         return subprocess.Popen(command, cwd=checkout, env=env, stdout=out, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, start_new_session=True, pass_fds=(lease.fileno(),))
+                                stdin=subprocess.DEVNULL, start_new_session=True, pass_fds=tuple(lease.fileno() for lease in leases))
 
 
 def terminate(process):
@@ -78,7 +79,7 @@ def terminate(process):
         process.wait(timeout=8)
 
 
-def run_clients(root, config, lease):
+def run_clients(root, config, leases):
     env = dict(os.environ, JAVA_HOME=config['java_home'], MUSHROOM_DAYCARE_ACTIVE_OWNER='1',
                MUSHROOM_DAYCARE_GUEST_REJOIN='1', MUSHROOM_DAYCARE_SOAK_SECONDS='0')
     # Two rendered clients and the integrated dedicated server share the host
@@ -98,11 +99,11 @@ def run_clients(root, config, lease):
     try:
         ready_signal = root / 'server-ready'
         env['MUSHROOM_DAYCARE_SERVER_READY'] = str(ready_signal)
-        owner = start_client(config['owner_checkout'], owner_log, env, lease, owner=True)
+        owner = start_client(config['owner_checkout'], owner_log, env, leases, owner=True)
         children.append(owner)
         if not ready(owner, owner_log, OWNER_READY):
             return 'blocked', 'The owner client did not become ready to join the disposable server.', {}
-        guest = start_client(config['guest_checkout'], guest_log, env, lease)
+        guest = start_client(config['guest_checkout'], guest_log, env, leases)
         children.append(guest)
         if not ready(guest, guest_log, READY, peer=owner):
             return 'blocked', 'The owner or guest stopped before the disposable server was ready.', {
@@ -126,6 +127,10 @@ def run_clients(root, config, lease):
                 or 'Daycare owner did not send native ready input' in guest_output):
             return 'blocked', 'The owner client did not join and send its native ready input in time.', {
                 'failure_kind': 'fixture setup',
+            }
+        if 'server will forcibly shutdown' in guest_output:
+            return 'blocked', 'The Java server watchdog interrupted the native fixture.', {
+                'failure_kind': 'server runtime',
             }
         if 'AssertionError' in guest_output:
             return 'failed', 'The guest fixture reported a native daycare assertion failure.', {
@@ -179,7 +184,9 @@ def tick(home):
     def status(state, reason):
         write_json(root / 'status.json', {'state': state, 'reason': reason, 'observed': time.time()})
 
-    with (root / 'runner.lock').open('a') as lease:
+    with ExitStack() as resources:
+        lease = resources.enter_context((root / 'runner.lock').open('a'))
+        leases = [lease]
         try:
             fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -207,6 +214,15 @@ def tick(home):
                 or not all(pinned_workspace(path, revision) for path in (guest, owner))):
             status('blocked', 'The two pinned client checkouts or JDK are unavailable to the application.')
             return
+        retail = home / 'mac-bedrock'
+        if retail.is_dir():
+            retail_lease = resources.enter_context((retail / 'runner.lock').open('a'))
+            try:
+                fcntl.flock(retail_lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                status('deferred', 'The retail Bedrock runner is using the Mac for a native test.')
+                return
+            leases.append(retail_lease)
         attempt = mission.claim_attempt(home, PLATFORM, {CASE: RUNTIME_SECONDS + 30},
                                         lambda _: 'daycare-' + uuid.uuid4().hex, time.time())
         if not attempt:
@@ -217,7 +233,7 @@ def tick(home):
         directory.mkdir(mode=0o700)
         started = time.monotonic()
         started_at = time.time()
-        status_name, reason, proof = run_clients(directory, config, lease)
+        status_name, reason, proof = run_clients(directory, config, leases)
         write_json(directory / 'receipt.json', {
             **attempt, **proof, 'status': status_name, 'reason': reason, 'disposable': True,
             'revision': revision, 'client_version': VERSION, 'platform': PLATFORM,

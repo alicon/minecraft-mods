@@ -65,6 +65,11 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 		settings.setProperty("server-ip", "127.0.0.1");
 		settings.setProperty("server-port", Integer.toString(SERVER_PORT));
 		settings.setProperty("max-players", "2");
+		if ("1".equals(System.getenv("MUSHROOM_DAYCARE_GUEST_REJOIN"))) {
+			// The borrowed-dog test stays in a small spawn arena.
+			settings.setProperty("view-distance", "4");
+			settings.setProperty("simulation-distance", "4");
+		}
 		settings.setProperty("motd", "Mushroom Daycare Client GameTest");
 		try (var server = context.worldBuilder().createServer(settings); var connection = server.connect()) {
 			connection.getClientWorld().waitForChunksRender();
