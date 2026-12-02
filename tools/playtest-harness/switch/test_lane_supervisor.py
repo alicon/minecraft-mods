@@ -12,7 +12,8 @@ from unittest.mock import Mock, call, patch
 from PIL import Image, ImageDraw
 
 from lane_companion import aim_at_mushroom, check_feed, mushroom_angles, use_on_mushroom, verify_companion, verify_stay, walk
-from lane_lan import ServiceNotReady, advertised_proxy, focused_causeway, join_companion_world, starting_bank
+from lane_lan import (ServiceNotReady, StalledLanJoin, advertised_proxy, focused_causeway, join_companion_world,
+                      joined_lan, starting_bank)
 from lane_recovery import (
     RigBlocked, close_is_focused, dismiss_eshop_unavailable, expired_host, focused_previous_user,
     native_relaunch, resume_relaunch, select_previous_profile,
@@ -574,6 +575,46 @@ class SwitchSupervisor(unittest.TestCase):
         self.assertEqual(select.call_count, 2)
         runner.record.assert_called_once_with("disposable-lan-returned-to-worlds", MENU)
 
+    @patch("lane_lan.read_log", side_effect=["", "Player connected: QA account"])
+    @patch("lane_lan.select_causeway")
+    def test_confirmed_lan_connection_stuck_on_loading_requests_a_fresh_server(self, select, _log):
+        runner = Mock(directory=Path("disposable-evidence"))
+        runner.wait.side_effect = ScreenTimeout("LAN HUD", "MINECHNE\nLoading...\nSurvive")
+        runner.worlds_screen.return_value = False
+        with self.assertRaises(StalledLanJoin):
+            join_companion_world(runner, Mock(), Path("bds.log"))
+        select.assert_called_once()
+
+    def test_stalled_join_closes_the_disposable_server_before_copying_the_same_seed(self):
+        events = []
+
+        @contextmanager
+        def disposable(runner, _check_pause, *, server_run):
+            log = runner.directory / "bds.log"
+            log.write_text(f"server {server_run}")
+            events.append(("start", server_run))
+            try:
+                yield log
+            finally:
+                events.append(("stop", server_run))
+                runner.report["server_stop_verified"] = True
+
+        with tempfile.TemporaryDirectory() as folder:
+            original = "supervised-companion-feed-20261202T184256875416Z"
+            directory = Path(folder) / original
+            directory.mkdir()
+            runner = Mock(directory=directory, report={})
+            with patch("lane_lan.lan", side_effect=disposable), patch(
+                    "lane_lan.join_companion_world", side_effect=[StalledLanJoin("Loading"), "hud"]):
+                with joined_lan(runner, Mock()) as (log, hud):
+                    replacement = runner.report["lan_join_replacement"]
+                    self.assertRegex(replacement, r"^supervised-companion-feed-\d{8}T\d{12}Z-s5416$")
+                    self.assertEqual(events, [("start", original), ("stop", original), ("start", replacement)])
+                    self.assertEqual(hud, "hud")
+                    self.assertEqual(log.read_text(), f"server {replacement}")
+                    self.assertEqual((directory / "first-join-bds.log").read_text(), f"server {original}")
+                self.assertEqual(events[-1], ("stop", replacement))
+
     def test_proxy_reopens_once_and_keeps_the_first_attempt_log(self):
         entries = []
 
@@ -954,13 +995,13 @@ for item in sys.stdin:
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(expected, result.stderr)
 
-    @patch("lane_companion.join_companion_world", side_effect=Blocked("Stop before driving the client"))
-    @patch("lane_companion.lan")
-    def test_rescue_timing_release_uses_only_its_verified_guest_fixture(self, lan, _join):
+    @patch("lane_companion.leave_owned", side_effect=Blocked("Stop before driving the client"))
+    @patch("lane_companion.joined_lan")
+    def test_rescue_timing_release_uses_only_its_verified_guest_fixture(self, lan, _leave):
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / "bds.log"
             log.write_text("MUSHROOM_SWITCH_COMPANION_PROBE_SHA256 " + "a" * 64 + "\n")
-            lan.return_value.__enter__.return_value = log
+            lan.return_value.__enter__.return_value = (log, "hud")
             for expected, ticks in (("a" * 64, 30), ("b" * 64, 0)):
                 with self.subTest(expected=expected):
                     args = Mock(companion_case="rescue", rescue_settle_ticks=30, rescue_release="verified",

@@ -3,7 +3,7 @@
 import math
 import time
 
-from lane_lan import companion_probe_digest, companion_state, join_companion_world, lan
+from lane_lan import companion_probe_digest, companion_state, joined_lan
 from lane_scenarios import gameplay_receipt, leave_owned
 from lane_trial import RESCUE_TIMEOUT
 from realm_smoke import Blocked
@@ -311,14 +311,13 @@ def verify_companion(runner, check_pause):
         release = getattr(runner.args, "rescue_release", None)
         if release:
             runner.report["rescue_release"] = release
-    with lan(runner, check_pause) as log:
+    with joined_lan(runner, check_pause) as (log, _):
         probe = companion_probe_digest(log)
         if probe:
             runner.report["fixture_probe_sha256"] = probe
         if case == "rescue" and release and (not probe or probe != getattr(runner.args, "rescue_probe_sha256", None)):
             runner.args.rescue_settle_ticks = runner.report["rescue_settle_ticks"] = 0
             runner.report.pop("rescue_release")
-        join_companion_world(runner, check_pause, log)
         with leave_owned(runner):
             start = companion_state(log, check_pause, prefix="MUSHROOM_SWITCH_COMPANION_STATE ")
             if start["scenario"] != case or not start["dog"] or start["dogHealth"] <= 0:

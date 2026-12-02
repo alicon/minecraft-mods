@@ -19,6 +19,9 @@ The retail LAN lane uses UDP 7551 for NetherNet discovery in its Lima guest. If 
 If the client returns to Worlds before entering the disposable LAN world, the
 runner tries the verified listing once more. A fresh server disconnect and a
 confirmed Worlds screen can trigger that retry before the full join timeout.
+If a verified server accepts the Switch but Minecraft stays on Loading, the
+runner saves the first logs, stops the disposable server and retries once on a
+fresh copy with the original test seed after a clean shutdown.
 
 Request manual use by creating the `paused` file in the supervisor directory. Wait until `status.json` reports `held` and no process holds the sibling `switch-input.lock`. Remove `paused` to resume. Other QA drivers may claim the shared `switch-input.lock` directly. The supervisor defers without consuming a retry when another driver holds it.
 

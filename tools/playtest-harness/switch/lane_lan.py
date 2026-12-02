@@ -1,6 +1,7 @@
 """Exercise a disposable copy of the causeway on Bedrock Dedicated Server/LAN."""
 
 from contextlib import ExitStack, contextmanager, suppress
+from datetime import datetime, timezone
 import json
 import re
 import shutil
@@ -9,7 +10,7 @@ import time
 
 from lane_scenarios import assert_idle, gameplay_receipt, leave_owned
 from local_smoke import WORLD_ROW_SEARCH, focused_world_crop, play_tabs
-from realm_smoke import Blocked, ScreenTimeout, contains, has_hud, is_title, nethernet_disconnect
+from realm_smoke import Blocked, ScreenTimeout, classify_screen, contains, has_hud, is_title, nethernet_disconnect
 
 
 # Leave more than the native four-block follow start distance beyond the
@@ -76,6 +77,10 @@ class ServiceNotReady(Blocked):
     """A LAN service exited or missed its readiness marker."""
 
 
+class StalledLanJoin(Blocked):
+    """The verified LAN server accepted a client that stayed on Loading."""
+
+
 def await_log(process, log, marker, description, seconds, check_pause):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -113,7 +118,7 @@ def advertised_proxy(command, log, first_attempt, check_pause):
 
 
 @contextmanager
-def lan(runner, check_pause):
+def lan(runner, check_pause, *, server_run=None):
     config = runner.args.lan
     logs = {name: runner.directory / f"{name}.log" for name in ("bds", "relay", "lan-proxy")}
 
@@ -123,7 +128,7 @@ def lan(runner, check_pause):
     with ExitStack() as stack:
         stack.callback(record_stop)
         server = stack.enter_context(service(
-            [*ssh(config["server"]), runner.directory.name], logs["bds"], stop_command=b"stop\n",
+            [*ssh(config["server"]), server_run or runner.directory.name], logs["bds"], stop_command=b"stop\n",
         ))
         relay_ssh = ssh(config["relay"])
         relay = stack.enter_context(service(
@@ -165,6 +170,8 @@ def select_causeway(runner, check_pause, *, retry=False, join_progressed=None):
                                25, "the tabs after Play")
         runner.select_worlds_tab(response, check_pause)
     suffix = "-retry" if retry else ""
+    if (runner.directory / f"lan-navigation{suffix}").exists():
+        suffix += "-second-server"
     crop = runner.directory / f"focused-lan-row{suffix}.jpg"
     navigation = runner.directory / f"lan-navigation{suffix}"
     navigation.mkdir()
@@ -220,9 +227,14 @@ def join_companion_world(runner, check_pause, log=None):
         try:
             return runner.wait(predicate, 55, description)
         except ScreenTimeout as error:
-            if not runner.worlds_screen(error.screen) or latest_connection_event() == "connected":
-                raise
-            return error.screen
+            if latest_connection_event() == "connected":
+                if (classify_screen(error.screen) == "joining"
+                        or contains(error.screen, "Loading...") and contains(error.screen, "Survive")):
+                    runner.record("disposable-lan-connected-still-loading", error.screen)
+                    raise StalledLanJoin("The disposable LAN server accepted the Switch, but the client stayed on Loading.") from error
+            elif runner.worlds_screen(error.screen):
+                return error.screen
+            raise
 
     for retry in (False, True):
         before_join = len(connection_events())
@@ -240,6 +252,42 @@ def join_companion_world(runner, check_pause, log=None):
                       else "disposable-lan-returned-to-worlds", joined)
         check_pause()
     raise Blocked("The client disconnected before gameplay on both verified disposable LAN joins.")
+
+
+def replacement_server_run(run):
+    match = re.fullmatch(r"(supervised-(?:causeway(?:-candidate)?|companion-(?:feed|stay|rescue)))-"
+                         r"(\d{8}T\d{12}Z)(?:-s(\d{1,9}))?", run)
+    if not match:
+        raise Blocked("Could not name a new disposable server for this LAN retry.")
+    scenario, stamp, seed = match.groups()
+    if scenario.startswith("supervised-companion-") and seed is None:
+        seed = stamp[-5:-1]
+    new_stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    return f"{scenario}-{new_stamp}" + (f"-s{seed}" if seed is not None else "")
+
+
+@contextmanager
+def joined_lan(runner, check_pause):
+    server_run = runner.directory.name
+    for attempt in range(2):
+        with lan(runner, check_pause, server_run=server_run) as log:
+            try:
+                joined = join_companion_world(runner, check_pause, log)
+            except StalledLanJoin:
+                if attempt:
+                    raise
+            else:
+                yield log, joined
+                return
+        check_pause()
+        if runner.report.get("server_stop_verified") is not True:
+            raise Blocked("The stalled disposable LAN server did not confirm a clean shutdown.")
+        for name in ("bds", "relay", "lan-proxy", "lan-proxy-attempt-1"):
+            log = runner.directory / f"{name}.log"
+            if log.exists():
+                log.rename(log.with_name(f"first-join-{log.name}"))
+        server_run = replacement_server_run(server_run)
+        runner.report["lan_join_replacement"] = server_run
 
 
 def assert_safe(state, dog):
@@ -307,8 +355,7 @@ def verify_causeway(runner, check_pause):
         movement_checks=[], direction_outcomes=[], server_version=runner.args.lan["server_version"],
         addon_sha256=runner.args.lan["addon_sha256"],
     )
-    with lan(runner, check_pause) as log:
-        joined = join_companion_world(runner, check_pause, log)
+    with joined_lan(runner, check_pause) as (log, joined):
         with leave_owned(runner):
             runner.record("companion-lan-hud", joined)
             def sample(after=-1):
