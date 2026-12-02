@@ -89,6 +89,8 @@ the requested scenarios, and launches a fresh disposable save for each run.
 Each task uses its own Gradle user home and LWJGL extraction directory so
 concurrent clients have independent build and native runtime files. The task
 retains scenario evidence and removes both generated caches after a normal exit.
+The Windows side workers use a shared launch schedule to space new client
+starts while each owns its assigned slot and continues its own scenario.
 Its per-task status and history record the current scenario, the seed, and
 the native result. `pool-state.json` reports assigned side quest slots and
 the subset currently in a ready client. A worker starting the next scenario

@@ -32,6 +32,8 @@ $bridge = Join-Path $qa 'mc-agent-mcp-3285f04-sleep-dev.jar'
 $statusPath = Join-Path $PSScriptRoot 'side-quest-status.json'
 $historyPath = Join-Path $PSScriptRoot 'side-quest-history.jsonl'
 $stopPath = Join-Path $PSScriptRoot 'stop-side-quests'
+$startupSchedule = Join-Path $qa 'side-quest-startup-schedule'
+$startupSpacing = 18
 $failures = 0
 $passed = 0
 $iteration = 0
@@ -43,12 +45,40 @@ function Publish-SideQuestStatus($state) {
         at = [DateTime]::UtcNow.ToString('o'); state = $state; stage = $stage; seed = $seed
         port = $port; iteration = $iteration; passed = $passed; failures = $failures
         last_result = $lastResult; gradle_cache = 'private'; native_cache = 'private'
-        revision = $revision; playlist = $stages
+        revision = $revision; playlist = $stages; startup_spacing_seconds = $startupSpacing
     }
     $temp = "$statusPath.pending"
     [IO.File]::WriteAllText($temp, ($receipt | ConvertTo-Json -Depth 4 -Compress))
     if ([IO.File]::Exists($statusPath)) { [IO.File]::Replace($temp, $statusPath, [NullString]::Value) }
     else { [IO.File]::Move($temp, $statusPath) }
+}
+
+function Wait-SideQuestStartup {
+    $deadline = [DateTime]::UtcNow.AddMinutes(2)
+    while (!(Test-Path -LiteralPath $stopPath) -and [DateTime]::UtcNow -lt $deadline) {
+        $schedule = $null
+        try { $schedule = [IO.File]::Open($startupSchedule, 'OpenOrCreate', 'ReadWrite', 'None') }
+        catch [IO.IOException] { }
+        if ($schedule) {
+            try {
+                $now = [DateTime]::UtcNow.Ticks
+                $next = 0L
+                if ($schedule.Length -eq 8) {
+                    $bytes = New-Object byte[] 8
+                    if ($schedule.Read($bytes, 0, 8) -eq 8) { $next = [BitConverter]::ToInt64($bytes, 0) }
+                }
+                if ($now -ge $next) {
+                    $schedule.Position = 0
+                    $bytes = [BitConverter]::GetBytes([long]($now + $startupSpacing * [TimeSpan]::TicksPerSecond))
+                    $schedule.Write($bytes, 0, $bytes.Length)
+                    $schedule.SetLength(8)
+                    return $true
+                }
+            } finally { $schedule.Dispose() }
+        }
+        Start-Sleep -Seconds 1
+    }
+    return $false
 }
 
 function Get-CurrentSideQuestReport($started) {
@@ -62,6 +92,10 @@ $until = [DateTime]::UtcNow.AddHours(11)
 $child = $null
 try {
     while ([DateTime]::UtcNow -lt $until -and !(Test-Path -LiteralPath $stopPath)) {
+        if (!(Wait-SideQuestStartup)) {
+            if (Test-Path -LiteralPath $stopPath) { break }
+            throw 'Could not reserve a staggered Windows side quest startup.'
+        }
         $iteration += 1
         if (($iteration - 1) % $stages.Count -eq 0) { $order = @($stages | Sort-Object { $random.Next() }) }
         $stage = $order[($iteration - 1) % $order.Count]
