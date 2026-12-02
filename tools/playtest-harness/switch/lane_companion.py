@@ -201,7 +201,7 @@ def walk(runner, state, x, origin, sample, check_pause):
 
 def escort_across_ice(runner, start, sample, check_pause):
     state = start
-    goal = start["position"]["x"] - 9
+    origin = start["position"]
     # Feeding can leave the camera pointed almost 180 degrees away from the ledge.
     for turns_remaining in range(12, -1, -1):
         check_pause()
@@ -215,18 +215,31 @@ def escort_across_ice(runner, start, sample, check_pause):
 
     for _ in range(18):
         check_pause()
-        if state["position"]["y"] < start["position"]["y"] - 1:
+        position = state["position"]
+        if position["y"] < origin["y"] - 1:
             raise Blocked("The player slipped off the ledge while steering.")
+        if state["supplies"]:
+            break
         turn = east_turn(state)
-        lane_offset = state["position"]["z"] - start["position"]["z"]
+        goal_x = origin["x"] - 9
+        goal_z = origin["z"]
+        drop = state.get("suppliesPosition")
+        tracking = drop is not None and position["x"] <= origin["x"] - 2.5 and abs(drop["y"] - origin["y"]) < .6
+        if tracking:
+            # Item momentum can put the drop over the edge. Approach it from
+            # the inside of the three-block-wide ledge after leaving the pen.
+            goal_x = max(goal_x, min(origin["x"] - 4, drop["x"]))
+            goal_z = max(goal_z - .85, min(goal_z + .85, drop["z"]))
+        lateral = goal_z - position["z"]
+        remaining = goal_x - position["x"]
         if abs(turn) > 7:
             turn_horizontally(runner, turn)
-        elif abs(lane_offset) > .35:
-            runner.control.press("strafe-left" if lane_offset > 0 else "strafe-right", duration=.12)
-        elif not state["supplies"]:
-            runner.control.press("back" if state["position"]["x"] > goal else "forward", duration=.28)
-        else:
-            break
+        elif abs(lateral) > (.15 if tracking else .35):
+            duration = max(.065, min(.14, abs(lateral) / 4.5)) if tracking else .12
+            runner.control.press("strafe-right" if lateral > 0 else "strafe-left", duration=duration)
+        elif not tracking or abs(remaining) > .3:
+            duration = max(.07, min(.28, abs(remaining) / 4.5)) if tracking else .28
+            runner.control.press("back" if remaining < 0 else "forward", duration=duration)
         state = sample(state["tick"])
     settle_ticks = getattr(runner.args, "rescue_settle_ticks", 0)
     until = state["tick"] + settle_ticks

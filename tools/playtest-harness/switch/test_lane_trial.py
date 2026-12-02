@@ -224,6 +224,32 @@ class SwitchComparisonTest(unittest.TestCase):
                 walking = sum(c.args[0] == 'back' for c in runner.control.press.call_args_list)
                 self.assertLessEqual(walking, 18)
 
+    def test_rescue_approaches_the_observed_drop_without_crossing_the_edge(self):
+        position = {'x': 15.5, 'y': 105, 'z': 268.5}
+        drop = {'x': 8.58678, 'y': 105, 'z': 270.03967}
+        start = {'tick': 8766, 'position': position.copy(), 'rotation': {'y': -90},
+                 'supplies': False, 'suppliesPosition': drop, 'dogHealth': 10,
+                 'dogPosition': {'x': 10.5, 'y': 105, 'z': 268.5}}
+        runner = Mock(args=SimpleNamespace(rescue_settle_ticks=0), report={})
+
+        def press(action, *, duration):
+            axis, direction = {'back': ('x', -1), 'forward': ('x', 1),
+                               'strafe-left': ('z', -1), 'strafe-right': ('z', 1)}[action]
+            if axis == 'z':
+                self.assertLessEqual(position['x'], 13.0)
+            position[axis] += direction * duration * 4.5
+            self.assertLessEqual(abs(position['z'] - start['position']['z']), 1.1)
+
+        def sample(after):
+            near_drop = abs(position['x'] - drop['x']) <= .4 and abs(position['z'] - drop['z']) <= .85
+            return {**start, 'tick': after + 5, 'position': position.copy(), 'supplies': near_drop}
+
+        runner.control.press.side_effect = press
+        with patch('lane_companion.gameplay_receipt'):
+            escort_across_ice(runner, start, sample, Mock())
+        self.assertTrue(runner.report['supplies_recovered']['supplies'])
+        self.assertIn('strafe-right', [c.args[0] for c in runner.control.press.call_args_list])
+
     @patch('lane_companion.time.monotonic', side_effect=[0, 1, 15])
     def test_rescue_follow_timeout_preserves_verified_supply_pickup_and_movement(self, _clock):
         start = {'tick': 9041, 'position': {'x': 15.5, 'y': 105, 'z': 268.5}, 'rotation': {'y': -90},
