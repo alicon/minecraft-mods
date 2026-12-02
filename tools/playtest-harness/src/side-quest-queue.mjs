@@ -45,10 +45,10 @@ function average(samples, field) {
 
 function generatedTrip(queue, revision, serial, active) {
   const tuning = queue.tuning ??= { scope: INITIAL_SCOPE, samples: {} };
-  // A second pair can sample the next scope while the initial pair supplies a baseline.
-  const bootstrap = Object.keys(tuning.samples).length === 0;
+  // Keep a longer probe in parallel even while the other lanes calibrate an easier scope.
   const atScope = active.filter(quest => quest.scope === tuning.scope).length;
-  const scope = bootstrap && atScope >= 2 ? Math.min(tuning.scope + 1, scopes.length - 1) : tuning.scope;
+  const longerProbe = atScope >= 2 && !active.some(quest => quest.scope > tuning.scope);
+  const scope = longerProbe ? Math.min(Math.max(tuning.scope + 1, 2), scopes.length - 1) : tuning.scope;
   const recent = tuning.samples[scope] ?? [];
   const prior = recent.some(run => run.outcome === 'passed') ? recent : Object.values(tuning.samples).flat();
   const seed = createHash('sha256').update(revision + '/survival-trip/' + serial).digest().readBigInt64LE();
@@ -57,6 +57,7 @@ function generatedTrip(queue, revision, serial, active) {
     stage: scopes[scope],
     seed: seed.toString(),
     scope,
+    origin: serial % 3 === 0 ? 'wilderness' : 'village',
     label: labels[scope],
     target_seconds: TARGET_SOLVE_SECONDS,
     timeout_minutes: TRIP_TIMEOUT_MINUTES,

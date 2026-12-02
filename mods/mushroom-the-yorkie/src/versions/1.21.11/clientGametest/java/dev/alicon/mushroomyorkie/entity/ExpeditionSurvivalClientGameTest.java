@@ -264,6 +264,10 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 					ExpeditionIronClientScenario.runCareReturn(context, server, ownerId, status);
 					return;
 				}
+				if (adaptiveTrip && recovery == null && "village".equals(System.getenv("MUSHROOM_EXPEDITION_SIDE_TRIP_ORIGIN"))) {
+					ExpeditionSideTripStart.nearVillage(context, server, ownerId, status);
+					world.getClientWorld().waitForChunksRender();
+				}
 				Files.writeString(status, "ready", StandardOpenOption.CREATE_NEW);
 				boolean passed = false;
 				boolean verifiedEndVictory = false;

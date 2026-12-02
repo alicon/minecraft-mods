@@ -88,3 +88,17 @@ test('round-trip calibration stays at the closer scope when adjacent scopes stra
   assert.equal(solve(2400), 'iron');
   assert.equal(claimQuest(queue, options, 0).stage, 'iron');
 });
+
+test('the continuous pool keeps a longer probe and varies its natural starting terrain', async () => {
+  const { emptyQueue, claimQuest, finishQuest } = await import('./side-quest-queue.mjs');
+  const queue = emptyQueue();
+  const options = { revision: 'natural-site', stages: [], seeds: [], adaptive: true };
+  const claim = () => claimQuest(queue, options, 0);
+  let quest = claim();
+  finishQuest(queue, quest.token, 'failed', { active_seconds: 90, elapsed_seconds: 90 });
+  quest = claim();
+  finishQuest(queue, quest.token, 'failed', { active_seconds: 180, elapsed_seconds: 180 });
+  const roster = [claim(), claim(), claim()];
+  assert.deepEqual(roster.map(q => q.stage), ['stone', 'stone', 'nether']);
+  assert.deepEqual(new Set(roster.map(q => q.origin)), new Set(['village', 'wilderness']));
+});

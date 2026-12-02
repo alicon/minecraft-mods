@@ -154,6 +154,7 @@ try {
         $scenarioLabel = if ($quest.label) { $quest.label }
             elseif ($quest.route) { ($quest.route | ForEach-Object { $_.kind }) -join ', ' }
         $env:MUSHROOM_EXPEDITION_SIDE_TRIP = if ($quest.target_seconds) { '1' } else { '0' }
+        $env:MUSHROOM_EXPEDITION_SIDE_TRIP_ORIGIN = [string]$quest.origin
         if ($quest.route) { $env:MUSHROOM_EXPEDITION_TRAIL = $scenario }
         else { Remove-Item Env:MUSHROOM_EXPEDITION_TRAIL -ErrorAction SilentlyContinue }
         $env:MUSHROOM_EXPEDITION_STAGE = $stage
