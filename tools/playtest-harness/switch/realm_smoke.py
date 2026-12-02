@@ -530,11 +530,19 @@ def wait_for_controller(host, *, stable_samples=1):
 
 
 def preflight(host):
-    status = controller_status(host)
-    if not status.get("wifi_connected"):
-        raise Blocked("The ESP32 is reachable but has not joined Wi-Fi")
-    if status.get("controller_client_connected"):
-        raise Blocked("The ESP32 is already serving another controller session")
+    for attempt in range(3):
+        try:
+            status = controller_status(host)
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            if attempt == 2:
+                raise Blocked(f"Could not read the ESP32 preflight status after three attempts: {error}") from error
+            time.sleep(.75)
+            continue
+        if not status.get("wifi_connected"):
+            raise Blocked("The ESP32 is reachable but has not joined Wi-Fi")
+        if status.get("controller_client_connected"):
+            raise Blocked("The ESP32 is already serving another controller session")
+        return
 
 
 def main():
