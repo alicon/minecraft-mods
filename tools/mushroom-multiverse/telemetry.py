@@ -357,9 +357,16 @@ def mac_clients(sampled):
 def windows_clients(sampled):
     reporter = (QA_HOME/"dads-beast/worker-report.ps1").read_text(encoding="utf-8")
     quests = Path(__file__).with_name("windows_quests.ps1").read_text(encoding="utf-8")
-    script = '$includeTimeline = $true\n$worker = & {\n' + reporter + '\n} | ConvertFrom-Json\n' + quests
-    result = subprocess.run(["/usr/bin/python3",str(QA_HOME/"dads-beast/windows-qa-ssh.py")],
-                            input=script,text=True,capture_output=True,timeout=14,check=True)
+    command = ["/usr/bin/python3", str(QA_HOME/"dads-beast/windows-qa-ssh.py")]
+    script = '$liveTelemetryOnly = $true\n$worker = & {\n' + reporter + '\n} | ConvertFrom-Json\n' + quests
+    detailed = True
+    try:
+        result = subprocess.run(command, input='$includeTimeline = $true\n' + script,
+                                text=True, capture_output=True, timeout=14, check=True)
+    except subprocess.TimeoutExpired:
+        detailed = False
+        result = subprocess.run(command, input='$includeTimeline = $false\n' + script,
+                                text=True, capture_output=True, timeout=8, check=True)
     sampled = max(sampled, int(time.time()))
     results = {}
     for row in json.loads(result.stdout)["runs"]:
@@ -373,6 +380,8 @@ def windows_clients(sampled):
         age = min(720,max(0,int(age))) if isinstance(age,(int,float)) else 0
         began = first_stamp(row.get("controller") or "") or play or (sampled - age)
         state, reason = classify(status,play,sampled,row.get("action_age_seconds"),stationary_activity(actions,sampled), began=began)
+        if not detailed and status == "ready" and state != "active":
+            state, reason = "in_game", "Game bridge verified · detailed gameplay observation delayed"
         results[row["run"]] = (began,state,reason,worker_quest(row),row.get("timeline_capture"))
     return results, True
 

@@ -2,6 +2,7 @@ import json
 import fcntl
 import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -502,6 +503,25 @@ class TimelineTest(unittest.TestCase):
         self.assertTrue(complete)
         self.assertEqual({run: data[1] for run, data in runs.items()},
                          {"slow-start": "starting", "rewind": "starting", "mining": "active"})
+
+    @patch("telemetry.subprocess.run")
+    @patch("telemetry.Path.read_text", return_value="")
+    def test_windows_detailed_timeout_retries_live_workers_without_frames(self, _report_script, remote):
+        remote.side_effect = [subprocess.TimeoutExpired("windows-report", 14), subprocess.CompletedProcess(
+            [], 0, stdout=json.dumps({"runs": [
+                {"run": "in-world", "status": "ready", "bridge_listening": True},
+                {"run": "stale-report", "status": "ready", "bridge_listening": False},
+                {"run": "boot", "status": "starting", "worker_running": True, "bridge_listening": False},
+            ]}),
+        )]
+        runs, complete = windows_clients(NOW)
+        self.assertTrue(complete)
+        self.assertEqual({run: data[1] for run, data in runs.items()},
+                         {"in-world": "in_game", "boot": "starting"})
+        call = remote.call_args.kwargs
+        self.assertIn("$includeTimeline = $false", call["input"])
+        self.assertIn("$liveTelemetryOnly = $true", call["input"])
+        self.assertLess(call["timeout"], 14)
 
     def test_local_quest_reads_inventory_slots_for_iron_pickaxe_and_filled_bucket(self):
         with TemporaryDirectory() as directory:

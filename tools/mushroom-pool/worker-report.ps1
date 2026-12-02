@@ -73,8 +73,8 @@ function Get-TimelineCapture($report, $traceAge, $status, $log) {
         # A client can be writing or rotating its frame when the sampler reads it.
     }
 }
-$listeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-    Where-Object LocalAddress -eq '127.0.0.1' | Select-Object -ExpandProperty LocalPort)
+$listeners = @([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
+    Where-Object { $_.Address.Equals([Net.IPAddress]::Loopback) } | Select-Object -ExpandProperty Port)
 $workerPorts = [System.Collections.Generic.HashSet[int]]::new()
 foreach ($process in (Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='java.exe' OR Name='node.exe'")) {
     if ($process.CommandLine -match 'expedition-[a-fA-F0-9]+-client-(?<port>[0-9]+)' -or
@@ -91,7 +91,7 @@ $reports = @(foreach ($work in Get-ChildItem $qa -Directory -Filter 'expedition-
     if ($work.Name -notmatch '^expedition-(?<revision>[a-fA-F0-9]+)-client-(?<port>[0-9]+)$') { continue }
     $port = [int] $Matches.port
     $revision = $Matches.revision
-    if ($includeTimeline -and !$workerPorts.Contains($port) -and $listeners -notcontains $port) { continue }
+    if (($includeTimeline -or $liveTelemetryOnly) -and !$workerPorts.Contains($port) -and $listeners -notcontains $port) { continue }
     $report = Get-ChildItem (Join-Path $work.FullName 'build\playtest-reports') -Directory -Filter 'expedition-survival.*' -ErrorAction SilentlyContinue |
         Where-Object Name -ne 'expedition-survival.promoted' |
         Sort-Object CreationTimeUtc -Descending | Select-Object -First 1
