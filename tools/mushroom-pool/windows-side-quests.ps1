@@ -11,6 +11,19 @@ $env:MUSHROOM_EXPEDITION_SPAWN_RADIUS = '0'
 $env:MUSHROOM_EXPEDITION_CHECKPOINTS = '0'
 Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue
 
+$sharedGradleHome = if ($env:GRADLE_USER_HOME) { $env:GRADLE_USER_HOME } else { Join-Path $env:USERPROFILE '.gradle' }
+$privateGradleHome = Join-Path $PSScriptRoot 'side-quest-gradle'
+# Give Loom and Gradle generated artifacts a single writer. Seed dependency
+# downloads and the wrapper, but let Loom build its own mappings and jars.
+foreach ($cache in @('wrapper\dists', 'caches\modules-2')) {
+    $source = Join-Path $sharedGradleHome $cache
+    if (!(Test-Path -LiteralPath $source -PathType Container)) { continue }
+    $target = Join-Path $privateGradleHome $cache
+    & robocopy.exe $source $target /E /XJ /R:1 /W:1 /XF '*.lock' '*.lck' /NJH /NJS /NFL /NDL /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Could not seed disposable Gradle cache $cache" }
+}
+$env:GRADLE_USER_HOME = $privateGradleHome
+
 $nativeLauncher = Join-Path $work 'scripts\run-mushroom-java-survival.ps1'
 $bridge = Join-Path $qa 'mc-agent-mcp-3285f04-sleep-dev.jar'
 $statusPath = Join-Path $PSScriptRoot 'side-quest-status.json'
@@ -26,7 +39,7 @@ function Publish-SideQuestStatus($state) {
     $receipt = [ordered]@{
         at = [DateTime]::UtcNow.ToString('o'); state = $state; stage = $stage; seed = $seed
         port = $port; iteration = $iteration; passed = $passed; failures = $failures
-        last_result = $lastResult
+        last_result = $lastResult; gradle_cache = 'private'
     }
     $temp = "$statusPath.pending"
     [IO.File]::WriteAllText($temp, ($receipt | ConvertTo-Json -Depth 4 -Compress))
@@ -42,48 +55,55 @@ function Get-CurrentSideQuestReport($started) {
 
 # Finish the last attempt well before the scheduler's twelve-hour limit.
 $until = [DateTime]::UtcNow.AddHours(11)
-while ([DateTime]::UtcNow -lt $until -and !(Test-Path -LiteralPath $stopPath)) {
-    $iteration += 1
-    if (($iteration - 1) % $stages.Count -eq 0) { $order = @($stages | Sort-Object { $random.Next() }) }
-    $stage = $order[($iteration - 1) % $order.Count]
-    $seed = $seeds[$random.Next($seeds.Count)]
-    $env:MUSHROOM_EXPEDITION_STAGE = $stage
-    $env:MUSHROOM_EXPEDITION_SEED = [string]$seed
-    Publish-SideQuestStatus 'running'
+$child = $null
+try {
+    while ([DateTime]::UtcNow -lt $until -and !(Test-Path -LiteralPath $stopPath)) {
+        $iteration += 1
+        if (($iteration - 1) % $stages.Count -eq 0) { $order = @($stages | Sort-Object { $random.Next() }) }
+        $stage = $order[($iteration - 1) % $order.Count]
+        $seed = $seeds[$random.Next($seeds.Count)]
+        $env:MUSHROOM_EXPEDITION_STAGE = $stage
+        $env:MUSHROOM_EXPEDITION_SEED = [string]$seed
+        Publish-SideQuestStatus 'running'
 
-    $started = [DateTime]::UtcNow
-    $arguments = '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}" -BridgeJar "{1}"' -f $nativeLauncher, $bridge
-    $child = Start-Process powershell.exe -ArgumentList $arguments -WorkingDirectory $work -NoNewWindow -PassThru
-    $null = $child.Handle
-    $deadline = $started.AddMinutes(12)
-    $report = $null
-    while (!$report -and !$child.HasExited -and [DateTime]::UtcNow -lt $deadline) {
-        $report = Get-CurrentSideQuestReport $started
-        if (!$report) { $null = $child.WaitForExit(1000) }
-    }
-    if ($report -and $stage -ne 'feeding') {
-        [IO.File]::WriteAllLines((Join-Path $report.FullName 'campaign-launch'), @('mode=staged', "stage=$stage"))
-    }
-    $remaining = [Math]::Max(0, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds)
-    $timedOut = !$child.WaitForExit($remaining)
-    if ($timedOut) {
-        & taskkill.exe /PID $child.Id /T /F 2>&1 | Out-Null
-        if (!$child.WaitForExit(15000)) { throw 'Timed out waiting for the owned side quest launcher to exit.' }
-    }
+        $started = [DateTime]::UtcNow
+        $arguments = '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}" -BridgeJar "{1}"' -f $nativeLauncher, $bridge
+        $child = Start-Process powershell.exe -ArgumentList $arguments -WorkingDirectory $work -NoNewWindow -PassThru
+        $null = $child.Handle
+        $deadline = $started.AddMinutes(12)
+        $report = $null
+        while (!$report -and !$child.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+            $report = Get-CurrentSideQuestReport $started
+            if (!$report) { $null = $child.WaitForExit(1000) }
+        }
+        if ($report -and $stage -ne 'feeding') {
+            [IO.File]::WriteAllLines((Join-Path $report.FullName 'campaign-launch'), @('mode=staged', "stage=$stage"))
+        }
+        $remaining = [Math]::Max(0, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+        $timedOut = !$child.WaitForExit($remaining)
+        if ($timedOut) {
+            & taskkill.exe /PID $child.Id /T /F 2>&1 | Out-Null
+            if (!$child.WaitForExit(15000)) { throw 'Timed out waiting for the owned side quest launcher to exit.' }
+        }
 
-    if (!$report) { $report = Get-CurrentSideQuestReport $started }
-    $outcome = if ($timedOut) { 'timeout' } elseif ($child.ExitCode -eq 0 -and $report) { 'passed' } else { 'failed' }
-    $lastResult = [ordered]@{
-        at = [DateTime]::UtcNow.ToString('o'); stage = $stage; seed = $seed; outcome = $outcome
-        run = $report.Name; exit_code = $child.ExitCode
+        if (!$report) { $report = Get-CurrentSideQuestReport $started }
+        $outcome = if ($timedOut) { 'timeout' } elseif ($child.ExitCode -eq 0 -and $report) { 'passed' } else { 'failed' }
+        $lastResult = [ordered]@{
+            at = [DateTime]::UtcNow.ToString('o'); stage = $stage; seed = $seed; outcome = $outcome
+            run = $report.Name; exit_code = $child.ExitCode
+        }
+        $line = $lastResult | ConvertTo-Json -Compress
+        [IO.File]::AppendAllText($historyPath, $line + "`n")
+        Write-Output $line
+        if ($outcome -eq 'passed') { $passed += 1; $failures = 0 }
+        else { $failures += 1 }
+        Publish-SideQuestStatus 'between-attempts'
+        if ($failures -ge 3) { exit 1 }
+        if ($failures) { Start-Sleep -Seconds 20 }
     }
-    $line = $lastResult | ConvertTo-Json -Compress
-    [IO.File]::AppendAllText($historyPath, $line + "`n")
-    Write-Output $line
-    if ($outcome -eq 'passed') { $passed += 1; $failures = 0 }
-    else { $failures += 1 }
-    Publish-SideQuestStatus 'between-attempts'
-    if ($failures -ge 3) { exit 1 }
-    if ($failures) { Start-Sleep -Seconds 20 }
+    Publish-SideQuestStatus 'finished'
+} finally {
+    if ((!$child -or $child.HasExited) -and (Test-Path -LiteralPath $privateGradleHome)) {
+        Remove-Item -LiteralPath $privateGradleHome -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
-Publish-SideQuestStatus 'finished'

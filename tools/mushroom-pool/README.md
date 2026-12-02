@@ -86,6 +86,9 @@ The pool fills those vacancies before adding expedition workers. During the
 transition, campaigns below the frontier can yield after their current saved
 attempt. Each side quest task keeps its own checkout and bridge, shuffles
 the requested scenarios, and launches a fresh disposable save for each run.
+Each task uses its own Gradle user home so concurrent clients cannot interfere
+while generating Loom mappings and jars. The task retains scenario evidence
+and removes its generated Gradle cache after a normal exit.
 Its per-task status and history record the current scenario, the seed, and
 the native result. `pool-state.json` reports assigned side quest slots and
 the subset currently in a ready client. A worker starting the next scenario
