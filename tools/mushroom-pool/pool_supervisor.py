@@ -1260,8 +1260,10 @@ def fleet_campaign_defaults(settings, mac_revision, windows_revision):
     if not isinstance(rollout, dict):
         return {}, {}
     mac = rollout.get("mac")
-    mac_enabled = (isinstance(mac, dict) and mac.get("enabled") is True and mac.get("revision") == mac_revision
-                   and isinstance(mac_revision, str) and re.fullmatch(r"[a-f0-9]{7,12}", mac_revision))
+    mac_pin = mac.get("revision") if isinstance(mac, dict) else None
+    mac_enabled = (isinstance(mac, dict) and mac.get("enabled") is True
+                   and isinstance(mac_pin, str) and re.fullmatch(r"[a-f0-9]{7,12}", mac_pin)
+                   and (mac_pin == mac_revision or (MAC_RUNTIME / f"expedition-{mac_pin}.zip").is_file()))
     windows = rollout.get("windows")
     revision = windows.get("revision") if isinstance(windows, dict) else None
     digest = windows.get("sha256") if isinstance(windows, dict) else None
@@ -1269,16 +1271,17 @@ def fleet_campaign_defaults(settings, mac_revision, windows_revision):
         isinstance(windows, dict) and windows.get("enabled") is True
         and isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{40}", revision)
         and isinstance(windows_revision, str) and re.fullmatch(r"[a-f0-9]{7,40}", windows_revision)
-        and revision.startswith(windows_revision)
         and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest) and fleet_broker_path().is_file()
     )
-    return ({"revision": mac_revision} if mac_enabled else {},
+    return ({"revision": mac_pin} if mac_enabled else {},
             {"revision": revision, "sha256": digest} if windows_enabled else {})
 
 
 def spawn_pool_campaign(host, revision, port, seed, rollout=None, **options):
     if host == "mac":
-        return spawn_mac_client(revision, "fleet-hybrid" if rollout else "rules", port, seed, **options)
+        if rollout:
+            return spawn_mac_client(rollout["revision"], "fleet-hybrid", port, seed, **options)
+        return spawn_mac_client(revision, "rules", port, seed, **options)
     if rollout:
         return spawn_windows_client(rollout["revision"], "fleet-hybrid", port, seed,
                                     fleet_snapshot=rollout["sha256"], fleet_default=True, **options)
@@ -1912,6 +1915,8 @@ def main():
         win_rev = win.get("latest_revision") or ""
         mac_rev = mac.get("latest_revision") or ""
         mac_fleet, windows_fleet = fleet_campaign_defaults(cfg, mac_rev, win_rev)
+        mac_rev = mac_fleet.get("revision", mac_rev)
+        win_rev = windows_fleet.get("revision", win_rev)
         managed = managed_feeding_request() if not dispatch_paused else None
         side_quests = win.get("side_quests") or []
         side_live = len(side_quests)

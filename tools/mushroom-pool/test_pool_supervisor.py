@@ -126,21 +126,24 @@ class PoolSupervisorTest(unittest.TestCase):
                     self.assertIsNone(call.kwargs["promoted_cp"])
                     self.assertEqual(call.kwargs["comparison_archive"], archive)
 
-    def test_fleet_default_is_per_lane_and_requires_the_qualified_revision(self):
+    def test_fleet_default_is_per_lane_and_keeps_its_pinned_archives(self):
         mac_revision, windows_revision = "abcdef12", "b" * 40
         mac_rollout = {"enabled": True, "revision": mac_revision}
         windows_rollout = {"enabled": True, "revision": windows_revision, "sha256": "c" * 64}
         settings = {"fleet_campaign_rollout": {"mac": mac_rollout, "windows": windows_rollout}}
         with tempfile.TemporaryDirectory() as directory:
             broker = Path(directory) / "advise.mjs"
-            with patch.object(pool, "fleet_broker_path", return_value=broker):
+            with patch.object(pool, "fleet_broker_path", return_value=broker), \
+                    patch.object(pool, "MAC_RUNTIME", Path(directory)):
                 self.assertEqual(pool.fleet_campaign_defaults(settings, mac_revision, windows_revision[:8]),
                                  ({"revision": mac_revision}, {}))
                 broker.touch()
                 mac, windows = pool.fleet_campaign_defaults(settings, mac_revision, windows_revision[:8])
                 self.assertEqual(mac, {"revision": mac_revision})
                 self.assertEqual(windows, {"revision": windows_revision, "sha256": "c" * 64})
-                self.assertEqual(pool.fleet_campaign_defaults(settings, "fedcba98", "a" * 8), ({}, {}))
+                self.assertEqual(pool.fleet_campaign_defaults(settings, "fedcba98", "a" * 8), ({}, windows))
+                (Path(directory) / f"expedition-{mac_revision}.zip").touch()
+                self.assertEqual(pool.fleet_campaign_defaults(settings, "fedcba98", "a" * 8), (mac, windows))
                 windows_rollout["enabled"] = False
                 self.assertEqual(pool.fleet_campaign_defaults(settings, mac_revision, windows_revision[:8]), (mac, {}))
         with patch.object(pool, "spawn_mac_client") as spawn_mac, patch.object(pool, "spawn_windows_client") as spawn_win:

@@ -386,9 +386,9 @@ After a lane passes its native comparison, record the qualified build in
 and `revision` to the exact Mac archive revision or the full Windows
 revision. Windows also needs the verified archive `sha256` and the
 advice broker. The default applies to new regular Survival campaigns on
-that build. Disabling a lane or moving to an unqualified build selects
-Rules. Explicit comparison runs and staged fixture policies retain
-their own settings.
+that build. Publishing another archive leaves the rollout pinned to its
+selected build. Disable the lane to select Rules for new campaigns.
+Explicit comparison runs and staged fixtures retain their own policies.
 
 
 A disposable Bedrock Survival server can record the same food outcome from
