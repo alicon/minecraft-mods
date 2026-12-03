@@ -42,6 +42,8 @@ KELP = ('Connection timed out.\nSearch help.Minecraft.net for "Kelp" for more in
         'Back to menu\nShow details\nback to menu\nSelect')
 TERRACOTTA = ('Disconnected from Server\nThe connection to the host was lost.\n'
               'Search help.Minecraft.net for "Terracotta" for more information.\nBack to menu\nReconnect')
+BOAT = ('An error has occurred.\nSearch help.Minecraft.net for "Boat" for more information.\n'
+        'Back to menu\nShow details\nSelect')
 ESHOP = ("MINECRAF\nError Code: 2622-1502\nSome Nintendo eShop services are currently\n"
          "unavailable.\nPlease try again later.\nClose\nDetails")
 HOME_OPEN = "Minecraft for Nintendo Switch\nPlaying\nClose Software\nContinue"
@@ -55,6 +57,34 @@ CONTROLLER = "Game controller required\nEach player requires a Pro Controller"
 
 
 class SwitchSupervisor(unittest.TestCase):
+    def test_recovers_the_dock_dimmed_boat_disconnect_without_guessing_other_screens(self):
+        partial = 'search help.\nBack to menu\ncor has occurred'
+        self.assertEqual(classify_screen(partial), 'unverified')
+        self.assertEqual(classify_screen(BOAT), 'disconnected')
+        self.assertEqual(classify_screen(BOAT.replace('"Boat"', '"Bed"')), 'unverified')
+        with tempfile.TemporaryDirectory() as directory:
+            original = Path(directory) / 'latest.jpg'
+            frame = Image.new('L', (1280, 720), 10)
+            ImageDraw.Draw(frame).rectangle((300, 200, 980, 530), fill=76)
+            frame.save(original)
+            probe = LocalSmoke.__new__(LocalSmoke)
+            probe.capture = Mock()
+            probe.read_detail = Mock(side_effect=[
+                {'lines': partial.splitlines(), 'black': False},
+                {'lines': BOAT.splitlines(), 'black': False},
+            ])
+            self.assertEqual(probe.read_screen(original), BOAT)
+            normalized = probe.read_detail.call_args.args[0]
+            self.assertNotEqual(original, normalized)
+            with Image.open(normalized) as contrast:
+                self.assertEqual(contrast.getextrema()[1], 255)
+
+            probe.read_detail.side_effect = [
+                {'lines': partial.splitlines(), 'black': False},
+                {'lines': MENU.splitlines(), 'black': False},
+            ]
+            self.assertEqual(probe.read_screen(original), partial)
+
     def test_worlds_tab_control_is_bounded_to_the_verified_play_menu(self):
         runner = Mock()
         runner.worlds_screen.return_value = False

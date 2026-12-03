@@ -9,10 +9,10 @@ import signal
 import subprocess
 import time
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from realm_smoke import (
-    Blocked, classify_screen, contains, has_hud, has_quit, has_tabs, is_title, local_worlds,
+    Blocked, classify_screen, contains, has_hud, has_quit, has_tabs, is_title, lan_disconnect_code, local_worlds,
     matches_world, preflight, screen_reader,
 )
 from rig_probe import RigProbe
@@ -77,6 +77,23 @@ def realms_screen(screen, path):
 
 
 class LocalSmoke(RigProbe):
+    def read_screen(self, path):
+        screen = super().read_screen(path)
+        if self.black or classify_screen(screen) != "unverified":
+            return screen
+        crop = path.with_name("dimmed-disconnect.png")
+        with Image.open(path) as frame:
+            if frame.size != (1280, 720):
+                return screen
+            gray = frame.convert("L")
+            if not 0 < gray.getextrema()[1] <= 100:
+                return screen
+            # The enlarged center keeps the disconnect labels clear when the dock dims the screen.
+            panel = gray.crop((250, 195, 1036, 540)).resize((1572, 690))
+            ImageOps.autocontrast(panel, cutoff=(1, .4)).save(crop)
+        readable = "\n".join(self.read_detail(crop)["lines"])
+        return readable if lan_disconnect_code(readable) == "boat" else screen
+
     def worlds_screen(self, screen):
         if local_worlds(screen):
             return True

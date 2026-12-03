@@ -159,6 +159,8 @@ def lan_disconnect_code(screen):
             return "kelp"
         if contains(screen, "Disconnected from Server") and contains(screen, "Terracotta"):
             return "terracotta"
+        if contains(screen, "An error has occurred") and contains(screen, 'for "Boat" for more information'):
+            return "boat"
     return None
 
 
