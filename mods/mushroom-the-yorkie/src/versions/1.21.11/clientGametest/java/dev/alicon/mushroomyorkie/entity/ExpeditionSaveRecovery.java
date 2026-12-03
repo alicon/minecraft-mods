@@ -13,6 +13,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldBuilder;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.stats.Stats;
@@ -23,6 +24,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.storage.LevelResource;
 
 record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, JsonObject camp,
 		JsonObject ironProgress, JsonObject reunion, JsonObject provision, JsonObject campaign, JsonObject inventory,
@@ -92,7 +94,19 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 		var target = destination.getSaveDirectory();
 		Files.move(target, target.resolveSibling(target.getFileName() + "-empty"));
 		copyWorld(source, target);
+		if (holdCampaignWhileOpening()) {
+			Path opening = target.toAbsolutePath().normalize();
+			ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+				if (server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize().equals(opening)) {
+					server.tickRateManager().setFrozen(true);
+				}
+			});
+		}
 		return destination.open();
+	}
+
+	private boolean holdCampaignWhileOpening() {
+		return campaign != null && "1".equals(System.getenv("MUSHROOM_EXPEDITION_RECOVER_OWNER"));
 	}
 
 	static void copyWorld(Path source, Path target) throws IOException {
@@ -155,6 +169,10 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			if (ironProgress != null) checkpoint.add("ironProgress", ironProgress);
 		}
 		Files.writeString(status.resolveSibling("restored-checkpoint.json"), checkpoint.toString());
+		if (holdCampaignWhileOpening()) {
+			// The checkpoint's enemies get their normal ticks once the saved state is attested.
+			server.runOnServer(minecraft -> minecraft.tickRateManager().setFrozen(false));
+		}
 	}
 
 	TravelEvidence readTravelEvidence(TestServerContext server, UUID ownerId) {
