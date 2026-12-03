@@ -55,6 +55,22 @@ class MissionTest(unittest.TestCase):
         self.assertEqual(calls, [('retry', 'job-182', 'local')])
         self.assertEqual(self.read(141)['state'], 'passed')
         self.assertEqual(self.read(141)['resource_use']['verified_gameplay_seconds'], 0)
+        self.assertEqual(self.read(141)['resource_use']['timed_attempts'], 0)
+
+    def test_unmeasured_interruption_does_not_extend_measured_gameplay(self):
+        mission.submit(self.home, dict(self.plan, required_passes=2), 'test', 10)
+        self.claim('missing', 20)
+        mission.recover_attempts(self.home, self.platform, lambda *_: None, 30)
+        for run, start, play in (('first-proof', 31, 12), ('second-proof', 45, 8)):
+            self.claim(run, start)
+            mission.recover_attempts(self.home, self.platform, lambda *_: {
+                'status': 'passed', 'elapsed_seconds': 13, 'verified_gameplay_seconds': play,
+                'longest_verified_play_seconds': play,
+            }, start + 13)
+        self.assertEqual(self.read(60)['resource_use'], {
+            'attempts': 3, 'passed': 2, 'timed_attempts': 2, 'runner_seconds': 26,
+            'verified_gameplay_seconds': 20, 'longest_verified_play_seconds': 12,
+        })
 
     def test_pause_survives_reconciliation_and_edit_retries(self):
         mission.submit(self.home, self.plan, 'test', 10)

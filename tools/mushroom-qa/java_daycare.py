@@ -28,6 +28,8 @@ PROOF = re.compile(
     r'Daycare guest rejoin passed: dog=([a-f0-9-]{36}) owner=([a-f0-9-]{36}) '
     r'guest=([a-f0-9-]{36}) route=loopback-dedicated-server'
 )
+WALK_TIMING = re.compile(r'Daycare verified walk duration: dog=([a-f0-9-]{36}) elapsedNs=([0-9]{1,12})\s*$',
+                         re.MULTILINE)
 TASK = ':mushroom-the-yorkie:runClientGameTest'
 VERSION = '1.21.11'
 RUNTIME_SECONDS = 600
@@ -53,6 +55,17 @@ def log_text(path):
         return path.read_text(errors='replace')
     except FileNotFoundError:
         return ''
+
+
+def verified_walk_timing(output, dog):
+    records = WALK_TIMING.findall(output)
+    if len(records) != 1 or records[0][0] != dog:
+        return {}
+    nanoseconds = int(records[0][1])
+    if not 0 < nanoseconds <= RUNTIME_SECONDS * 1_000_000_000:
+        return {}
+    seconds = round(nanoseconds / 1_000_000_000, 3)
+    return {'verified_gameplay_seconds': seconds, 'longest_verified_play_seconds': seconds}
 
 
 def start_client(checkout, log, env, leases, owner=False):
@@ -122,6 +135,7 @@ def run_clients(root, config, leases):
             if dog_owner != guest_id and 'Daycare owner rejoin passed' in guest_output:
                 return 'passed', 'Both Java clients exited successfully after native owner and guest rejoin.', {
                     'original_dog': dog, 'owner': dog_owner, 'guest': guest_id,
+                    **verified_walk_timing(guest_output, dog),
                 }
         if ('DaycareGuest did not join the disposable server' in guest_output
                 or 'Daycare owner did not send native ready input' in guest_output):

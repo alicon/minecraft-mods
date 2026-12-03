@@ -193,7 +193,9 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 			dog.setNoAi(false);
 			return dog.position();
 		});
+		long walkStarted = System.nanoTime();
 		holdMovement(context, options -> options.keyLeft, 30);
+		long walkElapsedNanos = System.nanoTime() - walkStarted;
 		context.waitTicks(10);
 		server.runOnServer(mc -> {
 			var walker = Objects.requireNonNull(mc.getPlayerList().getPlayer(walkerId));
@@ -206,6 +208,7 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 			}
 			System.out.printf("Daycare walk passed: dog=%s owner=%s walker=%s walkerDistance=%.2f dogDistance=%.2f%n",
 					dogId, ownerId, walkerId, walkerMovement, dogMovement);
+			System.out.printf("Daycare verified walk duration: dog=%s elapsedNs=%d%n", dogId, walkElapsedNanos);
 		});
 		context.takeScreenshot("daycare-client-walk");
 		if (activeOwner) verifyOwnerRejoin(context, server, ownerId, walkerId, dog);

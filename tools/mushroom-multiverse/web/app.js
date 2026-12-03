@@ -220,6 +220,8 @@ function jobsView(snapshot) {
   const jobs=snapshot.jobs.map(job=>{
     const plan=job.plan;
     const use=job.resource_use;
+    const hasTiming=(use.timed_attempts??Number(use.verified_gameplay_seconds>0))>0;
+    const verifiedTime=value=>hasTiming?`${value}s`:"Not measured";
     async function change(action,seconds=0) {
       try {
         await api("control/job-action",{id:job.id,request_id:crypto.randomUUID(),action,priority_seconds:seconds});
@@ -234,11 +236,11 @@ function jobsView(snapshot) {
         el("h3",{},el("a",{href:`#job-${job.id}`},plan.objective)),
         el("p",{},plan.platforms.join(", ")," · ",plan.scenarios.map(name=>jobScenarios[name]||name).join(", "))),
       el("dl",{class:"job-metrics"},fact("Attempts",`${use.attempts} / ${job.effective_max_attempts}`),
-        fact("Passes",`${use.passed} / ${plan.required_passes}`),fact("Verified play",`${use.verified_gameplay_seconds}s`)),
+        fact("Passes",`${use.passed} / ${plan.required_passes}`),fact("Verified play",verifiedTime(use.verified_gameplay_seconds))),
       el("div",{class:"job-card-footer"},
       el("details",{},el("summary",{},"Plan and timing"),
         el("dl",{class:"job-timing"},fact("Next action",job.next_action),fact("Deadline",date(job.deadline*1000)),
-          fact("Runner time",`${use.runner_seconds}s`),fact("Longest verified span",`${use.longest_verified_play_seconds}s`),
+          fact("Runner time",`${use.runner_seconds}s`),fact("Longest verified span",verifiedTime(use.longest_verified_play_seconds)),
           fact("Job ID",job.id),fact("Policy",plan.policy_version))),
       job.owner_requests?.length>0&&el("details",{},el("summary",{},"Owner requests"),
         el("ul",{},job.owner_requests.map(request=>el("li",{},request.id," · ",pretty(request.state),

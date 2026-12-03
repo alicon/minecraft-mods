@@ -114,15 +114,16 @@ def describe(db, row, now):
         attempt['evidence'] = json.loads(attempt['evidence']) if attempt['evidence'] else None
     result['attempts'] = attempts
     result['effective_max_attempts'] = attempt_allowance(db, key, result['plan'])
+    receipts = [attempt['evidence'] for attempt in attempts if attempt['evidence']]
+    timed = [receipt for receipt in receipts if receipt.get('verified_gameplay_seconds') is not None]
     result['resource_use'] = {
         'attempts': len(attempts),
         'passed': sum(attempt['state'] == 'passed' for attempt in attempts),
-        'runner_seconds': round(sum((attempt['evidence'] or {}).get('elapsed_seconds', 0) for attempt in attempts), 1),
-        'verified_gameplay_seconds': round(sum((attempt['evidence'] or {}).get('verified_gameplay_seconds', 0)
-                                               for attempt in attempts), 1),
+        'timed_attempts': len(timed),
+        'runner_seconds': round(sum(receipt.get('elapsed_seconds', 0) for receipt in receipts), 1),
+        'verified_gameplay_seconds': round(sum(receipt['verified_gameplay_seconds'] for receipt in timed), 1),
         'longest_verified_play_seconds': round(max(
-            ((attempt['evidence'] or {}).get('longest_verified_play_seconds', 0) for attempt in attempts),
-            default=0), 1),
+            (receipt.get('longest_verified_play_seconds') or 0 for receipt in timed), default=0), 1),
     }
     result['next_action'] = {
         'queued': 'Wait for an eligible disposable runner and its lease.',
