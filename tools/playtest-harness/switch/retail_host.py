@@ -43,6 +43,10 @@ class HostScreenTimeout(Blocked):
         self.screen = screen
 
 
+class HostTransportUnavailable(Blocked):
+    pass
+
+
 def storage_warning(screen):
     return any(contains(screen, message) for message in (
         'Out of storage space', 'Local storage is full', 'out of the space that Minecraft can use',
@@ -85,16 +89,25 @@ $Task = "MushroomQA-$Run"
                                     check=True, capture_output=True, timeout=timeout, text=True)
         except (OSError, subprocess.SubprocessError) as error:
             if isinstance(error, subprocess.CalledProcessError):
+                message = error.stderr or error.output or ''
                 with (self.directory / 'windows-transport.log').open('a') as log:
-                    log.write((error.stderr or error.output or '')[-4000:] + '\n')
+                    log.write(message[-4000:] + '\n')
+                if error.returncode == 255 and any(
+                    line.startswith('kex_exchange_identification:') or
+                    line == 'Connection timed out during banner exchange'
+                    for line in message.splitlines()
+                ):
+                    raise HostTransportUnavailable('The Windows QA SSH session failed before authentication.') from error
+            if isinstance(error, subprocess.TimeoutExpired):
+                with (self.directory / 'windows-transport.log').open('a') as log:
+                    log.write(f'Windows QA SSH request timed out after {timeout} seconds.\n')
+                raise HostTransportUnavailable(f'The Windows QA SSH request timed out after {timeout} seconds.') from error
             raise Blocked(f'The Windows QA device did not complete the native request ({type(error).__name__}).') from error
         return result.stdout.strip()
 
     def wait_for_idle(self):
         deadline = time.monotonic() + 135
-        while time.monotonic() < deadline:
-            self.check_pause()
-            state = self.remote(r"""
+        idle_probe = r"""
 if (!(Get-Process Minecraft.Windows -ErrorAction SilentlyContinue)) { 'idle'; return }
 $Lock = Join-Path (Split-Path $Directory) 'host.lock'
 if (!(Test-Path -LiteralPath $Lock)) { 'occupied'; return }
@@ -105,12 +118,25 @@ try {
 } catch [IO.IOException] {
     'qa-worker-active'
 }
-""", timeout=12)
+"""
+        transport_error = None
+        while time.monotonic() < deadline:
+            self.check_pause()
+            try:
+                state = self.remote(idle_probe, timeout=12)
+            except HostTransportUnavailable as error:
+                # Only the read-only idle probe is safe to repeat after an ambiguous response.
+                transport_error = error
+                time.sleep(min(12, max(0, deadline - time.monotonic())))
+                continue
+            transport_error = None
             if state == 'idle':
                 return
             if state != 'qa-worker-active':
                 raise Blocked('An open Windows retail game is outside the QA worker lease.')
             time.sleep(4)
+        if transport_error:
+            raise transport_error
         raise Blocked('The previous Windows retail QA worker still owns its client.')
 
     def start(self):

@@ -2,6 +2,7 @@ import hashlib
 import io
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, call, patch
@@ -10,12 +11,50 @@ from zipfile import ZipFile
 from local_smoke import WorldActivationStalled
 from realm_smoke import Blocked
 from retail_fixture import LAST_PLAYED, LEVEL_NAME, copy_fixture
-from retail_host import HostScreenTimeout, RetailHost, check_storage, matches_retail_world
+from retail_host import HostScreenTimeout, HostTransportUnavailable, RetailHost, check_storage, matches_retail_world
 from retail_lead import LeadView, center_on_target, execute_handoff, lead_view, mouse_correction, use_lead, walk_guest
 from retail_pair import REQUIRED_WITNESSES, RetailConnectionFailed, join_with_recovery, marker, matching_row, open_guest_listing, verified_receipts
 
 
 class RetailPairTests(unittest.TestCase):
+    def test_windows_preflight_retries_confirmed_disconnect_before_authentication(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            host = RetailHost(directory, directory, {}, Mock())
+            reset = subprocess.CalledProcessError(
+                255, 'ssh', stderr='kex_exchange_identification: read: Connection reset by peer\n')
+            idle = subprocess.CompletedProcess('ssh', 0, 'idle\n', '')
+            with patch('retail_host.subprocess.run', side_effect=[reset, idle]) as run, \
+                    patch('retail_host.time.sleep') as sleep:
+                host.wait_for_idle()
+            self.assertEqual(run.call_count, 2)
+            sleep.assert_called_once_with(12)
+            self.assertIn(reset.stderr.strip(), (directory / 'windows-transport.log').read_text())
+
+    def test_windows_timeout_retries_idle_probe_but_never_repeats_a_mutation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            host = RetailHost(directory, directory, {}, Mock())
+            timeout = subprocess.TimeoutExpired('ssh', 12)
+            idle = subprocess.CompletedProcess('ssh', 0, 'idle\n', '')
+            with patch('retail_host.subprocess.run', side_effect=[timeout, idle, timeout]) as run, \
+                    patch('retail_host.time.sleep') as sleep:
+                host.wait_for_idle()
+                with self.assertRaises(HostTransportUnavailable):
+                    host.remote('Invoke-DisposableHostAction')
+            self.assertEqual(run.call_count, 3)
+            sleep.assert_called_once_with(12)
+
+    def test_windows_preflight_stops_after_a_command_error(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            host = RetailHost(directory, directory, {}, Mock())
+            failed = subprocess.CalledProcessError(255, 'ssh', stderr='Connection to QA device closed.\n')
+            with patch('retail_host.subprocess.run', side_effect=failed) as run:
+                with self.assertRaisesRegex(Blocked, 'did not complete the native request'):
+                    host.wait_for_idle()
+            run.assert_called_once()
+
     def test_windows_waits_for_an_existing_qa_worker_to_release_the_client(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)

@@ -183,5 +183,10 @@ if not options.jev:
         '& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($payload)))'
     )
 encoded = base64.b64encode(script.encode('utf-16le')).decode()
-sys.exit(subprocess.run([*args, 'powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-                        input=stdin, text=True).returncode)
+command = [*args, 'powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]
+# Replace the wrapper so a caller timing out reaps SSH itself.
+with tempfile.TemporaryFile() as payload:
+    payload.write(stdin.encode('utf-8'))
+    payload.seek(0)
+    os.dup2(payload.fileno(), 0)
+    os.execv(command[0], command)
