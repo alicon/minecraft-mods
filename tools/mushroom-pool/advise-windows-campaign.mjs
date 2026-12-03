@@ -117,8 +117,11 @@ if ($current.id -ne '${request.id}' -or $owner -ne [Text.Encoding]::UTF8.GetStri
 $reply = Join-Path $report '${replyName}'
 $pending = $reply + '.' + [Guid]::NewGuid().ToString('N') + '.pending'
 [IO.File]::WriteAllBytes($pending, [Convert]::FromBase64String('${packet}'))
-if (Test-Path -LiteralPath $reply) { [IO.File]::Replace($pending, $reply, $null) }
-else { [IO.File]::Move($pending, $reply) }
+if (Test-Path -LiteralPath $reply) {
+    $backup = $reply + '.' + [Guid]::NewGuid().ToString('N') + '.backup'
+    [IO.File]::Replace($pending, $reply, $backup)
+    Remove-Item -LiteralPath $backup -ErrorAction SilentlyContinue
+} else { [IO.File]::Move($pending, $reply) }
 Write-Output '{"status":"delivered"}'
 `);
         console.log(JSON.stringify({ run, id: request.id, provider: advice.provider, result: receipt.status }));

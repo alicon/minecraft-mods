@@ -2883,7 +2883,8 @@ test('visible gear selects direct recovery in safe daylight, then equips the shi
   const { daylightLoadoutIsVisible, recoverDroppedLoadout } = await import('./expedition-home.mjs');
   const guide = 'mushroom_yorkie:field_guide';
   const shield = 'minecraft:shield';
-  const player = { inWorld: true, onGround: true, health: 18.3, food: 17, timeOfDay: 2_200,
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+    health: 18.3, food: 17, timeOfDay: 2_200,
     position: { x: -20.5, y: 63, z: 51.5 } };
   const destination = [-21, 63, 51];
   const picked = [];
