@@ -5,7 +5,8 @@ import { campaignCoach } from './expedition-coach.mjs';
 import { askExpeditionMailbox } from './expedition-adviser-mailbox.mjs';
 import {
   canStockCampFallback, dogMealCount, eatExpeditionMeal, expeditionPlayerFoodCount, expeditionPlayerMeal,
-  feedAdoptedDog, forageExpeditionMeal, hasCampFallbackSupplies, isBedtime, regroupExpeditionCompanion, stockCampFallback,
+  feedAdoptedDog, forageExpeditionMeal, hasCampFallbackSupplies, hasShelterLightingSupplies, isBedtime,
+  lightOverworldShelter, regroupExpeditionCompanion, safeToLightShelter, stockCampFallback,
 } from './expedition-home.mjs';
 import { verifyExpeditionTask } from './expedition-task-evidence.mjs';
 
@@ -44,7 +45,7 @@ function observation(player, inventory) {
 /** Ask between native jobs. Rules retain input ownership until a safe boundary accepts a fresh choice. */
 export async function createFleetCampaign(report, narrate, {
   ask, forage = forageExpeditionMeal, eat = eatExpeditionMeal, stock = stockCampFallback,
-  regroup = regroupExpeditionCompanion, feed = feedAdoptedDog,
+  regroup = regroupExpeditionCompanion, feed = feedAdoptedDog, light = lightOverworldShelter,
 } = {}) {
   const coach = await campaignCoach(report, narrate, {
     ask: ask ?? (process.platform === 'win32' ? askExpeditionMailbox : undefined), offeredGoals: goals, reviewLimit: Infinity, recordsName: 'expedition-review-decisions.jsonl', rulesOnlyMarker: 'fleet-rules-only',
@@ -52,6 +53,42 @@ export async function createFleetCampaign(report, narrate, {
   let priorEvidence;
   let lastResult;
   const stockedCamps = new Set();
+  const inspectedShelters = new Set();
+  let nextShelterSurvey = 0;
+  async function reviewShelter(action, player, craft) {
+    const reportScope = { tick: player.gameTime, scope: 'sealed-shelter', dimension: player.dimension };
+    if (!await coach.isEnabled()) {
+      if (coach.ready) await coach.consider(reportScope);
+      return;
+    }
+    const position = [player.position.x, player.position.y, player.position.z].map(Math.floor);
+    const tile = position.join(',');
+    const review = !inspectedShelters.has(tile) && safeToLightShelter(player)
+      ? 'the player is waiting in a sealed dugout' : undefined;
+    if (!coach.shouldConsider(player.gameTime, review)
+        || (!coach.ready && player.gameTime < nextShelterSurvey)) return;
+    nextShelterSurvey = player.gameTime + 160;
+    const stock = review && await action('get_inventory');
+    const canLight = review && hasShelterLightingSupplies(stock);
+    const available = {
+      ...(canLight && { 'light-shelter': 'Place a torch inside the sealed shelter while waiting safely.' }),
+      continue: goals.continue,
+    };
+    const choice = await coach.consider({ ...reportScope, position, review: canLight ? review : undefined,
+      clock: player.timeOfDay, health: player.health, food: player.food }, available);
+    if (!choice) return;
+    if (choice.goal === 'continue') {
+      inspectedShelters.add(tile);
+      await coach.outcome(choice, 'continued', { position });
+    } else if (choice.goal !== 'light-shelter' || !canLight) {
+      await coach.outcome(choice, 'unsuitable-at-boundary', { position });
+    } else {
+      inspectedShelters.add(tile);
+      await coach.accepted(choice, { position, tick: player.gameTime });
+      const torch = await light(action, craft);
+      await coach.outcome(choice, torch ? 'made-progress' : 'no-progress', { position, torch });
+    }
+  }
   async function reviewAtBoundary(action, player, checkpoint) {
     if (!player?.inWorld || player.dead) return;
     if (!await coach.isEnabled()) {
@@ -166,5 +203,5 @@ export async function createFleetCampaign(report, narrate, {
     lastResult = confirmation.completed ? 'made-progress' : 'no-progress';
     await coach.outcome(choice, lastResult, { phase: checkpoint.phase, tick: result.gameTime, ...confirmation.evidence });
   }
-  return { reviewAtBoundary, portalCoach: coach };
+  return { reviewAtBoundary, reviewShelter, portalCoach: coach };
 }

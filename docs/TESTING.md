@@ -342,6 +342,10 @@ feeding triggers a regroup with the original dog in the current world.
 At a safe job boundary, the fleet adviser can choose a reunion or feeding.
 The driver uses the checkpoint's dog UUID and observes whether that living
 dog came within reach or accepted a meal. Another nearby dog earns no credit.
+During an early expedition night watch, the adviser can request a torch
+if the player is in a closed shelter with usable supplies. Rules place
+the torch and read back the world block before recording success.
+
 
 Create `fleet-rules-only` in the report directory to resume Rules at the
 next task boundary in the same world. Pending advice expires and Rules
@@ -356,6 +360,11 @@ for observation and between-walk delays, and the recorded task handoffs.
 The gap measurement uses consecutive successful walks separated only by
 observations and aiming. Native respawn messages and controller
 reattachments are counted separately.
+A separate recovery canary can set `resume_recovery` on a copy of the
+closed world saved during a respawn. Its manifest includes the recorded
+death site and actual remaining inventory. The original save and matched
+comparison cases stay available.
+
 
 For a Windows fleet canary, set `windows_fleet_canary` to the full
 `revision`, archive `sha256`, and `seed`. Stage the checksummed archive in

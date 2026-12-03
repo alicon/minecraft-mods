@@ -9,7 +9,7 @@ import {
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
   descendExpeditionCanopy, ensurePlanks, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
-  placeBeside, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, quarryMealNeedsCamp, recoverDroppedLoadout,
+  placeBeside, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, quarryMealNeedsCamp, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, sleepOnOverworldRoute, stepOut, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery,
   usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
@@ -963,10 +963,13 @@ async function playExpedition(start, stage, continued) {
     await action('observe');
     await writeCheckpoint(checkpoint);
   };
+  const archivedRecovery = restored?.campaign?.recoveryDestination;
   if (continued) {
     checkpoint = continued;
-  } else if (resume) {
-    checkpoint = JSON.parse(await readFile(checkpointFile, 'utf8'));
+  } else if (resume || archivedRecovery) {
+    if (archivedRecovery) assert.ok(campaignSaves && blockPosition(archivedRecovery), 'Invalid archived recovery');
+    checkpoint = archivedRecovery ? { ...restored.campaign, bridgeFingerprint }
+      : JSON.parse(await readFile(checkpointFile, 'utf8'));
     assert.equal(checkpoint.stage, stage);
     assert.equal(checkpoint.owner, start.name);
     assert.equal(checkpoint.bridgeFingerprint, bridgeFingerprint, 'The recorded client is no longer listening');
@@ -1090,9 +1093,26 @@ async function playExpedition(start, stage, continued) {
               'Could not reach safe ground to rebuild tools after respawn');
             await gatherStarterTools(player, { combatOnly: true, timberToward: destination });
           }
-          assert.ok(await forageExpeditionMeal(action, { toward: destination, minimum: 2 }),
-            'Could not find food for the player and Mushroom before the return');
-          await narrate('Result', 'Packed food for the player and reserved one portion for Mushroom.');
+          let provision = await provisionDroppedLoadout(action, destination);
+          if (provision === 'needs-recovery') {
+            const current = await action('observe');
+            if (current?.inWorld && !current.dead && isBedtime(current)) {
+              await narrate('Decision', 'Regroup near cover until the route and food search are safe again.');
+              const { x, y, z } = current.position;
+              await waitForDaylightRecovery(action, [x, y, z].map(Math.floor), narrate.bind(null, 'Decision'));
+              provision = await provisionDroppedLoadout(action, destination);
+            }
+          }
+          if (provision === 'needs-recovery') {
+            throw new ExpeditionStall('Could not secure food or a safe daylight route back to the dropped gear');
+          }
+          if (provision === 'packed') {
+            await narrate('Result', 'Packed food for the player and reserved one portion for Mushroom.');
+          } else {
+            await narrate('Decision', 'The food search came up empty. Use the safe daylight to recover the dropped gear.');
+          }
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'respawn_provisioning',
+            destination, provision }));
         }
         await narrate('Objective', direct ? 'Recover the shield and guide while both are visible in daylight.'
           : 'Return to the recorded death site and collect the dropped gear.');
@@ -1272,8 +1292,10 @@ async function playExpedition(start, stage, continued) {
     await reviewFleetJob();
     await narrate('Objective', 'Find a sheltered bed, or gather wool to make one.');
     const observedTrail = resume ? groundedScoutingTrail(await recentActions()) : undefined;
-    checkpoint.camp = await prepareAdoptionCamp(action, craft, descendFromCanopy,
-      { ...policy, observedTrail, timberSite: checkpoint.timberSite });
+    checkpoint.camp = await prepareAdoptionCamp(action, craft, descendFromCanopy, {
+      ...policy, observedTrail, timberSite: checkpoint.timberSite,
+      tendShelter: fleetReview && (player => fleetReview.reviewShelter(action, player, craft)),
+    });
     if (checkpoint.timberSite) {
       const timberTrail = campOutboundTrail(await recentActions(), checkpoint.timberSite);
       if (timberTrail.length >= 2 && campTrail(timberTrail)) checkpoint.timberTrail = timberTrail;

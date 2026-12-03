@@ -844,7 +844,7 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
   }
 }
 
-export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = []) {
+export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = [], tendShelter) {
   const visited = [];
   const rejectedSteps = new Set();
   const triedAnimals = new Map();
@@ -965,7 +965,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       nextDugoutSurvey = player.gameTime + 200;
       const nearby = await action('get_entities', { radius: 24, max: 96 });
       if (nearby?.entities && !nearby.entities.some(entity => entity.hostile)
-          && await shelterUnderRangedFire(action, player, { report: reportScouting, waitThroughNight: true })) {
+          && await shelterUnderRangedFire(action, player, { report: reportScouting, waitThroughNight: true, tendShelter })) {
         // A safe emergence can earn one extension. Repeated nights cannot renew it.
         if (roundLimit === MAX_WOOL_SCOUT_ROUNDS) {
           roundLimit = Math.max(roundLimit, round + 1 + WOOL_SCOUT_ROUNDS_AFTER_SHELTER);
@@ -2159,8 +2159,8 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
 }
 
 export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
-  { chooseRoute, reportScouting, timberSite, observedTrail } = {}) {
-  const bedding = await gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail);
+  { chooseRoute, reportScouting, timberSite, observedTrail, tendShelter } = {}) {
+  const bedding = await gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail, tendShelter);
   if (typeof bedding !== 'string') {
     return { bed: bedding.bed, door: bedding.door, entrance: bedding.entrance };
   }
@@ -3177,50 +3177,58 @@ export async function sleepOnOverworldRoute(action, player) {
   return await sleepNearby(action, player) || await sleepInField(action, player);
 }
 
-export async function lightOverworldShelter(action, craft) {
-  const torch = 'minecraft:torch';
-  const safe = player => player?.inWorld && !player.dead && player.onGround && !player.inWater && !player.onFire
+export function safeToLightShelter(player) {
+  return player?.inWorld && !player.dead && !player.screen && player.onGround && !player.inWater && !player.onFire
     && player.health >= 14 && player.dimension === 'minecraft:overworld'
     && !player.threats?.some(threat => threat.distance <= 16);
+}
+
+export function hasShelterLightingSupplies(stock) {
+  if (!stock?.slots) return false;
+  if (count(stock, 'minecraft:torch')) return true;
+  const needsFuel = !count(stock, COAL) && !count(stock, CHARCOAL);
+  const hasPlanks = minimum => stock.slots.some(stack => stack.id.endsWith('_planks') && stack.count >= minimum);
+  return (count(stock, 'minecraft:stick') > 0 || hasPlanks(2 + Number(needsFuel)))
+    && (!needsFuel || (count(stock, FURNACE) > 0 && hasPlanks(1)
+      && stock.slots.some(stack => stack.id.endsWith('_log'))));
+}
+
+export async function lightOverworldShelter(action, craft) {
+  const torch = 'minecraft:torch';
   const player = await action('observe');
-  if (!safe(player) || player.screen) return;
+  if (!safeToLightShelter(player)) return;
   const here = feet(player);
   const area = await action('get_blocks', { center: here, size: [9, 5, 9], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(({ x, y, z, b }) =>
     /:(?:torch|wall_torch|lantern)$/.test(b) && Math.hypot(x - here[0], y - here[1], z - here[2]) <= 3)) return;
 
   const stock = await action('get_inventory');
-  if (!stock?.slots) return;
+  if (!hasShelterLightingSupplies(stock)) return;
   if (!count(stock, torch)) {
-    const sticks = count(stock, 'minecraft:stick');
     const needsFuel = !count(stock, COAL) && !count(stock, CHARCOAL);
-    const hasPlanks = minimum => stock.slots.some(stack => stack.id.endsWith('_planks') && stack.count >= minimum);
-    if (!sticks && !hasPlanks(2 + Number(needsFuel))) return;
-    if (needsFuel && (!count(stock, FURNACE) || !hasPlanks(1)
-        || !stock.slots.some(stack => stack.id.endsWith('_log')))) return;
-    if (!sticks) await craft('minecraft:stick', 4);
+    if (!count(stock, 'minecraft:stick')) await craft('minecraft:stick', 4);
     if (needsFuel) {
       const furnace = await placeBeside(action, FURNACE, { required: false });
       if (!furnace) return;
       let smelted = false;
       try {
         if ((await action('interact_block', { pos: furnace }))?.screenOpened === 'FurnaceScreen') {
-          smelted = await makeExpeditionCharcoal(action, { canContinue: async () => safe(await action('observe')) });
+          smelted = await makeExpeditionCharcoal(action, { canContinue: async () => safeToLightShelter({ ...await action('observe'), screen: undefined }) });
         }
       } finally {
         await action('stop', { closeScreen: true });
-        if (safe(await action('observe'))) await recoverPlacedFurnace(action, furnace);
+        if (safeToLightShelter(await action('observe'))) await recoverPlacedFurnace(action, furnace);
       }
       if (!smelted) return;
     }
-    if (!safe(await action('observe'))) return;
+    if (!safeToLightShelter(await action('observe'))) return;
     await craft(torch, 4);
   }
-  if (!safe(await action('observe'))) return;
+  if (!safeToLightShelter(await action('observe'))) return;
   const spot = await placeBeside(action, torch, { required: false });
   if (!spot) return;
   const proof = await action('get_blocks', { center: spot, size: [1, 1, 1], format: 'json' });
-  if (proof?.cells.some(block => block.b === torch)) return spot;
+  if (proof?.cells.some(block => block.b === torch || block.b === 'minecraft:wall_torch')) return spot;
 }
 
 export async function waitForDaylightRecovery(action, bed, report, {
@@ -3300,7 +3308,7 @@ export async function waitForDaylightRecovery(action, bed, report, {
 }
 
 export async function shelterUnderRangedFire(action, player, {
-  report, waitThroughNight = false, allowNearbySite = false,
+  report, waitThroughNight = false, allowNearbySite = false, tendShelter,
 } = {}) {
   if (!player.onGround || player.inWater) return false;
   let here = feet(player);
@@ -3381,6 +3389,7 @@ export async function shelterUnderRangedFire(action, player, {
       safeToLeave = true;
       break;
     }
+    await tendShelter?.(hidden);
     action.reportStationary?.('shelter', hidden.gameTime);
     await setTimeout(2_500);
   }
@@ -3918,10 +3927,23 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
   throw new ExpeditionStall('Could not reach the last known position of the original Mushroom');
 }
 
+function canReturnForLoadoutInDaylight(player) {
+  return player?.inWorld && !player.dead && player.dimension === 'minecraft:overworld'
+    && player.onGround && !player.inWater && !player.onFire && player.health >= 16 && player.food >= 16
+    && Number.isFinite(player.timeOfDay) && player.timeOfDay <= 9_000
+    && !player.threats?.some(threat => threat.distance <= 14);
+}
+
+export async function provisionDroppedLoadout(action, destination, forage = forageExpeditionMeal) {
+  if (await forage(action, { toward: destination, minimum: 2 })) return 'packed';
+  if (canReturnForLoadoutInDaylight(await action('observe'))) return 'daylight-return';
+  if (await forage(action, { minimum: 2 })) return 'packed';
+  if (canReturnForLoadoutInDaylight(await action('observe'))) return 'daylight-return';
+  return 'needs-recovery';
+}
+
 export async function daylightLoadoutIsVisible(action, player, destination) {
-  if (!player?.onGround || player.inWater || player.health < 16 || player.food < 16
-      || !Number.isFinite(player.timeOfDay) || player.timeOfDay > 9_000
-      || player.threats?.some(threat => threat.distance <= 14)) return false;
+  if (!canReturnForLoadoutInDaylight(player)) return false;
   const view = await action('get_entities', { type: 'minecraft:item', radius: 96, max: 96 });
   const nearDeath = view?.entities.filter(drop => drop.item && drop.pos
     && Math.hypot(...drop.pos.map((coordinate, axis) => coordinate - destination[axis])) <= 8) ?? [];

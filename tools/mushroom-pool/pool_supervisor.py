@@ -1338,12 +1338,19 @@ def launch_campaign_comparison(request, ledger, port):
         try:
             checkpoint = json.loads((source / "restore.json").read_text(encoding="utf-8"))
             campaign = checkpoint["campaign"]
-            if checkpoint_milestone(checkpoint) != "filled-bucket" or campaign.get("stage") != "expedition":
+            milestone = checkpoint_milestone(checkpoint)
+            recovery_position = campaign.get("recoveryDestination")
+            archived_recovery = (
+                request.get("resume_recovery") is True and isinstance(recovery_position, list)
+                and len(recovery_position) == 3 and all(type(axis) is int for axis in recovery_position)
+            )
+            if (campaign.get("stage") != "expedition" or not milestone
+                    or (milestone != "filled-bucket" and not archived_recovery)):
                 return None
         except (OSError, TypeError, ValueError, KeyError, AttributeError):
             return None
         seed = str(checkpoint.get("seed", ""))
-        selected = {**campaign, "seed": seed, "dir": str(source), "name": name, "milestone": "filled-bucket"}
+        selected = {**campaign, "seed": seed, "dir": str(source), "name": name, "milestone": milestone}
         start = name
     if not re.fullmatch(r"-?[0-9]{1,19}", seed) or not -(2**63) <= int(seed) < 2**63:
         return None
@@ -1381,7 +1388,7 @@ def launch_campaign_comparison(request, ledger, port):
         return None
     launched[policy] = port
     save_ledger(ledger)
-    return {**run, "milestone": "filled-bucket" if selected else "starter", "comparison": key}
+    return {**run, "milestone": selected["milestone"] if selected else "starter", "comparison": key}
 
 
 def fleet_broker_path():

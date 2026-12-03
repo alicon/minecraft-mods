@@ -70,6 +70,29 @@ class PoolSupervisorTest(unittest.TestCase):
                     self.assertEqual(call.kwargs["comparison_archive"], archive)
                     self.assertEqual(call.kwargs["promoted_cp"]["dir"], str(source))
 
+    def test_recovery_comparison_can_resume_a_real_save_after_gear_loss(self):
+        revision = "abcdef12"
+        name = "campaign-checkpoint-1235-56"
+        request = {"revision": revision, "checkpoint": name, "policies": ["fleet-hybrid"]}
+        ledger = {}
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            root = runtime / "campaign-comparisons" / revision
+            source = root / name
+            (source / "world").mkdir(parents=True)
+            (source / "world/level.dat").touch()
+            (root / f"expedition-{revision}.zip").touch()
+            manifest = {"seed": -3, "campaign": {"stage": "expedition", "phase": "iron",
+                                                  "recoveryDestination": [8, 72, 10]}}
+            (source / "restore.json").write_text(json.dumps(manifest))
+            with patch.object(pool, "MAC_RUNTIME", runtime), patch.object(pool, "save_ledger"), \
+                    patch.object(pool, "spawn_mac_client", return_value={}) as spawn:
+                self.assertIsNone(pool.launch_campaign_comparison(request, ledger, 29515))
+                result = pool.launch_campaign_comparison({**request, "resume_recovery": True}, ledger, 29515)
+                self.assertEqual(result["milestone"], "iron")
+                self.assertEqual(spawn.call_args.kwargs["promoted_cp"]["recoveryDestination"], [8, 72, 10])
+                self.assertEqual(spawn.call_args.kwargs["promoted_cp"]["dir"], str(source))
+
     def test_fleet_pair_preserves_fresh_seed_and_leaves_other_cases_independent(self):
         revision = "abcdef12"
         seed = "-1234"

@@ -165,3 +165,62 @@ test('a rescue job verifies the original Mushroom and refuses a different nearby
   assert.equal(outcomes[1].evidence.companion.id, original.uuid);
   assert.equal(outcomes[1].evidence.companion.distance, 3);
 });
+
+test('a sealed shelter can accept lighting advice without blocking the night watch', async t => {
+  const { createFleetCampaign } = await import('./expedition-fleet-campaign.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'mushroom-fleet-shelter-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  let lights = 0;
+  const { reviewShelter } = await createFleetCampaign(report, async () => {}, {
+    ask: () => pending,
+    light: async () => {
+      lights++;
+      return [8, 72, 10];
+    },
+  });
+  const sheltered = { ...player, timeOfDay: 15300, food: 17 };
+  const action = async name => {
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:torch', count: 4 }] };
+    if (name === 'observe') return sheltered;
+    assert.fail(name);
+  };
+  await reviewShelter(action, sheltered, async () => {});
+  assert.equal(lights, 0);
+  release({ goal: 'light-shelter', reason: 'There is a torch in a closed shelter.', provider: 'test' });
+  await pending;
+  await reviewShelter(action, { ...sheltered, gameTime: 1040 }, async () => {});
+  await reviewShelter(action, { ...sheltered, gameTime: 2300 }, async () => {});
+  assert.equal(lights, 1);
+  const events = (await readFile(join(report, 'expedition-review-decisions.jsonl'), 'utf8'))
+    .trim().split('\n').map(JSON.parse);
+  assert.deepEqual(events.map(event => event.event), ['requested', 'selected', 'accepted', 'outcome']);
+  assert.equal(events[3].result, 'made-progress');
+  assert.deepEqual(events[3].evidence.torch, [8, 72, 10]);
+});
+
+test('missed forage after respawn changes the return plan using fresh safety evidence', async () => {
+  const { provisionDroppedLoadout } = await import('./expedition-home.mjs');
+  const destination = [-97, 66, -233];
+  const searches = [];
+  const forage = async (_action, options) => {
+    searches.push(options);
+    return searches.length === 2;
+  };
+  const bright = { ...player, food: 16, health: 19, timeOfDay: 2063 };
+  const action = async name => {
+    assert.equal(name, 'observe');
+    return bright;
+  };
+  assert.equal(await provisionDroppedLoadout(action, destination, forage), 'daylight-return');
+  assert.deepEqual(searches, [{ toward: destination, minimum: 2 }]);
+
+  searches.length = 0;
+  const danger = async name => {
+    assert.equal(name, 'observe');
+    return { ...bright, threats: [{ distance: 5, type: 'minecraft:zombie' }] };
+  };
+  assert.equal(await provisionDroppedLoadout(danger, destination, forage), 'packed');
+  assert.deepEqual(searches, [{ toward: destination, minimum: 2 }, { minimum: 2 }]);
+});

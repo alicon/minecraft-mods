@@ -9,11 +9,14 @@ import { replyName, requestName } from '../playtest-harness/src/expedition-advis
 
 const idFormat = /^[a-f0-9]{8}$/;
 const safeTasks = new Set(['gather-food', 'prepare-fallback', 'reunite-mushroom', 'continue']);
-const portalTasks = new Set(['gather-food', 'prepare-bed', 'search-lava', 'search-ruins', 'continue']);
+const campaignTasks = new Map([
+  ['portal-scout', new Set(['gather-food', 'prepare-bed', 'search-lava', 'search-ruins', 'continue'])],
+  ['sealed-shelter', new Set(['light-shelter', 'continue'])],
+]);
 
 export function pendingWindowsAdvice(mail, now = Date.now()) {
   const request = mail?.request;
-  const allowedTasks = request?.observation?.scope === 'portal-scout' ? portalTasks : safeTasks;
+  const allowedTasks = campaignTasks.get(request?.observation?.scope) ?? safeTasks;
   if (mail?.status !== 'ready' || request?.version !== 1 || typeof request.id !== 'string' || !idFormat.test(request.id)
       || !Number.isFinite(request.expiresAt) || request.expiresAt < now + 1500 || request.expiresAt > now + 60_000
       || request.id === mail.replyId || !Number.isFinite(request.observation?.tick) || !request.goals
