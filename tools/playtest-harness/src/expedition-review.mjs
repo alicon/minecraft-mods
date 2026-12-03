@@ -133,9 +133,10 @@ export function measureReview(advice, baseline, observation, home) {
 export async function watchExpedition(report, home, { gatherFood = false } = {}) {
   const offeredGoals = { ...reviewGoals };
   if (!gatherFood) delete offeredGoals['gather-food'];
+  const recordsName = 'expedition-review-decisions.jsonl';
   const coach = await campaignCoach(report, (kind, message) => appendFile(join(report, 'playtest.log'),
     `[${new Date().toISOString()}] ${kind} | ${message}\n`), {
-    offeredGoals, recordsName: 'expedition-review-decisions.jsonl', reviewLimit: Infinity,
+    offeredGoals, recordsName, reviewLimit: Infinity,
   });
   const deathRecord = join(report, 'last-owner-death');
   const adviceRecord = join(report, 'expedition-review.json');
@@ -147,7 +148,8 @@ export async function watchExpedition(report, home, { gatherFood = false } = {})
   let first = !previousAdvice;
   let phaseStartTick = previousAdvice?.observedTick ?? 0;
   let offeredEvidence;
-  let followUp = null;
+  const priorDecisions = previousAdvice ? await recentActions(join(report, recordsName)).catch(() => []) : [];
+  let followUp = priorDecisions.findLast(row => row.event === 'outcome' && row.id === previousAdvice?.id)?.evidence ?? null;
   const trajectory = [];
   while ((await readFile(join(report, 'status'), 'utf8')).trim() === 'ready') {
     const death = (await readFile(deathRecord, 'utf8').catch(() => '')).trim();

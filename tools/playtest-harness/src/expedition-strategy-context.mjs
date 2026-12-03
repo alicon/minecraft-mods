@@ -16,6 +16,7 @@ export async function campaignStrategyContext(observation, directory = join(home
     if (!Number.isSafeInteger(brief?.id) || brief.topic !== key || !Array.isArray(brief.steps)) continue;
     return {
       id: brief.id, topic: key, edition: brief.edition, steps: brief.steps, evidence: brief.evidence,
+      lastTrial: brief.last_trial,
       sources: brief.sources, priorOutcomes: (brief.history?.trials ?? []).slice(0, 6),
       priorAuditMatches: (brief.history?.audit_matches ?? []).slice(0, 4),
     };
