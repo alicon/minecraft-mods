@@ -426,10 +426,10 @@ test('portal advice earns credit only after surveying a usable ruin for the new 
   assert.deepEqual(events, [['accepted', false], ['ruin', 'route-target-verified', route.frame.landing, true]]);
 });
 
-test('a food detour earns a spare portion when the scout has only two', async () => {
+for (const hunger of [17, 6]) test(`a food detour verifies supplies at ${hunger} hunger`, async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const detourComplete = new Error('Measured an earned portion');
-  const player = { inWorld: true, onGround: true, health: 20, food: 17, timeOfDay: 5000,
+  const player = { inWorld: true, onGround: true, health: 20, food: hunger, timeOfDay: 5000,
     gameTime: 1000, dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 0.5 } };
   const advice = { id: 'test', goal: 'gather-food' };
   let portions = 2;
@@ -438,15 +438,16 @@ test('a food detour earns a spare portion when the scout has only two', async ()
     consider: async () => advice,
     outcome: async (selected, result, evidence) => {
       assert.equal(selected.id, advice.id);
-      assert.equal(portions, 3, 'The food detour ended without gathering the spare portion');
-      assert.equal(result, 'food-restocked');
-      assert.deepEqual([evidence.before, evidence.after], [2, 3]);
+      assert.equal(result, hunger === 6 ? 'hunger-restored' : 'food-restocked');
+      assert.equal(portions, hunger === 6 ? 2 : 3);
+      assert.deepEqual([evidence.before, evidence.after], [2, portions]);
+      assert.equal(evidence.food, hunger === 6 ? 9 : hunger);
       throw detourComplete;
     },
   };
   const action = async (name, args) => {
     if (name === 'observe') return player;
-    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:beef', count: portions }] };
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:beef', count: portions, slot: 0 }] };
     if (name === 'get_entities') return { entities: args.type
       ? [{ uuid: 'original', pos: [1, 64, 0], distance: 1, health: 11 }]
       : [{ id: 7, item: { id: 'minecraft:beef' }, pos: [2, 64, 0], distance: 2 }] };
@@ -454,6 +455,13 @@ test('a food detour earns a spare portion when the scout has only two', async ()
       assert.equal(args.entityId, 7);
       portions++;
       return { arrived: true };
+    }
+    if (name === 'look') return true;
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:beef' } };
+    if (name === 'use_item') {
+      portions--;
+      player.food = 9;
+      return { completed: true, food: player.food };
     }
     assert.fail(name);
   };

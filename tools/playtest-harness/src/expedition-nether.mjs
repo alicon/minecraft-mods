@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { portalScoutGoals } from './expedition-coach.mjs';
 import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
-import { breakVisible, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, feedAdoptedDog, forageExpeditionMeal,
+import { breakVisible, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, eatExpeditionMeal, expeditionPlayerMeal,
+  feedAdoptedDog, forageExpeditionMeal,
   joinCompanionOnForagingFooting, lightOverworldShelter, mineVisible, recoverUnderCover, recycleGravelForFlint, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, shelterUnderRangedFire, sleepOnOverworldRoute, stepOut, usablePortalPickaxe,
   waitForDaylightRecovery, waitForForagingCompanion } from './expedition-home.mjs';
@@ -372,6 +373,10 @@ export async function prepareNetherPortal(action, craft, camp, {
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead, 'Ruined portal scouting became unsafe');
     const here = feet(player);
+    if (activeAdvice && player.gameTime - activeAdvice.selectedTick >= 1_200) {
+      await portalCoach.outcome(activeAdvice, 'no-safe-task-boundary', { from: here, tick: player.gameTime });
+      activeAdvice = undefined;
+    }
     const lastScoutStart = scoutStart;
     scoutStart = undefined;
     const underArrows = player.threats?.some(threat => threat.distance <= 14 && ARCHER.test(threat.type));
@@ -536,9 +541,8 @@ export async function prepareNetherPortal(action, craft, camp, {
         } else if (advice?.goal === 'continue') {
           await portalCoach.outcome(advice, 'continued', {});
         } else if (advice) {
-          await portalCoach.accepted?.(advice, { from: here, tick: player.gameTime });
-          activeAdvice = { ...advice, attempts: 0 };
-          nextBedCheck = 0;
+          activeAdvice = { ...advice, attempts: 0, selectedTick: player.gameTime };
+          if (advice.goal === 'prepare-bed') nextBedCheck = 0;
         }
       }
       if (occupiedFieldShelter && player.timeOfDay < 9_800) {
@@ -634,18 +638,35 @@ export async function prepareNetherPortal(action, craft, camp, {
       }
     }
     const stock = await action('get_inventory');
-    if (activeAdvice && dog && player.onGround && !player.inWater && !player.onFire && player.health >= 16
-        && player.food >= 12 && player.timeOfDay < 9_800 && !player.threats?.some(threat => threat.distance <= 12)) {
+    const safeForFieldAdvice = dog && player.onGround && !player.inWater && !player.onFire && !player.screen
+      && player.health >= 14 && player.timeOfDay < 9_800 && !player.threats?.some(threat => threat.distance <= 12);
+    if (activeAdvice?.goal === 'gather-food' && safeForFieldAdvice) {
       const advice = activeAdvice;
-      if (advice.goal === 'gather-food') {
-        const before = dogMealCount(stock);
-        if (before < 3) await forageExpeditionMeal(action, { nearbyCompanion: companionUuid, minimum: 3 });
-        const after = before < 3 ? dogMealCount(await action('get_inventory')) : before;
-        const result = after > before ? 'food-restocked' : before >= 3 ? 'food-already-stocked' : 'food-unavailable';
-        await portalCoach.outcome(advice, result, { from: here, before, after });
-        activeAdvice = undefined;
-        continue;
+      const before = dogMealCount(stock);
+      const foodBefore = player.food;
+      await portalCoach.accepted?.(advice, { from: here, tick: player.gameTime, food: foodBefore });
+      if (before < 3) await forageExpeditionMeal(action, { nearbyCompanion: companionUuid, minimum: 3 });
+      let carried = await action('get_inventory');
+      let ready = await action('observe');
+      // Save one portion for Mushroom while letting a hungry scout use a spare.
+      const meal = carried?.slots && dogMealCount(carried) > 1 && expeditionPlayerMeal(carried);
+      if (meal && ready?.inWorld && !ready.dead && ready.dimension === OVERWORLD && ready.food <= 14
+          && ready.onGround && !ready.inWater && !ready.onFire && !ready.threats?.some(threat => threat.distance <= 8)) {
+        await eatExpeditionMeal(action, ready, meal);
+        ready = await action('observe');
+        carried = await action('get_inventory');
       }
+      const after = carried?.slots && dogMealCount(carried);
+      const result = ready?.inWorld && !ready.dead && ready.dimension === OVERWORLD && ready.food > foodBefore
+        ? 'hunger-restored' : after > before ? 'food-restocked'
+          : before >= 3 ? 'food-already-stocked' : 'food-unavailable';
+      await portalCoach.outcome(advice, result, { from: here, before, after, foodBefore, food: ready?.food });
+      activeAdvice = undefined;
+      continue;
+    }
+    if (activeAdvice?.goal === 'prepare-bed' && safeForFieldAdvice && player.health >= 16 && player.food >= 12) {
+      const advice = activeAdvice;
+      if (advice.attempts === 0) await portalCoach.accepted?.(advice, { from: here, tick: player.gameTime });
       const hadBed = stock.slots.some(stack => /^minecraft:\w+_bed$/.test(stack.id));
       if (hadBed || await packFieldBed(action, craft, { bed: here }, companionUuid, { useCarriedTable: true })) {
         await portalCoach.outcome(advice, hadBed ? 'bed-already-packed' : 'bed-packed', { from: here });
