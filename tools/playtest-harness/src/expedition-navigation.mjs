@@ -483,11 +483,36 @@ function hasVisibleIron(ores, block, [x, y, z]) {
   });
 }
 
+function clearWalkingLine(block, start, target, [fromX, fromZ]) {
+  const [x, y, z] = target;
+  const dx = x + 0.5 - fromX;
+  const dz = z + 0.5 - fromZ;
+  const length = Math.hypot(dx, dz);
+  if (length > MAX_WALK_SEGMENT || Math.abs(start[1] - y) > 0) return false;
+  const samples = Math.ceil(6 * length);
+  // The extra tenth of a block covers the space between samples for the
+  // 0.6-block-wide player, including the outside edges at diagonal corners.
+  const sweptRadius = 0.4;
+  for (let sample = 0; sample <= samples; sample++) {
+    const fraction = samples === 0 ? 0 : sample / samples;
+    const px = fromX + fraction * dx;
+    const pz = fromZ + fraction * dz;
+    for (let bx = Math.floor(px - sweptRadius); bx <= Math.floor(px + sweptRadius); bx++) {
+      for (let bz = Math.floor(pz - sweptRadius); bz <= Math.floor(pz + sweptRadius); bz++) {
+        const footing = block(bx, y - 1, bz);
+        if (!hasDrySupport(footing) || /_(?:leaves|log)$/.test(footing)
+            || !gap(block(bx, y, bz)) || !gap(block(bx, y + 1, bz))) return false;
+      }
+    }
+  }
+  return true;
+}
+
 // Each edge fits a standing player through two adjacent columns, including the lift for a step up.
 // Use the native movement controller for the resulting straight segment.
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
     { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false,
-      waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false } = {}) {
+      waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false, smoothFrom } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
   const surveyTop = survey?.origin && survey?.size ? survey.origin[1] + survey.size[1] - 1 : Infinity;
@@ -701,5 +726,15 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
     step[0] !== start[0] + (index + 1) * dx || step[2] !== start[2] + (index + 1) * dz
     || (longDryRoute && step[1] !== start[1]));
   const length = straight < 0 ? best.length : straight;
-  return best[Math.min(MAX_WALK_SEGMENT, length) - 1];
+  const next = best[Math.min(MAX_WALK_SEGMENT, length) - 1];
+  if (smoothFrom && !hazards.length && !stayNear && !targets && !rejectedSteps.size && !explorationState?.failedZones.length) {
+    const firstHeightChange = best.findIndex(step => step[1] !== start[1]);
+    const levelEnd = firstHeightChange < 0 ? best.length : firstHeightChange;
+    for (let index = levelEnd - 1; index >= length; index--) {
+      const target = best[index];
+      if (distance(start, target) > distance(start, next)
+          && clearWalkingLine(block, start, target, smoothFrom)) return target;
+    }
+  }
+  return next;
 }

@@ -388,8 +388,13 @@ export async function stepOut(action, player, visited, destination, preferredGro
   const [x, y, z] = center;
   if (leaveCanopy && player.onGround && volume.cells.some(cell => cell.x === x && cell.z === z
       && cell.y === y - 1 && /_(?:leaves|log)$/.test(cell.b)) && await leaveCanopy(player)) return true;
+  const smoothFrom = destination && preferredGround === 'surface' && player.dimension === 'minecraft:overworld'
+    && player.onGround && !player.inWater && !player.onFire && !isBedtime(player)
+    && !volume.stats?.unloadedChunks && !player.threats?.some(threat => threat.distance <= 16)
+    && !chooseRoute && !avoidOverheadCover && !preferInland
+    ? [player.position.x, player.position.z] : undefined;
   const footing = { allowTwoBlockDrop, avoidOverheadCover, stayNear, longDryRoute, preferInland, waterHorizon,
-    explorationSector, hazardsUseBlockCenters, survey: longDryRoute ? volume : undefined };
+    explorationSector, hazardsUseBlockCenters, smoothFrom, survey: longDryRoute ? volume : undefined };
   if (player.inWorld && player.onGround && !player.inWater && !volume.stats?.unloadedChunks
       && !volume.cells.some(cell => cell.x === x && cell.y === y - 1 && cell.z === z && hasDrySupport(cell.b))) {
     // The player's feet can overlap a ledge even when the center is outside

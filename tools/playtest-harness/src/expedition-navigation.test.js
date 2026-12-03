@@ -8697,3 +8697,17 @@ test('eating restores the prior walking view', async () => {
   assert.equal(await eatExpeditionMeal(action, { food: 11, pitch: 7 }, meal), true);
   assert.deepEqual(viewChanges, [-75, 7]);
 });
+
+test('a clear surveyed Overworld route walks the diagonal without braking at a grid corner', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 64, 0];
+  const destination = [5, 64, 5];
+  const floor = Array.from({ length: 8 }, (_, x) =>
+    Array.from({ length: 8 }, (_, z) => cell(x - 1, 63, z - 1))).flat();
+  const route = cells => dryWaypoint(cells, start, [], destination, 'surface', new Set(), undefined, undefined, {
+    smoothFrom: [0.5, 0.5],
+  });
+  assert.deepEqual(route(floor), destination);
+  assert.notDeepEqual(route([...floor, cell(2, 64, 3, 'stone')]), destination);
+  assert.notDeepEqual(route([...floor, cell(2, 63, 3, 'lava')]), destination);
+});
