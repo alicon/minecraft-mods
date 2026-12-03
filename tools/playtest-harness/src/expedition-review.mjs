@@ -2,6 +2,7 @@ import { appendFile, open, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { campaignCoach } from './expedition-coach.mjs';
+import { campaignStrategyContext } from './expedition-strategy-context.mjs';
 import { expeditionPlayerFoodCount } from './expedition-home.mjs';
 import { verifyExpeditionTask } from './expedition-task-evidence.mjs';
 
@@ -51,7 +52,7 @@ export function reviewObservation(rows, seenDeath, home = null) {
         : null;
   return {
     tick: player.gameTime, review, dimension: player.dimension, position: player.position,
-    health: player.health, food: player.food, saturation: player.saturation, burning: player.onFire,
+    health: player.health, food: player.food, saturation: player.saturation, burning: player.onFire, inWater: player.inWater,
     timeOfDay: player.timeOfDay, home,
     bed: confirmedBed ? { position: home.bed, dimension: player.dimension, usable: true } : undefined,
     inventory: inventory?.map(({ id, count }) => ({ id, count })).slice(0, 43) ?? [],
@@ -173,7 +174,8 @@ export async function watchExpedition(report, home, { gatherFood = false } = {})
           : observation.tick > previousAdvice.validUntil ? { result: 'no-acceptance-record' } : null;
         if (measured && !followUp) {
           followUp = measured;
-          await coach.outcome(previousAdvice, measured.result, { tick: observation.tick, ...measured });
+          await coach.outcome(previousAdvice, measured.result, { tick: observation.tick, ...measured,
+            researchId: previousAdvice.researchId });
           if (measured.result === 'no-progress') {
             await appendFile(join(report, 'playtest.log'),
               `[${new Date().toISOString()}] Review | The prior plan did not advance its objective. Checking how to regroup.\n`);
@@ -192,11 +194,13 @@ export async function watchExpedition(report, home, { gatherFood = false } = {})
       if (foragingInProgress && death === previousDeath) observation.review = null;
       if (first) observation.review ??= 'independent assessment of the watched campaign';
       if (observation.operatorPriority !== requestedPriority) observation.review = 'the run operator updated the campaign priority';
+      observation.strategyResearch = await campaignStrategyContext(observation);
       first = false;
       previousDeath = death;
       const region = [observation.position.x, observation.position.z].map(value => Math.floor(value / 12));
       const evidence = observation.review && JSON.stringify([
         observation.dimension, region, observation.review, previousAdvice?.goal, followUp?.result, observation.operatorPriority,
+        observation.strategyResearch?.id,
       ]);
       if (coach.ready || evidence && evidence !== offeredEvidence && coach.shouldConsider(observation.tick, observation.review)) {
         if (!coach.ready) {
