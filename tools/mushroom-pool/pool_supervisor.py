@@ -1358,8 +1358,16 @@ def launch_campaign_comparison(request, ledger, port):
     launched = ledger.setdefault("mac_campaign_comparisons", {}).setdefault(key, {})
     for prior in launched.values():
         path = MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{prior}"
-        if is_local_port_listening(prior) or mac_runner_is_live(path):
-            return None
+        listening = is_local_port_listening(prior)
+        if not listening and not mac_runner_is_live(path):
+            continue
+        if request.get("allow_overlap") is True and listening:
+            reports = (path / "build/playtest-reports").glob("expedition-survival.*/status")
+            with suppress(OSError):
+                latest = max(reports, key=lambda marker: marker.stat().st_mtime_ns, default=None)
+                if latest and latest.read_text(encoding="utf-8").strip() == "ready":
+                    continue
+        return None
     policy = None
     for mode in policies:
         prior = launched.get(mode)

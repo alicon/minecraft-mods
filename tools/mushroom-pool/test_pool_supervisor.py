@@ -111,9 +111,15 @@ class PoolSupervisorTest(unittest.TestCase):
                 self.assertEqual(pool.launch_campaign_comparison([{}, request], ledger, 29510)["milestone"], "starter")
                 listening.return_value = True
                 self.assertIsNone(pool.launch_campaign_comparison(request, ledger, 29511))
+                paired = {**request, "allow_overlap": True}
+                self.assertIsNone(pool.launch_campaign_comparison(paired, ledger, 29511))
+                ready = runtime / f"mushroom-pool-{revision}-client-29510/build/playtest-reports/expedition-survival.one/status"
+                ready.parent.mkdir(parents=True)
+                ready.write_text("ready")
+                self.assertIsNotNone(pool.launch_campaign_comparison(paired, ledger, 29511))
+                self.assertIsNone(pool.launch_campaign_comparison(paired, ledger, 29513))
                 listening.return_value = False
-                self.assertIsNotNone(pool.launch_campaign_comparison(request, ledger, 29511))
-                self.assertIsNone(pool.launch_campaign_comparison(request, ledger, 29512))
+                self.assertIsNone(pool.launch_campaign_comparison(request, ledger, 29513))
                 self.assertEqual([call.args[1] for call in spawn.call_args_list], ["fleet-hybrid", "rules"])
                 for call in spawn.call_args_list:
                     self.assertEqual(call.args[3], seed)
