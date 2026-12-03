@@ -1343,7 +1343,11 @@ def launch_campaign_comparison(request, ledger, port):
                 break
     if policy is None:
         return None
-    run = spawn_mac_client(revision, policy, port, seed, promoted_cp=selected, comparison_archive=archive)
+    try:
+        run = spawn_mac_client(revision, policy, port, seed, promoted_cp=selected, comparison_archive=archive)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Mac comparison {key} could not start {policy}: {error}", flush=True)
+        return None
     launched[policy] = port
     save_ledger(ledger)
     return {**run, "milestone": "filled-bucket" if selected else "starter", "comparison": key}
@@ -1658,7 +1662,15 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
         pending = MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{port}.pending"
         shutil.rmtree(pending, ignore_errors=True)
         pending.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["/usr/bin/unzip", "-q", str(zip_path), "-d", str(pending)], check=True, timeout=25)
+        try:
+            subprocess.run(["/usr/bin/unzip", "-q", str(zip_path), "-d", str(pending)], check=True, timeout=25)
+        except (OSError, subprocess.SubprocessError):
+            # The subprocess has ended. Preserve its partial output outside
+            # the pool's active checkout names so it releases the slot now.
+            failed = pending.with_name(f"failed-unpack-{pending.stem}-{time.time_ns()}")
+            with suppress(OSError):
+                pending.rename(failed)
+            raise
         for rel in ("gradlew", "scripts/run-mushroom-java-survival.sh"):
             target = pending / rel
             if target.is_file():

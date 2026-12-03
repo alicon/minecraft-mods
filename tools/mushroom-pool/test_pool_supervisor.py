@@ -84,6 +84,20 @@ class PoolSupervisorTest(unittest.TestCase):
                 spawn.assert_called_once_with(request["revision"], "fleet-hybrid", 29250, "-123",
                                               fleet_snapshot=request["sha256"])
 
+    def test_failed_mac_archive_extract_releases_launch_slot_and_preserves_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "expedition-abcdef12.zip"
+            archive.touch()
+            (root / "mc-agent-mcp-test.jar").touch()
+            with patch.multiple(pool, MAC_RUNTIME=root, MAC_POOL_ROOT=root, LOG_DIR=root), \
+                    patch.object(pool.subprocess, "run", side_effect=subprocess.TimeoutExpired("unzip", 25)):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    pool.spawn_mac_client("abcdef12", "fleet-hybrid", 29520, 5, comparison_archive=archive)
+            self.assertFalse((root / "mushroom-pool-abcdef12-client-29520.pending").exists())
+            self.assertTrue(archive.is_file())
+            self.assertEqual(len(list(root.glob("failed-unpack-mushroom-pool-abcdef12-client-29520-*"))), 1)
+
     def test_comparison_retries_before_advancing_after_a_setup_only_exit(self):
         revision, save = "abcdef12", "campaign-checkpoint-1234-56"
         key = f"{revision}:{save}"
