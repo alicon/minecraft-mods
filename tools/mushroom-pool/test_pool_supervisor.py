@@ -43,6 +43,35 @@ class PoolSupervisorTest(unittest.TestCase):
                     self.assertEqual(call.kwargs["comparison_archive"], archive)
                     self.assertEqual(call.kwargs["promoted_cp"]["dir"], str(source))
 
+    def test_comparison_retries_before_advancing_after_a_setup_only_exit(self):
+        revision, save = "abcdef12", "campaign-checkpoint-1234-56"
+        key = f"{revision}:{save}"
+        ledger = {"mac_campaign_comparisons": {key: {"hybrid": 29515}}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive_root = root / "campaign-comparisons" / revision
+            source = archive_root / save
+            (source / "world").mkdir(parents=True)
+            (source / "world/level.dat").touch()
+            (source / "restore.json").write_text(json.dumps({
+                "seed": 11, "campaign": {"stage": "expedition", "phase": "iron",
+                "earnedIronPickaxe": True, "hasWaterBucket": True}}))
+            (archive_root / f"expedition-{revision}.zip").touch()
+            reports = root / f"mushroom-pool-{revision}-client-29515" / "build/playtest-reports"
+            failed = reports / "expedition-survival.Failed"
+            failed.mkdir(parents=True)
+            (failed / "playtest.log").write_text("Verification | The native game test exited with code 1.")
+            with patch.multiple(pool, MAC_RUNTIME=root, MAC_POOL_ROOT=root), patch.object(pool, "save_ledger"), \
+                    patch.object(pool, "mac_runner_is_live", return_value=False), \
+                    patch.object(pool, "is_local_port_listening", return_value=False), \
+                    patch.object(pool, "spawn_mac_client", return_value={}) as spawn:
+                request = {"revision": revision, "checkpoint": save}
+                pool.launch_campaign_comparison(request, ledger, 29516)
+                self.assertEqual(spawn.call_args.args[1:3], ("hybrid", 29515))
+                (reports / "expedition-survival.Retry").mkdir()
+                pool.launch_campaign_comparison(request, ledger, 29516)
+                self.assertEqual(spawn.call_args.args[1:3], ("rules", 29516))
+
     def test_windows_vacancies_fill_the_side_quest_quota_before_campaigns(self):
         revision, digest = "a" * 40, "b" * 64
         plan = {"revision": revision, "sha256": digest, "slots": 4, "seed": 14723,

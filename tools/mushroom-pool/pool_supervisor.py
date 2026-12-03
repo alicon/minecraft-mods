@@ -1284,7 +1284,22 @@ def launch_campaign_comparison(request, ledger, port):
         path = MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{prior}"
         if is_local_port_listening(prior) or mac_runner_is_live(path):
             return None
-    policy = next((mode for mode in ("hybrid", "rules", "jev") if mode not in launched), None)
+    policy = None
+    for mode in ("hybrid", "rules", "jev"):
+        prior = launched.get(mode)
+        if prior is None:
+            policy = mode
+            break
+        work = MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{prior}"
+        reports = list((work / "build/playtest-reports").glob("expedition-survival.*"))
+        if len(reports) != 1 or (reports[0] / "restored-checkpoint.json").is_file():
+            continue
+        log = reports[0] / "playtest.log"
+        with suppress(OSError):
+            if "The native game test exited with code" in log.read_text(encoding="utf-8"):
+                # Reuse the warmed, closed worker once after a setup-only failure.
+                policy, port = mode, prior
+                break
     if policy is None:
         return None
     selected = {**campaign, "seed": seed, "dir": str(source), "name": name, "milestone": "filled-bucket"}
@@ -1620,7 +1635,9 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
 
     if promoted_cp:
         src_cp = Path(promoted_cp["dir"]).resolve()
-        dst_cp = (work / "build/playtest-reports/promoted-seed" / promoted_cp["name"])
+        report_root = (QA_HOME / "mac-java-reports" / f"comparison-{revision}-{port}"
+                       if comparison_archive else work / "build/playtest-reports/promoted-seed")
+        dst_cp = report_root / promoted_cp["name"]
         shutil.rmtree(dst_cp, ignore_errors=True)
         dst_cp.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(src_cp, dst_cp, ignore=shutil.ignore_patterns("session.lock"))

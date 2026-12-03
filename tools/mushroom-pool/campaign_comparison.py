@@ -77,7 +77,9 @@ def run_evidence(report, policy, expected):
     try:
         status = (report / "status").read_text().strip()
     except OSError:
-        status = "starting"
+        log = report / "playtest.log"
+        status = ("setup-failed" if log.is_file()
+                  and "The native game test exited with code" in log.read_text() else "starting")
     return {
         "policy": policy, "run": report.name, "status": status,
         "same_start": bool(restored) and start_tick == expected.get("gameTime") and owner_dog == expected.get("dog"),
@@ -101,7 +103,8 @@ def comparison(home, workspace=Path("/private/tmp")):
     for policy in POLICIES:
         port = runs.get(policy)
         reports = (workspace / f"mushroom-pool-{revision}-client-{port}/build/playtest-reports").glob("expedition-survival.*")
-        report = next((path for path in reports if (path / "campaign-launch").is_file()), None)
+        report = max((path for path in reports if (path / "start").is_file()),
+                     key=lambda path: (path / "start").stat().st_mtime_ns, default=None)
         results.append(run_evidence(report, policy, expected.get("campaign") or {}) if report else {
             "policy": policy, "status": "starting" if port else "queued",
         })
