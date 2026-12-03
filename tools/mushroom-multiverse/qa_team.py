@@ -14,6 +14,8 @@ ROLES = {
                     'Uses reviewed adapters, resource limits, and existing device leases.', False),
     'scenario-scout': ('Scenario scout', 'Finds public Minecraft play ideas and proposes a mod-specific check.',
                        'Can submit ideas. A reviewed fixture and native proof are needed before execution.', True),
+    'strategy-researcher': ('Strategy researcher', 'Looks up Survival tactics when a campaign keeps getting stuck.',
+                            'Checks prior QA results first. The campaign adviser chooses a tactic and the runner measures it.', False),
     'incident-worker': ('QA incident worker', 'Owns the work queue, evidence follow-ups, and retry scheduling.',
                         'Hands native verification to the owning runner and unresolved decisions to the operator.', False),
     'incident-reviewer': ('Incident reviewer', 'Diagnoses failures and reviews candidate repairs against evidence.',
@@ -189,6 +191,7 @@ def agent_browser(home, include_guidance=False, now=None, incidents=()):
     config = read_state(meta / 'config.json')
     providers = read_state(meta / 'providers.json')
     scout = read_state(meta / 'scenario-scout.json')
+    strategy = read_state(home / 'strategy-research/status.json')
     try:
         fresh = 0 <= now - datetime.fromisoformat(app.get('observed_at', '').replace('Z', '+00:00')).timestamp() < 15
     except (ValueError, AttributeError):
@@ -202,6 +205,11 @@ def agent_browser(home, include_guidance=False, now=None, incidents=()):
         agents.append(dict(id=key, name=name, responsibility=job, boundary=boundary, steerable=steerable,
                            runtime=agent_runtime(key, config, providers, scout),
                            active=fresh and phase in (app.get('workers') or {}), last_exit=(app.get('last_exit') or {}).get(phase)))
+        if key == 'strategy-researcher':
+            agents[-1]['runtime'] = {'harness': 'Codex CLI web search', 'model': strategy.get('model'),
+                                     'effort': None, 'scripted': False}
+            agents[-1]['research'] = strategy
+            agents[-1]['active'] = strategy.get('status') == 'researching' and now - (strategy.get('checked_at') or 0) < 120
     role_for = {'QA worker': 'incident-worker', 'QA incident worker': 'incident-worker', 'Astra': 'incident-reviewer',
                 'Sol': 'harness-repair', 'Switch · Bedrock runner': 'switch-runner', 'Mac · Bedrock runner': 'mac-bedrock',
                 'Mac · Java runner': 'mac-java', 'Windows · Java runner': 'windows-java',

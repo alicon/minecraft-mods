@@ -510,21 +510,32 @@ function agentRuntime(runtime) {
 
 function agentsView({agents,scout,guidance=[],can_manage:canManage}) {
   const phases=agents.map(agent=>{
-    const recent=agent.last_exit?.at;
+    const research=agent.research;
+    const recent=research?.checked_at ? research.checked_at*1000 : agent.last_exit?.at;
     const next=agent.next_case;
     const queue=agent.queue;
     const state=queue?.active?`${queue.active} active`:agent.active?"Checking":queue?.queued?`${queue.queued} queued`:"";
     const prompts=guidance.filter(item=>item.agent===agent.id);
+    const notes=research?.sources?.length ? el("details",{class:"catalog-disclosure"},
+      el("summary",{},"Sources and verification"),
+      el("p",{},research.evidence),
+      el("ul",{},research.sources.filter(source=>/^https:\/\//.test(source.url)).map(source=>
+        el("li",{},el("a",{href:source.url,target:"_blank",rel:"noopener noreferrer"},source.title))))) : null;
     return catalogCard(agent.name,state,[
       ["Role",agent.responsibility],["Boundary",agent.boundary],
       ["Queue",queue ? `${queue.active} active · ${queue.queued} queued` : null],
       ["Next case",next?.scenario||next?.label],["Next check",next?.next_check_at&&date(next.next_check_at*1000)],
       ["Last check",recent&&date(recent)],
+      ["Strategy",research?.topic],
+      ["Research",research?.status&&[research.status,research.method||research.reason].filter(Boolean).join(" · ")],
+      ["Prior records read",research?.history_count ?? null],
+      ["Latest coached outcome",research?.outcome?.replaceAll("-"," ")],
+      ["Next check",research?.retry_at&&date(research.retry_at*1000)],
       ["Research",agent.id==="scenario-scout" && scout?.status ? [scout.status,scout.reason].filter(Boolean).join(" · ") : null],
       ["Next research",agent.id==="scenario-scout" && scout?.retry_at ? date(scout.retry_at*1000) : null]
-    ],prompts.length?el("details",{class:"catalog-disclosure"},el("summary",{},`Guidance (${prompts.filter(item=>item.active).length} active)`),
+    ],notes ?? (prompts.length?el("details",{class:"catalog-disclosure"},el("summary",{},`Guidance (${prompts.filter(item=>item.active).length} active)`),
       el("ul",{},prompts.map(item=>el("li",{},el("p",{},item.prompt),
-        el("small",{},`${item.active?"Expires":"Expired"} ${date(item.expires*1000)}`))))):null,agentRuntime(agent.runtime));
+        el("small",{},`${item.active?"Expires":"Expired"} ${date(item.expires*1000)}`))))):null),agentRuntime(agent.runtime));
   });
   const steering=agents.filter(agent=>agent.steerable);
   const fields=[
