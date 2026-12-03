@@ -360,13 +360,15 @@ existing QA SSH connection. It returns an allowed task to the same report
 and controller owner. Windows does not need the Mac provider credentials.
 
 A disposable Bedrock Survival server can record the same food outcome from
-the Switch Survival probe. The probe reports hunger, inventory, threats
-and companion ownership separately for every player. Use the controller
-lease's player ID and the task's before/after ticks when reading the BDS
-log with `expedition-bedrock-observation.mjs`. The reader declines stale
-samples and never uses another client's inventory. This probe is separate
-from the retail client controls and is only installed in disposable QA
-worlds.
+the Switch Survival probe. Pass two distinct `--account` values to
+`scripts/prepare-switch-survival.py` to admit two independently controlled
+retail clients to one test world. With one account the server admits one
+player. The probe reports hunger, inventory, threats and companion
+ownership for each player. Use the controller lease's player ID and the
+task's before and after ticks when reading the BDS log with
+`expedition-bedrock-observation.mjs`. The reader declines stale samples and
+checks inventory for the player assigned to the task. Only disposable QA
+worlds install this read-only probe.
 
 Write `coach.txt` inside the printed report directory to send one short gameplay
 instruction to the next Jev decision. The note is read again for every call
