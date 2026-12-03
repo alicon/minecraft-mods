@@ -218,7 +218,8 @@ def verify_shared(guest, host, expected, label, *, seconds=35):
 def handoff(guest, host, check_pause):
     verify_shared(guest, host, 'MUSHROOM_LEAD_PAIR_READY', 'same-dog-pair-ready', seconds=40)
     if guest.args.retail_pair.get('aim_feedback'):
-        execute_handoff(guest, host, check_pause)
+        with host.low_latency_control():
+            execute_handoff(guest, host, check_pause)
     else:
         host.key('one')
         for _ in range(2):

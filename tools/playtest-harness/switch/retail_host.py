@@ -2,11 +2,14 @@
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from hashlib import sha256
 from ipaddress import IPv4Address
 import json
+import os
 from pathlib import Path
 import re
+import select
 import subprocess
 import sys
 import time
@@ -34,6 +37,12 @@ def matches_retail_world(text, title):
             and parts[2] == title.rsplit(' ', 1)[1])
 
 
+class HostScreenTimeout(Blocked):
+    def __init__(self, label, screen):
+        super().__init__(f'The Windows client did not verify {label}.')
+        self.screen = screen
+
+
 class RetailHost:
     def __init__(self, home, directory, config, check_pause):
         self.home = home
@@ -48,6 +57,7 @@ class RetailHost:
         self.status = {}
         self.screens = directory / 'windows'
         self.screens.mkdir(exist_ok=True)
+        self.control_stream = None
 
     def remote(self, script, timeout=30):
         helper = self.home / 'dads-beast' / 'windows-qa-ssh.py'
@@ -119,7 +129,59 @@ if (Test-Path -LiteralPath $State) { Get-Content -Raw -LiteralPath $State }
         if not cleanup:
             self.check_pause()
         self.sequence += 1
-        message = encode(json.dumps(dict(details, id=self.sequence, action=action, frame=self.frame)).encode())
+        payload = json.dumps(dict(details, id=self.sequence, action=action, frame=self.frame)).encode()
+        if self.control_stream:
+            receipt = self.stream_command(payload)
+        else:
+            receipt = self.one_shot_command(action, encode(payload))
+        if receipt.get('id') != self.sequence or receipt.get('status') != 'ok':
+            raise Blocked(receipt.get('reason', f'The Windows worker did not acknowledge {action}.'))
+        return receipt
+
+    @contextmanager
+    def low_latency_control(self):
+        helper = self.home / 'dads-beast' / 'windows-qa-ssh.py'
+        with (self.directory / 'windows-control-stream.log').open('ab') as log:
+            self.control_stream = subprocess.Popen(
+                [sys.executable, str(helper), '--retail-control', self.run],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, bufsize=0,
+            )
+            try:
+                yield
+            finally:
+                stream, self.control_stream = self.control_stream, None
+                stream.stdin.close()
+                try:
+                    stream.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    stream.kill()
+                    stream.wait()
+                stream.stdout.close()
+
+    def stream_command(self, payload):
+        stream = self.control_stream
+        try:
+            stream.stdin.write(payload + b'\n')
+        except OSError as error:
+            raise Blocked('The Windows native control stream closed.') from error
+        response = bytearray()
+        deadline = time.monotonic() + 10
+        while len(response) < 4 * 1024 * 1024:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([stream.stdout], [], [], remaining)[0]:
+                break
+            chunk = os.read(stream.stdout.fileno(), 65536)
+            if not chunk:
+                break
+            response.extend(chunk)
+            if b'\n' in chunk:
+                try:
+                    return json.loads(response)
+                except ValueError as error:
+                    raise Blocked('The Windows native control stream returned an invalid receipt.') from error
+        raise Blocked('The Windows native control stream did not return a bounded receipt.')
+
+    def one_shot_command(self, action, message):
         response = self.remote(rf"""
 $File = Join-Path $Directory 'command-{self.sequence}.json'
 $Pending = "$File.pending"
@@ -142,10 +204,7 @@ while ([DateTime]::UtcNow -lt $Until) {{
     Start-Sleep -Milliseconds 200
 }}
 """)
-        receipt = json.loads(response) if response else {}
-        if receipt.get('status') != 'ok':
-            raise Blocked(receipt.get('reason', f'The Windows worker did not acknowledge {action}.'))
-        return receipt
+        return json.loads(response) if response else {}
 
     def capture(self, *, cleanup=False):
         receipt = self.command('capture', cleanup=cleanup)
@@ -159,12 +218,13 @@ while ([DateTime]::UtcNow -lt $Until) {{
 
     def wait(self, predicate, label, *, seconds=30, cleanup=False):
         deadline = time.monotonic() + seconds
+        screen = ''
         while time.monotonic() < deadline:
             screen, targets = self.capture(cleanup=cleanup)
             if predicate(screen):
                 return screen, targets
             time.sleep(.5)
-        raise Blocked(f'The Windows client did not verify {label}.')
+        raise HostScreenTimeout(label, screen)
 
     def witness(self, predicate, label, *, seconds):
         screen, _ = self.capture()
@@ -293,7 +353,10 @@ ConvertTo-Json -InputObject $Ports -Compress
             return None
         if self.opened:
             def pause_menu(screen):
-                return has_quit(screen) and any(contains(screen, text) for text in ('Game is paused', 'Resume Game'))
+                return has_quit(screen) and (
+                    any(contains(screen, text) for text in ('Game is paused', 'Resume Game'))
+                    or all(contains(screen, text) for text in ('Settings', 'Dressing Room'))
+                )
 
             screen, targets = self.capture(cleanup=True)
             if not pause_menu(screen):

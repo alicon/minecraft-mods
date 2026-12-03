@@ -10,8 +10,8 @@ from zipfile import ZipFile
 from local_smoke import WorldActivationStalled
 from realm_smoke import Blocked
 from retail_fixture import LAST_PLAYED, LEVEL_NAME, copy_fixture
-from retail_host import RetailHost, matches_retail_world
-from retail_lead import LeadView, center_on_dog, lead_view, mouse_correction
+from retail_host import HostScreenTimeout, RetailHost, matches_retail_world
+from retail_lead import LeadView, center_on_dog, lead_view, mouse_correction, use_lead
 from retail_pair import REQUIRED_WITNESSES, RetailConnectionFailed, join_with_recovery, marker, matching_row, verified_receipts
 
 
@@ -108,6 +108,20 @@ class RetailPairTests(unittest.TestCase):
         approach.assert_called_once_with()
         with self.assertRaisesRegex(Blocked, 'phase changed'):
             center_on_dog(Mock(return_value=LeadView(12, 0, 0, 110, True)), look, approach, 11)
+
+    def test_lead_use_repeats_only_after_confirming_the_phase_did_not_advance(self):
+        prior = HostScreenTimeout('the owner lead phase', 'QA LEAD 11 200 200 92 0')
+        read = Mock(side_effect=[prior, LeadView(12, 0, 0, 92, True)])
+        use = Mock()
+        with patch('retail_lead.center_on_dog') as center:
+            use_lead(read, Mock(), Mock(), use, 11, 12)
+        self.assertEqual(center.call_count, 2)
+        self.assertEqual(use.call_count, 2)
+        use.reset_mock()
+        ambiguous = HostScreenTimeout('the owner lead phase', 'Generating world')
+        with patch('retail_lead.center_on_dog'), self.assertRaises(HostScreenTimeout):
+            use_lead(Mock(side_effect=ambiguous), Mock(), Mock(), use, 11, 12)
+        use.assert_called_once_with()
 
     def test_native_nethernet_failure_retries_the_exact_world_once(self):
         guest, host, stack = Mock(report={}), Mock(title='Mushroom QA 2200359743'), Mock()

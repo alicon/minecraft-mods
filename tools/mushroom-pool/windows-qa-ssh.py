@@ -39,7 +39,49 @@ parser.add_argument('--jev', action='store_true')
 parser.add_argument('--port', type=int)
 parser.add_argument('--seed', type=int)
 parser.add_argument('--upload-feeding', type=Path)
+parser.add_argument('--retail-control')
 options = parser.parse_args()
+if options.retail_control:
+    run_id = options.retail_control
+    if not re.fullmatch(r'supervised-retail-lead-rejoin-\d{8}T\d{12}Z', run_id):
+        parser.error('--retail-control requires a registered retail run ID.')
+    script = r'''
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$Directory = Join-Path $env:USERPROFILE 'MushroomQA\retail-bedrock\RUN_ID'
+if (!(Test-Path -LiteralPath (Join-Path $Directory 'request.json'))) { throw 'Unknown retail run.' }
+while ($null -ne ($Line = [Console]::In.ReadLine())) {
+    $Id = 0
+    try {
+        $Command = ConvertFrom-Json -InputObject $Line
+        $Id = [int]$Command.id
+        if ($Id -lt 1 -or $Id -gt 5000) { throw 'Invalid retail command sequence.' }
+        $File = Join-Path $Directory "command-$Id.json"
+        $Pending = "$File.pending"
+        [IO.File]::WriteAllText($Pending, $Line)
+        [IO.File]::Move($Pending, $File)
+        $Response = Join-Path $Directory "response-$Id.json"
+        $Until = [DateTime]::UtcNow.AddSeconds(8)
+        while (!(Test-Path -LiteralPath $Response) -and [DateTime]::UtcNow -lt $Until) {
+            Start-Sleep -Milliseconds 40
+        }
+        if (!(Test-Path -LiteralPath $Response)) { throw 'The native Windows worker did not acknowledge the command.' }
+        $Receipt = Get-Content -Raw -LiteralPath $Response | ConvertFrom-Json
+        if ($Receipt.id -ne $Id) { throw 'The native receipt has another sequence.' }
+        if ($Command.action -eq 'capture' -and $Receipt.status -eq 'ok') {
+            $Frame = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $Directory "frame-$Id.jpg")))
+            $Receipt | Add-Member -NotePropertyName frame -NotePropertyValue $Frame
+        }
+        [Console]::Out.WriteLine(($Receipt | ConvertTo-Json -Compress))
+    } catch {
+        $Failure = @{ id=$Id; status='blocked'; reason=$_.Exception.Message } | ConvertTo-Json -Compress
+        [Console]::Out.WriteLine($Failure)
+    }
+    [Console]::Out.Flush()
+}
+'''.replace('RUN_ID', run_id)
+    encoded = base64.b64encode(script.encode('utf-16le')).decode()
+    os.execv(args[0], [*args, 'powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded])
 if options.upload_feeding:
     archive = options.upload_feeding.resolve()
     match = re.fullmatch(r'expedition-[0-9a-f]{40}-([0-9a-f]{64})\.zip', archive.name)

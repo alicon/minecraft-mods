@@ -5,7 +5,8 @@ import re
 import time
 
 from lane_companion import LOOK_PITCH_DEGREES_PER_SECOND, turn_horizontally
-from realm_smoke import Blocked
+from realm_smoke import Blocked, ScreenTimeout
+from retail_host import HostScreenTimeout
 
 
 LEAD_HUD = re.compile(r'\b[QOD]A\s+(LEA[DO] 1[1-5]|DONE 16|RETURN 17)\s+(\d{2,3})\s+(\d{2,3})\s+(\d{1,3})\s+([01])\b', re.I)
@@ -67,15 +68,28 @@ def mouse_correction(yaw, pitch, invert_y):
     return (0, delta) if vertical else (delta, 0)
 
 
+def use_lead(read, look, approach, use, phase, expected):
+    for attempt in range(3):
+        center_on_dog(read, look, approach, phase)
+        use()
+        try:
+            read(expected, 'the next native lead phase', seconds=5)
+            return
+        except (HostScreenTimeout, ScreenTimeout) as error:
+            view = lead_view(error.screen)
+            if attempt == 2 or view is None or view.phase != phase:
+                raise
+
+
 def execute_handoff(guest, host, check_pause):
     def host_wait(predicate, seconds, label):
         return host.wait(predicate, label, seconds=seconds)[0]
 
-    def host_view(phase, label):
-        return read_view(host_wait, phase, label)
+    def host_view(phase, label, seconds=12):
+        return read_view(host_wait, phase, label, seconds)
 
-    def switch_view(phase, label):
-        return read_view(guest.wait, phase, label)
+    def switch_view(phase, label, seconds=12):
+        return read_view(guest.wait, phase, label, seconds)
 
     def host_look(yaw, pitch):
         x, y = mouse_correction(yaw, pitch, host.config.get('invert_host_look_y', False))
@@ -93,17 +107,16 @@ def execute_handoff(guest, host, check_pause):
         check_pause()
         guest.control.press('forward', duration=.18)
 
+    def switch_use():
+        check_pause()
+        guest.control.press('use', duration=.16)
+
     host.key('one')
     for phase, next_phase in ((11, 12), (12, 13)):
-        center_on_dog(host_view, host_look, lambda: host.key('forward'), phase)
-        host.command('use')
-        host_view(next_phase, 'the next owner lead phase')
+        use_lead(host_view, host_look, lambda: host.key('forward'), lambda: host.command('use'), phase, next_phase)
         guest.report.setdefault('lead_phases', []).append({'phase': next_phase, 'client': 'Windows', 'frame': host.frame})
 
-    center_on_dog(switch_view, switch_look, switch_approach, 13)
-    check_pause()
-    guest.control.press('use', duration=.16)
-    switch_view(14, 'the guest holding the lead')
+    use_lead(switch_view, switch_look, switch_approach, switch_use, 13, 14)
     for _ in range(4):
         check_pause()
         guest.control.press('strafe-right', duration=.64)
@@ -111,6 +124,4 @@ def execute_handoff(guest, host, check_pause):
             break
     else:
         raise Blocked('The guest did not walk the original Mushroom far enough to release the lead.')
-    center_on_dog(switch_view, switch_look, switch_approach, 15)
-    check_pause()
-    guest.control.press('use', duration=.16)
+    use_lead(switch_view, switch_look, switch_approach, switch_use, 15, 16)
