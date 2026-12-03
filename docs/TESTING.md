@@ -388,6 +388,8 @@ revision. Windows also needs the verified archive `sha256` and the
 advice broker. The default applies to new regular Survival campaigns on
 that build. Publishing another archive leaves the rollout pinned to its
 selected build. Disable the lane to select Rules for new campaigns.
+See the [Hybrid QA rollout matrix](HYBRID_QA_ROLLOUT.md) for qualified
+clients, input paths and the current follow-up gates.
 Explicit comparison runs and staged fixtures retain their own policies.
 
 
@@ -1189,7 +1191,10 @@ same living dog.
 Set `MUSHROOM_EXPEDITION_STAGE=camp-return` to replay the last walk to camp.
 The native fixture holds Mushroom behind the player until the player goes
 back for him. The server verifies the initial separation beside the bed,
-the player's return to Mushroom, and both back at the bed with the same dog.
+the player's return to Mushroom, and both back at the bed with the same dog. The
+controller checks for a reachable workbench and stocks the chest through
+native inventory controls. The server verifies a spare pickaxe and meal
+in the chest and the player's remaining pickaxe and two meals.
 If Mushroom lags on a return trip, the controller takes shorter walks until
 he is close again.
 
