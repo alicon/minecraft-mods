@@ -395,6 +395,41 @@ test('campaign advice can redirect the portal scout from lava to ruined frames',
     { preferNaturalCasting: true, companionUuid: 'original', portalCoach }), error => error === ruinsSurvey);
 });
 
+test('a food detour earns a spare portion when the scout has only two', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const detourComplete = new Error('Measured an earned portion');
+  const player = { inWorld: true, onGround: true, health: 20, food: 17, timeOfDay: 5000,
+    gameTime: 1000, dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 0.5 } };
+  const advice = { id: 'test', goal: 'gather-food' };
+  let portions = 2;
+  const portalCoach = {
+    shouldConsider: () => true,
+    consider: async () => advice,
+    outcome: async (selected, result, evidence) => {
+      assert.equal(selected.id, advice.id);
+      assert.equal(portions, 3, 'The food detour ended without gathering the spare portion');
+      assert.equal(result, 'food-restocked');
+      assert.deepEqual([evidence.before, evidence.after], [2, 3]);
+      throw detourComplete;
+    },
+  };
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:beef', count: portions }] };
+    if (name === 'get_entities') return { entities: args.type
+      ? [{ uuid: 'original', pos: [1, 64, 0], distance: 1, health: 11 }]
+      : [{ id: 7, item: { id: 'minecraft:beef' }, pos: [2, 64, 0], distance: 2 }] };
+    if (name === 'go_to') {
+      assert.equal(args.entityId, 7);
+      portions++;
+      return { arrived: true };
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(prepareNetherPortal(action, () => assert.fail('No crafting needed'), { bed: [40, 64, 0] },
+    { preferNaturalCasting: true, companionUuid: 'original', portalCoach }), error => error === detourComplete);
+});
+
 test('a restored portal scout packs a bed and recovers its workbench away from camp', async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const startedLavaSearch = new Error('Reached the lava scout with a bed');

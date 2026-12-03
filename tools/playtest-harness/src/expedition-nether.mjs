@@ -497,9 +497,11 @@ export async function prepareNetherPortal(action, craft, camp, {
         && player.food >= 12 && player.timeOfDay < 9_800 && !player.threats?.some(threat => threat.distance <= 12)) {
       const advice = activeAdvice;
       if (advice.goal === 'gather-food') {
-        const packed = dogMealCount(stock) >= 2
-          || await forageExpeditionMeal(action, { nearbyCompanion: companionUuid, minimum: 2 });
-        await portalCoach.outcome(advice, packed ? 'food-ready' : 'food-unavailable', { from: here });
+        const before = dogMealCount(stock);
+        if (before < 3) await forageExpeditionMeal(action, { nearbyCompanion: companionUuid, minimum: 3 });
+        const after = before < 3 ? dogMealCount(await action('get_inventory')) : before;
+        const result = after > before ? 'food-restocked' : before >= 3 ? 'food-already-stocked' : 'food-unavailable';
+        await portalCoach.outcome(advice, result, { from: here, before, after });
         activeAdvice = undefined;
         continue;
       }
