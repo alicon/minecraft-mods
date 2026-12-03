@@ -78,12 +78,15 @@ export async function watchExpedition(report, home) {
     `[${new Date().toISOString()}] ${kind} | ${message}\n`), {
     offeredGoals: reviewGoals, recordsName: 'expedition-review-decisions.jsonl',
   });
-  let previousDeath = '';
-  let first = true;
-  let phaseStartTick = 0;
+  const deathRecord = join(report, 'last-owner-death');
+  const adviceRecord = join(report, 'expedition-review.json');
+  let previousDeath = (await readFile(deathRecord, 'utf8').catch(() => '')).trim();
+  let previousAdvice = await readFile(adviceRecord, 'utf8').then(JSON.parse).catch(() => null);
+  let first = !previousAdvice;
+  let phaseStartTick = previousAdvice?.observedTick ?? 0;
   const trajectory = [];
   while ((await readFile(join(report, 'status'), 'utf8')).trim() === 'ready') {
-    const death = await readFile(join(report, 'last-owner-death'), 'utf8').catch(() => '');
+    const death = (await readFile(deathRecord, 'utf8').catch(() => '')).trim();
     const rows = await recentActions(join(report, 'actions.jsonl')).catch(error => {
       if (error.code !== 'ENOENT') throw error;
       return [];
@@ -93,6 +96,7 @@ export async function watchExpedition(report, home) {
       trajectory.push(observation);
       while (trajectory.length && trajectory[0].tick < observation.tick - 1_050) trajectory.shift();
       observation.review ??= reviewProgress(trajectory, phaseStartTick);
+      if (previousAdvice) observation.previousPlan = { goal: previousAdvice.goal, chosenAtTick: previousAdvice.observedTick };
       if (first) observation.review ??= 'independent assessment of the watched campaign';
       first = false;
       previousDeath = death;
@@ -101,9 +105,10 @@ export async function watchExpedition(report, home) {
         if (choice) {
           phaseStartTick = observation.tick;
           const advice = { ...choice, dimension: observation.dimension, validUntil: observation.tick + 900 };
+          previousAdvice = advice;
           const next = join(report, '.expedition-review.next');
           await writeFile(next, JSON.stringify(advice));
-          await rename(next, join(report, 'expedition-review.json'));
+          await rename(next, adviceRecord);
         }
       }
     }
