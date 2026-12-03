@@ -1,0 +1,118 @@
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+import time
+import unittest
+from unittest.mock import patch
+
+from live_views import LiveCapture, list_views
+import server
+
+
+FRAME = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAowAAAAASUVORK5CYII="
+)
+
+
+class LiveViewsTest(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.qa = self.root / "qa"
+        self.temp = self.root / "tmp"
+
+    def report(self, name, stage="expedition", status="ready", age=0):
+        if stage == "assisted":
+            folder = self.temp / "mushroom-fortress-watch.abcdef" / "build/playtest-reports"
+            marker = "assisted-runner-heartbeat"
+        else:
+            folder = self.qa / "mac-java-reports"
+            marker = "actions.jsonl"
+        report = folder / ("expedition-survival." + name)
+        report.mkdir(parents=True)
+        (report / "status").write_text(status)
+        (report / "campaign-launch").write_text("stage=" + stage + "\n")
+        activity = report / marker
+        activity.touch()
+        at = time.time() - age
+        os.utime(activity, (at, at))
+        return report
+
+    def test_only_fresh_ready_java_runs_are_offered(self):
+        fresh = self.report("abcdef")
+        assisted = self.report("ghijkl", stage="assisted")
+        self.report("mnopqr", age=200)
+        self.report("stuvwx", status="finished")
+        self.report("zzzsss", stage="assisted", age=40)
+        (fresh.parent / "expedition-survival.symlink").symlink_to(fresh)
+        visible = list_views(self.qa, self.temp)
+        self.assertEqual([view.report for view in visible], [assisted, fresh])
+        self.assertFalse((fresh / "campaign-progress-view").exists())
+
+    def test_capture_requires_complete_png_and_removes_its_queue_entry(self):
+        report = self.report("abcdef")
+        views = list_views(self.qa, self.temp)
+        marker = report / "campaign-progress-view"
+        frames = report / "progress-screenshots"
+        frames.mkdir()
+
+        def native_capture():
+            deadline = time.monotonic() + 1
+            while not marker.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            label = marker.read_text().strip()
+            marker.unlink()
+            (frames / (label + ".png")).write_bytes(FRAME)
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            proof = executor.submit(native_capture)
+            self.assertEqual(LiveCapture().frame(views[0]), FRAME)
+            proof.result()
+        self.assertFalse(marker.exists())
+        self.assertEqual(list(frames.iterdir()), [])
+        self.assertIsNone(LiveCapture(timeout=0.03).frame(views[0]))
+        self.assertFalse(marker.exists())
+
+    def test_frame_and_listing_require_existing_site_authorization(self):
+        report = self.report("abcdef")
+        views = list_views(self.qa, self.temp)
+
+        class Access:
+            def allows(self, host, token):
+                return host == "mushroom.test" and token == "test-owner"
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.AuditHTTP)
+        httpd.cloudflare = Access()
+        httpd.access = "local-test"
+        Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+
+        def request(path, authenticated=False):
+            connection = HTTPConnection("127.0.0.1", httpd.server_port, timeout=3)
+            try:
+                headers = {"Host": "mushroom.test"}
+                if authenticated:
+                    headers["Cf-Access-Jwt-Assertion"] = "test-owner"
+                connection.request("GET", path, headers=headers)
+                reply = connection.getresponse()
+                return reply.status, reply.getheader("Content-Type"), reply.read()
+            finally:
+                connection.close()
+
+        with patch.object(server, "list_views", return_value=views), patch.object(server.LIVE_CAPTURE, "frame", return_value=FRAME) as capture:
+            route = "/api/live-views/" + report.name + "/frame"
+            self.assertEqual(request(route)[0], 403)
+            self.assertEqual(request("/api/live-views")[0], 403)
+            capture.assert_not_called()
+            listing = request("/api/live-views", authenticated=True)
+            self.assertEqual(json.loads(listing[2])["views"][0]["id"], report.name)
+            self.assertEqual(request(route, authenticated=True), (200, "image/png", FRAME))
+            self.assertEqual(request("/api/live-views/../frame", authenticated=True)[0], 404)

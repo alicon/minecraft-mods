@@ -1,5 +1,6 @@
 import { activityLabels, attemptsLabel, bugSummary, createSwimlanes, duration } from "./swimlanes.js";
 import { createIncidentQueue } from "./incident-queue.js";
+import { createLiveViews } from "./live-views.js";
 
 const tabs = document.querySelector("#tabs");
 const content = document.querySelector("#content");
@@ -9,7 +10,7 @@ const detailContent = document.querySelector("#detail-content");
 const formatter = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
 const clock = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"});
 const views = {
-  jobs:["QA jobs",""], approvals:["Agent-to-human requests",""], overview:["Overview",""], timeline:["Expedition timeline",""], failures:["Failures and rewinds","failure"],
+  jobs:["QA jobs",""], approvals:["Agent-to-human requests",""], overview:["Overview",""], timeline:["Expedition timeline",""], live:["Live gameplay",""], failures:["Failures and rewinds","failure"],
   harness:["Harness history","harness"], control:["Runner control",""], guidance:["Hourly guidance","guidance"],
   lessons:["Lessons learned","lesson"], reviews:["Review queue",""], incidents:["QA work queue",""],
   scenarios:["Scenarios",""], agents:["Agents",""]
@@ -17,7 +18,7 @@ const views = {
 const kinds = {run:"Run",event:"Milestone / action",failure:"Failure / stall",rewind:"Rewind",screenshot:"Screenshot",
   evidence:"Evidence",harness:"Harness change",guidance:"Hourly review",lesson:"Lesson",bugfix:"🐛 Bug fix"};
 const state = {view:"overview",job:"",q:"",kind:"",platform:"",run:"",order:"newest",offset:0,record:null,request:0};
-let stats, swimlanes, incidentQueue;
+let stats, swimlanes, incidentQueue, liveViews;
 
 function el(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
@@ -547,6 +548,8 @@ function refreshControl(fn, delay=5000) {
 async function render() {
   const request = ++state.request;
   clearTimeout(laneTimer);
+  liveViews?.dispose();
+  liveViews=null;
   incidentQueue?.dispose();
   incidentQueue=null;
   for (const a of tabs.querySelectorAll("[data-view]")) {
@@ -581,6 +584,11 @@ async function render() {
     if (state.view==="incidents"&&!state.q) {
       incidentQueue=createIncidentQueue({el,api,openRecord,timeNode});
       content.replaceChildren(incidentQueue.element);
+      return;
+    }
+    if (state.view==="live"&&!state.q) {
+      liveViews=createLiveViews({el,api});
+      content.replaceChildren(liveViews.element);
       return;
     }
     if (state.view==="timeline"&&!state.q&&!state.kind&&!state.run) {
