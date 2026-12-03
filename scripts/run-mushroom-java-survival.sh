@@ -60,6 +60,10 @@ fi
 mkdir -p build/playtest-reports
 expedition_reports=$(pwd -P)/build/playtest-reports
 expedition_qa_home="$HOME/Library/Application Support/MushroomQA"
+if [ "$(uname -s)" = Darwin ] && [ -d "$expedition_qa_home/meta-supervisor" ] \
+  && [ "${MUSHROOM_EXPEDITION_SURVIVAL_PILOT:-0}" != 1 ]; then
+  export MUSHROOM_EXPEDITION_RECOVERY_INBOX="${MUSHROOM_EXPEDITION_RECOVERY_INBOX:-$expedition_qa_home/meta-supervisor/survival-repairs}"
+fi
 if [ -n "${MUSHROOM_EXPEDITION_REPORT_ROOT:-}" ]; then
   case "$MUSHROOM_EXPEDITION_REPORT_ROOT" in
     /*) expedition_reports="$MUSHROOM_EXPEDITION_REPORT_ROOT" ;;

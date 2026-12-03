@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { portalScoutGoals } from './expedition-coach.mjs';
 import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
-import { breakVisible, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, eatExpeditionMeal, expeditionPlayerMeal,
+import { breakVisible, canRecoverDaylightFood, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, eatExpeditionMeal, expeditionPlayerMeal,
   feedAdoptedDog, forageExpeditionMeal,
   joinCompanionOnForagingFooting, lightOverworldShelter, mineVisible, recoverUnderCover, recycleGravelForFlint, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, shelterUnderRangedFire, sleepOnOverworldRoute, stepOut, usablePortalPickaxe,
@@ -364,12 +364,15 @@ export async function prepareNetherPortal(action, craft, camp, {
 
   const considerScoutAdvice = async (player, dog, review, attempt, { waitingForDaylight = false } = {}) => {
     if (activeAdvice || routeAdvice || !portalCoach?.shouldConsider(player.gameTime, review)
-        || !player.onGround || player.inWater || player.onFire || player.health < 14
+        || !player.onGround || player.inWater || player.onFire || player.health < 14 && !canRecoverDaylightFood(player)
         || player.threats?.some(threat => threat.distance <= 12)) return false;
     const here = feet(player);
     reviewDeparture = false;
     const stock = await action('get_inventory');
-    const availableGoals = { ...portalScoutGoals };
+    const daylightRecovery = player.health < 14 && canRecoverDaylightFood(player);
+    const availableGoals = daylightRecovery
+      ? { 'gather-food': portalScoutGoals['gather-food'], continue: portalScoutGoals.continue }
+      : { ...portalScoutGoals };
     if (ruinOnly) delete availableGoals['search-lava'];
     if (waitingForDaylight) {
       if (portalCoach.ready) return true;
@@ -390,6 +393,7 @@ export async function prepareNetherPortal(action, craft, camp, {
       preferNaturalCasting = advice.goal === 'search-lava';
       routeAdvice = { ...advice, from: here, startedTick: player.gameTime };
       await portalCoach.accepted?.(advice, { from: here, tick: player.gameTime });
+      await portalCoach.attempted?.(advice, { from: here, tick: player.gameTime });
     } else if (advice?.goal === 'continue') {
       await portalCoach.outcome(advice, 'continued', {});
     } else if (advice) {
@@ -582,7 +586,8 @@ export async function prepareNetherPortal(action, craft, camp, {
       if (routeAdvice && player.gameTime - routeAdvice.startedTick >= 1_200) await finishRoute(null, null, player);
       const review = reviewDeparture ? 'portal scout departure'
         : daylightWaits ? 'time lost waiting on the Overworld route'
-          : terrainRegroups >= 2 || explorationSector > 0 || stagnant >= 8 ? 'repeated scouting detours' : '';
+          : player.health < 14 && canRecoverDaylightFood(player) ? 'injured scout needs food before field work'
+            : terrainRegroups >= 2 || explorationSector > 0 || stagnant >= 8 ? 'repeated scouting detours' : '';
       if (adviceEnabled) await considerScoutAdvice(player, dog, review, attempt);
       if (occupiedFieldShelter && player.timeOfDay < 9_800) {
         const site = occupiedFieldShelter;
@@ -683,12 +688,16 @@ export async function prepareNetherPortal(action, craft, camp, {
     }
     const stock = await action('get_inventory');
     const safeForFieldAdvice = dog && canDoPortalFieldTask(player);
-    if (activeAdvice?.goal === 'gather-food' && safeForFieldAdvice) {
+    const daylightRecovery = player.health < 14 && canRecoverDaylightFood(player);
+    if (activeAdvice?.goal === 'gather-food' && (safeForFieldAdvice || daylightRecovery)) {
       const advice = activeAdvice;
       const before = dogMealCount(stock);
       const foodBefore = player.food;
       await portalCoach.accepted?.(advice, { from: here, tick: player.gameTime, food: foodBefore });
-      if (before < 3 && !await forageExpeditionMeal(action, { nearbyCompanion: companionUuid, minimum: 3 })) {
+      await portalCoach.attempted?.(advice, { from: here, tick: player.gameTime, daylightRecovery });
+      if (daylightRecovery) {
+        if (!expeditionPlayerMeal(stock)) await forageExpeditionMeal(action, { daylightRecovery: true });
+      } else if (before < 3 && !await forageExpeditionMeal(action, { nearbyCompanion: companionUuid, minimum: 3 })) {
         if (canDoPortalFieldTask(await action('observe'))) {
           await forageExpeditionMeal(action, { companionUuid, minimum: 3, maxAttempts: 6 });
         }
@@ -696,9 +705,10 @@ export async function prepareNetherPortal(action, craft, camp, {
       let carried = await action('get_inventory');
       let ready = await action('observe');
       // Save one portion for Mushroom while letting a hungry scout use a spare.
-      const meal = carried?.slots && dogMealCount(carried) > 1 && expeditionPlayerMeal(carried);
-      if (meal && ready?.inWorld && !ready.dead && ready.dimension === OVERWORLD && ready.food <= 14
-          && ready.onGround && !ready.inWater && !ready.onFire && !ready.threats?.some(threat => threat.distance <= 8)) {
+      const meal = carried?.slots && (daylightRecovery || dogMealCount(carried) > 1) && expeditionPlayerMeal(carried);
+      if (meal && (daylightRecovery ? canRecoverDaylightFood(ready)
+        : ready?.inWorld && !ready.dead && ready.dimension === OVERWORLD && ready.food <= 14
+          && ready.onGround && !ready.inWater && !ready.onFire && !ready.threats?.some(threat => threat.distance <= 8))) {
         await eatExpeditionMeal(action, ready, meal);
         ready = await action('observe');
         carried = await action('get_inventory');
@@ -713,7 +723,10 @@ export async function prepareNetherPortal(action, craft, camp, {
     }
     if (activeAdvice?.goal === 'prepare-bed' && safeForFieldAdvice && player.health >= 16 && player.food >= 12) {
       const advice = activeAdvice;
-      if (advice.attempts === 0) await portalCoach.accepted?.(advice, { from: here, tick: player.gameTime });
+      if (advice.attempts === 0) {
+        await portalCoach.accepted?.(advice, { from: here, tick: player.gameTime });
+        await portalCoach.attempted?.(advice, { from: here, tick: player.gameTime });
+      }
       const hadBed = stock.slots.some(stack => /^minecraft:\w+_bed$/.test(stack.id));
       if (hadBed || await packFieldBed(action, craft, { bed: here }, companionUuid, { useCarriedTable: true })) {
         await portalCoach.outcome(advice, hadBed ? 'bed-already-packed' : 'bed-packed', { from: here });

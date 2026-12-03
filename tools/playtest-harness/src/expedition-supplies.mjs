@@ -43,6 +43,8 @@ import { COMPANION_WEARABLES, MAT, craftLootedIron, equipCarriedCompanionGear, m
 import { shelterExitBeside } from './expedition-shelter.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
+import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
+import { createSurvivalSupervisor } from './expedition-supervisor-handoff.mjs';
 import { SideQuestTiming } from './side-quest-timing.mjs';
 import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
 import { portalSiteBlock } from './expedition-portal-site.mjs';
@@ -871,12 +873,25 @@ async function runReunion(start) {
 
 async function runExpedition(start, stage) {
   let continued;
+  const takeover = stage === 'expedition' && launchOwner && createSurvivalSupervisor(dirname(statusFile), async () =>
+    await readFile(ownerFile, 'utf8') === launchOwner && await readFile(statusFile, 'utf8') === 'ready');
   for (;;) {
     try {
       return await playExpedition(start, stage, continued);
     } catch (error) {
       const checkpoint = expeditionCheckpoint;
       if (!(error instanceof ExpeditionCompanionDeath)) {
+        if (takeover && error instanceof ExpeditionStall && checkpoint) {
+          const recovered = await takeover(playerAction, await playerAction('observe'), {
+            objective: checkpoint.phase, reason: error.message, camp: checkpoint.camp,
+          });
+          if (recovered) {
+            await narrate('Result', 'Supervisor verified an exit. Rules is resuming the current Survival job.');
+            start = recovered;
+            continued = checkpoint;
+            continue;
+          }
+        }
         const next = await planFieldRecovery(error, checkpoint, stage);
         if (!next) throw error;
         ({ start, continued } = next);
@@ -957,8 +972,12 @@ async function playExpedition(start, stage, continued) {
   const policy = await expeditionPolicy(policyMode, coachingFile, narrate);
   const fleetReview = full && policyMode === 'fleet-hybrid'
     ? await createFleetCampaign(dirname(statusFile), narrate) : null;
+  const homeDesign = full && await expeditionHomeDesignRequests(dirname(statusFile), action);
   const reviewFleetJob = async () => {
-    if (fleetReview) await fleetReview.reviewAtBoundary(action, await action('observe'), checkpoint);
+    if (!homeDesign && !fleetReview) return;
+    const player = await action('observe');
+    if (homeDesign && await homeDesign(player)) return;
+    if (fleetReview) await fleetReview.reviewAtBoundary(action, player, checkpoint);
   };
   policy.reportScouting = message => narrate('Scouting', message, 20_000);
   if (live) policy.waitForCoaching = waitForCoaching;

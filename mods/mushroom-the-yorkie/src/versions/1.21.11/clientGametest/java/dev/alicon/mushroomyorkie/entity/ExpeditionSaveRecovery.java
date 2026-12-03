@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
@@ -109,6 +110,14 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 		return campaign != null && "1".equals(System.getenv("MUSHROOM_EXPEDITION_RECOVER_OWNER"));
 	}
 
+	static void copyAvatar(Path from, Path into) throws IOException {
+		var file = from.resolve("avatar-personality.json");
+		var target = into.resolve(file.getFileName());
+		if (Files.isRegularFile(file) && !Files.isSymbolicLink(file)) {
+			Files.copy(file, target, StandardCopyOption.REPLACE_EXISTING);
+		}
+	}
+
 	static void copyWorld(Path source, Path target) throws IOException {
 		try (var entries = Files.walk(source)) {
 			for (Path entry : entries.toList()) {
@@ -168,6 +177,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			checkpoint.add("camp", camp);
 			if (ironProgress != null) checkpoint.add("ironProgress", ironProgress);
 		}
+		copyAvatar(source, status.getParent());
 		Files.writeString(status.resolveSibling("restored-checkpoint.json"), checkpoint.toString());
 		if (holdCampaignWhileOpening()) {
 			// The checkpoint's enemies get their normal ticks once the saved state is attested.

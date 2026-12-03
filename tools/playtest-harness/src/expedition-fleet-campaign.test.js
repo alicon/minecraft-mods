@@ -39,10 +39,10 @@ test('a real Rules boundary stays playable while advice is pending and records a
   await pending;
   await boundary(action, player, { phase: 'iron', dog: 'original' });
   const events = (await readFile(join(report, 'expedition-review-decisions.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
-  assert.deepEqual(events.map(event => event.event), ['requested', 'selected', 'accepted', 'outcome']);
-  assert.equal(events[3].id, events[2].id);
-  assert.equal(events[3].result, 'made-progress');
-  assert.equal(events[3].evidence.foodNow, 11);
+  assert.deepEqual(events.map(event => event.event), ['requested', 'selected', 'accepted', 'attempted', 'outcome']);
+  assert.equal(events[4].id, events[3].id);
+  assert.equal(events[4].result, 'made-progress');
+  assert.equal(events[4].evidence.foodNow, 11);
   assert.equal(executions, 1);
 });
 
@@ -198,9 +198,9 @@ test('a sealed shelter can accept lighting advice without blocking the night wat
   assert.equal(lights, 1);
   const events = (await readFile(join(report, 'expedition-review-decisions.jsonl'), 'utf8'))
     .trim().split('\n').map(JSON.parse);
-  assert.deepEqual(events.map(event => event.event), ['requested', 'selected', 'accepted', 'outcome']);
-  assert.equal(events[3].result, 'made-progress');
-  assert.deepEqual(events[3].evidence.torch, [8, 72, 10]);
+  assert.deepEqual(events.map(event => event.event), ['requested', 'selected', 'accepted', 'attempted', 'outcome']);
+  assert.equal(events[4].result, 'made-progress');
+  assert.deepEqual(events[4].evidence.torch, [8, 72, 10]);
 });
 
 test('missed forage after respawn changes the return plan using fresh safety evidence', async () => {
@@ -270,4 +270,35 @@ test('the wool scout can defer movement to a safe supplies job and then refresh 
     return true;
   } });
   assert.equal(result, 'white');
+});
+
+test('the injured and hungry daylight player can recover food at the current job boundary', async t => {
+  const { createFleetCampaign } = await import('./expedition-fleet-campaign.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'mushroom-daylight-food-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  let current = { ...player, food: 15, health: 11 };
+  let carried = before;
+  const offered = [];
+  const { reviewAtBoundary } = await createFleetCampaign(report, async () => {}, {
+    ask: async (_report, _id, _observation, goals) => {
+      offered.push(Object.keys(goals));
+      return { goal: 'gather-food', reason: 'Eat before walking farther.', provider: 'test' };
+    },
+    forage: async (_action, options) => {
+      assert.equal(options.daylightRecovery, true);
+      carried = { slots: [{ id: 'minecraft:bread', count: 1 }] };
+    },
+    eat: async () => {
+      carried = before;
+      current = { ...current, food: 20 };
+    },
+  });
+  const action = async name => name === 'get_inventory' ? carried : current;
+  const checkpoint = { phase: 'stone' };
+  await reviewAtBoundary(action, current, checkpoint);
+  await reviewAtBoundary(action, current, checkpoint);
+  assert.deepEqual(offered, [['gather-food', 'continue']]);
+  const events = (await readFile(join(report, 'expedition-review-decisions.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(events.at(-1).result, 'made-progress');
+  assert.equal(events.at(-1).evidence.foodNow, 20);
 });

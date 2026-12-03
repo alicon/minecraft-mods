@@ -44,6 +44,8 @@ export function latestDebugMessages(log, reviews, now) {
     const match = /^\[([^\]]+)\] (\w+) \| (.+)$/.exec(line);
     if (!match || !recent(match[1])) continue;
     const [, , kind, body] = match;
+    if (kind === 'Avatar') messages.set('Avatar', chatLine('Avatar', body));
+    if (kind === 'Design') messages.set('Design', chatLine('Design', body));
     if (kind === 'Companion') messages.set('Companion', chatLine('Companion', body));
     if (kind === 'Decision' && body.startsWith('Campaign coach chose ')) {
       messages.set('Adviser', chatLine('Adviser', body.replace('Campaign coach chose ', '')));
@@ -67,7 +69,7 @@ export function latestDebugMessages(log, reviews, now) {
     ].filter(Boolean).join(', ');
     messages.set('Watchdog', chatLine('Watchdog', `${row.goal.replaceAll('-', ' ')} → ${row.result.replaceAll('-', ' ')}${details ? ` (${details})` : ''}.`));
   }
-  return ['Companion', 'Adviser', 'Watchdog', 'Rules'].flatMap(source => messages.has(source) ? [[source, messages.get(source)]] : []);
+  return ['Avatar', 'Companion', 'Design', 'Adviser', 'Watchdog', 'Rules'].flatMap(source => messages.has(source) ? [[source, messages.get(source)]] : []);
 }
 
 async function connect(configPath, gameLog) {
