@@ -115,6 +115,10 @@ function count({ slots }, item) {
   return slots.reduce((total, stack) => total + (stack.id === item ? stack.count : 0), 0);
 }
 
+export function expeditionPlayerMeal(inventory) {
+  return [...COOKED_FOOD, GOLDEN_CARROT, ...PLAYER_FOOD].find(item => count(inventory, item));
+}
+
 export function dogMealCount(inventory) {
   return inventory.slots.reduce((total, stack) => total + (DOG_FOOD.includes(stack.id) ? stack.count : 0), 0);
 }

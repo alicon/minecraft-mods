@@ -5,6 +5,7 @@ import { campaignCoach } from './expedition-coach.mjs';
 
 const reviewGoals = {
   'stabilize': 'Pause forward progress and use carried food, reachable shelter or sleep to stabilize.',
+  'gather-food': 'Obtain and eat food using the Survival foraging routine. Measure success by improved hunger.',
   'return-home': 'Return to the known Overworld home and bed, then regroup and resupply.',
   'scout-alternate': 'Scout a different safe route. Avoid the failed branch and the same short back-and-forth.',
   continue: 'The present objective is appropriate. Continue and report what changes.',
@@ -97,22 +98,28 @@ export function measureReview(advice, baseline, observation, home) {
     if (to <= from - 6) return { result: 'made-progress', from, to };
     return { result: 'no-progress', from, to };
   }
-  if (advice.goal === 'stabilize') {
-    return { result: observation.health >= 17 || observation.health >= baseline.health + 2
-      || observation.food >= baseline.food + 4 ? 'made-progress' : 'no-progress',
-      healthBefore: baseline.health, healthNow: observation.health, foodNow: observation.food };
+  if (advice.goal === 'stabilize' || advice.goal === 'gather-food') {
+    const fed = observation.food > baseline.food;
+    const healed = observation.health >= baseline.health + 2;
+    const requiresFood = advice.goal === 'gather-food' || baseline.food <= 10;
+    return { result: fed || (!requiresFood && healed) ? 'made-progress' : 'no-progress',
+      healthBefore: baseline.health, healthNow: observation.health, foodBefore: baseline.food, foodNow: observation.food };
   }
   return null;
 }
 
-export async function watchExpedition(report, home) {
+export async function watchExpedition(report, home, { gatherFood = false } = {}) {
+  const offeredGoals = { ...reviewGoals };
+  if (!gatherFood) delete offeredGoals['gather-food'];
   const coach = await campaignCoach(report, (kind, message) => appendFile(join(report, 'playtest.log'),
     `[${new Date().toISOString()}] ${kind} | ${message}\n`), {
-    offeredGoals: reviewGoals, recordsName: 'expedition-review-decisions.jsonl', reviewLimit: Infinity,
+    offeredGoals, recordsName: 'expedition-review-decisions.jsonl', reviewLimit: Infinity,
   });
   const deathRecord = join(report, 'last-owner-death');
   const adviceRecord = join(report, 'expedition-review.json');
   const acceptedRecord = join(report, 'expedition-review-accepted.json');
+  const priorityRecord = join(report, 'campaign-priority.txt');
+  let requestedPriority = '';
   let previousDeath = (await readFile(deathRecord, 'utf8').catch(() => '')).trim();
   let previousAdvice = await readFile(adviceRecord, 'utf8').then(JSON.parse).catch(() => null);
   let first = !previousAdvice;
@@ -128,6 +135,12 @@ export async function watchExpedition(report, home) {
     });
     const observation = reviewObservation(rows, Boolean(death && death !== previousDeath), home);
     if (observation) {
+      observation.operatorPriority = await readFile(priorityRecord, 'utf8')
+        .then(text => text.trim().slice(0, 800))
+        .catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+          return '';
+        });
       trajectory.push(observation);
       while (trajectory.length && trajectory[0].tick < observation.tick - 1_050) trajectory.shift();
       observation.review ??= reviewProgress(trajectory, phaseStartTick);
@@ -136,7 +149,7 @@ export async function watchExpedition(report, home) {
         const measured = accepted?.id === previousAdvice.id
           ? measureReview(previousAdvice, accepted, observation, home)
           : observation.tick > previousAdvice.validUntil ? { result: 'no-acceptance-record' } : null;
-        if (measured && measured.result !== followUp?.result) {
+        if (measured && !followUp) {
           followUp = measured;
           await coach.outcome(previousAdvice, measured.result, { tick: observation.tick, ...measured });
           if (measured.result === 'no-progress') {
@@ -154,14 +167,18 @@ export async function watchExpedition(report, home) {
         followUp = null;
       }
       if (first) observation.review ??= 'independent assessment of the watched campaign';
+      if (observation.operatorPriority !== requestedPriority) observation.review = 'the run operator updated the campaign priority';
       first = false;
       previousDeath = death;
       const region = [observation.position.x, observation.position.z].map(value => Math.floor(value / 12));
       const evidence = observation.review && JSON.stringify([
-        observation.dimension, region, observation.review, previousAdvice?.goal, followUp?.result,
+        observation.dimension, region, observation.review, previousAdvice?.goal, followUp?.result, observation.operatorPriority,
       ]);
       if (coach.ready || evidence && evidence !== offeredEvidence && coach.shouldConsider(observation.tick, observation.review)) {
-        if (!coach.ready) offeredEvidence = evidence;
+        if (!coach.ready) {
+          offeredEvidence = evidence;
+          requestedPriority = observation.operatorPriority;
+        }
         const choice = await coach.consider(observation);
         if (choice) {
           phaseStartTick = observation.tick;

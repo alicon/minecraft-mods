@@ -589,6 +589,17 @@ command. A read-only call reports the trigger and whether the player reached
 cover. A `stop` cancels the guard. Run the assisted client with
 `MUSHROOM_EXPEDITION_SPECTATE=1` to service live screenshot requests every tick.
 
+Set `MUSHROOM_EXPEDITION_CHAT_DEBUG=1` on an isolated Java campaign to show
+Rules decisions, adviser summaries, and watchdog outcomes in Minecraft chat.
+Press T to review the campaign ID and recent messages. The relay reads the
+same run reports as the harness and sends a short update at most every six
+seconds. Use it only in the disposable single-player test client.
+
+An assisted campaign with an independent watchdog can read
+`campaign-priority.txt` in its report directory. The watchdog reads edits
+while the game is running and uses the priority when it ranks the tasks the
+driver supports.
+
 To test the retreat against an incoming projectile, run the assisted stage with
 a disposable archived save manifest and set these alongside the usual runner
 variables:

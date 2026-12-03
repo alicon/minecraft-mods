@@ -144,7 +144,13 @@ while [ ! -f "$MUSHROOM_EXPEDITION_STATUS" ] && kill -0 "$expedition_client" 2>/
   sleep 1
 done
 expedition_controller=0
+expedition_chat=
 if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
+  if [ "${MUSHROOM_EXPEDITION_CHAT_DEBUG:-0}" = 1 ]; then
+    "$expedition_node" tools/playtest-harness/src/expedition-chat-debug.mjs "$expedition_report" \
+      > "$expedition_report/chat-debug.log" 2>&1 &
+    expedition_chat=$!
+  fi
   if [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ] || [ "${MUSHROOM_EXPEDITION_LIVE:-0}" = 1 ] \
     || [ "${MUSHROOM_EXPEDITION_RECOVER_OWNER:-0}" = 1 ]; then
     MUSHROOM_EXPEDITION_CONTROLLER_OWNER="$expedition_owner" \
@@ -163,6 +169,10 @@ if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
 fi
 expedition_result=0
 wait "$expedition_client" || expedition_result=$?
+if [ -n "$expedition_chat" ]; then
+  kill "$expedition_chat" 2>/dev/null || true
+  wait "$expedition_chat" 2>/dev/null || true
+fi
 trap - INT TERM
 
 expedition_screens=mods/mushroom-the-yorkie/build/run/clientGameTest/screenshots

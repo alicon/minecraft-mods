@@ -58,3 +58,12 @@ test('follow-up measures progress toward home instead of movement activity', asy
   const arrived = { ...observation, position: { x: 49.5, y: 81, z: 0.5 } };
   assert.equal(measureReview(advice, start, arrived, home).result, 'reached-home');
 });
+
+test('steady health and a return to bed give no credit for an unresolved food goal', async () => {
+  const { measureReview } = await import('./expedition-review.mjs');
+  const before = { ...pose, tick: 200, health: 18, food: 4 };
+  const after = { ...before, tick: 900 };
+  assert.equal(measureReview({ goal: 'stabilize' }, before, after).result, 'no-progress');
+  assert.equal(measureReview({ goal: 'gather-food' }, before, after).result, 'no-progress');
+  assert.equal(measureReview({ goal: 'gather-food' }, before, { ...after, food: 6 }).result, 'made-progress');
+});
