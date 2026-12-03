@@ -457,8 +457,8 @@ export async function prepareNetherPortal(action, craft, camp, {
       continue;
     }
     if (player.health < 8 && await recoverUnderCover(action, player)) continue;
-    assert.ok(player.health >= 8, 'Ruined portal scouting became unsafe');
     if (await retreatFromNearbyMob(action, player, visited, retreatSteps)) continue;
+    assert.ok(player.health >= 8, 'Ruined portal scouting became unsafe');
     if (player.gameTime >= nextSleepCheck) {
       nextSleepCheck = player.gameTime + 300;
       if (parkedScout && Number.isFinite(player.timeOfDay) && player.timeOfDay >= 10_500) {

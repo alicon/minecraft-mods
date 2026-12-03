@@ -666,6 +666,21 @@ test('a wounded portal scout looks for a dugout before running under nighttime a
     error => error === plannedCover);
 });
 
+test('a critically wounded portal scout checks a retreat from an immediate threat', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const assessedThreat = new Error('Reached the retreat threat survey');
+  const owner = { inWorld: true, onGround: true, health: 2.7, food: 17, dimension: OVERWORLD,
+    timeOfDay: 9000, gameTime: 76240, position: { x: -123.7, y: 65, z: -261.4 },
+    threats: [{ id: 12, type: 'minecraft:skeleton', distance: 1 }] };
+  const action = async name => {
+    if (name === 'observe') return owner;
+    assert.equal(name, 'get_entities');
+    throw assessedThreat;
+  };
+  await assert.rejects(prepareNetherPortal(action, () => assert.fail('Crafting while exposed'), undefined),
+    error => error === assessedThreat);
+});
+
 test('a ruin scout repairs and lights the opening using only recovered chest supplies', async () => {
   const { lightNetherPortal, prepareNetherPortal } = await import('./expedition-nether.mjs');
   const chest = [2, 0, 3];
