@@ -123,7 +123,7 @@ try {
         while time.monotonic() < deadline:
             self.check_pause()
             try:
-                state = self.remote(idle_probe, timeout=12)
+                state = self.remote(idle_probe, timeout=min(25, max(1, deadline - time.monotonic())))
             except HostTransportUnavailable as error:
                 # Only the read-only idle probe is safe to repeat after an ambiguous response.
                 transport_error = error
