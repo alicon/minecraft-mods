@@ -10,6 +10,7 @@ test('the official Bedrock lead fixture cannot certify an operator guest', async
   const operator = 2;
   for (const guestPermission of [operator, member]) {
     const messages = [];
+    const hud = { owner: [], guest: [] };
     const owner = { id: 'owner', getGameMode: () => 'Survival', inputInfo: { lastInputModeUsed: 'KeyboardAndMouse' } };
     const guest = { id: 'guest', playerPermissionLevel: guestPermission, getGameMode: () => 'Survival',
       inputInfo: { lastInputModeUsed: 'Touch' } };
@@ -21,7 +22,13 @@ test('the official Bedrock lead fixture cannot certify an operator guest', async
         'minecraft:is_tamed': { tamedToPlayerId: owner.id },
         'minecraft:leashable': { isLeashed: Boolean(holder), leashHolder: holder },
       })[component] };
-    owner.sendMessage = guest.sendMessage = () => {};
+    for (const player of [owner, guest]) {
+      player.sendMessage = () => {};
+      player.getHeadLocation = () => ({ x: 0, y: 1.62, z: -2 });
+      player.getRotation = () => ({ x: 25, y: 0 });
+      player.getEntitiesFromViewDirection = () => [{ entity: dog }];
+      player.onScreenDisplay = { setActionBar: line => hud[player.id].push(line) };
+    }
     let raw = JSON.stringify(state);
     let load;
     let tick;
@@ -45,7 +52,11 @@ test('the official Bedrock lead fixture cannot certify an operator guest', async
     if (guestPermission === operator) {
       assert.equal(JSON.parse(raw).phase, 'owner_lead');
       assert.match(messages.at(-1), /MUSHROOM_LEAD_TEST_FAIL .* Survival member/);
+      assert.deepEqual(hud, { owner: [], guest: [] });
       continue;
+    }
+    for (const client of [owner, guest]) {
+      assert.match(hud[client.id].at(-1), /^QA LEAD 11 \d+ \d+ 200 1$/);
     }
     holder = undefined;
     await tick();
@@ -66,6 +77,7 @@ test('the official Bedrock lead fixture cannot certify an operator guest', async
     const rejoined = () => messages.filter(line => line.startsWith('MUSHROOM_LEAD_GUEST_REJOIN_VERIFIED '));
     await tick();
     assert.equal(rejoined().length, 0);
+    assert.ok(hud.guest.at(-1).startsWith('QA DONE 16 '));
     players = [owner];
     await tick();
     players = [];
@@ -80,6 +92,9 @@ test('the official Bedrock lead fixture cannot certify an operator guest', async
     await tick();
     assert.equal(rejoined().length, 1);
     assert.equal(JSON.parse(rejoined()[0].split(' ').at(-1)).dog, state.dog);
+    for (const client of [owner, guest]) {
+      assert.ok(hud[client.id].at(-1).startsWith('QA RETURN 17 '));
+    }
     load();
     await tick();
     assert.ok(messages.some(line => line.startsWith('MUSHROOM_LEAD_REOPEN_VERIFIED ')));

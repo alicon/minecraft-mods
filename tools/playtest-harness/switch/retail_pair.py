@@ -64,13 +64,8 @@ def matching_row(row, title, account):
 
 def verify_guest_title(guest, account, check_pause):
     screen = assert_idle(guest)
-    for duration in (.24, .35, .35):
-        if not (guest.worlds_screen(screen) or play_tabs(screen)):
-            break
-        check_pause()
-        guest.control.press('b', duration=duration)
-        screen = wait_for_screen(guest, is_title, 5)
-    if guest.worlds_screen(screen) or play_tabs(screen):
+    if not is_title(screen):
+        guest.record('switch-title-relaunch-needed', screen)
         relaunch_idle(guest, check_pause)
     version = guest.report['observed_client_version']
     displayed_version = re.sub(r'^1\.', '', version)
