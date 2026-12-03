@@ -218,6 +218,68 @@ function jobsView(snapshot) {
     repairs?.length>0&&el("details",{class:"lane"},el("summary",{},"Native harness comparisons"),el("ul",{},repairs))];
 }
 
+function approvalSummary(item) {
+  if (item.boundary === "QA job attempt allowance") {
+    try {
+      const scope=JSON.parse(item.scope);
+      if (Number.isInteger(scope.previous) && Number.isInteger(scope.max_attempts)) {
+        return {request:`Allow up to ${scope.max_attempts} attempts`,
+          impact:`Changes the limit from ${scope.previous} to ${scope.max_attempts} if the job is still active.`,
+          risk:"Extra runner time on disposable worlds.", riskLevel:"low", job:scope.job_id};
+      }
+    } catch { /* Older requests may have a plain-text scope. */ }
+  }
+  if (item.boundary === "Add one Bedrock account to a disposable QA run") {
+    const host=item.action.match(/^Use (\S+) in the Mac Bedrock client for one disposable LAN rejoin run$/)?.[1];
+    const guest=item.scope.match(/Switch (\S+) client as guest\./)?.[1];
+    if (host && guest) {
+      return {request:`Use ${host} for one Bedrock test`,
+        impact:`${host} hosts on Mac. ${guest} rejoins from Switch.`,
+        risk:"Temporary sign-in on the Mac. The test uses a disposable world.", riskLevel:"medium"};
+    }
+  }
+  return {request:item.action, impact:item.scope, risk:item.boundary, riskLevel:"unrated"};
+}
+
+function permissionsView(items) {
+  const row=(label,value)=>[el("dt",{},label),el("dd",{},value)];
+  const riskLabels={low:"Low",medium:"Medium",unrated:"Unrated"};
+  const cards=items.map(item=>{
+    const summary=approvalSummary(item);
+    const message=el("output",{role:"status"});
+    const pending=item.state==="pending";
+    const status={pending:"Needs decision",approved:"Approved",denied:"Denied",expired:"Expired",claimed:"Used"};
+    const actions=pending&&el("div",{class:"actions"},
+      button("Approve once",()=>decide("approved")),button("Deny",()=>decide("denied"),"secondary"));
+    async function decide(next) {
+      for(const control of actions.querySelectorAll("button")) control.disabled=true;
+      try {
+        await api("control/approval",{id:item.id,state:next});
+        await render();
+      } catch(error) {
+        message.textContent=error.message;
+        for(const control of actions.querySelectorAll("button")) control.disabled=false;
+      }
+    }
+    return el("article",{class:"permission-card"},
+      el("div",{class:"permission-request"},
+        el("div",{class:"permission-header"},el("span",{},"Request"),
+          el("span",{class:`permission-status ${item.state}`},status[item.state]||pretty(item.state))),
+        el("h3",{},summary.request)),
+      el("dl",{class:"permission-facts permission-summary"},row("Impact",summary.impact),
+        row("Risk",el("p",{},el("span",{class:`risk-level ${summary.riskLevel}`},riskLabels[summary.riskLevel]),summary.risk))),
+      el("div",{class:"permission-footer"},actions,
+        el("details",{},el("summary",{},"Details"),el("dl",{class:"permission-facts"},
+          row("Action",item.action),row("Scope",item.scope),row("Boundary",item.boundary),
+          row("Reason",item.reason),row("Requested by",item.agent),
+          row(item.decided?"Decided":"Expires",date(item.decided||item.expires)),
+          row("Receipt",el("code",{},item.id)),summary.job&&row("QA job",el("a",{href:`#job-${summary.job}`},summary.job))))),
+      message);
+  });
+  return [el("div",{class:"heading-row"},el("h2",{},"Permissions"),button("Refresh",render,"secondary")),
+    cards.length?el("div",{class:"permission-grid"},cards):el("p",{class:"empty"},"No permission requests yet.")];
+}
+
 function controlView(snapshot) {
   const labels={check:"Check now", restart:"Restart safely", pause:"Pause", resume:"Resume"};
   const names=Object.fromEntries(snapshot.runners.map(run=>[run.id,run.name]));
@@ -294,23 +356,7 @@ async function render() {
     if (state.view==="approvals"&&!state.q) {
       const {items}=await api("approvals");
       if (request!==state.request) return;
-      const cards=items.map(item=>{
-        const message=el("output",{role:"status"});
-        async function decide(next) {
-          try {
-            await api("control/approval",{id:item.id,state:next});
-            await render();
-          } catch(error) {message.textContent=error.message;}
-        }
-        return el("article",{class:"lane"},el("h3",{},item.action),
-          el("p",{},item.agent+" · "+item.state),el("p",{},"Scope · "+item.scope),
-          el("p",{},"Boundary · "+item.boundary),el("p",{},item.reason),
-          el("p",{},item.decided ? "Decided "+date(item.decided) : "Decision deadline "+date(item.expires)),
-          item.state==="pending" && el("div",{class:"actions"},
-            button("Approve once",()=>decide("approved")),button("Deny",()=>decide("denied"),"secondary")),message);
-      });
-      content.replaceChildren(el("div",{class:"heading-row"},el("h2",{},"Permissions"),button("Refresh",render,"secondary")),
-        ...(cards.length ? cards : [el("p",{class:"empty"},"No permission requests yet.")]));
+      content.replaceChildren(...permissionsView(items));
       return;
     }
     if (state.view==="incidents"&&!state.q) {
