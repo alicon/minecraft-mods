@@ -188,6 +188,14 @@ class RetailPairTests(unittest.TestCase):
         with self.assertRaisesRegex(Blocked, 'phase changed'):
             center_on_dog(Mock(return_value=LeadView(12, 0, 0, 110, True)), look, approach, 11)
 
+    def test_retail_camera_corrects_a_ray_that_only_grazes_the_dog(self):
+        read = Mock(side_effect=[LeadView(11, 11, 16, 85, True), LeadView(11, -1, 15, 81, True)])
+        look, approach = Mock(), Mock()
+        with patch('retail_lead.time.sleep'):
+            center_on_dog(read, look, approach, 11)
+        look.assert_called_once_with(11, 16)
+        approach.assert_not_called()
+
     def test_lead_use_repeats_only_after_confirming_the_phase_did_not_advance(self):
         prior = HostScreenTimeout('the owner lead phase', 'QA LEAD 11 200 200 92 0')
         read = Mock(side_effect=[prior, LeadView(12, 0, 0, 92, True)])
@@ -207,7 +215,7 @@ class RetailPairTests(unittest.TestCase):
         guest.wait.return_value = 'QA LEAD 15 200 200 90 1'
         with patch('retail_lead.use_lead') as use:
             execute_handoff(guest, host, Mock())
-        self.assertEqual(host.key.call_args_list, [call('one'), call('two')])
+        self.assertEqual(host.key.call_args_list, [call('one'), call('three')])
         self.assertEqual(guest.control.press.call_args_list,
                          [call('strafe-right', duration=.64), call('r', duration=.12)])
         self.assertEqual([record.args[-2:] for record in use.call_args_list],

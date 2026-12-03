@@ -46,11 +46,12 @@ def read_view(wait, phase, description, seconds=12):
 
 
 def center_on_dog(read, look, approach, phase):
-    for _ in range(12):
+    for _ in range(16):
         view = read(None, 'the lead fixture HUD while aiming')
         if view.phase != phase:
             raise Blocked('The lead phase changed before the native input could be verified.')
-        if view.on_dog:
+        # The ray can graze the dog while the retail crosshair still selects the ground.
+        if view.on_dog and abs(view.yaw) <= 8 and abs(view.pitch) <= 15:
             return
         if view.range_cm > 260 and abs(view.yaw) < 12 and abs(view.pitch) < 12:
             approach()
@@ -111,8 +112,8 @@ def execute_handoff(guest, host, check_pause):
         check_pause()
         guest.control.press('use', duration=.16)
 
-    for slot, phase, next_phase in (('one', 11, 12), ('two', 12, 13)):
-        # The disposable inventory starts with leads in slot one and an empty second slot.
+    for slot, phase, next_phase in (('one', 11, 12), ('three', 12, 13)):
+        # The Windows starter inventory puts the Field Guide in slot two.
         host.key(slot)
         use_lead(host_view, host_look, lambda: host.key('forward'), lambda: host.command('use'), phase, next_phase)
         guest.report.setdefault('lead_phases', []).append({'phase': next_phase, 'client': 'Windows', 'frame': host.frame})
