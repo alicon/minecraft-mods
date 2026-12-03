@@ -111,7 +111,7 @@ export function inspectHomeDesign(volume, { door, inside }, stock, pose) {
     ...placements,
   };
   const materialGaps = Object.entries({ floor: timber, window: glazing, light }).filter(([kind, match]) =>
-    (kind === 'floor' ? featureState.floor.some(cell => !match.test(cell.block))
+    (kind === 'floor' ? featureState.floor.some(cell => earth.test(cell.block) || !hasDrySupport(cell.block))
       : !featureState[kind === 'window' ? 'windows' : 'lights'].length)
     && !Object.keys(stockCounts).some(item => match.test(item))).map(([kind]) => kind);
   return { options, stockCounts, featureState, materialGaps, views, protectedFixtures, sample: existing, site: { door, inside } };
@@ -216,7 +216,7 @@ export async function finishExpeditionHome(action, site, brief, { design = askHo
     && survey.protectedFixtures.every(fixture => verified.protectedFixtures
       .some(after => key(after.pos) === key(fixture.pos) && after.block === fixture.block)));
   const features = verified?.featureState;
-  const finished = intact && Boolean(features.floor.length && features.floor.every(cell => hasDrySupport(cell.block))
+  const finished = intact && Boolean(features.floor.length && features.floor.every(cell => hasDrySupport(cell.block) && !earth.test(cell.block))
     && features.lights.length && features.windows.length);
   return { status: placed.length && intact ? 'stage verified' : intact ? 'design deferred' : 'protected feature changed',
     provider: answer.provider, plan, placed, featuresBefore: survey.featureState, features,
@@ -229,6 +229,7 @@ const blockPosition = value => Array.isArray(value) && value.length === 3 && val
 
 /** The existing runner remains the sole owner of native input while servicing a design request. */
 export async function expeditionHomeDesignRequests(report, action) {
+  if (process.platform === 'win32' || process.env.MUSHROOM_EXPEDITION_HOME_DESIGN === '0') return;
   const path = join(report, 'home-design-request.json');
   const receipt = join(report, 'home-design-receipt.json');
   let nextPoll = 0;
@@ -250,7 +251,7 @@ export async function expeditionHomeDesignRequests(report, action) {
     const stock = await action('get_inventory');
     const materialKey = JSON.stringify(stock.slots.filter(({ id }) => [timber, glazing, light, roof, flower, banner, shell, earth]
       .some(filter => filter.test(id))).map(({ id, count }) => [id, count]).sort());
-    if (prior?.id === request.id && prior.materialKey === materialKey && !prior.retryAt) return false;
+    if (prior?.id === request.id && (prior.finished || prior.materialKey === materialKey && !prior.retryAt)) return false;
     if (prior?.id === request.id && prior.retryAt > Date.now()) return false;
     const started = new Date().toISOString();
     let result;

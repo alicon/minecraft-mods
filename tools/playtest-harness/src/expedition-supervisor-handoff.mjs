@@ -122,7 +122,7 @@ export function createSurvivalSupervisor(report, ownsInput, {
   const recent = [];
   const directory = join(report, 'survival-takeovers');
   let active = false;
-  return async function onStall(action, player, { objective, reason, camp }) {
+  return async function onStall(action, player, { objective, reason, camp, observedFailures = [] }) {
     if (!await ownsInput() || !safe(player) || active) return;
     const position = tile(player);
     const now = clock();
@@ -132,14 +132,18 @@ export function createSurvivalSupervisor(report, ownsInput, {
     if (sameStall.some(candidate => candidate.incident)) return;
     const failure = { at: now, objective, reason, dimension: player.dimension, position, tick: player.gameTime };
     recent.push(failure);
-    if (!sameStall.length) return;
+    const observed = observedFailures.filter(proof => proof?.dimension === player.dimension
+      && Number.isInteger(proof.tick) && proof.tick <= player.gameTime
+      && proof.position?.length === 3 && proof.position.every(Number.isFinite)
+      && distance(proof.position, position) <= 8);
+    if (!sameStall.length && new Set(observed.map(proof => proof.tick)).size < 2) return;
 
     active = true;
     failure.incident = randomUUID();
     const incident = failure.incident;
     const path = join(directory, `${incident}.json`);
     const receipt = { id: incident, run: basename(report), at: new Date(now).toISOString(), objective, reason, dimension: player.dimension,
-      position, failures: [...sameStall, failure].map(({ position, tick }) => ({ position, tick })), events: [], inputs: [] };
+      position, failures: [...observed, ...sameStall, failure].map(({ position, tick }) => ({ position, tick })), events: [], inputs: [] };
     let accepted = false;
     let leaseOpen = true;
     let pending = false;
@@ -148,11 +152,16 @@ export function createSurvivalSupervisor(report, ownsInput, {
       receipt.events.push({ event, at: new Date(clock()).toISOString(), ...fields });
       await writeReceipt(path, receipt);
       if (repairInbox && fields.repair) {
-        const build = await readOptional(join(report, 'source-build.txt'));
-        const revision = /^Revision ([a-f0-9]{40})$/m.exec(build ?? '')?.[1];
-        await mkdir(repairInbox, { recursive: true });
-        await writeReceipt(join(repairInbox, `${incident}.json`),
-          { ...receipt, revision, checkout: report, repair: fields.repair });
+        try {
+          const build = await readOptional(join(report, 'source-build.txt'));
+          const revision = /^Revision ([a-f0-9]{40})$/m.exec(build ?? '')?.[1];
+          await mkdir(repairInbox, { recursive: true });
+          await writeReceipt(join(repairInbox, `${incident}.json`),
+            { ...receipt, revision, report, repair: fields.repair });
+        } catch (error) {
+          receipt.repairQueueError = error.message;
+          await writeReceipt(path, receipt);
+        }
       }
     };
     async function checkLease() {
@@ -215,7 +224,13 @@ export function createSurvivalSupervisor(report, ownsInput, {
       leaseOpen = false;
       try {
         if (accepted && await ownsInput()) {
-          await action('stop');
+          const stopped = await action('stop') ?? await action('stop');
+          if (!stopped) {
+            await record('handback-failed', { repair: {
+              owner: 'harness', replay: 'disposable', reason: 'Could not confirm that pending native input stopped',
+            } });
+            throw new Error('Unable to confirm that the supervisor released native input');
+          }
           await record('returned-to-rules');
         }
       } finally {

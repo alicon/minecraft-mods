@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ExpeditionStall } from './expedition-checkpoint.mjs';
-import { createExpeditionAvatar } from './expedition-avatar.mjs';
+import { avatarDialogue } from './expedition-avatar.mjs';
 import { campaignCoach } from './expedition-coach.mjs';
 import { askExpeditionMailbox } from './expedition-adviser-mailbox.mjs';
 import { returnToCampWithCompanion } from './expedition-eye-route.mjs';
@@ -49,14 +49,13 @@ function observation(player, inventory) {
 export async function createFleetCampaign(report, narrate, {
   ask, forage = forageExpeditionMeal, eat = eatExpeditionMeal, stock = stockCampFallback,
   regroup = regroupExpeditionCompanion, feed = feedAdoptedDog, light = lightOverworldShelter,
-  returnToCamp = returnToCampWithCompanion, inspectCamp = inspectUsableCamp, avatarOptions,
+  returnToCamp = returnToCampWithCompanion, inspectCamp = inspectUsableCamp,
+  avatarChat = process.env.MUSHROOM_EXPEDITION_AVATAR_CHAT !== '0' && process.env.MUSHROOM_EXPEDITION_CHAT_DEBUG !== '0',
 } = {}) {
   const coach = await campaignCoach(report, narrate, {
     ask: ask ?? (process.platform === 'win32' ? askExpeditionMailbox : undefined), offeredGoals: goals, reviewLimit: Infinity, recordsName: 'expedition-review-decisions.jsonl', rulesOnlyMarker: 'fleet-rules-only',
   });
-  const avatar = await createExpeditionAvatar(report, narrate, { enabled: !ask
-    && process.env.MUSHROOM_EXPEDITION_CHAT_DEBUG !== '0' && process.env.MUSHROOM_EXPEDITION_AVATAR_CHAT !== '0', ...avatarOptions });
-  const mailboxVoice = process.platform === 'win32' ? avatar : null;
+  const avatar = await avatarDialogue(report, narrate, avatarChat);
   let priorEvidence;
   let lastResult;
   const stockedCamps = new Set();
@@ -83,9 +82,9 @@ export async function createFleetCampaign(report, narrate, {
     };
     const choice = await coach.consider({ ...reportScope, position, review: canLight ? review : undefined,
       clock: player.timeOfDay, health: player.health, food: player.food,
-      ...mailboxVoice?.context(false) }, available);
+      ...avatar?.context(player.gameTime, false) }, available);
     if (!choice) return;
-    await mailboxVoice?.speak(choice.say, choice.provider);
+    await avatar?.speak(player.gameTime, choice.say);
     if (choice.goal === 'continue') {
       inspectedShelters.add(tile);
       await coach.outcome(choice, 'continued', { position });
@@ -105,18 +104,18 @@ export async function createFleetCampaign(report, narrate, {
       if (coach.ready) await coach.consider({ tick: player.gameTime, scope: 'fleet-jobs', dimension: player.dimension });
       return;
     }
-    if (!mailboxVoice) await avatar?.(action, player, checkpoint, 'At a Survival task boundary.');
     const daylightRecovery = player.health < 14 && canRecoverDaylightFood(player);
     const forageEligible = player.health < 14 ? daylightRecovery : canForage(player);
     const cacheId = checkpoint.camp?.bed?.join(',');
     const cachePossible = cacheId && !stockedCamps.has(cacheId) && canStockCampFallback(player, checkpoint.camp);
-    const companion = safeOverworldJob(player) && player.health >= 14
+    const companion = (avatar || safeOverworldJob(player) && player.health >= 14)
       ? await originalCompanion(action, checkpoint.dog, player.dimension) : undefined;
-    const rescuePossible = companion && (companion.distance > 5 || companion.health <= 8);
+    const canCare = safeOverworldJob(player) && player.health >= 14;
+    const rescuePossible = canCare && companion && (companion.distance > 5 || companion.health <= 8);
     const campBed = checkpoint.camp?.bed;
     const campDistance = campBed ? Math.hypot(player.position.x - campBed[0] - 0.5,
       player.position.z - campBed[2] - 0.5) : Infinity;
-    const regroupEligible = companion?.distance <= 6 && campDistance > 5 && campDistance <= 32
+    const regroupEligible = canCare && companion?.distance <= 6 && campDistance > 5 && campDistance <= 32
       && player.food >= 8 && (player.health < 18 || player.food <= 14 || companion.health <= 8);
     if (!coach.ready && !forageEligible && !cachePossible && !rescuePossible && !regroupEligible) return;
     const inventory = await action('get_inventory');
@@ -146,11 +145,12 @@ export async function createFleetCampaign(report, narrate, {
     const choice = await coach.consider({
       ...before, scope: 'fleet-jobs', phase: checkpoint.phase, tick: player.gameTime, review, position: player.position,
       health: player.health, companionId: checkpoint.dog, timeOfDay: player.timeOfDay, operatorPriority: priority,
-      ...mailboxVoice?.context(companion?.distance <= 8),
+      ...avatar?.context(player.gameTime, companion?.distance <= 8 ? companion.id : undefined),
     }, available);
     if (!wasReady) priorEvidence = evidence;
     if (!choice) return;
-    await mailboxVoice?.speak(choice.say, choice.provider, companion?.distance <= 8 ? checkpoint.dog : undefined);
+    await avatar?.speak(player.gameTime, choice.say, { originalMushroom: companion?.distance <= 8 ? companion.id : undefined,
+      provider: choice.provider });
     if (choice.goal === 'continue') {
       await coach.outcome(choice, 'continued', { phase: checkpoint.phase, ...before });
       return;

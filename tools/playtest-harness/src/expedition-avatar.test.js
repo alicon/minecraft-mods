@@ -1,28 +1,33 @@
 const assert = require('node:assert/strict');
-const { mkdtemp, readFile, rm } = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
+const { copyFile, mkdir, mkdtemp, rm } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 const test = require('node:test');
 
-test('model dialogue preserves the chosen character on resume and honors opt-out', async () => {
-  const { createExpeditionAvatar } = await import('./expedition-avatar.mjs');
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'mushroom-avatar-'));
-  try {
-    const logs = [];
-    const narration = async (kind, line) => logs.push({ kind, line });
-    const ask = async () => ({ say: 'Mushroom, this little camp will do.', provider: 'fixture' });
-    const avatar = await createExpeditionAvatar(directory, narration, { voice: 'naturalist', ask, enabled: true });
-    const pose = { inWorld: true, dimension: 'minecraft:overworld', health: 18, food: 17 };
-    const witness = async () => ({ entities: [{ uuid: 'original-dog', health: 10, distance: 3 }] });
-    const pending = await avatar(witness, pose, { dog: 'original-dog', phase: 'camp' }, 'The new camp is ready.');
-    await pending.settled;
-    const resumed = await createExpeditionAvatar(directory, narration, { voice: 'surveyor', ask, enabled: true });
-    assert.match(resumed.context(true).avatarVoice.personality, /quietly curious/);
-    assert.deepEqual(logs, [{ kind: 'Avatar', line: 'Mushroom, this little camp will do.' }]);
-    const state = JSON.parse(await readFile(path.join(directory, 'avatar-personality.json'), 'utf8'));
-    assert.equal(state.originalMushroom, 'original-dog');
-    assert.equal(await createExpeditionAvatar(directory, narration, { enabled: false }), undefined);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+test('the campaign keeps its character after restore and can opt out of avatar chat', async t => {
+  const { avatarDialogue } = await import('./expedition-avatar.mjs');
+  const home = await mkdtemp(join(tmpdir(), 'mushroom-avatar-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const [first, resumed, other] = ['expedition-survival.a', 'expedition-survival.b', 'expedition-survival.c']
+    .map(name => join(home, name));
+  await Promise.all([first, resumed, other].map(dir => mkdir(dir)));
+  const chat = [];
+  const narrate = async (tag, line) => chat.push([tag, line]);
+  const surveyor = await avatarDialogue(first, narrate, true, 'surveyor');
+  const rambler = await avatarDialogue(other, narrate, true, 'rambler');
+  const original = 'original-dog';
+  const firstVoice = surveyor.context(1900, original).avatarVoice;
+  assert.equal(firstVoice.mushroomNearby, true);
+  assert.notEqual(rambler.context(1900).avatarVoice.personality, firstVoice.personality);
+  await surveyor.speak(1900, 'Mushroom, mind that loose stone.', { originalMushroom: original });
+  assert.deepEqual(surveyor.context(1901, original), {});
+  await copyFile(join(first, 'avatar-personality.json'), join(resumed, 'avatar-personality.json'));
+  const same = await avatarDialogue(resumed, narrate, true, 'rambler');
+  const voice = same.context(1980).avatarVoice;
+  assert.equal(voice.previousLine, chat[0][1]);
+  assert.equal(voice.personality, firstVoice.personality);
+  assert.equal(await same.speak(1980, 'Mushroom, welcome back.'), undefined);
+  assert.equal(await same.speak(1980, 'The path held up.'), true);
+  assert.equal(await avatarDialogue(resumed, narrate, false), undefined);
+  assert.deepEqual(chat.map(([tag]) => tag), ['Avatar', 'Avatar']);
 });
