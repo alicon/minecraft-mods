@@ -8,10 +8,37 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+import campaign_comparison
 import pool_supervisor as pool
 
 
 class PoolSupervisorTest(unittest.TestCase):
+    def test_comparison_measures_only_uninterrupted_walk_gaps_and_counts_native_respawns(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory)
+            def walk(seconds, x):
+                return {"action": "go_to", "at": f"2026-12-02T19:30:{seconds:02d}Z", "elapsedMs": 500,
+                        "observation": {"arrived": True, "position": [x, 65, 0]}}
+            events = [
+                walk(1, 2),
+                {"action": "get_blocks", "observation": {}},
+                walk(2, 4),
+                {"action": "stationary_activity", "activity": "shelter", "gameTime": 100},
+                walk(12, 6),
+                {"action": "controller_resume_started"},
+                walk(20, 8),
+            ]
+            (report / "actions.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
+            (report / "game.log").write_text("Expedition Survival ready: seed=-3 world=world\n"
+                                             "Expedition Survival owner respawned in the same save\n")
+            evidence = campaign_comparison.run_evidence(report, "rules", {}, "-3")
+            self.assertTrue(evidence["same_start"])
+            self.assertEqual(evidence["walk_gap_sample_count"], 1)
+            self.assertEqual(evidence["walk_gap_ms_median"], 500)
+            self.assertEqual(evidence["walk_gap_ms_p95"], 500)
+            self.assertEqual(evidence["native_same_save_respawns"], 1)
+            self.assertEqual(evidence["controller_reattachments"], 1)
+
     def test_campaign_comparison_runs_each_policy_once_on_the_same_archive_and_save(self):
         revision = "abcdef12"
         checkpoint_name = "campaign-checkpoint-1234-56"

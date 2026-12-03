@@ -5,11 +5,13 @@ import argparse
 import json
 import math
 import re
-from statistics import median
+from datetime import datetime
 from pathlib import Path
+from statistics import median
 
 QA_HOME = Path.home() / "Library/Application Support/MushroomQA"
 POLICIES = ("hybrid", "rules", "jev")
+BETWEEN_WALKS = {"observe", "get_blocks", "get_entities", "get_inventory", "look"}
 
 
 def read(path):
@@ -33,6 +35,18 @@ def trace(path):
         return
 
 
+def event_time_ms(event):
+    try:
+        parsed = datetime.fromisoformat(event["at"].replace("Z", "+00:00"))
+        return parsed.timestamp() * 1000 if parsed.tzinfo is not None else None
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return None
+
+
+def p95(samples):
+    return sorted(samples)[math.ceil(len(samples) * 0.95) - 1] if samples else None
+
+
 def run_evidence(report, policy, expected, fresh_seed=None):
     restored = read(report / "restored-checkpoint.json").get("campaign") or {}
     start_tick = restored.get("gameTime")
@@ -45,8 +59,12 @@ def run_evidence(report, policy, expected, fresh_seed=None):
     first_nether_tick = None
     last_tick = None
     last_position = None
+    last_dimension = None
+    last_walk_end_ms = None
     walk_distances = []
+    walk_gaps_ms = []
     observation_ms = []
+    reattachments = 0
     targets = set()
     repeated_targets = 0
     jev_calls = 0
@@ -54,7 +72,17 @@ def run_evidence(report, policy, expected, fresh_seed=None):
     for event in trace(report / "actions.jsonl"):
         action = event.get("action")
         observation = event.get("observation") or {}
+        if action not in BETWEEN_WALKS and action != "go_to":
+            last_walk_end_ms = None
+        if action == "controller_resume_started":
+            reattachments += 1
         if action == "observe" and isinstance(observation.get("gameTime"), int):
+            dimension = observation.get("dimension")
+            if dimension != last_dimension:
+                last_walk_end_ms = None
+                last_position = None
+                targets.clear()
+                last_dimension = dimension
             last_tick = observation["gameTime"]
             if fresh_seed is not None and start_tick is None:
                 start_tick = last_tick
@@ -66,6 +94,17 @@ def run_evidence(report, policy, expected, fresh_seed=None):
             if first_nether_tick is None and observation.get("dimension") == "minecraft:the_nether":
                 first_nether_tick = last_tick
         if action == "go_to":
+            elapsed = event.get("elapsedMs")
+            finished = event_time_ms(event)
+            arrived = bool(observation.get("arrived"))
+            if arrived and finished is not None and isinstance(elapsed, (int, float)) and elapsed >= 0:
+                if last_walk_end_ms is not None:
+                    elapsed_between_walks = finished - elapsed - last_walk_end_ms
+                    if elapsed_between_walks >= 0:
+                        walk_gaps_ms.append(round(elapsed_between_walks))
+                last_walk_end_ms = finished
+            else:
+                last_walk_end_ms = None
             target = (event.get("args") or {}).get("pos")
             if isinstance(target, list) and len(target) == 3 and all(isinstance(axis, int) for axis in target):
                 key = tuple(target)
@@ -109,17 +148,18 @@ def run_evidence(report, policy, expected, fresh_seed=None):
         log = report / "playtest.log"
         status = ("setup-failed" if log.is_file()
                   and "The native game test exited with code" in log.read_text() else "starting")
-    same_start = bool(restored) and start_tick == expected.get("gameTime") and owner_dog == expected.get("dog")
-    if fresh_seed is not None:
-        try:
-            with (report / "game.log").open() as game_log:
-                same_start = any(
-                    match and match[1] == str(fresh_seed)
-                    for line in game_log
-                    if (match := re.search(r"Expedition Survival ready: seed=(-?\d+) world=", line))
-                )
-        except OSError:
-            same_start = False
+    same_start = (bool(restored) and start_tick == expected.get("gameTime") and owner_dog == expected.get("dog")
+                  if fresh_seed is None else False)
+    same_save_respawns = 0
+    try:
+        with (report / "game.log").open() as game_log:
+            for line in game_log:
+                if "Expedition Survival owner respawned in the same save" in line:
+                    same_save_respawns += 1
+                if fresh_seed is not None and (match := re.search(r"Expedition Survival ready: seed=(-?\d+) world=", line)):
+                    same_start |= match[1] == str(fresh_seed)
+    except OSError:
+        pass
     return {
         "policy": policy, "run": report.name, "status": status,
         "same_start": same_start,
@@ -131,7 +171,13 @@ def run_evidence(report, policy, expected, fresh_seed=None):
         "jev_trace_calls": jev_calls, "jev_reported_usd": round(jev_usd, 8),
         "walk_arrivals": len(walk_distances), "short_walks_under_two_blocks": sum(distance < 2 for distance in walk_distances),
         "repeated_walk_targets": repeated_targets,
+        "walk_gap_sample_count": len(walk_gaps_ms),
+        "walk_gap_ms_median": median(walk_gaps_ms) if walk_gaps_ms else None,
+        "walk_gap_ms_p95": p95(walk_gaps_ms),
         "observation_ms_median": median(observation_ms) if observation_ms else None,
+        "observation_ms_p95": p95(observation_ms),
+        "native_same_save_respawns": same_save_respawns,
+        "controller_reattachments": reattachments,
         "coach_selections": selections, "coach_acceptances": acceptances, "coach_outcomes": outcomes,
     }
 

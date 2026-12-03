@@ -351,8 +351,11 @@ The Mac scheduler accepts a list of comparison cases. Each case shares a
 candidate `revision` and a `policies` list of `fleet-hybrid` and `rules`.
 Use a known `checkpoint` on a restored case and a signed integer `seed`
 on a fresh case. Run both through normal admission. The comparison reader
-reports whether the native start matched, movement and observation timing,
-and the recorded task handoffs.
+reports whether the native start matched, the median and 95th percentile
+for observation and between-walk delays, and the recorded task handoffs.
+The gap measurement uses consecutive successful walks separated only by
+observations and aiming. Native respawn messages and controller
+reattachments are counted separately.
 
 For a Windows fleet canary, set `windows_fleet_canary` to the full
 `revision`, archive `sha256`, and `seed`. Stage the checksummed archive in
