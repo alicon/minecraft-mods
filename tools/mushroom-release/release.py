@@ -336,6 +336,9 @@ def main():
     commands.add_parser('status')
     commands.add_parser('stage-next')
     commands.add_parser('recover-web')
+    hold = commands.add_parser('hold')
+    hold.add_argument('candidate')
+    hold.add_argument('--reason', required=True)
     mac = commands.add_parser('promote-mac-java')
     mac.add_argument('candidate')
     mac.add_argument('--native-report', type=Path, required=True)
@@ -370,7 +373,11 @@ def main():
         if not candidate:
             parser.error('Candidate is not in the queue.')
         production = queue / f"production-{candidate['target']}.json"
-        if args.action == 'cancel':
+        if args.action == 'hold':
+            if candidate['status'] in {'live', 'canceled'}:
+                parser.error('Only an active candidate can be held.')
+            candidate.update(status='blocked', reason=args.reason)
+        elif args.action == 'cancel':
             if candidate['status'] == 'live':
                 parser.error('The current release cannot be canceled.')
             candidate['status'] = 'canceled'
@@ -378,6 +385,7 @@ def main():
             if candidate['status'] in {'live', 'canceled'}:
                 parser.error('Submit a new commit for staging.')
             candidate['status'] = 'staging'
+            candidate.pop('reason', None)
             save(path, candidate)
             try:
                 stage_candidate(candidate, work, args.qa_home, load(production, {}))

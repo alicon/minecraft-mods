@@ -5,7 +5,7 @@ import json
 
 def release_status(home):
     root = home / 'releases'
-    visible = ('target', 'revision', 'status', 'issue', 'submitted_at', 'updated_at', 'at')
+    visible = ('target', 'revision', 'status', 'issue', 'submitted_at', 'updated_at', 'at', 'reason')
     production = []
     candidates = []
     for path in [*root.glob('production-*.json'), *root.glob('*/release.json')]:

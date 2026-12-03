@@ -218,10 +218,10 @@ function releaseQueueView(queue) {
   if (!queue?.production.length && !queue?.candidates.length) return null;
   const labels={web:"Multiverse website","mac-java":"Mac Java","windows-java":"Windows Java"};
   const states={queued:"Queued",staging:"Staging",staged:"Ready for promotion","staging-failed":"Staging failed",
-    "awaiting-native-canary":"Waiting for native canary"};
+    "awaiting-native-canary":"Waiting for native canary",blocked:"Blocked"};
   return el("section",{class:"job-item"},el("h3",{},"Releases"),
     el("ul",{},[...queue.production.map(row=>el("li",{},labels[row.target]+" · Live · "+row.revision.slice(0,8))),
-      ...queue.candidates.map(row=>el("li",{},labels[row.target]+" · "+(states[row.status]||row.status)+" · "+row.revision.slice(0,8)))]));
+      ...queue.candidates.map(row=>el("li",{},labels[row.target]+" · "+(states[row.status]||row.status)+" · "+row.revision.slice(0,8)+(row.reason?" · "+row.reason:"")))]));
 }
 
 function jobsView(snapshot) {

@@ -11,7 +11,7 @@ Use a clean commit on a pushed branch. Include the relevant GitHub issue, exact 
     python3 "$release" stage-next
     python3 "$release" status
 
-The queue lives in the shared MushroomQA Application Support directory. The Multiverse **QA jobs** page shows live revisions and pending candidates. Staging is serialized. Submissions can arrive while a candidate is staging. Failed candidates retain their staging log and can be restaged after a transient failure. Use `cancel <candidate>` to retire a candidate superseded by a new commit.
+The queue lives in the shared MushroomQA Application Support directory. The Multiverse **QA jobs** page shows live revisions and pending candidates. Staging is serialized. Submissions can arrive while a candidate is staging. Failed candidates retain their staging log and can be restaged after a transient failure. Use `hold <candidate> --reason "<observed blocker>"` to show the blocker in QA jobs. Use `cancel <candidate>` to retire a candidate superseded by a new commit.
 
 ## Promote
 
