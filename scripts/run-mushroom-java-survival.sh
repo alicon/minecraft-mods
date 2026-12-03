@@ -67,6 +67,10 @@ if [ -n "${MUSHROOM_EXPEDITION_REPORT_ROOT:-}" ]; then
   esac
   mkdir -p "$expedition_reports"
   expedition_report=$(mktemp -d "$expedition_reports/expedition-survival.XXXXXX")
+  if [ "$expedition_reports" != "$(pwd -P)/build/playtest-reports" ]; then
+    pwd -P > "$expedition_report/source-root"
+    ln -s "$expedition_report" "$(pwd -P)/build/playtest-reports/${expedition_report##*/}"
+  fi
 elif [ "$(uname -s)" = Darwin ] && [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" != 1 ] &&
   [ -d "$expedition_qa_home/multiverse" ]; then
   # A background sampler may be unable to traverse a checkout in Documents.

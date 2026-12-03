@@ -298,6 +298,36 @@ indicate which actions the controller actually exercised.
 · [Exploring with a shield and supplies](https://www.minecraft.net/en-us/article/exploring-minecraft)
 · [Ender Dragon](https://www.minecraft.net/en-us/article/ender-dragon)
 
+#### Layered campaign comparison
+
+Use `MUSHROOM_EXPEDITION_POLICY=hybrid` on a Mac expedition with
+`MUSHROOM_EXPEDITION_CHECKPOINTS=1`. Rules owns native input and safety.
+Jev can choose short tactics. At portal departure or after repeated
+detours and night waits, Terra can read the first-person frame, current
+inventory, original companion status and recent trace to select a new
+objective. Luna is the provider fallback. Advice runs asynchronously,
+is bounded to three requests per report, and is checked against fresh
+native observations before it affects gameplay.
+
+The coach can prioritize a field bed, food, lava or ruined portals.
+Changing the immediate objective can affect the open world. Engine changes
+go through the existing Sol candidate, regression and native verification
+workflow on a copied save. Two unsuccessful field-bed detours preserve a
+handoff with concrete outcomes. The live run log shows the decision, and
+`campaign-coach-decisions.jsonl` records provider, image receipt, model
+usage, latency and the observed outcome.
+
+For a matched pool comparison, put the candidate ZIP and an independently
+verified filled-bucket checkpoint in
+`MushroomQA/mac-runtime/campaign-comparisons/<revision>/`. Set
+`mac_campaign_comparison` in the pool config with the candidate short
+`revision` and the `checkpoint` directory name. The scheduler uses normal
+Mac admission and gives Hybrid, Rules and Jev independent copies of the
+same world, one comparison attempt at a time. The regular campaign
+build selection stays independent. Use the traces to compare nights spent
+waiting, time to a verified portal and same-dog return, companion care,
+and model usage. The run report names the exact starting save and policy.
+
 Write `coach.txt` inside the printed report directory to send one short gameplay
 instruction to the next Jev decision. The note is read again for every call
 and is recorded in the action trace. The client stays in the same world.

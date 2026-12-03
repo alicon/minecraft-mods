@@ -354,6 +354,47 @@ test('the natural casting retry looks for a lava pool before distant ruined fram
     { preferNaturalCasting: true }), error => error === noticedLava);
 });
 
+test('campaign advice can redirect the portal scout from lava to ruined frames', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const ruinsSurvey = new Error('Reached the first ruins survey');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 5000,
+    gameTime: 1000, dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 0.5 } };
+  const advice = { id: 'test', goal: 'search-ruins' };
+  let changed = false;
+  const portalCoach = {
+    shouldConsider: () => true,
+    consider: async observation => {
+      assert.equal(observation.currentObjective, 'Find a surface lava pool in daylight');
+      return advice;
+    },
+    outcome: async (selected, result) => {
+      assert.equal(selected, advice);
+      assert.equal(result, 'route-priority-changed');
+      changed = true;
+    },
+  };
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:water_bucket', count: 1 },
+      { id: 'minecraft:flint_and_steel', count: 1 },
+      { id: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250, damage: 0 },
+      { id: 'minecraft:cooked_mutton', count: 2 },
+      { id: 'minecraft:white_bed', count: 1 },
+    ] };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', pos: [1, 64, 0], distance: 1, health: 16 }] };
+    if (name === 'get_blocks') return { cells: [] };
+    if (name === 'scan_blocks') {
+      assert.ok(changed);
+      assert.ok(args.blocks.includes('minecraft:obsidian'));
+      throw ruinsSurvey;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(prepareNetherPortal(action, () => assert.fail('Already carrying ignition'), { bed: [40, 64, 0] },
+    { preferNaturalCasting: true, companionUuid: 'original', portalCoach }), error => error === ruinsSurvey);
+});
+
 test('a restored portal scout packs a bed and recovers its workbench away from camp', async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const startedLavaSearch = new Error('Reached the lava scout with a bed');

@@ -9,7 +9,7 @@ const nativeLauncher = process.platform === 'win32'
   ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned',
     '-File', 'scripts/run-mushroom-java-survival.ps1', '-BridgeJar']
   : ['sh', 'scripts/run-mushroom-java-survival.sh'];
-const reportsRoot = resolve('build', 'playtest-reports');
+const reportsRoot = resolve(process.env.MUSHROOM_EXPEDITION_REPORT_ROOT ?? 'build/playtest-reports');
 const reports = new Set();
 const restoreAttempts = new Map();
 const maxRestores = Math.max(1, Number(process.env.MUSHROOM_EXPEDITION_MAX_RESTORES || 6));

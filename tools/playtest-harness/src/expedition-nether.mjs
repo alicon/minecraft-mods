@@ -203,7 +203,7 @@ async function completePortalCast(action, site, lighter, { companionUuid, onCast
 
 export async function prepareNetherPortal(action, craft, camp, {
   companionUuid, chooseRoute, parkCompanion, recallCompanion, readPortalScent, rememberedScent, ruinOnly = false,
-  preferNaturalCasting = false, casting, onCastingPrepared,
+  preferNaturalCasting = false, casting, onCastingPrepared, portalCoach, coachHandoff,
 } = {}) {
   if (casting) {
     const { site, prepared } = casting;
@@ -233,6 +233,11 @@ export async function prepareNetherPortal(action, craft, camp, {
   const skippedRuins = [];
   let nextSleepCheck = 0;
   let nextBedCheck = 0;
+  let activeAdvice;
+  let missedBedPlans = 0;
+  let daylightWaits = 0;
+  let currentNightEnds = 0;
+  let reviewDeparture = true;
   let nextProvisionsCheck = 0;
   let nextCastingSurvey = 0;
   let nextLavaScout = 0;
@@ -408,22 +413,54 @@ export async function prepareNetherPortal(action, craft, camp, {
         await feedPortalCompanion(action, dog);
         continue;
       }
-      if (preferNaturalCasting && player.dimension === OVERWORLD && player.timeOfDay >= 12_000
+      const review = reviewDeparture ? 'portal scout departure'
+        : daylightWaits ? 'time lost waiting on the Overworld route'
+          : terrainRegroups >= 2 || explorationSector > 0 ? 'repeated scouting detours' : '';
+      if (!activeAdvice && portalCoach?.shouldConsider(player.gameTime, review)
+          && player.onGround && !player.inWater && !player.onFire && player.health >= 14
+          && !player.threats?.some(threat => threat.distance <= 12)) {
+        reviewDeparture = false;
+        const stock = await action('get_inventory');
+        const advice = await portalCoach.consider({
+          review, tick: player.gameTime, clock: player.timeOfDay, health: player.health, hunger: player.food,
+          position: here, campBed: camp?.bed, daylightWaits, scoutingTurns: attempt,
+          dog: { distance: Math.round(dog.distance), health: dog.health },
+          inventory: (stock?.slots ?? []).map(({ id, count }) => ({ id, count })),
+          currentObjective: preferNaturalCasting ? 'Find a surface lava pool in daylight' : 'Find a repairable ruined portal',
+        });
+        if (advice?.goal === 'search-lava' || advice?.goal === 'search-ruins') {
+          const previousPriority = preferNaturalCasting;
+          preferNaturalCasting = advice.goal === 'search-lava';
+          await portalCoach.outcome(advice, previousPriority === preferNaturalCasting
+            ? 'route-priority-confirmed' : 'route-priority-changed', { from: here });
+        } else if (advice?.goal === 'continue') {
+          await portalCoach.outcome(advice, 'continued', {});
+        } else if (advice) {
+          activeAdvice = { ...advice, attempts: 0 };
+          nextBedCheck = 0;
+        }
+      }
+      if ((preferNaturalCasting || activeAdvice?.goal === 'prepare-bed')
+          && player.dimension === OVERWORLD && player.timeOfDay >= 12_000
           && player.gameTime >= nextDaylightShelter && player.onGround && !player.inWater && !player.onFire
           && player.health >= 14 && dog.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3
           && !dog.recentlyHurt && !player.threats?.some(threat => threat.distance <= 12)) {
+        if (player.gameTime >= currentNightEnds) {
+          daylightWaits++;
+          currentNightEnds = player.gameTime + 24_000 - player.timeOfDay;
+        }
         console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_waiting_for_daylight',
-          from: here, dog: companionUuid }));
+          from: here, dog: companionUuid, gameTime: player.gameTime, daylightWaits }));
         await waitForDaylightRecovery(action, dog.pos.map(Math.floor), undefined, {
           resumeEarly: async current => {
             const nearby = await action('get_entities', { type: DOG, radius: 24 });
             const seen = nearby?.entities.find(entity => entity.uuid === companionUuid);
-            return !seen || seen.health < 9 || seen.recentlyHurt || seen.distance > 12
+            return portalCoach?.ready || !seen || seen.health < 9 || seen.recentlyHurt || seen.distance > 12
               || Math.abs(seen.pos[1] - current.position.y) > 4;
           },
         });
         const afterShelter = await action('observe');
-        nextDaylightShelter = afterShelter.gameTime + 160;
+        nextDaylightShelter = portalCoach?.ready ? 0 : afterShelter.gameTime + 160;
         continue;
       }
       if (terrainRegroups >= 2 && !escortedPortalTarget && !scentDestination && !dog.sitting && !dog.sleeping
@@ -456,6 +493,46 @@ export async function prepareNetherPortal(action, craft, camp, {
       }
     }
     const stock = await action('get_inventory');
+    if (activeAdvice && dog && player.onGround && !player.inWater && !player.onFire && player.health >= 16
+        && player.food >= 12 && player.timeOfDay < 9_800 && !player.threats?.some(threat => threat.distance <= 12)) {
+      const advice = activeAdvice;
+      if (advice.goal === 'gather-food') {
+        const packed = dogMealCount(stock) >= 2
+          || await forageExpeditionMeal(action, { nearbyCompanion: companionUuid, minimum: 2 });
+        await portalCoach.outcome(advice, packed ? 'food-ready' : 'food-unavailable', { from: here });
+        activeAdvice = undefined;
+        continue;
+      }
+      if (stock.slots.some(stack => /^minecraft:\w+_bed$/.test(stack.id))
+          || await packFieldBed(action, craft, { bed: here }, companionUuid, { useCarriedTable: true })) {
+        await portalCoach.outcome(advice, 'bed-packed', { from: here });
+        activeAdvice = undefined;
+        continue;
+      }
+      // A goal can change without granting the model control of movement or targets.
+      const current = await action('observe');
+      const nearby = await action('get_entities', { type: 'minecraft:sheep', radius: 16 });
+      const sheep = nearby?.entities.find(animal => animal.distance > 5 && Math.abs(animal.pos[1] - current.position.y) <= 2);
+      const companion = await action('get_entities', { type: DOG, radius: 8 });
+      const together = companion?.entities.find(entity => entity.uuid === companionUuid && entity.health >= 9
+        && !entity.recentlyHurt && Math.abs(entity.pos[1] - current.position.y) <= 3);
+      advice.attempts++;
+      if (advice.attempts < 4 && sheep && together && current.onGround && !current.inWater && !current.onFire
+          && current.health >= 16 && current.timeOfDay < 9_800
+          && !current.threats?.some(threat => threat.distance <= 12)
+          && await stepOut(action, current, visited, sheep.pos, 'surface', rejectedSteps,
+            undefined, undefined, 24, { stayNear: { pos: together.pos, distance: 8, avoidWaterShortcut: true } })) {
+        continue;
+      }
+      await portalCoach.outcome(advice, 'bed-unavailable', { from: here, sheepSeen: Boolean(sheep) });
+      activeAdvice = undefined;
+      nextBedCheck = player.gameTime + 600;
+      if (++missedBedPlans >= 2) await coachHandoff?.({
+        goal: advice.goal, misses: missedBedPlans, reason: 'Repeated bed detours ended without a portable bed.',
+        position: here, campBed: camp?.bed, sheepSeen: Boolean(sheep),
+      });
+      continue;
+    }
     if (camp?.bed && !ruinOnly && dog && player.dimension === OVERWORLD && player.timeOfDay < 9_800
         && player.gameTime >= nextBedCheck && !stock.slots.some(stack => /^minecraft:\w+_bed$/.test(stack.id))) {
       nextBedCheck = player.gameTime + 600;

@@ -81,6 +81,7 @@ def report_events(home, now):
     yield from feeding_events(home, now, windows_monitor_reports(home), 'Windows · Java')
     yield from adapter_events(home, now)
     yield from terminal_java_events(home, now)
+    yield from campaign_coach_events(home, now)
 
 
 JAVA_RESULT = re.compile(r'^\[([^]]+)\] Result \| Run (?:held|stopped)\. (.+)$')
@@ -144,6 +145,40 @@ def terminal_java_events(home, now):
                           timestamp(finished[1:].split(']', 1)[0]), reason,
                           str(log.relative_to(home)), revision[1] if revision else None):
             yield proof
+
+
+def campaign_coach_events(home, now):
+    scenario = "Campaign coach field bed"
+    for marker in (home / 'mac-java-reports').glob('expedition-survival.*/campaign-coach-handoff.json'):
+        report = marker.parent
+        if not JAVA_REPORT.fullmatch(report.name) or report.is_symlink() or marker.is_symlink():
+            continue
+        evidence = read_packet(marker)
+        at = timestamp(evidence.get('at'))
+        revision = re.search(r'^Revision ([0-9a-f]{40})$', log_tail(report / 'source-build.txt', 500), re.M)
+        if not revision or evidence.get('goal') != 'prepare-bed' or not now - LOOKBACK <= at <= now:
+            continue
+        outcomes = {}
+        for raw in log_tail(report / 'campaign-coach-decisions.jsonl', 8_000).splitlines():
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and row.get('event') == 'outcome' and row.get('goal') == 'prepare-bed':
+                ident = row.get('id')
+                if isinstance(ident, str) and re.fullmatch(r'[a-f0-9]{8}', ident):
+                    outcomes[ident] = row
+        misses = [row for row in outcomes.values() if row.get('result') == 'bed-unavailable']
+        if len(misses) < 2:
+            continue
+        if any(row.get('result') == 'bed-packed' for row in outcomes.values()):
+            continue
+        yield {'key': f'Mac · Java|{report.name}|campaign-coach-bed', 'platform': 'Mac · Java',
+               'run': report.name, 'scenario': scenario, 'scope': 'scenario', 'status': 'blocked',
+               'kind': 'Harness transition', 'at': int(at), 'reason': 'Two field-bed recovery plans ran out of reachable supplies.',
+               'transition': 'campaign coach field bed', 'deadline': True, 'revision': revision[1],
+               'report': str(marker.relative_to(home)), 'campaign_coach': True,
+               'steps': [{'step': 'prepare-bed', 'reason': 'Portable bed unavailable after local search'} for _ in misses[:3]]}
 
 
 def windows_monitor_reports(home):

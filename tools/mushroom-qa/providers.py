@@ -21,6 +21,7 @@ PROFILES = {
     'hourly': ['carbon', 'codex'],
     'guidance': ['codex-guidance', 'carbon', 'codex'],
     'implementation': ['codex-implementation', 'codex', 'carbon'],
+    'campaign-vision': ['codex-terra', 'codex-luna'],
 }
 COOLDOWN = 900
 CODEX_APP = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
@@ -44,6 +45,8 @@ def commands(config, sandbox):
         'carbon': ([agy, '--model', config.get('carbon_model', 'gemini-4-carbon-medium'), '--sandbox',
                    '--mode', 'plan', '--output-format', 'text', '--print'], None, True),
         'codex': codex_command('codex'),
+        'codex-terra': codex_command('codex-terra', 'gpt-6.1-terra', 'low'),
+        'codex-luna': codex_command('codex-luna', 'gpt-6-luna', 'low'),
         'codex-guidance': codex_command('codex-guidance', config.get('guidance_model', 'gpt-6.2-astra'), 'high'),
         'codex-implementation': codex_command('codex-implementation', config.get('implementation_model', 'gpt-6.2-sol'), 'low'),
     }
@@ -138,9 +141,9 @@ def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=
                 if time.time() < read_json(state_path).get(name, {}).get('retry_at', 0):
                     continue
                 argv, output, takes_argument = available[name]
-                if images and name == 'codex-guidance' and argv[-1] == '-':
+                if images and name in {'codex-guidance', 'codex-terra', 'codex-luna'} and argv[-1] == '-':
                     argv = [*argv[:-1], *(part for path in images for part in ('--image', str(path))), '-']
-                if on_event and name == 'codex-guidance' and argv[1:2] == ['exec']:
+                if on_event and name in {'codex-guidance', 'codex-terra', 'codex-luna'} and argv[1:2] == ['exec']:
                     argv = [*argv[:2], '--json', *argv[2:]]
                     answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout,
                                                  on_event=on_event)
@@ -165,13 +168,28 @@ def main():
     parser.add_argument('kind', choices=PROFILES)
     parser.add_argument('--qa-home', type=Path, default=QA_HOME)
     parser.add_argument('--heading', action='append', default=[])
+    parser.add_argument('--image', type=Path, action='append', default=[])
+    parser.add_argument('--timeout', type=int, default=125)
+    parser.add_argument('--json', action='store_true')
     args = parser.parse_args()
+    usage = {}
+
+    def record_usage(event):
+        if event.get('type') == 'turn.completed':
+            for key, value in (event.get('usage') or {}).items():
+                if key in {'input_tokens', 'cached_input_tokens', 'output_tokens'} and type(value) is int:
+                    usage[key] = usage.get(key, 0) + value
+
     try:
-        provider, answer = advise(args.qa_home / 'meta-supervisor', args.kind, sys.stdin.read(), args.heading)
+        provider, answer = advise(args.qa_home / 'meta-supervisor', args.kind, sys.stdin.read(), args.heading,
+                                  timeout=args.timeout, images=args.image, on_event=record_usage if args.json else None)
     except RuntimeError as error:
         parser.exit(1, str(error) + '\n')
-    print(f'Provider: {provider}', file=sys.stderr)
-    print(answer)
+    if args.json:
+        print(json.dumps({'provider': provider, 'answer': answer, 'usage': usage}))
+    else:
+        print(f'Provider: {provider}', file=sys.stderr)
+        print(answer)
 
 
 if __name__ == '__main__':

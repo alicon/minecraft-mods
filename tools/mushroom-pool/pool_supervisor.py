@@ -1255,6 +1255,45 @@ def launch_priority_checkpoint(request, latest_revision, checkpoints, ledger, po
     return {**launch, "milestone": selected["milestone"]}
 
 
+def launch_campaign_comparison(request, ledger, port):
+    if not isinstance(request, dict):
+        return None
+    revision, name = request.get("revision"), request.get("checkpoint")
+    if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{7,12}", revision):
+        return None
+    if not isinstance(name, str) or not re.fullmatch(r"campaign-checkpoint-\d+-\d+", name):
+        return None
+    root = MAC_RUNTIME / "campaign-comparisons" / revision
+    archive = root / f"expedition-{revision}.zip"
+    source = root / name
+    if not archive.is_file() or not (source / "world/level.dat").is_file():
+        return None
+    try:
+        checkpoint = json.loads((source / "restore.json").read_text(encoding="utf-8"))
+        campaign = checkpoint["campaign"]
+        if checkpoint_milestone(checkpoint) != "filled-bucket" or campaign.get("stage") != "expedition":
+            return None
+    except (OSError, TypeError, ValueError, KeyError, AttributeError):
+        return None
+    seed = str(checkpoint.get("seed", ""))
+    if not re.fullmatch(r"-?[0-9]{1,19}", seed) or not -(2**63) <= int(seed) < 2**63:
+        return None
+    key = f"{revision}:{name}"
+    launched = ledger.setdefault("mac_campaign_comparisons", {}).setdefault(key, {})
+    for prior in launched.values():
+        path = MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{prior}"
+        if is_local_port_listening(prior) or mac_runner_is_live(path):
+            return None
+    policy = next((mode for mode in ("hybrid", "rules", "jev") if mode not in launched), None)
+    if policy is None:
+        return None
+    selected = {**campaign, "seed": seed, "dir": str(source), "name": name, "milestone": "filled-bucket"}
+    run = spawn_mac_client(revision, policy, port, seed, promoted_cp=selected, comparison_archive=archive)
+    launched[policy] = port
+    save_ledger(ledger)
+    return {**run, "milestone": "filled-bucket", "comparison": key}
+
+
 def launch_priority_windows_seed(request, latest_revision, ledger, port):
     if not isinstance(request, dict) or request.get("revision") != latest_revision:
         return None
@@ -1523,13 +1562,13 @@ def reserve_windows_feeding_slot(request, ledger, candidates):
 
 
 def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
-                     *, shared_zones=()):
+                     *, shared_zones=(), comparison_archive=None):
     LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     mode_tag = f"ratchet-{promoted_cp['milestone']}" if promoted_cp else "fresh"
     log_path = LOG_DIR / f"mac-{port}-{policy}-{mode_tag}-{revision}.log"
 
     work = (MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{port}").resolve()
-    zip_path = MAC_RUNTIME / f"expedition-{revision}.zip"
+    zip_path = comparison_archive or MAC_RUNTIME / f"expedition-{revision}.zip"
     jar_candidates = sorted(MAC_RUNTIME.glob("mc-agent-mcp-*.jar"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not jar_candidates:
         raise FileNotFoundError(f"Missing mc-agent-mcp jar in {MAC_RUNTIME}")
@@ -1566,6 +1605,13 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
         "MUSHROOM_EXPEDITION_MAX_RESTORES": "3",
         "MUSHROOM_EXPEDITION_RATCHET_FALLBACK": "1",
     }
+
+    if comparison_archive:
+        env.update(MUSHROOM_EXPEDITION_REPORT_ROOT=str(QA_HOME / "mac-java-reports"),
+                   MUSHROOM_EXPEDITION_CLIENT_FPS="45",
+                   MUSHROOM_EXPEDITION_MAX_RESTORES="1",
+                   MUSHROOM_EXPEDITION_RATCHET_FALLBACK="0")
+        (work / "stop-after-attempt").write_text("One exact campaign comparison attempt\n", encoding="utf-8")
 
     background_jar = MAC_RUNTIME / "mushroom-background.jar"
     if background_jar.is_file():
@@ -1845,9 +1891,11 @@ def main():
         if slots > 0:
             next_port = int(mac["next_port"])
 
-            priority = launch_priority_checkpoint(
-                cfg.get("mac_priority_checkpoint_once"), mac_rev, mac_checkpoints, ledger, next_port, host="mac",
-            )
+            priority = launch_campaign_comparison(cfg.get("mac_campaign_comparison"), ledger, next_port)
+            if not priority:
+                priority = launch_priority_checkpoint(
+                    cfg.get("mac_priority_checkpoint_once"), mac_rev, mac_checkpoints, ledger, next_port, host="mac",
+                )
             if priority:
                 launched.append(priority)
                 mac_ratchet_live += 1

@@ -12,6 +12,37 @@ import pool_supervisor as pool
 
 
 class PoolSupervisorTest(unittest.TestCase):
+    def test_campaign_comparison_runs_each_policy_once_on_the_same_archive_and_save(self):
+        revision = "abcdef12"
+        checkpoint_name = "campaign-checkpoint-1234-56"
+        request = {"revision": revision, "checkpoint": checkpoint_name}
+        ledger = {}
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            root = runtime / "campaign-comparisons" / revision
+            source = root / checkpoint_name
+            (source / "world").mkdir(parents=True)
+            (source / "world/level.dat").touch()
+            (source / "restore.json").write_text(json.dumps({"seed": -3, "campaign": {
+                "stage": "expedition", "phase": "iron", "earnedIronPickaxe": True, "hasWaterBucket": True}}))
+            archive = root / f"expedition-{revision}.zip"
+            archive.touch()
+            with patch.object(pool, "MAC_RUNTIME", runtime), patch.object(pool, "save_ledger"), \
+                    patch.object(pool, "mac_runner_is_live", return_value=False), \
+                    patch.object(pool, "is_local_port_listening", return_value=False) as listening, \
+                    patch.object(pool, "spawn_mac_client", return_value={}) as spawn:
+                self.assertIsNotNone(pool.launch_campaign_comparison(request, ledger, 29510))
+                listening.return_value = True
+                self.assertIsNone(pool.launch_campaign_comparison(request, ledger, 29511))
+                listening.return_value = False
+                self.assertIsNotNone(pool.launch_campaign_comparison(request, ledger, 29511))
+                self.assertIsNotNone(pool.launch_campaign_comparison(request, ledger, 29512))
+                self.assertIsNone(pool.launch_campaign_comparison(request, ledger, 29513))
+                self.assertEqual([call.args[1] for call in spawn.call_args_list], ["hybrid", "rules", "jev"])
+                for call in spawn.call_args_list:
+                    self.assertEqual(call.kwargs["comparison_archive"], archive)
+                    self.assertEqual(call.kwargs["promoted_cp"]["dir"], str(source))
+
     def test_windows_vacancies_fill_the_side_quest_quota_before_campaigns(self):
         revision, digest = "a" * 40, "b" * 64
         plan = {"revision": revision, "sha256": digest, "slots": 4, "seed": 14723,
