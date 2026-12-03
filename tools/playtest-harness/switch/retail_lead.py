@@ -45,16 +45,18 @@ def read_view(wait, phase, description, seconds=12):
     return lead_view(wait(matches, seconds, description))
 
 
-def center_on_dog(read, look, approach, phase):
+def center_on_dog(read, look, move, phase):
     for _ in range(16):
         view = read(None, 'the lead fixture HUD while aiming')
         if view.phase != phase:
             raise Blocked('The lead phase changed before the native input could be verified.')
-        # The ray can graze the dog while the retail crosshair still selects the ground.
-        if view.on_dog and abs(view.yaw) <= 8 and abs(view.pitch) <= 15:
+        # At less than a block, a grazing ray can still leave the crosshair on the ground.
+        if view.on_dog and 115 <= view.range_cm <= 260 and abs(view.yaw) <= 7 and abs(view.pitch) <= 8:
             return
-        if view.range_cm > 260 and abs(view.yaw) < 12 and abs(view.pitch) < 12:
-            approach()
+        if view.range_cm < 115 and abs(view.yaw) < 15 and abs(view.pitch) < 24:
+            move('back')
+        elif view.range_cm > 260 and abs(view.yaw) < 12 and abs(view.pitch) < 12:
+            move('forward')
         else:
             look(view.yaw, view.pitch)
         time.sleep(.23)
@@ -69,9 +71,9 @@ def mouse_correction(yaw, pitch, invert_y):
     return (0, delta) if vertical else (delta, 0)
 
 
-def use_lead(read, look, approach, use, phase, expected):
+def use_lead(read, look, move, use, phase, expected):
     for attempt in range(3):
-        center_on_dog(read, look, approach, phase)
+        center_on_dog(read, look, move, phase)
         use()
         try:
             read(expected, 'the next native lead phase', seconds=5)
@@ -104,9 +106,9 @@ def execute_handoff(guest, host, check_pause):
             guest.control.press('look-down' if pitch > 0 else 'look-up',
                                 duration=max(.06, min(.32, abs(pitch) / LOOK_PITCH_DEGREES_PER_SECOND)))
 
-    def switch_approach():
+    def switch_move(direction):
         check_pause()
-        guest.control.press('forward', duration=.18)
+        guest.control.press(direction, duration=.18)
 
     def switch_use():
         check_pause()
@@ -115,10 +117,11 @@ def execute_handoff(guest, host, check_pause):
     for slot, phase, next_phase in (('one', 11, 12), ('three', 12, 13)):
         # The Windows starter inventory puts the Field Guide in slot two.
         host.key(slot)
-        use_lead(host_view, host_look, lambda: host.key('forward'), lambda: host.command('use'), phase, next_phase)
+        use_lead(host_view, host_look, host.key, lambda: host.command('use'), phase, next_phase)
         guest.report.setdefault('lead_phases', []).append({'phase': next_phase, 'client': 'Windows', 'frame': host.frame})
+        guest.save()
 
-    use_lead(switch_view, switch_look, switch_approach, switch_use, 13, 14)
+    use_lead(switch_view, switch_look, switch_move, switch_use, 13, 14)
     for _ in range(4):
         check_pause()
         guest.control.press('strafe-right', duration=.64)
@@ -128,4 +131,4 @@ def execute_handoff(guest, host, check_pause):
         raise Blocked('The guest did not walk the original Mushroom far enough to release the lead.')
     check_pause()
     guest.control.press('r', duration=.12)
-    use_lead(switch_view, switch_look, switch_approach, switch_use, 15, 16)
+    use_lead(switch_view, switch_look, switch_move, switch_use, 15, 16)

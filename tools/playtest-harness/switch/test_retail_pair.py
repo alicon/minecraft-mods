@@ -184,17 +184,25 @@ class RetailPairTests(unittest.TestCase):
         look, approach = Mock(), Mock()
         center_on_dog(read, look, approach, 11)
         look.assert_called_once_with(-20, 35)
-        approach.assert_called_once_with()
+        approach.assert_called_once_with('forward')
         with self.assertRaisesRegex(Blocked, 'phase changed'):
             center_on_dog(Mock(return_value=LeadView(12, 0, 0, 110, True)), look, approach, 11)
 
     def test_retail_camera_corrects_a_ray_that_only_grazes_the_dog(self):
-        read = Mock(side_effect=[LeadView(11, 11, 16, 85, True), LeadView(11, -1, 15, 81, True)])
-        look, approach = Mock(), Mock()
+        read = Mock(side_effect=[LeadView(11, 11, 16, 185, True), LeadView(11, -1, 5, 181, True)])
+        look, move = Mock(), Mock()
         with patch('retail_lead.time.sleep'):
-            center_on_dog(read, look, approach, 11)
+            center_on_dog(read, look, move, 11)
         look.assert_called_once_with(11, 16)
-        approach.assert_not_called()
+        move.assert_not_called()
+
+    def test_retail_camera_steps_back_from_the_near_ground_selection(self):
+        read = Mock(side_effect=[LeadView(11, -8, 15, 86, True), LeadView(11, -1, 5, 181, True)])
+        look, move = Mock(), Mock()
+        with patch('retail_lead.time.sleep'):
+            center_on_dog(read, look, move, 11)
+        move.assert_called_once_with('back')
+        look.assert_not_called()
 
     def test_lead_use_repeats_only_after_confirming_the_phase_did_not_advance(self):
         prior = HostScreenTimeout('the owner lead phase', 'QA LEAD 11 200 200 92 0')
