@@ -34,12 +34,16 @@ test('a live campaign keeps playing while the adviser considers a new objective'
   assert.ok(events.every(entry => entry.id === selected.id));
 });
 
-test('advice accepts a goal and reason only', async () => {
+test('advice accepts a goal, reason and only the supplied research ID', async () => {
   const { parseCampaignAdvice } = await import('./expedition-coach.mjs');
   assert.throws(() => parseCampaignAdvice('{"goal":"teleport","reason":"faster"}'), /Invalid campaign advice/);
   assert.throws(() => parseCampaignAdvice('{"goal":"prepare-bed","reason":"missing","command":"give"}'), /Invalid campaign advice/);
   assert.deepEqual(parseCampaignAdvice('{"goal":"search-ruins","reason":"  Lava search   repeated. "}'),
     { goal: 'search-ruins', reason: 'Lava search repeated.' });
+  const researched = '{"goal":"gather-food","reason":"Try the nearest dry shore.","researchId":5}';
+  assert.throws(() => parseCampaignAdvice(researched, undefined, 4), /Invalid campaign advice/);
+  assert.throws(() => parseCampaignAdvice(researched), /Invalid campaign advice/);
+  assert.equal(parseCampaignAdvice(researched, undefined, 5).researchId, 5);
 });
 
 test('the persistent supervisor can request a fourth review while the portal trial stays bounded', async t => {

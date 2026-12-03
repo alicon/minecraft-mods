@@ -2,6 +2,7 @@ import { appendFile, open, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { campaignCoach } from './expedition-coach.mjs';
+import { campaignStrategyContext } from './expedition-strategy-context.mjs';
 import { expeditionPlayerFoodCount } from './expedition-home.mjs';
 import { verifyExpeditionTask } from './expedition-task-evidence.mjs';
 
@@ -51,7 +52,7 @@ export function reviewObservation(rows, seenDeath, home = null) {
         : null;
   return {
     tick: player.gameTime, review, dimension: player.dimension, position: player.position,
-    health: player.health, food: player.food, saturation: player.saturation, burning: player.onFire,
+    health: player.health, food: player.food, saturation: player.saturation, burning: player.onFire, inWater: player.inWater,
     timeOfDay: player.timeOfDay, home,
     bed: confirmedBed ? { position: home.bed, dimension: player.dimension, usable: true } : undefined,
     inventory: inventory?.map(({ id, count }) => ({ id, count })).slice(0, 43) ?? [],
@@ -132,21 +133,25 @@ export function measureReview(advice, baseline, observation, home) {
 export async function watchExpedition(report, home, { gatherFood = false } = {}) {
   const offeredGoals = { ...reviewGoals };
   if (!gatherFood) delete offeredGoals['gather-food'];
+  const recordsName = 'expedition-review-decisions.jsonl';
   const coach = await campaignCoach(report, (kind, message) => appendFile(join(report, 'playtest.log'),
     `[${new Date().toISOString()}] ${kind} | ${message}\n`), {
-    offeredGoals, recordsName: 'expedition-review-decisions.jsonl', reviewLimit: Infinity,
+    offeredGoals, recordsName, reviewLimit: Infinity,
   });
   const deathRecord = join(report, 'last-owner-death');
   const adviceRecord = join(report, 'expedition-review.json');
   const acceptedRecord = join(report, 'expedition-review-accepted.json');
   const priorityRecord = join(report, 'campaign-priority.txt');
+  const handoffRecord = join(report, 'campaign-stall-handoff.json');
   let requestedPriority = '';
   let previousDeath = (await readFile(deathRecord, 'utf8').catch(() => '')).trim();
   let previousAdvice = await readFile(adviceRecord, 'utf8').then(JSON.parse).catch(() => null);
   let first = !previousAdvice;
   let phaseStartTick = previousAdvice?.observedTick ?? 0;
   let offeredEvidence;
-  let followUp = null;
+  let handedOff;
+  const priorDecisions = previousAdvice ? await recentActions(join(report, recordsName)).catch(() => []) : [];
+  let followUp = priorDecisions.findLast(row => row.event === 'outcome' && row.id === previousAdvice?.id)?.evidence ?? null;
   const trajectory = [];
   while ((await readFile(join(report, 'status'), 'utf8')).trim() === 'ready') {
     const death = (await readFile(deathRecord, 'utf8').catch(() => '')).trim();
@@ -173,7 +178,8 @@ export async function watchExpedition(report, home, { gatherFood = false } = {})
           : observation.tick > previousAdvice.validUntil ? { result: 'no-acceptance-record' } : null;
         if (measured && !followUp) {
           followUp = measured;
-          await coach.outcome(previousAdvice, measured.result, { tick: observation.tick, ...measured });
+          await coach.outcome(previousAdvice, measured.result, { tick: observation.tick, ...measured,
+            researchId: previousAdvice.researchId });
           if (measured.result === 'no-progress') {
             await appendFile(join(report, 'playtest.log'),
               `[${new Date().toISOString()}] Review | The prior plan did not advance its objective. Checking how to regroup.\n`);
@@ -192,11 +198,28 @@ export async function watchExpedition(report, home, { gatherFood = false } = {})
       if (foragingInProgress && death === previousDeath) observation.review = null;
       if (first) observation.review ??= 'independent assessment of the watched campaign';
       if (observation.operatorPriority !== requestedPriority) observation.review = 'the run operator updated the campaign priority';
+      observation.strategyResearch = await campaignStrategyContext(observation);
+      const handoff = await readFile(handoffRecord, 'utf8').then(JSON.parse).catch(() => null);
+      const anchor = handoff?.latest?.position;
+      const localHandoff = handoff?.status === 'escalated' && handoff.latest?.dimension === observation.dimension
+        && Array.isArray(anchor) && Math.hypot(observation.position.x - anchor[0],
+          observation.position.y - anchor[1], observation.position.z - anchor[2]) <= 8
+        && (!death || death === previousDeath);
       first = false;
       previousDeath = death;
+      if (localHandoff) {
+        if (handedOff !== handoff.opened_at) {
+          handedOff = handoff.opened_at;
+          await appendFile(join(report, 'playtest.log'),
+            `[${new Date().toISOString()}] Review | Repeated local recovery handed to QA. Waiting for changed native evidence before asking again.\n`);
+        }
+        await setTimeout(3500);
+        continue;
+      }
       const region = [observation.position.x, observation.position.z].map(value => Math.floor(value / 12));
       const evidence = observation.review && JSON.stringify([
         observation.dimension, region, observation.review, previousAdvice?.goal, followUp?.result, observation.operatorPriority,
+        observation.strategyResearch?.id,
       ]);
       if (coach.ready || evidence && evidence !== offeredEvidence && coach.shouldConsider(observation.tick, observation.review)) {
         if (!coach.ready) {
