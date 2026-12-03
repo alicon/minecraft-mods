@@ -38,7 +38,9 @@ def focused_world_crop(path, output, *, full_width=False):
         for top in range(135, 610):
             if all(min(rgb.getpixel((x, top))) > 235 for x in width_samples):
                 if all(min(rgb.getpixel((26, y))) > 215 for y in (top + 12, top + 45, top + 90)):
-                    rgb.crop((198, top + 14, 1010, top + 86)).save(output)
+                    # Network listings put the LAN badge on a third line below the host name.
+                    bottom = top + (114 if full_width else 86)
+                    rgb.crop((198, top + 14, 1010, bottom)).save(output)
                     return True
     return False
 

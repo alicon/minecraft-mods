@@ -21,7 +21,7 @@ from lane_recovery import (
 )
 from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned, verify_local
 from lane_supervisor import advance, scheduled_tick, select_scenario, tick
-from local_smoke import LocalSmoke, realms_screen
+from local_smoke import LocalSmoke, focused_world_crop, realms_screen
 from realm_smoke import Blocked, ScreenTimeout, Smoke, classify_screen, inventory_open, screen_reader
 
 
@@ -1338,6 +1338,20 @@ for item in sys.stdin:
             runner.read_detail.return_value = {"lines": ["Mushroom Suitch Expedition QA",
                                                          "Mushroom Suitch Expedition Of (companion's world"]}
             self.assertTrue(focused_causeway(runner, crop))
+
+    def test_full_width_focus_keeps_the_lan_badge_inside_the_crop(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "frame.png"
+            crop = Path(folder) / "crop.png"
+            frame = Image.new("RGB", (1280, 720))
+            draw = ImageDraw.Draw(frame)
+            draw.rectangle((26, 223, 1258, 348), outline="white", width=3)
+            draw.rectangle((319, 302, 441, 328), fill="#93bbff")
+            frame.save(source)
+
+            self.assertTrue(focused_world_crop(source, crop, full_width=True))
+            with Image.open(crop) as image:
+                self.assertEqual(image.getpixel((123, 91)), (147, 187, 255))
 
     @patch("local_smoke.time.sleep")
     @patch("local_smoke.focused_world_crop")
