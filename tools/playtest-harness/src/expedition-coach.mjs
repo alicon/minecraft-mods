@@ -99,6 +99,7 @@ async function askCampaignAdviser(report, id, observation, offeredGoals = goals)
 
 export async function campaignCoach(report, narrate, {
   ask = askCampaignAdviser, offeredGoals = goals, recordsName = 'campaign-coach-decisions.jsonl',
+  reviewLimit = maximumReviews,
 } = {}) {
   const records = join(report, recordsName);
   const prior = await readFile(records, 'utf8').catch(error => {
@@ -123,13 +124,14 @@ export async function campaignCoach(report, narrate, {
   return {
     get ready() { return Boolean(ready); },
     shouldConsider(tick, review) {
-      return Boolean(ready || (review && !request && requested < maximumReviews && tick >= nextTick));
+      return Boolean(ready || (review && !request && requested < reviewLimit && tick >= nextTick));
     },
     async consider(observation) {
       if (ready) {
         const delivered = ready;
         ready = undefined;
-        if (observation.tick - delivered.observedTick > 1_600) {
+        if (observation.tick - delivered.observedTick > 1_600
+            || delivered.observedDimension && observation.dimension !== delivered.observedDimension) {
           await log('outcome', { id: delivered.id, goal: delivered.goal, result: 'expired' });
           return;
         }
@@ -137,13 +139,14 @@ export async function campaignCoach(report, narrate, {
         await narrate('Decision', `Campaign coach chose ${delivered.goal.replaceAll('-', ' ')}. ${delivered.reason}`);
         return delivered;
       }
-      if (request || requested >= maximumReviews || observation.tick < nextTick || !observation.review) return;
+      if (request || requested >= reviewLimit || observation.tick < nextTick || !observation.review) return;
       nextTick = observation.tick + retryAfterTicks;
       requested++;
       const id = randomUUID().slice(0, 8);
       await log('requested', { id, tick: observation.tick, trigger: observation.review });
       request = ask(report, id, observation, offeredGoals).then(result => {
-        ready = { ...result, id, trigger: observation.review, observedTick: observation.tick };
+        ready = { ...result, id, trigger: observation.review, observedTick: observation.tick,
+          observedDimension: observation.dimension };
       }).catch(async () => {
         await log('unavailable', { id, trigger: observation.review }).catch(() => {});
       }).finally(() => { request = undefined; });

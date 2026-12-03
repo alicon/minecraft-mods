@@ -61,6 +61,15 @@ export async function readExpeditionAdvice(report, pose, lastId) {
   return advice;
 }
 
+export async function recordExpeditionAdviceAcceptance(report, advice, pose) {
+  const path = join(report, 'expedition-review-accepted.json');
+  const staging = `${path}.${process.pid}.tmp`;
+  const baseline = { id: advice.id, tick: pose.gameTime, dimension: pose.dimension,
+    position: pose.position, health: pose.health, food: pose.food };
+  await writeFile(staging, JSON.stringify(baseline));
+  await rename(staging, path);
+}
+
 export function reviewProgress(samples, phaseStartTick) {
   const newest = samples.at(-1);
   if (!newest) return null;
@@ -73,17 +82,43 @@ export function reviewProgress(samples, phaseStartTick) {
   return 'travel has kept returning to the same small area; consider a different route or prerequisite';
 }
 
+const travelGoals = new Set(['return-home', 'scout-alternate']);
+
+export function measureReview(advice, baseline, observation, home) {
+  if (!advice || !baseline || baseline.dimension !== observation.dimension) return null;
+  const since = observation.tick - baseline.tick;
+  if (since < 620) return null;
+  if (travelGoals.has(advice.goal) && baseline.dimension === 'minecraft:overworld' && home?.bed) {
+    const [x, y, z] = home.bed;
+    const distance = pos => Math.hypot(pos.x - x - 0.5, pos.z - z - 0.5);
+    const from = Math.round(distance(baseline.position));
+    const to = Math.round(distance(observation.position));
+    if (to <= 5 && Math.abs(observation.position.y - y) <= 3) return { result: 'reached-home', from, to };
+    if (to <= from - 6) return { result: 'made-progress', from, to };
+    return { result: 'no-progress', from, to };
+  }
+  if (advice.goal === 'stabilize') {
+    return { result: observation.health >= 17 || observation.health >= baseline.health + 2
+      || observation.food >= baseline.food + 4 ? 'made-progress' : 'no-progress',
+      healthBefore: baseline.health, healthNow: observation.health, foodNow: observation.food };
+  }
+  return null;
+}
+
 export async function watchExpedition(report, home) {
   const coach = await campaignCoach(report, (kind, message) => appendFile(join(report, 'playtest.log'),
     `[${new Date().toISOString()}] ${kind} | ${message}\n`), {
-    offeredGoals: reviewGoals, recordsName: 'expedition-review-decisions.jsonl',
+    offeredGoals: reviewGoals, recordsName: 'expedition-review-decisions.jsonl', reviewLimit: Infinity,
   });
   const deathRecord = join(report, 'last-owner-death');
   const adviceRecord = join(report, 'expedition-review.json');
+  const acceptedRecord = join(report, 'expedition-review-accepted.json');
   let previousDeath = (await readFile(deathRecord, 'utf8').catch(() => '')).trim();
   let previousAdvice = await readFile(adviceRecord, 'utf8').then(JSON.parse).catch(() => null);
   let first = !previousAdvice;
   let phaseStartTick = previousAdvice?.observedTick ?? 0;
+  let offeredEvidence;
+  let followUp = null;
   const trajectory = [];
   while ((await readFile(join(report, 'status'), 'utf8')).trim() === 'ready') {
     const death = (await readFile(deathRecord, 'utf8').catch(() => '')).trim();
@@ -96,16 +131,43 @@ export async function watchExpedition(report, home) {
       trajectory.push(observation);
       while (trajectory.length && trajectory[0].tick < observation.tick - 1_050) trajectory.shift();
       observation.review ??= reviewProgress(trajectory, phaseStartTick);
-      if (previousAdvice) observation.previousPlan = { goal: previousAdvice.goal, chosenAtTick: previousAdvice.observedTick };
+      if (previousAdvice?.dimension === observation.dimension) {
+        const accepted = await readFile(acceptedRecord, 'utf8').then(JSON.parse).catch(() => null);
+        const measured = accepted?.id === previousAdvice.id
+          ? measureReview(previousAdvice, accepted, observation, home)
+          : observation.tick > previousAdvice.validUntil ? { result: 'no-acceptance-record' } : null;
+        if (measured && measured.result !== followUp?.result) {
+          followUp = measured;
+          await coach.outcome(previousAdvice, measured.result, { tick: observation.tick, ...measured });
+          if (measured.result === 'no-progress') {
+            await appendFile(join(report, 'playtest.log'),
+              `[${new Date().toISOString()}] Review | The prior plan did not advance its objective. Checking how to regroup.\n`);
+          }
+        }
+        observation.previousPlan = { goal: previousAdvice.goal, chosenAtTick: previousAdvice.observedTick, followUp };
+        if (followUp?.result === 'no-progress') {
+          observation.review = 'the previous advice did not advance the objective; choose a materially different plan';
+        } else if (followUp?.result === 'no-acceptance-record') {
+          observation.review ??= 'the previous advice expired without an acceptance record; assess the current situation';
+        }
+      } else {
+        followUp = null;
+      }
       if (first) observation.review ??= 'independent assessment of the watched campaign';
       first = false;
       previousDeath = death;
-      if (coach.shouldConsider(observation.tick, observation.review)) {
+      const region = [observation.position.x, observation.position.z].map(value => Math.floor(value / 12));
+      const evidence = observation.review && JSON.stringify([
+        observation.dimension, region, observation.review, previousAdvice?.goal, followUp?.result,
+      ]);
+      if (coach.ready || evidence && evidence !== offeredEvidence && coach.shouldConsider(observation.tick, observation.review)) {
+        if (!coach.ready) offeredEvidence = evidence;
         const choice = await coach.consider(observation);
         if (choice) {
           phaseStartTick = observation.tick;
           const advice = { ...choice, dimension: observation.dimension, validUntil: observation.tick + 900 };
           previousAdvice = advice;
+          followUp = null;
           const next = join(report, '.expedition-review.next');
           await writeFile(next, JSON.stringify(advice));
           await rename(next, adviceRecord);

@@ -44,3 +44,17 @@ test('progress review catches repeated travel in a small area while allowing rec
   assert.equal(reviewProgress(trajectory.map((row, index) => ({ ...row, position: { ...row.position, x: 9 * index } })), 100), null);
   assert.equal(reviewProgress(trajectory, 640), null);
 });
+
+test('follow-up measures progress toward home instead of movement activity', async () => {
+  const { measureReview } = await import('./expedition-review.mjs');
+  const advice = { goal: 'scout-alternate' };
+  const start = { tick: 200, dimension: 'minecraft:overworld', position: { x: 0.5, y: 74, z: 0.5 } };
+  const home = { bed: [50, 81, 0] };
+  const observation = { ...start, tick: 900, position: { x: -12.5, y: 78, z: 5.5 } };
+  assert.equal(measureReview(advice, start, { ...observation, tick: 300 }, home), null);
+  assert.equal(measureReview(advice, start, observation, home).result, 'no-progress');
+  const closer = { ...observation, position: { x: 27.5, y: 78, z: 5.5 } };
+  assert.equal(measureReview(advice, start, closer, home).result, 'made-progress');
+  const arrived = { ...observation, position: { x: 49.5, y: 81, z: 0.5 } };
+  assert.equal(measureReview(advice, start, arrived, home).result, 'reached-home');
+});

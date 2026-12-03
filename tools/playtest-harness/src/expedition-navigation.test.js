@@ -8682,3 +8682,18 @@ test('a field recovery holds a breathing surface bearing beyond the ordinary swi
   assert.ok(pulses > 48);
   assert.ok(largeViews > 4);
 });
+
+test('eating restores the prior walking view', async () => {
+  const { eatExpeditionMeal } = await import('./expedition-home.mjs');
+  const viewChanges = [];
+  const meal = 'minecraft:golden_carrot';
+  const action = async (name, args) => {
+    if (name === 'look') viewChanges.push(args.pitch);
+    if (name === 'get_inventory') return { slots: [{ id: meal, count: 3, slot: 2 }] };
+    if (name === 'select_slot') return { mainHand: { id: meal } };
+    if (name === 'use_item') return { completed: true, food: 17 };
+    return {};
+  };
+  assert.equal(await eatExpeditionMeal(action, { food: 11, pitch: 7 }, meal), true);
+  assert.deepEqual(viewChanges, [-75, 7]);
+});

@@ -234,13 +234,19 @@ export async function eatExpeditionMeal(action, player, meal, pitch = -75) {
   if (player.screen) await action('stop', { closeScreen: true });
   // Use can reopen the table or activate the bed if the crosshair stays on it.
   await action('look', { pitch });
-  // Auto-eat can finish the last portion while the controller selects it.
-  if (!await hold(action, meal, { allowConsumed: true })) {
-    return ((await action('observe'))?.food ?? 0) > player.food;
+  try {
+    // Auto-eat can finish the last portion while the controller selects it.
+    if (!await hold(action, meal, { allowConsumed: true })) {
+      return ((await action('observe'))?.food ?? 0) > player.food;
+    }
+    const result = await action('use_item', { ticks: 36 });
+    if (!result?.completed) return false;
+    return (result.food ?? 0) > player.food || ((await action('observe'))?.food ?? 0) > player.food;
+  } finally {
+    if (Number.isFinite(player.pitch) && player.pitch !== pitch) {
+      await action('look', { pitch: player.pitch }).catch(() => {});
+    }
   }
-  const result = await action('use_item', { ticks: 36 });
-  if (!result?.completed) return false;
-  return (result.food ?? 0) > player.food || ((await action('observe'))?.food ?? 0) > player.food;
 }
 
 async function aimAtEntity(action, entityId) {

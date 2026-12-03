@@ -41,3 +41,26 @@ test('advice accepts a goal and reason only', async () => {
   assert.deepEqual(parseCampaignAdvice('{"goal":"search-ruins","reason":"  Lava search   repeated. "}'),
     { goal: 'search-ruins', reason: 'Lava search repeated.' });
 });
+
+test('the persistent supervisor can request a fourth review while the portal trial stays bounded', async t => {
+  const { campaignCoach } = await import('./expedition-coach.mjs');
+  const { writeFile } = require('node:fs/promises');
+  const report = await mkdtemp(join(tmpdir(), 'mushroom-coach-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const history = ['a', 'b', 'c'].map(id => JSON.stringify({ event: 'requested', id })).join('\n') + '\n';
+  await writeFile(join(report, 'campaign-coach-decisions.jsonl'), history);
+  let requests = 0;
+  const ask = async () => {
+    requests++;
+    return { goal: 'continue', reason: 'The route is clear.', provider: 'test' };
+  };
+  const portal = await campaignCoach(report, () => {}, { ask });
+  assert.equal(portal.shouldConsider(3000, 'different terrain'), false);
+  const persistent = await campaignCoach(report, () => {}, { ask, reviewLimit: Infinity });
+  assert.equal(persistent.shouldConsider(3000, 'different terrain'), true);
+  await persistent.consider({ tick: 3000, review: 'different terrain' });
+  await setImmediate();
+  assert.equal(requests, 1);
+  await persistent.consider({ tick: 3010, review: '' });
+  assert.equal(persistent.shouldConsider(3100, 'another blocked step'), false);
+});
