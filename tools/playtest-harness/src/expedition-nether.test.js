@@ -426,6 +426,38 @@ test('portal advice earns credit only after surveying a usable ruin for the new 
   assert.deepEqual(events, [['accepted', false], ['ruin', 'route-target-verified', route.frame.landing, true]]);
 });
 
+test('an exhausted portal route changes the search in the same Survival session', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 18, timeOfDay: 5000,
+    gameTime: 1000, dimension: OVERWORLD, position: { x: 10.5, y: 64, z: 20.5 }, threats: [] };
+  let surveys = 0;
+  let replans = 0;
+  const cells = portalCells('x').map(({ x, y, z, b }) => ({ x: x + 10, y: y + 64, z: z + 18, b }));
+  const action = async name => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:flint_and_steel', count: 1 }] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') {
+      surveys++;
+      return { cells: replans ? cells : [] };
+    }
+    if (name === 'scan_blocks') return { matches: [] };
+    assert.fail(name);
+  };
+  const portal = await prepareNetherPortal(action, () => assert.fail('Already carrying ignition'), undefined, {
+    preferNaturalCasting: true,
+    onScoutReplan: async ({ from, strategy }) => {
+      assert.ok(surveys >= 240);
+      assert.deepEqual(from, [10, 64, 20]);
+      assert.equal(strategy, 'search-ruins');
+      replans++;
+    },
+  });
+  assert.equal(replans, 1);
+  assert.deepEqual(portal.frame.opening, [10, 64, 18]);
+  assert.equal(portal.lighter, 'minecraft:flint_and_steel');
+});
+
 const portalFoodCases = [[17, 2, 2], [6, 2, 2], [14, 8, 0]];
 for (const [hunger, dropDistance, initialPortions] of portalFoodCases) test(`a food detour works at ${hunger} hunger and ${dropDistance} blocks`, async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');

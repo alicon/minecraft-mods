@@ -1984,6 +1984,11 @@ async function playExpedition(start, stage, continued) {
         fieldShelter: full,
         portalCoach: full ? (fleetReview?.portalCoach ?? policy.portalCoach) : undefined,
         coachHandoff: full ? policy.coachHandoff : undefined,
+        onScoutReplan: full ? async evidence => {
+          const objective = evidence.strategy === 'search-lava' ? 'surface lava' : 'ruined portals';
+          await narrate('Decision', `Search a new heading for ${objective} in the same world.`);
+          console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_search_replanned', ...evidence }));
+        } : undefined,
         casting: checkpoint.portalCasting,
         onCastingPrepared,
       });

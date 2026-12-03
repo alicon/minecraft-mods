@@ -248,7 +248,7 @@ async function enterFieldBedShelter(action, site, companionUuid) {
 
 export async function prepareNetherPortal(action, craft, camp, {
   companionUuid, chooseRoute, parkCompanion, recallCompanion, readPortalScent, rememberedScent, ruinOnly = false,
-  preferNaturalCasting = false, casting, onCastingPrepared, portalCoach, coachHandoff, fieldShelter = false,
+  preferNaturalCasting = false, casting, onCastingPrepared, portalCoach, coachHandoff, onScoutReplan, fieldShelter = false,
 } = {}) {
   if (casting) {
     const { site, prepared } = casting;
@@ -265,7 +265,7 @@ export async function prepareNetherPortal(action, craft, camp, {
     assert.ok(result, 'The saved portal mold could not resume with Mushroom at the casting camp');
     return result;
   }
-  const rulesPreferNaturalCasting = preferNaturalCasting;
+  let rulesPreferNaturalCasting = preferNaturalCasting;
   const visited = [];
   const rejectedSteps = new Set();
   const retreatSteps = new Set();
@@ -374,11 +374,31 @@ export async function prepareNetherPortal(action, craft, camp, {
     }
     return mineVisible(action, camp?.bed ?? here, mined, new Set([GRAVEL]), GRAVEL_DROPS);
   };
-  const searchLimit = ruinOnly ? 48 : 240;
+  const firstSearchLimit = ruinOnly ? 48 : 240;
+  const searchLimit = !ruinOnly && onScoutReplan ? firstSearchLimit * 2 : firstSearchLimit;
   for (let attempt = 0; attempt < searchLimit; attempt++) {
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead, 'Ruined portal scouting became unsafe');
     const here = feet(player);
+    if (attempt === firstSearchLimit) {
+      await finishRoute(null, null, player);
+      if (activeAdvice) {
+        await portalCoach.outcome(activeAdvice, 'search-replanned', { from: here, tick: player.gameTime });
+        activeAdvice = undefined;
+      }
+      if (parkedScout) await retraceToParkedCompanion(undefined);
+      preferNaturalCasting = !preferNaturalCasting;
+      rulesPreferNaturalCasting = preferNaturalCasting;
+      explorationSector++;
+      sectorStart = undefined;
+      mostDistant = 0;
+      stagnant = 0;
+      const current = await action('observe');
+      assert.ok(current?.inWorld && !current.dead && current.dimension === OVERWORLD, 'Portal scout could not resume in the Overworld');
+      const strategy = preferNaturalCasting ? 'search-lava' : 'search-ruins';
+      await onScoutReplan({ from: feet(current), tick: current.gameTime, strategy, explorationSector });
+      continue;
+    }
     if (activeAdvice && player.gameTime - activeAdvice.selectedTick >= 1_200) {
       await portalCoach.outcome(activeAdvice, 'no-safe-task-boundary', { from: here, tick: player.gameTime });
       activeAdvice = undefined;
