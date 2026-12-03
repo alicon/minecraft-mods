@@ -472,6 +472,9 @@ dialog::backdrop { background:#060806c9; }
 .catalog-section { margin-top:1.25rem; }
 .catalog-section>h3 { margin-bottom:.55rem; }
 .catalog-card .permission-request small { display:block; margin-top:.22rem; font-size:.8rem; }
+.agent-runtime { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,7.2rem),1fr)); gap:.48rem .85rem; margin:.52rem .6rem .68rem; }
+.agent-runtime dt { color:var(--muted); font-size:.75rem; font-weight:650; }
+.agent-runtime dd { margin:.12rem 0 0; font-size:.84rem; line-height:1.32; overflow-wrap:anywhere; }
 .catalog-facts dt { color:var(--reading-muted); }
 .catalog-facts :is(a, a:focus-visible) { color:#633707; outline-color:#633707; }
 .catalog-facts ul,.catalog-disclosure ul { margin:0; padding-inline-start:1.1rem; }

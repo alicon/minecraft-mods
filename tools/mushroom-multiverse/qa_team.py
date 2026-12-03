@@ -171,7 +171,15 @@ def agent_runtime(key, config, providers, scout):
     observed = scout.get('provider') if key == 'scenario-scout' else max(
         (provider for provider in preferred if providers.get(provider, {}).get('last_profile') == kind),
         key=lambda provider: providers[provider].get('checked_at', 0), default=None)
-    return provider_settings(config, observed or next(iter(preferred), None))
+    selected = observed or next(iter(preferred), None)
+    settings = provider_settings(config, selected)
+    if selected == 'codex' and settings['harness'] == 'Codex CLI':
+        reported = providers.get(selected, {}).get('runtime', {})
+        if isinstance(reported, dict):
+            for field in ('model', 'effort'):
+                if isinstance(reported.get(field), str) and reported[field]:
+                    settings[field] = reported[field]
+    return settings
 
 
 def agent_browser(home, include_guidance=False, now=None, incidents=()):

@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -81,7 +82,19 @@ def communicate_events(process, prompt, timeout, on_event):
             return stdout, stderr
 
 
-def run_provider(argv, output, takes_argument, prompt, workdir, timeout, *, on_event=None):
+def codex_runtime(stderr):
+    parts = stderr.split('\n--------\n', 2)
+    if len(parts) != 3 or not re.search(r'^OpenAI Codex v[\w.\-+]+$', parts[0], re.MULTILINE):
+        return {}
+    settings = {}
+    for label, key in (('model', 'model'), ('reasoning effort', 'effort')):
+        pattern = rf'^{label}: ([A-Za-z0-9][A-Za-z0-9_.:/-]{{0,79}})$'
+        if match := re.search(pattern, parts[1], re.MULTILINE):
+            settings[key] = match[1]
+    return settings
+
+
+def run_provider(argv, output, takes_argument, prompt, workdir, timeout, *, on_event=None, on_runtime=None):
     # agy print mode expects a prompt argument. Codex reads its prompt on stdin.
     if takes_argument:
         argv = [*argv, prompt]
@@ -106,6 +119,8 @@ def run_provider(argv, output, takes_argument, prompt, workdir, timeout, *, on_e
                 capacity = any(message in (stdout + stderr).lower()
                                for message in ('quota', 'rate limit', 'resource_exhausted', 'overloaded'))
                 return None, 'capacity' if capacity else 'unavailable'
+            if on_runtime:
+                on_runtime(codex_runtime(stderr))
         return (output.read_text() if output else stdout).strip(), None
     except OSError:
         return None, 'unavailable'
@@ -128,12 +143,16 @@ def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=
                 if time.time() < read_json(state_path).get(name, {}).get('retry_at', 0):
                     continue
                 argv, output, takes_argument = available[name]
+                runtime = {}
                 if images and name == 'codex-guidance' and argv[-1] == '-':
                     argv = [*argv[:-1], *(part for path in images for part in ('--image', str(path))), '-']
                 if on_event and name == 'codex-guidance' and argv[1:2] == ['exec']:
                     argv = [*argv[:2], '--json', *argv[2:]]
                     answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout,
                                                  on_event=on_event)
+                elif name == 'codex' and output is not None:
+                    answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout,
+                                                 on_runtime=runtime.update)
                 else:
                     answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout)
                 if not error and (not answer or not all(heading in answer.splitlines() for heading in headings)):
@@ -144,6 +163,8 @@ def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=
                     state = read_json(state_path)
                     state[name] = ({'status': error, 'checked_at': now, 'retry_at': now + COOLDOWN} if error else
                                    {'status': 'available', 'checked_at': now, 'last_profile': kind})
+                    if not error and runtime:
+                        state[name]['runtime'] = runtime
                     write_json(state_path, state)
                 if not error:
                     return name, answer

@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -43,6 +44,20 @@ class TeamTests(unittest.TestCase):
         self.assertIsNone(agents['scenario-scout']['runtime']['model'])
         self.assertTrue(agents['coordinator']['runtime']['scripted'])
         self.assertIsNone(agents['harness-repair']['runtime']['effort'])
+
+    def test_scout_shows_observed_codex_defaults_and_selected_fallback(self):
+        meta = self.home / 'meta-supervisor'
+        meta.mkdir()
+        (meta / 'providers.json').write_text(json.dumps({'codex': {'runtime': {'model': 'gpt-6.2-sol', 'effort': 'none'}}}))
+
+        def scout_runtime():
+            return next(agent['runtime'] for agent in qa_team.agent_browser(self.home)['agents']
+                        if agent['id'] == 'scenario-scout')
+
+        self.assertEqual(scout_runtime(), {'harness': 'Codex CLI', 'model': 'gpt-6.2-sol',
+                                           'effort': 'none', 'scripted': False})
+        (meta / 'scenario-scout.json').write_text(json.dumps({'provider': 'carbon'}))
+        self.assertEqual(scout_runtime()['harness'], 'Antigravity CLI')
 
     def test_delayed_telemetry_uses_coordinator_without_claiming_verified_play(self):
         lane = {'platform': 'Mac · Java', 'runs': [], 'observed': 15,

@@ -398,10 +398,10 @@ function catalogPanel(rows) {
     rows.filter(([,value])=>value).flatMap(([label,value])=>[el("dt",{},label),el("dd",{},value)]));
 }
 
-function catalogCard(title, status, rows, footer) {
+function catalogCard(title, status, rows, footer, metadata) {
   return el("article",{class:"permission-card catalog-card"},
     el("div",{class:"permission-request"},el("h3",{},title),status&&el("small",{class:"muted"},status)),
-    catalogPanel(rows),footer);
+    metadata,catalogPanel(rows),footer);
 }
 
 function publicReference(value) {
@@ -491,19 +491,27 @@ function scenariosView({catalog,job_scenarios:jobs,proposals,can_manage:canManag
   ];
 }
 
+function agentRuntime(runtime) {
+  if (!runtime) return null;
+  const effort=runtime.effort?.replace(/^./,letter=>letter.toUpperCase());
+  const fields=[
+    ["Harness",runtime.harness],
+    ["Model",runtime.scripted?"No model":runtime.model||"Provider default"],
+    ["Reasoning effort",runtime.scripted?"Not applicable":effort||"Provider default"]
+  ];
+  return el("dl",{class:"agent-runtime"},fields.map(([label,value])=>
+    el("div",{},el("dt",{},label),el("dd",{},value))));
+}
+
 function agentsView({agents,scout,guidance=[],can_manage:canManage}) {
   const phases=agents.map(agent=>{
     const recent=agent.last_exit?.at;
     const next=agent.next_case;
     const queue=agent.queue;
-    const runtime=agent.runtime;
     const state=queue?.active?`${queue.active} active`:agent.active?"Checking":queue?.queued?`${queue.queued} queued`:"";
     const prompts=guidance.filter(item=>item.agent===agent.id);
     return catalogCard(agent.name,state,[
       ["Role",agent.responsibility],["Boundary",agent.boundary],
-      ["Harness",runtime?.harness],
-      ["Model",runtime&&(runtime.scripted?"Scripted":runtime.model||"Provider default")],
-      ["Effort",runtime&&(runtime.scripted?"—":runtime.effort?runtime.effort[0].toUpperCase()+runtime.effort.slice(1):"Provider default")],
       ["Queue",queue ? `${queue.active} active · ${queue.queued} queued` : null],
       ["Next case",next?.scenario||next?.label],["Next check",next?.next_check_at&&date(next.next_check_at*1000)],
       ["Last check",recent&&date(recent)],
@@ -511,7 +519,7 @@ function agentsView({agents,scout,guidance=[],can_manage:canManage}) {
       ["Next research",agent.id==="scenario-scout" && scout?.retry_at ? date(scout.retry_at*1000) : null]
     ],prompts.length?el("details",{class:"catalog-disclosure"},el("summary",{},`Guidance (${prompts.filter(item=>item.active).length} active)`),
       el("ul",{},prompts.map(item=>el("li",{},el("p",{},item.prompt),
-        el("small",{},`${item.active?"Expires":"Expired"} ${date(item.expires*1000)}`))))):null);
+        el("small",{},`${item.active?"Expires":"Expired"} ${date(item.expires*1000)}`))))):null,agentRuntime(agent.runtime));
   });
   const steering=agents.filter(agent=>agent.steerable);
   const fields=[
