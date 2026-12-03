@@ -33,3 +33,14 @@ test('drivers ignore expired advice and advice from a previous dimension', async
   assert.equal(await readExpeditionAdvice(report, { ...pose, dimension: 'minecraft:the_nether' }), null);
   assert.equal(await readExpeditionAdvice(report, pose, 'first'), null);
 });
+
+test('progress review catches repeated travel in a small area while allowing recovery', async () => {
+  const { reviewProgress } = await import('./expedition-review.mjs');
+  const trajectory = Array.from({ length: 9 }, (_, index) => ({
+    ...pose, tick: 100 + 80 * index, position: { x: 51 + (index % 3), y: 80, z: 246 + (index % 2) },
+  }));
+  assert.match(reviewProgress(trajectory, 100), /same small area/);
+  assert.equal(reviewProgress(trajectory.map((row, index) => ({ ...row, health: 10 + index })), 100), null);
+  assert.equal(reviewProgress(trajectory.map((row, index) => ({ ...row, position: { ...row.position, x: 9 * index } })), 100), null);
+  assert.equal(reviewProgress(trajectory, 640), null);
+});

@@ -61,6 +61,18 @@ export async function readExpeditionAdvice(report, pose, lastId) {
   return advice;
 }
 
+export function reviewProgress(samples, phaseStartTick) {
+  const newest = samples.at(-1);
+  if (!newest) return null;
+  const local = samples.filter(sample =>
+    sample.dimension === newest.dimension && sample.tick >= Math.max(phaseStartTick, newest.tick - 950));
+  if (local.length < 6 || newest.tick - local[0].tick < 560) return null;
+  const visited = new Set(local.map(sample =>
+    [sample.position.x, sample.position.z].map(value => Math.floor(value / 4)).join(',')));
+  if (visited.size > 4 || newest.health > local[0].health + 1 || newest.food > local[0].food + 2) return null;
+  return 'travel has kept returning to the same small area; consider a different route or prerequisite';
+}
+
 export async function watchExpedition(report, home) {
   const coach = await campaignCoach(report, (kind, message) => appendFile(join(report, 'playtest.log'),
     `[${new Date().toISOString()}] ${kind} | ${message}\n`), {
@@ -68,6 +80,8 @@ export async function watchExpedition(report, home) {
   });
   let previousDeath = '';
   let first = true;
+  let phaseStartTick = 0;
+  const trajectory = [];
   while ((await readFile(join(report, 'status'), 'utf8')).trim() === 'ready') {
     const death = await readFile(join(report, 'last-owner-death'), 'utf8').catch(() => '');
     const rows = await recentActions(join(report, 'actions.jsonl')).catch(error => {
@@ -76,12 +90,16 @@ export async function watchExpedition(report, home) {
     });
     const observation = reviewObservation(rows, Boolean(death && death !== previousDeath), home);
     if (observation) {
-      if (first) observation.review = 'independent assessment of the watched campaign';
+      trajectory.push(observation);
+      while (trajectory.length && trajectory[0].tick < observation.tick - 1_050) trajectory.shift();
+      observation.review ??= reviewProgress(trajectory, phaseStartTick);
+      if (first) observation.review ??= 'independent assessment of the watched campaign';
       first = false;
       previousDeath = death;
       if (coach.shouldConsider(observation.tick, observation.review)) {
         const choice = await coach.consider(observation);
         if (choice) {
+          phaseStartTick = observation.tick;
           const advice = { ...choice, dimension: observation.dimension, validUntil: observation.tick + 900 };
           const next = join(report, '.expedition-review.next');
           await writeFile(next, JSON.stringify(advice));
