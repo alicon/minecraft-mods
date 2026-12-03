@@ -426,6 +426,41 @@ test('portal advice earns credit only after surveying a usable ruin for the new 
   assert.deepEqual(events, [['accepted', false], ['ruin', 'route-target-verified', route.frame.landing, true]]);
 });
 
+test('a scout waiting out the night can request and act on fresh advice', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 18, timeOfDay: 14_500,
+    gameTime: 1000, dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 4.5 }, threats: [] };
+  const site = portalCells('x').map(cell => ({ ...cell, y: cell.y + 64 }));
+  const events = [];
+  const portalCoach = {
+    shouldConsider: (_tick, trigger) => trigger === 'time lost waiting on the Overworld route',
+    consider: async observation => {
+      assert.equal(observation.daylightWaits, 1);
+      assert.equal(observation.clock, 14_500);
+      events.push('requested');
+      return { id: 'change-route', goal: 'search-ruins' };
+    },
+    accepted: async () => { events.push('accepted'); },
+    outcome: async (_choice, result) => { events.push(result); },
+  };
+  const action = async name => {
+    if (name === 'observe') return player;
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', pos: [1, 64, 4], distance: 1, health: 16 }] };
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:flint_and_steel', count: 1 }, { id: 'minecraft:beef', count: 4 },
+    ] };
+    if (name === 'get_blocks') return { cells: events.includes('accepted') ? site : [] };
+    if (name === 'scan_blocks') return { matches: [] };
+    assert.fail(name);
+  };
+  action.reportStationary = () => assert.fail('The scout went idle without asking for a fresh plan');
+  const route = await prepareNetherPortal(action, () => assert.fail('Already carrying ignition'), undefined, {
+    companionUuid: 'original', portalCoach, preferNaturalCasting: true,
+  });
+  assert.deepEqual(events, ['requested', 'accepted', 'route-target-verified']);
+  assert.equal(route.lighter, 'minecraft:flint_and_steel');
+});
+
 test('an exhausted portal route changes the search in the same Survival session', async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const player = { inWorld: true, onGround: true, health: 20, food: 18, timeOfDay: 5000,

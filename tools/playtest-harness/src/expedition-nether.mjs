@@ -356,6 +356,43 @@ export async function prepareNetherPortal(action, craft, camp, {
       : route === advice.goal ? 'route-target-verified' : 'different-route-verified', evidence);
   };
 
+  const considerScoutAdvice = async (player, dog, review, attempt, { waitingForDaylight = false } = {}) => {
+    if (activeAdvice || routeAdvice || !portalCoach?.shouldConsider(player.gameTime, review)
+        || !player.onGround || player.inWater || player.onFire || player.health < 14
+        || player.threats?.some(threat => threat.distance <= 12)) return false;
+    const here = feet(player);
+    reviewDeparture = false;
+    const stock = await action('get_inventory');
+    const availableGoals = { ...portalScoutGoals };
+    if (ruinOnly) delete availableGoals['search-lava'];
+    if (waitingForDaylight) {
+      if (portalCoach.ready) return true;
+      delete availableGoals['gather-food'];
+      delete availableGoals['prepare-bed'];
+    }
+    const advice = await portalCoach.consider({
+      review, scope: 'portal-scout', dimension: player.dimension,
+      tick: player.gameTime, clock: player.timeOfDay, health: player.health, hunger: player.food,
+      position: here, campBed: camp?.bed, daylightWaits, scoutingTurns: attempt,
+      dog: { distance: Math.round(dog.distance), health: dog.health },
+      inventory: (stock?.slots ?? []).map(({ id, count }) => ({ id, count })),
+      currentObjective: preferNaturalCasting ? 'Find a surface lava pool in daylight' : 'Find a repairable ruined portal',
+    }, availableGoals);
+    if (advice && !Object.hasOwn(availableGoals, advice.goal)) {
+      await portalCoach.outcome(advice, 'unsuitable-at-boundary', { from: here, tick: player.gameTime });
+    } else if (advice?.goal === 'search-lava' || advice?.goal === 'search-ruins') {
+      preferNaturalCasting = advice.goal === 'search-lava';
+      routeAdvice = { ...advice, from: here, startedTick: player.gameTime };
+      await portalCoach.accepted?.(advice, { from: here, tick: player.gameTime });
+    } else if (advice?.goal === 'continue') {
+      await portalCoach.outcome(advice, 'continued', {});
+    } else if (advice) {
+      activeAdvice = { ...advice, attempts: 0, selectedTick: player.gameTime };
+      if (advice.goal === 'prepare-bed') nextBedCheck = 0;
+    }
+    return Boolean(activeAdvice || routeAdvice);
+  };
+
   let gravelReuses = 0;
   const gatherIgnitionFlint = async (player, stock, area, dog) => {
     const here = feet(player);
@@ -543,34 +580,7 @@ export async function prepareNetherPortal(action, craft, camp, {
       const review = reviewDeparture ? 'portal scout departure'
         : daylightWaits ? 'time lost waiting on the Overworld route'
           : terrainRegroups >= 2 || explorationSector > 0 || stagnant >= 8 ? 'repeated scouting detours' : '';
-      if (adviceEnabled && !activeAdvice && !routeAdvice && portalCoach?.shouldConsider(player.gameTime, review)
-          && player.onGround && !player.inWater && !player.onFire && player.health >= 14
-          && !player.threats?.some(threat => threat.distance <= 12)) {
-        reviewDeparture = false;
-        const stock = await action('get_inventory');
-        const availableGoals = { ...portalScoutGoals };
-        if (ruinOnly) delete availableGoals['search-lava'];
-        const advice = await portalCoach.consider({
-          review, scope: 'portal-scout', dimension: player.dimension,
-          tick: player.gameTime, clock: player.timeOfDay, health: player.health, hunger: player.food,
-          position: here, campBed: camp?.bed, daylightWaits, scoutingTurns: attempt,
-          dog: { distance: Math.round(dog.distance), health: dog.health },
-          inventory: (stock?.slots ?? []).map(({ id, count }) => ({ id, count })),
-          currentObjective: preferNaturalCasting ? 'Find a surface lava pool in daylight' : 'Find a repairable ruined portal',
-        }, availableGoals);
-        if (advice && !Object.hasOwn(availableGoals, advice.goal)) {
-          await portalCoach.outcome(advice, 'unsuitable-at-boundary', { from: here, tick: player.gameTime });
-        } else if (advice?.goal === 'search-lava' || advice?.goal === 'search-ruins') {
-          preferNaturalCasting = advice.goal === 'search-lava';
-          routeAdvice = { ...advice, from: here, startedTick: player.gameTime };
-          await portalCoach.accepted?.(advice, { from: here, tick: player.gameTime });
-        } else if (advice?.goal === 'continue') {
-          await portalCoach.outcome(advice, 'continued', {});
-        } else if (advice) {
-          activeAdvice = { ...advice, attempts: 0, selectedTick: player.gameTime };
-          if (advice.goal === 'prepare-bed') nextBedCheck = 0;
-        }
-      }
+      if (adviceEnabled) await considerScoutAdvice(player, dog, review, attempt);
       if (occupiedFieldShelter && player.timeOfDay < 9_800) {
         const site = occupiedFieldShelter;
         occupiedFieldShelter = undefined;
@@ -626,8 +636,11 @@ export async function prepareNetherPortal(action, craft, camp, {
           resumeEarly: async current => {
             const nearby = await action('get_entities', { type: DOG, radius: 24 });
             const seen = nearby?.entities.find(entity => entity.uuid === companionUuid);
-            return portalCoach?.ready || !seen || seen.health < 9 || seen.recentlyHurt || seen.distance > 12
-              || Math.abs(seen.pos[1] - current.position.y) > 4;
+            if (portalCoach?.ready || !seen || seen.health < 9 || seen.recentlyHurt || seen.distance > 12
+                || Math.abs(seen.pos[1] - current.position.y) > 4) return true;
+            if (!portalCoach || (portalCoach.isEnabled && !await portalCoach.isEnabled())) return false;
+            return considerScoutAdvice(current, seen, 'time lost waiting on the Overworld route', attempt,
+              { waitingForDaylight: true });
           },
         });
         const afterShelter = await action('observe');
