@@ -95,7 +95,13 @@ def verified_local_case(scenarios, outcomes):
 
 
 def scenario_digest(scenario):
-    return hashlib.sha256(json.dumps(scenario, sort_keys=True).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps(scenario, sort_keys=True).encode())
+    if scenario.get("kind") == "retail-pair":
+        source = Path(__file__).resolve().parent
+        for name in ("retail_fixture.py", "retail_host.py", "retail_lead.py", "retail_pair.py",
+                     "retail_windows.ps1", "local_smoke.py", "lane_recovery.py"):
+            digest.update((source / name).read_bytes())
+    return digest.hexdigest()
 
 
 def advance(state, index, scenario, report, now):

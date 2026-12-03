@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 from zipfile import ZipFile
 
+from local_smoke import WorldActivationStalled
 from realm_smoke import Blocked
 from retail_fixture import LAST_PLAYED, LEVEL_NAME, copy_fixture
 from retail_host import RetailHost, matches_retail_world
@@ -126,3 +127,15 @@ class RetailPairTests(unittest.TestCase):
         listing.assert_called_once_with(guest, host.title, 'QAAccount2018', check_pause, 'guest-join-retry')
         self.assertEqual(join.call_args_list, [call(guest, host, check_pause, 'guest-join'),
                                               call(guest, host, check_pause, 'guest-join-retry')])
+
+    def test_stalled_focused_world_relaunches_the_same_profile_before_retry(self):
+        guest, host, stack = Mock(report={}), Mock(title='Mushroom QA 2200359743'), Mock()
+        select = Mock(side_effect=WorldActivationStalled('The exact row stayed focused.'))
+        check_pause = Mock()
+        host.advertise.return_value = {'host_account': 'QAAccount2018'}
+        with patch('retail_pair.join_hud') as join, patch('retail_pair.relaunch_idle') as relaunch, \
+                patch('retail_pair.start_relay'), patch('retail_pair.open_guest_listing') as listing:
+            join_with_recovery(guest, host, stack, {}, check_pause, 'guest-rejoin', select=select)
+        relaunch.assert_called_once_with(guest, check_pause)
+        listing.assert_called_once_with(guest, host.title, 'QAAccount2018', check_pause, 'guest-rejoin-retry')
+        join.assert_called_once_with(guest, host, check_pause, 'guest-rejoin-retry')

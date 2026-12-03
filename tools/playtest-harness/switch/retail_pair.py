@@ -11,7 +11,7 @@ import time
 from lane_lan import await_log, service, ssh
 from lane_recovery import close_and_launch, native_relaunch, open_software_home, playing_badge, wait_for_screen
 from lane_scenarios import assert_idle
-from local_smoke import WORLD_ROW_SEARCH, focused_world_crop, play_tabs
+from local_smoke import WORLD_ROW_SEARCH, WorldActivationStalled, focused_world_crop, play_tabs
 from realm_smoke import Blocked, contains, has_hud, is_title, nethernet_disconnect, wait_for_controller
 from retail_host import RetailHost, matches_retail_world
 from retail_lead import WITNESS_PHASES, execute_handoff, lead_view
@@ -19,6 +19,8 @@ from retail_lead import WITNESS_PHASES, execute_handoff, lead_view
 
 SCENARIO = 'retail-lead-rejoin'
 REQUIRED_WITNESSES = {'MUSHROOM_LEAD_HANDOFF_VERIFIED', 'MUSHROOM_LEAD_GUEST_REJOIN_VERIFIED'}
+# Retail LAN worlds appear above local saves on the verified Worlds layout.
+DIRECT_DISCOVERY_SEARCH = ('up',) * 3 + ('down',) * 7
 
 
 def verified_receipts(directory, result):
@@ -82,7 +84,7 @@ def verify_guest_title(guest, account, check_pause):
     guest.record('switch-account-and-version', screen)
 
 
-def open_guest_listing(guest, title, account, check_pause, stage):
+def open_guest_listing(guest, title, account, check_pause, stage, *, directions=WORLD_ROW_SEARCH):
     screen = assert_idle(guest)
     if is_title(screen):
         check_pause()
@@ -96,7 +98,7 @@ def open_guest_listing(guest, title, account, check_pause, stage):
             return False
         return matching_row('\n'.join(guest.read_detail(crop)['lines']), title, account)
 
-    for direction in (None, *WORLD_ROW_SEARCH):
+    for direction in (None, *directions):
         check_pause()
         if direction:
             guest.control.press(direction, duration=.12)
@@ -167,13 +169,18 @@ def join_hud(guest, host, check_pause, stage):
     guest.record(f'{stage}-hud', screen)
 
 
-def join_with_recovery(guest, host, stack, relay, check_pause, stage):
+def join_with_recovery(guest, host, stack, relay, check_pause, stage, *, select=None):
     try:
+        if select:
+            select()
         join_hud(guest, host, check_pause, stage)
-    except RetailConnectionFailed as first:
+    except (RetailConnectionFailed, WorldActivationStalled) as first:
         stack.close()
         host.capture()
-        native_relaunch(guest, first.screen)
+        if isinstance(first, RetailConnectionFailed):
+            native_relaunch(guest, first.screen)
+        else:
+            relaunch_idle(guest, check_pause)
         host.capture()
         upstream = host.advertise()
         retry = f'{stage}-retry'
@@ -248,23 +255,32 @@ def verify_retail_pair(guest, check_pause):
             upstream = host.advertise()
             guest.report.update(host_client_version=upstream['version'], host_protocol=upstream['protocol'])
             guest.save()
+            select = None
             try:
-                open_guest_listing(guest, host.title, upstream['host_account'], check_pause, 'direct-join')
-            except ListingMissing:
+                open_guest_listing(guest, host.title, upstream['host_account'], check_pause, 'direct-join',
+                                   directions=DIRECT_DISCOVERY_SEARCH)
+            except (ListingMissing, WorldActivationStalled):
                 host.capture()
                 relaunch_idle(guest, check_pause)
                 host.capture()
                 start_relay(stack, guest, config['relay'], upstream, check_pause)
                 guest.report['route'] = 'Retail Windows-to-Switch LAN via QA relay'
-                open_guest_listing(guest, host.title, upstream['host_account'], check_pause, 'relayed-join')
-            join_with_recovery(guest, host, stack, config['relay'], check_pause, 'guest-join')
+
+                def select_relayed():
+                    open_guest_listing(guest, host.title, upstream['host_account'], check_pause, 'relayed-join')
+
+                select = select_relayed
+            join_with_recovery(guest, host, stack, config['relay'], check_pause, 'guest-join', select=select)
             guest_joined = True
             handoff(guest, host, check_pause)
             guest.leave_local()
             guest_joined = False
             host.capture()
-            open_guest_listing(guest, host.title, upstream['host_account'], check_pause, 'guest-rejoin')
-            join_with_recovery(guest, host, stack, config['relay'], check_pause, 'guest-rejoin')
+
+            def select_rejoin():
+                open_guest_listing(guest, host.title, upstream['host_account'], check_pause, 'guest-rejoin')
+
+            join_with_recovery(guest, host, stack, config['relay'], check_pause, 'guest-rejoin', select=select_rejoin)
             guest_joined = True
             verify_shared(guest, host, 'MUSHROOM_LEAD_GUEST_REJOIN_VERIFIED', 'same-living-dog-after-rejoin')
             guest.leave_local()

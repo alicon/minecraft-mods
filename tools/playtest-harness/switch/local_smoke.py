@@ -26,6 +26,10 @@ from switch_rig import Capture, Controller, rig_lock
 WORLD_ROW_SEARCH = ("down",) * 6 + ("up",) * 20 + ("down",) * 12
 
 
+class WorldActivationStalled(Blocked):
+    pass
+
+
 def focused_world_crop(path, output, *, full_width=False):
     """Find the white outline of the focused Play row in the 720p Worlds screen."""
     with Image.open(path) as frame:
@@ -137,7 +141,7 @@ class LocalSmoke(RigProbe):
                 raise Blocked("The verified world selection changed before opening")
             if attempt < 2:
                 self.record("confirmed-world-row-still-focused", screen)
-        raise Blocked("Worlds stayed on the verified row after three bounded A presses")
+        raise WorldActivationStalled("Worlds stayed on the verified row after three bounded A presses")
 
     def select_copy(self, check_pause=lambda: None):
         response = self.wait(
