@@ -24,6 +24,7 @@ PROFILES = {
     'campaign-vision': ['codex-terra', 'codex-luna'],
 }
 COOLDOWN = 900
+CAMPAIGN_TIMEOUT_RETRY = 45
 CODEX_APP = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
 
 
@@ -120,6 +121,11 @@ def run_provider(argv, output, takes_argument, prompt, workdir, timeout, *, on_e
         return None, 'unavailable'
 
 
+def retry_delay(profile, failure):
+    # A timed-out game advisory request can be retried at the next native job.
+    return CAMPAIGN_TIMEOUT_RETRY if profile == 'campaign-vision' and failure == 'timeout' else COOLDOWN
+
+
 def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=None):
     home.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=home) as temporary:
@@ -138,7 +144,11 @@ def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=
                     fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     continue
-                if time.time() < read_json(state_path).get(name, {}).get('retry_at', 0):
+                previous = read_json(state_path).get(name, {})
+                retry_at = previous.get('retry_at', 0)
+                if 'checked_at' in previous:
+                    retry_at = min(retry_at, previous['checked_at'] + retry_delay(kind, previous.get('status')))
+                if time.time() < retry_at:
                     continue
                 argv, output, takes_argument = available[name]
                 if images and name in {'codex-guidance', 'codex-terra', 'codex-luna'} and argv[-1] == '-':
@@ -155,7 +165,7 @@ def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=
                 with (home / 'providers.lock').open('a') as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX)
                     state = read_json(state_path)
-                    state[name] = ({'status': error, 'checked_at': now, 'retry_at': now + COOLDOWN} if error else
+                    state[name] = ({'status': error, 'checked_at': now, 'retry_at': now + retry_delay(kind, error)} if error else
                                    {'status': 'available', 'checked_at': now, 'last_profile': kind})
                     write_json(state_path, state)
                 if not error:
