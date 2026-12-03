@@ -37,6 +37,7 @@ async function prepare(owner, guest, { shareDedicatedServer }) {
 startSurvivalObserver({ when: players => players.length === 2 && players.every(player => readyPair?.has(player.id)) });
 
 world.afterEvents.worldLoad.subscribe(() => {
+  world.gameRules.showCoordinates = true;
   console.warn("MUSHROOM_FLEET_CONTROLS_WORLD_READY");
   const interval = system.runInterval(async () => {
     if (staging) return;

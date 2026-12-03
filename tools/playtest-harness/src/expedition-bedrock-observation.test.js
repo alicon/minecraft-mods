@@ -75,6 +75,54 @@ test('the shared read-only observer emits separate client records in the Surviva
   }
 });
 
+test('the dedicated fixture stages two non-operator players with separate food and a visible threat', async () => {
+  const source = await readFile(resolve(__dirname, '../../../scripts/fixtures/mushroom-bedrock-expedition-client-controls.js'), 'utf8');
+  let load;
+  let stagePair;
+  let canObserve;
+  const drops = [];
+  const threats = [];
+  const dimension = {
+    id: 'minecraft:overworld',
+    fillBlocks() {},
+    spawnItem(stack, pos) { drops.push([stack.typeId, pos.x]); },
+    spawnEntity(type, pos) {
+      return { addEffect(effect, duration, options) { threats.push([type, pos.z, effect, options.amplifier]); } };
+    },
+  };
+  const member = name => ({
+    id: name, name, dimension, playerPermissionLevel: 'member', location: { x: 0, y: 65, z: 0 },
+    getGameMode: () => 'survival',
+    teleport(position) { this.location = position; },
+  });
+  const first = member('First');
+  const second = member('Second');
+  const players = [second];
+  const world = {
+    gameRules: {}, getAllPlayers: () => [...players], tickingAreaManager: { async createTickingArea() {} },
+    afterEvents: { worldLoad: { subscribe(callback) { load = callback; } } }, sendMessage() {},
+  };
+  vm.runInNewContext(source.replace(/^import .*?;\n/gm, ''), {
+    world, GameMode: { Survival: 'survival' }, PlayerPermissionLevel: { Member: 'member' },
+    ItemStack: class { constructor(typeId) { this.typeId = typeId; } },
+    BlockVolume: class {},
+    console: { warn() {} },
+    system: { runInterval(callback) { stagePair = callback; }, clearRun() {} },
+    startSurvivalObserver(options) { canObserve = options.when; },
+  });
+  load();
+  assert.equal(world.gameRules.showCoordinates, true);
+  await stagePair();
+  assert.deepEqual(drops, []);
+  players.push(first);
+  await stagePair();
+  assert.equal(canObserve(players), true);
+  assert.equal(first.location.y, 221);
+  assert.equal(second.location.y, 221);
+  assert.deepEqual(drops, [['minecraft:cooked_beef', -0.5], ['minecraft:cooked_beef', 5.5]]);
+  assert.deepEqual(threats, [['minecraft:husk', 12.5, 'slowness', 255]]);
+});
+
 test('paired evidence requires disjoint native input paths and fresh isolated motion for each player', async t => {
   const { bedrockPairedControlEvidence, bedrockFoodEvidence } = await import('./expedition-bedrock-observation.mjs');
   const folder = await mkdtemp(join(tmpdir(), 'mushroom-bedrock-paired-evidence-'));
