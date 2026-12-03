@@ -11,7 +11,6 @@ async function prepare(owner, guest, { shareDedicatedServer }) {
   const floor = 220;
   const from = { x: x - 9, y: floor, z: z - 6 };
   const to = { x: x + 13, y: floor + 3, z: z + (shareDedicatedServer ? 15 : 6) };
-  world.gameRules.doMobSpawning = false;
   await world.tickingAreaManager.createTickingArea("qa_fleet_controls", { dimension, from, to });
   dimension.fillBlocks(new BlockVolume(from, to), "minecraft:air");
   dimension.fillBlocks(new BlockVolume(from, { ...to, y: floor }), "minecraft:grass_block");
@@ -38,6 +37,7 @@ startSurvivalObserver({ when: players => players.length === 2 && players.every(p
 
 world.afterEvents.worldLoad.subscribe(() => {
   world.gameRules.showCoordinates = true;
+  world.gameRules.doMobSpawning = false;
   console.warn("MUSHROOM_FLEET_CONTROLS_WORLD_READY");
   const interval = system.runInterval(async () => {
     if (staging) return;

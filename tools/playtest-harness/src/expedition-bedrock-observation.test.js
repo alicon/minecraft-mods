@@ -112,6 +112,7 @@ test('the dedicated fixture stages two non-operator players with separate food a
   });
   load();
   assert.equal(world.gameRules.showCoordinates, true);
+  assert.equal(world.gameRules.doMobSpawning, false);
   await stagePair();
   assert.deepEqual(drops, []);
   players.push(first);
