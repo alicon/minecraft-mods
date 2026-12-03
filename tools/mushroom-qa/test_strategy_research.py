@@ -73,6 +73,9 @@ class StrategyTests(unittest.TestCase):
         brief = self.directory / 'briefs/food.json'
         original_id = research.read_json(brief)['id']
         self.trial('one', 'no-progress', '2026-12-02T00:00:01Z', original_id)
+        research.work(self.directory, self.audit, [self.reports], now=101, lookup=self.tactic)
+        self.assertEqual(research.read_json(brief)['last_trial'],
+                         {'goal': 'gather-food', 'result': 'no-progress'})
         research.work(self.directory, self.audit, [self.reports], now=2000, manual='food', lookup=self.tactic)
         self.assertEqual(len(self.lookups), 2)
         self.assertEqual(self.lookups[-1][1]['trials'][0]['research_id'], original_id)

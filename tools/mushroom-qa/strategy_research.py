@@ -292,22 +292,26 @@ def work(directory, audit, roots, *, manual=None, now=None, lookup=search):
                 with db:
                     db.execute("UPDATE jobs SET status='complete',brief=? WHERE id=?", (json.dumps(brief), job['id']))
             last = db.execute("SELECT topic,brief FROM jobs WHERE status='complete' ORDER BY id DESC LIMIT 1").fetchone()
+            latest_outcome = None
             for row in db.execute("""SELECT topic,brief FROM jobs WHERE id IN
                     (SELECT MAX(id) FROM jobs WHERE status='complete' GROUP BY topic)"""):
                 path = directory / 'briefs' / (row['topic'] + '.json')
                 brief = json.loads(row['brief'])
+                outcome = db.execute('SELECT goal,result FROM trials WHERE research_id=? ORDER BY at DESC LIMIT 1',
+                                     (brief['id'],)).fetchone()
+                if outcome:
+                    brief['last_trial'] = dict(outcome)
+                    if row['topic'] == last['topic']:
+                        latest_outcome = outcome['result']
                 if read_json(path) != brief:
                     publish(path, brief)
             pending = db.execute("SELECT MIN(not_before) FROM jobs WHERE status='queued'").fetchone()[0]
             brief = json.loads(last['brief']) if last else {}
-            research_id = brief.get('id')
-            outcome = db.execute('SELECT result FROM trials WHERE research_id=? ORDER BY at DESC LIMIT 1',
-                                 (research_id,)).fetchone() if research_id else None
             publish(directory / 'status.json', dict(
                 status='strategy ready' if last else 'waiting for repeated failure',
                 topic=TOPICS[last['topic']][0] if last else None, checked_at=now, retry_at=pending,
                 model=MODEL, sources=brief.get('sources', []), evidence=brief.get('evidence'),
-                outcome=outcome['result'] if outcome else None, method=brief.get('method'),
+                outcome=latest_outcome, method=brief.get('method'),
                 history_count=len(brief.get('history', {}).get('trials', [])) + len(brief.get('history', {}).get('audit_matches', []))))
 
 
