@@ -17,6 +17,24 @@ from retail_pair import REQUIRED_WITNESSES, RetailConnectionFailed, join_with_re
 
 
 class RetailPairTests(unittest.TestCase):
+    def test_windows_stages_the_fixture_over_sftp_before_checking_readiness(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            archive = directory / 'fixture.zip'
+            archive.write_bytes(b'fixture')
+            host = RetailHost(directory, directory, {
+                'archive': str(archive), 'archive_sha256': 'pinned-fixture', 'reference_world': 'reference',
+            }, Mock())
+            host.wait_for_idle = Mock()
+            host.remote = Mock(side_effect=['', '{"status":"ready"}'])
+            with patch('retail_host.copy_fixture', return_value=('Mushroom QA 1234567890', b'fixture')):
+                host.start()
+            host.wait_for_idle.assert_called_once_with()
+            staging, readiness = host.remote.call_args_list
+            self.assertTrue(staging.kwargs['via_sftp'])
+            self.assertNotIn('via_sftp', readiness.kwargs)
+            self.assertTrue(host.owned)
+
     def test_windows_preflight_retries_confirmed_disconnect_before_authentication(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)

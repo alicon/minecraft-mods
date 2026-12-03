@@ -42,7 +42,55 @@ parser.add_argument('--port', type=int)
 parser.add_argument('--seed', type=int)
 parser.add_argument('--upload-feeding', type=Path)
 parser.add_argument('--retail-control')
+parser.add_argument('--retail-staging', action='store_true')
 options = parser.parse_args()
+if options.retail_staging:
+    if options.jev or options.upload_feeding or options.retail_control:
+        parser.error('--retail-staging must run on its own.')
+    payload = ("$ProgressPreference = 'SilentlyContinue'\n" + sys.stdin.read()).encode('utf-8')
+    relative_path = f'MushroomQA/retail-stage-{uuid.uuid4().hex}.ps1'
+    digest = hashlib.sha256(payload).hexdigest()
+    loader = rf"""
+$ErrorActionPreference = 'Stop'
+$File = Join-Path $env:USERPROFILE '{relative_path}'
+$Bytes = [IO.File]::ReadAllBytes($File)
+$Actual = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($Bytes)).Replace('-', '')
+if ($Actual -ne '{digest}') {{ throw 'The transferred Windows QA staging script has a different hash.' }}
+Remove-Item -LiteralPath $File
+& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($Bytes)))
+"""
+    encoded = base64.b64encode(loader.encode('utf-16le')).decode()
+    # Keep the file transfer and execution on the same authenticated connection.
+    with tempfile.TemporaryDirectory(prefix='mushroom-stage-', dir='/tmp') as directory:
+        path = Path(directory)
+        local = path / 'staging.ps1'
+        local.write_bytes(payload)
+        target = args[-1]
+        control = ['-o', f'ControlPath={path / "ssh"}',
+                   '-o', 'ControlMaster=auto', '-o', 'ControlPersist=15',
+                   '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=2']
+        connection = [*args[:-1], *control]
+        transfer = ['/usr/bin/sftp', *args[1:-1], *control, '-q', '-b', '-', target]
+        completed = False
+        try:
+            subprocess.run(transfer, input=f'put "{local}" "{relative_path}"\n',
+                           text=True, stdout=subprocess.DEVNULL, check=True, timeout=40)
+            subprocess.run([*connection, target, 'powershell.exe', '-NoProfile', '-NonInteractive',
+                            '-EncodedCommand', encoded], stdin=subprocess.DEVNULL, check=True, timeout=50)
+            completed = True
+        finally:
+            if not completed:
+                try:
+                    subprocess.run(transfer, input=f'-rm "{relative_path}"\n', text=True,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            try:
+                subprocess.run([*connection, '-O', 'exit', target], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=3)
+            except (OSError, subprocess.SubprocessError):
+                pass
+    sys.exit(0)
 if options.retail_control:
     run_id = options.retail_control
     if not re.fullmatch(r'supervised-retail-lead-rejoin-\d{8}T\d{12}Z', run_id):
