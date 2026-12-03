@@ -2,6 +2,8 @@ import { appendFile, open, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { campaignCoach } from './expedition-coach.mjs';
+import { expeditionPlayerFoodCount } from './expedition-home.mjs';
+import { verifyExpeditionTask } from './expedition-task-evidence.mjs';
 
 const reviewGoals = {
   'stabilize': 'Pause forward progress and use carried food, reachable shelter or sleep to stabilize.',
@@ -38,6 +40,11 @@ export function reviewObservation(rows, seenDeath, home = null) {
   if (!player || !Number.isFinite(player.gameTime) || !player.position) return null;
   const drawn = rows.filter(row => row.action === 'observe' && row.observation?.position).slice(-16);
   const tiles = new Set(drawn.map(row => Object.values(row.observation.position).map(Math.floor).join(',')));
+  const isBed = cell => Array.isArray(home?.bed) && cell.x === home.bed[0]
+    && cell.y === home.bed[1] && cell.z === home.bed[2] && /^minecraft:\w+_bed$/.test(cell.b);
+  const confirmedBed = player.dimension === 'minecraft:overworld' && !player.onFire && !player.dead
+    && !(player.threats ?? []).some(threat => threat.distance <= 8)
+    && rows.some(row => row.action === 'get_blocks' && row.observation?.cells?.some(isBed));
   const review = seenDeath ? 'new death and regrouping'
     : player.health <= 12 || player.food <= 10 ? 'health or hunger is becoming a liability'
       : failedWalks.length >= 3 || drawn.length >= 10 && tiles.size <= 2 ? 'repeated navigation or little change in position'
@@ -46,7 +53,9 @@ export function reviewObservation(rows, seenDeath, home = null) {
     tick: player.gameTime, review, dimension: player.dimension, position: player.position,
     health: player.health, food: player.food, saturation: player.saturation, burning: player.onFire,
     timeOfDay: player.timeOfDay, home,
+    bed: confirmedBed ? { position: home.bed, dimension: player.dimension, usable: true } : undefined,
     inventory: inventory?.map(({ id, count }) => ({ id, count })).slice(0, 43) ?? [],
+    foodUnits: inventory ? expeditionPlayerFoodCount({ slots: inventory }) : undefined,
     threats: (player.threats ?? []).slice(0, 5).map(({ type, distance }) => ({ type, distance })),
     recentMoves: walks.map(row => ({
       arrived: row.observation?.arrived, position: row.observation?.position, reason: row.observation?.reason,
@@ -62,11 +71,12 @@ export async function readExpeditionAdvice(report, pose, lastId) {
   return advice;
 }
 
-export async function recordExpeditionAdviceAcceptance(report, advice, pose) {
+export async function recordExpeditionAdviceAcceptance(report, advice, pose, carried) {
   const path = join(report, 'expedition-review-accepted.json');
   const staging = `${path}.${process.pid}.tmp`;
   const baseline = { id: advice.id, tick: pose.gameTime, dimension: pose.dimension,
-    position: pose.position, health: pose.health, food: pose.food };
+    position: pose.position, health: pose.health, food: pose.food,
+    foodUnits: carried ? expeditionPlayerFoodCount(carried) : undefined };
   await writeFile(staging, JSON.stringify(baseline));
   await rename(staging, path);
 }
@@ -83,28 +93,37 @@ export function reviewProgress(samples, phaseStartTick) {
   return 'travel has kept returning to the same small area; consider a different route or prerequisite';
 }
 
-const travelGoals = new Set(['return-home', 'scout-alternate']);
-
 export function measureReview(advice, baseline, observation, home) {
   if (!advice || !baseline || baseline.dimension !== observation.dimension) return null;
   const since = observation.tick - baseline.tick;
   if (since < 620) return null;
-  if (travelGoals.has(advice.goal) && baseline.dimension === 'minecraft:overworld' && home?.bed) {
-    const [x, y, z] = home.bed;
+  if (advice.goal === 'return-home' && baseline.dimension === 'minecraft:overworld' && home?.bed) {
+    const [x, , z] = home.bed;
     const distance = pos => Math.hypot(pos.x - x - 0.5, pos.z - z - 0.5);
     const from = Math.round(distance(baseline.position));
     const to = Math.round(distance(observation.position));
-    if (to <= 5 && Math.abs(observation.position.y - y) <= 3) return { result: 'reached-home', from, to };
+    if (verifyExpeditionTask(advice.goal, baseline, observation).completed) return { result: 'reached-home', from, to };
     if (to <= from - 6) return { result: 'made-progress', from, to };
     return { result: 'no-progress', from, to };
   }
-  if (advice.goal === 'stabilize' || advice.goal === 'gather-food') {
-    const fed = observation.food > baseline.food;
+  if (advice.goal === 'scout-alternate') {
+    const from = baseline.position;
+    const to = observation.position;
+    const distance = Math.round(Math.hypot(to.x - from.x, to.z - from.z));
+    const [x, y, z] = home?.bed ?? [];
+    const nearHome = Math.hypot(to.x - x - 0.5, to.z - z - 0.5) <= 5 && Math.abs(to.y - y) <= 3;
+    return { result: distance >= 8 && !nearHome ? 'made-progress' : 'no-progress', distance };
+  }
+  if (advice.goal === 'gather-food') {
+    const { completed, evidence } = verifyExpeditionTask(advice.goal, baseline, observation);
     // A native forage attempt can take longer than a navigation check.
-    if (advice.goal === 'gather-food' && !fed && since < 1_300) return null;
+    if (!completed && since < 1_300) return null;
+    return { result: completed ? 'made-progress' : 'no-progress', ...evidence };
+  }
+  if (advice.goal === 'stabilize') {
+    const fed = observation.food > baseline.food;
     const healed = observation.health >= baseline.health + 2;
-    const requiresFood = advice.goal === 'gather-food' || baseline.food <= 10;
-    return { result: fed || (!requiresFood && healed) ? 'made-progress' : 'no-progress',
+    return { result: fed || (baseline.food > 10 && healed) ? 'made-progress' : 'no-progress',
       healthBefore: baseline.health, healthNow: observation.health, foodBefore: baseline.food, foodNow: observation.food };
   }
   return null;

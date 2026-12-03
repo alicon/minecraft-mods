@@ -47,7 +47,7 @@ test('progress review catches repeated travel in a small area while allowing rec
 
 test('follow-up measures progress toward home instead of movement activity', async () => {
   const { measureReview } = await import('./expedition-review.mjs');
-  const advice = { goal: 'scout-alternate' };
+  const advice = { goal: 'return-home' };
   const start = { tick: 200, dimension: 'minecraft:overworld', position: { x: 0.5, y: 74, z: 0.5 } };
   const home = { bed: [50, 81, 0] };
   const observation = { ...start, tick: 900, position: { x: -12.5, y: 78, z: 5.5 } };
@@ -55,7 +55,8 @@ test('follow-up measures progress toward home instead of movement activity', asy
   assert.equal(measureReview(advice, start, observation, home).result, 'no-progress');
   const closer = { ...observation, position: { x: 27.5, y: 78, z: 5.5 } };
   assert.equal(measureReview(advice, start, closer, home).result, 'made-progress');
-  const arrived = { ...observation, position: { x: 49.5, y: 81, z: 0.5 } };
+  const arrived = { ...observation, position: { x: 49.5, y: 81, z: 0.5 },
+    bed: { position: home.bed, dimension: start.dimension, usable: true } };
   assert.equal(measureReview(advice, start, arrived, home).result, 'reached-home');
 });
 
@@ -67,4 +68,19 @@ test('steady health and a return to bed give no credit for an unresolved food go
   assert.equal(measureReview({ goal: 'gather-food' }, before, after), null);
   assert.equal(measureReview({ goal: 'gather-food' }, before, { ...after, tick: 1_500 }).result, 'no-progress');
   assert.equal(measureReview({ goal: 'gather-food' }, before, { ...after, food: 6 }).result, 'made-progress');
+});
+
+test('the watchdog cannot count returning to the bed as alternate scouting', async () => {
+  const { measureReview, reviewObservation } = await import('./expedition-review.mjs');
+  const home = { bed: [-16, 79, 220] };
+  const atBed = { ...pose, gameTime: 1000, position: { x: -15.5, y: 79, z: 220.5 } };
+  const before = { tick: 200, dimension: atBed.dimension, position: pose.position };
+  const rows = [{ action: 'observe', observation: atBed }];
+  const withoutBedEvidence = reviewObservation(rows, false, home);
+  assert.equal(withoutBedEvidence.bed, undefined);
+  assert.notEqual(measureReview({ goal: 'return-home' }, before, withoutBedEvidence, home).result, 'reached-home');
+  assert.equal(measureReview({ goal: 'scout-alternate' }, before, withoutBedEvidence, home).result, 'no-progress');
+  rows.push({ action: 'get_blocks', observation: { cells: [{ x: -16, y: 79, z: 220, b: 'minecraft:red_bed' }] } });
+  const view = reviewObservation(rows, false, home);
+  assert.equal(measureReview({ goal: 'return-home' }, before, view, home).result, 'reached-home');
 });
