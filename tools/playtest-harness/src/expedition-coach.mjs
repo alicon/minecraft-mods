@@ -188,6 +188,9 @@ export async function campaignCoach(report, narrate, {
     async accepted(advice, evidence) {
       await log('accepted', { id: advice.id, goal: advice.goal, evidence });
     },
+    async attempted(advice, evidence) {
+      await log('attempted', { id: advice.id, goal: advice.goal, evidence });
+    },
     async outcome(advice, result, evidence) {
       await log('outcome', { id: advice.id, goal: advice.goal, result, evidence });
     },

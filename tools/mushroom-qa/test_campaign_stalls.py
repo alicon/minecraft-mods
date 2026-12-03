@@ -70,3 +70,15 @@ class CampaignStallTests(unittest.TestCase):
         self.setup_trace([20, 20, 20, 20, 20, 20], earlier=0)
         observe_campaigns(self.home, [self.root], self.now)
         self.assertEqual(list(stall_events(self.home, self.now)), [])
+
+    def test_same_campaign_keeps_distinct_stall_receipts(self):
+        self.setup_trace([-8] * 6)
+        observe_campaigns(self.home, [self.root], self.now)
+        self.now += 100
+        self.setup_trace([22] * 6)
+        observe_campaigns(self.home, [self.root], self.now)
+        events = list(stall_events(self.home, self.now))
+        self.assertEqual(len(events), 2)
+        self.assertEqual(len({event['scenario'] for event in events}), 2)
+        agenda = update_incidents(self.home, {}, {}, self.now, reports=events, java={})
+        self.assertEqual(len(agenda['incidents']), 2)

@@ -130,21 +130,27 @@ def inspect(report, now, providers):
             failures.append({'at': event[1], 'event': 'objective stalled', 'objective': match[1]})
         elif match := EXIT.fullmatch(event[2]):
             failures.append({'at': event[1], 'event': 'exit unresolved', 'walks': int(match[1])})
-    stalls = [row for row in failures if row['event'] == 'objective stalled']
-    exits = [row for row in failures if row['event'] == 'exit unresolved']
-    if len(stalls) < 2 or len(exits) < 2 and len(stalls) < 4:
-        return
     samples = position_samples(report, now)
     if len(samples) < 5 or now - time_of(samples[-1]['at']) > 15:
         return
     latest = samples[-1]
-    samples = [point for point in samples if point['dimension'] == latest['dimension']]
-    if len(samples) < 5:
+    local = []
+    for point in reversed(samples):
+        if point['dimension'] != latest['dimension'] or math.dist(point['position'], latest['position']) > MAX_SPREAD:
+            break
+        local.append(point)
+    if len(local) < 5:
+        return
+    since = time_of(local[-1]['at'])
+    failures = [event for event in failures if time_of(event['at']) >= since - 10]
+    stalls = [row for row in failures if row['event'] == 'objective stalled']
+    exits = [row for row in failures if row['event'] == 'exit unresolved']
+    if len(stalls) < 2 or len(exits) < 2 and len(stalls) < 4:
         return
     checkpoints = [position_after(report / 'actions.jsonl', time_of(event['at'])) for event in (stalls[0], stalls[-1])]
     if any(point is None or point['dimension'] != latest['dimension'] for point in checkpoints):
         return
-    spread = displacement([*checkpoints, *samples])
+    spread = displacement([*checkpoints, *reversed(local)])
     if spread > MAX_SPREAD:
         return
     advice = []
@@ -160,8 +166,9 @@ def inspect(report, now, providers):
         'reason': 'Repeated objective and navigation failures without leaving the same local area',
         'source_revision': revision, 'checkout_modified': any(line.lstrip().startswith(('M ', '?? ')) for line in build),
         'policy_revision': policy.get('revision'), 'objective': policy.get('objective'),
+        'failed_objective': stalls[-1]['objective'],
         'stall_count': len(stalls), 'exit_failure_count': len(exits), 'observed_spread': spread,
-        'position_sample_count': len(samples) + len(checkpoints), 'first': checkpoints[0], 'latest': latest,
+        'position_sample_count': len(local) + len(checkpoints), 'first': checkpoints[0], 'latest': latest,
         'objective_stall_positions': checkpoints,
         'attempts': failures[-10:],
         'adviser_failures': advice[-10:],
@@ -188,15 +195,26 @@ def observe_campaigns(home, roots, now):
                     continue
             except OSError:
                 continue
-            path = queue / (report.name + '.json')
             marker = report / 'campaign-stall-handoff.json'
-            packet = read_packet(path)
-            if not (packet.get('status') == 'escalated' and type(packet.get('opened_at')) is int and packet.get('latest')):
-                packet = inspect(report, now, providers)
-                if not packet:
-                    continue
+            packet = inspect(report, now, providers)
+            if not packet:
+                continue
+            legacy = queue / (report.name + '.json')
+            existing = [read_packet(path) for path in [legacy, *queue.glob(report.name + '--*.json')]]
+            latest = packet['latest']
+            duplicate = next((prior for prior in existing
+                              if prior.get('status') == 'escalated'
+                              and prior.get('latest', {}).get('dimension') == latest['dimension']
+                              and (prior.get('failed_objective') or prior.get('objective')) == packet['failed_objective']
+                              and math.dist(prior['latest']['position'], latest['position']) <= MAX_SPREAD
+                              and now - prior['opened_at'] <= WINDOW), None)
+            if duplicate:
+                packet = duplicate
+            else:
+                path = queue / f'{report.name}--{packet["opened_at"]}.json'
                 publish(path, packet)
-            handoff = {key: packet[key] for key in ('opened_at', 'status', 'latest')}
+            handoff = {key: packet[key] for key in ('opened_at', 'status', 'latest', 'objective_stall_positions') if key in packet}
+            handoff['objective'] = packet.get('failed_objective') or packet.get('objective')
             if read_packet(marker) != handoff:
                 publish(marker, handoff)
 
@@ -209,12 +227,12 @@ def stall_events(home, now):
         packet = read_packet(path)
         run = packet.get('run', '')
         start = packet.get('opened_at')
-        if (not isinstance(run, str) or not RUN.fullmatch(run) or path.stem != run or type(start) is not int
+        if (not isinstance(run, str) or not RUN.fullmatch(run) or path.stem not in (run, f'{run}--{start}') or type(start) is not int
                 or not 0 < start <= now or packet.get('status') != 'escalated' or not isinstance(packet.get('reason'), str)):
             continue
         yield {
             'key': f'Mac · Java|{run}|recovery-escalation|{start}', 'platform': 'Mac · Java', 'run': run,
-            'at': start, 'scenario': f'{SCENARIO} · {run}', 'status': 'blocked', 'scope': 'campaign-recovery',
+            'at': start, 'scenario': f'{SCENARIO} · {run} · {start}', 'status': 'blocked', 'scope': 'campaign-recovery',
             'kind': 'Harness transition', 'reason': packet['reason'], 'deadline': True,
             'transition': 'repeated local recovery without verified progress',
             'revision': packet.get('source_revision'), 'report': str(path.relative_to(home)),

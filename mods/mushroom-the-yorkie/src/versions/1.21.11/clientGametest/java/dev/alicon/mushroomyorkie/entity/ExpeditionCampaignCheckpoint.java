@@ -114,6 +114,7 @@ final class ExpeditionCampaignCheckpoint {
 				}
 				Path pending = Files.createTempDirectory(report, ".campaign-checkpoint-");
 				ExpeditionSaveRecovery.copyWorld(source, pending.resolve("world"));
+				ExpeditionSaveRecovery.copyAvatar(report, pending.resolve("world"));
 				if (Files.mismatch(source.resolve("level.dat"), pending.resolve("world/level.dat")) != -1) {
 					throw new IOException("The campaign copy does not match the saved world");
 				}

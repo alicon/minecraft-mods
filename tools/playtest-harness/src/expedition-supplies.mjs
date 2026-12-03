@@ -45,6 +45,7 @@ import { COMPANION_WEARABLES, MAT, craftLootedIron, equipCarriedCompanionGear, m
 import { shelterExitBeside } from './expedition-shelter.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
+import { createSurvivalSupervisor } from './expedition-supervisor-handoff.mjs';
 import { SideQuestTiming } from './side-quest-timing.mjs';
 import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
 import { portalSiteBlock } from './expedition-portal-site.mjs';
@@ -876,12 +877,25 @@ async function runReunion(start) {
 
 async function runExpedition(start, stage) {
   let continued;
+  const takeover = stage === 'expedition' && launchOwner && createSurvivalSupervisor(dirname(statusFile), async () =>
+    await readFile(ownerFile, 'utf8') === launchOwner && await readFile(statusFile, 'utf8') === 'ready');
   for (;;) {
     try {
       return await playExpedition(start, stage, continued);
     } catch (error) {
       const checkpoint = expeditionCheckpoint;
       if (!(error instanceof ExpeditionCompanionDeath)) {
+        if (takeover && error instanceof ExpeditionStall && checkpoint) {
+          const recovered = await takeover(playerAction, await playerAction('observe'), {
+            objective: checkpoint.phase, reason: error.message, camp: checkpoint.camp,
+          });
+          if (recovered) {
+            await narrate('Result', 'Supervisor verified an exit. Rules is resuming the current Survival job.');
+            start = recovered;
+            continued = checkpoint;
+            continue;
+          }
+        }
         const next = await planFieldRecovery(error, checkpoint, stage);
         if (!next) throw error;
         ({ start, continued } = next);

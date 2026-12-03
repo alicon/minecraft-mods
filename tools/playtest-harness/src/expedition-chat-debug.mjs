@@ -67,7 +67,7 @@ export function latestDebugMessages(log, reviews, now) {
     ].filter(Boolean).join(', ');
     messages.set('Watchdog', chatLine('Watchdog', `${row.goal.replaceAll('-', ' ')} → ${row.result.replaceAll('-', ' ')}${details ? ` (${details})` : ''}.`));
   }
-  return ['Companion', 'Adviser', 'Watchdog', 'Rules', 'Avatar', 'Design'].flatMap(source => messages.has(source) ? [[source, messages.get(source)]] : []);
+  return ['Avatar', 'Companion', 'Design', 'Adviser', 'Watchdog', 'Rules'].flatMap(source => messages.has(source) ? [[source, messages.get(source)]] : []);
 }
 
 async function connect(configPath, gameLog) {

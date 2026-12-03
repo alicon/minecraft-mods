@@ -3,6 +3,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { hasDrySupport } from './expedition-navigation.mjs';
 import { hold } from './expedition-home.mjs';
 
 const execute = promisify(execFile);
@@ -25,7 +26,7 @@ const withinReach = (pose, pos, radius = 4.25) => {
   return Math.hypot(x - pos[0] - 0.5, y + 1.62 - pos[1] - 0.5, z - pos[2] - 0.5) <= radius;
 };
 const safe = pose => pose?.inWorld && !pose.dead && pose.dimension === 'minecraft:overworld'
-  && pose.onGround && !pose.inWater && !pose.onFire && pose.health >= 10 && (pose.food ?? 20) >= 8
+  && pose.onGround && !pose.screen && !pose.inWater && !pose.onFire && pose.health >= 10 && (pose.food ?? 20) >= 8
   && !pose.threats?.some(threat => threat.distance <= 8);
 
 export function inspectHomeDesign(volume, { door, inside }, stock, pose) {
@@ -48,6 +49,10 @@ export function inspectHomeDesign(volume, { door, inside }, stock, pose) {
   const outside = (pose.position.x - door[0] - 0.5) * dx + (pose.position.z - door[2] - 0.5) * dz < 0;
   const insideTiles = [];
   const placements = { windows: [], lights: [] };
+  const views = [];
+  const protectedFixtures = volume.cells.filter(({ x, y, z, b }) =>
+    Math.abs(x - door[0]) <= 4 && Math.abs(z - door[2]) <= 4 && Math.abs(y - door[1]) <= 1
+      && (/_bed$/.test(b) || b === 'minecraft:crafting_table')).map(({ x, y, z, b }) => ({ pos: [x, y, z], block: b }));
   const add = (category, pos, matches, { existing = at(pos), backup } = {}) => {
     if (!withinReach(pose, pos)) return;
     const materials = Object.keys(stockCounts).filter(item => matches.test(item) && item !== existing);
@@ -80,7 +85,13 @@ export function inspectHomeDesign(volume, { door, inside }, stock, pose) {
       const brace = point(offset, depth, 0);
       const existing = at(pane);
       if (glazing.test(existing)) placements.windows.push(pane);
-      if (shell.test(existing) && shell.test(at(brace)) && at(facingRoom) === air && stockCounts[existing]) {
+      const step = depth === 0 ? -1 : 1;
+      const sightline = [1, 2, 3].map(distance => point(offset, depth + distance * step, 1));
+      const open = sightline.findIndex(pos => at(pos) !== air);
+      const usableView = (open < 0 ? sightline.length : open) >= 2;
+      views.push({ pane, openBlocks: open < 0 ? sightline.length : open,
+        grounds: sightline.map(([x, y, z]) => at([x, y - 2, z])) });
+      if (usableView && shell.test(existing) && shell.test(at(brace)) && at(facingRoom) === air && stockCounts[existing]) {
         add('window', pane, glazing, { backup: existing });
       }
     }
@@ -99,7 +110,11 @@ export function inspectHomeDesign(volume, { door, inside }, stock, pose) {
     floor: insideTiles.map(([x, y, z]) => [x, y - 1, z]).map(pos => ({ pos, block: at(pos) })),
     ...placements,
   };
-  return { options, stockCounts, featureState, sample: existing, site: { door, inside } };
+  const materialGaps = Object.entries({ floor: timber, window: glazing, light }).filter(([kind, match]) =>
+    (kind === 'floor' ? featureState.floor.some(cell => !match.test(cell.block))
+      : !featureState[kind === 'window' ? 'windows' : 'lights'].length)
+    && !Object.keys(stockCounts).some(item => match.test(item))).map(([kind]) => kind);
+  return { options, stockCounts, featureState, materialGaps, views, protectedFixtures, sample: existing, site: { door, inside } };
 }
 
 export function validateHomeDesign(design, survey) {
@@ -151,11 +166,11 @@ export async function finishExpeditionHome(action, site, brief, { design = askHo
     if (!volume?.cells || volume.stats?.unloadedChunks) throw new Error('Could not verify the block');
     return volume.cells[0]?.b ?? air;
   };
-  const volume = await action('get_blocks', { center: site.door, size: [11, 7, 11], format: 'json' });
+  const volume = await action('get_blocks', { center: site.door, size: [17, 7, 17], format: 'json' });
   const stock = await action('get_inventory');
   const survey = inspectHomeDesign(volume, site, stock, start);
   if (!survey) return { status: 'door or shelter survey failed' };
-  if (!survey.options.length) return { status: 'no supported placement with carried supplies', features: survey.featureState };
+  if (!survey.options.length) return { status: 'no supported placement with carried supplies', features: survey.featureState, materialGaps: survey.materialGaps };
   if (brief.length > 700) throw new Error('Home design brief exceeds 700 characters');
   const answer = await design(survey, brief);
   const plan = validateHomeDesign(answer, survey);
@@ -178,7 +193,7 @@ export async function finishExpeditionHome(action, site, brief, { design = askHo
       if (!broken?.broken) return { status: 'could not remove existing block', plan, placed, haltedAt: pos };
     }
     const addBlock = async item => {
-      await hold(action, item);
+      if (!await hold(action, item)) return false;
       await action('place_block', { pos });
       const observed = await readBlock(pos);
       return observed === item || item === 'minecraft:torch' && observed === 'minecraft:wall_torch'
@@ -194,10 +209,19 @@ export async function finishExpeditionHome(action, site, brief, { design = askHo
     placed.push({ pos, material, category, verified: true });
   }
   const final = await action('observe');
-  const intact = await readBlock(site.door) === volume.cells.find(cell => key([cell.x, cell.y, cell.z]) === key(site.door))?.b
-    && walkableSurface(await readBlock([site.inside[0], site.inside[1] - 1, site.inside[2]]));
-  return { status: placed.length && intact ? 'stage verified' : intact ? 'design deferred' : 'entrance changed',
-    provider: answer.provider, plan, placed, featuresBefore: survey.featureState,
+  const finalVolume = await action('get_blocks', { center: site.door, size: [17, 7, 17], format: 'json' });
+  const verified = inspectHomeDesign(finalVolume, site, await action('get_inventory'), final);
+  const originalDoor = volume.cells.find(cell => key([cell.x, cell.y, cell.z]) === key(site.door))?.b;
+  const intact = Boolean(verified && await readBlock(site.door) === originalDoor
+    && survey.protectedFixtures.every(fixture => verified.protectedFixtures
+      .some(after => key(after.pos) === key(fixture.pos) && after.block === fixture.block)));
+  const features = verified?.featureState;
+  const finished = intact && Boolean(features.floor.length && features.floor.every(cell => hasDrySupport(cell.block))
+    && features.lights.length && features.windows.length);
+  return { status: placed.length && intact ? 'stage verified' : intact ? 'design deferred' : 'protected feature changed',
+    provider: answer.provider, plan, placed, featuresBefore: survey.featureState, features,
+    materialGaps: verified?.materialGaps ?? survey.materialGaps, finished,
+    protectedFixtures: survey.protectedFixtures, intact, views: survey.views,
     position: final.position, dimension: final.dimension, tick: final.gameTime, health: final.health };
 }
 
