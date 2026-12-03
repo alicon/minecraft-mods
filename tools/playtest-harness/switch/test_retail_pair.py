@@ -4,14 +4,14 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 from zipfile import ZipFile
 
 from realm_smoke import Blocked
 from retail_fixture import LAST_PLAYED, LEVEL_NAME, copy_fixture
 from retail_host import RetailHost, matches_retail_world
 from retail_lead import LeadView, center_on_dog, lead_view
-from retail_pair import REQUIRED_WITNESSES, marker, matching_row, verified_receipts
+from retail_pair import REQUIRED_WITNESSES, RetailConnectionFailed, join_with_recovery, marker, matching_row, verified_receipts
 
 
 class RetailPairTests(unittest.TestCase):
@@ -101,3 +101,22 @@ class RetailPairTests(unittest.TestCase):
         approach.assert_called_once_with()
         with self.assertRaisesRegex(Blocked, 'phase changed'):
             center_on_dog(Mock(return_value=LeadView(12, 0, 0, 110, True)), look, approach, 11)
+
+    def test_native_nethernet_failure_retries_the_exact_world_once(self):
+        guest, host, stack = Mock(report={}), Mock(title='Mushroom QA 2200359743'), Mock()
+        host.advertise.return_value = {'target': 'registered Windows host', 'host_account': 'QAAccount2018'}
+        check_pause = Mock()
+        error = RetailConnectionFailed('verified native disconnect')
+        with patch('retail_pair.join_hud', side_effect=[error, error]) as join, \
+                patch('retail_pair.native_relaunch') as relaunch, patch('retail_pair.start_relay') as start, \
+                patch('retail_pair.open_guest_listing') as listing:
+            with self.assertRaises(RetailConnectionFailed):
+                join_with_recovery(guest, host, stack, {}, check_pause, 'guest-join')
+        stack.close.assert_called_once_with()
+        relaunch.assert_called_once_with(guest, error.screen)
+        host.advertise.assert_called_once_with()
+        start.assert_called_once_with(stack, guest, {}, host.advertise.return_value, check_pause,
+                                      evidence_prefix='guest-join-retry-')
+        listing.assert_called_once_with(guest, host.title, 'QAAccount2018', check_pause, 'guest-join-retry')
+        self.assertEqual(join.call_args_list, [call(guest, host, check_pause, 'guest-join'),
+                                              call(guest, host, check_pause, 'guest-join-retry')])

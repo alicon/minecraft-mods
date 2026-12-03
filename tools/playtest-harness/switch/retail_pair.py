@@ -9,10 +9,10 @@ import sys
 import time
 
 from lane_lan import await_log, service, ssh
-from lane_recovery import close_and_launch, open_software_home, playing_badge, wait_for_screen
+from lane_recovery import close_and_launch, native_relaunch, open_software_home, playing_badge, wait_for_screen
 from lane_scenarios import assert_idle
 from local_smoke import WORLD_ROW_SEARCH, focused_world_crop, play_tabs
-from realm_smoke import Blocked, contains, has_hud, is_title, wait_for_controller
+from realm_smoke import Blocked, contains, has_hud, is_title, nethernet_disconnect, wait_for_controller
 from retail_host import RetailHost, matches_retail_world
 from retail_lead import WITNESS_PHASES, execute_handoff, lead_view
 
@@ -45,6 +45,12 @@ def verified_receipts(directory, result):
 
 class ListingMissing(Blocked):
     pass
+
+
+class RetailConnectionFailed(Blocked):
+    def __init__(self, screen):
+        super().__init__('Minecraft reported a NetherNet connection failure on the physical Switch.')
+        self.screen = screen
 
 
 @contextmanager
@@ -124,8 +130,8 @@ def relaunch_idle(guest, check_pause):
     close_and_launch(guest, profile)
 
 
-def start_relay(stack, guest, config, host, check_pause):
-    relay_log = guest.directory / 'relay.log'
+def start_relay(stack, guest, config, host, check_pause, *, evidence_prefix=''):
+    relay_log = guest.directory / f'{evidence_prefix}relay.log'
     command = ssh(config['relay'])
     forward = stack.enter_context(service(
         [*command[:-1], '-tt', command[-1], 'timeout --kill-after=5s 600s python3 -u '
@@ -135,7 +141,7 @@ def start_relay(stack, guest, config, host, check_pause):
     proxy = list(config['proxy'])
     proxy[proxy.index('-lan-upstream') + 1] = host['target']
     proxy[proxy.index('-media-upstream-address') + 1] = proxy[proxy.index('-media-client-address') + 1]
-    proxy_log = guest.directory / 'lan-proxy.log'
+    proxy_log = guest.directory / f'{evidence_prefix}lan-proxy.log'
     bridge = stack.enter_context(service(proxy, proxy_log))
     await_log(bridge, proxy_log, f"({host['host_account']}, protocol {host['protocol']}",
               'the Windows advertisement through the QA relay', 30, check_pause)
@@ -146,14 +152,35 @@ def join_hud(guest, host, check_pause, stage):
         return contains(screen, 'Download Resource Packs') and contains(screen, 'Join')
 
     host.capture()
-    screen = guest.wait(lambda s: has_hud(s) or pack_prompt(s), 75, f'{stage} gameplay or resource pack')
-    if pack_prompt(screen):
+    screen = guest.wait(lambda s: has_hud(s) or pack_prompt(s) or nethernet_disconnect(s),
+                        75, f'{stage} gameplay or resource pack')
+    if not nethernet_disconnect(screen) and pack_prompt(screen):
         guest.record(f'{stage}-resource-pack', screen)
         host.capture()
         check_pause()
         guest.control.press('a', duration=.27)
-        screen = guest.wait(has_hud, 75, f'{stage} gameplay following the pack prompt')
+        screen = guest.wait(lambda s: has_hud(s) or nethernet_disconnect(s),
+                            75, f'{stage} gameplay following the pack prompt')
+    if nethernet_disconnect(screen):
+        guest.record(f'{stage}-nethernet-disconnect', screen)
+        raise RetailConnectionFailed(screen)
     guest.record(f'{stage}-hud', screen)
+
+
+def join_with_recovery(guest, host, stack, relay, check_pause, stage):
+    try:
+        join_hud(guest, host, check_pause, stage)
+    except RetailConnectionFailed as first:
+        stack.close()
+        host.capture()
+        native_relaunch(guest, first.screen)
+        host.capture()
+        upstream = host.advertise()
+        retry = f'{stage}-retry'
+        start_relay(stack, guest, relay, upstream, check_pause, evidence_prefix=f'{retry}-')
+        guest.report['route'] = 'Retail Windows-to-Switch LAN via QA relay'
+        open_guest_listing(guest, host.title, upstream['host_account'], check_pause, retry)
+        join_hud(guest, host, check_pause, retry)
 
 
 def marker(screen, expected):
@@ -230,15 +257,15 @@ def verify_retail_pair(guest, check_pause):
                 start_relay(stack, guest, config['relay'], upstream, check_pause)
                 guest.report['route'] = 'Retail Windows-to-Switch LAN via QA relay'
                 open_guest_listing(guest, host.title, upstream['host_account'], check_pause, 'relayed-join')
+            join_with_recovery(guest, host, stack, config['relay'], check_pause, 'guest-join')
             guest_joined = True
-            join_hud(guest, host, check_pause, 'guest-join')
             handoff(guest, host, check_pause)
             guest.leave_local()
             guest_joined = False
             host.capture()
             open_guest_listing(guest, host.title, upstream['host_account'], check_pause, 'guest-rejoin')
+            join_with_recovery(guest, host, stack, config['relay'], check_pause, 'guest-rejoin')
             guest_joined = True
-            join_hud(guest, host, check_pause, 'guest-rejoin')
             verify_shared(guest, host, 'MUSHROOM_LEAD_GUEST_REJOIN_VERIFIED', 'same-living-dog-after-rejoin')
             guest.leave_local()
             guest_joined = False
