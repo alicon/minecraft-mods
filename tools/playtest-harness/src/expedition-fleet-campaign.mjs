@@ -28,13 +28,17 @@ function observation(player, inventory) {
 /** Ask between native jobs. Rules retain input ownership until a safe boundary accepts a fresh choice. */
 export async function createFleetCampaign(report, narrate, { ask, forage = forageExpeditionMeal, eat = eatExpeditionMeal, stock = stockCampFallback } = {}) {
   const coach = await campaignCoach(report, narrate, {
-    ask: ask ?? (process.platform === 'win32' ? askExpeditionMailbox : undefined), offeredGoals: goals, reviewLimit: Infinity, recordsName: 'expedition-review-decisions.jsonl',
+    ask: ask ?? (process.platform === 'win32' ? askExpeditionMailbox : undefined), offeredGoals: goals, reviewLimit: Infinity, recordsName: 'expedition-review-decisions.jsonl', rulesOnlyMarker: 'fleet-rules-only',
   });
   let priorEvidence;
   let lastResult;
   const stockedCamps = new Set();
-  return async function reviewAtBoundary(action, player, checkpoint) {
+  async function reviewAtBoundary(action, player, checkpoint) {
     if (!player?.inWorld || player.dead) return;
+    if (!await coach.isEnabled()) {
+      if (coach.ready) await coach.consider({ tick: player.gameTime, scope: 'fleet-jobs', dimension: player.dimension });
+      return;
+    }
     const priority = await readFile(join(report, 'campaign-priority.txt'), 'utf8').then(text => text.trim().slice(0, 800))
       .catch(error => {
         if (error.code === 'ENOENT') return '';
@@ -58,7 +62,7 @@ export async function createFleetCampaign(report, narrate, { ask, forage = forag
     const before = observation(player, inventory);
     const wasReady = coach.ready;
     const choice = await coach.consider({
-      ...before, phase: checkpoint.phase, tick: player.gameTime, review, position: player.position,
+      ...before, scope: 'fleet-jobs', phase: checkpoint.phase, tick: player.gameTime, review, position: player.position,
       health: player.health, companionId: checkpoint.dog, timeOfDay: player.timeOfDay, operatorPriority: priority,
     }, available);
     if (!wasReady) priorEvidence = evidence;
@@ -105,5 +109,6 @@ export async function createFleetCampaign(report, narrate, { ask, forage = forag
     const confirmation = verifyExpeditionTask(choice.goal, before, observation(result, remaining));
     lastResult = confirmation.completed ? 'made-progress' : 'no-progress';
     await coach.outcome(choice, lastResult, { phase: checkpoint.phase, tick: result.gameTime, ...confirmation.evidence });
-  };
+  }
+  return { reviewAtBoundary, portalCoach: coach };
 }

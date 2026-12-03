@@ -947,7 +947,7 @@ async function playExpedition(start, stage, continued) {
   const fleetReview = full && policyMode === 'fleet-hybrid'
     ? await createFleetCampaign(dirname(statusFile), narrate) : null;
   const reviewFleetJob = async () => {
-    if (fleetReview) await fleetReview(action, await action('observe'), checkpoint);
+    if (fleetReview) await fleetReview.reviewAtBoundary(action, await action('observe'), checkpoint);
   };
   policy.reportScouting = message => narrate('Scouting', message, 20_000);
   if (live) policy.waitForCoaching = waitForCoaching;
@@ -1957,7 +1957,7 @@ async function playExpedition(start, stage, continued) {
         rememberedScent: checkpoint.scentBearings?.portal,
         preferNaturalCasting,
         fieldShelter: full,
-        portalCoach: full ? policy.portalCoach : undefined,
+        portalCoach: full ? (fleetReview?.portalCoach ?? policy.portalCoach) : undefined,
         coachHandoff: full ? policy.coachHandoff : undefined,
         casting: checkpoint.portalCasting,
         onCastingPrepared,

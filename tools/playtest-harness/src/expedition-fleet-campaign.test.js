@@ -19,7 +19,7 @@ test('a real Rules boundary stays playable while advice is pending and records a
   let carried = before;
   let fed = player;
   let executions = 0;
-  const boundary = await createFleetCampaign(report, async () => {}, {
+  const { reviewAtBoundary: boundary } = await createFleetCampaign(report, async () => {}, {
     ask: () => pending,
     forage: async () => {
       executions++;
@@ -50,7 +50,7 @@ test('the Rules boundary declines advice if a threat appears while the adviser i
   const { createFleetCampaign } = await import('./expedition-fleet-campaign.mjs');
   const report = await mkdtemp(join(tmpdir(), 'mushroom-fleet-threat-'));
   t.after(() => rm(report, { recursive: true, force: true }));
-  const boundary = await createFleetCampaign(report, async () => {}, {
+  const { reviewAtBoundary: boundary } = await createFleetCampaign(report, async () => {}, {
     ask: async () => ({ goal: 'gather-food', reason: 'The player needs food.', provider: 'test' }),
     forage: async () => assert.fail('Rules must keep input while a threat is close'),
   });

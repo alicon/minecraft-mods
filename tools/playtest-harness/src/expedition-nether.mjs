@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
+import { portalScoutGoals } from './expedition-coach.mjs';
 import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
 import { breakVisible, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, feedAdoptedDog, forageExpeditionMeal,
   joinCompanionOnForagingFooting, lightOverworldShelter, mineVisible, recoverUnderCover, recycleGravelForFlint, regroupExpeditionCompanion, retreatFromNearbyMob,
@@ -157,14 +158,15 @@ async function feedPortalCompanion(action, { uuid, pos }) {
         await regroupExpeditionCompanion(action, uuid, pos);
         return true;
       };
-      assert.ok(await forageExpeditionMeal(action, { companionUuid: uuid, regroup }),
-        'Could not forage a meal for Mushroom on the portal route');
+      if (!await forageExpeditionMeal(action, { companionUuid: uuid, regroup })) return 'meal-unavailable';
     }
     const player = await action('observe');
-    assert.ok(player?.inWorld && !player.dead && await feedAdoptedDog(action, uuid, feet(player), 24),
-      'Mushroom needs a meal before continuing to the Nether portal');
+    if (!player?.inWorld || player.dead || !await feedAdoptedDog(action, uuid, feet(player), 12)) {
+      return 'feeding-unconfirmed';
+    }
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_fed_companion',
       dog: uuid, from: feet(player) }));
+    return 'fed';
   } finally {
     if (restoreAutoEat) await action('set_reflexes', { autoEat: true });
   }
@@ -256,6 +258,7 @@ export async function prepareNetherPortal(action, craft, camp, {
     assert.ok(result, 'The saved portal mold could not resume with Mushroom at the casting camp');
     return result;
   }
+  const rulesPreferNaturalCasting = preferNaturalCasting;
   const visited = [];
   const rejectedSteps = new Set();
   const retreatSteps = new Set();
@@ -275,11 +278,14 @@ export async function prepareNetherPortal(action, craft, camp, {
   let occupiedFieldShelter;
   const skippedFieldBeds = new Set();
   let activeAdvice;
+  let routeAdvice;
   let missedBedPlans = 0;
   let daylightWaits = 0;
   let currentNightEnds = 0;
   let reviewDeparture = true;
   let nextProvisionsCheck = 0;
+  let nextCareDawn = 0;
+  const careSteps = new Set();
   let nextCastingSurvey = 0;
   let nextLavaScout = 0;
   let nextDugoutCheck = 0;
@@ -332,6 +338,15 @@ export async function prepareNetherPortal(action, craft, camp, {
     escortedPortalTarget = foundTarget;
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_escort',
       dog: companionUuid, trail: breadcrumbs, site: foundTarget }));
+  };
+
+  const finishRoute = async (route, site, player) => {
+    if (!routeAdvice) return;
+    const advice = routeAdvice;
+    routeAdvice = undefined;
+    const evidence = { from: advice.from, tick: player?.gameTime, ...(site && { site }) };
+    await portalCoach.outcome(advice, !site ? 'route-target-unverified'
+      : route === advice.goal ? 'route-target-verified' : 'different-route-verified', evidence);
   };
 
   let gravelReuses = 0;
@@ -451,32 +466,77 @@ export async function prepareNetherPortal(action, craft, camp, {
         scentDestination = detectCompanionScentLead(player, dog, visited);
       }
       if (dog.health <= 8) {
-        await feedPortalCompanion(action, dog);
+        const care = await feedPortalCompanion(action, dog);
+        if (care === 'fed') {
+          careSteps.clear();
+          continue;
+        }
+        const after = await action('observe');
+        if (!after?.inWorld || after.dead) continue;
+        const nearby = await action('get_entities', { type: DOG, radius: 24 });
+        const original = nearby?.entities.find(entity => entity.uuid === companionUuid && entity.health > 0);
+        const danger = after.threats?.some(threat => threat.distance <= 8);
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_regroup_for_care',
+          dog: companionUuid, from: feet(after), reason: care, tick: after.gameTime, danger }));
+        if (danger && original && !original.recentlyHurt && after.timeOfDay >= 12_000
+            && after.gameTime >= nextCareDawn) {
+          nextCareDawn = after.gameTime + 24_000 - after.timeOfDay;
+          await waitForDaylightRecovery(action, original.pos.map(Math.floor), undefined, {
+            resumeEarly: async current => {
+              if (!current.threats?.some(threat => threat.distance <= 8)) return true;
+              const seen = await action('get_entities', { type: DOG, radius: 24 });
+              const injured = seen?.entities.find(entity => entity.uuid === companionUuid);
+              return !injured || injured.recentlyHurt;
+            },
+          });
+        } else if (original && after.onGround && !after.inWater && !after.onFire
+            && await stepOut(action, after, [feet(after)], original.pos, 'surface',
+              careSteps, undefined, undefined, 24, { stayNear: { pos: original.pos, distance: 8, avoidWaterShortcut: true } })) {
+          if (careSteps.size > 48) careSteps.clear();
+        } else {
+          await setTimeout(500);
+        }
         continue;
       }
+      const adviceEnabled = portalCoach?.isEnabled ? await portalCoach.isEnabled() : Boolean(portalCoach);
+      if (!adviceEnabled && portalCoach) {
+        if (portalCoach.ready) await portalCoach.consider({ tick: player.gameTime, scope: 'portal-scout', dimension: player.dimension });
+        for (const advice of [routeAdvice, activeAdvice].filter(Boolean)) {
+          await portalCoach.outcome(advice, 'rules-only', { tick: player.gameTime, from: here });
+        }
+        routeAdvice = undefined;
+        activeAdvice = undefined;
+        preferNaturalCasting = rulesPreferNaturalCasting;
+      }
+      if (routeAdvice && player.gameTime - routeAdvice.startedTick >= 1_200) await finishRoute(null, null, player);
       const review = reviewDeparture ? 'portal scout departure'
         : daylightWaits ? 'time lost waiting on the Overworld route'
-          : terrainRegroups >= 2 || explorationSector > 0 ? 'repeated scouting detours' : '';
-      if (!activeAdvice && portalCoach?.shouldConsider(player.gameTime, review)
+          : terrainRegroups >= 2 || explorationSector > 0 || stagnant >= 8 ? 'repeated scouting detours' : '';
+      if (adviceEnabled && !activeAdvice && !routeAdvice && portalCoach?.shouldConsider(player.gameTime, review)
           && player.onGround && !player.inWater && !player.onFire && player.health >= 14
           && !player.threats?.some(threat => threat.distance <= 12)) {
         reviewDeparture = false;
         const stock = await action('get_inventory');
+        const availableGoals = { ...portalScoutGoals };
+        if (ruinOnly) delete availableGoals['search-lava'];
         const advice = await portalCoach.consider({
-          review, tick: player.gameTime, clock: player.timeOfDay, health: player.health, hunger: player.food,
+          review, scope: 'portal-scout', dimension: player.dimension,
+          tick: player.gameTime, clock: player.timeOfDay, health: player.health, hunger: player.food,
           position: here, campBed: camp?.bed, daylightWaits, scoutingTurns: attempt,
           dog: { distance: Math.round(dog.distance), health: dog.health },
           inventory: (stock?.slots ?? []).map(({ id, count }) => ({ id, count })),
           currentObjective: preferNaturalCasting ? 'Find a surface lava pool in daylight' : 'Find a repairable ruined portal',
-        });
-        if (advice?.goal === 'search-lava' || advice?.goal === 'search-ruins') {
-          const previousPriority = preferNaturalCasting;
+        }, availableGoals);
+        if (advice && !Object.hasOwn(availableGoals, advice.goal)) {
+          await portalCoach.outcome(advice, 'unsuitable-at-boundary', { from: here, tick: player.gameTime });
+        } else if (advice?.goal === 'search-lava' || advice?.goal === 'search-ruins') {
           preferNaturalCasting = advice.goal === 'search-lava';
-          await portalCoach.outcome(advice, previousPriority === preferNaturalCasting
-            ? 'route-priority-confirmed' : 'route-priority-changed', { from: here });
+          routeAdvice = { ...advice, from: here, startedTick: player.gameTime };
+          await portalCoach.accepted?.(advice, { from: here, tick: player.gameTime });
         } else if (advice?.goal === 'continue') {
           await portalCoach.outcome(advice, 'continued', {});
         } else if (advice) {
+          await portalCoach.accepted?.(advice, { from: here, tick: player.gameTime });
           activeAdvice = { ...advice, attempts: 0 };
           nextBedCheck = 0;
         }
@@ -586,9 +646,9 @@ export async function prepareNetherPortal(action, craft, camp, {
         activeAdvice = undefined;
         continue;
       }
-      if (stock.slots.some(stack => /^minecraft:\w+_bed$/.test(stack.id))
-          || await packFieldBed(action, craft, { bed: here }, companionUuid, { useCarriedTable: true })) {
-        await portalCoach.outcome(advice, 'bed-packed', { from: here });
+      const hadBed = stock.slots.some(stack => /^minecraft:\w+_bed$/.test(stack.id));
+      if (hadBed || await packFieldBed(action, craft, { bed: here }, companionUuid, { useCarriedTable: true })) {
+        await portalCoach.outcome(advice, hadBed ? 'bed-already-packed' : 'bed-packed', { from: here });
         activeAdvice = undefined;
         continue;
       }
@@ -646,6 +706,7 @@ export async function prepareNetherPortal(action, craft, camp, {
     });
     let lighter = ignition(stock);
     if (frame && (frame.lit || lighter || (count(stock, FLINT) && count(stock, INGOT)))) {
+      await finishRoute('search-ruins', frame.landing, player);
       if (parkedScout) {
         await retraceToParkedCompanion(frame.landing);
         continue;
@@ -727,6 +788,7 @@ export async function prepareNetherPortal(action, craft, camp, {
           report('portal_pool_site', { origin: site.origin, sources: site.sources.length });
         }
         if (lighter) {
+          await finishRoute('search-lava', site.origin, player);
           const cast = await completePortalCast(action, site, lighter, { companionUuid, onCastingPrepared });
           if (cast) return cast;
         }
@@ -849,6 +911,7 @@ export async function prepareNetherPortal(action, craft, camp, {
       scoutStart = here;
     }
   }
+  if (routeAdvice) await finishRoute(null, null, await action('observe'));
   if (parkedScout) await retraceToParkedCompanion(undefined).catch(() => {});
   if (ruinOnly) return null;
   throw new Error('No repairable portal, reachable chest and ignition were earned during the Overworld search');

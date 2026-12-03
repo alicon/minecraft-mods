@@ -333,8 +333,16 @@ Read both active and completed trials with
 The fleet pilot uses policy `fleet-hybrid`. Rules keep input ownership at
 Survival task boundaries. The pilot can verify food acquired or hunger
 restored, and can bank spare supplies in an existing reachable camp
-chest while leaving a working tool and food with the player. It records acceptance and outcome
-under the same decision ID in `expedition-review-decisions.jsonl`.
+chest while leaving a working tool and food with the player. It records
+acceptance and outcome under the same decision ID in
+`expedition-review-decisions.jsonl`. During the portal search, a route
+suggestion counts as accepted when the search priority changes. The route
+outcome requires an observed usable frame or casting site. A missed
+feeding triggers a regroup with the original dog in the current world.
+
+Create `fleet-rules-only` in the report directory to resume Rules at the
+next task boundary in the same world. Pending advice expires and Rules
+restore their route priority. Remove the marker to resume live advice.
 
 The Mac scheduler accepts a list of comparison cases. Each case shares a
 candidate `revision` and a `policies` list of `fleet-hybrid` and `rules`.

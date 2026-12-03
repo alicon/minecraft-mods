@@ -8,10 +8,12 @@ import { askCampaignAdviser } from '../playtest-harness/src/expedition-coach.mjs
 import { replyName, requestName } from '../playtest-harness/src/expedition-adviser-mailbox.mjs';
 
 const idFormat = /^[a-f0-9]{8}$/;
-const allowedTasks = new Set(['gather-food', 'prepare-fallback', 'continue']);
+const safeTasks = new Set(['gather-food', 'prepare-fallback', 'continue']);
+const portalTasks = new Set(['gather-food', 'prepare-bed', 'search-lava', 'search-ruins', 'continue']);
 
 export function pendingWindowsAdvice(mail, now = Date.now()) {
   const request = mail?.request;
+  const allowedTasks = request?.observation?.scope === 'portal-scout' ? portalTasks : safeTasks;
   if (mail?.status !== 'ready' || request?.version !== 1 || typeof request.id !== 'string' || !idFormat.test(request.id)
       || !Number.isFinite(request.expiresAt) || request.expiresAt < now + 1500 || request.expiresAt > now + 60_000
       || request.id === mail.replyId || !Number.isFinite(request.observation?.tick) || !request.goals

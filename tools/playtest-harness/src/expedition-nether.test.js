@@ -367,11 +367,11 @@ test('campaign advice can redirect the portal scout from lava to ruined frames',
       assert.equal(observation.currentObjective, 'Find a surface lava pool in daylight');
       return advice;
     },
-    outcome: async (selected, result) => {
+    accepted: async selected => {
       assert.equal(selected, advice);
-      assert.equal(result, 'route-priority-changed');
       changed = true;
     },
+    outcome: async () => assert.fail('A changed priority is not evidence of a portal site'),
   };
   const action = async (name, args) => {
     if (name === 'observe') return player;
@@ -393,6 +393,37 @@ test('campaign advice can redirect the portal scout from lava to ruined frames',
   };
   await assert.rejects(prepareNetherPortal(action, () => assert.fail('Already carrying ignition'), { bed: [40, 64, 0] },
     { preferNaturalCasting: true, companionUuid: 'original', portalCoach }), error => error === ruinsSurvey);
+});
+
+test('portal advice earns credit only after surveying a usable ruin for the new route', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 5000, gameTime: 1000,
+    dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 4.5 } };
+  const advice = { id: 'ruin', goal: 'search-ruins' };
+  const site = portalCells('x').map(cell => ({ ...cell, y: cell.y + 64 }));
+  const events = [];
+  let surveyed = false;
+  const portalCoach = {
+    shouldConsider: () => true,
+    consider: async (obs, offered) => {
+      assert.equal(obs.scope, 'portal-scout');
+      assert.ok(offered['search-ruins']);
+      return advice;
+    },
+    accepted: async () => events.push(['accepted', surveyed]),
+    outcome: async (choice, result, evidence) => events.push([choice.id, result, evidence.site, surveyed]),
+  };
+  const route = await prepareNetherPortal(async name => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:flint_and_steel', count: 1 }] };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', pos: [1, 64, 4], distance: 1, health: 16 }] };
+    if (name === 'get_blocks') {
+      surveyed = true;
+      return { cells: site };
+    }
+    assert.fail(name);
+  }, () => assert.fail('Already carrying ignition'), undefined, { companionUuid: 'original', portalCoach });
+  assert.deepEqual(events, [['accepted', false], ['ruin', 'route-target-verified', route.frame.landing, true]]);
 });
 
 test('a food detour earns a spare portion when the scout has only two', async () => {
@@ -769,7 +800,7 @@ test('a well-fed portal scout packs a meal for Mushroom before leaving dry groun
   assert.ok(packed);
 });
 
-test('an injured Mushroom gets food from the trail before portal scouting resumes', async () => {
+test('portal scouting regroups and feeds the original injured dog after an unconfirmed feeding', async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const player = { inWorld: true, onGround: true, health: 20, dimension: OVERWORLD,
     position: { x: 0.5, y: 0, z: 4.5 }, threats: [] };
@@ -780,6 +811,8 @@ test('an injured Mushroom gets food from the trail before portal scouting resume
   let carryingFood = false;
   let aimed = false;
   let autoEat = true;
+  let feedAttempts = 0;
+  let regrouped = false;
   const action = async (name, args) => {
     switch (name) {
       case 'observe': return { ...player, crosshair: aimed ? { id: dog.id } : undefined };
@@ -802,10 +835,17 @@ test('an injured Mushroom gets food from the trail before portal scouting resume
         assert.equal(args.entityId, dog.id);
         assert.ok(carryingFood);
         carryingFood = false;
+        if (++feedAttempts === 1) return { success: false };
+        assert.ok(regrouped);
         dog.health = 12;
         return { success: true };
       case 'get_blocks':
-        assert.equal(dog.health, 12);
+        if (dog.health === 8) {
+          assert.equal(feedAttempts, 1);
+          assert.deepEqual(args.size, [23, 15, 23]);
+          regrouped = true;
+          return null;
+        }
         return { cells: portalCells('x') };
       default: assert.fail(name);
     }
@@ -814,6 +854,8 @@ test('an injured Mushroom gets food from the trail before portal scouting resume
     undefined, { companionUuid: dog.uuid });
   assert.equal(result.lighter, lighter.id);
   assert.equal(autoEat, true);
+  assert.equal(feedAttempts, 2);
+  assert.equal(dog.health, 12);
 });
 
 test('portal scouting takes a different leg after doubling back for Mushroom', async () => {

@@ -64,3 +64,41 @@ test('the persistent supervisor can request a fourth review while the portal tri
   await persistent.consider({ tick: 3010, review: '' });
   assert.equal(persistent.shouldConsider(3100, 'another blocked step'), false);
 });
+
+test('one campaign adviser discards an answer delivered to a different task boundary', async t => {
+  const { campaignCoach } = await import('./expedition-coach.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'mushroom-coach-scope-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const coach = await campaignCoach(report, () => assert.fail('An old task should not be applied'), {
+    ask: async () => ({ goal: 'gather-food', reason: 'Food is low.', provider: 'test' }),
+  });
+  await coach.consider({ scope: 'fleet-jobs', tick: 100, review: 'food is low' });
+  await setImmediate();
+  assert.equal(await coach.consider({ scope: 'portal-scout', tick: 105 }), undefined);
+  const log = (await readFile(join(report, 'campaign-coach-decisions.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(log.map(event => event.event), ['requested', 'outcome']);
+  assert.equal(log[1].result, 'expired');
+});
+
+test('the Rules opt-out discards pending advice even if the operator resumes before it arrives', async t => {
+  const { campaignCoach } = await import('./expedition-coach.mjs');
+  const { writeFile, unlink } = require('node:fs/promises');
+  const report = await mkdtemp(join(tmpdir(), 'mushroom-coach-rules-only-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const marker = join(report, 'fleet-rules-only');
+  let resolve;
+  const answer = new Promise(done => { resolve = done; });
+  const coach = await campaignCoach(report, () => assert.fail('An answer from before the opt-out must not execute'), {
+    ask: () => answer, rulesOnlyMarker: 'fleet-rules-only',
+  });
+  await coach.consider({ tick: 50, scope: 'portal-scout', review: 'stationary' });
+  await writeFile(marker, '');
+  assert.equal(await coach.isEnabled(), false);
+  await unlink(marker);
+  assert.equal(await coach.isEnabled(), true);
+  resolve({ goal: 'search-ruins', reason: 'The lava search stalled.' });
+  await setImmediate();
+  assert.equal(await coach.consider({ tick: 80, scope: 'portal-scout' }), undefined);
+  const log = (await readFile(join(report, 'campaign-coach-decisions.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(log.at(-1).result, 'rules-only');
+});

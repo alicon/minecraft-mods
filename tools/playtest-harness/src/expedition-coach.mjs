@@ -10,7 +10,7 @@ const execute = promisify(execFile);
 const adapter = fileURLToPath(new URL('../../mushroom-qa/providers.py', import.meta.url));
 const maximumReviews = 3;
 const retryAfterTicks = 1_200;
-const goals = {
+export const portalScoutGoals = {
   'prepare-bed': 'Get a portable bed using carried supplies or observed reachable sheep. Sleep when it is safe.',
   'gather-food': 'Pause portal scouting to look for food for the player and Mushroom.',
   'search-lava': 'Prioritize a surface lava pool and a dry place to cast a portal.',
@@ -20,7 +20,7 @@ const goals = {
 
 const emit = (action, fields) => console.log(JSON.stringify({ at: new Date().toISOString(), action, ...fields }));
 
-export function parseCampaignAdvice(answer, offeredGoals = goals) {
+export function parseCampaignAdvice(answer, offeredGoals = portalScoutGoals) {
   const result = JSON.parse(answer);
   if (!result || Array.isArray(result) || !Object.hasOwn(offeredGoals, result.goal)
       || typeof result.reason !== 'string' || !result.reason.trim() || result.reason.length > 220
@@ -72,7 +72,7 @@ async function capture(report, id) {
   }
 }
 
-export async function askCampaignAdviser(report, id, observation, offeredGoals = goals, { captureView = true } = {}) {
+export async function askCampaignAdviser(report, id, observation, offeredGoals = portalScoutGoals, { captureView = true } = {}) {
   const started = performance.now();
   const image = captureView ? await capture(report, id) : undefined;
   const { operatorPriority, ...evidence } = observation;
@@ -100,8 +100,8 @@ export async function askCampaignAdviser(report, id, observation, offeredGoals =
 }
 
 export async function campaignCoach(report, narrate, {
-  ask = askCampaignAdviser, offeredGoals = goals, recordsName = 'campaign-coach-decisions.jsonl',
-  reviewLimit = maximumReviews,
+  ask = askCampaignAdviser, offeredGoals = portalScoutGoals, recordsName = 'campaign-coach-decisions.jsonl',
+  reviewLimit = maximumReviews, rulesOnlyMarker,
 } = {}) {
   const records = join(report, recordsName);
   const prior = await readFile(records, 'utf8').catch(error => {
@@ -112,6 +112,8 @@ export async function campaignCoach(report, narrate, {
   let nextTick = 0;
   let request;
   let ready;
+  let generation = 0;
+  let wasDisabled = false;
   const log = async (event, fields) => {
     const line = { at: new Date().toISOString(), event, ...fields };
     const file = await open(records, 'a', 0o600);
@@ -123,17 +125,36 @@ export async function campaignCoach(report, narrate, {
     emit(`campaign_coach_${event}`, fields);
   };
 
+  const isEnabled = async () => {
+    if (!rulesOnlyMarker) return true;
+    const disabled = await stat(join(report, rulesOnlyMarker)).then(() => true).catch(error => {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    });
+    if (disabled && !wasDisabled) generation++;
+    wasDisabled = disabled;
+    return !disabled;
+  };
+
   return {
+    isEnabled,
     get ready() { return Boolean(ready); },
     shouldConsider(tick, review) {
       return Boolean(ready || (review && !request && requested < reviewLimit && tick >= nextTick));
     },
     async consider(observation, availableGoals = offeredGoals) {
+      const enabled = await isEnabled();
+      if (ready && (!enabled || ready.generation !== generation)) {
+        await log('outcome', { id: ready.id, goal: ready.goal, result: 'rules-only' });
+        ready = undefined;
+      }
+      if (!enabled) return;
       if (ready) {
         const delivered = ready;
         ready = undefined;
         if (observation.tick - delivered.observedTick > 1_600
-            || delivered.observedDimension && observation.dimension !== delivered.observedDimension) {
+            || delivered.observedDimension && observation.dimension !== delivered.observedDimension
+            || delivered.observedScope !== observation.scope) {
           await log('outcome', { id: delivered.id, goal: delivered.goal, result: 'expired' });
           return;
         }
@@ -145,10 +166,11 @@ export async function campaignCoach(report, narrate, {
       nextTick = observation.tick + retryAfterTicks;
       requested++;
       const id = randomUUID().slice(0, 8);
+      const startedGeneration = generation;
       await log('requested', { id, tick: observation.tick, trigger: observation.review });
       request = ask(report, id, observation, availableGoals).then(result => {
         ready = { ...result, id, trigger: observation.review, observedTick: observation.tick,
-          observedDimension: observation.dimension };
+          observedDimension: observation.dimension, observedScope: observation.scope, generation: startedGeneration };
       }).catch(async () => {
         await log('unavailable', { id, trigger: observation.review }).catch(() => {});
       }).finally(() => { request = undefined; });
