@@ -4,6 +4,7 @@ import { ensurePlanks, hold, hunt, matchWoolWithDye, openNearbyExpeditionTable, 
   regroupExpeditionCompanion, retreatFromNearbyMob, stepOut, visible, waitForForagingCompanion, woolColor } from './expedition-home.mjs';
 import { dryWaypoint, hasDrySupport } from './expedition-navigation.mjs';
 import { shelterExitBeside } from './expedition-shelter.mjs';
+import { recoverWorkbench } from './expedition-workbench.mjs';
 
 const HARNESS = 'mushroom_yorkie:yorkie_harness';
 const VEST = 'mushroom_yorkie:padded_vest';
@@ -113,22 +114,22 @@ export async function openExpeditionTable(action, craft, { allowPlacement = true
   return true;
 }
 
-export async function packFieldBed(action, craft, camp, uuid) {
+export async function packFieldBed(action, craft, camp, uuid, { useCarriedTable = false } = {}) {
   let supplies = await action('get_inventory');
   if (supplies.slots.some(stack => /^minecraft:\w+_bed$/.test(stack.id))) return;
   if (!supplies.slots.some(stack => stack.id.endsWith('_log'))
       && supplies.slots.filter(stack => stack.id.endsWith('_planks')).reduce((total, stack) => total + stack.count, 0) < 3) return;
   const nearCamp = pos => Math.hypot(...pos.map((coordinate, axis) => coordinate - camp.bed[axis])) <= 8;
-  const safeAtCamp = async () => {
+  const safeToGather = async () => {
     const player = await action('observe');
     if (!player?.inWorld || player.dead || player.dimension !== 'minecraft:overworld' || !player.onGround
-        || player.inWater || player.health < 16 || player.food < 16
+        || player.inWater || player.onFire || player.health < 16 || player.food < 16
         || !Number.isFinite(player.timeOfDay) || player.timeOfDay >= 9_800
         || !nearCamp(feet(player)) || player.threats?.some(threat => threat.distance <= 10)) return false;
     const nearby = await action('get_entities', { type: DOG, radius: 10 });
     return nearby?.entities.some(entity => entity.uuid === uuid && entity.health >= 9 && entity.distance <= 6);
   };
-  if (!await safeAtCamp()) return;
+  if (!await safeToGather()) return;
   let color = woolColor(supplies) ?? await matchWoolWithDye(action, craft, supplies);
   const tried = new Set();
   for (let attempt = 0; !color && attempt < 3; attempt++) {
@@ -136,18 +137,28 @@ export async function packFieldBed(action, craft, camp, uuid) {
     const target = sheep?.entities.find(entity => entity.distance <= 5 && !tried.has(entity.id) && nearCamp(entity.pos));
     if (!target) break;
     tried.add(target.id);
-    await hunt(action, target, item => WOOL.test(item) || item === 'minecraft:mutton', safeAtCamp);
-    if (!await safeAtCamp()) return;
+    await hunt(action, target, item => WOOL.test(item) || item === 'minecraft:mutton', safeToGather);
+    if (!await safeToGather()) return;
     supplies = await action('get_inventory');
     color = woolColor(supplies) ?? await matchWoolWithDye(action, craft, supplies);
   }
-  if (!color || !await ensurePlanks(action, craft, 3, undefined, { camp: camp.bed }) || !await safeAtCamp()
-      || !await openExpeditionTable(action, craft, { allowPlacement: false })) return;
+  if (!color || !await ensurePlanks(action, craft, 3, undefined, { camp: camp.bed }) || !await safeToGather()) return;
   const bed = `minecraft:${color}_bed`;
+  let placedTable;
+  if (!await openNearbyExpeditionTable(action)) {
+    if (!useCarriedTable || !count(await action('get_inventory'), TABLE)) return;
+    placedTable = await placeBeside(action, TABLE, { required: false });
+    if (!placedTable) return;
+    if ((await action('interact_block', { pos: placedTable }))?.screenOpened !== 'CraftingScreen') {
+      await recoverWorkbench(action, placedTable);
+      return;
+    }
+  }
   try {
     await craft(bed, 1);
   } finally {
     await action('stop', { closeScreen: true });
+    if (placedTable) await recoverWorkbench(action, placedTable);
   }
   assert.ok(count(await action('get_inventory'), bed), 'The crafted field bed did not reach the inventory');
   return bed;

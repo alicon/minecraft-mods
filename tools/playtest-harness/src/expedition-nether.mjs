@@ -5,7 +5,7 @@ import { breakVisible, companionWaterAtFeet, cutScoutingFoothold, descendExpedit
   joinCompanionOnForagingFooting, mineVisible, recoverUnderCover, recycleGravelForFlint, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, shelterUnderRangedFire, sleepOnOverworldRoute, stepOut, usablePortalPickaxe,
   waitForDaylightRecovery, waitForForagingCompanion } from './expedition-home.mjs';
-import { askCompanionToStay, prepareShelteredCampMat, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
+import { askCompanionToStay, packFieldBed, prepareShelteredCampMat, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
 import { enterShelter, leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
 import { castPortalOnDryBank, hasPortalCastingSupplies } from './expedition-portal-cast.mjs';
 import { findPortalCastingSite, refreshCastingIntakes } from './expedition-portal-site.mjs';
@@ -232,6 +232,7 @@ export async function prepareNetherPortal(action, craft, camp, {
   const surveyedLedges = new Set();
   const skippedRuins = [];
   let nextSleepCheck = 0;
+  let nextBedCheck = 0;
   let nextProvisionsCheck = 0;
   let nextCastingSurvey = 0;
   let nextLavaScout = 0;
@@ -455,6 +456,14 @@ export async function prepareNetherPortal(action, craft, camp, {
       }
     }
     const stock = await action('get_inventory');
+    if (camp?.bed && !ruinOnly && dog && player.dimension === OVERWORLD && player.timeOfDay < 9_800
+        && player.gameTime >= nextBedCheck && !stock.slots.some(stack => /^minecraft:\w+_bed$/.test(stack.id))) {
+      nextBedCheck = player.gameTime + 600;
+      const bed = await packFieldBed(action, craft, { bed: here }, companionUuid, { useCarriedTable: true });
+      if (bed) console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_packed_bed',
+        bed, dog: companionUuid, from: here }));
+      continue;
+    }
     if (dog && !parkedScout && !dogMealCount(stock) && player.gameTime >= nextProvisionsCheck
         && player.onGround && !player.inWater && player.timeOfDay < 10_500 && player.health >= 14
         && !player.threats?.some(threat => threat.distance <= 12)) {

@@ -354,6 +354,77 @@ test('the natural casting retry looks for a lava pool before distant ruined fram
     { preferNaturalCasting: true }), error => error === noticedLava);
 });
 
+test('a restored portal scout packs a bed and recovers its workbench away from camp', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const startedLavaSearch = new Error('Reached the lava scout with a bed');
+  const table = 'minecraft:crafting_table';
+  const bed = 'minecraft:white_bed';
+  const spot = [2, 64, 0];
+  const slots = [
+    { id: 'minecraft:water_bucket', count: 1 },
+    { id: 'minecraft:flint_and_steel', count: 1 },
+    { id: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250, damage: 0 },
+    { id: table, count: 1, slot: 3 },
+    { id: 'minecraft:white_wool', count: 3 },
+    { id: 'minecraft:oak_planks', count: 3 },
+    { id: 'minecraft:cooked_mutton', count: 2 },
+  ];
+  let placed = false;
+  let open = false;
+  let crafts = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 18,
+        timeOfDay: 5000, gameTime: 1000, dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 0.5 },
+        crosshair: placed ? { pos: spot, block: table } : undefined };
+      case 'get_inventory': return { slots };
+      case 'get_entities': return { entities: [{ uuid: 'original', pos: [1, 64, 0], distance: 1, health: 16 }] };
+      case 'get_blocks': return { cells: [{ x: 2, y: 63, z: 0, b: 'minecraft:stone' },
+        ...(placed ? [{ x: 2, y: 64, z: 0, b: table }] : [])] };
+      case 'select_slot':
+        assert.equal(args.slot, 3);
+        return { mainHand: { id: table } };
+      case 'place_block':
+        assert.deepEqual(args.pos, spot);
+        slots.splice(slots.findIndex(stack => stack.id === table), 1);
+        placed = true;
+        return { placed: true, blockAtPos: table };
+      case 'look': return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, spot);
+        assert.ok(placed);
+        open = true;
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop':
+        assert.ok(args.closeScreen);
+        open = false;
+        return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, spot);
+        assert.ok(!open);
+        placed = false;
+        slots.push({ id: table, count: 1, slot: 3 });
+        return { broken: true };
+      case 'scan_blocks':
+        assert.deepEqual(args.blocks, ['minecraft:lava']);
+        assert.ok(slots.some(stack => stack.id === bed), 'The scout left without a field bed');
+        assert.ok(slots.some(stack => stack.id === table), 'The portable workbench was left behind');
+        assert.equal(crafts, 1);
+        throw startedLavaSearch;
+      default: assert.fail(name);
+    }
+  };
+  const craft = async (item, count) => {
+    assert.equal(item, bed);
+    assert.equal(count, 1);
+    assert.ok(open);
+    crafts++;
+    slots.push({ id: bed, count });
+  };
+  await assert.rejects(prepareNetherPortal(action, craft, { bed: [40, 64, 0] },
+    { preferNaturalCasting: true, companionUuid: 'original' }), error => error === startedLavaSearch);
+});
+
 test('a night start without a bed looks for cover before spending the daylight scout budget', async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const checkingCover = new Error('Surveying cover for the night');
