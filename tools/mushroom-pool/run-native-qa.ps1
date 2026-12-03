@@ -26,6 +26,19 @@ $env:MUSHROOM_EXPEDITION_SEED = $Seed
 $env:MUSHROOM_EXPEDITION_SPAWN_RADIUS = '0'
 $env:MUSHROOM_EXPEDITION_BRIDGE_PORT = "$Port"
 $env:MUSHROOM_EXPEDITION_POLICY = $Policy
+if ($Policy -eq 'fleet-hybrid') {
+    $sharedGradleHome = if ($env:GRADLE_USER_HOME) { $env:GRADLE_USER_HOME } else { Join-Path $env:USERPROFILE '.gradle' }
+    $workerGradleHome = Join-Path $work '.gradle-fleet'
+    # Loom rewrites its generated mappings. Seed only the wrapper and dependency downloads.
+    foreach ($cache in @('wrapper\dists', 'caches\modules-2')) {
+        $source = Join-Path $sharedGradleHome $cache
+        if (!(Test-Path -LiteralPath $source -PathType Container)) { continue }
+        $target = Join-Path $workerGradleHome $cache
+        & robocopy.exe $source $target /E /XJ /R:1 /W:1 /XF '*.lock' '*.lck' /NJH /NJS /NFL /NDL /NP | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "Could not seed disposable Gradle cache $cache" }
+    }
+    $env:GRADLE_USER_HOME = $workerGradleHome
+}
 $jevKey = $null
 if ($Policy -eq 'jev') {
     $jevKey = $env:OPENROUTER_API_KEY
