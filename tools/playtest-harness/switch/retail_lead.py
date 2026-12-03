@@ -10,7 +10,7 @@ from retail_host import HostScreenTimeout
 
 
 LEAD_HUD = re.compile(
-    r'\b(?:[QOD]A|ON)\s+((?:LEA[DO]|POST|KNOT) 1[1-5]|PATH 14|DONE 16|RETURN 17)'
+    r'\b(?:[QOD]A|ON)\s+((?:LEA[DO]|[PF]OST|KNOT) 1[1-5]|[PF]ATH 14|DONE 16|RETURN 17)'
     r'\s+(\d{2,3})\s+(\d{2,3})\s+(\d{1,3})\s+([01])\b',
     re.I,
 )
@@ -39,7 +39,10 @@ def lead_view(screen):
     yaw, pitch, distance, on_target = map(int, details)
     if not (20 <= yaw <= 380 and 20 <= pitch <= 380):
         return None
-    target = {'POST': 'post', 'KNOT': 'knot', 'PATH': 'path'}.get(state.split()[0].upper(), 'dog')
+    label = state.split()[0].upper()
+    if label.startswith('F'):
+        label = 'P' + label[1:]
+    target = {'POST': 'post', 'KNOT': 'knot', 'PATH': 'path'}.get(label, 'dog')
     return LeadView(int(state[-2:]), yaw - 200, pitch - 200, distance, bool(on_target), target)
 
 

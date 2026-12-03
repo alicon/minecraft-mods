@@ -178,6 +178,8 @@ class RetailPairTests(unittest.TestCase):
         self.assertEqual(lead_view('OA LEAO 11 116 313 302 0'), LeadView(11, -84, 113, 302, False))
         self.assertEqual(lead_view('ON LEAD 11 254 224 90 0'), LeadView(11, 54, 24, 90, False))
         self.assertEqual(lead_view('QA KNOT 13 201 203 180 1'), LeadView(13, 1, 3, 180, True, 'knot'))
+        self.assertEqual(lead_view('On FOST 12 200 167 660 0'), LeadView(12, 0, -33, 660, False, 'post'))
+        self.assertEqual(lead_view('QA FATH 14 205 191 850 0'), LeadView(14, 5, -9, 850, False, 'path'))
 
     def test_windows_mouse_uses_bounded_single_axis_pulses(self):
         self.assertEqual(mouse_correction(-57, 23, False), (-71, 0))
