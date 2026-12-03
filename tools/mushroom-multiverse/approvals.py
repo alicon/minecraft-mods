@@ -14,6 +14,10 @@ def table(db):
         id TEXT PRIMARY KEY, agent TEXT NOT NULL, action TEXT NOT NULL, scope TEXT NOT NULL,
         boundary TEXT NOT NULL, reason TEXT NOT NULL, created TEXT NOT NULL, expires TEXT NOT NULL,
         state TEXT NOT NULL DEFAULT 'pending', decided TEXT, decided_by TEXT)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS approval_execution (
+        id TEXT PRIMARY KEY REFERENCES approvals(id), status TEXT NOT NULL, updated TEXT NOT NULL,
+        summary TEXT NOT NULL
+    )""")
 
 
 def clock():
@@ -28,6 +32,9 @@ def get(db, key):
     item = dict(row)
     if item['state'] in ('pending', 'approved') and item['expires'] <= clock().isoformat():
         item['state'] = 'expired'
+    outcome = db.execute('SELECT status,updated,summary FROM approval_execution WHERE id=?', (key,)).fetchone()
+    if outcome:
+        item['execution'] = dict(outcome)
     return item
 
 
@@ -47,13 +54,24 @@ def submit(db, data):
     return item
 
 
-def listing(db):
+def listing(db, home=None):
     table(db)
     rows = db.execute("""SELECT id FROM approvals WHERE state='pending' AND expires>? ORDER BY created
         """, (clock().isoformat(),)).fetchall()
     recent = db.execute("""SELECT id FROM approvals WHERE state!='pending' OR expires<=?
         ORDER BY coalesce(decided,expires) DESC LIMIT 50""", (clock().isoformat(),)).fetchall()
-    return {'items': [get(db, row[0]) for row in rows + recent]}
+    items = [get(db, row[0]) for row in rows + recent]
+    if home:
+        for item in items:
+            if item['state'] == 'approved' and item['boundary'] == mission.BUDGET_BOUNDARY:
+                try:
+                    scope = json.loads(item['scope'])
+                    available = mission.budget_scope(home, scope['job_id'], scope['max_attempts']) == scope
+                except (KeyError, ValueError, TypeError):
+                    available = False
+                if not available:
+                    item['execution'] = {'status': 'unavailable', 'summary': 'The job or attempt limit changed.'}
+    return {'items': items}
 
 
 def decide(db, data, operator):
@@ -84,6 +102,18 @@ def claim(db, request):
     changed = db.execute("""UPDATE approvals SET state='claimed'
         WHERE id=? AND state='approved' AND expires>?""", (key, clock().isoformat())).rowcount
     return {'acquired': changed == 1, 'request': get(db, key)}
+
+
+def record_execution(db, key, status, summary):
+    """Trusted workers publish the action outcome while preserving the owner decision."""
+    if status not in ('running', 'executed', 'blocked') or not isinstance(summary, str) or not 0 < len(summary) <= 350:
+        raise ValueError('Supply a bounded execution outcome.')
+    if get(db, key)['state'] != 'claimed':
+        raise ValueError('The executor must claim the approval first.')
+    db.execute("""INSERT INTO approval_execution VALUES (?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET status=excluded.status, updated=excluded.updated, summary=excluded.summary
+        WHERE approval_execution.status='running'""", (key, status, clock().isoformat(), summary))
+    return get(db, key)['execution']
 
 
 def request_budget(db, home, data):
@@ -127,6 +157,9 @@ def execute_approved_budgets(home, now):
             with db:
                 authorized = claim(db, request)['acquired']
             if authorized:
-                mission.apply_budget(home, scope, request['id'], now)
+                applied = mission.apply_budget(home, scope, request['id'], now) == 'applied'
+                with db:
+                    record_execution(db, request['id'], 'executed' if applied else 'blocked',
+                                     'The new attempt limit is in effect.' if applied else 'The job or attempt limit changed.')
     finally:
         db.close()

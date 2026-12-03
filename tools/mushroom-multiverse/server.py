@@ -1,5 +1,6 @@
 import approvals
 import mission
+import qa_team
 import argparse
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,7 +19,7 @@ from control import ControlError, enqueue, status as control_status
 from incident_queue import incident_queue
 from qa_reports import agent_credit, report_bug, report_fix
 from scenarios import assign_scenario, scenario_assignments, scenario_catalog
-from timeline_data import PLATFORMS, timeline_window
+from timeline_data import PLATFORMS, SAMPLE_TTL, timeline_window
 
 WEB = SOURCE/"web"
 TOKEN = ROOT/"lan-token"
@@ -47,6 +48,55 @@ def overview(db):
             featured.append(decode(row))
     return {"counts":count,"last_sync":meta.get("last_sync"),"warnings":json.loads(meta.get("warnings","[]")),
             "lanes":lanes,"open_questions":queue,"featured":featured,"bugs":bug_counts(db)}
+
+
+def live_lanes(db):
+    recent = timeline_window(db, minutes=15)
+    control = control_status(QA_HOME)
+    supervised = {lane['platform']: lane for runner in control['runners'] for lane in runner['lanes']}
+    observed_states = {
+        'active': 'running', 'in_game': 'running', 'stationary': 'running', 'assisted': 'running',
+        'attention': 'stalled', 'overdue': 'stalled', 'no_progress': 'stalled', 'blocked': 'errors',
+        'starting': 'starting', 'held': 'stopped',
+    }
+    result = []
+    for lane in recent['lanes']:
+        platform = lane['platform']
+        current = supervised.get('Windows · Bedrock server' if platform == 'Bedrock server' else platform, {})
+        counts = dict.fromkeys(('running', 'stalled', 'errors', 'stopped', 'starting'), 0)
+        for run in lane['runs']:
+            if key := observed_states.get(run['state']):
+                counts[key] += 1
+        fresh = bool(lane['observed'] and recent['now'] - lane['observed'] <= SAMPLE_TTL)
+        state = current.get('state')
+        supervision = lane.get('supervision', {})
+        reported = supervision.get('active') or 0
+        starting = supervision.get('starting') or 0
+        if not lane['runs'] and not (reported or starting):
+            if state in ('running', 'playing'):
+                counts['running'] = 1
+            elif state in ('blocked', 'failed', 'error'):
+                counts['errors'] = 1
+            elif state in ('paused', 'held', 'stopped'):
+                counts['stopped'] = 1
+            elif state == 'starting':
+                counts['starting'] = 1
+        summary = current.get('scenario') or current.get('reason')
+        if (not fresh or not lane['runs']) and (reported or starting):
+            detail = ' · '.join(f'{count} {label}' for count, label in ((reported, 'active'), (starting, 'starting')) if count)
+            label = f'{detail} reported · telemetry delayed'
+        elif counts['running']:
+            label = 'Running'
+        elif counts['stalled']:
+            label = 'Likely stalled'
+        elif counts['errors']:
+            label = 'Blocked' if state == 'blocked' else 'Needs attention'
+        elif counts['starting']:
+            label = 'Starting'
+        else:
+            label = current.get('status_label') or ('Idle' if fresh else 'Awaiting telemetry')
+        result.append({'platform': platform, 'label': label, 'summary': summary, 'counts': counts})
+    return {'lanes': result}
 
 class AuditHTTP(BaseHTTPRequestHandler):
     server_version = "MushroomMultiverse"
@@ -128,13 +178,23 @@ class AuditHTTP(BaseHTTPRequestHandler):
             else:
                 self.json(dict(result, can_manage=self.server.cloudflare is not None))
             return
+        if route == 'api/qa/scenario-browser':
+            self.json(dict(qa_team.scenario_browser(QA_HOME, scenario_catalog()), can_manage=self.server.cloudflare is not None))
+            return
+        if route in ('api/qa/agent-browser', 'api/qa/live-lanes'):
+            with connect() as db:
+                manage = self.server.cloudflare is not None
+                result = (live_lanes(db) if route.endswith('live-lanes') else
+                          qa_team.agent_browser(QA_HOME, manage, incidents=incident_queue(db)['items']))
+            self.json(dict(result, can_manage=manage))
+            return
         fields = {key:values[0] for key,values in query.items()}
         with connect() as db:
             if route == "api/approvals":
                 if self.server.cloudflare is None:
                     self.json({"error":"Sign in as the Multiverse owner."}, 403)
                     return
-                result = approvals.listing(db)
+                result = approvals.listing(db, QA_HOME)
             elif route == "api/overview":
                 result = overview(db)
             elif route in {"api/qa/credit", "api/qa/scenarios", "api/qa/assignments"}:
@@ -202,7 +262,8 @@ class AuditHTTP(BaseHTTPRequestHandler):
                 return
             self.json(result)
             return
-        if route in {"api/control/actions", "api/control/jobs", "api/control/job-action"}:
+        if route in {"api/control/actions", "api/control/jobs", "api/control/job-action",
+                     "api/control/scenario-idea", "api/control/agent-guidance"}:
             self.control_action(route)
             return
         if route in {"api/qa/bugs", "api/qa/fixes", "api/qa/assignments"}:
@@ -266,6 +327,10 @@ class AuditHTTP(BaseHTTPRequestHandler):
                 result = mission.submit(QA_HOME, data, 'operator-web')
             elif route == "api/control/job-action":
                 result = mission.edit(QA_HOME, data)
+            elif route == 'api/control/scenario-idea':
+                result = qa_team.submit_idea(QA_HOME, data, 'operator-web')
+            elif route == 'api/control/agent-guidance':
+                result = qa_team.steer(QA_HOME, data, 'operator-web')
             else:
                 result = enqueue(QA_HOME, data, 'web')
         except ControlError as error:

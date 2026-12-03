@@ -89,6 +89,21 @@ in a disposable world. Agents can stage unadapted plans themselves and use
 `report_bug` with the resulting evidence. Keep active campaign saves in their
 current world when picking up assigned work.
 
+### Scenario and agent browsers
+
+| MCP tool | HTTP | Fields |
+| --- | --- | --- |
+| `browse_qa_scenarios` | `GET /api/qa/scenario-browser` | None |
+| `propose_qa_scenario` | `POST /api/control/scenario-idea` | `id`, `title`, `goal`, `capability`, `assertion`, `reference` |
+| `browse_qa_agents` | `GET /api/qa/agent-browser` | None |
+| `guide_qa_agent` | `POST /api/control/agent-guidance` | `id`, `agent`, `prompt`, `duration_seconds` |
+
+Use the signed-in owner origin with `X-Multiverse: control` and a JSON body for HTTP writes.
+Local MCP writes require `MUSHROOM_MULTIVERSE_CONTROL=1`. Reuse the same ID and payload for retries.
+`reference` is an HTTPS source URL or an empty string. An idea remains a proposal until a fixture and runner are reviewed.
+Guidance lasts 60 seconds to 24 hours and applies to roles marked `steerable`. It focuses the next eligible research or review.
+The agent browser reports the harness and explicit model and effort settings. A missing model or effort means the provider chooses it.
+
 ## Runner control
 
 `GET /api/control` returns the versioned runner inventory, capacity, and the last 20 requests. `POST /api/control/actions` accepts `request_id`, `target`, and `action` and returns a queued receipt. Use a fresh request ID for a new action and reuse it when retrying the same request. The coordinator applies one pending action per runner. A browser POST requires the existing owner-only Cloudflare Access identity, the same-origin browser `Origin`, `X-Multiverse: control`, and a JSON body. The private LAN link can read the inventory.

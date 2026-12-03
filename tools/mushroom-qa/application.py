@@ -26,6 +26,7 @@ PHASES = {
     'switch_comparison': 'lane_trial.py',
     'windows_feeding': 'windows_feeding.py',
     'java_daycare': 'java_daycare.py',
+    'scenario_scout': 'scenario_scout.py',
 }
 INTERVAL = 30
 
@@ -102,7 +103,7 @@ class Application:
                         continue
                     if phase not in ('coordinator', 'agent') and not (self.meta / module).is_file():
                         continue
-                    self.due[phase] = now + INTERVAL
+                    self.due[phase] = now + (300 if phase == 'scenario_scout' else INTERVAL)
                     try:
                         self.children[phase] = self.spawn(
                             [sys.executable, '-B', str(self.meta / module), '--qa-home', str(self.home)],

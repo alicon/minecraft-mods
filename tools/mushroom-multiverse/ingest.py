@@ -533,13 +533,15 @@ def import_background_scenario_reports(db):
         if not isinstance(result, dict) or result.get("platform") != lane or result.get("run") != path.parent.name:
             continue
         assignment = assignment_reference(db, result.get("assignment_id"), lane)
-        if not assignment or result.get("status") not in {"passed", "failed", "blocked"}:
+        if result.get("status") not in {"passed", "failed", "blocked"}:
+            continue
+        if marked(db, str(path), "background-v1:" + modified([path])):
             continue
         at = timestamp(result.get("observed_at"), file_time(path))
         title = clean(result.get("scenario"), 180)
         put(db, identity(path.parent.name, "background-scenario"), "evidence", at, "Bedrock server", title,
             clean(result.get("reason"), 800), path.parent.name, source_for("Bedrock server"),
-            meta={**assignment, "status": result["status"], "seed": result.get("seed"),
+            meta={**assignment, "status": result["status"], "case": result.get("case"), "seed": result.get("seed"),
                   "artifact": result.get("bundle_sha256"), "input": "Simulated Bedrock players"})
 
 
@@ -549,12 +551,12 @@ def import_mac_bedrock_reports(db):
              "reopened": "Reopened disposable save", "failure": "Last verified fixture screen"}
     for path in (QA / "mac-bedrock/evidence").glob("*/mac-bedrock-result.json"):
         report = read_json(path)
-        if not isinstance(report, dict) or report.get("status") not in {"passed", "blocked"}:
+        if not isinstance(report, dict) or report.get("status") not in {"passed", "blocked", "failed"}:
             continue
         run = report.get("run")
         if run != path.parent.name or not str(run).startswith("mac-bedrock-"):
             continue
-        if marked(db, str(path), "v1:" + modified([path])):
+        if marked(db, str(path), "v2:" + modified([path])):
             continue
         at = timestamp(report.get("observed_at"), file_time(path))
         began = at
@@ -562,13 +564,20 @@ def import_mac_bedrock_reports(db):
             began = datetime.strptime(run.removeprefix("mac-bedrock-"), "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc).isoformat()
         scenario = clean(report.get("scenario"), 180)
         body = clean(f'{report["status"].capitalize()}. {report.get("reason", "")} '
-                     f'{report.get("client", "")}. Local world, keyboard and mouse.', 600)
+                     f'{report.get("client", "")}. Local world, window-targeted keyboard.', 600)
         store_quest(db, platform, run, int(datetime.fromisoformat(began).timestamp()),
                     {"kind": "side", "objective": scenario})
         put(db, identity("run", run), "run", at, platform, scenario, body, run, source_for(platform),
             meta={"status": report["status"], "started": began})
-        put(db, identity(run, "result"), "evidence", at, platform, scenario, body, run, source_for(platform))
-        for name, caption in names.items():
+        put(db, identity(run, "result"), "evidence", at, platform, scenario, body, run, source_for(platform),
+            meta={**assignment_reference(db, report.get("assignment_id"), platform),
+                  "status": report["status"], "seed": report.get("seed"),
+                  "fixture": report.get("fixture_sha256"), "input": report.get("input")})
+        screenshots = names
+        if report["status"] == "passed" and report.get("assignment_id"):
+            screenshots = {**names, "scenario-fed": "Native feeding verified in retail Minecraft",
+                           "scenario-reopened": "The same healed Mushroom verified after reopen"}
+        for name, caption in screenshots.items():
             image = path.parent / (name + ".jpg")
             if image.is_file():
                 with suppress(OSError):
@@ -810,57 +819,64 @@ def workspace_run_detail(db, traces, receipts, platform, run, source):
 
 def import_gamedir_workspaces(db, tmp_root=Path("/private/tmp")):
     for workspace in qa_workspaces(tmp_root):
-        profile = workspace / "profile"
-        if not (profile / "saves").is_dir() or profile.is_symlink():
-            continue
-        run = workspace.name
-        traces = sorted(path for path in workspace.glob("*.jsonl") if not path.is_symlink())
-        receipts = sorted(path for pattern in ("*-death.json", "*-respawn.json")
-                          for path in workspace.glob(pattern) if not path.is_symlink())
-        snaps = sorted(profile.glob("screenshots/*.png"))
-        icons = sorted(profile.glob("saves/*/icon.png"))
-        reopen = workspace / "reopen-verified.json"
-        reunion = workspace / "reunion-result.json"
-        markers = [workspace / "game.log", reopen, reunion, *traces, *receipts, *snaps, *icons]
-        stamp = "ws4:" + modified(markers)
-        if marked(db, f"workspace:{workspace}", stamp):
-            continue
-        platform = "Mac · Java"
-        source = source_for(platform)
-        cover = ""
-        for snap in snaps[:6]:
-            cover = add_image(db, snap, platform, run, source) or cover
-        for icon in icons[:6]:
-            if asset := store_image(icon):
-                put(db, identity("image", run, asset), "evidence", file_time(icon), platform,
-                    "Saved world icon", "Thumbnail from the world selection screen.", run, source, asset)
-        findings, actions = workspace_run_detail(db, traces, receipts, platform, run, source)
-        highlights = [clean(row["action"], 200) for _, row in actions[-12:]
-                      if isinstance(row.get("action"), str)]
-        body = "\n".join(highlights) or "Native Mac runClient session."
-        at = max([file_time(path) for path in (*traces, *receipts)] or [file_time(profile)])
-        key = identity("run", run)
-        existing = db.execute("SELECT meta FROM records WHERE id=?", (key,)).fetchone()
-        meta = json.loads(existing[0]) if existing else {"mode": "Assisted", "stage": "expedition"}
-        meta["workspace_findings"] = findings
-        verified = read_json(reopen)
-        if isinstance(verified, dict) and verified.get("kind") == "assisted-continuation":
-            previous_run = verified.get("source_run")
-            previous_key = identity("run", previous_run)
-            if isinstance(previous_run, str) and previous_run != run and db.execute(
-                "SELECT 1 FROM records WHERE id=? AND platform=? AND kind='run'", (previous_key, platform)
-            ).fetchone():
-                meta["resumed_from"] = previous_key
-                findings["objective"] = clean(verified.get("objective"), 180)
-                confirmed = ["Opened a verified copy of the archived world with the same player."]
-                if any(row.get("action") == "salvage_nether_crossed" for _, row in actions):
-                    confirmed.append("Returned through the existing Nether portal.")
-                result = read_json(reunion)
-                if isinstance(result, dict) and result.get("originalDog") == verified.get("original_dog"):
-                    if result.get("originalDog") and result.get("health", 0) > 0:
-                        confirmed.append("Reunited with the original living Mushroom in the Nether refuge.")
-                findings["progress"] = confirmed
-        put(db, key, "run", at, platform, run, body, run, source, cover, meta)
+        # Each workspace is an independently retryable import. Give live telemetry
+        # and owner decisions a chance to write between large workspace batches.
+        with db:
+            import_gamedir_workspace(db, workspace)
+
+
+def import_gamedir_workspace(db, workspace):
+    profile = workspace / "profile"
+    if not (profile / "saves").is_dir() or profile.is_symlink():
+        return
+    run = workspace.name
+    traces = sorted(path for path in workspace.glob("*.jsonl") if not path.is_symlink())
+    receipts = sorted(path for pattern in ("*-death.json", "*-respawn.json")
+                      for path in workspace.glob(pattern) if not path.is_symlink())
+    snaps = sorted(profile.glob("screenshots/*.png"))
+    icons = sorted(profile.glob("saves/*/icon.png"))
+    reopen = workspace / "reopen-verified.json"
+    reunion = workspace / "reunion-result.json"
+    markers = [workspace / "game.log", reopen, reunion, *traces, *receipts, *snaps, *icons]
+    stamp = "ws4:" + modified(markers)
+    if marked(db, f"workspace:{workspace}", stamp):
+        return
+    platform = "Mac · Java"
+    source = source_for(platform)
+    cover = ""
+    for snap in snaps[:6]:
+        cover = add_image(db, snap, platform, run, source) or cover
+    for icon in icons[:6]:
+        if asset := store_image(icon):
+            put(db, identity("image", run, asset), "evidence", file_time(icon), platform,
+                "Saved world icon", "Thumbnail from the world selection screen.", run, source, asset)
+    findings, actions = workspace_run_detail(db, traces, receipts, platform, run, source)
+    highlights = [clean(row["action"], 200) for _, row in actions[-12:]
+                  if isinstance(row.get("action"), str)]
+    body = "\n".join(highlights) or "Native Mac runClient session."
+    at = max([file_time(path) for path in (*traces, *receipts)] or [file_time(profile)])
+    key = identity("run", run)
+    existing = db.execute("SELECT meta FROM records WHERE id=?", (key,)).fetchone()
+    meta = json.loads(existing[0]) if existing else {"mode": "Assisted", "stage": "expedition"}
+    meta["workspace_findings"] = findings
+    verified = read_json(reopen)
+    if isinstance(verified, dict) and verified.get("kind") == "assisted-continuation":
+        previous_run = verified.get("source_run")
+        previous_key = identity("run", previous_run)
+        if isinstance(previous_run, str) and previous_run != run and db.execute(
+            "SELECT 1 FROM records WHERE id=? AND platform=? AND kind='run'", (previous_key, platform)
+        ).fetchone():
+            meta["resumed_from"] = previous_key
+            findings["objective"] = clean(verified.get("objective"), 180)
+            confirmed = ["Opened a verified copy of the archived world with the same player."]
+            if any(row.get("action") == "salvage_nether_crossed" for _, row in actions):
+                confirmed.append("Returned through the existing Nether portal.")
+            result = read_json(reunion)
+            if isinstance(result, dict) and result.get("originalDog") == verified.get("original_dog"):
+                if result.get("originalDog") and result.get("health", 0) > 0:
+                    confirmed.append("Reunited with the original living Mushroom in the Nether refuge.")
+            findings["progress"] = confirmed
+    put(db, key, "run", at, platform, run, body, run, source, cover, meta)
 
 def main():
     os.umask(0o077)

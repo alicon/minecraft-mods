@@ -36,6 +36,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_active_job_attempt ON job_attempts(job_id)
 WHERE state='running';
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_platform_attempt ON job_attempts(platform)
 WHERE state='running';
+CREATE TABLE IF NOT EXISTS qa_ideas (
+    id TEXT PRIMARY KEY, source TEXT NOT NULL, created REAL NOT NULL, proposal TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS qa_guidance (
+    id TEXT PRIMARY KEY, agent TEXT NOT NULL, source TEXT NOT NULL, created REAL NOT NULL,
+    expires REAL NOT NULL, duration INTEGER NOT NULL, prompt TEXT NOT NULL
+);
 """
 
 

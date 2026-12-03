@@ -41,6 +41,18 @@ class PermissionTests(unittest.TestCase):
             self.decide('approved')
         self.assertFalse(approvals.claim(self.db, self.request)['acquired'])
 
+    def test_execution_status_requires_claim_and_preserves_terminal_outcome(self):
+        key = self.request['id']
+        self.decide('approved')
+        with self.assertRaisesRegex(ValueError, 'claim'):
+            approvals.record_execution(self.db, key, 'executed', 'No evidence')
+        approvals.claim(self.db, self.request)
+        self.assertNotIn('execution', approvals.get(self.db, key))
+        approvals.record_execution(self.db, key, 'running', 'Native run started')
+        approvals.record_execution(self.db, key, 'executed', 'Native run verified')
+        approvals.record_execution(self.db, key, 'blocked', 'Late result')
+        self.assertEqual(approvals.get(self.db, key)['execution']['summary'], 'Native run verified')
+
     def test_expired_approval_cannot_be_claimed(self):
         self.decide('approved')
         self.db.execute("UPDATE approvals SET expires='2000'")

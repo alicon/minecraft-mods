@@ -14,14 +14,8 @@ import tempfile
 import time
 
 from supervisor import QA_HOME, read_json, write_json
-
-PROFILES = {
-    'incident': ['codex-guidance'],
-    'research': ['codex', 'carbon'],
-    'hourly': ['carbon', 'codex'],
-    'guidance': ['codex-guidance', 'carbon', 'codex'],
-    'implementation': ['codex-implementation', 'codex', 'carbon'],
-}
+from qa_team import (CARBON_MODEL, GUIDANCE_EFFORT, GUIDANCE_MODEL, IMPLEMENTATION_EFFORT,
+                     IMPLEMENTATION_MODEL, PROFILES, provider_profile)
 COOLDOWN = 900
 CODEX_APP = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
 
@@ -41,11 +35,11 @@ def commands(config, sandbox):
         return ([*argv, '-'], output, False)
 
     available = {
-        'carbon': ([agy, '--model', config.get('carbon_model', 'gemini-4-carbon-medium'), '--sandbox',
+        'carbon': ([agy, '--model', config.get('carbon_model', CARBON_MODEL), '--sandbox',
                    '--mode', 'plan', '--output-format', 'text', '--print'], None, True),
         'codex': codex_command('codex'),
-        'codex-guidance': codex_command('codex-guidance', config.get('guidance_model', 'gpt-6.2-astra'), 'high'),
-        'codex-implementation': codex_command('codex-implementation', config.get('implementation_model', 'gpt-6.2-sol'), 'low'),
+        'codex-guidance': codex_command('codex-guidance', config.get('guidance_model', GUIDANCE_MODEL), GUIDANCE_EFFORT),
+        'codex-implementation': codex_command('codex-implementation', config.get('implementation_model', IMPLEMENTATION_MODEL), IMPLEMENTATION_EFFORT),
     }
     extra = config.get('providers')
     if isinstance(extra, dict):
@@ -123,11 +117,7 @@ def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=
         state_path = home / 'providers.json'
         config = read_json(home / 'config.json')
         available = commands(config, Path(temporary))
-        preferences = config.get('profiles')
-        choices = preferences.get(kind) if isinstance(preferences, dict) else None
-        if not isinstance(choices, list):
-            choices = PROFILES[kind]
-        for name in choices:
+        for name in provider_profile(config, kind):
             if not isinstance(name, str) or name not in available:
                 continue
             with (home / f'{name}.lock').open('a') as lease:
