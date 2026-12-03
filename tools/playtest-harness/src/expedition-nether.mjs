@@ -220,6 +220,12 @@ async function approachFieldSheep(action, here, companionUuid, visited, rejected
     undefined, undefined, 24, { stayNear: { pos: dog.pos, distance: 8, avoidWaterShortcut: true } });
 }
 
+function canDoPortalFieldTask(player) {
+  return player?.inWorld && !player.dead && player.dimension === OVERWORLD && player.onGround
+    && !player.inWater && !player.onFire && !player.screen && player.health >= 14 && player.timeOfDay < 9_800
+    && !player.threats?.some(threat => threat.distance <= 12);
+}
+
 async function enterFieldBedShelter(action, site, companionUuid) {
   const inside = async () => {
     const [x, y, z] = site.door;
@@ -638,14 +644,17 @@ export async function prepareNetherPortal(action, craft, camp, {
       }
     }
     const stock = await action('get_inventory');
-    const safeForFieldAdvice = dog && player.onGround && !player.inWater && !player.onFire && !player.screen
-      && player.health >= 14 && player.timeOfDay < 9_800 && !player.threats?.some(threat => threat.distance <= 12);
+    const safeForFieldAdvice = dog && canDoPortalFieldTask(player);
     if (activeAdvice?.goal === 'gather-food' && safeForFieldAdvice) {
       const advice = activeAdvice;
       const before = dogMealCount(stock);
       const foodBefore = player.food;
       await portalCoach.accepted?.(advice, { from: here, tick: player.gameTime, food: foodBefore });
-      if (before < 3) await forageExpeditionMeal(action, { nearbyCompanion: companionUuid, minimum: 3 });
+      if (before < 3 && !await forageExpeditionMeal(action, { nearbyCompanion: companionUuid, minimum: 3 })) {
+        if (canDoPortalFieldTask(await action('observe'))) {
+          await forageExpeditionMeal(action, { companionUuid, minimum: 3, maxAttempts: 6 });
+        }
+      }
       let carried = await action('get_inventory');
       let ready = await action('observe');
       // Save one portion for Mushroom while letting a hungry scout use a spare.

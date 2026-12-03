@@ -1811,6 +1811,7 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
 
 export async function forageExpeditionMeal(action, {
   camp, toward, minimum = 1, regroup, restUntilDaylight, companionUuid, nearbyCompanion, minimumCompanionHealth = 9,
+  maxAttempts = Infinity,
 } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
@@ -1838,7 +1839,7 @@ export async function forageExpeditionMeal(action, {
     return Boolean(dogs?.entities.some(dog => dog.uuid === companionUuid && dog.health > 0
       && dog.distance <= 10 && Math.abs(dog.pos[1] - owner.position.y) <= 4));
   });
-  const attemptsAllowed = nearbyCompanion ? 3 : camp || toward ? 48 : 28;
+  const attemptsAllowed = Math.min(maxAttempts, nearbyCompanion ? 3 : camp || toward ? 48 : 28);
   for (let attempt = 0; attempt < attemptsAllowed; attempt++) {
     const inventory = await action('get_inventory');
     if (dogMealCount(inventory) >= minimum) return true;

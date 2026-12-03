@@ -426,33 +426,37 @@ test('portal advice earns credit only after surveying a usable ruin for the new 
   assert.deepEqual(events, [['accepted', false], ['ruin', 'route-target-verified', route.frame.landing, true]]);
 });
 
-for (const hunger of [17, 6]) test(`a food detour verifies supplies at ${hunger} hunger`, async () => {
+const portalFoodCases = [[17, 2, 2], [6, 2, 2], [14, 8, 0]];
+for (const [hunger, dropDistance, initialPortions] of portalFoodCases) test(`a food detour works at ${hunger} hunger and ${dropDistance} blocks`, async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const detourComplete = new Error('Measured an earned portion');
   const player = { inWorld: true, onGround: true, health: 20, food: hunger, timeOfDay: 5000,
     gameTime: 1000, dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 0.5 } };
   const advice = { id: 'test', goal: 'gather-food' };
-  let portions = 2;
+  let portions = initialPortions;
+  let collected = 0;
   const portalCoach = {
     shouldConsider: () => true,
     consider: async () => advice,
     outcome: async (selected, result, evidence) => {
       assert.equal(selected.id, advice.id);
-      assert.equal(result, hunger === 6 ? 'hunger-restored' : 'food-restocked');
-      assert.equal(portions, hunger === 6 ? 2 : 3);
-      assert.deepEqual([evidence.before, evidence.after], [2, portions]);
-      assert.equal(evidence.food, hunger === 6 ? 9 : hunger);
+      assert.equal(result, hunger <= 14 ? 'hunger-restored' : 'food-restocked');
+      assert.equal(portions, hunger <= 14 ? 2 : 3);
+      assert.deepEqual([evidence.before, evidence.after], [initialPortions, portions]);
+      assert.equal(evidence.food, hunger <= 14 ? hunger + 3 : hunger);
       throw detourComplete;
     },
   };
   const action = async (name, args) => {
     if (name === 'observe') return player;
-    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:beef', count: portions, slot: 0 }] };
+    if (name === 'get_inventory') return { slots: portions ? [{ id: 'minecraft:beef', count: portions, slot: 0 }] : [] };
     if (name === 'get_entities') return { entities: args.type
       ? [{ uuid: 'original', pos: [1, 64, 0], distance: 1, health: 11 }]
-      : [{ id: 7, item: { id: 'minecraft:beef' }, pos: [2, 64, 0], distance: 2 }] };
+      : [{ id: 7 + collected, item: { id: 'minecraft:beef' }, pos: [dropDistance, 64, 0], distance: dropDistance }] };
+    if (name === 'get_blocks') return { cells: [] };
     if (name === 'go_to') {
-      assert.equal(args.entityId, 7);
+      assert.equal(args.entityId, 7 + collected);
+      collected++;
       portions++;
       return { arrived: true };
     }
@@ -460,7 +464,7 @@ for (const hunger of [17, 6]) test(`a food detour verifies supplies at ${hunger}
     if (name === 'select_slot') return { mainHand: { id: 'minecraft:beef' } };
     if (name === 'use_item') {
       portions--;
-      player.food = 9;
+      player.food = hunger + 3;
       return { completed: true, food: player.food };
     }
     assert.fail(name);
