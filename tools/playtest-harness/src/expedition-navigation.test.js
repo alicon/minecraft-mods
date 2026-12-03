@@ -2036,7 +2036,8 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
   }
   terrain.set('0,64,0', cell(0, 64, 0, 'leaf_litter'));
   let position = { x: 0.82, y: 64, z: 0.25 };
-  const player = { inWorld: true, health: 1, onGround: true, position };
+  const player = { inWorld: true, health: 9.7, onGround: true, position };
+  let health = player.health;
   let aim;
   let centered = false;
   let covered = false;
@@ -2060,7 +2061,7 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
       case 'observe': {
         const hit = String(aim) === '0,63,0' && terrain.has('0,64,0') ? [0, 64, 0] : aim;
         const timeOfDay = covered ? [11_050, 13_000, 1_000][Math.min(coveredPolls++, 2)] : 11_000;
-        return { ...player, position, timeOfDay,
+        return { ...player, health, position, timeOfDay,
           crosshair: hit && { pos: hit, block: terrain.get(String(hit))?.b } };
       }
       case 'break_block':
@@ -2074,10 +2075,13 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
         assert.ok(centered && terrain.delete(String(args.pos)));
         if (args.pos[0] === 0 && args.pos[2] === 0 && args.pos[1] === position.y - 1) {
           position = { ...position, y: args.pos[1] };
+          // An arrow hit after the floor broke. The landing itself remains dry.
+          if (position.y === 63) health = 6.7;
         }
         return { broken: true };
       case 'place_block':
         assert.equal(position.y, 61);
+        assert.equal(health, 6.7);
         assert.deepEqual(args.pos, [0, 63, 0]);
         assert.equal(slots[selectedSlot].id, 'minecraft:cobblestone');
         terrain.set(String(args.pos), cell(...args.pos, 'cobblestone'));

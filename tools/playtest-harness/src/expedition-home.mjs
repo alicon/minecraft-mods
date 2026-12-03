@@ -3441,24 +3441,27 @@ export async function shelterUnderRangedFire(action, player, {
     const cover = upperCover ? [surfaceX, surfaceY + 1, surfaceZ] : here;
     if (!(await breakVisible(action, cover))?.broken) return false;
   }
-  const settle = landing => settleOnDryStep(action, landing, setTimeout, false, player.health);
+  // Once the floor opens, finish the verified descent even if an arrow hits mid-fall.
   for (const block of plan.dig) {
     const removed = await breakVisible(action, block);
     // The original floor is intact if the first cut was interrupted by combat.
     if (block === plan.dig[0] && !removed?.broken && removed?.reason?.startsWith('interrupted: defending against ')) return false;
-    assert.ok(removed?.broken && await settle(block),
+    assert.ok(removed?.broken && await settleOnDryStep(action, block, setTimeout, false, 0),
       'Could not reach verified footing in the emergency dugout');
   }
   await hold(action, material);
   assert.equal((await action('place_block', { pos: plan.cap }))?.blockAtPos, material,
     'Could not close the top of the emergency dugout');
   await report?.('Closed the roof of the dugout. Waiting inside for daylight.');
+  let coveredHealth;
   let safeToLeave = false;
   let sawNight = !waitThroughNight;
   for (let check = 0; check < 600; check++) {
     const hidden = await action('observe');
-    assert.ok(hidden?.inWorld && !hidden.dead && hidden.health >= player.health
+    assert.ok(hidden?.inWorld && !hidden.dead && Number.isFinite(hidden.health)
+      && (coveredHealth === undefined || hidden.health >= coveredHealth)
       && String(feet(hidden)) === String(plan.floor), 'The dugout did not keep the player safe');
+    coveredHealth ??= hidden.health;
     if (hidden.timeOfDay >= 12_000) sawNight = true;
     if (sawNight && hidden.timeOfDay < 12_000 && !hidden.threats?.some(threat =>
       threat.distance <= 16 && !isDistantDaylightSpider(hidden, threat))) {
@@ -3476,7 +3479,8 @@ export async function shelterUnderRangedFire(action, player, {
       assert.ok((await breakVisible(action, block))?.broken, 'Could not clear the emergency exit stair');
     }
     const moved = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 35 });
-    assert.ok(moved?.arrived && await settle(landing), 'Could not climb the emergency exit stair');
+    assert.ok(moved?.arrived && await settleOnDryStep(action, landing, setTimeout, false, coveredHealth),
+      'Could not climb the emergency exit stair');
   }
   return true;
 }
