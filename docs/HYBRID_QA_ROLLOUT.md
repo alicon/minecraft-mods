@@ -10,7 +10,7 @@ This matrix covers the managed Mushroom Survival QA lanes in [issue #185](https:
 | Windows retail Bedrock | Minecraft for Windows 26.65 via native keyboard and mouse | Scripted host, save and exit. A disposable content log records per-player Survival state. | Joined with the physical Switch in run `supervised-retail-lead-rejoin-20261203T065506669588Z`. Both clients emitted health, hunger, position, inventory, nearby entities and input mode. Complete both isolated movement turns and qualify safe actions for advice before enabling Hybrid. | Windows and Switch retail QA |
 | Nintendo Switch | Retail Bedrock 26.62 via SwitchNet on the dock and Pi HDMI | Scripted local inventory, movement and saves, plus native companion scenarios. | The supply escort verified feeding the original Mushroom. The Windows pair reported the Switch gamepad and player state. Finish the two-client control check and validate the Bedrock job driver. | Switch supervisor |
 | Mac Bedrock | Minecraft for Windows 1.26.6501.0 via Blockintosh on macOS, using native window input and HUD capture | Scripted local Survival, inventory and reopen. | `mac-bedrock-20261203T023111430185Z` verified movement, inventory and position after reopening. The adoption fixture subsequently blocked on its visible window or bed witness. Use the scripted fixture where it passes until the client can provide reliable per-player Survival and task observations. | Mac Bedrock supervisor |
-| Background Bedrock | Official Bedrock Dedicated Server 1.26.66.1 on Windows via WSL and simulated players | Scripted disposable add-on checks on bundle `c4cef4cb`. | `bedrock-server-20261203T075753952347Z` passed 150+ seconds of the Survival companion circuit and shut down cleanly. The server workflow covers repeatable gameplay assertions. Rendered-client input is qualified in the retail lanes. | Background Bedrock supervisor |
+| Background Bedrock | Official Bedrock Dedicated Server 1.26.66.1 on Windows via WSL and simulated players | Scripted disposable add-on checks on bundle `c4cef4cb`. | `bedrock-server-20261203T075753952347Z` passed 150+ seconds of the Survival companion circuit and shut down cleanly. The server workflow covers repeatable gameplay assertions. The retail lanes provide the rendered-client coverage. | Background Bedrock supervisor |
 
 ## Matched Mac Java comparison
 
@@ -32,6 +32,8 @@ On Mac build `b4b5d8e5`, restored run `expedition-survival.YZF5pu` expired a foo
 ## Same-save recovery and opt-out
 
 Native Mac run `expedition-survival.G8LZQt` recorded an ordinary owner death followed by Respawn in the same world. The controller continued with recovery provisioning. A later run reopened that recovery save and tried a different route. These receipts cover the recovery path separately from the matched timing trials.
+
+Mac run `expedition-survival.uBnalB` reopened the closed dugout save on `3600b985`. The verifier checked the original owner's exact inventory and living Mushroom before the controller enabled the native reflexes. The bridge then observed food at 17 and the original beef in slot 3. The player continued the portal-scout task, but native defense interrupted the final floor cut, which stopped this canary. The next retry keeps defense enabled and resumes that work from verified dry footing.
 
 The Mac-hosted Windows adviser retries model timeouts after 45 seconds. The longer cooldown still applies to capacity errors. Rules continues to drive the current save between available replies.
 

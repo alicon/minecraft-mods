@@ -3442,12 +3442,17 @@ export async function shelterUnderRangedFire(action, player, {
     if (!(await breakVisible(action, cover))?.broken) return false;
   }
   // Once the floor opens, finish the verified descent even if an arrow hits mid-fall.
+  let footing = here;
   for (const block of plan.dig) {
-    const removed = await breakVisible(action, block);
-    // The original floor is intact if the first cut was interrupted by combat.
-    if (block === plan.dig[0] && !removed?.broken && removed?.reason?.startsWith('interrupted: defending against ')) return false;
+    let removed = await breakVisible(action, block);
+    if (!removed?.broken && removed?.reason?.startsWith('interrupted: defending against ')) {
+      if (footing === here) return false;
+      // Native defense took its turn. Resume the cut once from the last confirmed landing.
+      if (await settleOnDryStep(action, footing, setTimeout, false, 0)) removed = await breakVisible(action, block);
+    }
     assert.ok(removed?.broken && await settleOnDryStep(action, block, setTimeout, false, 0),
       'Could not reach verified footing in the emergency dugout');
+    footing = block;
   }
   await hold(action, material);
   assert.equal((await action('place_block', { pos: plan.cap }))?.blockAtPos, material,
