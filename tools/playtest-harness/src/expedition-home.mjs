@@ -1729,9 +1729,42 @@ async function openForageFence(action, player, animal, reason, attempts) {
   return true;
 }
 
+/** Permit close food recovery while injured, with time and room to retreat. */
+export function canRecoverDaylightFood(player) {
+  return player?.inWorld && !player.dead && player.dimension === 'minecraft:overworld'
+    && player.onGround && !player.inWater && !player.onFire && !player.screen
+    && player.health >= 8 && player.food <= 16 && player.timeOfDay >= 0 && player.timeOfDay < 9_800
+    && !player.threats?.some(threat => threat.distance <= 12);
+}
+
+async function gatherDaylightFood(action) {
+  const initial = await action('observe');
+  if (!canRecoverDaylightFood(initial)) return false;
+  const origin = feet(initial);
+  const nearAndSafe = player => canRecoverDaylightFood(player)
+    && Math.hypot(...feet(player).map((axis, index) => axis - origin[index])) <= 5;
+  const attempted = new Set();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (expeditionPlayerMeal(await action('get_inventory'))) return true;
+    const player = await action('observe');
+    if (!nearAndSafe(player)) return false;
+    const drops = await action('get_entities', { type: 'item', radius: 5 });
+    const item = drops?.entities?.find(entity => PLAYER_FOOD.includes(entity.item?.id)
+      && !attempted.has(entity.id) && Math.abs(entity.pos[1] - player.position.y) <= 1
+      && Math.hypot(...entity.pos.map((axis, index) => axis - origin[index])) <= 5);
+    if (item) {
+      attempted.add(item.id);
+      await collectLivestockDrop(action, item, async () => nearAndSafe(await action('observe')), 22);
+    } else if (!await foragePlants(action, player, [], new Set(), attempted, {
+      stayNearby: async () => nearAndSafe(await action('observe')), safeToHarvest: nearAndSafe,
+    })) break;
+  }
+  return Boolean(expeditionPlayerMeal(await action('get_inventory')));
+}
+
 async function foragePlants(action, player, visited, rejectedSteps, attempted,
-  { stayNearby, keepCompanion, shelterEntrance, hayForFood }) {
-  if (player.dimension !== 'minecraft:overworld' || !safeCompanionWait(player)) return false;
+  { stayNearby, keepCompanion, shelterEntrance, hayForFood, safeToHarvest = safeCompanionWait }) {
+  if (player.dimension !== 'minecraft:overworld' || !safeToHarvest(player)) return false;
   const here = feet(player);
   const width = shelterEntrance ? 2 * SHELTER_PROVISION_RADIUS + 1 : 25;
   const volume = await action('get_blocks', { center: here, size: [width, 11, width], format: 'json' });
@@ -1761,7 +1794,7 @@ async function foragePlants(action, player, visited, rejectedSteps, attempted,
   if (canContinue && !await canContinue()) return false;
   await action('look', { at: plant.pos });
   const aimed = await action('observe');
-  if (!safeCompanionWait(aimed) || String(aimed.crosshair?.pos) !== String(plant.pos)
+  if (!safeToHarvest(aimed) || String(aimed.crosshair?.pos) !== String(plant.pos)
       || aimed.crosshair.block !== plant.block) return false;
   if (plant.block === 'minecraft:sweet_berry_bush') return (await action('interact_block', { pos: plant.pos }))?.success === true;
   return (await action('break_block', { pos: plant.pos, maxTicks: 45 }))?.broken === true;
@@ -1841,8 +1874,9 @@ async function seekExpeditionFood(action, player, visited, rejectedSteps, attemp
 
 export async function forageExpeditionMeal(action, {
   camp, toward, minimum = 1, regroup, restUntilDaylight, companionUuid, nearbyCompanion, minimumCompanionHealth = 9,
-  maxAttempts = Infinity,
+  maxAttempts = Infinity, daylightRecovery = false,
 } = {}) {
+  if (daylightRecovery) return gatherDaylightFood(action);
   const visited = [];
   const rejectedSteps = new Set();
   const attempts = forageAttempts();

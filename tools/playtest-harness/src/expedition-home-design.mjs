@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { hasDrySupport } from './expedition-navigation.mjs';
 import { hold } from './expedition-home.mjs';
 
 const execute = promisify(execFile);
@@ -25,7 +26,7 @@ const withinReach = (pose, pos, radius = 4.25) => {
   return Math.hypot(x - pos[0] - 0.5, y + 1.62 - pos[1] - 0.5, z - pos[2] - 0.5) <= radius;
 };
 const safe = pose => pose?.inWorld && !pose.dead && pose.dimension === 'minecraft:overworld'
-  && pose.onGround && !pose.inWater && !pose.onFire && pose.health >= 10 && (pose.food ?? 20) >= 8
+  && pose.onGround && !pose.screen && !pose.inWater && !pose.onFire && pose.health >= 10 && (pose.food ?? 20) >= 8
   && !pose.threats?.some(threat => threat.distance <= 8);
 
 export function inspectHomeDesign(volume, { door, inside }, stock, pose) {
@@ -48,6 +49,10 @@ export function inspectHomeDesign(volume, { door, inside }, stock, pose) {
   const outside = (pose.position.x - door[0] - 0.5) * dx + (pose.position.z - door[2] - 0.5) * dz < 0;
   const insideTiles = [];
   const placements = { windows: [], lights: [] };
+  const views = [];
+  const protectedFixtures = volume.cells.filter(({ x, y, z, b }) =>
+    Math.abs(x - door[0]) <= 4 && Math.abs(z - door[2]) <= 4 && Math.abs(y - door[1]) <= 1
+      && (/_bed$/.test(b) || b === 'minecraft:crafting_table')).map(({ x, y, z, b }) => ({ pos: [x, y, z], block: b }));
   const add = (category, pos, matches, { existing = at(pos), backup } = {}) => {
     if (!withinReach(pose, pos)) return;
     const materials = Object.keys(stockCounts).filter(item => matches.test(item) && item !== existing);
@@ -80,7 +85,13 @@ export function inspectHomeDesign(volume, { door, inside }, stock, pose) {
       const brace = point(offset, depth, 0);
       const existing = at(pane);
       if (glazing.test(existing)) placements.windows.push(pane);
-      if (shell.test(existing) && shell.test(at(brace)) && at(facingRoom) === air && stockCounts[existing]) {
+      const step = depth === 0 ? -1 : 1;
+      const sightline = [1, 2, 3].map(distance => point(offset, depth + distance * step, 1));
+      const open = sightline.findIndex(pos => at(pos) !== air);
+      const usableView = (open < 0 ? sightline.length : open) >= 2;
+      views.push({ pane, openBlocks: open < 0 ? sightline.length : open,
+        grounds: sightline.map(([x, y, z]) => at([x, y - 2, z])) });
+      if (usableView && shell.test(existing) && shell.test(at(brace)) && at(facingRoom) === air && stockCounts[existing]) {
         add('window', pane, glazing, { backup: existing });
       }
     }
@@ -99,7 +110,11 @@ export function inspectHomeDesign(volume, { door, inside }, stock, pose) {
     floor: insideTiles.map(([x, y, z]) => [x, y - 1, z]).map(pos => ({ pos, block: at(pos) })),
     ...placements,
   };
-  return { options, stockCounts, featureState, sample: existing, site: { door, inside } };
+  const materialGaps = Object.entries({ floor: timber, window: glazing, light }).filter(([kind, match]) =>
+    (kind === 'floor' ? featureState.floor.some(cell => !match.test(cell.block))
+      : !featureState[kind === 'window' ? 'windows' : 'lights'].length)
+    && !Object.keys(stockCounts).some(item => match.test(item))).map(([kind]) => kind);
+  return { options, stockCounts, featureState, materialGaps, views, protectedFixtures, sample: existing, site: { door, inside } };
 }
 
 export function validateHomeDesign(design, survey) {
@@ -151,11 +166,11 @@ export async function finishExpeditionHome(action, site, brief, { design = askHo
     if (!volume?.cells || volume.stats?.unloadedChunks) throw new Error('Could not verify the block');
     return volume.cells[0]?.b ?? air;
   };
-  const volume = await action('get_blocks', { center: site.door, size: [11, 7, 11], format: 'json' });
+  const volume = await action('get_blocks', { center: site.door, size: [17, 7, 17], format: 'json' });
   const stock = await action('get_inventory');
   const survey = inspectHomeDesign(volume, site, stock, start);
   if (!survey) return { status: 'door or shelter survey failed' };
-  if (!survey.options.length) return { status: 'no supported placement with carried supplies', features: survey.featureState };
+  if (!survey.options.length) return { status: 'no supported placement with carried supplies', features: survey.featureState, materialGaps: survey.materialGaps };
   if (brief.length > 700) throw new Error('Home design brief exceeds 700 characters');
   const answer = await design(survey, brief);
   const plan = validateHomeDesign(answer, survey);
@@ -178,7 +193,7 @@ export async function finishExpeditionHome(action, site, brief, { design = askHo
       if (!broken?.broken) return { status: 'could not remove existing block', plan, placed, haltedAt: pos };
     }
     const addBlock = async item => {
-      await hold(action, item);
+      if (!await hold(action, item)) return false;
       await action('place_block', { pos });
       const observed = await readBlock(pos);
       return observed === item || item === 'minecraft:torch' && observed === 'minecraft:wall_torch'
@@ -194,40 +209,65 @@ export async function finishExpeditionHome(action, site, brief, { design = askHo
     placed.push({ pos, material, category, verified: true });
   }
   const final = await action('observe');
-  const intact = await readBlock(site.door) === volume.cells.find(cell => key([cell.x, cell.y, cell.z]) === key(site.door))?.b
-    && walkableSurface(await readBlock([site.inside[0], site.inside[1] - 1, site.inside[2]]));
-  return { status: placed.length && intact ? 'stage verified' : intact ? 'design deferred' : 'entrance changed',
-    provider: answer.provider, plan, placed, featuresBefore: survey.featureState,
+  const finalVolume = await action('get_blocks', { center: site.door, size: [17, 7, 17], format: 'json' });
+  const verified = inspectHomeDesign(finalVolume, site, await action('get_inventory'), final);
+  const originalDoor = volume.cells.find(cell => key([cell.x, cell.y, cell.z]) === key(site.door))?.b;
+  const intact = Boolean(verified && await readBlock(site.door) === originalDoor
+    && survey.protectedFixtures.every(fixture => verified.protectedFixtures
+      .some(after => key(after.pos) === key(fixture.pos) && after.block === fixture.block)));
+  const features = verified?.featureState;
+  const finished = intact && Boolean(features.floor.length && features.floor.every(cell => hasDrySupport(cell.block))
+    && features.lights.length && features.windows.length);
+  return { status: placed.length && intact ? 'stage verified' : intact ? 'design deferred' : 'protected feature changed',
+    provider: answer.provider, plan, placed, featuresBefore: survey.featureState, features,
+    materialGaps: verified?.materialGaps ?? survey.materialGaps, finished,
+    protectedFixtures: survey.protectedFixtures, intact, views: survey.views,
     position: final.position, dimension: final.dimension, tick: final.gameTime, health: final.health };
 }
 
-/** Called by the managed controller while it owns the only native input lease. */
-export async function managedHomeDesign(report, narrate) {
-  if (process.platform === 'win32' || process.env.MUSHROOM_EXPEDITION_HOME_DESIGN === '0') return;
-  const path = join(report, 'home-design-receipt.json');
-  const brief = 'Make a welcoming Survival field camp for the player and Mushroom. Keep the bed, workbench and the way out usable.';
-  let prior = await readFile(path, 'utf8').then(JSON.parse).catch(() => null);
-  return async (action, pose, camp) => {
-    if (!camp?.door || !camp.entrance || !safe(pose) || !withinReach(pose, camp.door, 3.5)) return;
+const blockPosition = value => Array.isArray(value) && value.length === 3 && value.every(Number.isSafeInteger);
+
+/** The existing runner remains the sole owner of native input while servicing a design request. */
+export async function expeditionHomeDesignRequests(report, action) {
+  const path = join(report, 'home-design-request.json');
+  const receipt = join(report, 'home-design-receipt.json');
+  let nextPoll = 0;
+  let prior = await readFile(receipt, 'utf8').then(JSON.parse).catch(() => null);
+  return async (pose, camp) => {
+    if (!safe(pose) || Date.now() < nextPoll) return false;
+    nextPoll = Date.now() + 20_000;
+    const requested = await readFile(path, 'utf8').then(JSON.parse).catch(() => null);
+    const request = requested ?? (blockPosition(camp?.door) && blockPosition(camp?.entrance) ? {
+      id: 'camp-' + key(camp.door), door: camp.door,
+      inside: camp.door.map((coordinate, axis) => 2 * coordinate - camp.entrance[axis]),
+      brief: 'Make a welcoming Survival field camp for the player and Mushroom. Keep the bed, workbench and exit usable.',
+    } : null);
+    if (!request || typeof request.id !== 'string' || !request.id || typeof request.brief !== 'string'
+        || !blockPosition(request.door) || !blockPosition(request.inside) || !withinReach(pose, request.door, 3.5)) {
+      return false;
+    }
+
     const stock = await action('get_inventory');
-    if (!Array.isArray(stock?.slots)) return;
-    const inside = camp.door.map((coordinate, axis) => 2 * coordinate - camp.entrance[axis]);
-    const materialKey = JSON.stringify([camp.door, stock.slots.filter(({ id }) =>
-      [timber, glazing, light, roof, flower, banner].some(filter => filter.test(id)))
-      .map(({ id, count }) => [id, count]).sort()]);
-    if (prior?.materialKey === materialKey && (!prior.retryAt || prior.retryAt > Date.now())) return;
+    const materialKey = JSON.stringify(stock.slots.filter(({ id }) => [timber, glazing, light, roof, flower, banner, shell, earth]
+      .some(filter => filter.test(id))).map(({ id, count }) => [id, count]).sort());
+    if (prior?.id === request.id && prior.materialKey === materialKey && !prior.retryAt) return false;
+    if (prior?.id === request.id && prior.retryAt > Date.now()) return false;
+    const started = new Date().toISOString();
     let result;
     try {
-      result = await finishExpeditionHome(action, { door: camp.door, inside }, brief);
+      result = await finishExpeditionHome(action, { door: request.door, inside: request.inside }, request.brief);
     } catch (error) {
       result = { status: 'design attempt failed', reason: error.message.slice(0, 220), retryAt: Date.now() + 120_000 };
     }
-    prior = { materialKey, ...result };
-    await writeFile(path + '.next', JSON.stringify(prior, null, 2), { mode: 0o600 });
-    await rename(path + '.next', path);
+    prior = { id: request.id, materialKey, started, ...result };
+    await writeFile(receipt + '.next', JSON.stringify(prior, null, 2));
+    await rename(receipt + '.next', receipt);
     if (result.placed?.length) {
+      const clean = value => value.replace(/[\p{Cc}\p{Cf}§]/gu, ' ').replace(/\s+/g, ' ').trim();
       const names = [...new Set(result.placed.map(block => block.category))].join(', ');
-      await narrate('Design', `${result.plan.name}. Installed ${names}.`);
+      await appendFile(join(report, 'playtest.log'), `[${new Date().toISOString()}] Design | ${clean(result.plan.name)}. Installed ${names}.
+`);
     }
+    return Boolean(result.placed?.length);
   };
 }

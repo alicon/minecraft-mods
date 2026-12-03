@@ -84,6 +84,7 @@ def report_events(home, now):
     yield from adapter_events(home, now)
     yield from terminal_java_events(home, now)
     yield from campaign_coach_events(home, now)
+    yield from survival_takeover_events(home, now)
 
 
 JAVA_RESULT = re.compile(r'^\[([^]]+)\] Result \| Run (?:held|stopped)\. (.+)$')
@@ -181,6 +182,28 @@ def campaign_coach_events(home, now):
                'transition': 'campaign coach field bed', 'deadline': True, 'revision': revision[1],
                'report': str(marker.relative_to(home)), 'campaign_coach': True,
                'steps': [{'step': 'prepare-bed', 'reason': 'Portable bed unavailable after local search'} for _ in misses[:3]]}
+
+
+def survival_takeover_events(home, now):
+    for marker in (home / 'meta-supervisor/survival-repairs').glob('*.json'):
+        if marker.is_symlink():
+            continue
+        receipt = read_packet(marker)
+        incident, run = receipt.get('id', ''), receipt.get('run', '')
+        repair = receipt.get('repair')
+        at = timestamp(receipt.get('at'))
+        if (not isinstance(incident, str) or not re.fullmatch(r'[a-f0-9-]{36}', incident)
+                or marker.stem != incident or not isinstance(run, str) or not JAVA_REPORT.fullmatch(run)
+                or not now - LOOKBACK <= at <= now or not isinstance(repair, dict)):
+            continue
+        platform = 'Windows · Java' if run.startswith('expedition-survival.win-') else 'Mac · Java'
+        yield {'key': f'{platform}|{run}|survival-egress|{incident}', 'platform': platform,
+               'run': run, 'scenario': f'Survival egress {incident}', 'scope': 'campaign-recovery',
+               'status': 'blocked', 'kind': 'Harness transition', 'at': int(at), 'reason': receipt.get('reason', ''),
+               'transition': signature(receipt.get('reason', '')), 'deadline': True, 'revision': receipt.get('revision'),
+               'report': str(marker.relative_to(home)), 'campaign_recovery': True,
+               'steps': [{'step': 'harness repair', 'reason': repair.get('reason')},
+                         {'step': 'disposable replay', 'reason': 'Verify egress and a subsequent Rules objective'}]}
 
 
 def windows_monitor_reports(home):
