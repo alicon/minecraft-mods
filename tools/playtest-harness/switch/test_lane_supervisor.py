@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+from random import Random
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,7 @@ from lane_recovery import (
     launch_minecraft, native_relaunch, resume_relaunch, select_previous_profile,
 )
 from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave_owned, verify_local
-from lane_supervisor import advance, scheduled_tick, select_scenario, tick
+from lane_supervisor import advance, scenario_digest, scheduled_tick, select_scenario, tick
 from local_smoke import LocalSmoke, focused_world_crop, realms_screen
 from realm_smoke import Blocked, ScreenTimeout, Smoke, classify_screen, inventory_open, screen_reader
 
@@ -57,6 +58,18 @@ CONTROLLER = "Game controller required\nEach player requires a Pro Controller"
 
 
 class SwitchSupervisor(unittest.TestCase):
+    def test_reviewed_fixture_revision_has_a_fresh_cooldown(self):
+        case = {'id': 'retail-lead-rejoin', 'kind': 'retail-pair', 'retail_pair': {'invert_host_look_y': False}}
+        state = {'outcomes': {case['id']: {'status': 'blocked', 'failures': 5, 'retry_at': 900,
+                                         'tested_catalog_sha256': scenario_digest(case)}}}
+        self.assertIsNone(select_scenario([case], state, 100))
+        revised = dict(case, retail_pair={'invert_host_look_y': True})
+        self.assertEqual(select_scenario([revised], state, 100), (0, revised))
+        advance(state, 0, revised, {'run': 'test-retail-revision', 'status': 'blocked', 'reason': 'native check failed',
+                                    'dispatch': {'catalog_sha256': scenario_digest(revised)}}, 100)
+        self.assertEqual(state['outcomes'][case['id']]['failures'], 1)
+        self.assertIsNone(select_scenario([revised], state, 101))
+
     def test_recovers_the_dock_dimmed_boat_disconnect_without_guessing_other_screens(self):
         partial = 'search help.\nBack to menu\ncor has occurred'
         self.assertEqual(classify_screen(partial), 'unverified')
@@ -1101,6 +1114,22 @@ class SwitchSupervisor(unittest.TestCase):
             draw.rectangle((495, 425, 634, 563), fill=(244, 181, 40))
             frame.save(path)
             self.assertFalse(focused_previous_user(path, original))
+
+    def test_picker_matches_the_same_avatar_after_the_home_animation_shifts_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'picker.png'
+            previous = Image.new('RGB', (55, 54))
+            draw = ImageDraw.Draw(previous)
+            random = Random(182)
+            for y in range(0, 54, 2):
+                color = random.choice(((240, 170, 0), (240, 60, 165), (10, 170, 230), (28, 20, 15)))
+                draw.rectangle((7, y, 46, y + 1), fill=color)
+            frame = Image.new('RGB', (1280, 720))
+            tile = previous.crop((7, 13, 47, 53)).resize((114, 114), Image.Resampling.LANCZOS)
+            frame.paste(tile, (808, 437))
+            ImageDraw.Draw(frame).line((808, 420, 922, 420), fill=(55, 255, 230))
+            frame.save(path)
+            self.assertEqual(focused_previous_user(path, previous), 865)
 
     def test_owned_lan_cleanup_leaves_the_misread_inventory_before_saving(self):
         runner = Mock(report={})

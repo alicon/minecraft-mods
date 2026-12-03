@@ -82,8 +82,8 @@ def picker_positions(path, previous):
         if source.size != (1280, 720) or previous is None:
             return None, None
         frame = source.convert("RGB")
-    # HOME can settle a few pixels higher or lower during tile animation.
-    samples = [avatar(previous, 27, y, 20) for y in range(23, 30, 2)]
+    # The HOME animation can move the avatar center above or below the nominal badge center.
+    samples = [avatar(previous, 27, y, 20) for y in range(19, 36, 2)]
     matches = []
     for x in _USER_CENTERS:
         candidate = avatar(frame, x, 494, 57)

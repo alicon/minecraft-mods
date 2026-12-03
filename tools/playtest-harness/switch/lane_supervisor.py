@@ -47,6 +47,15 @@ def read_json(path):
     return {}
 
 
+def reviewed_fixture_changed(scenario, outcome):
+    previous = outcome.get("tested_catalog_sha256")
+    return previous is not None and previous != scenario_digest(scenario)
+
+
+def scenario_ready(scenario, outcome, now):
+    return outcome.get("retry_at", 0) <= now or reviewed_fixture_changed(scenario, outcome)
+
+
 def select_scenario(scenarios, state, now):
     start = state.get("next", 0) % len(scenarios)
     outcomes = state.get("outcomes", {})
@@ -55,7 +64,7 @@ def select_scenario(scenarios, state, now):
         index = (start + offset) % len(scenarios)
         scenario = scenarios[index]
         saved = outcomes.get(scenario["id"], {})
-        if saved.get("retry_at", 0) <= now:
+        if scenario_ready(scenario, saved, now):
             eligible.append((index, scenario))
     for candidate in eligible:
         scenario = candidate[1]
@@ -92,7 +101,12 @@ def scenario_digest(scenario):
 def advance(state, index, scenario, report, now):
     outcomes = state.setdefault("outcomes", {})
     old = outcomes.get(scenario["id"], {})
-    failures = 0 if report["status"] == "passed" else old.get("failures", 0) + 1
+    catalog = (report.get("dispatch") or {}).get("catalog_sha256")
+    previous_catalog = old.get("tested_catalog_sha256")
+    previous_failures = old.get("failures", 0)
+    if catalog and previous_catalog and catalog != previous_catalog:
+        previous_failures = 0
+    failures = 0 if report["status"] == "passed" else previous_failures + 1
     # A blocked listing must not monopolize the rig. Each retry remains
     # eligible later, with a bounded delay after consecutive problems.
     retry_at = now + (min(900, 30 * (2 ** min(failures - 1, 5))) if failures
@@ -101,7 +115,7 @@ def advance(state, index, scenario, report, now):
         "run": report["run"], "status": report["status"], "reason": report["reason"],
         "failures": failures, "retry_at": retry_at,
         "last_pass": now if report["status"] == "passed" else old.get("last_pass", 0),
-        "tested_catalog_sha256": (report.get("dispatch") or {}).get("catalog_sha256"),
+        "tested_catalog_sha256": catalog,
     }
     state["next"] = index + 1
     return state
@@ -246,7 +260,7 @@ def mission_dispatch(config, runtime, state, now, make_run, local_only):
     cases = [case for case in config["scenarios"] if not local_only or case["kind"] == "local"]
     eligible = {
         case["id"]: case.get("timeout_seconds", 180) + 300 for case in cases
-        if outcomes.get(case["id"], {}).get("retry_at", 0) <= now
+        if scenario_ready(case, outcomes.get(case["id"], {}), now)
         or outcomes.get(case["id"], {}).get("status") == "passed"
     }
     catalogs = {case["id"]: scenario_digest(case) for case in cases}
@@ -258,7 +272,7 @@ def mission_dispatch(config, runtime, state, now, make_run, local_only):
         return None, None, None
     # A fixture with old or missing native proof needs time even during a
     # continuous stream of companion checks.
-    ready = [name for name in eligible if outcomes.get(name, {}).get("retry_at", 0) <= now]
+    ready = [case["id"] for case in cases if scenario_ready(case, outcomes.get(case["id"], {}), now)]
     if ready:
         def changed(name):
             previous = outcomes.get(name, {}).get("tested_catalog_sha256")

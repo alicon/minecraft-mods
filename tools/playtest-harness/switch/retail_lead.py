@@ -8,7 +8,7 @@ from lane_companion import LOOK_PITCH_DEGREES_PER_SECOND, turn_horizontally
 from realm_smoke import Blocked
 
 
-LEAD_HUD = re.compile(r'\b[QOD]A\s+(LEAD 1[1-5]|DONE 16|RETURN 17)\s+(\d{2,3})\s+(\d{2,3})\s+(\d{1,3})\s+([01])\b', re.I)
+LEAD_HUD = re.compile(r'\b[QOD]A\s+(LEA[DO] 1[1-5]|DONE 16|RETURN 17)\s+(\d{2,3})\s+(\d{2,3})\s+(\d{1,3})\s+([01])\b', re.I)
 WITNESS_PHASES = {
     'MUSHROOM_LEAD_PAIR_READY': 11,
     'MUSHROOM_LEAD_HANDOFF_VERIFIED': 16,
@@ -59,8 +59,12 @@ def center_on_dog(read, look, approach, phase):
     raise Blocked('The native player could not aim at the original Mushroom.')
 
 
-def mouse_delta(degrees):
-    return round(max(-160, min(160, degrees * 6)))
+def mouse_correction(yaw, pitch, invert_y):
+    # Correct one axis at a time. Large pulses overshot on the retail client's native input.
+    vertical = abs(pitch) > abs(yaw)
+    degrees = (-pitch if invert_y else pitch) if vertical else yaw
+    delta = round(max(-48, min(48, degrees * 1.25)))
+    return (0, delta) if vertical else (delta, 0)
 
 
 def execute_handoff(guest, host, check_pause):
@@ -74,7 +78,8 @@ def execute_handoff(guest, host, check_pause):
         return read_view(guest.wait, phase, label)
 
     def host_look(yaw, pitch):
-        host.command('look', x=mouse_delta(yaw), y=mouse_delta(pitch))
+        x, y = mouse_correction(yaw, pitch, host.config.get('invert_host_look_y', False))
+        host.command('look', x=x, y=y)
 
     def switch_look(yaw, pitch):
         check_pause()

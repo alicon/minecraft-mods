@@ -10,7 +10,7 @@ from zipfile import ZipFile
 from realm_smoke import Blocked
 from retail_fixture import LAST_PLAYED, LEVEL_NAME, copy_fixture
 from retail_host import RetailHost, matches_retail_world
-from retail_lead import LeadView, center_on_dog, lead_view
+from retail_lead import LeadView, center_on_dog, lead_view, mouse_correction
 from retail_pair import REQUIRED_WITNESSES, RetailConnectionFailed, join_with_recovery, marker, matching_row, verified_receipts
 
 
@@ -91,6 +91,12 @@ class RetailPairTests(unittest.TestCase):
         self.assertFalse(marker('QA DONE 17 200 203 180 1', rejoin))
         self.assertTrue(marker('QA RETURN 17 200 203 180 1', rejoin))
         self.assertEqual(lead_view('QA LEAD 11 180 234 420 0'), LeadView(11, -20, 34, 420, False))
+        self.assertEqual(lead_view('OA LEAO 11 116 313 302 0'), LeadView(11, -84, 113, 302, False))
+
+    def test_windows_mouse_uses_bounded_single_axis_pulses(self):
+        self.assertEqual(mouse_correction(-57, 23, False), (-48, 0))
+        self.assertEqual(mouse_correction(-57, 110, True), (0, -48))
+        self.assertEqual(mouse_correction(3, 12, False), (0, 15))
 
     def test_camera_waits_for_the_living_dog_in_the_current_native_view(self):
         read = Mock(side_effect=[LeadView(11, -20, 35, 300, False),
