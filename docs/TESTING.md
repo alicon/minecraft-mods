@@ -373,6 +373,17 @@ task's before and after ticks when reading the BDS log with
 checks inventory for the player assigned to the task. Only disposable QA
 worlds install this read-only probe.
 
+For a paired control check, capture an input window for each retail
+client. Move one player at a time while the other stands still. Keep the
+native captures or input receipts with the server log. Pass
+`expedition-bedrock-observation.mjs SERVER_LOG --paired INPUT_WINDOWS_JSON`
+an array of two records with `playerId`, `inputPath`, `startTick` and
+`endTick`. Include `task: "gather-food"` for a turn that must also verify a
+food gain. The verifier requires distinct input paths, disjoint turns and
+fresh observations of both players around each turn. Record both client
+builds with the result.
+
+
 Write `coach.txt` inside the printed report directory to send one short gameplay
 instruction to the next Jev decision. The note is read again for every call
 and is recorded in the action trace. The client stays in the same world.

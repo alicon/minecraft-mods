@@ -66,5 +66,42 @@ test('the read-only dedicated server probe emits separate official-client observ
   await writeFile(path, log.join('\n') + '\n');
   assert.equal((await bedrockFoodEvidence(path, 'host', 20, 22)).completed, true);
   assert.equal((await bedrockFoodEvidence(path, 'guest', 20, 22)).completed, false);
-  await assert.rejects(bedrockFoodEvidence(path, 'other', 20, 22), /Missing two ordered/);
+  await assert.rejects(bedrockFoodEvidence(path, 'other', 20, 22), /Missing two fresh/);
+});
+
+test('paired evidence requires disjoint native input paths and fresh isolated motion for each player', async t => {
+  const { bedrockPairedControlEvidence, bedrockFoodEvidence } = await import('./expedition-bedrock-observation.mjs');
+  const folder = await mkdtemp(join(tmpdir(), 'mushroom-bedrock-paired-evidence-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const path = join(folder, 'server.log');
+  function frame(tick, playerId, x, food = 15) {
+    return { tick, playerId, dimension: 'minecraft:overworld', position: { x, y: 72, z: 0 },
+      stacks: [], nearby: [], health: 20, food };
+  }
+  const frames = [
+    frame(20, 'one', 0), frame(20, 'two', 20),
+    frame(28, 'one', 3, 17), frame(28, 'two', 20),
+    frame(40, 'one', 3, 17), frame(40, 'two', 20),
+    frame(48, 'one', 3, 17), frame(48, 'two', 24, 18),
+  ];
+  const write = rows => writeFile(path, rows.map(row =>
+    'MUSHROOM_SWITCH_NAVIGATION_STATE ' + JSON.stringify(row)).join('\n') + '\n');
+  const actions = [
+    { playerId: 'one', inputPath: 'switch-net-usb', startTick: 20, endTick: 28, task: 'gather-food' },
+    { playerId: 'two', inputPath: 'windows-keyboard', startTick: 40, endTick: 48, task: 'gather-food' },
+  ];
+  await write(frames);
+  const paired = await bedrockPairedControlEvidence(path, actions);
+  assert.equal(paired.completed, true);
+  assert.deepEqual(paired.turns.map(turn => [turn.playerId, turn.moved, turn.otherMoved]), [
+    ['one', 3, 0], ['two', 4, 0],
+  ]);
+  await assert.rejects(bedrockPairedControlEvidence(path, [{ ...actions[0], inputPath: actions[1].inputPath },
+    actions[1]]), /independent/);
+  await assert.rejects(bedrockPairedControlEvidence(path, [actions[0], { ...actions[1], startTick: 24 }]), /disjoint/);
+  await write(frames.map(row => row.tick === 28 && row.playerId === 'two' ? frame(28, 'two', 23) : row));
+  assert.equal((await bedrockPairedControlEvidence(path, actions)).completed, false);
+  await write(frames.filter(row => row.tick !== 40 && row.tick !== 48));
+  await assert.rejects(bedrockPairedControlEvidence(path, actions), /Missing.*native observations/);
+  await assert.rejects(bedrockFoodEvidence(path, 'one', 20, 40), /Missing.*native observations/);
 });
