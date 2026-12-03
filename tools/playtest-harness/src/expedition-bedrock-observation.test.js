@@ -82,7 +82,8 @@ test('paired evidence requires disjoint native input paths and fresh isolated mo
   const path = join(folder, 'server.log');
   function frame(tick, playerId, x, food = 15) {
     return { tick, playerId, dimension: 'minecraft:overworld', position: { x, y: 72, z: 0 },
-      stacks: [], nearby: [], health: 20, food, mode: 'Survival',
+      stacks: [], health: 20, food, mode: 'Survival',
+      nearby: [{ type: 'minecraft:husk', hostile: true, screened: false, pos: { x: 5, y: 72, z: 11 } }],
       inputMode: playerId === 'one' ? 'Gamepad' : 'KeyboardAndMouse' };
   }
   const frames = [
@@ -96,8 +97,8 @@ test('paired evidence requires disjoint native input paths and fresh isolated mo
   const write = rows => writeFile(path, rows.map(row =>
     'MUSHROOM_SWITCH_NAVIGATION_STATE ' + JSON.stringify(row)).join('\n') + '\n');
   const actions = [
-    { playerId: 'one', inputPath: 'switch-net-usb', startTick: 20, endTick: 28, task: 'gather-food', expectedInputMode: 'Gamepad' },
-    { playerId: 'two', inputPath: 'windows-keyboard', startTick: 40, endTick: 48, task: 'gather-food', expectedInputMode: 'KeyboardAndMouse' },
+    { playerId: 'one', inputPath: 'switch-net-usb', startTick: 20, endTick: 28, task: 'gather-food', expectedInputMode: 'Gamepad', expectedThreat: 'minecraft:husk' },
+    { playerId: 'two', inputPath: 'windows-keyboard', startTick: 40, endTick: 48, task: 'gather-food', expectedInputMode: 'KeyboardAndMouse', expectedThreat: 'minecraft:husk' },
   ];
   await write(frames);
   const paired = await bedrockPairedControlEvidence(path, actions);
@@ -118,6 +119,9 @@ test('paired evidence requires disjoint native input paths and fresh isolated mo
     'time without observations cannot establish that the other client stayed put');
   await write(frames.map(row => row.tick === 28 && row.playerId === 'one' ? { ...row, inputMode: 'Touch' } : row));
   assert.equal((await bedrockPairedControlEvidence(path, actions)).completed, false);
+  await write(frames.map(row => row.playerId === 'two' ? { ...row, nearby: [] } : row));
+  assert.equal((await bedrockPairedControlEvidence(path, actions)).completed, false,
+    'a declared threat check needs a visible hostile observation from both clients');
   await write(frames.filter(row => row.tick < 40));
   await assert.rejects(bedrockPairedControlEvidence(path, actions), /Missing.*native observations/);
   await assert.rejects(bedrockFoodEvidence(path, 'one', 20, 40), /Missing.*native observations/);

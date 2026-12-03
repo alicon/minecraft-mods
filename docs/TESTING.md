@@ -424,6 +424,13 @@ starting position. Include `expectedInputMode` such as `Gamepad` or
 `KeyboardAndMouse` to check the native mode reported for that turn. Record
 both client builds with the result.
 
+In a dedicated server, allow-list the two QA accounts and give both the
+member role in Survival. The controls fixture gives each player a separate
+food pickup and stages an immobilized husk across the deck. Use
+`task: "gather-food"` and `expectedThreat: "minecraft:husk"` on both turns
+to require a food gain on the moving client and a visible hostile sample
+from each client.
+
 
 Write `coach.txt` inside the printed report directory to send one short gameplay
 instruction to the next Jev decision. The note is read again for every call

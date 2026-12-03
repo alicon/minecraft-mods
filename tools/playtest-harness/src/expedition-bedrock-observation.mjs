@@ -102,6 +102,8 @@ export async function bedrockPairedControlEvidence(path, actions) {
   if (!Array.isArray(actions) || actions.length !== 2 || actions.some(action =>
     !action || !validWindow(action) || typeof action.inputPath !== 'string' || !action.inputPath.trim()
     || (action.task !== undefined && action.task !== 'gather-food')
+    || (action.expectedThreat !== undefined && (typeof action.expectedThreat !== 'string'
+      || !/^[a-z0-9_]+:[a-z0-9_]+$/.test(action.expectedThreat)))
     || (action.expectedInputMode !== undefined && (typeof action.expectedInputMode !== 'string'
       || !['gamepad', 'keyboardandmouse', 'touch'].includes(action.expectedInputMode.toLowerCase()))))
     || new Set(actions.map(action => action.playerId)).size !== 2
@@ -125,12 +127,14 @@ export async function bedrockPairedControlEvidence(path, actions) {
     const inputMode = active.after.inputMode;
     const inputModeMatched = action.expectedInputMode === undefined
       || String(inputMode ?? '').toLowerCase() === action.expectedInputMode.toLowerCase();
+    const threatObserved = action.expectedThreat === undefined
+      || samples.every(sample => sample.threats?.some(threat => threat.type === action.expectedThreat));
     const outcome = action.task && verifyExpeditionTask(action.task, active.before, active.after);
     return {
       ...action, beforeTick: active.before.tick, afterTick: active.after.tick,
       otherBeforeTick: other.before.tick, otherAfterTick: other.after.tick,
-      moved, otherMoved, complete, sameDimension, aligned, inputMode, inputModeMatched, outcome,
-      completed: complete && sameDimension && aligned && inputModeMatched && moved >= 1 && otherMoved <= 0.7
+      moved, otherMoved, complete, sameDimension, aligned, inputMode, inputModeMatched, threatObserved, outcome,
+      completed: complete && sameDimension && aligned && inputModeMatched && threatObserved && moved >= 1 && otherMoved <= 0.7
         && (!outcome || outcome.completed),
     };
   };
