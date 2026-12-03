@@ -48,43 +48,60 @@ if options.retail_staging:
     if options.jev or options.upload_feeding or options.retail_control:
         parser.error('--retail-staging must run on its own.')
     payload = ("$ProgressPreference = 'SilentlyContinue'\n" + sys.stdin.read()).encode('utf-8')
-    relative_path = f'MushroomQA/retail-stage-{uuid.uuid4().hex}.ps1'
     digest = hashlib.sha256(payload).hexdigest()
     loader = rf"""
 $ErrorActionPreference = 'Stop'
-$File = Join-Path $env:USERPROFILE '{relative_path}'
+$File = Join-Path $env:USERPROFILE 'STAGED_SCRIPT_PATH'
 $Bytes = [IO.File]::ReadAllBytes($File)
 $Actual = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($Bytes)).Replace('-', '')
 if ($Actual -ne '{digest}') {{ throw 'The transferred Windows QA staging script has a different hash.' }}
 Remove-Item -LiteralPath $File
 & ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($Bytes)))
 """
-    encoded = base64.b64encode(loader.encode('utf-16le')).decode()
     # Keep the file transfer and execution on the same authenticated connection.
     with tempfile.TemporaryDirectory(prefix='mushroom-stage-', dir='/tmp') as directory:
         path = Path(directory)
         local = path / 'staging.ps1'
         local.write_bytes(payload)
         target = args[-1]
-        control = ['-o', f'ControlPath={path / "ssh"}',
+        socket = path / 'ssh'
+        control = ['-o', f'ControlPath={socket}', '-o', 'ConnectTimeout=15',
                    '-o', 'ControlMaster=auto', '-o', 'ControlPersist=15',
                    '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=2']
-        connection = [*args[:-1], *control]
-        transfer = ['/usr/bin/sftp', *args[1:-1], *control, '-q', '-b', '-', target]
-        completed = False
-        try:
-            subprocess.run(transfer, input=f'put "{local}" "{relative_path}"\n',
-                           text=True, stdout=subprocess.DEVNULL, check=True, timeout=40)
-            subprocess.run([*connection, target, 'powershell.exe', '-NoProfile', '-NonInteractive',
-                            '-EncodedCommand', encoded], stdin=subprocess.DEVNULL, check=True, timeout=50)
-            completed = True
-        finally:
-            if not completed:
+        connection = [args[0], *control, *args[1:-1]]
+        transfer = ['/usr/bin/sftp', *connection[1:], '-q', '-b', '-', target]
+
+        def remove_staged_script(relative_path):
+            if socket.is_socket():
                 try:
                     subprocess.run(transfer, input=f'-rm "{relative_path}"\n', text=True,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12)
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
                 except (OSError, subprocess.SubprocessError):
                     pass
+
+        try:
+            # A lost upload can be repeated under a fresh name. Once PowerShell
+            # is invoked, an ambiguous response must never repeat the launch.
+            for attempt in range(2):
+                relative_path = f'MushroomQA/retail-stage-{uuid.uuid4().hex}.ps1'
+                try:
+                    subprocess.run(transfer, input=f'put "{local}" "{relative_path}"\n',
+                                   text=True, stdout=subprocess.DEVNULL, check=True, timeout=42)
+                    break
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                    remove_staged_script(relative_path)
+                    if attempt:
+                        raise
+                    time.sleep(3)
+            source = loader.replace('STAGED_SCRIPT_PATH', relative_path)
+            encoded = base64.b64encode(source.encode('utf-16le')).decode()
+            try:
+                subprocess.run([*connection, target, 'powershell.exe', '-NoProfile', '-NonInteractive',
+                                '-EncodedCommand', encoded], stdin=subprocess.DEVNULL, check=True, timeout=50)
+            except (OSError, subprocess.SubprocessError):
+                remove_staged_script(relative_path)
+                raise
+        finally:
             try:
                 subprocess.run([*connection, '-O', 'exit', target], stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=3)
