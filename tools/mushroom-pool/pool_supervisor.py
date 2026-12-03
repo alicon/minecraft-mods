@@ -1256,36 +1256,57 @@ def launch_priority_checkpoint(request, latest_revision, checkpoints, ledger, po
 
 
 def launch_campaign_comparison(request, ledger, port):
+    if isinstance(request, list):
+        for case in request:
+            if not isinstance(case, dict):
+                continue
+            launch = launch_campaign_comparison(case, ledger, port)
+            if launch:
+                return launch
+        return None
     if not isinstance(request, dict):
         return None
     revision, name = request.get("revision"), request.get("checkpoint")
+    policies = request.get("policies", ["hybrid", "rules", "jev"])
     if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{7,12}", revision):
         return None
-    if not isinstance(name, str) or not re.fullmatch(r"campaign-checkpoint-\d+-\d+", name):
+    if not isinstance(policies, list) or not policies or any(
+            policy not in ("fleet-hybrid", "hybrid", "rules", "jev") for policy in policies):
         return None
     root = MAC_RUNTIME / "campaign-comparisons" / revision
     archive = root / f"expedition-{revision}.zip"
-    source = root / name
-    if not archive.is_file() or not (source / "world/level.dat").is_file():
+    if not archive.is_file():
         return None
-    try:
-        checkpoint = json.loads((source / "restore.json").read_text(encoding="utf-8"))
-        campaign = checkpoint["campaign"]
-        if checkpoint_milestone(checkpoint) != "filled-bucket" or campaign.get("stage") != "expedition":
+    selected = None
+    if name is None:
+        seed = str(request.get("seed", ""))
+        start = f"fresh-{seed}"
+    else:
+        if not isinstance(name, str) or not re.fullmatch(r"campaign-checkpoint-\d+-\d+", name):
             return None
-    except (OSError, TypeError, ValueError, KeyError, AttributeError):
-        return None
-    seed = str(checkpoint.get("seed", ""))
+        source = root / name
+        if not (source / "world/level.dat").is_file():
+            return None
+        try:
+            checkpoint = json.loads((source / "restore.json").read_text(encoding="utf-8"))
+            campaign = checkpoint["campaign"]
+            if checkpoint_milestone(checkpoint) != "filled-bucket" or campaign.get("stage") != "expedition":
+                return None
+        except (OSError, TypeError, ValueError, KeyError, AttributeError):
+            return None
+        seed = str(checkpoint.get("seed", ""))
+        selected = {**campaign, "seed": seed, "dir": str(source), "name": name, "milestone": "filled-bucket"}
+        start = name
     if not re.fullmatch(r"-?[0-9]{1,19}", seed) or not -(2**63) <= int(seed) < 2**63:
         return None
-    key = f"{revision}:{name}"
+    key = f"{revision}:{start}"
     launched = ledger.setdefault("mac_campaign_comparisons", {}).setdefault(key, {})
     for prior in launched.values():
         path = MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{prior}"
         if is_local_port_listening(prior) or mac_runner_is_live(path):
             return None
     policy = None
-    for mode in ("hybrid", "rules", "jev"):
+    for mode in policies:
         prior = launched.get(mode)
         if prior is None:
             policy = mode
@@ -1295,6 +1316,9 @@ def launch_campaign_comparison(request, ledger, port):
         if len(reports) != 1 or (reports[0] / "restored-checkpoint.json").is_file():
             continue
         log = reports[0] / "playtest.log"
+        actions = reports[0] / "actions.jsonl"
+        if actions.is_file() and actions.stat().st_size > 0:
+            continue
         with suppress(OSError):
             if "The native game test exited with code" in log.read_text(encoding="utf-8"):
                 # Reuse the warmed, closed worker once after a setup-only failure.
@@ -1302,11 +1326,10 @@ def launch_campaign_comparison(request, ledger, port):
                 break
     if policy is None:
         return None
-    selected = {**campaign, "seed": seed, "dir": str(source), "name": name, "milestone": "filled-bucket"}
     run = spawn_mac_client(revision, policy, port, seed, promoted_cp=selected, comparison_archive=archive)
     launched[policy] = port
     save_ledger(ledger)
-    return {**run, "milestone": "filled-bucket", "comparison": key}
+    return {**run, "milestone": "filled-bucket" if selected else "starter", "comparison": key}
 
 
 def launch_priority_windows_seed(request, latest_revision, ledger, port):

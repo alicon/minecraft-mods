@@ -330,6 +330,18 @@ and model usage. The run report names the exact starting save and policy.
 Read both active and completed trials with
 `python3 tools/mushroom-pool/campaign_comparison.py`.
 
+The fleet pilot uses policy `fleet-hybrid`. Rules keep input ownership at
+Survival task boundaries. The current pilot can accept a food task and
+verify food acquired or hunger restored. It records acceptance and outcome
+under the same decision ID in `expedition-review-decisions.jsonl`.
+
+The Mac scheduler accepts a list of comparison cases. Each case shares a
+candidate `revision` and a `policies` list of `fleet-hybrid` and `rules`.
+Use a known `checkpoint` on a restored case and a signed integer `seed`
+on a fresh case. Run both through normal admission. The comparison reader
+reports whether the native start matched, movement and observation timing,
+and the recorded task handoffs.
+
 Write `coach.txt` inside the printed report directory to send one short gameplay
 instruction to the next Jev decision. The note is read again for every call
 and is recorded in the action trace. The client stays in the same world.

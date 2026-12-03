@@ -153,6 +153,9 @@ export async function campaignCoach(report, narrate, {
         await log('unavailable', { id, trigger: observation.review }).catch(() => {});
       }).finally(() => { request = undefined; });
     },
+    async accepted(advice, evidence) {
+      await log('accepted', { id: advice.id, goal: advice.goal, evidence });
+    },
     async outcome(advice, result, evidence) {
       await log('outcome', { id: advice.id, goal: advice.goal, result, evidence });
     },

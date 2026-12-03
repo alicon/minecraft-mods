@@ -40,6 +40,7 @@ import { COMPANION_WEARABLES, MAT, craftLootedIron, equipCarriedCompanionGear, m
   wakeQuarryCompanion } from './expedition-gear.mjs';
 import { shelterExitBeside } from './expedition-shelter.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
+import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
 import { SideQuestTiming } from './side-quest-timing.mjs';
 import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
 import { portalSiteBlock } from './expedition-portal-site.mjs';
@@ -305,7 +306,8 @@ async function playerAction(name, args = {}) {
       sideQuestTiming.record(name, sentAt, receivedAt, !result.isError);
       await publishQuestTiming(receivedAt);
     }
-    console.log(JSON.stringify({ at: new Date().toISOString(), action: name, args, observation, ok: !result.isError }));
+    console.log(JSON.stringify({ at: new Date().toISOString(), action: name, args, observation,
+      elapsedMs: Math.round(receivedAt - sentAt), ok: !result.isError }));
     const delay = observation?.retryAfterMs;
     if (attempt === 1 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
     await setTimeout(delay + 20);
@@ -940,7 +942,13 @@ async function playExpedition(start, stage, continued) {
     return '';
   });
   const inventory = await action('get_inventory');
-  const policy = await expeditionPolicy(process.env.MUSHROOM_EXPEDITION_POLICY ?? 'rules', coachingFile, narrate);
+  const policyMode = process.env.MUSHROOM_EXPEDITION_POLICY ?? 'rules';
+  const policy = await expeditionPolicy(policyMode, coachingFile, narrate);
+  const fleetReview = full && policyMode === 'fleet-hybrid'
+    ? await createFleetCampaign(dirname(statusFile), narrate) : null;
+  const reviewFleetJob = async () => {
+    if (fleetReview) await fleetReview(action, await action('observe'), checkpoint);
+  };
   policy.reportScouting = message => narrate('Scouting', message, 20_000);
   if (live) policy.waitForCoaching = waitForCoaching;
   const restored = !resume && process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST
@@ -1261,6 +1269,7 @@ async function playExpedition(start, stage, continued) {
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
   if (checkpoint.phase === 'provision') {
+    await reviewFleetJob();
     await narrate('Objective', 'Find a sheltered bed, or gather wool to make one.');
     const observedTrail = resume ? groundedScoutingTrail(await recentActions()) : undefined;
     checkpoint.camp = await prepareAdoptionCamp(action, craft, descendFromCanopy,
@@ -1273,6 +1282,7 @@ async function playExpedition(start, stage, continued) {
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
   if (checkpoint.phase === 'camp') {
+    await reviewFleetJob();
     if (stage !== 'adoption' && checkpoint.camp.door) {
       await prepareShelteredCamp(action, craft, checkpoint.camp, policy);
     } else if (stage !== 'adoption') {
@@ -1283,6 +1293,7 @@ async function playExpedition(start, stage, continued) {
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
   if (checkpoint.phase === 'adoption') {
+    await reviewFleetJob();
     const priorDog = checkpoint.fieldRecovery ? checkpoint.dog : undefined;
     await narrate('Objective', priorDog
       ? 'Search and use the new camp bed to reunite with Mushroom or meet an owned replacement.'
@@ -1303,6 +1314,7 @@ async function playExpedition(start, stage, continued) {
     }
   }
   if (stage !== 'adoption' && checkpoint.phase === 'stone') {
+    await reviewFleetJob();
     if (checkpoint.fedDog === false) {
       const regroupTrail = companionRegroupTrail(await recentActions(), checkpoint.dog);
       const fed = await feedMushroom(checkpoint.dog, checkpoint.camp.bed, 24, { regroupTrail });
@@ -1340,6 +1352,7 @@ async function playExpedition(start, stage, continued) {
     if (saveProgress && needsIron) await writeCheckpoint(checkpoint);
   }
   if (needsIron && checkpoint.phase === 'iron' && !checkpoint.portalCasting) {
+    await reviewFleetJob();
     const orePolicy = { reserveIgnitionIron: visitNether,
       deferIronPickaxe: full && process.env.MUSHROOM_EXPEDITION_PORTAL_FIRST === '1' };
     if ((restored || resume) && !checkpoint.quarry?.length
@@ -1885,6 +1898,7 @@ async function playExpedition(start, stage, continued) {
   }
   const returnedFromNether = ['nether-returned', ...STRONGHOLD_PHASES, ...END_PHASES].includes(checkpoint.phase);
   if (visitNether && !returnedFromNether) {
+    await reviewFleetJob();
     let savedCastingLayer = checkpoint.portalCasting?.prepared?.layer;
     const onCastingPrepared = campaignSaves && full && checkpoint.phase === 'iron' ? async (casting, visitCamp) => {
       const player = await action('observe');

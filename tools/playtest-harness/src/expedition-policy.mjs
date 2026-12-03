@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { campaignCoach, writeCampaignCoachHandoff } from './expedition-coach.mjs';
 
 export async function expeditionPolicy(mode, coachingFile, narrate) {
-  if (mode === 'rules') return {};
+  if (mode === 'rules' || mode === 'fleet-hybrid') return {};
   if (mode === 'hybrid') {
     const report = dirname(coachingFile);
     const coach = await campaignCoach(report, narrate);

@@ -43,6 +43,33 @@ class PoolSupervisorTest(unittest.TestCase):
                     self.assertEqual(call.kwargs["comparison_archive"], archive)
                     self.assertEqual(call.kwargs["promoted_cp"]["dir"], str(source))
 
+    def test_fleet_pair_preserves_fresh_seed_and_leaves_other_cases_independent(self):
+        revision = "abcdef12"
+        seed = "-1234"
+        request = {"revision": revision, "seed": seed, "policies": ["fleet-hybrid", "rules"]}
+        ledger = {}
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            root = runtime / "campaign-comparisons" / revision
+            root.mkdir(parents=True)
+            archive = root / f"expedition-{revision}.zip"
+            archive.touch()
+            with patch.multiple(pool, MAC_RUNTIME=runtime, MAC_POOL_ROOT=runtime), \
+                    patch.object(pool, "save_ledger"), patch.object(pool, "mac_runner_is_live", return_value=False), \
+                    patch.object(pool, "is_local_port_listening", return_value=False) as listening, \
+                    patch.object(pool, "spawn_mac_client", return_value={}) as spawn:
+                self.assertEqual(pool.launch_campaign_comparison([{}, request], ledger, 29510)["milestone"], "starter")
+                listening.return_value = True
+                self.assertIsNone(pool.launch_campaign_comparison(request, ledger, 29511))
+                listening.return_value = False
+                self.assertIsNotNone(pool.launch_campaign_comparison(request, ledger, 29511))
+                self.assertIsNone(pool.launch_campaign_comparison(request, ledger, 29512))
+                self.assertEqual([call.args[1] for call in spawn.call_args_list], ["fleet-hybrid", "rules"])
+                for call in spawn.call_args_list:
+                    self.assertEqual(call.args[3], seed)
+                    self.assertIsNone(call.kwargs["promoted_cp"])
+                    self.assertEqual(call.kwargs["comparison_archive"], archive)
+
     def test_comparison_retries_before_advancing_after_a_setup_only_exit(self):
         revision, save = "abcdef12", "campaign-checkpoint-1234-56"
         key = f"{revision}:{save}"
