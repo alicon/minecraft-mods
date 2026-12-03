@@ -15,7 +15,7 @@ test('the official Bedrock lead fixture cannot certify an operator guest', async
     const guest = { id: 'guest', playerPermissionLevel: guestPermission, getGameMode: () => 'Survival',
       inputInfo: { lastInputModeUsed: 'Touch' } };
     const state = { owner: owner.id, guest: guest.id, dog: 'original', phase: 'owner_lead',
-      post: { x: 0, y: 0, z: 0 } };
+      post: { x: 0, y: 0, z: 0 }, walkPoint: { x: 12.5, y: 1, z: 0.5 } };
     const knot = { id: 'knot', typeId: 'minecraft:leash_knot', location: { x: .5, y: 1, z: .5 } };
     let holder = owner;
     const dog = { id: state.dog, isValid: true, location: { x: 0, y: 0, z: 0 }, dimension: { getEntities: () => [dog] },
@@ -72,6 +72,8 @@ test('the official Bedrock lead fixture cannot certify an operator guest', async
     assert.match(hud.guest.at(-1), /^QA KNOT 13 /);
     holder = guest;
     await tick();
+    await tick();
+    assert.match(hud.guest.at(-1), /^QA PATH 14 /);
     dog.location = { x: 3, y: 0, z: 0 };
     await tick();
     holder = knot;

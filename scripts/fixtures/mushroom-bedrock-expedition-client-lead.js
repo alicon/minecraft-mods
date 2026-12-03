@@ -4,6 +4,7 @@ const DOG = "mushroom_yorkie:mushroom_yorkie";
 const KNOT = "minecraft:leash_knot";
 const STATE = "qa_expedition_lead";
 const FLOOR_Y = 220;
+const TETHER_POST = false;
 const LEAD_PHASE = { owner_lead: 11, owner_release: 12, guest_lead: 13, guest_walk: 14, guest_release: 15, complete: 16 };
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const readState = () => JSON.parse(world.getDynamicProperty(STATE) ?? "{}");
@@ -48,7 +49,7 @@ function showAim(player, target, phase, rejoined) {
   const turn = Math.round((yaw - rotation.y + 540) % 360 - 180) + 200;
   const tilt = Math.round(pitch - rotation.x) + 200;
   const range = Math.min(999, Math.round(horizontal * 100));
-  const block = entity ? undefined : player.getBlockFromViewDirection({ maxDistance: 4 })?.block;
+  const block = target.block ? player.getBlockFromViewDirection({ maxDistance: 4 })?.block : undefined;
   const hit = entity
     ? player.getEntitiesFromViewDirection({ maxDistance: 3 })[0]?.entity.id === entity.id
     : block && distance(block.location, target.block) === 0;
@@ -57,6 +58,9 @@ function showAim(player, target, phase, rejoined) {
 }
 
 function aimTarget(state, dog, knot) {
+  if (state.phase === "guest_walk" && state.walkPoint) {
+    return { label: "PATH", location: state.walkPoint };
+  }
   const releasing = state.phase === "owner_release" || state.phase === "guest_release";
   if (knot && (state.phase === "guest_lead" || state.phase === "guest_release")) {
     return { label: "KNOT", location: knot.location, entity: knot };
@@ -75,8 +79,8 @@ async function prepare(owner, guest) {
   }
   const x = Math.floor(owner.location.x);
   const z = Math.floor(owner.location.z);
-  const from = { x: x - 5, y: FLOOR_Y, z: z - 3 };
-  const to = { x: x + 9, y: FLOOR_Y, z: z + 4 };
+  const from = { x: x - 5, y: FLOOR_Y, z: z - 6 };
+  const to = { x: x + 15, y: FLOOR_Y, z: z + 7 };
   world.gameRules.doMobSpawning = false;
   world.gameRules.doDayLightCycle = false;
   world.setTimeOfDay(1000);
@@ -85,8 +89,11 @@ async function prepare(owner, guest) {
     dimension, from, to: { ...to, y: FLOOR_Y + 3 },
   });
   dimension.fillBlocks(new BlockVolume(from, to), "minecraft:grass_block");
-  const post = { x: x + 3, y: FLOOR_Y + 1, z: z + 1 };
-  dimension.setBlockType(post, "minecraft:oak_fence");
+  const post = TETHER_POST ? { x: x + 3, y: FLOOR_Y + 1, z: z + 1 } : undefined;
+  if (post) dimension.setBlockType(post, "minecraft:oak_fence");
+  const pathMarker = { x: x + 13, y: FLOOR_Y, z: z + 1 };
+  const walkPoint = { x: pathMarker.x + .5, y: FLOOR_Y + 1.5, z: pathMarker.z + .5 };
+  dimension.setBlockType(pathMarker, "minecraft:yellow_concrete");
   const dogAt = { x: x + 0.5, y: FLOOR_Y + 1, z: z + 0.5 };
   const ownerAt = { ...dogAt, x: x - 1.5 };
   const guestAt = { ...dogAt, z: z + 3.5 };
@@ -110,11 +117,15 @@ async function prepare(owner, guest) {
   for (const [player, at] of [[owner, ownerAt], [guest, guestAt]]) {
     player.setSpawnPoint({ ...at, dimension });
   }
-  const state = { owner: owner.id, guest: guest.id, dog: dog.id, phase: "owner_lead", post };
+  const state = { owner: owner.id, guest: guest.id, dog: dog.id, phase: "owner_lead", post, walkPoint };
   writeState(state);
   log("MUSHROOM_LEAD_PAIR_READY", state, dog);
-  owner.sendMessage("Attach the lead to Mushroom, then use the oak fence to tie him for the guest.");
-  guest.sendMessage("Take Mushroom's lead from the oak fence, then walk him along the platform.");
+  owner.sendMessage(post
+    ? "Attach the lead to Mushroom, then use the oak fence to tie him for the guest."
+    : "Attach Mushroom's lead, then release him with an empty hand so the guest can attach theirs.");
+  guest.sendMessage(post
+    ? "Take Mushroom's lead from the oak fence, then walk toward the yellow marker."
+    : "After the owner releases Mushroom, attach your lead and walk toward the yellow marker.");
 }
 
 async function observePair() {
@@ -186,7 +197,9 @@ async function observePair() {
       if (distance(dog.location, state.guestLeadStart) >= 3) {
         state.guestWalkInput = inputMode(guest);
         state.phase = "guest_release";
-        guest.sendMessage("Mushroom walked with you. Tie him to the oak fence and break the knot to release him.");
+        guest.sendMessage(state.post
+          ? "Mushroom walked with you. Tie him to the oak fence and break the knot to release him."
+          : "Mushroom walked with you. Release his lead with an empty hand.");
       }
       break;
     case "guest_release":

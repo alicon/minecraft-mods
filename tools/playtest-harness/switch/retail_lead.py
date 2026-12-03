@@ -10,7 +10,7 @@ from retail_host import HostScreenTimeout
 
 
 LEAD_HUD = re.compile(
-    r'\b(?:[QOD]A|ON)\s+((?:LEA[DO]|POST|KNOT) 1[1-5]|DONE 16|RETURN 17)'
+    r'\b(?:[QOD]A|ON)\s+((?:LEA[DO]|POST|KNOT) 1[1-5]|PATH 14|DONE 16|RETURN 17)'
     r'\s+(\d{2,3})\s+(\d{2,3})\s+(\d{1,3})\s+([01])\b',
     re.I,
 )
@@ -39,7 +39,7 @@ def lead_view(screen):
     yaw, pitch, distance, on_target = map(int, details)
     if not (20 <= yaw <= 380 and 20 <= pitch <= 380):
         return None
-    target = {'POST': 'post', 'KNOT': 'knot'}.get(state.split()[0].upper(), 'dog')
+    target = {'POST': 'post', 'KNOT': 'knot', 'PATH': 'path'}.get(state.split()[0].upper(), 'dog')
     return LeadView(int(state[-2:]), yaw - 200, pitch - 200, distance, bool(on_target), target)
 
 
@@ -91,6 +91,28 @@ def use_lead(read, look, move, use, phase, expected):
                 raise
 
 
+def walk_guest(guest, read, check_pause):
+    for attempt in range(20):
+        check_pause()
+        view = read(None, 'the original Mushroom walking with the guest')
+        if view.phase == 15:
+            return
+        if view.phase != 14:
+            break
+        if view.target == 'path':
+            if abs(view.yaw) > 9:
+                turn_horizontally(guest, view.yaw)
+            elif view.range_cm > 140:
+                guest.control.press('forward', duration=.72 if view.range_cm > 400 else .33)
+            else:
+                time.sleep(.6)
+        elif attempt < 4:
+            guest.control.press('strafe-right', duration=.64)
+        else:
+            break
+    raise Blocked('The guest did not walk the original Mushroom far enough to release the lead.')
+
+
 def execute_handoff(guest, host, check_pause):
     def host_wait(predicate, seconds, label):
         return host.wait(predicate, label, seconds=seconds)[0]
@@ -98,8 +120,18 @@ def execute_handoff(guest, host, check_pause):
     def host_view(phase, label, seconds=12):
         return read_view(host_wait, phase, label, seconds)
 
+    recorded_guest_phases = set()
+
     def switch_view(phase, label, seconds=12):
-        return read_view(guest.wait, phase, label, seconds)
+        def wait(predicate, timeout, description):
+            screen = guest.wait(predicate, timeout, description)
+            receipt = {14: 'guest-lead-attached', 15: 'guest-walked-mushroom'}.get(phase)
+            if receipt and phase not in recorded_guest_phases:
+                guest.record(receipt, screen)
+                recorded_guest_phases.add(phase)
+            return screen
+
+        return read_view(wait, phase, label, seconds)
 
     def host_look(yaw, pitch):
         x, y = mouse_correction(yaw, pitch, host.config.get('invert_host_look_y', False))
@@ -138,13 +170,7 @@ def execute_handoff(guest, host, check_pause):
         guest.save()
 
     use_lead(switch_view, switch_look, switch_move, switch_use, 13, 14)
-    for _ in range(4):
-        check_pause()
-        guest.control.press('strafe-right', duration=.64)
-        if switch_view(None, 'the original Mushroom walking with the guest').phase == 15:
-            break
-    else:
-        raise Blocked('The guest did not walk the original Mushroom far enough to release the lead.')
+    walk_guest(guest, switch_view, check_pause)
     if switch_view(15, 'the guest release target').target == 'dog':
         check_pause()
         guest.control.press('r', duration=.12)

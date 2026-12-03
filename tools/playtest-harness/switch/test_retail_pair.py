@@ -11,7 +11,7 @@ from local_smoke import WorldActivationStalled
 from realm_smoke import Blocked
 from retail_fixture import LAST_PLAYED, LEVEL_NAME, copy_fixture
 from retail_host import HostScreenTimeout, RetailHost, check_storage, matches_retail_world
-from retail_lead import LeadView, center_on_target, execute_handoff, lead_view, mouse_correction, use_lead
+from retail_lead import LeadView, center_on_target, execute_handoff, lead_view, mouse_correction, use_lead, walk_guest
 from retail_pair import REQUIRED_WITNESSES, RetailConnectionFailed, join_with_recovery, marker, matching_row, open_guest_listing, verified_receipts
 
 
@@ -229,7 +229,8 @@ class RetailPairTests(unittest.TestCase):
     def test_retail_clients_switch_to_empty_hotbar_slots_before_release(self):
         guest, host = Mock(report={}), Mock(frame=21)
         host.wait.return_value = ('QA LEAD 12 200 200 160 1', [])
-        guest.wait.return_value = 'QA LEAD 15 200 200 90 1'
+        guest.wait.side_effect = ['QA LEAD 14 200 200 90 1', 'QA LEAD 15 200 200 90 1',
+                                  'QA LEAD 15 200 200 90 1']
         with patch('retail_lead.use_lead') as use:
             execute_handoff(guest, host, Mock())
         self.assertEqual(host.key.call_args_list, [call('one'), call('three')])
@@ -241,7 +242,8 @@ class RetailPairTests(unittest.TestCase):
     def test_retail_clients_use_the_post_and_break_the_guest_knot(self):
         guest, host = Mock(report={}), Mock(frame=21)
         host.wait.return_value = ('QA POST 12 200 200 160 1', [])
-        guest.wait.return_value = 'QA POST 15 200 200 160 1'
+        guest.wait.side_effect = ['QA LEAD 14 200 200 160 1', 'QA POST 15 200 200 160 1',
+                                  'QA POST 15 200 200 160 1']
 
         def perform(read, look, move, use, phase, expected):
             if phase == 15:
@@ -254,6 +256,18 @@ class RetailPairTests(unittest.TestCase):
         self.assertEqual(guest.control.press.call_args_list, [
             call('strafe-right', duration=.64), call('use', duration=.16), call('mine', duration=.16),
         ])
+
+    def test_switch_guest_walks_toward_the_fixture_marker_until_the_dog_advances(self):
+        guest = Mock()
+        read = Mock(side_effect=[
+            LeadView(14, 25, 2, 660, False, 'path'),
+            LeadView(14, 2, 2, 660, False, 'path'),
+            LeadView(15, 0, 0, 180, True),
+        ])
+        with patch('retail_lead.turn_horizontally') as turn:
+            walk_guest(guest, read, Mock())
+        turn.assert_called_once_with(guest, 25)
+        guest.control.press.assert_called_once_with('forward', duration=.72)
 
     def test_native_nethernet_failure_retries_the_exact_world_once(self):
         guest, host, stack = Mock(report={}), Mock(title='Mushroom QA 2200359743'), Mock()
