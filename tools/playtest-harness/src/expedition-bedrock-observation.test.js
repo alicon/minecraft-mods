@@ -29,11 +29,11 @@ test('shared evidence credits a meal and original companion for the client that 
   assert.equal(bedrockExpeditionObservation({ ...frame, playerId: 'guest' }, 'guest', 21, 'original').companion, undefined);
 });
 
-test('the read-only dedicated server probe emits separate official-client observations', async t => {
+test('the shared read-only observer emits separate client records in the Survival and retail host fixtures', async t => {
   const { bedrockFoodEvidence } = await import('./expedition-bedrock-observation.mjs');
   const folder = await mkdtemp(join(tmpdir(), 'mushroom-bedrock-evidence-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
-  const probe = await readFile(resolve(__dirname, '../../../scripts/fixtures/mushroom-bedrock-switch-survival.js'), 'utf8');
+  const probe = await readFile(resolve(__dirname, '../../../scripts/fixtures/survival-observer.js'), 'utf8');
   let poll;
   const log = [];
   const system = { currentTick: 20, runInterval: fn => { poll = fn; } };
@@ -52,21 +52,27 @@ test('the read-only dedicated server probe emits separate official-client observ
       throw new Error('Unexpected component ' + kind);
     },
   });
-  const host = player('host', 8);
-  const guest = player('guest', 11);
-  vm.runInNewContext(probe.replace(/^import .*?;\n/, ''), {
-    console: { warn: line => log.push(line) }, system,
-    world: { getTimeOfDay: () => 2000, getAllPlayers: () => [host, guest] },
-  });
-  poll();
-  host.food = 12;
-  system.currentTick = 22;
-  poll();
-  const path = join(folder, 'server.log');
-  await writeFile(path, log.join('\n') + '\n');
-  assert.equal((await bedrockFoodEvidence(path, 'host', 20, 22)).completed, true);
-  assert.equal((await bedrockFoodEvidence(path, 'guest', 20, 22)).completed, false);
-  await assert.rejects(bedrockFoodEvidence(path, 'other', 20, 22), /Missing two fresh/);
+  for (const navigation of [true, false]) {
+    log.length = 0;
+    system.currentTick = 20;
+    const host = player('host', 8);
+    const guest = player('guest', 11);
+    vm.runInNewContext(probe.replace(/^import .*?;\n/, '').replace('export function', 'function')
+      + `\nstartSurvivalObserver({ navigation: ${navigation} });`, {
+      console: { warn: line => log.push(line) }, system,
+      world: { getTimeOfDay: () => 2000, getAllPlayers: () => [host, guest] },
+    });
+    poll();
+    host.food = 12;
+    system.currentTick = 22;
+    poll();
+    const path = join(folder, `server-${navigation}.log`);
+    await writeFile(path, log.join('\n') + '\n');
+    assert.equal((await bedrockFoodEvidence(path, 'host', 20, 22)).completed, true);
+    assert.equal((await bedrockFoodEvidence(path, 'guest', 20, 22)).completed, false);
+    await assert.rejects(bedrockFoodEvidence(path, 'other', 20, 22), /Missing two fresh/);
+    assert.equal(log.some(line => line.includes('"terrain":')), navigation);
+  }
 });
 
 test('paired evidence requires disjoint native input paths and fresh isolated motion for each player', async t => {
@@ -76,19 +82,22 @@ test('paired evidence requires disjoint native input paths and fresh isolated mo
   const path = join(folder, 'server.log');
   function frame(tick, playerId, x, food = 15) {
     return { tick, playerId, dimension: 'minecraft:overworld', position: { x, y: 72, z: 0 },
-      stacks: [], nearby: [], health: 20, food };
+      stacks: [], nearby: [], health: 20, food, mode: 'Survival',
+      inputMode: playerId === 'one' ? 'Gamepad' : 'KeyboardAndMouse' };
   }
   const frames = [
     frame(20, 'one', 0), frame(20, 'two', 20),
+    frame(24, 'one', 1.5), frame(24, 'two', 20),
     frame(28, 'one', 3, 17), frame(28, 'two', 20),
     frame(40, 'one', 3, 17), frame(40, 'two', 20),
+    frame(44, 'one', 3, 17), frame(44, 'two', 22),
     frame(48, 'one', 3, 17), frame(48, 'two', 24, 18),
   ];
   const write = rows => writeFile(path, rows.map(row =>
     'MUSHROOM_SWITCH_NAVIGATION_STATE ' + JSON.stringify(row)).join('\n') + '\n');
   const actions = [
-    { playerId: 'one', inputPath: 'switch-net-usb', startTick: 20, endTick: 28, task: 'gather-food' },
-    { playerId: 'two', inputPath: 'windows-keyboard', startTick: 40, endTick: 48, task: 'gather-food' },
+    { playerId: 'one', inputPath: 'switch-net-usb', startTick: 20, endTick: 28, task: 'gather-food', expectedInputMode: 'Gamepad' },
+    { playerId: 'two', inputPath: 'windows-keyboard', startTick: 40, endTick: 48, task: 'gather-food', expectedInputMode: 'KeyboardAndMouse' },
   ];
   await write(frames);
   const paired = await bedrockPairedControlEvidence(path, actions);
@@ -101,7 +110,15 @@ test('paired evidence requires disjoint native input paths and fresh isolated mo
   await assert.rejects(bedrockPairedControlEvidence(path, [actions[0], { ...actions[1], startTick: 24 }]), /disjoint/);
   await write(frames.map(row => row.tick === 28 && row.playerId === 'two' ? frame(28, 'two', 23) : row));
   assert.equal((await bedrockPairedControlEvidence(path, actions)).completed, false);
-  await write(frames.filter(row => row.tick !== 40 && row.tick !== 48));
+  await write(frames.map(row => row.tick === 24 && row.playerId === 'two' ? frame(24, 'two', 23) : row));
+  assert.equal((await bedrockPairedControlEvidence(path, actions)).completed, false,
+    'an idle client that moves and returns during the active turn is still a control conflict');
+  await write(frames.filter(row => row.tick !== 24));
+  assert.equal((await bedrockPairedControlEvidence(path, actions)).completed, false,
+    'time without observations cannot establish that the other client stayed put');
+  await write(frames.map(row => row.tick === 28 && row.playerId === 'one' ? { ...row, inputMode: 'Touch' } : row));
+  assert.equal((await bedrockPairedControlEvidence(path, actions)).completed, false);
+  await write(frames.filter(row => row.tick < 40));
   await assert.rejects(bedrockPairedControlEvidence(path, actions), /Missing.*native observations/);
   await assert.rejects(bedrockFoodEvidence(path, 'one', 20, 40), /Missing.*native observations/);
 });

@@ -37,7 +37,7 @@ def main():
     args.server_dir.mkdir(parents=True, exist_ok=False)
     prepare_server(args.server_zip, args.server_dir, WORLD)
     source = Path(__file__).with_name("fixtures") / "mushroom-bedrock-switch-survival.js"
-    install_probe(args.server_dir, WORLD, source)
+    install_probe(args.server_dir, WORLD, source, support_scripts=(source.with_name("survival-observer.js"),))
     install_addon(args.addon, args.server_dir, WORLD)
     properties = args.server_dir / "server.properties"
     settings = properties.read_text(encoding="utf-8").replace(

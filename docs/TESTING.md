@@ -402,6 +402,11 @@ task's before and after ticks when reading the BDS log with
 checks inventory for the player assigned to the task. Only disposable QA
 worlds install this read-only probe.
 
+The exported two-client lead fixture uses the same read-only observer. On
+the retail host, enable the content log before opening the disposable
+fixture and collect its log for this run. Sampling starts after both
+registered players reach the staged Survival area.
+
 For a paired control check, capture an input window for each retail
 client. Move one player at a time while the other stands still. Keep the
 native captures or input receipts with the server log. Pass
@@ -409,8 +414,11 @@ native captures or input receipts with the server log. Pass
 an array of two records with `playerId`, `inputPath`, `startTick` and
 `endTick`. Include `task: "gather-food"` for a turn that must also verify a
 food gain. The verifier requires distinct input paths, disjoint turns and
-fresh observations of both players around each turn. Record both client
-builds with the result.
+fresh observations of both players throughout each turn. It checks the
+idle player's furthest movement, including motion that ends back at the
+starting position. Include `expectedInputMode` such as `Gamepad` or
+`KeyboardAndMouse` to check the native mode reported for that turn. Record
+both client builds with the result.
 
 
 Write `coach.txt` inside the printed report directory to send one short gameplay

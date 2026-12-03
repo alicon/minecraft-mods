@@ -17,6 +17,10 @@ function distance(from, to) {
   return Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
 }
 
+function horizontalDistance(from, to) {
+  return Math.hypot(to.x - from.x, to.z - from.z);
+}
+
 /** Select live evidence for the client that owns the input lease. */
 export function bedrockExpeditionObservation(frame, playerId, previousTick, companionId) {
   if (!playerId || frame?.playerId !== playerId || !Number.isInteger(frame.tick) || frame.tick <= previousTick
@@ -29,6 +33,7 @@ export function bedrockExpeditionObservation(frame, playerId, previousTick, comp
     candidate.id === companionId && candidate.ownerId === playerId && position(candidate.pos));
   return {
     playerId, tick: frame.tick, dimension: frame.dimension, position: frame.position,
+    mode: String(frame.mode ?? '').toLowerCase(), inputMode: frame.inputMode,
     health: frame.health, food: frame.food, timeOfDay: frame.time, onGround: frame.floor,
     inventory, foodUnits: inventory && expeditionPlayerFoodCount({ slots: inventory }),
     threats: (Array.isArray(frame.nearby) ? frame.nearby : undefined)?.filter(entity => entity.hostile && !entity.screened && position(entity.pos))
@@ -46,7 +51,7 @@ function validWindow({ playerId, startTick, endTick }) {
 
 async function nativeObservations(path, windows) {
   const lines = createInterface({ input: createReadStream(path), crlfDelay: Infinity });
-  const bounds = windows.map(window => ({ ...window }));
+  const bounds = windows.map(window => ({ ...window, peakMotion: 0, continuous: true }));
   for await (const line of lines) {
     const marker = line.indexOf(navigationMarker);
     if (marker < 0) continue;
@@ -59,17 +64,24 @@ async function nativeObservations(path, windows) {
     for (const window of bounds) {
       if (frame?.playerId !== window.playerId || frame.tick < window.startTick - maximumSampleAgeTicks
           || frame.tick > window.endTick) continue;
-      const next = bedrockExpeditionObservation(frame, window.playerId, window.after?.tick ?? window.before?.tick ?? -1);
+      const lastTick = window.after?.tick ?? window.before?.tick ?? -1;
+      const next = bedrockExpeditionObservation(frame, window.playerId, lastTick);
       if (!next) continue;
       if (next.tick <= window.startTick) window.before = next;
-      else window.after = next;
+      else {
+        window.after = next;
+        const baseline = window.before;
+        if (!baseline || next.tick - lastTick > maximumSampleAgeTicks || next.dimension !== baseline.dimension
+            || !completeClientSample(next)) window.continuous = false;
+        if (baseline) window.peakMotion = Math.max(window.peakMotion, horizontalDistance(baseline.position, next.position));
+      }
     }
   }
-  return bounds.map(({ before, after, endTick }) => {
+  return bounds.map(({ before, after, endTick, peakMotion, continuous }) => {
     if (!before || !after || endTick - after.tick > maximumSampleAgeTicks) {
       throw new Error('Missing two fresh native observations for the selected client');
     }
-    return { before, after };
+    return { before, after, peakMotion, continuous };
   });
 }
 
@@ -82,14 +94,16 @@ export async function bedrockFoodEvidence(path, playerId, startTick, endTick) {
 }
 
 function completeClientSample(sample) {
-  return Number.isFinite(sample.health) && Number.isFinite(sample.food)
+  return sample.mode === 'survival' && Number.isFinite(sample.health) && sample.health > 0 && Number.isFinite(sample.food)
     && Array.isArray(sample.inventory) && Array.isArray(sample.threats);
 }
 
 export async function bedrockPairedControlEvidence(path, actions) {
   if (!Array.isArray(actions) || actions.length !== 2 || actions.some(action =>
     !action || !validWindow(action) || typeof action.inputPath !== 'string' || !action.inputPath.trim()
-    || (action.task !== undefined && action.task !== 'gather-food'))
+    || (action.task !== undefined && action.task !== 'gather-food')
+    || (action.expectedInputMode !== undefined && (typeof action.expectedInputMode !== 'string'
+      || !['gamepad', 'keyboardandmouse', 'touch'].includes(action.expectedInputMode.toLowerCase()))))
     || new Set(actions.map(action => action.playerId)).size !== 2
     || new Set(actions.map(action => action.inputPath.trim())).size !== 2) {
     throw new Error('Expected two independent native players and input paths');
@@ -100,22 +114,23 @@ export async function bedrockPairedControlEvidence(path, actions) {
   const [firstActive, firstOther, secondActive, secondOther] = await nativeObservations(path, [
     first, { ...first, playerId: second.playerId }, second, { ...second, playerId: first.playerId },
   ]);
-  const horizontalMotion = ({ before, after }) => Math.hypot(
-    after.position.x - before.position.x, after.position.z - before.position.z);
   const assess = (action, active, other) => {
     const samples = [active.before, active.after, other.before, other.after];
-    const complete = samples.every(completeClientSample);
+    const complete = samples.every(completeClientSample) && active.continuous && other.continuous;
     const sameDimension = new Set(samples.map(sample => sample.dimension)).size === 1;
     const aligned = Math.abs(active.before.tick - other.before.tick) <= 2
       && Math.abs(active.after.tick - other.after.tick) <= 2;
-    const moved = horizontalMotion(active);
-    const otherMoved = horizontalMotion(other);
+    const moved = horizontalDistance(active.before.position, active.after.position);
+    const otherMoved = other.peakMotion;
+    const inputMode = active.after.inputMode;
+    const inputModeMatched = action.expectedInputMode === undefined
+      || String(inputMode ?? '').toLowerCase() === action.expectedInputMode.toLowerCase();
     const outcome = action.task && verifyExpeditionTask(action.task, active.before, active.after);
     return {
       ...action, beforeTick: active.before.tick, afterTick: active.after.tick,
       otherBeforeTick: other.before.tick, otherAfterTick: other.after.tick,
-      moved, otherMoved, complete, sameDimension, aligned, outcome,
-      completed: complete && sameDimension && aligned && moved >= 1 && otherMoved <= 0.7
+      moved, otherMoved, complete, sameDimension, aligned, inputMode, inputModeMatched, outcome,
+      completed: complete && sameDimension && aligned && inputModeMatched && moved >= 1 && otherMoved <= 0.7
         && (!outcome || outcome.completed),
     };
   };

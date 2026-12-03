@@ -215,7 +215,8 @@ def main():
         world = replace(WORLD, name=name, probe_id=probe_id, script_id=script_id)
         with disposable_run(args.failure_evidence, world) as server_dir:
             prepare_server(args.server_zip, server_dir, world)
-            install_probe(server_dir, world, source)
+            support_scripts = (source.with_name("survival-observer.js"),) if source == EXPEDITION_LEAD_SOURCE else ()
+            install_probe(server_dir, world, source, support_scripts=support_scripts)
             install_addon(args.addon, server_dir, world)
             if local_multiplayer:
                 install_companion_addons(args.with_addon, server_dir, world)
