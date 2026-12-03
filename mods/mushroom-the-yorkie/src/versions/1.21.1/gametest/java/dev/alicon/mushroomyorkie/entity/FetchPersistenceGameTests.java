@@ -33,50 +33,50 @@ public final class FetchPersistenceGameTests {
 	}
 
 	/** Return a consumed possession even if the owner becomes creative. */
-	@GameTest(template = "fabric-gametest-api-v1:empty")
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena")
 	public void realToySurvivesOwnerBecomingCreative(GameTestHelper helper) {
 		FetchModeChangeScenarios.realToySurvivesOwnerBecomingCreative(helper, yorkie -> roundTrip(helper, yorkie));
 	}
 
 	/** Do not return an extra free throw copy when its owner becomes survival. */
-	@GameTest(template = "fabric-gametest-api-v1:empty")
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena")
 	public void creativeCopyDoesNotDuplicateAfterSurvivalSwitch(GameTestHelper helper) {
 		FetchModeChangeScenarios.creativeCopyDoesNotDuplicateAfterSurvivalSwitch(helper, yorkie -> roundTrip(helper, yorkie));
 	}
 
 	/** Do not turn an interrupted free throw into a second physical toy. */
-	@GameTest(template = "fabric-gametest-api-v1:empty")
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena")
 	public void creativeCopyDoesNotDuplicateOnInterruption(GameTestHelper helper) {
 		FetchModeChangeScenarios.creativeCopyDoesNotDuplicateOnInterruption(helper, yorkie -> roundTrip(helper, yorkie));
 	}
 
 	/** Do not drop an extra free throw copy on death. */
-	@GameTest(template = "fabric-gametest-api-v1:empty")
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena")
 	public void creativeCopyDoesNotDuplicateOnDeath(GameTestHelper helper) {
 		FetchModeChangeScenarios.creativeCopyDoesNotDuplicateOnDeath(helper, yorkie -> roundTrip(helper, yorkie),
 				yorkie -> yorkie.hurt(helper.getLevel().damageSources().generic(), 100.0F));
 	}
 
 	/** A physical survival rethrow must return the inventory item it consumed. */
-	@GameTest(template = "fabric-gametest-api-v1:empty")
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena")
 	public void survivalRethrowReturnsAnInheritedCopy(GameTestHelper helper) {
 		FetchModeChangeScenarios.survivalRethrowReturnsAnInheritedCopy(helper, yorkie -> roundTrip(helper, yorkie));
 	}
 
 	/** A free throw is never a second collectible inventory item, including after mode changes. */
-	@GameTest(template = "fabric-gametest-api-v1:empty")
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena")
 	public void creativeCopyCannotBeCollectedAsInventory(GameTestHelper helper) {
 		FetchModeChangeScenarios.creativeCopyCannotBeCollectedAsInventory(helper);
 	}
 
 	/** Keep overflow across interruption and reload, then return it when creative inventory has room. */
-	@GameTest(template = "fabric-gametest-api-v1:empty")
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena")
 	public void realToySurvivesFullCreativeInventory(GameTestHelper helper) {
 		FetchModeChangeScenarios.realToySurvivesFullCreativeInventory(helper, yorkie -> roundTrip(helper, yorkie));
 	}
 
 	/** Keep overflow across interruption and reload, then return it when creative inventory has room. */
-	@GameTest(template = "fabric-gametest-api-v1:empty")
+	@GameTest(template = "mushroom_yorkie_gametest:fetch_arena")
 	public void realToySurvivesPartialCreativeInventory(GameTestHelper helper) {
 		FetchModeChangeScenarios.realToySurvivesPartialCreativeInventory(helper, yorkie -> roundTrip(helper, yorkie));
 	}
