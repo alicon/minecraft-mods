@@ -10,7 +10,7 @@ import { askCampaignAdviser } from './expedition-coach.mjs';
 import { replayPilotHomes } from './expedition-pilot-homes.mjs';
 import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
 import { quarryLandingIsClear } from './expedition-navigation.mjs';
-import { expeditionPlayerFoodCount, openNearbyExpeditionTable } from './expedition-home.mjs';
+import { canRecoverDaylightFood, expeditionPlayerFoodCount, openNearbyExpeditionTable, retreatFromNearbyMob } from './expedition-home.mjs';
 
 import { createSurvivalSupervisor, executeSurvivalEgress } from './expedition-supervisor-handoff.mjs';
 
@@ -102,6 +102,18 @@ if (checkMailbox) {
 
 const avatar = await createExpeditionAvatar(report, narrate, { voice: process.env.MUSHROOM_PILOT_AVATAR_VOICE });
 const dialogue = await avatar?.(input, after, checkpoint, 'Found a meal and caught my breath after getting stuck.');
+await stage('threat');
+const threatened = await input('observe');
+const skeleton = threatened.threats?.find(entity => entity.type === 'minecraft:skeleton' && entity.distance <= 8);
+assert.ok(skeleton && !canRecoverDaylightFood(threatened), 'A genuine nearby threat must close the food recovery gate');
+assert.ok(await retreatFromNearbyMob(input, threatened, [], new Set()), 'Rules must retain its native retreat under threat');
+const retreated = await input('observe');
+const separation = retreated.threats?.find(entity => entity.id === skeleton.id)?.distance ?? 16;
+assert.ok(separation > skeleton.distance, 'The retreat must gain separation from the observed skeleton');
+await writeFile(join(report, 'daylight-threat-native.json'), JSON.stringify({
+  threat: skeleton, before: threatened.position, after: retreated.position, separation,
+}) + '\n');
+
 const receiptDirectory = join(report, 'survival-takeovers');
 let cancelHandoff = false;
 const ownerPath = join(report, 'controller-owner');

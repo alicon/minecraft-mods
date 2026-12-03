@@ -3,10 +3,13 @@ package dev.alicon.mushroomyorkie.entity;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -17,6 +20,7 @@ import net.minecraft.world.phys.AABB;
 final class ExpeditionSurvivalPilotFixture {
 	private final BlockPos origin;
 	private final Path report;
+	private UUID stagedThreat;
 
 	private ExpeditionSurvivalPilotFixture(BlockPos origin, Path report) {
 		this.origin = origin;
@@ -48,7 +52,7 @@ final class ExpeditionSurvivalPilotFixture {
 		String stage = Files.readString(request);
 		Files.delete(request);
 		BlockPos at = origin.south(switch (stage) {
-			case "food" -> 0;
+			case "food", "threat" -> 0;
 			case "hut" -> 12;
 			case "blocked-exit" -> 24;
 			case "oak-house" -> 40;
@@ -58,6 +62,23 @@ final class ExpeditionSurvivalPilotFixture {
 		server.runOnServer(minecraft -> {
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
 			var level = minecraft.overworld();
+			if (stagedThreat != null) {
+				var previous = level.getEntity(stagedThreat);
+				if (previous != null) previous.discard();
+				stagedThreat = null;
+			}
+			if (stage.equals("threat")) {
+				var skeleton = Objects.requireNonNull(EntityType.SKELETON.create(level, EntitySpawnReason.TRIGGERED));
+				skeleton.setPos(at.getX() + 0.5, at.getY(), at.getZ() + 5.5);
+				skeleton.setInvulnerable(true);
+				skeleton.setNoAi(true);
+				level.addFreshEntity(skeleton);
+				stagedThreat = skeleton.getUUID();
+				owner.teleportTo(at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
+				owner.setHealth(11);
+				owner.getFoodData().setFoodLevel(15);
+				return;
+			}
 			if (stage.equals("food")) {
 				level.addFreshEntity(new ItemEntity(level, at.getX() + 0.5, at.getY() + 0.15, at.getZ() + 3.5,
 						new ItemStack(Items.BREAD)));
