@@ -119,6 +119,7 @@ export MUSHROOM_EXPEDITION_STATUS="$expedition_report/status"
 export MUSHROOM_EXPEDITION_SEED="${MUSHROOM_EXPEDITION_SEED:-1}"
 export MUSHROOM_EXPEDITION_SPAWN_RADIUS="${MUSHROOM_EXPEDITION_SPAWN_RADIUS:-0}"
 if [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ]; then
+  expedition_mode=assisted
   printf 'mode=assisted\nstage=assisted\n' > "$expedition_report/campaign-launch"
 else
   expedition_mode=fresh
@@ -146,7 +147,7 @@ done
 expedition_controller=0
 expedition_chat=
 if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
-  if [ "${MUSHROOM_EXPEDITION_CHAT_DEBUG:-0}" = 1 ]; then
+  if [ "$expedition_mode" != staged ] && [ "${MUSHROOM_EXPEDITION_CHAT_DEBUG:-1}" = 1 ]; then
     "$expedition_node" tools/playtest-harness/src/expedition-chat-debug.mjs "$expedition_report" \
       > "$expedition_report/chat-debug.log" 2>&1 &
     expedition_chat=$!
