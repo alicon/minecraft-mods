@@ -7,7 +7,7 @@ import time
 from PIL import Image
 
 from lane_recovery import (
-    RigBlocked, closed_minecraft_home, dismiss_eshop_unavailable, expired_host, native_relaunch,
+    RigBlocked, closed_minecraft_home, dismiss_eshop_unavailable, expired_host, lan_join_loading, native_relaunch,
     resume_relaunch, user_picker,
 )
 from local_smoke import LocalSmoke, paused, realms_screen
@@ -71,7 +71,7 @@ def back_to_menu_focused(path, *, error_code=None):
         return any(all(min(rgb.getpixel((x, y))) > 225 for x in samples) for y in range(top, top + 5))
 
 
-def assert_idle(runner):
+def assert_idle(runner, *, stopped_lan_join=False):
     screen = runner.observable_console()
     # Controller reassignment can reveal a game already open. Never play or
     # save an unknown world, even if the harness owns the hardware lock.
@@ -106,6 +106,8 @@ def assert_idle(runner):
                 action = "a" if not nethernet and back_to_menu_focused(runner.current, error_code=error_code) else "b"
                 runner.control.press(action, duration=.30)
                 dismissed_disconnect = True
+                # Returning to menu can start a separate resource-loading phase.
+                waited_for_loading = False
                 deadline = time.monotonic() + (5 if nethernet else 9)
             if time.monotonic() >= deadline:
                 if nethernet and not retried_nethernet:
@@ -142,9 +144,11 @@ def assert_idle(runner):
             continue
         if phase == "joining" and not waited_for_loading:
             runner.record("waiting-for-minecraft-loading", screen)
-            deadline = time.monotonic() + 45
+            deadline = time.monotonic() + (15 if stopped_lan_join else 45)
             waited_for_loading = True
         if time.monotonic() >= deadline:
+            if stopped_lan_join and phase == "joining" and lan_join_loading(screen):
+                return native_relaunch(runner, screen, stopped_lan_join=True)
             reason = ("Minecraft was still loading after 45 seconds."
                       if phase == "joining" else "HDMI did not show Minecraft Worlds or the title after recovery.")
             raise RigBlocked(reason)

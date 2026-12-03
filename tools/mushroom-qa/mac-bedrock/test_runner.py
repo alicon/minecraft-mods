@@ -119,7 +119,7 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(executable.call_count, 1)
             status = json.loads((home / "status.json").read_text())
             self.assertEqual(status["status"], "blocked")
-            self.assertIn("Accessibility", status["reason"])
+            self.assertIn("Screen & System Audio Recording", status["reason"])
 
     def test_world_alias_requires_unique_fixture_prefix_on_disk(self):
         with TemporaryDirectory() as folder:
@@ -152,10 +152,12 @@ class RunnerTest(unittest.TestCase):
             home = Path(folder)
             session = runner.Session(home, {"worlds": folder, "profile_directory": folder})
             session.out = home
-            with patch.object(session, "ui") as capture, patch("runner.executable", return_value="[]") as ocr:
+            with patch("runner.executable") as capture, patch("runner.LineWorker") as ocr:
+                ocr.return_value.request.return_value = b"[]"
                 self.assertEqual(session.frame(), [])
-                capture.assert_called_once_with("capture", home / "latest.jpg")
-                self.assertEqual(ocr.call_args.kwargs["timeout"], 8)
+                capture.assert_called_once_with(session.bin, "capture", str(session.pid), str(home / "latest.jpg"),
+                                                timeout=15)
+                ocr.return_value.request.assert_called_once_with(json.dumps(str(home / "latest.jpg")), timeout=20)
 
     def test_dispatch_is_independent_of_desktop_input(self):
         with TemporaryDirectory() as tmp:
@@ -200,7 +202,7 @@ class RunnerTest(unittest.TestCase):
                                         "fixture": str(archive)})
         with patch.object(session, "connect"), patch.object(session, "attached", return_value=set()), \
                 patch.object(session, "frame", side_effect=[[], [{"text": "Play"}]]) as capture, \
-                patch("runner.time.sleep"), patch("runner.reset_world") as reset, \
+                patch("runner.time.sleep"), patch("runner.stage_world") as reset, \
                 patch.object(session, "enter", side_effect=runner.Blocked("end of setup check")):
             with self.assertRaisesRegex(runner.Blocked, "end of setup check"):
                 session.exercise()
@@ -209,21 +211,24 @@ class RunnerTest(unittest.TestCase):
 
     def test_wait_for_menu_yields_if_another_world_opens(self):
         home = Path("/example")
-        session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home)})
+        session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home),
+                                        "fixture": str(home / "fixture.mcworld")})
         with patch.object(session, "connect"), \
                 patch.object(session, "attached", side_effect=[set(), {home / "personal"}]), \
                 patch.object(session, "frame", return_value=[]), patch("runner.time.sleep"), \
-                patch("runner.reset_world") as reset, patch.object(session, "ui") as input_event:
+                patch("runner.reset_world") as reset, patch("runner.stage_world") as stage, \
+                patch.object(session, "ui") as input_event:
             with self.assertRaises(runner.OtherWorldOpen):
                 session.exercise()
         reset.assert_not_called()
+        stage.assert_not_called()
         input_event.assert_not_called()
 
     def test_unchanged_or_mismatched_position_cannot_pass(self):
         fixture = {"worlds": "/example", "profile_directory": "/example", "fixture": "/example/fixture.mcworld"}
         for reopened, failure in (((1, 2, 3), "did not change"), ((9, 2, 3), "differed"),
                                   ((5, 2, 3), None)):
-            with self.subTest(reopened=reopened), patch("runner.reset_world"), patch("runner.time.sleep"), \
+            with self.subTest(reopened=reopened), patch("runner.stage_world"), patch("runner.time.sleep"), \
                     patch.object(runner.Session, "connect"), patch.object(runner.Session, "frame", return_value=[
                         {"text": "Worlds (1)", "x": 0.1, "y": 0.2}]), \
                     patch.object(runner.Session, "attached", return_value=set()), \

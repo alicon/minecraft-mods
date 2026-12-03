@@ -1,0 +1,160 @@
+"""Read shared assignments and verify retail-only gameplay from fresh content log markers."""
+
+from contextlib import closing
+from dataclasses import dataclass
+import hashlib
+import json
+from pathlib import Path
+import re
+import sqlite3
+import time
+from zipfile import ZipFile
+
+PLATFORM = "Mac · Bedrock"
+ADOPTION = "mac-bedrock:sleep-adoption"
+TRAIL = "mac-bedrock:companion-trail"
+TRAIL_ID = "adopt-feed-and-travel"
+TRAIL_TITLE = "Adopt, feed, and explore with Mushroom"
+class Blocked(RuntimeError):
+    pass
+
+
+class GameplayFailure(Blocked):
+    pass
+
+
+@dataclass(frozen=True)
+class Assignment:
+    id: str
+    scenario: str
+    title: str
+    seed: int
+    fixture: Path
+    sha256: str
+    adapter: str = ADOPTION
+
+    @property
+    def metadata(self):
+        return {**({"assignment_id": self.id} if self.id else {}), "scenario_id": self.scenario, "seed": self.seed}
+
+
+def generated_trail(fixtures):
+    fixture = fixtures.get(TRAIL)
+    if not fixture:
+        return None
+    seed = time.time_ns() % 1_000_000_000
+    return Assignment("", TRAIL_ID, TRAIL_TITLE, seed, Path(fixture["fixture"]), fixture["sha256"], TRAIL)
+
+
+def pending_assignment(home, fixtures):
+    path = home.parent / "multiverse/audit.sqlite3"
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
+        rows = db.execute(
+            "SELECT id,meta FROM records WHERE kind='qa-assignment' AND platform=? "
+            "AND NOT EXISTS (SELECT 1 FROM records AS evidence WHERE evidence.kind='evidence' "
+            "AND json_extract(evidence.meta,'$.assignment_id')=records.id) ORDER BY at,id", (PLATFORM,)
+        ).fetchall()
+    for key, metadata in rows:
+        if not re.fullmatch(r"[a-f0-9]{24}", key):
+            continue
+        selected = json.loads(metadata).get("selection", {})
+        seed, adapter = selected.get("seed"), selected.get("launch")
+        if adapter not in (ADOPTION, TRAIL) or adapter not in fixtures or type(seed) is not int or not 0 <= seed < 1_000_000_000:
+            continue
+        claim = home / "assignments" / f"{key}.json"
+        if claim.is_file():
+            run = json.loads(claim.read_text()).get("run", "")
+            if re.fullmatch(r"mac-bedrock-[0-9TZ]+", run) and (home / "evidence" / run / "mac-bedrock-result.json").is_file():
+                continue
+        receipt = fixtures[adapter]
+        return Assignment(key, selected["scenario"], selected["title"], seed,
+                          Path(receipt["fixture"]), receipt["sha256"], adapter)
+    return None
+
+
+def expect_phase(session, name, label, *, seconds=55, advanced=None):
+    def observed():
+        rows = session.read_fixture(f"scenario-{name}")
+        for row in rows:
+            text = " ".join(row["text"].upper().split())
+            if text == "TEST ERROR":
+                raise GameplayFailure("The assigned retail fixture displayed a gameplay assertion failure.")
+            if text == label or text == advanced:
+                return text
+        return False
+
+    return session.waits_for(observed, f"Retail HUD did not confirm {label}.", seconds=seconds)
+
+
+def seeded_trail(archive, output, seed):
+    probe = "behavior_packs/bedrock_smoke_test/scripts/probe.js"
+    marker = b"const TRAIL_SEED = -1;"
+    with ZipFile(archive) as source, ZipFile(output, "w") as trial:
+        if source.namelist().count(probe) != 1 or source.read(probe).count(marker) != 1:
+            raise Blocked("The pinned retail fixture has no unique trail configuration.")
+        for entry in source.infolist():
+            content = source.read(entry)
+            if entry.filename == probe:
+                content = content.replace(marker, f"const TRAIL_SEED = {seed};".encode())
+            trial.writestr(entry, content)
+    return output
+
+
+def exercise_trail(session):
+    for label, next_label, key in [
+        ("TEST WALK EAST", "TEST WALK SOUTH", "w"),
+        ("TEST WALK SOUTH", "TEST WALK WEST", "d"),
+        ("TEST WALK WEST", "TEST TRAIL VERIFIED", "s"),
+    ]:
+        session.publish("playing", f"{label.replace('TEST ', '').title()} and verify that the original Mushroom follows.")
+        for pulse in range(18):
+            rows = session.read_fixture(f"scenario-trail-{key}-{pulse:02}")
+            texts = {" ".join(row["text"].upper().split()) for row in rows}
+            if "TEST ERROR" in texts:
+                raise GameplayFailure("The retail fixture detected a problem during the companion trail.")
+            if next_label in texts:
+                break
+            if label in texts:
+                session.ui("key", key)
+            time.sleep(.3)
+        else:
+            raise Blocked(f"Native movement did not confirm {next_label}.")
+    session.save()
+    session.enter(expect_position=False)
+    expect_phase(session, "trail-reopened", "TEST TRAIL SAVED", seconds=110)
+    return ["same dog follows on three native trail legs", "trail position and original dog saved across reopening"]
+
+
+def exercise_adoption(session, assignment):
+    if hashlib.sha256(assignment.fixture.read_bytes()).hexdigest() != assignment.sha256:
+        raise Blocked("The retail assignment fixture failed its integrity check.")
+    trail = assignment.adapter == TRAIL
+    fixture = (seeded_trail(assignment.fixture, session.out / "generated-trail.mcworld", assignment.seed)
+               if trail else assignment.fixture)
+    session.prepare_fixture(fixture)
+    session.enter(expect_position=False)
+    expect_phase(session, "ready", "TEST BED READY", seconds=110)
+    session.publish("playing", "Placing the bed with the retail Survival controls.")
+    session.ui("key", "e")
+    adopted = "TEST DOG ADOPTED"
+    phase = expect_phase(session, "placed", "TEST BED PLACED", advanced=adopted)
+    if phase != adopted:
+        session.publish("playing", "Sleeping in the placed bed and checking adoption.")
+        session.ui("key", "e")
+    phase = expect_phase(session, "adopted", adopted, advanced="TEST MEAL VERIFIED")
+    if phase != "TEST MEAL VERIFIED":
+        session.publish("playing", "Feeding the adopted Mushroom and checking that he healed.")
+        session.ui("key", "e")
+    expect_phase(session, "fed", "TEST MEAL VERIFIED")
+    session.save()
+    session.enter(expect_position=False)
+    expect_phase(session, "reopened", "TEST REOPEN VERIFIED", seconds=110,
+                 advanced="TEST WALK EAST" if trail else None)
+    verified = ["native bed placement", "sleep adoption", "native feeding", "same dog and health after reopen"]
+    if trail:
+        verified.extend(exercise_trail(session))
+    session.save()
+    receipt = {"food_spent": 1, "verified": verified}
+    if trail:
+        receipt["generated_fixture_sha256"] = hashlib.sha256(fixture.read_bytes()).hexdigest()
+    return receipt

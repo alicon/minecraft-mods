@@ -1,6 +1,7 @@
 """Read Bedrock window text without loading the macOS Vision model."""
 
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -12,6 +13,7 @@ DIGITS = {
     "01110 10001 10011 10101 11001 10001 01110 00000": "0",
     "00100 01100 00100 00100 00100 00100 11111 00000": "1",
     "01110 10001 00001 00110 01000 10001 11111 00000": "2",
+    "11111 10000 11110 00001 00001 10001 01110 00000": "5",
     "11111 10001 00001 00010 00100 00100 00100 00000": "7",
     "01110 10001 10001 01110 10001 10001 01110 00000": "8",
 }
@@ -19,7 +21,7 @@ DIGITS = {
 
 def fixture_coordinates(grey):
     """Read the pinned fixture's one/three/one-digit HUD when every cell matches."""
-    if grey.size not in {(2400, 1365), (2400, 1368)}:
+    if grey.size not in {(2400, 1360), (2400, 1365), (2400, 1368)}:
         return None
 
     pixels = grey.load()
@@ -61,6 +63,7 @@ def has_outline(grey, row, top, bottom, half_width):
 def read_frame(frame):
     home = Path(__file__).resolve().parent
     sys.path.insert(0, str(home / "ocr-vendor"))
+    os.environ.setdefault("OMP_THREAD_LIMIT", "1")
     from PIL import Image, ImageOps
     from tesserocr import PSM, RIL, PyTessBaseAPI
 
@@ -68,7 +71,7 @@ def read_frame(frame):
         rgb = source.convert("RGB")
     grey = rgb.convert("L")
     coordinates = fixture_coordinates(grey)
-    if coordinates:
+    if coordinates and not frame.stem.startswith("scenario-"):
         return [{"text": coordinates, "x": .09, "y": .23}]
     with PyTessBaseAPI(path=str(home / "tessdata"), lang="eng") as reader:
         # The native title has fixed relative button positions. Read it as
@@ -83,16 +86,36 @@ def read_frame(frame):
             reader.SetImage(ImageOps.expand(image, 12, fill=255))
             return reader.GetUTF8Text().strip().casefold()
 
+        if frame.stem.startswith("scenario-"):
+            labels = ("TEST BED READY", "TEST BED PLACED", "TEST DOG ADOPTED",
+                      "TEST MEAL VERIFIED", "TEST REOPEN VERIFIED", "TEST WALK EAST", "TEST WALK SOUTH",
+                      "TEST WALK WEST", "TEST TRAIL VERIFIED", "TEST TRAIL SAVED", "TEST ERROR")
+            for left, top, right, bottom, cutoff, scale in (
+                (.31, .73, .69, .795, 170, 1),
+                (.31, .73, .69, .795, 195, .7),
+                (.31, .73, .69, .795, 150, 1),
+                (.19, .797, .81, .896, 170, .7),
+                (.19, .75, .81, .846, 170, .7),
+                (.41, .744, .59, .783, 150, .8),
+            ):
+                text = " ".join(button((left, top, right, bottom), cutoff, scale).upper().split())
+                if text in labels:
+                    return [{"text": text}]
+            return []
+
         def marked(label, x, y, swatch):
             r, g, b = rgb.getpixel((int(swatch * grey.width), int(y * grey.height)))
             return {"text": label, "x": x, "y": y, "selected": g > 1.35 * max(r, b)}
 
         # These known screens need only a few lines. Skip full-window OCR
         # when any anchored read identifies the rendered UI.
-        title_play = button((.39, .502, .61, .569), 150)
-        if (title_play in {"play", "flay"}
-                and button((.40, .610, .60, .669)) == "settings"
-                and button((.752, .817, .90, .876)) in {"dressing room", "oressing foom", "dressing foom", "dressing foor"}):
+        title_play = any(button((.39, .502, .61, .569), cutoff, invert=invert) in {"play", "flay"}
+                         for cutoff, invert in ((150, True), (165, False), (200, False)))
+        if (title_play and any(button((.40, .610, .60, .669), cutoff, invert=False) == "settings"
+                               for cutoff in (None, 150))
+                and any(button((.752, .817, .90, .876), cutoff) in {
+                    "dressing room", "oressing foom", "dressing foom", "dressing foor",
+                } for cutoff in (None, 165))):
             return [marked("Play", .50, .535, .39)]
 
         resume = button((.20, .334, .395, .389), 170)
@@ -140,4 +163,8 @@ def read_frame(frame):
 
 
 if __name__ == "__main__":
-    print(json.dumps(read_frame(Path(sys.argv[1]))))
+    if sys.argv[1:] == ["--stream"]:
+        for line in sys.stdin:
+            print(json.dumps(read_frame(Path(json.loads(line)))), flush=True)
+    else:
+        print(json.dumps(read_frame(Path(sys.argv[1]))))

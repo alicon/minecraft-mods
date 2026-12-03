@@ -356,6 +356,12 @@ def replacement_server_run(run):
 @contextmanager
 def joined_lan(runner, check_pause):
     server_run = runner.directory.name
+    if getattr(runner.args, "rescue_roundtrip", False) is True:
+        match = re.fullmatch(r"supervised-supply-escort-(\d{8}T\d{12}Z(?:-s\d{1,9})?)", server_run)
+        if not match:
+            raise Blocked("Expected a generated ID for the disposable supply escort.")
+        server_run = f"supervised-companion-rescue-{match[1]}"
+        runner.report["lan_server_run"] = server_run
     for attempt in range(2):
         runner.report.pop("fixture_probe_sha256", None)
         with lan(runner, check_pause, server_run=server_run) as log:
@@ -374,6 +380,10 @@ def joined_lan(runner, check_pause):
         check_pause()
         if runner.report.get("server_stop_verified") is not True:
             raise Blocked("The stalled disposable LAN server did not confirm a clean shutdown.")
+        restart_deadline = getattr(runner.args, "restart_lan_attempt_deadline", None)
+        if restart_deadline is not None:
+            restart_deadline()
+        assert_idle(runner, stopped_lan_join=True)
         for name in ("bds", "relay", "lan-proxy", "lan-proxy-attempt-1"):
             log = runner.directory / f"{name}.log"
             if log.exists():

@@ -82,7 +82,7 @@ def picker_positions(path, previous):
         if source.size != (1280, 720) or previous is None:
             return None, None
         frame = source.convert("RGB")
-    # The HOME animation can move the avatar center above or below the nominal badge center.
+    # The HOME animation can move the avatar center below the nominal badge center.
     samples = [avatar(previous, 27, y, 20) for y in range(19, 36, 2)]
     matches = []
     for x in _USER_CENTERS:
@@ -140,16 +140,25 @@ def dismiss_eshop_unavailable(runner):
     return screen
 
 
-def native_relaunch(runner, screen):
+def lan_join_loading(screen):
+    return contains(screen, "Generating World") and any(
+        contains(screen, label) for label in ("Locating server", "Loading Resources", "Loading Fiesources")
+    )
+
+
+def native_relaunch(runner, screen, *, stopped_lan_join=False):
     """Keep the same controller connected from HOME through relaunch."""
-    error_code = lan_disconnect_code(screen)
-    if not (expired_host(screen) or nethernet_disconnect(screen) or error_code):
-        raise RigBlocked("Cannot relaunch without verifying Minecraft's disconnect dialog.")
+    def can_relaunch(response):
+        return (expired_host(response) or nethernet_disconnect(response) or lan_disconnect_code(response)
+                or (stopped_lan_join and lan_join_loading(response)))
+
+    if not can_relaunch(screen):
+        raise RigBlocked("Cannot relaunch without verifying Minecraft's disconnect or stopped LAN join.")
     try:
         wait_for_controller(runner.args.controller_host, stable_samples=3)
     except Blocked as error:
         raise RigBlocked(str(error)) from error
-    prefix = error_code or "expired-host"
+    prefix = lan_disconnect_code(screen) or ("stalled-lan-join" if lan_join_loading(screen) else "expired-host")
     runner.record(f"{prefix}-relaunch", screen)
     for duration in (.25, .35):
         runner.control.press("home", duration=duration)
@@ -157,8 +166,8 @@ def native_relaunch(runner, screen):
         runner.record(f"{prefix}-home", screen)
         if open_software_home(screen):
             break
-        if not (expired_host(screen) or nethernet_disconnect(screen) or lan_disconnect_code(screen) or quick_menu(screen)):
-            raise RigBlocked("The Switch left the disconnect screen without showing the Minecraft HOME tile.")
+        if not (can_relaunch(screen) or quick_menu(screen)):
+            raise RigBlocked("The Switch left Minecraft's recovery screen without showing the Minecraft HOME tile.")
     else:
         raise RigBlocked("The ESP32 USB handshake succeeded, but Nintendo HOME did not open.")
 

@@ -75,7 +75,7 @@ class RetailHost:
         self.control_stream = None
         self.unconfirmed_stream_command = False
 
-    def remote(self, script, timeout=30):
+    def remote(self, script, timeout=30, *, via_sftp=False):
         helper = self.home / 'dads-beast' / 'windows-qa-ssh.py'
         header = rf"""
 $ErrorActionPreference = 'Stop'
@@ -85,7 +85,10 @@ $Directory = Join-Path $env:USERPROFILE "MushroomQA\retail-bedrock\$Run"
 $Task = "MushroomQA-$Run"
 """
         try:
-            result = subprocess.run([sys.executable, str(helper)], input=header + script,
+            command = [sys.executable, str(helper)]
+            if via_sftp:
+                command.append('--retail-staging')
+            result = subprocess.run(command, input=header + script,
                                     check=True, capture_output=True, timeout=timeout, text=True)
         except (OSError, subprocess.SubprocessError) as error:
             if isinstance(error, subprocess.CalledProcessError):
@@ -177,7 +180,7 @@ $Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfi
 $Settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 20)
 Register-ScheduledTask -TaskName $Task -Action $Action -Principal $Principal -Settings $Settings | Out-Null
 Start-ScheduledTask -TaskName $Task
-""", timeout=40)
+""", timeout=165, via_sftp=True)
         if staging == 'host-occupied':
             raise Blocked('Another retail game opened before the Windows fixture could be staged.')
         if staging == 'volume-full':
