@@ -86,7 +86,7 @@ export async function replayPilotHomes(action, report, stage, narrate) {
     assert.ok(await settleOnDryStep(action, supplyStance), 'Reach the native supply ledge');
     for (const [block, item] of [
       [[1, 0, -3], wood + '_log'], [[2, 0, -2], 'dirt'], [[2, 0, -3], 'sand'],
-      [[3, 0, -2], wall], [[3, 0, -3], 'coal'], [[3, 1, -3], 'coal'],
+      [[3, 0, -2], wall], [[3, 0, -3], 'coal'], [[3, 0, -1], 'coal'],
     ]) {
       // The native player can move while collecting each drop.
       await action('go_to', { pos: supplyStance, stopDistance: 0.3, maxTicks: 35 });

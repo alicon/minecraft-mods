@@ -104,9 +104,8 @@ export async function createFleetCampaign(report, narrate, {
       if (coach.ready) await coach.consider({ tick: player.gameTime, scope: 'fleet-jobs', dimension: player.dimension });
       return;
     }
-    await avatar?.(action, player, checkpoint, 'At a Survival task boundary.');
     const daylightRecovery = player.health < 14 && canRecoverDaylightFood(player);
-    const forageEligible = daylightRecovery || canForage(player);
+    const forageEligible = player.health < 14 ? daylightRecovery : canForage(player);
     const cacheId = checkpoint.camp?.bed?.join(',');
     const cachePossible = cacheId && !stockedCamps.has(cacheId) && canStockCampFallback(player, checkpoint.camp);
     const companion = (avatar || safeOverworldJob(player) && player.health >= 14)
