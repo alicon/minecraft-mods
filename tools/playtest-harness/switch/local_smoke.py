@@ -187,7 +187,12 @@ class LocalSmoke(RigProbe):
 
     def leave_local(self):
         self.open_pause_for_exit()
-        for _ in range(5):
+        # Inspect the initial focus and each movement, including the last one.
+        # Sweep back up in case the pause menu opened below Save & Quit.
+        for direction in (None,) + ('down',) * 5 + ('up',) * 5:
+            if direction:
+                self.control.press(direction, duration=.16)
+                time.sleep(.4)
             response = self.wait(paused, 8, "the local pause menu while moving focus")
             if quit_focused(self.current):
                 self.record("save-and-quit-selected", response)
@@ -195,8 +200,6 @@ class LocalSmoke(RigProbe):
                 response = self.wait(self.worlds_screen, 40, "local Worlds after Save & Quit")
                 self.record("worlds-after-save", response)
                 return
-            self.control.press("down")
-            time.sleep(.4)
         self.record("save-and-quit-focus-unverified", response)
         raise Blocked("Could not verify the focused Save & Quit button")
 

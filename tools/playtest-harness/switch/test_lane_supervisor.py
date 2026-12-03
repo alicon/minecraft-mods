@@ -926,6 +926,31 @@ class SwitchSupervisor(unittest.TestCase):
         LocalSmoke.open_pause_for_exit(runner)
         self.assertEqual(runner.control.press.call_args_list, [call("plus", duration=.28)] * 2)
 
+    @patch("local_smoke.time.sleep")
+    @patch("local_smoke.quit_focused", side_effect=[False] * 5 + [True])
+    def test_exit_observes_focus_after_the_last_down_press(self, focused, _sleep):
+        runner = Mock()
+        runner.wait.side_effect = ["pause"] * 6 + [MENU]
+
+        LocalSmoke.leave_local(runner)
+
+        self.assertEqual(focused.call_count, 6)
+        self.assertEqual(runner.control.press.call_args_list, [call("down", duration=.16)] * 5 + [call("a")])
+        runner.record.assert_called_with("worlds-after-save", MENU)
+
+    @patch("local_smoke.time.sleep")
+    @patch("local_smoke.quit_focused", return_value=False)
+    def test_exit_blocks_without_activating_another_button(self, focused, _sleep):
+        runner = Mock()
+        runner.wait.return_value = "pause"
+
+        with self.assertRaisesRegex(Blocked, "Could not verify the focused Save & Quit button"):
+            LocalSmoke.leave_local(runner)
+
+        self.assertEqual(focused.call_count, 11)
+        self.assertEqual(runner.control.press.call_args_list,
+                         [call("down", duration=.16)] * 5 + [call("up", duration=.16)] * 5)
+
     def test_disconnect_back_button_must_have_the_left_focus_outline(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "frame.png"
