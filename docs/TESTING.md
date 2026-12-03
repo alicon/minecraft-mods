@@ -749,6 +749,56 @@ The probe restarts the driver in place, triggers native deaths for the owner
 and dog, and verifies that the respawned owner accepts input. It writes
 `continuity-probe-verified.json` and requests a clean stop of the probe copy.
 
+#### Mushroom Survival pilot replay
+
+Run the pilot in the official Java client from an archived disposable Overworld
+with the original Mushroom. Copy the closed archive under
+`MUSHROOM_EXPEDITION_REPORT_ROOT` and point its restore manifest at that copy.
+Use the regular loopback Survival bridge and assisted launcher:
+
+```shell
+export MUSHROOM_EXPEDITION_STAGE=assisted
+export MUSHROOM_EXPEDITION_SURVIVAL_PILOT=1
+export MUSHROOM_EXPEDITION_SPECTATE=1
+export MUSHROOM_EXPEDITION_ASSISTED_SECONDS=600
+export MUSHROOM_EXPEDITION_ASSISTED_DRIVER="$PWD/tools/playtest-harness/src/expedition-survival-pilot.mjs"
+sh scripts/run-mushroom-java-survival.sh "$BRIDGE_JAR"
+```
+
+The fixture stages the missing footing, obstructed exit, food, and threat in the
+copied save. Recovery uses native Survival input. Check
+`daylight-food-native.json`, `daylight-threat-native.json`,
+`survival-takeover-native.json`, and the individual `survival-takeovers/*.json`
+receipts. A verified egress includes an observed landing. The replay also
+requires an oak door crossed in both directions and a new pickaxe crafted
+after Rules takes back control. A cancellation uses the matching
+`<incident-id>.cancel` file in the same `survival-takeovers` directory.
+A handoff with no supported safe route records the missing operation and
+opens a harness repair with a disposable replay.
+
+Set `MUSHROOM_PILOT_CASE=house` to exercise the two site-specific builds.
+The avatar mines or harvests the materials, smelts sand, crafts the torch and
+planks, and verifies the floor, glazing, light, bed, workbench, and exit.
+The receipts identify the material gaps and retain each chosen view. The
+native screenshots are `progress-screenshots/86-oak-home.png` and
+`progress-screenshots/86-spruce-home.png`. To replay a single build, set
+`MUSHROOM_PILOT_HOME_SITE` to `oak` or `spruce`.
+
+Set `MUSHROOM_PILOT_CASE=avatar` to generate a line in the managed debug
+relay. On reopen, the archived `avatar-personality.json` supplies the previous
+character and line. Check `avatar-native-probe.json` and the render thread's
+`[CHAT]` lines in `game.log`. `[Avatar]`, `[Design]`, `[Rules]`,
+`[Adviser]`, and `[Watchdog]` identify separate event sources.
+Set `MUSHROOM_EXPEDITION_AVATAR_CHAT=0` to disable avatar dialogue for the lane.
+
+A Windows mailbox reply has an ID shared with the request. Read
+`expedition-review-decisions.jsonl` for the runner's selected, accepted,
+attempted, and outcome events. Delivery can end at an unavailable task when
+the native state changes before acceptance. The Windows mailbox regression
+exercises both this case and an accepted food job with verified state
+improvement. On the Windows native launcher, `MUSHROOM_PILOT_CASE=windows-food`
+runs the daytime food case through the same mailbox.
+
 The independent `watchExpedition(report, home)` review watches the same run's
 observations across dimensions. It gives the existing vision adviser the
 player's vitals, inventory, home landmarks, recent movement outcomes and a
