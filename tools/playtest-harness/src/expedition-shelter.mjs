@@ -88,8 +88,9 @@ export async function useShelterDoor(action, door) {
   return false;
 }
 
-export async function enterShelter(action, site) {
+export async function enterShelter(action, site, { beforeClosing } = {}) {
   if (!await crossShelterDoor(action, site.door, site.inside, 0.3, 24)) return false;
+  if (beforeClosing && !await beforeClosing()) return false;
   return useShelterDoor(action, site.door);
 }
 

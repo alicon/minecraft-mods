@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { dryStepKey, hasDrySupport, scoutingStairExit, SHORE_DEPTH } from './expedition-navigation.mjs';
 import { breakVisible, companionWaterAtFeet, cutScoutingFoothold, descendExpeditionCanopy, dogMealCount, feedAdoptedDog, forageExpeditionMeal,
-  joinCompanionOnForagingFooting, mineVisible, recoverUnderCover, recycleGravelForFlint, regroupExpeditionCompanion, retreatFromNearbyMob,
+  joinCompanionOnForagingFooting, lightOverworldShelter, mineVisible, recoverUnderCover, recycleGravelForFlint, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, shelterUnderRangedFire, sleepOnOverworldRoute, stepOut, usablePortalPickaxe,
   waitForDaylightRecovery, waitForForagingCompanion } from './expedition-home.mjs';
 import { askCompanionToStay, packFieldBed, prepareShelteredCampMat, recallNearbySeatedCompanion, wakeQuarryCompanion } from './expedition-gear.mjs';
-import { enterShelter, leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
+import { enterShelter, findShelteredBed, leaveShelter, shelterExitBeside } from './expedition-shelter.mjs';
 import { castPortalOnDryBank, hasPortalCastingSupplies } from './expedition-portal-cast.mjs';
 import { findPortalCastingSite, refreshCastingIntakes } from './expedition-portal-site.mjs';
 
@@ -201,9 +201,45 @@ async function completePortalCast(action, site, lighter, { companionUuid, onCast
   return { frame, lighter };
 }
 
+async function approachFieldSheep(action, here, companionUuid, visited, rejectedSteps) {
+  const player = await action('observe');
+  if (!player?.onGround || player.inWater || player.onFire || player.health < 16 || player.timeOfDay >= 9_800
+      || player.threats?.some(threat => threat.distance <= 12)) return false;
+  const nearby = await action('get_entities', { type: 'minecraft:sheep', radius: 16 });
+  const sheep = nearby?.entities.find(animal => animal.distance > 5 && Math.abs(animal.pos[1] - player.position.y) <= 2);
+  if (!sheep) return false;
+  const companions = await action('get_entities', { type: DOG, radius: 8 });
+  const dog = companions?.entities.find(entity => entity.uuid === companionUuid && entity.health >= 9
+    && !entity.recentlyHurt && Math.abs(entity.pos[1] - player.position.y) <= 3);
+  if (!dog) return false;
+  visited.push(here);
+  return stepOut(action, player, visited, sheep.pos, 'surface', rejectedSteps,
+    undefined, undefined, 24, { stayNear: { pos: dog.pos, distance: 8, avoidWaterShortcut: true } });
+}
+
+async function enterFieldBedShelter(action, site, companionUuid) {
+  const inside = async () => {
+    const [x, y, z] = site.door;
+    const dx = site.inside[0] - x;
+    const dz = site.inside[2] - z;
+    for (let check = 0; check < 4; check++) {
+      const pack = await action('get_entities', { type: DOG, radius: 6 });
+      if (pack?.entities.some(dog => dog.uuid === companionUuid && dog.health > 0 && !dog.recentlyHurt
+          && Math.abs(dog.pos[1] - y) <= 1.5
+          && (dog.pos[0] - x - 0.5) * dx + (dog.pos[2] - z - 0.5) * dz >= 0.6)) return true;
+      await setTimeout(250);
+    }
+    return false;
+  };
+  if (await enterShelter(action, site, { beforeClosing: inside })) return true;
+  const owner = await action('observe');
+  if (owner?.position && distance(site.inside, owner.position) <= 1.5) await leaveShelter(action, site);
+  return false;
+}
+
 export async function prepareNetherPortal(action, craft, camp, {
   companionUuid, chooseRoute, parkCompanion, recallCompanion, readPortalScent, rememberedScent, ruinOnly = false,
-  preferNaturalCasting = false, casting, onCastingPrepared, portalCoach, coachHandoff,
+  preferNaturalCasting = false, casting, onCastingPrepared, portalCoach, coachHandoff, fieldShelter = false,
 } = {}) {
   if (casting) {
     const { site, prepared } = casting;
@@ -233,6 +269,11 @@ export async function prepareNetherPortal(action, craft, camp, {
   const skippedRuins = [];
   let nextSleepCheck = 0;
   let nextBedCheck = 0;
+  let bedDetourSteps = 0;
+  let nextBedShelterCheck = 0;
+  let fieldBedApproach;
+  let occupiedFieldShelter;
+  const skippedFieldBeds = new Set();
   let activeAdvice;
   let missedBedPlans = 0;
   let daylightWaits = 0;
@@ -440,7 +481,41 @@ export async function prepareNetherPortal(action, craft, camp, {
           nextBedCheck = 0;
         }
       }
-      if ((preferNaturalCasting || activeAdvice?.goal === 'prepare-bed')
+      if (occupiedFieldShelter && player.timeOfDay < 9_800) {
+        const site = occupiedFieldShelter;
+        occupiedFieldShelter = undefined;
+        if (await leaveShelter(action, site)) continue;
+      }
+      if (fieldShelter && !occupiedFieldShelter && player.timeOfDay >= 9_500 && player.timeOfDay < 17_500
+          && player.onGround && !player.inWater && !player.onFire && player.health >= 16 && dog.distance <= 6
+          && !player.threats?.some(threat => threat.distance <= 16)) {
+        if (!fieldBedApproach && player.gameTime >= nextBedShelterCheck) {
+          nextBedShelterCheck = player.gameTime + 600;
+          const site = await findShelteredBed(action, player, skippedFieldBeds);
+          if (site) fieldBedApproach = { site, steps: 0 };
+        }
+        if (fieldBedApproach) {
+          const { site } = fieldBedApproach;
+          if (String(here) === String(site.entrance)) {
+            fieldBedApproach = undefined;
+            if (await enterFieldBedShelter(action, site, companionUuid)) {
+              occupiedFieldShelter = site;
+              console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_entered_bed_shelter',
+                bed: site.bed, dog: companionUuid }));
+              continue;
+            }
+            skippedFieldBeds.add(String(site.bed));
+            continue;
+          }
+          if (++fieldBedApproach.steps <= 5 && await stepOut(action, player, visited, site.entrance,
+            'surface', rejectedSteps, undefined, undefined, 24,
+            { stayNear: { pos: dog.pos, distance: 8, avoidWaterShortcut: true } })) continue;
+          skippedFieldBeds.add(String(site.bed));
+          fieldBedApproach = undefined;
+          continue;
+        }
+      }
+      if ((preferNaturalCasting || occupiedFieldShelter || activeAdvice?.goal === 'prepare-bed')
           && player.dimension === OVERWORLD && player.timeOfDay >= 12_000
           && player.gameTime >= nextDaylightShelter && player.onGround && !player.inWater && !player.onFire
           && player.health >= 14 && dog.distance <= 6 && Math.abs(dog.pos[1] - player.position.y) <= 3
@@ -452,6 +527,12 @@ export async function prepareNetherPortal(action, craft, camp, {
         console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_waiting_for_daylight',
           from: here, dog: companionUuid, gameTime: player.gameTime, daylightWaits }));
         await waitForDaylightRecovery(action, dog.pos.map(Math.floor), undefined, {
+          lightShelter: fieldShelter ? async () => {
+            const spot = await lightOverworldShelter(action, craft);
+            if (spot) console.log(JSON.stringify({ at: new Date().toISOString(),
+              action: 'portal_scout_lit_shelter', position: spot }));
+            return Boolean(spot);
+          } : undefined,
           resumeEarly: async current => {
             const nearby = await action('get_entities', { type: DOG, radius: 24 });
             const seen = nearby?.entities.find(entity => entity.uuid === companionUuid);
@@ -511,27 +592,15 @@ export async function prepareNetherPortal(action, craft, camp, {
         activeAdvice = undefined;
         continue;
       }
-      // A goal can change without granting the model control of movement or targets.
-      const current = await action('observe');
-      const nearby = await action('get_entities', { type: 'minecraft:sheep', radius: 16 });
-      const sheep = nearby?.entities.find(animal => animal.distance > 5 && Math.abs(animal.pos[1] - current.position.y) <= 2);
-      const companion = await action('get_entities', { type: DOG, radius: 8 });
-      const together = companion?.entities.find(entity => entity.uuid === companionUuid && entity.health >= 9
-        && !entity.recentlyHurt && Math.abs(entity.pos[1] - current.position.y) <= 3);
-      advice.attempts++;
-      if (advice.attempts < 4 && sheep && together && current.onGround && !current.inWater && !current.onFire
-          && current.health >= 16 && current.timeOfDay < 9_800
-          && !current.threats?.some(threat => threat.distance <= 12)
-          && await stepOut(action, current, visited, sheep.pos, 'surface', rejectedSteps,
-            undefined, undefined, 24, { stayNear: { pos: together.pos, distance: 8, avoidWaterShortcut: true } })) {
+      if (++advice.attempts < 4 && await approachFieldSheep(action, here, companionUuid, visited, rejectedSteps)) {
         continue;
       }
-      await portalCoach.outcome(advice, 'bed-unavailable', { from: here, sheepSeen: Boolean(sheep) });
+      await portalCoach.outcome(advice, 'bed-unavailable', { from: here, approaches: advice.attempts - 1 });
       activeAdvice = undefined;
       nextBedCheck = player.gameTime + 600;
       if (++missedBedPlans >= 2) await coachHandoff?.({
         goal: advice.goal, misses: missedBedPlans, reason: 'Repeated bed detours ended without a portable bed.',
-        position: here, campBed: camp?.bed, sheepSeen: Boolean(sheep),
+        position: here, campBed: camp?.bed, approaches: advice.attempts - 1,
       });
       continue;
     }
@@ -539,8 +608,17 @@ export async function prepareNetherPortal(action, craft, camp, {
         && player.gameTime >= nextBedCheck && !stock.slots.some(stack => /^minecraft:\w+_bed$/.test(stack.id))) {
       nextBedCheck = player.gameTime + 600;
       const bed = await packFieldBed(action, craft, { bed: here }, companionUuid, { useCarriedTable: true });
-      if (bed) console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_packed_bed',
-        bed, dog: companionUuid, from: here }));
+      if (bed) {
+        bedDetourSteps = 0;
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_packed_bed',
+          bed, dog: companionUuid, from: here }));
+      } else if (fieldShelter && bedDetourSteps < 3
+          && await approachFieldSheep(action, here, companionUuid, visited, rejectedSteps)) {
+        bedDetourSteps++;
+        nextBedCheck = 0;
+      } else {
+        bedDetourSteps = 0;
+      }
       continue;
     }
     if (dog && !parkedScout && !dogMealCount(stock) && player.gameTime >= nextProvisionsCheck

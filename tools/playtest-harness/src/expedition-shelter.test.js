@@ -332,3 +332,32 @@ test('a player halfway through a doorway settles before retrying a timed-out wal
   assert.equal(await leaveShelter(action, { door, entrance }), true);
   assert.ok(exited);
 });
+
+
+test('a paired shelter keeps the door open until Mushroom is confirmed inside', async () => {
+  const { enterShelter } = await import('./expedition-shelter.mjs');
+  const door = [1, 64, 0];
+  const inside = [2, 64, 0];
+  let dogInside = false;
+  let doorUses = 0;
+  const action = async (name, args) => {
+    if (name === 'go_to') {
+      assert.deepEqual(args.pos, inside);
+      return { arrived: true };
+    }
+    if (name === 'look') return true;
+    if (name === 'observe') return { crosshair: { pos: door } };
+    if (name === 'interact_block') {
+      assert.ok(dogInside);
+      doorUses++;
+      return { success: true };
+    }
+    assert.fail(name);
+  };
+  const options = { beforeClosing: async () => dogInside };
+  assert.equal(await enterShelter(action, { door, inside }, options), false);
+  assert.equal(doorUses, 0);
+  dogInside = true;
+  assert.equal(await enterShelter(action, { door, inside }, options), true);
+  assert.equal(doorUses, 1);
+});

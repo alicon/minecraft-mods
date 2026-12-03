@@ -1942,6 +1942,7 @@ async function playExpedition(start, stage, continued) {
         readPortalScent: full ? readPortalScent : undefined,
         rememberedScent: checkpoint.scentBearings?.portal,
         preferNaturalCasting,
+        fieldShelter: full,
         portalCoach: full ? policy.portalCoach : undefined,
         coachHandoff: full ? policy.coachHandoff : undefined,
         casting: checkpoint.portalCasting,

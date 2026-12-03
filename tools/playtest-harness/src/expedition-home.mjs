@@ -3079,13 +3079,60 @@ export async function sleepOnOverworldRoute(action, player) {
   return await sleepNearby(action, player) || await sleepInField(action, player);
 }
 
+export async function lightOverworldShelter(action, craft) {
+  const torch = 'minecraft:torch';
+  const safe = player => player?.inWorld && !player.dead && player.onGround && !player.inWater && !player.onFire
+    && player.health >= 14 && player.dimension === 'minecraft:overworld'
+    && !player.threats?.some(threat => threat.distance <= 16);
+  const player = await action('observe');
+  if (!safe(player) || player.screen) return;
+  const here = feet(player);
+  const area = await action('get_blocks', { center: here, size: [9, 5, 9], format: 'json' });
+  if (!area?.cells || area.stats?.unloadedChunks || area.cells.some(({ x, y, z, b }) =>
+    /:(?:torch|wall_torch|lantern)$/.test(b) && Math.hypot(x - here[0], y - here[1], z - here[2]) <= 3)) return;
+
+  const stock = await action('get_inventory');
+  if (!stock?.slots) return;
+  if (!count(stock, torch)) {
+    const sticks = count(stock, 'minecraft:stick');
+    const needsFuel = !count(stock, COAL) && !count(stock, CHARCOAL);
+    const hasPlanks = minimum => stock.slots.some(stack => stack.id.endsWith('_planks') && stack.count >= minimum);
+    if (!sticks && !hasPlanks(2 + Number(needsFuel))) return;
+    if (needsFuel && (!count(stock, FURNACE) || !hasPlanks(1)
+        || !stock.slots.some(stack => stack.id.endsWith('_log')))) return;
+    if (!sticks) await craft('minecraft:stick', 4);
+    if (needsFuel) {
+      const furnace = await placeBeside(action, FURNACE, { required: false });
+      if (!furnace) return;
+      let smelted = false;
+      try {
+        if ((await action('interact_block', { pos: furnace }))?.screenOpened === 'FurnaceScreen') {
+          smelted = await makeExpeditionCharcoal(action, { canContinue: async () => safe(await action('observe')) });
+        }
+      } finally {
+        await action('stop', { closeScreen: true });
+        if (safe(await action('observe'))) await recoverPlacedFurnace(action, furnace);
+      }
+      if (!smelted) return;
+    }
+    if (!safe(await action('observe'))) return;
+    await craft(torch, 4);
+  }
+  if (!safe(await action('observe'))) return;
+  const spot = await placeBeside(action, torch, { required: false });
+  if (!spot) return;
+  const proof = await action('get_blocks', { center: spot, size: [1, 1, 1], format: 'json' });
+  if (proof?.cells.some(block => block.b === torch)) return spot;
+}
+
 export async function waitForDaylightRecovery(action, bed, report, {
-  protectCompanion, resumeEarly, foragingCompanion,
+  protectCompanion, resumeEarly, foragingCompanion, lightShelter,
 } = {}) {
   const visited = [];
   const rejected = new Set();
   let nextShelter = 0;
   let nextSleep = 0;
+  let nextLighting = 0;
   let nightDeadline;
   let lastTick = -Infinity;
   let lastAdvanceAt = performance.now();
@@ -3145,6 +3192,10 @@ export async function waitForDaylightRecovery(action, bed, report, {
       }
     }
     if (await retreatFromNearbyMob(action, player, visited, rejected, 7, 16, 16)) continue;
+    if (lightShelter && player.gameTime >= nextLighting) {
+      nextLighting = player.gameTime + 600;
+      if (await lightShelter()) continue;
+    }
     action.reportStationary?.('daylight', player.gameTime);
     await setTimeout(2_500);
   }

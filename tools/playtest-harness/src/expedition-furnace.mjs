@@ -61,8 +61,10 @@ export async function cookExpeditionFood(action, meat, count) {
   throw new Error('The native furnace did not finish the ration batch');
 }
 
-export async function makeExpeditionCharcoal(action) {
+export async function makeExpeditionCharcoal(action, { canContinue } = {}) {
   const furnace = await action('get_container');
+  if (canContinue && (furnace?.type !== 'minecraft:furnace'
+      || furnace.slots.some(slot => slot.section !== 'player'))) return false;
   assert.equal(furnace?.type, 'minecraft:furnace');
   assert.ok(furnace.slots.every(slot => slot.section === 'player'), 'Expected the expedition furnace to be empty');
   const log = furnace.slots.find(stack => stack.id.endsWith('_log'));
@@ -72,15 +74,17 @@ export async function makeExpeditionCharcoal(action) {
   await putInSlot(action, fuel, 1, 1);
   for (let poll = 0; poll < 36; poll++) {
     const current = await action('get_container');
+    if (canContinue && (current?.containerId !== furnace.containerId || !await canContinue())) return false;
     assert.equal(current?.containerId, furnace.containerId, 'Furnace closed before making charcoal');
     if (current.slots.some(stack => stack.section === 'result' && stack.id === CHARCOAL)) {
       const moved = await action('transfer_items', { to: 'player', item: CHARCOAL, count: 1 });
       assert.ok(moved?.moved >= 1, 'The player did not collect the earned charcoal');
-      return;
+      return true;
     }
     action.reportStationary?.('charcoal');
     await setTimeout(650);
   }
+  if (canContinue) return false;
   throw new Error('The native furnace did not finish making charcoal');
 }
 
