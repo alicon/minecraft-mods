@@ -1396,7 +1396,7 @@ def fleet_broker_path():
         Path(__file__).parent / "fleet-adviser").is_dir() else Path(__file__).with_name("advise-windows-campaign.mjs")
 
 
-def launch_windows_fleet_canary(request, ledger, port):
+def launch_windows_fleet_canary(request, ledger, port, checkpoints=()):
     if not isinstance(request, dict):
         return None
     revision, digest, seed = request.get("revision"), request.get("sha256"), str(request.get("seed", ""))
@@ -1406,11 +1406,23 @@ def launch_windows_fleet_canary(request, ledger, port):
         return None
     if not re.fullmatch(r"-?[0-9]{1,19}", seed) or not -(2**63) <= int(seed) < 2**63:
         return None
+    checkpoint = request.get("checkpoint")
+    promoted = None
+    if checkpoint is not None:
+        if not isinstance(checkpoint, str) or not re.fullmatch(r"campaign-checkpoint-\d+-\d+", checkpoint):
+            return None
+        candidates = [cp for cp in checkpoints if cp.get("name") == checkpoint and str(cp.get("seed")) == seed
+                      and cp.get("dog") == request.get("dog") and cp.get("retainedBucketKit") is True
+                      and milestone_for_campaign(cp) == "filled-bucket"]
+        if not candidates:
+            return None
+        promoted = {**max(candidates, key=lambda cp: cp.get("mtime", 0)), "milestone": "filled-bucket"}
     dispatched = ledger.setdefault("windows_fleet_canaries", {})
-    key = f"{revision}:{digest}:{seed}"
+    key = f"{revision}:{digest}:{seed}" + (f":{checkpoint}" if checkpoint else "")
     if key in dispatched or not fleet_broker_path().is_file():
         return None
-    result = spawn_windows_client(revision, "fleet-hybrid", port, seed, fleet_snapshot=digest)
+    options = {"promoted_cp": promoted} if promoted else {}
+    result = spawn_windows_client(revision, "fleet-hybrid", port, seed, fleet_snapshot=digest, **options)
     dispatched[key] = port
     save_ledger(ledger)
     return result
@@ -1947,7 +1959,8 @@ def main():
                     ))
                 slots = min(slots, len(launched) + max(0, main_target - main_live))
             if len(launched) < slots:
-                fleet = launch_windows_fleet_canary(cfg.get("windows_fleet_canary"), ledger, next_port + len(launched))
+                fleet = launch_windows_fleet_canary(cfg.get("windows_fleet_canary"), ledger,
+                                                     next_port + len(launched), win_checkpoints)
                 if fleet:
                     launched.append(fleet)
             priority = launch_priority_checkpoint(

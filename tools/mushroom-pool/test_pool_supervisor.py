@@ -160,6 +160,28 @@ class PoolSupervisorTest(unittest.TestCase):
                 spawn.assert_called_once_with(request["revision"], "fleet-hybrid", 29250, "-123",
                                               fleet_snapshot=request["sha256"])
 
+    def test_windows_fleet_canary_uses_only_the_named_restore_with_its_original_dog_and_bucket(self):
+        ledger = {}
+        request = {"revision": "a" * 40, "sha256": "b" * 64, "seed": "-123",
+                   "checkpoint": "campaign-checkpoint-1234-29220", "dog": "original"}
+        checkpoint = {"name": request["checkpoint"], "seed": "-123", "dog": "original", "phase": "iron",
+                      "dir": r"C:\qa\checkpoint", "earnedIronPickaxe": True, "hasWaterBucket": True,
+                      "retainedBucketKit": True}
+        with tempfile.TemporaryDirectory() as directory:
+            broker = Path(directory) / "adviser.mjs"
+            broker.touch()
+            with patch.object(pool, "fleet_broker_path", return_value=broker), patch.object(pool, "save_ledger"), \
+                    patch.object(pool, "spawn_windows_client", return_value={}) as spawn:
+                self.assertIsNone(pool.launch_windows_fleet_canary(request, ledger, 29250,
+                                                                  [{**checkpoint, "dog": "another"}]))
+                self.assertIsNone(pool.launch_windows_fleet_canary(request, ledger, 29250,
+                                                                  [{**checkpoint, "retainedBucketKit": False}]))
+                self.assertIsNotNone(pool.launch_windows_fleet_canary(request, ledger, 29250, [checkpoint]))
+                self.assertIsNone(pool.launch_windows_fleet_canary(request, ledger, 29251, [checkpoint]))
+                spawn.assert_called_once_with(request["revision"], "fleet-hybrid", 29250, "-123",
+                                              fleet_snapshot=request["sha256"],
+                                              promoted_cp={**checkpoint, "milestone": "filled-bucket"})
+
     def test_failed_mac_archive_extract_releases_launch_slot_and_preserves_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

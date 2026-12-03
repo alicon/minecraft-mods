@@ -372,7 +372,10 @@ the worker's `native-canaries` directory. The supervisor admits one
 disposable client through the normal Windows capacity checks. Local Rules
 continue while the Mac adviser reads the expiring task request through the
 existing QA SSH connection. It returns an allowed task to the same report
-and controller owner. Windows does not need the Mac provider credentials.
+and controller owner. Windows does not need the Mac provider credentials. To
+test advice later in a campaign, include the saved `checkpoint` name and
+original `dog` UUID. The scheduler verifies the seed, dog and retained
+portal kit before launching a separate copy.
 
 After a lane passes its native comparison, record the qualified build in
 `fleet_campaign_rollout` in the pool config. Set the lane's `enabled` flag
