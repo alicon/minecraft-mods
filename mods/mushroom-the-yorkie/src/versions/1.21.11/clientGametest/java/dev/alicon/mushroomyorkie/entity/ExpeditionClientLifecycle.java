@@ -52,7 +52,8 @@ final class ExpeditionClientLifecycle {
 			ExpeditionSaveRecovery recovery, Path status) throws IOException {
 		boolean spectate = "1".equals(System.getenv("MUSHROOM_EXPEDITION_SPECTATE"));
 		boolean controlsProbe = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CONTROL_PROBE"));
-		int pollTicks = spectate || controlsProbe ? 1 : 10;
+		boolean continuityProbe = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CONTINUITY_PROBE"));
+		int pollTicks = spectate || controlsProbe || continuityProbe ? 1 : 10;
 		Path save;
 		try (var world = ExpeditionSaveRecovery.openWorld(builder, recovery)) {
 			save = world.getWorldSave().getSaveDirectory();
@@ -68,6 +69,7 @@ final class ExpeditionClientLifecycle {
 			});
 			recovery.verifyAndWriteCheckpoint(context, world, ownerId, status);
 			var probe = controlsProbe ? ExpeditionControlsClientProbe.prepare(server, ownerId, status.getParent()) : null;
+			Files.writeString(status.resolveSibling("assisted-client.pid"), Long.toString(ProcessHandle.current().pid()));
 			Files.writeString(status, "ready", StandardOpenOption.CREATE_NEW);
 			for (int elapsed = 0; ; elapsed += pollTicks) {
 				String state = Files.readString(status);
@@ -90,6 +92,9 @@ final class ExpeditionClientLifecycle {
 					respawnOwner(context, server, ownerId, status, elapsed);
 				}
 				if (probe != null) probe.tick(server, ownerId);
+				if (continuityProbe) {
+					ExpeditionContinuityProbe.tick(server, ownerId, recovery.dog(), status.getParent());
+				}
 				if (spectate) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 				context.waitTicks(pollTicks);
 			}

@@ -605,6 +605,35 @@ cover without damage, and finish wide camera turns within the timing budget.
 Read the turn durations and tick-by-tick retreat samples in the report's
 `controls-probe-result.json`.
 
+For an uninterrupted assisted campaign, set
+`MUSHROOM_EXPEDITION_ASSISTED_CONTINUOUS=1`. The runner keeps the same client
+and world open if the driver exits and starts a driver that observes the
+current state, with capped backoff after repeated exits. Survival deaths use
+Minecraft's Respawn screen and the same save. They do not close the client or
+rewind the world. Creating `assisted-stop-request` in the report directory
+requests a normal Save & Quit. The finite duration remains available for
+one-shot fixtures.
+
+An assisted restore manifest can set `continuation.companion_optional` to
+`true` when the campaign can continue after loss or separation. This retains
+the world, owner, and saved inventory verification. Continuous restores allow
+increased item wear during startup while requiring the same items, counts,
+slots, and other components. Fixtures that require the original living
+companion use the default expectation.
+
+To exercise continuous play on a disposable archive containing the original
+companion, use the assisted stage with these settings:
+
+```shell
+export MUSHROOM_EXPEDITION_ASSISTED_CONTINUOUS=1
+export MUSHROOM_EXPEDITION_CONTINUITY_PROBE=1
+export MUSHROOM_EXPEDITION_ASSISTED_DRIVER="$PWD/tools/playtest-harness/src/expedition-continuity-probe.mjs"
+```
+
+The probe restarts the driver in place, triggers native deaths for the owner
+and dog, and verifies that the respawned owner accepts input. It writes
+`continuity-probe-verified.json` and requests a clean stop of the probe copy.
+
 With the dragon patch, a targeted entity query reports the dragon's current
 perch state and part positions. A melee action on a part requires that the
 native crosshair hit that part and that it be within normal attack reach.

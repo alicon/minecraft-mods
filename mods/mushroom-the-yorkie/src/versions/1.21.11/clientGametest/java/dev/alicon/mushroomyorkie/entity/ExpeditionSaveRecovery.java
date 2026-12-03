@@ -27,6 +27,11 @@ import net.minecraft.world.level.block.Blocks;
 record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, JsonObject camp,
 		JsonObject ironProgress, JsonObject reunion, JsonObject provision, JsonObject campaign, JsonObject inventory,
 		ChunkPos dogChunk, JsonObject continuation) {
+	private boolean requiresCompanion() {
+		return continuation == null || !continuation.has("companion_optional")
+				|| !continuation.get("companion_optional").getAsBoolean();
+	}
+
 	static ExpeditionSaveRecovery fromManifest(Path status, String stage) {
 		String manifest = System.getenv("MUSHROOM_EXPEDITION_RESTORE_MANIFEST");
 		if (manifest == null) return null;
@@ -37,7 +42,8 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 		try {
 			var recovery = ExpeditionSaveRecovery.read(Path.of(manifest), status);
 			if ("assisted".equals(stage) != (recovery.continuation() != null)
-					|| recovery.continuation() != null && (recovery.dogChunk() == null || recovery.dog() == null)
+					|| recovery.continuation() != null && recovery.requiresCompanion()
+						&& (recovery.dogChunk() == null || recovery.dog() == null)
 					|| recovery.campaign() != null && !stage.equals(recovery.campaign().get("stage").getAsString())
 					|| recovery.provision() != null && ("end-return".equals(stage) || "reunion".equals(stage))
 					|| recovery.campaign() == null && recovery.provision() == null
@@ -106,13 +112,15 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			throws IOException {
 		var server = world.getServer();
 		boolean endPhase = campaign != null && ExpeditionCampaignCheckpoint.END_PHASES.contains(campaign.get("phase").getAsString());
-		var targetDim = continuation != null ? dimension("dog_dimension") : endPhase ? Level.END : Level.OVERWORLD;
-		boolean forced = dogChunk != null && dog != null && server.computeOnServer(minecraft -> {
+		var targetDim = continuation != null
+				? dimension(requiresCompanion() ? "dog_dimension" : "player_dimension")
+				: endPhase ? Level.END : Level.OVERWORLD;
+		boolean forced = requiresCompanion() && dogChunk != null && dog != null && server.computeOnServer(minecraft -> {
 			var level = minecraft.getLevel(targetDim);
 			return level != null && level.getEntity(dog) == null && level.setChunkForced(dogChunk.x, dogChunk.z, true);
 		});
 		try {
-			if (dogChunk != null && dog != null) {
+			if (requiresCompanion() && dogChunk != null && dog != null) {
 				for (int attempt = 0; attempt < 20
 						&& !server.computeOnServer(minecraft -> {
 							var level = minecraft.getLevel(targetDim);
@@ -181,20 +189,26 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			var overworld = server.overworld();
 			boolean endPhase = campaign != null && ExpeditionCampaignCheckpoint.END_PHASES.contains(campaign.get("phase").getAsString());
 			var expectedDim = continuation != null ? dimension("player_dimension") : endPhase ? Level.END : Level.OVERWORLD;
-			var level = server.getLevel(continuation != null ? dimension("dog_dimension") : expectedDim);
+			var level = server.getLevel(continuation != null && requiresCompanion() ? dimension("dog_dimension") : expectedDim);
 			if (!owner.equals(loadedOwner) || player == null || !player.isAlive() || level == null
 					|| player.level().dimension() != expectedDim || overworld.getSeed() != seed
 					|| !server.getWorldData().getLevelName().equals("Codex Expedition Survival")) {
 				throw new AssertionError("The expedition archive reopened with an unexpected world or owner");
 			}
 			if (continuation != null) {
+				var liveInventory = ExpeditionCampaignCheckpoint.inventory(player);
 				boolean inventoryMatches = inventory != null
-						? ExpeditionCampaignCheckpoint.inventory(player).equals(inventory)
+						? liveInventory.equals(inventory)
+							|| "1".equals(System.getenv("MUSHROOM_EXPEDITION_ASSISTED_CONTINUOUS"))
+								&& matchesAfterWear(inventory, liveInventory)
 						: continuation.has("empty_inventory") && continuation.get("empty_inventory").getAsBoolean()
 						  && player.getInventory().isEmpty();
-				if (!inventoryMatches || !(level.getEntity(dog) instanceof MushroomYorkieEntity mushroom)
-						|| !mushroom.isAlive() || !mushroom.isTame() || !mushroom.isOwnedBy(player)) {
-					throw new AssertionError("Expected the saved inventory and original living Mushroom in the recorded dimension");
+				if (!inventoryMatches) {
+					throw new AssertionError("The expedition archive reopened with unexpected inventory");
+				}
+				if (requiresCompanion() && (!(level.getEntity(dog) instanceof MushroomYorkieEntity mushroom)
+						|| !mushroom.isAlive() || !mushroom.isTame() || !mushroom.isOwnedBy(player))) {
+					throw new AssertionError("The expedition archive reopened without the required original companion");
 				}
 				return;
 			}
@@ -235,6 +249,31 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 				throw new AssertionError("The archived Survival save did not reopen with its original owner, camp, stone kit, and living Mushroom");
 			}
 		});
+	}
+
+	/** The live client can take damage between loading its saved inventory and the restore check. */
+	private static boolean matchesAfterWear(JsonObject expected, JsonObject actual) {
+		var before = expected.deepCopy();
+		var after = actual.deepCopy();
+		var beforeSlots = before.getAsJsonArray("slots");
+		var afterSlots = after.getAsJsonArray("slots");
+		if (beforeSlots.size() != afterSlots.size()) return false;
+		for (int i = 0; i < beforeSlots.size(); i++) {
+			var oldStack = beforeSlots.get(i).getAsJsonObject();
+			var newStack = afterSlots.get(i).getAsJsonObject();
+			int oldWear = stripWear(oldStack);
+			int newWear = stripWear(newStack);
+			if (newWear < oldWear) return false;
+		}
+		return before.equals(after);
+	}
+
+	private static int stripWear(JsonObject stack) {
+		var properties = stack.getAsJsonObject("components");
+		if (properties == null) return 0;
+		var wear = properties.remove("minecraft:damage");
+		if (properties.isEmpty()) stack.remove("components");
+		return wear == null ? 0 : wear.getAsInt();
 	}
 
 	private ResourceKey<Level> dimension(String field) {

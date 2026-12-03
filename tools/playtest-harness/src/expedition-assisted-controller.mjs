@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
-import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 
 const gameplay = new Set([
@@ -42,6 +43,7 @@ export function assistedAction(name, args = {}) {
 export async function runAssistedJob({ status, owner, script, trace, errors }) {
   const report = dirname(status);
   const limit = Number(process.env.MUSHROOM_EXPEDITION_ASSISTED_SECONDS || 300);
+  const continuous = process.env.MUSHROOM_EXPEDITION_ASSISTED_CONTINUOUS === '1';
   assert.ok(isAbsolute(script) && Number.isInteger(limit) && limit >= 1 && limit <= 900,
     'The assisted job requires an absolute script path and a 1–900 second limit');
   const owns = async () => await readFile(join(report, 'controller-owner'), 'utf8') === owner;
@@ -49,7 +51,7 @@ export async function runAssistedJob({ status, owner, script, trace, errors }) {
     const at = new Date().toISOString();
     await trace.write(JSON.stringify({ at, action: event, ...fields }) + '\n');
   };
-  let child, deadline, heartbeat, forcedExit, pending, session, requestId = 0, outcome;
+  let child, deadline, heartbeat, shutdown, pending, session, requestId = 0, outcome;
   let accepting = false;
   const configPath = new URL('../../../mods/mushroom-the-yorkie/build/run/clientGameTest/config/mcagent.json', import.meta.url);
   const config = JSON.parse(await readFile(configPath, 'utf8'));
@@ -72,45 +74,24 @@ export async function runAssistedJob({ status, owner, script, trace, errors }) {
     const result = await rpc('tools/call', { name, arguments: args }, timeout);
     return result?.structuredContent ?? JSON.parse(result.content[0].text);
   };
-  try {
-    assert.ok(await owns(), 'The launcher lost ownership before the assisted job started');
-    await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {},
-      clientInfo: { name: 'managed-expedition', version: '1' } }, 5000);
-    const objective = (process.env.MUSHROOM_EXPEDITION_ASSISTED_OBJECTIVE || 'Run the assisted Survival scenario.')
-      .replace(/\s+/g, ' ').slice(0, 180);
-    await appendFile(join(report, 'playtest.log'), `[${new Date().toISOString()}] Objective | ${objective}\n`);
-    await log('assisted_job_started');
-    const env = { ...process.env };
-    delete env.OPENROUTER_API_KEY;
-    delete env.MUSHROOM_EXPEDITION_CONTROLLER_OWNER;
-    delete env.MUSHROOM_EXPEDITION_STATUS;
-    env.MUSHROOM_ASSISTED_REPORT = report;
-    const pulse = async () => {
-      if (!await owns() || await readFile(status, 'utf8') !== 'ready') {
-        accepting = false;
-        child?.kill();
-        return;
-      }
-      await writeFile(join(report, 'assisted-runner-heartbeat'), '');
-    };
-    await pulse();
-    heartbeat = setInterval(() => pulse().catch(() => {}), 5000);
-    child = fork(script, [], { env, stdio: ['ignore', trace.fd, errors.fd, 'ipc'], windowsHide: true, execArgv: [] });
+  function requestShutdown(reason) {
+    if (shutdown) return;
+    shutdown = reason;
+    accepting = false;
+    const active = child;
+    if (!active) return;
+    active.kill();
+    setTimeout(() => active.kill('SIGKILL'), 2000).unref();
+  }
+
+  function startDriver(env) {
+    const worker = fork(script, [], { env, stdio: ['ignore', trace.fd, errors.fd, 'ipc'], windowsHide: true, execArgv: [] });
+    child = worker;
     accepting = true;
-    const exited = new Promise((resolve, reject) => {
-      child.once('error', reject);
-      child.once('exit', (code, signal) => resolve({ code, signal }));
-    });
-    deadline = setTimeout(() => {
-      accepting = false;
-      forcedExit = 'deadline';
-      child.kill();
-      setTimeout(() => child.kill('SIGKILL'), 2000).unref();
-    }, limit * 1000);
-    child.on('message', message => {
-      if (!child.connected || !accepting || typeof message?.id !== 'string') return;
+    worker.on('message', message => {
+      if (child !== worker || !worker.connected || !accepting || typeof message?.id !== 'string') return;
       const send = value => {
-        if (child.connected) child.send({ id: message.id, ...value }, () => {});
+        if (worker.connected) worker.send({ id: message.id, ...value }, () => {});
       };
       if (pending || !gameplay.has(message.name)) {
         send({ error: 'This job may issue one supported gameplay action at a time' });
@@ -123,7 +104,86 @@ export async function runAssistedJob({ status, owner, script, trace, errors }) {
         send({ observation });
       })().catch(error => send({ error: error.message })).finally(() => { pending = null; });
     });
-    outcome = await exited;
+    return new Promise(resolve => {
+      worker.once('error', error => resolve({ code: null, error: error.message }));
+      worker.once('exit', (code, signal) => resolve({ code, signal }));
+    });
+  }
+
+  try {
+    assert.ok(await owns(), 'The launcher lost ownership before the assisted job started');
+    const nativePid = continuous ? Number(await readFile(join(report, 'assisted-client.pid'), 'utf8')) : null;
+    if (continuous) assert.ok(Number.isSafeInteger(nativePid) && nativePid > 1, 'Missing native client process ID');
+    const pulse = async () => {
+      if (!await owns() || await readFile(status, 'utf8') !== 'ready') {
+        requestShutdown('ownership-lost');
+        return;
+      }
+      if (continuous) {
+        try {
+          process.kill(nativePid, 0);
+        } catch (error) {
+          if (error.code !== 'ESRCH') throw error;
+          requestShutdown('native-client-exited');
+          return;
+        }
+        const stopRequested = await stat(join(report, 'assisted-stop-request')).then(() => true, error => {
+          if (error.code !== 'ENOENT') throw error;
+          return false;
+        });
+        if (stopRequested) {
+          requestShutdown('requested-stop');
+          return;
+        }
+      }
+      await writeFile(join(report, 'assisted-runner-heartbeat'), '');
+    };
+    await pulse();
+    heartbeat = setInterval(() => pulse().catch(() => {}), 3000);
+    if (!continuous) deadline = setTimeout(() => requestShutdown('deadline'), limit * 1000);
+
+    let bridgeRetries = 0;
+    while (!shutdown) {
+      try {
+        await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {},
+          clientInfo: { name: 'managed-expedition', version: '1' } }, 5000);
+        break;
+      } catch (error) {
+        if (!continuous) throw error;
+        if (!bridgeRetries++) await log('assisted_bridge_retry', { error: error.message });
+        session = null;
+        await delay(Math.min(bridgeRetries * 1000, 10000));
+        await pulse();
+      }
+    }
+    const objective = (process.env.MUSHROOM_EXPEDITION_ASSISTED_OBJECTIVE || 'Run the assisted Survival scenario.')
+      .replace(/\s+/g, ' ').slice(0, 180);
+    await appendFile(join(report, 'playtest.log'), `[${new Date().toISOString()}] Objective | ${objective}\n`);
+    await log('assisted_job_started', { continuous });
+    const env = { ...process.env };
+    delete env.OPENROUTER_API_KEY;
+    delete env.MUSHROOM_EXPEDITION_CONTROLLER_OWNER;
+    delete env.MUSHROOM_EXPEDITION_STATUS;
+    env.MUSHROOM_ASSISTED_REPORT = report;
+    let exits = 0;
+    while (!shutdown) {
+      const started = Date.now();
+      outcome = await startDriver(env);
+      accepting = false;
+      if (child?.connected) child.disconnect();
+      await pending;
+      child = null;
+      if (!continuous || shutdown) break;
+      await pulse();
+      if (shutdown) break;
+      exits = Date.now() - started >= 60000 ? 1 : exits + 1;
+      await log('assisted_driver_replan', { ...outcome, consecutiveExits: exits });
+      await appendFile(join(report, 'playtest.log'),
+        `[${new Date().toISOString()}] Campaign | Driver stopped. Retaining this world and re-observing before continuing.\n`);
+      await action('stop', {}, 2000).catch(() => {});
+      await delay(Math.min(1000 * exits, 10000));
+      await pulse();
+    }
   } catch (error) {
     outcome = { code: null, error: error.message };
   } finally {
@@ -133,8 +193,8 @@ export async function runAssistedJob({ status, owner, script, trace, errors }) {
     if (child?.connected) child.disconnect();
     await pending;
   }
-  const succeeded = outcome.code === 0 && !forcedExit;
-  const result = { ...outcome, reason: forcedExit || (succeeded ? 'completed' : 'controller-exited') };
+  const succeeded = shutdown === 'requested-stop' || (!continuous && outcome?.code === 0 && !shutdown);
+  const result = { ...outcome, reason: shutdown || (succeeded ? 'completed' : 'controller-exited') };
   await log('assisted_job_exited', result);
   if (await owns() && await readFile(status, 'utf8') === 'ready') {
     // The native client owns world close. This decision is independent of a child script's cleanup.
