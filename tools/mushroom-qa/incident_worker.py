@@ -109,6 +109,15 @@ def replay(home, item):
 def software_probe(home, item):
     """Read the closest evidence to the failure and ignore unrelated activity."""
     latest = item['latest']
+    if latest.get('campaign_recovery'):
+        source = (home / latest['report']).resolve()
+        if (home / 'strategy-research/campaign-stalls').resolve() in source.parents:
+            report = read_packet(source)
+            if report.get('run') == latest['run']:
+                return {key: report[key] for key in (
+                    'checkout_modified', 'objective', 'policy_revision', 'stall_count', 'exit_failure_count', 'observed_spread',
+                    'first', 'latest', 'objective_stall_positions', 'attempts', 'adviser_failures', 'providers', 'recovery_contract',
+                ) if key in report}
     if item['platform'] == 'Windows · Bedrock server' and latest.get('report'):
         log = (home / latest['report']).resolve().with_name('server.log').resolve()
         if home.resolve() not in log.parents:
@@ -170,6 +179,12 @@ def assess(home, item, replay_result, *, activity=None, probe=None, prior=None):
         'and action set to retry_native or investigate. Choose retry_native only when a fresh ordinary '
         'run can prove the next transition. Never output shell commands. Evidence follows.\n' + packet
     )
+    if item['latest'].get('campaign_recovery'):
+        prompt += (
+            '\nThis escalation is about the harness, not the next movement in the watched world. '
+            'Explain which transition or capability failed and specify a different software-level mechanism. '
+            'Choose investigate, and require a disposable replay with a verified exit followed by a completed objective.'
+        )
     images = []
     for event in reversed(item['history'][-2:]):
         if not event.get('report'):
@@ -189,6 +204,8 @@ def assess(home, item, replay_result, *, activity=None, probe=None, prior=None):
     plan = model_json(output)
     if not isinstance(plan, dict) or plan.get('action') not in ('retry_native', 'investigate'):
         raise ValueError('Invalid Astra incident action')
+    if item['latest'].get('campaign_recovery') and plan['action'] != 'investigate':
+        raise ValueError('Campaign recovery escalations require independent investigation')
     fields = {}
     for key in ('diagnosis', 'next_action', 'proof'):
         value = plan.get(key)
@@ -385,6 +402,7 @@ def select_incident(state, receipts, now):
     candidates = [(item, read_packet(receipts / f'{item["id"]}.json'))
                   for item in state.get('incidents', {}).values() if item['state'] != 'resolved']
     for item, previous in sorted(candidates, key=lambda pair: (
+            not (pair[0]['latest'].get('campaign_recovery') and not pair[1]),
             not native_feeding_failure(pair[0]), pair[1].get('retry_at', 0), pair[0]['first_at'])):
         latest_steps = [step['step'] for step in item['latest'].get('steps', [])]
         shape = hashlib.sha256(json.dumps([item['fingerprint'], latest_steps]).encode()).hexdigest()[:16]

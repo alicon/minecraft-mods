@@ -1,0 +1,135 @@
+"""Owner-only live frames from the local Java playtest screenshot inbox."""
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import re
+from threading import Lock
+import time
+from uuid import uuid4
+
+
+RUN = re.compile(r"expedition-survival\.[A-Za-z0-9]{6,32}\Z")
+WORKER = re.compile(r"mushroom-pool-[a-f0-9]{7,40}-client-[0-9]+\Z")
+ASSISTED = re.compile(r"mushroom-fortress-watch\.[A-Za-z0-9]{6,32}\Z")
+PNG_HEADER = b"\x89PNG\r\n\x1a\n"
+PNG_END = b"IEND\xaeB\x60\x82"
+MAX_FRAME = 4 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class LiveView:
+    report: Path
+    stage: str
+    activity: float
+
+    @property
+    def run(self):
+        return self.report.name
+
+    def summary(self):
+        return {"id": self.run, "platform": "Mac · Java",
+                "title": "Assisted campaign" if self.stage == "assisted" else "Survival campaign"}
+
+
+def _fresh_report(report, now, allow_assisted):
+    if report.is_symlink() or not report.is_dir() or not RUN.fullmatch(report.name):
+        return None
+    try:
+        if (report / "status").read_text().strip() != "ready":
+            return None
+        setup = dict(line.split("=", 1) for line in (report / "campaign-launch").read_text().splitlines())
+        stage = setup.get("stage")
+        if stage == "assisted" and allow_assisted:
+            marker, ttl = "assisted-runner-heartbeat", 35
+        elif stage == "expedition":
+            marker, ttl = "actions.jsonl", 180
+        else:
+            return None
+        activity = (report / marker).stat().st_mtime
+        if now - ttl <= activity <= now + 5:
+            return LiveView(report, stage, activity)
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def list_views(qa_home, temp_root=Path("/private/tmp")):
+    """Return eligible native clients without taking a screenshot."""
+    now = time.time()
+    folders = [(qa_home / "mac-java-reports", False)]
+    for worker in temp_root.glob("mushroom-*"):
+        if worker.is_symlink():
+            continue
+        if ASSISTED.fullmatch(worker.name):
+            folders.append((worker / "build/playtest-reports", True))
+        elif WORKER.fullmatch(worker.name):
+            folders.append((worker / "build/playtest-reports", False))
+    feeds = {}
+    for folder, allow_assisted in folders:
+        for report in folder.glob("expedition-survival.*"):
+            if view := _fresh_report(report, now, allow_assisted):
+                existing = feeds.get(view.run)
+                if existing is None or view.activity > existing.activity:
+                    feeds[view.run] = view
+    return sorted(feeds.values(), key=lambda view: (view.stage == "assisted", view.activity), reverse=True)
+
+
+def _capture(report, timeout):
+    """Request a frame through the same inbox used by the in-game watcher."""
+    label = "99-live-multiverse-" + uuid4().hex[:16]
+    request = report / "campaign-progress-view"
+    temporary = report / ("." + label)
+    frames = report / "progress-screenshots"
+    shot = frames / (label + ".png")
+    if frames.is_symlink():
+        return None
+    try:
+        temporary.write_text(label + "\n")
+        os.link(temporary, request)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if shot.is_file() and not shot.is_symlink():
+                with shot.open("rb") as stream:
+                    pixels = stream.read(MAX_FRAME + 1)
+                if len(pixels) > MAX_FRAME:
+                    return None
+                if pixels.startswith(PNG_HEADER) and pixels.endswith(PNG_END):
+                    return pixels if (report / "status").read_text().strip() == "ready" else None
+            time.sleep(0.025)
+    except OSError:
+        return None
+    finally:
+        # Avoid consuming a different viewer's request when the game moves our marker.
+        try:
+            if request.samefile(temporary):
+                request.unlink()
+        except OSError:
+            pass
+        temporary.unlink(missing_ok=True)
+        shot.unlink(missing_ok=True)
+    return None
+
+
+class LiveCapture:
+    """Share frame requests between viewers of the same dashboard process."""
+
+    def __init__(self, timeout=1.4):
+        self.timeout = timeout
+        self._lock = Lock()
+        self._recent = {}
+
+    def frame(self, view):
+        if not self._lock.acquire(blocking=False):
+            return None
+        try:
+            now = time.monotonic()
+            self._recent = {path: cached for path, cached in self._recent.items() if cached[0] + 0.35 > now}
+            cached = self._recent.get(view.report)
+            if cached is not None:
+                return cached[1]
+            pixels = _capture(view.report, self.timeout)
+            if pixels:
+                self._recent[view.report] = (time.monotonic(), pixels)
+            return pixels
+        finally:
+            self._lock.release()

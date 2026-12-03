@@ -1,5 +1,6 @@
 import { activityLabels, attemptsLabel, bugSummary, createSwimlanes, duration } from "./swimlanes.js";
 import { createIncidentQueue } from "./incident-queue.js";
+import { createLiveViews } from "./live-views.js";
 
 const tabs = document.querySelector("#tabs");
 const content = document.querySelector("#content");
@@ -9,7 +10,7 @@ const detailContent = document.querySelector("#detail-content");
 const formatter = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
 const clock = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"});
 const views = {
-  jobs:["QA jobs",""], approvals:["Agent-to-human requests",""], overview:["Overview",""], timeline:["Expedition timeline",""], failures:["Failures and rewinds","failure"],
+  jobs:["QA jobs",""], approvals:["Agent-to-human requests",""], overview:["Overview",""], timeline:["Expedition timeline",""], live:["Live gameplay",""], failures:["Failures and rewinds","failure"],
   harness:["Harness history","harness"], control:["Runner control",""], guidance:["Hourly guidance","guidance"],
   lessons:["Lessons learned","lesson"], reviews:["Review queue",""], incidents:["QA work queue",""],
   scenarios:["Scenarios",""], agents:["Agents",""]
@@ -17,7 +18,7 @@ const views = {
 const kinds = {run:"Run",event:"Milestone / action",failure:"Failure / stall",rewind:"Rewind",screenshot:"Screenshot",
   evidence:"Evidence",harness:"Harness change",guidance:"Hourly review",lesson:"Lesson",bugfix:"🐛 Bug fix"};
 const state = {view:"overview",job:"",q:"",kind:"",platform:"",run:"",order:"newest",offset:0,record:null,request:0};
-let stats, swimlanes, incidentQueue;
+let stats, swimlanes, incidentQueue, liveViews;
 
 function el(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
@@ -509,21 +510,32 @@ function agentRuntime(runtime) {
 
 function agentsView({agents,scout,guidance=[],can_manage:canManage}) {
   const phases=agents.map(agent=>{
-    const recent=agent.last_exit?.at;
+    const research=agent.research;
+    const recent=research?.checked_at ? research.checked_at*1000 : agent.last_exit?.at;
     const next=agent.next_case;
     const queue=agent.queue;
     const state=queue?.active?`${queue.active} active`:agent.active?"Checking":queue?.queued?`${queue.queued} queued`:"";
     const prompts=guidance.filter(item=>item.agent===agent.id);
+    const notes=research?.sources?.length ? el("details",{class:"catalog-disclosure"},
+      el("summary",{},"Sources and verification"),
+      el("p",{},research.evidence),
+      el("ul",{},research.sources.filter(source=>/^https:\/\//.test(source.url)).map(source=>
+        el("li",{},el("a",{href:source.url,target:"_blank",rel:"noopener noreferrer"},source.title))))) : null;
     return catalogCard(agent.name,state,[
       ["Role",agent.responsibility],["Boundary",agent.boundary],
       ["Queue",queue ? `${queue.active} active · ${queue.queued} queued` : null],
       ["Next case",next?.scenario||next?.label],["Next check",next?.next_check_at&&date(next.next_check_at*1000)],
       ["Last check",recent&&date(recent)],
+      ["Strategy",research?.topic],
+      ["Research",research?.status&&[research.status,research.method||research.reason].filter(Boolean).join(" · ")],
+      ["Prior records read",research?.history_count ?? null],
+      ["Latest coached outcome",research?.outcome?.replaceAll("-"," ")],
+      ["Next check",research?.retry_at&&date(research.retry_at*1000)],
       ["Research",agent.id==="scenario-scout" && scout?.status ? [scout.status,scout.reason].filter(Boolean).join(" · ") : null],
       ["Next research",agent.id==="scenario-scout" && scout?.retry_at ? date(scout.retry_at*1000) : null]
-    ],prompts.length?el("details",{class:"catalog-disclosure"},el("summary",{},`Guidance (${prompts.filter(item=>item.active).length} active)`),
+    ],notes ?? (prompts.length?el("details",{class:"catalog-disclosure"},el("summary",{},`Guidance (${prompts.filter(item=>item.active).length} active)`),
       el("ul",{},prompts.map(item=>el("li",{},el("p",{},item.prompt),
-        el("small",{},`${item.active?"Expires":"Expired"} ${date(item.expires*1000)}`))))):null,agentRuntime(agent.runtime));
+        el("small",{},`${item.active?"Expires":"Expired"} ${date(item.expires*1000)}`))))):null),agentRuntime(agent.runtime));
   });
   const steering=agents.filter(agent=>agent.steerable);
   const fields=[
@@ -547,6 +559,8 @@ function refreshControl(fn, delay=5000) {
 async function render() {
   const request = ++state.request;
   clearTimeout(laneTimer);
+  liveViews?.dispose();
+  liveViews=null;
   incidentQueue?.dispose();
   incidentQueue=null;
   for (const a of tabs.querySelectorAll("[data-view]")) {
@@ -581,6 +595,11 @@ async function render() {
     if (state.view==="incidents"&&!state.q) {
       incidentQueue=createIncidentQueue({el,api,openRecord,timeNode});
       content.replaceChildren(incidentQueue.element);
+      return;
+    }
+    if (state.view==="live"&&!state.q) {
+      liveViews=createLiveViews({el,api});
+      content.replaceChildren(liveViews.element);
       return;
     }
     if (state.view==="timeline"&&!state.q&&!state.kind&&!state.run) {

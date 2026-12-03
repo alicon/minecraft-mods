@@ -8,6 +8,7 @@ import re
 import sqlite3
 
 import java_feeding
+from campaign_stalls import stall_events
 
 START_TIMEOUT = 180
 NO_PROGRESS_TIMEOUT = 600
@@ -74,6 +75,7 @@ def evidence_seed(value):
 
 
 def report_events(home, now):
+    yield from stall_events(home, now)
     standalone = (home / 'mac-java-reports').glob('expedition-survival.*/feeding-fixture-build')
     monitored = (home / 'meta-supervisor/native-evaluations').glob('*/monitor-*/reports/*/feeding-fixture-build')
     yield from feeding_events(home, now, standalone)

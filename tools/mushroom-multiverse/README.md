@@ -120,6 +120,14 @@ Pause stops new automatic dispatch. Java clients already in progress retain thei
 
 The Cloudflare-facing jobs are `com.alicon.mushroom-multiverse-origin` and `com.alicon.mushroom-multiverse-tunnel`. To disconnect the domain, remove the published application route for this tunnel in Cloudflare. The port 8764 local access link continues to work independently.
 
+## Live gameplay
+
+Open **Live gameplay** to select and watch one of the active Mac Java
+campaigns. The view requests first-person frames from the native screenshot
+inbox while the tab is visible. Pause freezes the current frame. Image
+requests authenticate through the same route as the dashboard and are served
+without caching. The viewer does not control the game or capture the desktop.
+
 ## Timeline and deployment
 
 The timeline opens at the current time. Expand any combination of test types.
