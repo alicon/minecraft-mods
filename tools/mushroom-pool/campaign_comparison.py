@@ -66,6 +66,7 @@ def run_evidence(report, policy, expected, fresh_seed=None):
     observation_ms = []
     reattachments = 0
     targets = set()
+    target_attempts = 0
     repeated_targets = 0
     jev_calls = 0
     jev_usd = 0.0
@@ -108,6 +109,7 @@ def run_evidence(report, policy, expected, fresh_seed=None):
             target = (event.get("args") or {}).get("pos")
             if isinstance(target, list) and len(target) == 3 and all(isinstance(axis, int) for axis in target):
                 key = tuple(target)
+                target_attempts += 1
                 repeated_targets += key in targets
                 targets.add(key)
             pos = observation.get("position")
@@ -138,6 +140,7 @@ def run_evidence(report, policy, expected, fresh_seed=None):
 
     coach = list(trace(report / "campaign-coach-decisions.jsonl"))
     coach += list(trace(report / "expedition-review-decisions.jsonl"))
+    requests = [row for row in coach if row.get("event") == "requested"]
     acceptances = [row for row in coach if row.get("event") == "accepted"]
     selections = [row for row in coach if row.get("event") == "selected"]
     outcomes = [row for row in coach if row.get("event") == "outcome"]
@@ -170,6 +173,7 @@ def run_evidence(report, policy, expected, fresh_seed=None):
         "original_dog_death_recorded": bool(owner_dog and (report / f"companion-death-{owner_dog}").is_file()),
         "jev_trace_calls": jev_calls, "jev_reported_usd": round(jev_usd, 8),
         "walk_arrivals": len(walk_distances), "short_walks_under_two_blocks": sum(distance < 2 for distance in walk_distances),
+        "walk_target_attempts": target_attempts,
         "repeated_walk_targets": repeated_targets,
         "walk_gap_sample_count": len(walk_gaps_ms),
         "walk_gap_ms_median": median(walk_gaps_ms) if walk_gaps_ms else None,
@@ -178,6 +182,7 @@ def run_evidence(report, policy, expected, fresh_seed=None):
         "observation_ms_p95": p95(observation_ms),
         "native_same_save_respawns": same_save_respawns,
         "controller_reattachments": reattachments,
+        "coach_requests": requests,
         "coach_selections": selections, "coach_acceptances": acceptances, "coach_outcomes": outcomes,
     }
 

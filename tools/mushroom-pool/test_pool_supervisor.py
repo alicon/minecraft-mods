@@ -18,6 +18,7 @@ class PoolSupervisorTest(unittest.TestCase):
             report = Path(directory)
             def walk(seconds, x):
                 return {"action": "go_to", "at": f"2026-12-02T19:30:{seconds:02d}Z", "elapsedMs": 500,
+                        "args": {"pos": [x, 65, 0]},
                         "observation": {"arrived": True, "position": [x, 65, 0]}}
             events = [
                 walk(1, 2),
@@ -26,12 +27,17 @@ class PoolSupervisorTest(unittest.TestCase):
                 {"action": "stationary_activity", "activity": "shelter", "gameTime": 100},
                 walk(12, 6),
                 {"action": "controller_resume_started"},
-                walk(20, 8),
+                walk(20, 6),
             ]
             (report / "actions.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
             (report / "game.log").write_text("Expedition Survival ready: seed=-3 world=world\n"
                                              "Expedition Survival owner respawned in the same save\n")
+            request = {"event": "requested", "id": "coach-1", "trigger": "scout stalled"}
+            (report / "expedition-review-decisions.jsonl").write_text(json.dumps(request) + "\n")
             evidence = campaign_comparison.run_evidence(report, "rules", {}, "-3")
+            self.assertEqual(evidence["walk_target_attempts"], 4)
+            self.assertEqual(evidence["repeated_walk_targets"], 1)
+            self.assertEqual(evidence["coach_requests"], [request])
             self.assertTrue(evidence["same_start"])
             self.assertEqual(evidence["walk_gap_sample_count"], 1)
             self.assertEqual(evidence["walk_gap_ms_median"], 500)
