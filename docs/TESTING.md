@@ -342,6 +342,15 @@ on a fresh case. Run both through normal admission. The comparison reader
 reports whether the native start matched, movement and observation timing,
 and the recorded task handoffs.
 
+A disposable Bedrock Survival server can record the same food outcome from
+the Switch Survival probe. The probe reports hunger, inventory, threats
+and companion ownership separately for every player. Use the controller
+lease's player ID and the task's before/after ticks when reading the BDS
+log with `expedition-bedrock-observation.mjs`. The reader declines stale
+samples and never uses another client's inventory. This probe is separate
+from the retail client controls and is only installed in disposable QA
+worlds.
+
 Write `coach.txt` inside the printed report directory to send one short gameplay
 instruction to the next Jev decision. The note is read again for every call
 and is recorded in the action trace. The client stays in the same world.

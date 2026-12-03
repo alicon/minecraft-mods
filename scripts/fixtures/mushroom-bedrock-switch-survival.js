@@ -57,65 +57,75 @@ function survey(player) {
   return { timber, ground };
 }
 
-let terrain;
-let lastSurvey = -Infinity;
+const terrainByPlayer = new Map();
 let lastClock = -Infinity;
+
+function observePlayer(player, tick, time) {
+  const { x: pitch, y: yaw } = player.getRotation();
+  const look = player.getBlockFromViewDirection({ maxDistance: 5 });
+  const [entityHit] = player.getEntitiesFromViewDirection({ maxDistance: 3.2 })
+    .sort((first, second) => first.distance - second.distance);
+  const inventory = player.getComponent("minecraft:inventory")?.container;
+  const stacks = [];
+  if (inventory) {
+    for (let slot = 0; slot < inventory.size; slot++) {
+      const item = inventory.getItem(slot);
+      if (item) stacks.push([slot, item.typeId, item.amount]);
+    }
+  }
+  let saved = terrainByPlayer.get(player.id);
+  if (!saved || saved.dimension !== player.dimension.id || tick - saved.tick >= 20) {
+    saved = { dimension: player.dimension.id, terrain: survey(player), tick };
+    terrainByPlayer.set(player.id, saved);
+  }
+  const dogs = player.dimension.getEntities({type: "mushroom_yorkie:mushroom_yorkie",
+    location: player.location, maxDistance: 24}).map(dog => ({
+    id: dog.id, ownerId: dog.getComponent("minecraft:is_tamed")?.tamedToPlayerId,
+    pos: dog.location, health: dog.getComponent("minecraft:health")?.currentValue,
+  }));
+  const local = player.dimension.getEntities({ location: player.location, maxDistance: 24 });
+  const nearby = local
+    .filter(entity => hostiles.has(entity.typeId) || livestock.has(entity.typeId))
+    .map(entity => ({
+      id: entity.id, type: entity.typeId, pos: entity.location, hostile: hostiles.has(entity.typeId),
+      head: livestock.has(entity.typeId) ? entity.getHeadLocation() : undefined,
+      health: livestock.has(entity.typeId) ? entity.getComponent("minecraft:health")?.currentValue : undefined,
+      screened: screenedByTerrain(player, entity),
+    }));
+  const drops = local.filter(entity => entity.typeId === "minecraft:item").flatMap(entity => {
+    const stack = entity.getComponent("minecraft:item")?.itemStack;
+    return stack ? [{ id: entity.id, pos: entity.location, type: stack.typeId, count: stack.amount }] : [];
+  });
+  console.warn(marker + JSON.stringify({
+    version: 1, tick, player: player.name, playerId: player.id, dimension: player.dimension.id,
+    position: player.location, yaw, pitch,
+    mode: player.getGameMode(), time,
+    health: player.getComponent("minecraft:health")?.currentValue,
+    food: player.getComponent("minecraft:player.hunger")?.currentValue,
+    floor: player.isOnGround, selected: player.selectedSlotIndex, stacks, dogs, nearby, drops,
+    eyes: player.getHeadLocation(),
+    hit: look && { pos: look.block.location, type: look.block.typeId },
+    entityHit: entityHit && { id: entityHit.entity.id, distance: entityHit.distance },
+    terrain: saved.terrain,
+  }));
+}
+
 system.runInterval(() => {
-  try {
-    const tick = system.currentTick;
-    const time = world.getTimeOfDay();
-    if (tick - lastClock >= 20) {
-      console.warn(clockMarker + JSON.stringify({ tick, time }));
-      lastClock = tick;
+  const tick = system.currentTick;
+  const time = world.getTimeOfDay();
+  if (tick - lastClock >= 20) {
+    console.warn(clockMarker + JSON.stringify({ tick, time }));
+    lastClock = tick;
+  }
+  const players = world.getAllPlayers();
+  for (const player of players) {
+    try {
+      observePlayer(player, tick, time);
+    } catch (error) {
+      console.warn("MUSHROOM_SWITCH_NAVIGATION_ERROR " + error);
     }
-    const player = world.getAllPlayers()[0];
-    if (!player) return;
-    const { x: pitch, y: yaw } = player.getRotation();
-    const look = player.getBlockFromViewDirection({ maxDistance: 5 });
-    const [entityHit] = player.getEntitiesFromViewDirection({ maxDistance: 3.2 })
-      .sort((first, second) => first.distance - second.distance);
-    const inventory = player.getComponent("minecraft:inventory")?.container;
-    const stacks = [];
-    if (inventory) {
-      for (let slot = 0; slot < inventory.size; slot++) {
-        const item = inventory.getItem(slot);
-        if (item) stacks.push([slot, item.typeId, item.amount]);
-      }
-    }
-    const age = tick - lastSurvey;
-    if (age >= 20 || !terrain) {
-      terrain = survey(player);
-      lastSurvey = tick;
-    }
-    const dogs = player.dimension.getEntities({type: "mushroom_yorkie:mushroom_yorkie",
-      location: player.location, maxDistance: 24}).map(dog => ({
-      id: dog.id, pos: dog.location, health: dog.getComponent("minecraft:health")?.currentValue,
-    }));
-    const local = player.dimension.getEntities({ location: player.location, maxDistance: 24 });
-    const nearby = local
-      .filter(entity => hostiles.has(entity.typeId) || livestock.has(entity.typeId))
-      .map(entity => ({
-        id: entity.id, type: entity.typeId, pos: entity.location, hostile: hostiles.has(entity.typeId),
-        head: livestock.has(entity.typeId) ? entity.getHeadLocation() : undefined,
-        health: livestock.has(entity.typeId) ? entity.getComponent("minecraft:health")?.currentValue : undefined,
-        screened: screenedByTerrain(player, entity),
-      }));
-    const drops = local.filter(entity => entity.typeId === "minecraft:item").flatMap(entity => {
-      const stack = entity.getComponent("minecraft:item")?.itemStack;
-      return stack ? [{ id: entity.id, pos: entity.location, type: stack.typeId, count: stack.amount }] : [];
-    });
-    console.warn(marker + JSON.stringify({
-      version: 1, tick, player: player.name,
-      position: player.location, yaw, pitch,
-      mode: player.getGameMode(), time,
-      health: player.getComponent("minecraft:health")?.currentValue,
-      floor: player.isOnGround, selected: player.selectedSlotIndex, stacks, dogs, nearby, drops,
-      eyes: player.getHeadLocation(),
-      hit: look && { pos: look.block.location, type: look.block.typeId },
-      entityHit: entityHit && { id: entityHit.entity.id, distance: entityHit.distance },
-      terrain,
-    }));
-  } catch (error) {
-    console.warn("MUSHROOM_SWITCH_NAVIGATION_ERROR " + error);
+  }
+  for (const id of terrainByPlayer.keys()) {
+    if (!players.some(player => player.id === id)) terrainByPlayer.delete(id);
   }
 }, 2);
