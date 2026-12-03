@@ -142,12 +142,14 @@ export async function watchExpedition(report, home, { gatherFood = false } = {})
   const adviceRecord = join(report, 'expedition-review.json');
   const acceptedRecord = join(report, 'expedition-review-accepted.json');
   const priorityRecord = join(report, 'campaign-priority.txt');
+  const handoffRecord = join(report, 'campaign-stall-handoff.json');
   let requestedPriority = '';
   let previousDeath = (await readFile(deathRecord, 'utf8').catch(() => '')).trim();
   let previousAdvice = await readFile(adviceRecord, 'utf8').then(JSON.parse).catch(() => null);
   let first = !previousAdvice;
   let phaseStartTick = previousAdvice?.observedTick ?? 0;
   let offeredEvidence;
+  let handedOff;
   const priorDecisions = previousAdvice ? await recentActions(join(report, recordsName)).catch(() => []) : [];
   let followUp = priorDecisions.findLast(row => row.event === 'outcome' && row.id === previousAdvice?.id)?.evidence ?? null;
   const trajectory = [];
@@ -197,8 +199,23 @@ export async function watchExpedition(report, home, { gatherFood = false } = {})
       if (first) observation.review ??= 'independent assessment of the watched campaign';
       if (observation.operatorPriority !== requestedPriority) observation.review = 'the run operator updated the campaign priority';
       observation.strategyResearch = await campaignStrategyContext(observation);
+      const handoff = await readFile(handoffRecord, 'utf8').then(JSON.parse).catch(() => null);
+      const anchor = handoff?.latest?.position;
+      const localHandoff = handoff?.status === 'escalated' && handoff.latest?.dimension === observation.dimension
+        && Array.isArray(anchor) && Math.hypot(observation.position.x - anchor[0],
+          observation.position.y - anchor[1], observation.position.z - anchor[2]) <= 8
+        && (!death || death === previousDeath);
       first = false;
       previousDeath = death;
+      if (localHandoff) {
+        if (handedOff !== handoff.opened_at) {
+          handedOff = handoff.opened_at;
+          await appendFile(join(report, 'playtest.log'),
+            `[${new Date().toISOString()}] Review | Repeated local recovery handed to QA. Waiting for changed native evidence before asking again.\n`);
+        }
+        await setTimeout(3500);
+        continue;
+      }
       const region = [observation.position.x, observation.position.z].map(value => Math.floor(value / 12));
       const evidence = observation.review && JSON.stringify([
         observation.dimension, region, observation.review, previousAdvice?.goal, followUp?.result, observation.operatorPriority,
