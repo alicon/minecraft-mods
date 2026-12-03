@@ -19,7 +19,7 @@ DIGITS = {
 
 def fixture_coordinates(grey):
     """Read the pinned fixture's one/three/one-digit HUD when every cell matches."""
-    if grey.size != (2400, 1368):
+    if grey.size not in {(2400, 1365), (2400, 1368)}:
         return None
 
     pixels = grey.load()

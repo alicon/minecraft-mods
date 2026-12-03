@@ -60,7 +60,10 @@ class RunnerTest(unittest.TestCase):
         frame.pixels = {}
         for x, signature in samples:
             frame.pixels.update(cells(x, signature))
-        self.assertEqual(runner.position([{"text": fixture_coordinates(frame)}]), (7, 221, 0))
+        for height in (1365, 1368):
+            with self.subTest(height=height):
+                frame.size = (2400, height)
+                self.assertEqual(fixture_coordinates(frame), "position: 7, 221, 0")
         frame.pixels.update(cells(402, "01110 10001 10001 01110 10001 10001 01110 00000"))
         self.assertEqual(runner.position([{"text": fixture_coordinates(frame)}]), (7, 221, 8))
         frame.pixels[(431, 302)] = 240
