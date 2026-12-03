@@ -10,7 +10,8 @@ from retail_host import HostScreenTimeout
 
 
 LEAD_HUD = re.compile(
-    r'\b(?:[QOD]A|ON)\s+(LEA[DO] 1[1-5]|DONE 16|RETURN 17)\s+(\d{2,3})\s+(\d{2,3})\s+(\d{1,3})\s+([01])\b',
+    r'\b(?:[QOD]A|ON)\s+((?:LEA[DO]|POST|KNOT) 1[1-5]|DONE 16|RETURN 17)'
+    r'\s+(\d{2,3})\s+(\d{2,3})\s+(\d{1,3})\s+([01])\b',
     re.I,
 )
 WITNESS_PHASES = {
@@ -26,7 +27,8 @@ class LeadView:
     yaw: int
     pitch: int
     range_cm: int
-    on_dog: bool
+    on_target: bool
+    target: str = 'dog'
 
 
 def lead_view(screen):
@@ -34,10 +36,11 @@ def lead_view(screen):
     if result is None:
         return None
     state, *details = result.groups()
-    yaw, pitch, distance, on_dog = map(int, details)
+    yaw, pitch, distance, on_target = map(int, details)
     if not (20 <= yaw <= 380 and 20 <= pitch <= 380):
         return None
-    return LeadView(int(state[-2:]), yaw - 200, pitch - 200, distance, bool(on_dog))
+    target = {'POST': 'post', 'KNOT': 'knot'}.get(state.split()[0].upper(), 'dog')
+    return LeadView(int(state[-2:]), yaw - 200, pitch - 200, distance, bool(on_target), target)
 
 
 def read_view(wait, phase, description, seconds=12):
@@ -48,14 +51,14 @@ def read_view(wait, phase, description, seconds=12):
     return lead_view(wait(matches, seconds, description))
 
 
-def center_on_dog(read, look, move, phase):
+def center_on_target(read, look, move, phase):
     for _ in range(28):
         view = read(None, 'the lead fixture HUD while aiming')
         if view.phase != phase:
             raise Blocked('The lead phase changed before the native input could be verified.')
         # At less than a block, a grazing ray can still leave the crosshair on the ground.
-        if view.on_dog and 115 <= view.range_cm <= 260 and abs(view.yaw) <= 7 and abs(view.pitch) <= 8:
-            return
+        if view.on_target and 115 <= view.range_cm <= 260 and abs(view.yaw) <= 7 and abs(view.pitch) <= 8:
+            return view
         if view.range_cm < 115 and abs(view.yaw) < 15 and abs(view.pitch) < 24:
             move('back')
         elif view.range_cm > 260 and abs(view.yaw) < 12 and abs(view.pitch) < 12:
@@ -63,7 +66,7 @@ def center_on_dog(read, look, move, phase):
         else:
             look(view.yaw, view.pitch)
         time.sleep(.23)
-    raise Blocked('The native player could not aim at the original Mushroom.')
+    raise Blocked('The native player could not aim at the verified lead target.')
 
 
 def mouse_correction(yaw, pitch, invert_y):
@@ -77,8 +80,8 @@ def mouse_correction(yaw, pitch, invert_y):
 
 def use_lead(read, look, move, use, phase, expected):
     for attempt in range(3):
-        center_on_dog(read, look, move, phase)
-        use()
+        view = center_on_target(read, look, move, phase)
+        use(view)
         try:
             read(expected, 'the next native lead phase', seconds=5)
             return
@@ -114,14 +117,23 @@ def execute_handoff(guest, host, check_pause):
         check_pause()
         guest.control.press(direction, duration=.18)
 
-    def switch_use():
+    def switch_use(_view):
         check_pause()
         guest.control.press('use', duration=.16)
 
-    for slot, phase, next_phase in (('one', 11, 12), ('three', 12, 13)):
+    def switch_release(view):
+        check_pause()
+        guest.control.press('mine' if view.target == 'knot' else 'use', duration=.16)
+
+    def host_use(_view):
+        host.command('use')
+
+    host.key('one')
+    for phase, next_phase in ((11, 12), (12, 13)):
         # The Windows starter inventory puts the Field Guide in slot two.
-        host.key(slot)
-        use_lead(host_view, host_look, host.key, lambda: host.command('use'), phase, next_phase)
+        if phase == 12 and host_view(12, 'the owner release target').target == 'dog':
+            host.key('three')
+        use_lead(host_view, host_look, host.key, host_use, phase, next_phase)
         guest.report.setdefault('lead_phases', []).append({'phase': next_phase, 'client': 'Windows', 'frame': host.frame})
         guest.save()
 
@@ -133,6 +145,7 @@ def execute_handoff(guest, host, check_pause):
             break
     else:
         raise Blocked('The guest did not walk the original Mushroom far enough to release the lead.')
-    check_pause()
-    guest.control.press('r', duration=.12)
-    use_lead(switch_view, switch_look, switch_move, switch_use, 15, 16)
+    if switch_view(15, 'the guest release target').target == 'dog':
+        check_pause()
+        guest.control.press('r', duration=.12)
+    use_lead(switch_view, switch_look, switch_move, switch_release, 15, 16)

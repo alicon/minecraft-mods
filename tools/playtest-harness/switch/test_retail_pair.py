@@ -11,7 +11,7 @@ from local_smoke import WorldActivationStalled
 from realm_smoke import Blocked
 from retail_fixture import LAST_PLAYED, LEVEL_NAME, copy_fixture
 from retail_host import HostScreenTimeout, RetailHost, check_storage, matches_retail_world
-from retail_lead import LeadView, center_on_dog, execute_handoff, lead_view, mouse_correction, use_lead
+from retail_lead import LeadView, center_on_target, execute_handoff, lead_view, mouse_correction, use_lead
 from retail_pair import REQUIRED_WITNESSES, RetailConnectionFailed, join_with_recovery, marker, matching_row, open_guest_listing, verified_receipts
 
 
@@ -177,6 +177,7 @@ class RetailPairTests(unittest.TestCase):
         self.assertEqual(lead_view('QA LEAD 11 180 234 420 0'), LeadView(11, -20, 34, 420, False))
         self.assertEqual(lead_view('OA LEAO 11 116 313 302 0'), LeadView(11, -84, 113, 302, False))
         self.assertEqual(lead_view('ON LEAD 11 254 224 90 0'), LeadView(11, 54, 24, 90, False))
+        self.assertEqual(lead_view('QA KNOT 13 201 203 180 1'), LeadView(13, 1, 3, 180, True, 'knot'))
 
     def test_windows_mouse_uses_bounded_single_axis_pulses(self):
         self.assertEqual(mouse_correction(-57, 23, False), (-71, 0))
@@ -188,17 +189,17 @@ class RetailPairTests(unittest.TestCase):
         read = Mock(side_effect=[LeadView(11, -20, 35, 300, False),
                                  LeadView(11, 5, 8, 300, False), LeadView(11, 0, 5, 230, True)])
         look, approach = Mock(), Mock()
-        center_on_dog(read, look, approach, 11)
+        center_on_target(read, look, approach, 11)
         look.assert_called_once_with(-20, 35)
         approach.assert_called_once_with('forward')
         with self.assertRaisesRegex(Blocked, 'phase changed'):
-            center_on_dog(Mock(return_value=LeadView(12, 0, 0, 110, True)), look, approach, 11)
+            center_on_target(Mock(return_value=LeadView(12, 0, 0, 110, True)), look, approach, 11)
 
     def test_retail_camera_corrects_a_ray_that_only_grazes_the_dog(self):
         read = Mock(side_effect=[LeadView(11, 11, 16, 185, True), LeadView(11, -1, 5, 181, True)])
         look, move = Mock(), Mock()
         with patch('retail_lead.time.sleep'):
-            center_on_dog(read, look, move, 11)
+            center_on_target(read, look, move, 11)
         look.assert_called_once_with(11, 16)
         move.assert_not_called()
 
@@ -206,7 +207,7 @@ class RetailPairTests(unittest.TestCase):
         read = Mock(side_effect=[LeadView(11, -8, 15, 86, True), LeadView(11, -1, 5, 181, True)])
         look, move = Mock(), Mock()
         with patch('retail_lead.time.sleep'):
-            center_on_dog(read, look, move, 11)
+            center_on_target(read, look, move, 11)
         move.assert_called_once_with('back')
         look.assert_not_called()
 
@@ -214,18 +215,20 @@ class RetailPairTests(unittest.TestCase):
         prior = HostScreenTimeout('the owner lead phase', 'QA LEAD 11 200 200 92 0')
         read = Mock(side_effect=[prior, LeadView(12, 0, 0, 92, True)])
         use = Mock()
-        with patch('retail_lead.center_on_dog') as center:
+        with patch('retail_lead.center_on_target') as center:
             use_lead(read, Mock(), Mock(), use, 11, 12)
         self.assertEqual(center.call_count, 2)
         self.assertEqual(use.call_count, 2)
         use.reset_mock()
         ambiguous = HostScreenTimeout('the owner lead phase', 'Generating world')
-        with patch('retail_lead.center_on_dog'), self.assertRaises(HostScreenTimeout):
+        target = LeadView(11, 0, 0, 170, True)
+        with patch('retail_lead.center_on_target', return_value=target), self.assertRaises(HostScreenTimeout):
             use_lead(Mock(side_effect=ambiguous), Mock(), Mock(), use, 11, 12)
-        use.assert_called_once_with()
+        use.assert_called_once_with(target)
 
     def test_retail_clients_switch_to_empty_hotbar_slots_before_release(self):
         guest, host = Mock(report={}), Mock(frame=21)
+        host.wait.return_value = ('QA LEAD 12 200 200 160 1', [])
         guest.wait.return_value = 'QA LEAD 15 200 200 90 1'
         with patch('retail_lead.use_lead') as use:
             execute_handoff(guest, host, Mock())
@@ -234,6 +237,23 @@ class RetailPairTests(unittest.TestCase):
                          [call('strafe-right', duration=.64), call('r', duration=.12)])
         self.assertEqual([record.args[-2:] for record in use.call_args_list],
                          [(11, 12), (12, 13), (13, 14), (15, 16)])
+
+    def test_retail_clients_use_the_post_and_break_the_guest_knot(self):
+        guest, host = Mock(report={}), Mock(frame=21)
+        host.wait.return_value = ('QA POST 12 200 200 160 1', [])
+        guest.wait.return_value = 'QA POST 15 200 200 160 1'
+
+        def perform(read, look, move, use, phase, expected):
+            if phase == 15:
+                use(LeadView(15, 0, 0, 160, True, 'post'))
+                use(LeadView(15, 0, 0, 160, True, 'knot'))
+
+        with patch('retail_lead.use_lead', side_effect=perform):
+            execute_handoff(guest, host, Mock())
+        host.key.assert_called_once_with('one')
+        self.assertEqual(guest.control.press.call_args_list, [
+            call('strafe-right', duration=.64), call('use', duration=.16), call('mine', duration=.16),
+        ])
 
     def test_native_nethernet_failure_retries_the_exact_world_once(self):
         guest, host, stack = Mock(report={}), Mock(title='Mushroom QA 2200359743'), Mock()

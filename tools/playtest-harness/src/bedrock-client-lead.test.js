@@ -14,7 +14,9 @@ test('the official Bedrock lead fixture cannot certify an operator guest', async
     const owner = { id: 'owner', getGameMode: () => 'Survival', inputInfo: { lastInputModeUsed: 'KeyboardAndMouse' } };
     const guest = { id: 'guest', playerPermissionLevel: guestPermission, getGameMode: () => 'Survival',
       inputInfo: { lastInputModeUsed: 'Touch' } };
-    const state = { owner: owner.id, guest: guest.id, dog: 'original', phase: 'owner_lead' };
+    const state = { owner: owner.id, guest: guest.id, dog: 'original', phase: 'owner_lead',
+      post: { x: 0, y: 0, z: 0 } };
+    const knot = { id: 'knot', typeId: 'minecraft:leash_knot', location: { x: .5, y: 1, z: .5 } };
     let holder = owner;
     const dog = { id: state.dog, isValid: true, location: { x: 0, y: 0, z: 0 }, dimension: { getEntities: () => [dog] },
       getComponent: component => ({
@@ -27,6 +29,7 @@ test('the official Bedrock lead fixture cannot certify an operator guest', async
       player.getHeadLocation = () => ({ x: 0, y: 1.62, z: -2 });
       player.getRotation = () => ({ x: 25, y: 0 });
       player.getEntitiesFromViewDirection = () => [{ entity: dog }];
+      player.getBlockFromViewDirection = () => ({ block: { location: state.post } });
       player.onScreenDisplay = { setActionBar: line => hud[player.id].push(line) };
     }
     let raw = JSON.stringify(state);
@@ -58,12 +61,23 @@ test('the official Bedrock lead fixture cannot certify an operator guest', async
     for (const client of [owner, guest]) {
       assert.match(hud[client.id].at(-1), /^QA LEAD 11 \d+ \d+ 200 1$/);
     }
-    holder = undefined;
+    holder = { ...knot, location: { x: 10, y: 1, z: 10 } };
     await tick();
+    assert.equal(JSON.parse(raw).phase, 'owner_release');
+    assert.match(hud.owner.at(-1), /^QA POST 12 /);
+    holder = knot;
+    await tick();
+    assert.equal(JSON.parse(raw).phase, 'guest_lead');
+    await tick();
+    assert.match(hud.guest.at(-1), /^QA KNOT 13 /);
     holder = guest;
     await tick();
     dog.location = { x: 3, y: 0, z: 0 };
     await tick();
+    holder = knot;
+    await tick();
+    assert.equal(JSON.parse(raw).phase, 'guest_release');
+    assert.match(hud.guest.at(-1), /^QA KNOT 15 /);
     holder = undefined;
     await tick();
     const handoff = messages.find(line => line.startsWith('MUSHROOM_LEAD_HANDOFF_VERIFIED '));
