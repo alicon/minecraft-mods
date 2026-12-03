@@ -11,6 +11,7 @@ import net.minecraft.world.phys.Vec3;
 final class ExpeditionCampRecall {
 	private final Path request;
 	private final Path proof;
+	private String attempt;
 	private String state;
 	private Vec3 settlingAt;
 	private Vec3 seatedAt;
@@ -23,10 +24,21 @@ final class ExpeditionCampRecall {
 	}
 
 	void observe(TestServerContext server, UUID ownerId, UUID originalDog) throws IOException {
-		if (originalDog == null || "followed".equals(this.state) || !Files.isRegularFile(this.request)) return;
-		if (!originalDog.toString().equals(Files.readString(this.request))) {
-			throw new IOException("The recall request did not identify the original Mushroom");
+		if (originalDog == null || !Files.isRegularFile(this.request)) return;
+		String[] requested = Files.readString(this.request).split(" ", 2);
+		if (requested.length != 2 || requested[1].isBlank()) throw new IOException("Expected a camp recall attempt ID");
+		if (!requested[1].equals(this.attempt)) {
+			if (!originalDog.toString().equals(requested[0])) {
+				throw new IOException("The recall request did not identify the original Mushroom");
+			}
+			this.attempt = requested[1];
+			this.state = null;
+			this.settlingAt = null;
+			this.seatedAt = null;
+			this.ownerAtStay = null;
+			this.recallFrom = null;
 		}
+		if ("followed".equals(this.state) || !originalDog.toString().equals(requested[0])) return;
 		String next = server.computeOnServer(minecraft -> {
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
 			if (owner == null || !owner.isAlive() || owner.level().dimension() != Level.OVERWORLD
@@ -67,7 +79,7 @@ final class ExpeditionCampRecall {
 		});
 		if (next != null) {
 			this.state = next;
-			Files.writeString(this.proof, next);
+			Files.writeString(this.proof, this.attempt + " " + next);
 			System.out.printf("Expedition camp recall: dog=%s owner=%s result=%s%n", originalDog, ownerId, next);
 		}
 	}

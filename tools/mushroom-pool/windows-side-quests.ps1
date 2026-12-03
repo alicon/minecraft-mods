@@ -40,6 +40,8 @@ $historyPath = Join-Path $PSScriptRoot 'side-quest-history.jsonl'
 $stopPath = Join-Path $PSScriptRoot 'stop-side-quests'
 $startupSchedule = Join-Path $qa 'side-quest-startup-schedule'
 $queueTool = Join-Path $work 'tools\playtest-harness\src\side-quest-queue.mjs'
+$campRoot = Join-Path $qa 'side-quest-earned-camps'
+. (Join-Path $work 'tools\mushroom-pool\windows-side-quest-camps.ps1')
 $queueState = Join-Path $qa "side-quest-queue-$revision.json"
 $queueLock = "$queueState.lock"
 $startupSpacing = 18
@@ -146,7 +148,8 @@ try {
         }
         $iteration += 1
         $playlist = if ($stages.Count) { $stages -join ',' } else { '-' }
-        $quest = Invoke-SideQuestQueue claim $revision $playlist ($seeds -join ',') $queueMode
+        $camps = if ($adaptiveTrips) { Get-EarnedCampChoices $campRoot } else { '-' }
+        $quest = Invoke-SideQuestQueue claim $revision $playlist ($seeds -join ',') $queueMode $camps
         $timing = $null
         $stage = $quest.stage
         $seed = $quest.seed
@@ -154,6 +157,9 @@ try {
         $scenarioLabel = if ($quest.label) { $quest.label }
             elseif ($quest.route) { ($quest.route | ForEach-Object { $_.kind }) -join ', ' }
         $env:MUSHROOM_EXPEDITION_SIDE_TRIP = if ($quest.target_seconds) { '1' } else { '0' }
+        $env:MUSHROOM_EXPEDITION_SIDE_TRIP_ORIGIN = [string]$quest.origin
+        if ($quest.source_run) { $env:MUSHROOM_EXPEDITION_RESTORE_MANIFEST = Copy-EarnedCampForTrip $campRoot $work $quest }
+        else { Remove-Item Env:MUSHROOM_EXPEDITION_RESTORE_MANIFEST -ErrorAction SilentlyContinue }
         if ($quest.route) { $env:MUSHROOM_EXPEDITION_TRAIL = $scenario }
         else { Remove-Item Env:MUSHROOM_EXPEDITION_TRAIL -ErrorAction SilentlyContinue }
         $env:MUSHROOM_EXPEDITION_STAGE = $stage
@@ -175,7 +181,8 @@ try {
         if ($report) {
             [IO.File]::WriteAllText((Join-Path $report.FullName 'side-quest-scenario.json'), $scenario)
             if ($stage -ne 'feeding') {
-                [IO.File]::WriteAllLines((Join-Path $report.FullName 'campaign-launch'), @('mode=staged', "stage=$stage"))
+                $mode = if ($quest.source_run) { 'restore' } else { 'staged' }
+                [IO.File]::WriteAllLines((Join-Path $report.FullName 'campaign-launch'), @("mode=$mode", "stage=$stage"))
             }
         }
         while (!$child.HasExited -and [DateTime]::UtcNow -lt $deadline) {
@@ -207,6 +214,7 @@ try {
             at = [DateTime]::UtcNow.ToString('o'); stage = $stage; seed = $seed; outcome = $outcome
             run = $report.Name; exit_code = $child.ExitCode
             scenario_id = $quest.id; scenario_label = $scenarioLabel; revision = $revision
+            source_run = $quest.source_run
             elapsed_seconds = $timing.elapsed_seconds; active_seconds = $timing.active_seconds
             native_startup_at = $clientStartup; bridge_sha256 = $bridgeHash
             gameplay_failure = $gameplayFailure
@@ -216,6 +224,10 @@ try {
         Write-Output $line
         if (!(Invoke-SideQuestQueue finish $quest.token $outcome ([int]$timing.active_seconds) ([int]$timing.elapsed_seconds))) {
             throw "The side quest queue lost reservation $($quest.token)."
+        }
+        if ($adaptiveTrips -and $outcome -eq 'passed' -and $stage -eq 'stone') {
+            try { Save-EarnedSideQuestCamp $campRoot $work $report $seed }
+            catch { Write-Warning "Could not archive the passed Survival camp: $($_.Exception.Message)" }
         }
         if ($outcome -eq 'passed') { $passed += 1 }
         if ($outcome -eq 'passed' -or $gameplayFailure) { $failures = 0 }

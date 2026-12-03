@@ -70,7 +70,7 @@ export function isRewindableFailure(error, { inWorld = false, hasProgress = fals
   return Boolean(inWorld && hasProgress);
 }
 
-const RETOOLABLE_OVERWORLD = /^(?:Could not (?:collect (?:a reachable log|wool)|earn (?:a meal|enough reachable iron)|find (?:food|a safe way back|a dry way out while looking for sheep)|open the placed iron furnace|reach (?:a dry bank|and chop a tree)|swim to a verified dry bank)|Sheep search ended before earning three matching wool blocks|No native night sleep and adoption)/i;
+const RETOOLABLE_OVERWORLD = /^(?:Could not (?:collect (?:a reachable log|wool)|earn (?:a meal|enough reachable iron)|find (?:food|a safe way back|a dry way out while looking for sheep)|open the placed iron furnace|reach (?:a dry bank|and chop a tree)|return through the shelter door|swim to a verified dry bank|walk back to the bed after collecting camp supplies)|Sheep search ended before earning three matching wool blocks|No native night sleep and adoption)/i;
 
 export function retoolOverworldCheckpoint(error, checkpoint, player, sighting) {
   const abandonDroppedLoadout = error instanceof ExpeditionLoadoutRecoveryBlocked
@@ -78,7 +78,8 @@ export function retoolOverworldCheckpoint(error, checkpoint, player, sighting) {
     && Array.isArray(checkpoint.recoveryDestination) && checkpoint.recoveryDestination.length === 3
     && checkpoint.recoveryDestination.every(Number.isInteger);
   // A blocked return for lost tools can be replaced by a new field kit in this world.
-  if (!checkpoint || (!abandonDroppedLoadout && milestoneRank(checkpoint) >= milestoneRank('iron-home'))
+  if (!checkpoint || (checkpoint.stage === 'expedition' && !abandonDroppedLoadout
+          && milestoneRank(checkpoint) >= milestoneRank('iron-home'))
       || checkpoint.portalCasting
       || (checkpoint.fieldRecovery?.attempts ?? 0) >= 2
       || !player?.inWorld || player.dead || player.dimension !== 'minecraft:overworld'
@@ -89,16 +90,28 @@ export function retoolOverworldCheckpoint(error, checkpoint, player, sighting) {
   const here = [player.position.x, player.position.y, player.position.z].map(Math.floor);
   const nearby = point => Math.hypot(point[0] - here[0], point[2] - here[2]) < 8;
   const failedZones = [...(prior?.failedZones ?? []).filter(point => !nearby(point)), here].slice(-12);
+  const fieldRecovery = {
+    attempts: (prior?.attempts ?? 0) + 1,
+    failedZones, reason: error.message, previousPhase: checkpoint.phase,
+    previousCamp: checkpoint.camp?.bed ?? prior?.previousCamp,
+    lastSight: sighting ?? prior?.lastSight,
+    abandonedLoadout: abandonDroppedLoadout ? checkpoint.recoveryDestination : prior?.abandonedLoadout,
+  };
+  const oreExhausted = /^Could not earn enough reachable iron ore/i.test(error.message);
+  const noFurnaceFooting = error.message === 'Could not reach dry footing with room for the iron furnace';
+  if (checkpoint.stage !== 'expedition' && checkpoint.phase === 'iron' && checkpoint.camp?.table && checkpoint.dog
+      && (oreExhausted || noFurnaceFooting)) {
+    const next = { ...checkpoint, fieldRecovery, gameTime: player.gameTime };
+    delete next.quarry;
+    delete next.quarryLanding;
+    delete next.reenterQuarry;
+    if (oreExhausted) delete next.productiveQuarry;
+    else fieldRecovery.smeltAtCamp = true;
+    return next;
+  }
   return {
     owner: checkpoint.owner, bridgeFingerprint: checkpoint.bridgeFingerprint,
     stage: checkpoint.stage, phase: 'starter', gameTime: player.gameTime,
-    dog: checkpoint.dog,
-    fieldRecovery: {
-      attempts: (prior?.attempts ?? 0) + 1,
-      failedZones, reason: error.message, previousPhase: checkpoint.phase,
-      previousCamp: checkpoint.camp?.bed ?? prior?.previousCamp,
-      lastSight: sighting ?? prior?.lastSight,
-      abandonedLoadout: abandonDroppedLoadout ? checkpoint.recoveryDestination : prior?.abandonedLoadout,
-    },
+    dog: checkpoint.dog, fieldRecovery,
   };
 }

@@ -1101,7 +1101,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
   throw new Error('Sheep search ended before earning three matching wool blocks');
 }
 
-export async function placeBeside(action, item, { avoidColumns = [], required = true, placementAllowed } = {}) {
+export async function placeBeside(action, item, { avoidColumns = [], required = true, placementAllowed, replaceTable } = {}) {
   const table = item === 'minecraft:crafting_table';
   const gravel = item === 'minecraft:gravel';
   await hold(action, item);
@@ -1139,7 +1139,20 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     const dropped = entities.find(entity => entity.item?.id === item && (!gravel
       || entity.pos?.every((value, axis) => Math.abs(value - pos[axis] - 0.5) <= 1.5)));
     if (dropped) await action('go_to', { entityId: dropped.id, stopDistance: 0.3, maxTicks: 45 });
-    const remaining = count(await action('get_inventory'), item);
+    let remaining = count(await action('get_inventory'), item);
+    if (table && !remaining) {
+      // The inventory and block updates can arrive on different client ticks.
+      for (let retry = 0; retry < 4 && !remaining; retry++) {
+        await setTimeout(300);
+        const observed = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
+        if (observed?.cells?.some(block => block.b === item)) return pos;
+        remaining = count(await action('get_inventory'), item);
+      }
+      if (!remaining && replaceTable) {
+        if (await replaceTable()) remaining = count(await action('get_inventory'), item);
+        replaceTable = undefined;
+      }
+    }
     if (!remaining || (gravel && remaining < before)) {
       if (!required && table) return undefined;
       throw new Error(`Native placement consumed the ${item} without leaving a confirmed block at ${pos}`);
@@ -1151,12 +1164,29 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
 
 export async function collectDroppedLog(action, log, maxTicks = 55) {
   const approach = { entityId: log.id, stopDistance: 0.3, maxTicks };
-  const result = await action('go_to', approach);
+  let result = await action('go_to', approach);
   const obstruction = result?.reason?.match(/blocked by minecraft:\w+_leaves at (-?\d+),(-?\d+),(-?\d+) \(head\)/);
-  if (!obstruction || !Number.isFinite(result.position?.[1])) return;
-  const pos = obstruction.slice(1).map(Number);
-  if (pos[1] > Math.floor(result.position[1]) && (await action('break_block', { pos, maxTicks: 30 }))?.broken) {
-    await action('go_to', approach);
+  if (obstruction && Number.isFinite(result.position?.[1])) {
+    const pos = obstruction.slice(1).map(Number);
+    if (pos[1] > Math.floor(result.position[1]) && (await action('break_block', { pos, maxTicks: 30 }))?.broken) {
+      result = await action('go_to', approach);
+    }
+  }
+  const canDetour = /no block directly ahead|blocked by minecraft:\w+_leaves at .+ \(feet\)/;
+  const visited = [];
+  const rejected = new Set();
+  let stayNear;
+  for (let step = 0; step < 3 && canDetour.test(result?.reason ?? ''); step++) {
+    const player = await action('observe');
+    if (!safeCompanionWait(player)) return;
+    const item = (await action('get_entities', { type: 'item', radius: 6 }))?.entities.find(candidate => candidate.id === log.id);
+    const { x, y, z } = player.position;
+    if (!item?.pos || Math.abs(item.pos[1] - y) > 2 || Math.hypot(item.pos[0] - x, item.pos[2] - z) > 4) return;
+    stayNear ??= { pos: [x, y, z], distance: 4 };
+    visited.push(feet(player));
+    if (!await stepOut(action, player, visited, item.pos, 'elevation', rejected, undefined, undefined,
+      Math.min(maxTicks, 30), { stayNear })) return;
+    result = await action('go_to', approach);
   }
 }
 
@@ -2128,6 +2158,12 @@ export function quarryMealNeedsCamp(owner, dog, { fieldWork = false } = {}) {
   return owner.timeOfDay >= 10_500 && !safeField;
 }
 
+export function quarryMealRetryAllowed(player, dog, inventory, deferred) {
+  if (!deferred || dog?.health < 12 || dog?.recentlyHurt || dogMealCount(inventory) > 0) return true;
+  const { x, z } = player.position;
+  return player.gameTime >= deferred.retryAt && Math.hypot(x - deferred.x, z - deferred.z) >= 12;
+}
+
 export async function prepareQuarryCareMeal(action, companionForage, alreadyFed, campBed) {
   if (dogMealCount(await action('get_inventory')) > 0) return;
   const { companionUuid } = companionForage;
@@ -2280,6 +2316,18 @@ async function forageBesideShelter(action, craft, { entrance, table }) {
   }
 }
 
+export async function placeCampWorkbench(action, { bed, door, entrance }, required = true) {
+  if (!door) return placeBeside(action, 'minecraft:crafting_table', { required });
+  const [x, y, z] = entrance;
+  const inside = [2 * door[0] - x, door[1], 2 * door[2] - z];
+  // Leave a full step in every direction at the porch, including its only
+  // walkable exit when the natural house has planters or rails on both sides.
+  const aroundEntrance = [[x - 1, y, z], [x + 1, y, z], [x, y, z - 1], [x, y, z + 1]];
+  return placeBeside(action, 'minecraft:crafting_table', {
+    avoidColumns: [bed, door, entrance, inside, ...aroundEntrance], required,
+  });
+}
+
 export async function prepareShelteredCamp(action, craft, camp, { reportScouting } = {}) {
   const player = await action('observe');
   if (!player?.onGround || player.inWater || player.dead || player.health < 14 || player.timeOfDay >= 9000
@@ -2296,9 +2344,7 @@ export async function prepareShelteredCamp(action, craft, camp, { reportScouting
   try {
     await reportScouting?.('Use daylight to collect food and stone near the shelter.');
     if (canMakeStoneKit) {
-      camp.table ??= await placeBeside(action, 'minecraft:crafting_table', {
-        avoidColumns: [bed, door, entrance, inside], required: false,
-      });
+      camp.table ??= await placeCampWorkbench(action, camp, false);
     }
     if (forageFirst) await forageBesideShelter(action, craft, camp);
     if (canMakeStoneKit && camp.table) {
@@ -2311,7 +2357,7 @@ export async function prepareShelteredCamp(action, craft, camp, { reportScouting
     for (let attempt = 0; attempt < 12; attempt++) {
       const current = await action('observe');
       const at = feet(current);
-      if (String(at) === String(entrance)) break;
+      if (at[0] === entrance[0] && at[2] === entrance[2] && Math.abs(current.position.y - entrance[1]) <= 0.125) break;
       visited.push(at);
       await stepOut(action, current, visited, entrance, 'surface', rejected);
     }
@@ -2983,6 +3029,32 @@ export async function climbQuarry(action, pos, chooseEscape, surfaceY) {
   return (returnedFromWater || followingDryDetour) && await settleOnDryStep(action, pos);
 }
 
+async function seekAlternateQuarrySurface(action, surfaceY) {
+  const visited = [];
+  const rejected = new Set();
+  const size = [35, 25, 35];
+  for (let step = 0; step <= 14; step++) {
+    const player = await action('observe');
+    if (!player?.inWorld || player.dead || player.health < 8 || player.inWater) return false;
+    if (!player.onGround) {
+      await setTimeout(150);
+      continue;
+    }
+    if (player.position.y >= surfaceY) return true;
+    if (step === 14) return false;
+    if (await retreatFromNearbyMob(action, player, visited, rejected)) continue;
+    const here = feet(player);
+    const volume = await action('get_blocks', { center: here, size, format: 'json' });
+    if (!volume?.cells || volume.stats?.unloadedChunks) return false;
+    const targets = quarrySurfaceLandings(volume.cells, surfaceY, here[1] + Math.floor(size[1] / 2));
+    if (!targets.length) return false;
+    visited.push(here);
+    if (!await stepOut(action, player, visited, undefined, 'elevation', rejected,
+      undefined, undefined, 35, { volume, exactTargets: targets })) return false;
+  }
+  return false;
+}
+
 export async function leaveQuarry(action, stairs, {
   chooseEscape, waitForCoaching, prepareQuarryCompanion, releaseQuarryCompanion,
 } = {}) {
@@ -3000,6 +3072,7 @@ export async function leaveQuarry(action, stairs, {
       landed = await climbQuarry(action, pos, chooseEscape, entry[1]);
       surfaced = !landed && await reachedSurface();
     }
+    if (!landed && !surfaced) surfaced = await seekAlternateQuarrySurface(action, entry[1]);
     if (!landed && !surfaced) throw new ExpeditionStall('Could not find a safe way back up the quarry stairs');
     // Mushroom may be asleep well above the bottom. Check from each settled
     // stair without letting the wake attempt step away from the known route.
@@ -3481,7 +3554,11 @@ export async function shelterUnderRangedFire(action, player, {
   assert.ok((await breakVisible(action, plan.cap))?.broken, 'Could not reopen the emergency dugout');
   for (const { landing, clear } of plan.exit) {
     for (const block of clear) {
-      assert.ok((await breakVisible(action, block))?.broken, 'Could not clear the emergency exit stair');
+      if ((await breakVisible(action, block))?.broken) continue;
+      // Snow can fall away after the preceding cut removes its support.
+      const current = await action('get_blocks', { center: block, size: [1, 1, 1], format: 'json' });
+      assert.ok(current?.cells?.length === 0 && !current.stats?.unloadedChunks,
+        'Could not clear the emergency exit stair');
     }
     const moved = await action('go_to', { pos: landing, stopDistance: 0.3, maxTicks: 35 });
     assert.ok(moved?.arrived && await settleOnDryStep(action, landing, setTimeout, false, coveredHealth),
@@ -4138,6 +4215,7 @@ export function usablePortalPickaxe(inventory) {
 export async function earnStoneKit(action, craft, { table, bed },
     { beforeNight = false, surfaceOnly = false, returnPoint = bed, chooseWork, chooseEscape, waitForCoaching,
       forIron = false, reportScouting } = {}) {
+  const shelterRange = beforeNight && surfaceOnly ? { pos: returnPoint, distance: 9 } : undefined;
   const needsPickaxe = inventory => forIron ? !usableQuarryPickaxe(inventory) : !count(inventory, STONE_PICKAXE);
   const cobblestoneNeeded = inventory => (needsPickaxe(inventory) ? 3 : 0) + (count(inventory, FURNACE) ? 0 : 8);
   const initial = await action('get_inventory');
@@ -4212,7 +4290,9 @@ export async function earnStoneKit(action, craft, { table, bed },
     const distance = Math.hypot(position[0] - table[0], position[2] - table[2]);
     visited.push(position);
     const returnToCamp = distance > (beforeNight ? 9 : 40);
-    await stepOut(action, scout, visited, returnToCamp ? table : undefined, 'stone', rejectedSteps);
+    const moved = await stepOut(action, scout, visited, returnToCamp ? table : undefined, 'stone', rejectedSteps,
+      undefined, undefined, 90, { stayNear: shelterRange });
+    if (shelterRange && !moved) break;
   }
   await leaveQuarry(action, stairs, { chooseEscape, waitForCoaching });
   const materials = await action('get_inventory');
@@ -4469,7 +4549,7 @@ export async function earnIronKit(action, craft, { bed, table }, policy = {}) {
     }
     if (policy.checkCompanion && player.gameTime >= nextCompanionCheck) {
       nextCompanionCheck = player.gameTime + 40;
-      const dogStatus = await policy.checkCompanion(player, !stairs.length);
+      const dogStatus = await policy.checkCompanion(player, !stairs.length, inventory);
       if (dogStatus === 'regrouped') continue;
       if (dogStatus === 'care') {
         const quarryEntrance = stairs[0];
@@ -4928,7 +5008,18 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   if (recipes.length) {
     if (placeWorkbench) {
       if (!carriedWorkbench) await craft('minecraft:crafting_table', 1);
-      workbench = await placeBeside(action, 'minecraft:crafting_table');
+      workbench = await placeBeside(action, 'minecraft:crafting_table', {
+        replaceTable: async () => {
+          const needed = shieldPlanks + 4;
+          if (restockIronWood && quarryCraftingSupplies(await action('get_inventory')).wood < needed) {
+            await restockIronWood(needed);
+          }
+          if (quarryCraftingSupplies(await action('get_inventory')).wood < needed) return false;
+          await ensurePlanks(action, craft, needed);
+          await craft('minecraft:crafting_table', 1);
+          return true;
+        },
+      });
     }
     await openCampTable(action, workbench, visited);
     for (const [item] of recipes) {

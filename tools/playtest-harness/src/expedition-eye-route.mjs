@@ -6,6 +6,7 @@ import {
   joinCompanionOnForagingFooting, retreatFromNearbyMob, spareExpeditionMeal, stepOut, waitForDaylightRecovery, waitForForagingCompanion,
   WOOD_LOGS,
 } from './expedition-home.mjs';
+import { dryStepKey } from './expedition-navigation.mjs';
 import { OVERWORLD, withCompanion } from './expedition-nether.mjs';
 
 const EYE = 'minecraft:ender_eye';
@@ -94,6 +95,8 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
   let side = 1;
   let surveyedFrom;
   let campApproach;
+  let previousFooting;
+  const repeatedEdges = new Map();
   for (let step = 0; step <= maxSteps; step++) {
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health >= 8 && player.dimension === OVERWORLD,
@@ -142,6 +145,28 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
     const walkTicks = travel.walkTicks?.() ?? 90;
     const stayNear = travel.stayNear?.();
     const remaining = horizontalDistance(player.position, target);
+    const progress = travel.returning && Number.isFinite(target.y)
+      ? Math.hypot(remaining, player.position.y - target.y) : remaining;
+    if (progress < closest - 1) {
+      closest = progress;
+      stalled = 0;
+      repeatedEdges.clear();
+    }
+    if (travel.returning) {
+      const here = feet(player);
+      if (previousFooting && String(previousFooting) !== String(here)) {
+        const edge = dryStepKey(previousFooting, here);
+        const count = (repeatedEdges.get(edge) ?? 0) + 1;
+        repeatedEdges.set(edge, count);
+        if (count === 2) {
+          // Successful input does not make this a useful route if it repeatedly returns to the same shelf.
+          travel.rejected.add(edge);
+          campApproach = undefined;
+          await travel.report?.('The same footholds are repeating. Look for another dry route with Mushroom.');
+        }
+      }
+      previousFooting = here;
+    }
     const camp = travel.camp;
     const campElevation = camp && Math.abs(player.position.y - camp.y);
     const longCampApproach = remaining >= 30 && remaining <= 44 && campElevation <= 12;
@@ -178,12 +203,6 @@ async function travelToward(action, target, arrived, maxSteps, travel) {
         blockedSteps = 0;
         continue;
       }
-    }
-    const progress = travel.returning && Number.isFinite(target.y)
-      ? Math.hypot(remaining, player.position.y - target.y) : remaining;
-    if (progress < closest - 1) {
-      closest = progress;
-      stalled = 0;
     }
     if (detour && (horizontalDistance(player.position, detour) <= 4 || step >= detour.until)) {
       detour = undefined;

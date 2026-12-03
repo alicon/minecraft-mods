@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -10,7 +10,8 @@ import {
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
   descendExpeditionCanopy, ensurePlanks, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
-  placeBeside, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp, quarryMealNeedsCamp, recoverDroppedLoadout,
+  placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
+  quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
   reachQuarryLanding, recoverNearbyQuarryFurnace, recoverUnderCover, regroupExpeditionCompanion, retreatFromNearbyMob,
   settleOnDryStep, sleepNearby, sleepOnOverworldRoute, stepOut, stockCampFallback, stockQuarryProvisions, swimToDryGround, timberScoutingRecovery,
   usableQuarryPickaxe, waitForDaylightRecovery, waitForForagingCompanion, WOOD_LOGS,
@@ -81,21 +82,23 @@ const checkpointFile = join(dirname(statusFile), 'controller-checkpoint.json');
 const deathFile = join(dirname(statusFile), 'last-owner-death');
 const playtestLog = join(dirname(statusFile), 'playtest.log');
 const sideTrip = process.env.MUSHROOM_EXPEDITION_SIDE_TRIP === '1';
-const sideQuestTiming = process.env.MUSHROOM_EXPEDITION_TIMING === '1' ? new SideQuestTiming() : null;
+const timingEnabled = process.env.MUSHROOM_EXPEDITION_TIMING === '1';
+const timingFile = join(dirname(statusFile), 'side-quest-timing.json');
+const previousTiming = timingEnabled && sideTrip && resume ? JSON.parse(await readFile(timingFile, 'utf8')) : undefined;
+const sideQuestTiming = timingEnabled ? new SideQuestTiming(previousTiming) : null;
 let nextTimingReport = 0;
 
 async function publishQuestTiming(now, force = false) {
   if (!sideQuestTiming || (!force && now < nextTimingReport)) return;
   const sample = sideQuestTiming.snapshot(now);
   if (!sample) return;
-  const timingFile = join(dirname(statusFile), 'side-quest-timing.json');
-  await replaceFile(timingFile, JSON.stringify(sample));
+  await replaceFile(timingFile, JSON.stringify({ ...sample, recorded_at_millis: Date.now() }));
   nextTimingReport = now + 20_000;
 }
 const live = process.env.MUSHROOM_EXPEDITION_LIVE === '1';
 const recoverOwner = live || process.env.MUSHROOM_EXPEDITION_RECOVER_OWNER === '1';
 const campaignSaves = process.env.MUSHROOM_EXPEDITION_CHECKPOINTS === '1';
-const saveProgress = live || campaignSaves;
+const saveProgress = live || campaignSaves || (sideTrip && recoverOwner);
 const deathAtStart = recoverOwner ? await readFile(deathFile, 'utf8').catch(() => '') : '';
 const blockPosition = pos => Array.isArray(pos) && pos.length === 3 && pos.every(Number.isInteger);
 const campTrail = trail => Array.isArray(trail) && trail.length <= 256 && trail.every(blockPosition);
@@ -303,9 +306,10 @@ async function playerAction(name, args = {}) {
     const receivedAt = performance.now();
     if (sideQuestTiming) {
       if (name === 'observe' && !result.isError && observation?.inWorld && !observation.dead) {
-        sideQuestTiming.enterWorld(receivedAt);
+        sideQuestTiming.enterWorld(receivedAt, observation.position);
       }
-      sideQuestTiming.record(name, sentAt, receivedAt, !result.isError);
+      sideQuestTiming.record(name, sentAt, receivedAt, !result.isError,
+        observation?.position ?? observation?.player?.position);
       await publishQuestTiming(receivedAt);
     }
     console.log(JSON.stringify({ at: new Date().toISOString(), action: name, args, observation,
@@ -929,13 +933,16 @@ async function planFieldRecovery(error, checkpoint, stage) {
   if (!next) return null;
   const trace = await readFile(join(dirname(statusFile), 'actions.jsonl'), 'utf8');
   next.fieldRecovery.lastSight = lastCompanionSighting(trace, checkpoint.dog) ?? next.fieldRecovery.lastSight;
-  companion = undefined;
+  const keepsCamp = next.phase === 'iron';
+  companion = keepsCamp ? next.dog : undefined;
   companionEmergency = false;
   expeditionCheckpoint = next;
   await action('stop', { closeScreen: true });
   if (saveProgress) await writeCheckpoint(next);
   if (nativeStatus === 'resuming') await reportStatus('ready');
-  await narrate('Decision', `Change tactics in the same world: ${error.message}. Scout new ground and set up a field camp.`);
+  const plan = next.fieldRecovery.smeltAtCamp ? 'Bring the earned ore home to smelt it with Mushroom nearby.'
+    : keepsCamp ? 'Keep the earned camp and look for iron on fresh ground.' : 'Scout new ground and set up a field camp.';
+  await narrate('Decision', `Change tactics in the same world: ${error.message}. ${plan}`);
   console.log(JSON.stringify({ at: new Date().toISOString(), action: 'field_recovery_started',
     dog: checkpoint.dog, ...next.fieldRecovery }));
   return { start, continued: next };
@@ -1066,7 +1073,7 @@ async function playExpedition(start, stage, continued) {
     // If both died, recover the owner's nearby gear before travelling to sleep for a replacement.
     const fallen = full && newDeath && checkpoint.dog && await confirmedCompanionDeath(checkpoint.dog);
     companion = fallen ? undefined : checkpoint.dog;
-    if (full) expeditionCheckpoint = checkpoint;
+    if (full || sideTrip) expeditionCheckpoint = checkpoint;
     await action('stop', { closeScreen: true });
     const missingGuide = !inventory.slots.some(stack => stack.id === 'mushroom_yorkie:field_guide');
     const equippedPhase = ['iron', 'portal-site', 'nether', 'nether-returned',
@@ -1191,6 +1198,11 @@ async function playExpedition(start, stage, continued) {
     assert.ok(blockPosition(restored.camp?.bed) && blockPosition(restored.camp?.table));
     checkpoint = { owner: start.name, gameTime: start.gameTime, bridgeFingerprint, stage, phase: 'iron',
       camp: restored.camp, dog: restored.dog, fedDog: false };
+    if (restored.lastDogMealAt !== undefined) {
+      assert.ok(Number.isInteger(restored.lastDogMealAt) && restored.lastDogMealAt >= 0
+        && restored.lastDogMealAt <= start.gameTime, 'Invalid archived companion meal time');
+      Object.assign(checkpoint, { lastDogMealAt: restored.lastDogMealAt, fedDog: true });
+    }
     if (restored.ironProgress) {
       const { quarry, quarryLanding, lastDogMealAt, returningAfterCare, careReturnTrail, reenterQuarry } = restored.ironProgress;
       assert.ok(Number.isInteger(lastDogMealAt) && lastDogMealAt >= 0 && lastDogMealAt <= start.gameTime,
@@ -1215,7 +1227,7 @@ async function playExpedition(start, stage, continued) {
     checkpoint = { owner: start.name, gameTime: start.gameTime, bridgeFingerprint, stage, phase: 'starter' };
     if (saveProgress) await writeCheckpoint(checkpoint);
   }
-  if (full) expeditionCheckpoint = checkpoint;
+  if (full || sideTrip) expeditionCheckpoint = checkpoint;
   if (checkpoint.fieldRecovery) {
     configureExploration({
       seed: process.env.MUSHROOM_EXPEDITION_SEED ?? '1',
@@ -1362,10 +1374,12 @@ async function playExpedition(start, stage, continued) {
     if (checkpoint.fedDog && !checkpoint.campRecall) {
       await narrate('Objective', 'Practice asking Mushroom to stay and calling him back from safe ground at camp.');
       practicingCampRecall = true;
+      const attempt = randomUUID();
       try {
         checkpoint.campRecall = await practiceCampRecall(action, checkpoint.dog, checkpoint.camp.bed, async step => {
-          if (step === 'ready') await replaceFile(join(dirname(statusFile), 'camp-recall-request'), checkpoint.dog);
-          await awaitNativeProof('native-camp-recall', step, `The original Mushroom did not demonstrate camp recall step ${step}`);
+          if (step === 'ready') await replaceFile(join(dirname(statusFile), 'camp-recall-request'), `${checkpoint.dog} ${attempt}`);
+          await awaitNativeProof('native-camp-recall', `${attempt} ${step}`,
+            `The original Mushroom did not demonstrate camp recall step ${step}`);
         });
       } finally {
         practicingCampRecall = false;
@@ -1378,7 +1392,7 @@ async function playExpedition(start, stage, continued) {
     }
     await narrate('Objective', 'Make a stone pickaxe and furnace near camp.');
     if (!checkpoint.camp.table) {
-      checkpoint.camp.table = await placeBeside(action, 'minecraft:crafting_table');
+      checkpoint.camp.table = await placeCampWorkbench(action, checkpoint.camp);
       if (saveProgress) await writeCheckpoint(checkpoint);
     }
     await earnStoneKit(action, craft, checkpoint.camp, policy);
@@ -1389,6 +1403,21 @@ async function playExpedition(start, stage, continued) {
     await reviewFleetJob();
     const orePolicy = { reserveIgnitionIron: visitNether,
       deferIronPickaxe: full && process.env.MUSHROOM_EXPEDITION_PORTAL_FIRST === '1' };
+    if (checkpoint.fieldRecovery?.smeltAtCamp) {
+      if (ironOreAlreadyEarned(await action('get_inventory'), orePolicy)) {
+        const { bed } = checkpoint.camp;
+        const trace = await recentActions();
+        const savedQuarry = checkpoint.productiveQuarry;
+        await returnToCampWithCompanion(action, checkpoint.dog, bed, campOutboundTrail(trace, bed), {
+          report: message => narrate('Decision', message, 15_000),
+          regroupTrail: companionRegroupTrail(trace, checkpoint.dog),
+          quarryTrail: savedQuarry && [...savedQuarry.stairs, savedQuarry.landing],
+        });
+        await narrate('Result', 'Reached camp with the earned ore and the original Mushroom.');
+      }
+      delete checkpoint.fieldRecovery.smeltAtCamp;
+      if (saveProgress) await writeCheckpoint(checkpoint);
+    }
     if ((restored || resume) && !checkpoint.quarry?.length
         && await recallNearbySeatedCompanion(action, checkpoint.dog)) {
       await narrate('Result', 'Released the original Mushroom from his saved stay order before leaving camp.');
@@ -1417,7 +1446,8 @@ async function playExpedition(start, stage, continued) {
     }
     policy.reserveCompanionMeal = true;
     const rewound = ['owner-death', 'gameplay-stall'].includes(process.env.MUSHROOM_EXPEDITION_RECOVERY_REASON);
-    policy.scoutNewGround = (resume || rewound) && !checkpoint.quarry?.length;
+    policy.scoutNewGround = (resume || rewound || checkpoint.fieldRecovery?.previousPhase === 'iron')
+      && !checkpoint.quarry?.length;
     const saveIronPickaxe = async () => {
       if (!campaignSaves || checkpoint.earnedIronPickaxe) return;
       if (!(await action('get_inventory'))?.slots?.some(stack => stack.id === 'minecraft:iron_pickaxe')) return;
@@ -1469,7 +1499,7 @@ async function playExpedition(start, stage, continued) {
     let lastCompanionPosition;
     let reunionStairs = [...(checkpoint.quarry ?? [])];
     if (checkpoint.quarryLanding) reunionStairs.push(checkpoint.quarryLanding);
-    let retryDogMealAt = 0;
+    let deferredDogMeal;
     let lastCheckedRetreat = 0;
     const regroup = async () => {
       const trail = companionRegroupTrail(await recentActions(), checkpoint.dog);
@@ -1528,7 +1558,7 @@ async function playExpedition(start, stage, continued) {
       if (recalled) stationedAtQuarryEntrance = false;
       return recalled;
     };
-    policy.checkCompanion = async (player, canRegroup) => {
+    policy.checkCompanion = async (player, canRegroup, inventory) => {
       const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 32 });
       const dog = dogs?.entities.find(entity => entity.uuid === checkpoint.dog);
       if (dog?.health > 0) lastCompanionPosition = dog.pos;
@@ -1548,7 +1578,7 @@ async function playExpedition(start, stage, continued) {
       }
       const mealInterval = dog?.sitting ? DOG_MEAL_INTERVAL * 2 : DOG_MEAL_INTERVAL;
       const mealDue = player.gameTime - (checkpoint.lastDogMealAt ?? checkpoint.gameTime) >= mealInterval;
-      const canRetryMeal = dog?.health < 12 || player.gameTime >= retryDogMealAt;
+      const canRetryMeal = quarryMealRetryAllowed(player, dog, inventory, deferredDogMeal);
       if (dog?.health > 0 && (dog.health <= 8 || (mealDue && canRetryMeal))) return 'care';
       return null;
     };
@@ -1608,7 +1638,8 @@ async function playExpedition(start, stage, continued) {
         }
         const retryAt = mealOutcome;
         if (retryAt !== undefined) {
-          retryDogMealAt = retryAt;
+          const { x, z } = (await action('observe')).position;
+          deferredDogMeal = { x, z, retryAt };
           console.log(JSON.stringify({ at: new Date().toISOString(), action: 'quarry_dog_meal_deferred', dog: checkpoint.dog, retryAt }));
           await narrate('Decision', 'No food turned up nearby. Mushroom is safe, so I’ll try again after we move on.');
           return 'deferred';
@@ -1633,7 +1664,7 @@ async function playExpedition(start, stage, continued) {
       checkpoint.fedDog = true;
       const afterMeal = await action('observe');
       checkpoint.lastDogMealAt = afterMeal.gameTime;
-      retryDogMealAt = 0;
+      deferredDogMeal = undefined;
       const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 24 });
       const dog = dogs?.entities.find(entity => entity.uuid === checkpoint.dog);
       const returnToCamp = quarryMealNeedsCamp(afterMeal, dog, { fieldWork: full });

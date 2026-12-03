@@ -91,7 +91,12 @@ export async function useShelterDoor(action, door) {
 export async function enterShelter(action, site, { beforeClosing } = {}) {
   if (!await crossShelterDoor(action, site.door, site.inside, 0.3, 24)) return false;
   if (beforeClosing && !await beforeClosing()) return false;
-  return useShelterDoor(action, site.door);
+  if (await useShelterDoor(action, site.door)) return true;
+  // A villager can block Use after the player has already crossed the door.
+  // Keep the verified bed when the owner is standing safely inside the room.
+  const inside = await action('observe');
+  return Boolean(inside?.inWorld && inside.onGround && !inside.inWater && !inside.dead && inside.health >= 14
+    && !inside.threats?.some(threat => threat.distance <= 8) && String(feet(inside)) === String(site.inside));
 }
 
 export async function leaveShelter(action, { door, entrance }) {
@@ -122,17 +127,17 @@ async function crossShelterDoor(action, door, pos, stopDistance, maxTicks) {
   const walk = async () => {
     const result = await action('go_to', { pos, stopDistance, maxTicks });
     const reason = result?.reason ?? '';
+    const lowHeader = reason.includes(` at ${x},${y + 2},${z} (above head (blocks jumping))`);
     blockedByThisDoor = reason.includes(`_door at ${x},${y},${z} (`)
-      || reason.includes(`_door at ${x},${y + 1},${z} (`);
+      || reason.includes(`_door at ${x},${y + 1},${z} (`) || lowHeader;
     const couldBeDoorway = reason.includes('_door at') || reason.startsWith('timed out')
-      || reason.includes(` at ${x},${y + 2},${z} (above head (blocks jumping))`);
+      || lowHeader;
     return result?.arrived || (couldBeDoorway && await walkCenteredDoorway(action, door, pos));
   };
   if (await walk()) return true;
   for (let attempt = 0; attempt < 2; attempt++) {
-    if (!await useShelterDoor(action, door)) return false;
-    if (await walk()) return true;
-    // Give another attempt only when the same door still blocks the threshold.
+    if (await useShelterDoor(action, door) && await walk()) return true;
+    // A low header can mask the same threshold while a villager uses its door.
     if (!blockedByThisDoor) break;
   }
   return false;
