@@ -297,11 +297,10 @@ def verify_retail_pair(guest, check_pause):
                 except Exception as error:
                     cleanup_errors.append(f'Switch: {error}')
             if host.status.get('status') == 'ready':
-                world_was_open = host.opened
                 try:
                     saved_at = host.finish()
                     guest.report['host_exit_verified'] = True
-                    if world_was_open:
+                    if saved_at is not None:
                         guest.report.update(host_save_utc=saved_at, host_save_and_quit_verified=True)
                 except Exception as error:
                     cleanup_errors.append(f'Windows: {error}')

@@ -10,7 +10,7 @@ from zipfile import ZipFile
 from local_smoke import WorldActivationStalled
 from realm_smoke import Blocked
 from retail_fixture import LAST_PLAYED, LEVEL_NAME, copy_fixture
-from retail_host import HostScreenTimeout, RetailHost, matches_retail_world
+from retail_host import HostScreenTimeout, RetailHost, check_storage, matches_retail_world
 from retail_lead import LeadView, center_on_dog, lead_view, mouse_correction, use_lead
 from retail_pair import REQUIRED_WITNESSES, RetailConnectionFailed, join_with_recovery, marker, matching_row, verified_receipts
 
@@ -22,6 +22,29 @@ class RetailPairTests(unittest.TestCase):
         self.assertTrue(matches_retail_world('Mushroom OR 2200359743', title))
         self.assertFalse(matches_retail_world('Mushroom QA 2200359748', title))
         self.assertFalse(matches_retail_world('Mushroom Lead 2200359743', title))
+
+    def test_windows_storage_errors_block_before_lan_discovery(self):
+        worlds = 'Worlds (34)\nSurvival\nMushroom QA 2200359743\nCreate new world'
+        check_storage(worlds)
+        for error in ('Out of storage space', 'Local storage is full. Manage your worlds to make space.'):
+            with self.subTest(error=error), self.assertRaisesRegex(Blocked, 'reported full storage'):
+                check_storage(worlds + '\n' + error)
+
+    def test_windows_exit_after_storage_alert_does_not_certify_save_and_quit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            host = RetailHost(directory, directory, {}, lambda: None)
+            host.title = 'Mushroom QA 2200359743'
+            host.owned = host.opened = True
+            listing = ('Mushroom QA 2200359743\nCreate new world', [])
+            host.capture = Mock(return_value=('Out of storage space\nClose', []))
+            host.wait = Mock(side_effect=[listing, ('Do you want to exit Minecraft?', [])])
+            host.key = Mock()
+            host.command = Mock(return_value={'saved_at': 'fixture timestamp'})
+            host.remote = Mock(return_value='closed')
+            self.assertIsNone(host.finish())
+            host.key.assert_has_calls([call('escape', cleanup=True), call('escape', cleanup=True),
+                                       call('up', cleanup=True), call('enter', cleanup=True)])
 
     def test_focus_must_be_the_world_advertised_by_the_expected_host(self):
         title = 'Mushroom QA 2200359743'

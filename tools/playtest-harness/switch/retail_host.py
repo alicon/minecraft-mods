@@ -43,6 +43,11 @@ class HostScreenTimeout(Blocked):
         self.screen = screen
 
 
+def check_storage(screen):
+    if any(contains(screen, message) for message in ('Out of storage space', 'Local storage is full')):
+        raise Blocked('Minecraft for Windows reported full storage before hosting the disposable world.')
+
+
 class RetailHost:
     def __init__(self, home, directory, config, check_pause):
         self.home = home
@@ -86,9 +91,14 @@ $Task = "MushroomQA-$Run"
         request = json.dumps({'run': self.run, 'title': self.title, 'archive_sha256': self.digest,
                               'reference_world': self.config['reference_world']}).encode()
         worker = Path(__file__).with_name('retail_windows.ps1').read_bytes()
-        self.remote(rf"""
+        staging = self.remote(rf"""
 if (Test-Path -LiteralPath $Directory) {{ throw 'This attempt already exists.' }}
 if (Get-Process Minecraft.Windows -ErrorAction SilentlyContinue) {{ throw 'A retail game is already open.' }}
+$Volume = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Directory))
+if ($Volume.AvailableFreeSpace -eq 0) {{
+    'volume-full'
+    return
+}}
 New-Item -ItemType Directory -Path $Directory | Out-Null
 [IO.File]::WriteAllBytes((Join-Path $Directory 'fixture.zip'), [Convert]::FromBase64String('{encode(fixture)}'))
 [IO.File]::WriteAllBytes((Join-Path $Directory 'request.json'), [Convert]::FromBase64String('{encode(request)}'))
@@ -112,6 +122,8 @@ $Settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minu
 Register-ScheduledTask -TaskName $Task -Action $Action -Principal $Principal -Settings $Settings | Out-Null
 Start-ScheduledTask -TaskName $Task
 """, timeout=40)
+        if staging == 'volume-full':
+            raise Blocked('The Windows QA volume has no free space for the disposable world.')
         self.owned = True
         status = self.remote(r"""
 $State = Join-Path $Directory 'host.json'
@@ -280,6 +292,10 @@ while ([DateTime]::UtcNow -lt $Until) {{
         def title_menu(screen):
             return all(contains(screen, label) for label in ('Play', 'Settings', 'Marketplace')) and self.signed_in(screen)
 
+        def available_listing(screen):
+            check_storage(screen)
+            return self.worlds_listing(screen)
+
         _, targets = self.wait(title_menu, 'the registered Xbox profile at the title')
         for _ in range(8):
             if self.focused(targets, {'play', 'flay'}):
@@ -289,14 +305,14 @@ while ([DateTime]::UtcNow -lt $Until) {{
             _, targets = self.wait(title_menu, 'the title menu after moving focus', seconds=12)
         else:
             raise Blocked('The native Windows menu did not focus Play.')
-        _, targets = self.wait(self.worlds_listing, 'the disposable world in Worlds')
+        _, targets = self.wait(available_listing, 'the disposable world in Worlds')
         for _ in range(4):
             if self.focused_world(targets):
                 self.key('enter')
                 self.opened = True
                 return
             self.key('down')
-            _, targets = self.wait(self.worlds_listing, 'the disposable world after moving focus', seconds=12)
+            _, targets = self.wait(available_listing, 'the disposable world after moving focus', seconds=12)
         raise Blocked('The native Windows menu did not focus the exact disposable world.')
 
     def worlds_listing(self, screen):
@@ -345,12 +361,22 @@ ConvertTo-Json -InputObject $Ports -Compress
                 path = self.directory / 'windows-host-advertisement.json'
                 path.write_text(json.dumps(chosen, indent=2) + '\n')
                 return chosen
+            screen, _ = self.capture()
+            check_storage(screen)
             time.sleep(1)
         raise Blocked('No Windows advertisement matched the exact QA host and world. See the discovery logs.')
 
     def finish(self):
         if not self.owned:
             return None
+        saved_world = False
+        screen, targets = self.capture(cleanup=True)
+        if contains(screen, 'Out of storage space') and contains(screen, 'Close'):
+            self.key('escape', cleanup=True)
+            screen, targets = self.wait(self.worlds_listing, 'the world list after closing the storage alert',
+                                        cleanup=True)
+        if self.worlds_listing(screen):
+            self.opened = False
         if self.opened:
             def pause_menu(screen):
                 return has_quit(screen) and (
@@ -358,7 +384,6 @@ ConvertTo-Json -InputObject $Ports -Compress
                     or all(contains(screen, text) for text in ('Settings', 'Dressing Room'))
                 )
 
-            screen, targets = self.capture(cleanup=True)
             if not pause_menu(screen):
                 self.key('escape', cleanup=True)
                 _, targets = self.wait(pause_menu, 'the owned host pause menu', cleanup=True)
@@ -373,6 +398,7 @@ ConvertTo-Json -InputObject $Ports -Compress
                 raise Blocked('The Windows pause menu did not focus Save & Quit.')
             self.wait(self.worlds_listing, 'Save & Quit back to the exact world listing', seconds=45, cleanup=True)
             self.opened = False
+            saved_world = True
         self.key('escape', cleanup=True)
         screen, _ = self.wait(lambda s: contains(s, 'Do you want to exit Minecraft')
                               or all(contains(s, label) for label in ('Play', 'Settings', 'Marketplace')),
@@ -396,4 +422,4 @@ Unregister-ScheduledTask -TaskName $Task -Confirm:$false
 """)
         if closed != 'closed':
             raise Blocked('The Windows client exit could not be verified.')
-        return saved['saved_at']
+        return saved['saved_at'] if saved_world else None
