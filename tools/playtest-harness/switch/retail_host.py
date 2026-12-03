@@ -1,0 +1,336 @@
+"""Drive the Windows retail host over the existing authenticated QA SSH route."""
+
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+from ipaddress import IPv4Address
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+import unicodedata
+
+from PIL import Image
+
+from realm_smoke import Blocked, contains, has_quit, near, plain
+from retail_fixture import copy_fixture
+
+
+def encode(value):
+    return base64.b64encode(value).decode('ascii')
+
+
+def control_text(value):
+    return plain(''.join(ch for ch in unicodedata.normalize('NFKD', value)
+                         if not unicodedata.combining(ch)))
+
+
+def matches_retail_world(text, title):
+    # The run number remains exact when OCR confuses the small QA lettering.
+    parts = control_text(text).split()
+    return (len(parts) == 3 and near(parts[0], 'mushroom') and parts[1] in {'qa', 'oa', 'or', 'da'}
+            and parts[2] == title.rsplit(' ', 1)[1])
+
+
+class RetailHost:
+    def __init__(self, home, directory, config, check_pause):
+        self.home = home
+        self.directory = directory
+        self.config = config
+        self.run = directory.name
+        self.check_pause = check_pause
+        self.sequence = 0
+        self.frame = 0
+        self.opened = False
+        self.owned = False
+        self.status = {}
+        self.screens = directory / 'windows'
+        self.screens.mkdir(exist_ok=True)
+
+    def remote(self, script, timeout=30):
+        helper = self.home / 'dads-beast' / 'windows-qa-ssh.py'
+        header = rf"""
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$Run = '{self.run}'
+$Directory = Join-Path $env:USERPROFILE "MushroomQA\retail-bedrock\$Run"
+$Task = "MushroomQA-$Run"
+"""
+        try:
+            result = subprocess.run([sys.executable, str(helper)], input=header + script,
+                                    check=True, capture_output=True, timeout=timeout, text=True)
+        except (OSError, subprocess.SubprocessError) as error:
+            if isinstance(error, subprocess.CalledProcessError):
+                with (self.directory / 'windows-transport.log').open('a') as log:
+                    log.write((error.stderr or error.output or '')[-4000:] + '\n')
+            raise Blocked(f'The Windows QA device did not complete the native request ({type(error).__name__}).') from error
+        return result.stdout.strip()
+
+    def start(self):
+        self.check_pause()
+        self.title, fixture = copy_fixture(Path(self.config['archive']).read_bytes(),
+                                           self.config['archive_sha256'], self.run)
+        self.digest = sha256(fixture).hexdigest()
+        request = json.dumps({'run': self.run, 'title': self.title, 'archive_sha256': self.digest,
+                              'reference_world': self.config['reference_world']}).encode()
+        worker = Path(__file__).with_name('retail_windows.ps1').read_bytes()
+        self.remote(rf"""
+if (Test-Path -LiteralPath $Directory) {{ throw 'This attempt already exists.' }}
+if (Get-Process Minecraft.Windows -ErrorAction SilentlyContinue) {{ throw 'A retail game is already open.' }}
+New-Item -ItemType Directory -Path $Directory | Out-Null
+[IO.File]::WriteAllBytes((Join-Path $Directory 'fixture.zip'), [Convert]::FromBase64String('{encode(fixture)}'))
+[IO.File]::WriteAllBytes((Join-Path $Directory 'request.json'), [Convert]::FromBase64String('{encode(request)}'))
+$Worker = Join-Path $Directory 'worker.ps1'
+[IO.File]::WriteAllBytes($Worker, [Convert]::FromBase64String('{encode(worker)}'))
+$Account = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$Principal = New-ScheduledTaskPrincipal -UserId $Account -LogonType Interactive -RunLevel Limited
+$Loader = @'
+param($Worker, $Run)
+try {{
+    & ([ScriptBlock]::Create([IO.File]::ReadAllText($Worker))) -Run $Run
+}} catch {{
+    $Status = @{{status='blocked'; reason=$_.Exception.Message}} | ConvertTo-Json -Compress
+    [IO.File]::WriteAllText((Join-Path (Split-Path $Worker) 'host.json'), $Status)
+}}
+'@
+$Bootstrap = '& {{' + $Loader + '}} ' + "'" + $Worker.Replace("'", "''") + "' '" + $Run + "'"
+$Code = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Bootstrap))
+$Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + $Code)
+$Settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 20)
+Register-ScheduledTask -TaskName $Task -Action $Action -Principal $Principal -Settings $Settings | Out-Null
+Start-ScheduledTask -TaskName $Task
+""", timeout=40)
+        self.owned = True
+        status = self.remote(r"""
+$State = Join-Path $Directory 'host.json'
+$Until = [DateTime]::UtcNow.AddSeconds(68)
+while (!(Test-Path -LiteralPath $State) -and [DateTime]::UtcNow -lt $Until) { Start-Sleep -Milliseconds 300 }
+if (Test-Path -LiteralPath $State) { Get-Content -Raw -LiteralPath $State }
+""", timeout=80)
+        if not status:
+            raise Blocked('The Windows interactive worker did not report readiness.')
+        self.status = json.loads(status)
+        if self.status['status'] != 'ready':
+            raise Blocked(self.status.get('reason', 'The retail host did not start.'))
+
+    def command(self, action, *, cleanup=False, **details):
+        if not cleanup:
+            self.check_pause()
+        self.sequence += 1
+        message = encode(json.dumps(dict(details, id=self.sequence, action=action, frame=self.frame)).encode())
+        response = self.remote(rf"""
+$File = Join-Path $Directory 'command-{self.sequence}.json'
+$Pending = "$File.pending"
+[IO.File]::WriteAllBytes($Pending, [Convert]::FromBase64String('{message}'))
+[IO.File]::Move($Pending, $File)
+$Response = Join-Path $Directory 'response-{self.sequence}.json'
+$Until = [DateTime]::UtcNow.AddSeconds(8)
+while ([DateTime]::UtcNow -lt $Until) {{
+    if (Test-Path -LiteralPath $Response) {{
+        $Receipt = Get-Content -Raw -LiteralPath $Response | ConvertFrom-Json
+        if ($Receipt.id -eq {self.sequence}) {{
+            if ('{action}' -eq 'capture' -and $Receipt.status -eq 'ok') {{
+                $Frame = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $Directory 'frame-{self.sequence}.jpg')))
+                $Receipt | Add-Member -NotePropertyName frame -NotePropertyValue $Frame
+            }}
+            $Receipt | ConvertTo-Json -Compress
+            break
+        }}
+    }}
+    Start-Sleep -Milliseconds 200
+}}
+""")
+        receipt = json.loads(response) if response else {}
+        if receipt.get('status') != 'ok':
+            raise Blocked(receipt.get('reason', f'The Windows worker did not acknowledge {action}.'))
+        return receipt
+
+    def capture(self, *, cleanup=False):
+        receipt = self.command('capture', cleanup=cleanup)
+        name = self.screens / f'{receipt["id"]:04}.jpg'
+        name.write_bytes(base64.b64decode(receipt['frame'], validate=True))
+        result = subprocess.run([self.config['layout_ocr'], '--observe', '--layout'], check=True,
+                                input=f'{name}\n', capture_output=True, text=True, timeout=12)
+        self.frame = receipt['id']
+        value = json.loads(result.stdout)
+        return '\n'.join(value['lines']), value.get('targets', [])
+
+    def wait(self, predicate, label, *, seconds=30, cleanup=False):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            screen, targets = self.capture(cleanup=cleanup)
+            if predicate(screen):
+                return screen, targets
+            time.sleep(.5)
+        raise Blocked(f'The Windows client did not verify {label}.')
+
+    def witness(self, predicate, label, *, seconds):
+        screen, _ = self.capture()
+        if predicate(screen):
+            return
+        # Bedrock hides chat during ordinary play after the on-screen toast fades.
+        self.key('chat')
+        try:
+            self.wait(predicate, label, seconds=seconds)
+        finally:
+            self.key('escape', cleanup=True)
+
+    def focused(self, targets, labels):
+        positions = [item for item in targets if control_text(item['text']) in labels]
+        if len(positions) != 1:
+            return False
+        position = positions[0]
+        with Image.open(self.screens / f'{self.frame:04}.jpg') as image:
+            frame = image.convert('RGB')
+            colors = [frame.getpixel((round((position['x'] + dx) * frame.width),
+                                      round((position['y'] + dy) * frame.height)))
+                      for dx in (-.075, -.05, .05, .075) for dy in (-.01, 0, .01)
+                      if 0 < position['x'] + dx < .99 and 0 < position['y'] + dy < .99]
+        return sum(green > 85 and green > red + 45 and green > blue + 28
+                   for red, green, blue in colors) >= 9
+
+    def focused_world(self, targets):
+        matches = [item for item in targets if matches_retail_world(item['text'], self.title)]
+        if len(matches) != 1:
+            return False
+        position = matches[0]
+        with Image.open(self.screens / f'{self.frame:04}.jpg') as image:
+            frame = image.convert('RGB')
+            samples = [round((position['x'] + offset) * frame.width) for offset in (-.08, -.04, 0, .04, .08)]
+            if min(samples) < 0 or max(samples) >= frame.width:
+                return False
+
+            def white_border(start, end):
+                first = max(0, round((position['y'] + start) * frame.height))
+                last = min(frame.height, round((position['y'] + end) * frame.height))
+                return any(all(min(frame.getpixel((x, y))) >= 230 for x in samples) for y in range(first, last))
+
+            return white_border(-.052, -.02) and white_border(.04, .09)
+
+    def key(self, key, duration=140, *, cleanup=False):
+        self.command('key', key=key, duration=duration, cleanup=cleanup)
+
+    def signed_in(self, screen):
+        names = (self.config['host_account'], *self.config.get('host_account_ocr', ()))
+        return any(contains(screen, name) for name in names)
+
+    def open_world(self):
+        def title_menu(screen):
+            return all(contains(screen, label) for label in ('Play', 'Settings', 'Marketplace')) and self.signed_in(screen)
+
+        _, targets = self.wait(title_menu, 'the registered Xbox profile at the title')
+        for _ in range(8):
+            if self.focused(targets, {'play', 'flay'}):
+                self.key('enter')
+                break
+            self.key('down')
+            _, targets = self.wait(title_menu, 'the title menu after moving focus', seconds=12)
+        else:
+            raise Blocked('The native Windows menu did not focus Play.')
+        _, targets = self.wait(self.worlds_listing, 'the disposable world in Worlds')
+        for _ in range(4):
+            if self.focused_world(targets):
+                self.key('enter')
+                self.opened = True
+                return
+            self.key('down')
+            _, targets = self.wait(self.worlds_listing, 'the disposable world after moving focus', seconds=12)
+        raise Blocked('The native Windows menu did not focus the exact disposable world.')
+
+    def worlds_listing(self, screen):
+        return contains(screen, 'Create new world') and any(
+            matches_retail_world(line, self.title) for line in screen.splitlines())
+
+    def advertise(self):
+        address = IPv4Address(self.config['host_lan_address'])
+        if not address.is_private or address.is_loopback:
+            raise Blocked('The Windows host must be registered on the trusted QA LAN.')
+
+        def probe(port):
+            target = f'{address}:{port}'
+            result = subprocess.run([self.config['lanprobe'], '-target', target, '-wait', '5'],
+                                    text=True, capture_output=True, timeout=8)
+            with (self.directory / f'windows-discovery-{port}.log').open('a') as log:
+                log.write(f'{time.time():.3f} exit={result.returncode}\n{result.stdout}{result.stderr}\n')
+            matches = []
+            if result.returncode == 0:
+                for record in re.split(r'(?m)^network ID \d+:\s*$', result.stdout)[1:]:
+                    fields = dict(re.findall(r'(?m)^\s+(server name|level|protocol):[ \t]+([^\r\n]+)', record))
+                    version = re.fullmatch(r'(\d+) \(([^()]+)\)', fields.get('protocol', ''))
+                    if (version and fields.get('level') == self.title
+                            and fields.get('server name') == self.config['host_account']):
+                        matches.append({'target': target, 'host_account': fields['server name'], 'world': self.title,
+                                        'protocol': int(version[1]), 'version': version[2]})
+            return matches
+
+        deadline = time.monotonic() + 70
+        while time.monotonic() < deadline:
+            self.check_pause()
+            ports = self.remote(rf"""
+$IP = '{address}'
+if (!(Get-NetIPAddress -AddressFamily IPv4 -IPAddress $IP -ErrorAction SilentlyContinue)) {{
+    throw 'The registered Windows LAN address is absent.'
+}}
+$Ports = @(Get-NetUDPEndpoint -OwningProcess {int(self.status['pid'])} -ErrorAction SilentlyContinue |
+    Where-Object {{ $_.LocalAddress -in @('0.0.0.0','::',$IP) }} | Select-Object -ExpandProperty LocalPort -Unique)
+ConvertTo-Json -InputObject $Ports -Compress
+""")
+            with ThreadPoolExecutor(max_workers=4) as workers:
+                found = [item for result in workers.map(probe, json.loads(ports)) for item in result]
+            if found:
+                # Endpoints owned by the same Windows process can advertise the same copied save.
+                chosen = found[0]
+                path = self.directory / 'windows-host-advertisement.json'
+                path.write_text(json.dumps(chosen, indent=2) + '\n')
+                return chosen
+            time.sleep(1)
+        raise Blocked('No Windows advertisement matched the exact QA host and world. See the discovery logs.')
+
+    def finish(self):
+        if not self.owned:
+            return None
+        if self.opened:
+            def pause_menu(screen):
+                return has_quit(screen) and any(contains(screen, text) for text in ('Game is paused', 'Resume Game'))
+
+            screen, targets = self.capture(cleanup=True)
+            if not pause_menu(screen):
+                self.key('escape', cleanup=True)
+                _, targets = self.wait(pause_menu, 'the owned host pause menu', cleanup=True)
+            for _ in range(8):
+                if self.focused(targets, {'save quit', 'save 4 quit', 'save duif', 'save dult'}):
+                    self.key('enter', cleanup=True)
+                    break
+                self.key('down', cleanup=True)
+                _, targets = self.wait(pause_menu, 'the host pause menu after moving focus',
+                                       seconds=12, cleanup=True)
+            else:
+                raise Blocked('The Windows pause menu did not focus Save & Quit.')
+            self.wait(self.worlds_listing, 'Save & Quit back to the exact world listing', seconds=45, cleanup=True)
+            self.opened = False
+        self.key('escape', cleanup=True)
+        screen, _ = self.wait(lambda s: contains(s, 'Do you want to exit Minecraft')
+                              or all(contains(s, label) for label in ('Play', 'Settings', 'Marketplace')),
+                              'the game exit route', cleanup=True)
+        if not contains(screen, 'Do you want to exit Minecraft'):
+            self.key('escape', cleanup=True)
+            self.wait(lambda s: contains(s, 'Do you want to exit Minecraft'),
+                      'the exit confirmation', cleanup=True)
+        # The exit dialog defaults to Cancel, below OK.
+        self.key('up', cleanup=True)
+        self.key('enter', cleanup=True)
+        saved = self.command('finish', cleanup=True)
+        closed = self.remote(r"""
+$Until = [DateTime]::UtcNow.AddSeconds(10)
+while ((Get-Process Minecraft.Windows -ErrorAction SilentlyContinue) -and [DateTime]::UtcNow -lt $Until) {
+    Start-Sleep -Milliseconds 200
+}
+if (Get-Process Minecraft.Windows -ErrorAction SilentlyContinue) { throw 'The retail game is still open.' }
+Unregister-ScheduledTask -TaskName $Task -Confirm:$false
+'closed'
+""")
+        if closed != 'closed':
+            raise Blocked('The Windows client exit could not be verified.')
+        return saved['saved_at']

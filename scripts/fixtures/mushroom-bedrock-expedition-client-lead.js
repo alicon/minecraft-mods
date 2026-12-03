@@ -3,6 +3,7 @@ import { BlockVolume, GameMode, ItemStack, PlayerPermissionLevel, system, world 
 const DOG = "mushroom_yorkie:mushroom_yorkie";
 const STATE = "qa_expedition_lead";
 const FLOOR_Y = 220;
+const LEAD_PHASE = { owner_lead: 11, owner_release: 12, guest_lead: 13, guest_walk: 14, guest_release: 15, complete: 16 };
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const readState = () => JSON.parse(world.getDynamicProperty(STATE) ?? "{}");
 const writeState = state => world.setDynamicProperty(STATE, JSON.stringify(state));
@@ -31,6 +32,23 @@ function log(marker, state, dog) {
   });
   console.warn(line);
   world.sendMessage(line);
+}
+
+function showAim(player, dog, phase, rejoined) {
+  // The action bar reports the live view ray. The runner still uses ordinary input.
+  const eyes = player.getHeadLocation();
+  const rotation = player.getRotation();
+  const dx = dog.location.x - eyes.x;
+  const dz = dog.location.z - eyes.z;
+  const horizontal = Math.hypot(dx, dz);
+  const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
+  const pitch = Math.atan2(eyes.y - dog.location.y - .25, horizontal) * 180 / Math.PI;
+  const turn = Math.round((yaw - rotation.y + 540) % 360 - 180) + 200;
+  const tilt = Math.round(pitch - rotation.x) + 200;
+  const range = Math.min(999, Math.round(horizontal * 100));
+  const target = player.getEntitiesFromViewDirection({ maxDistance: 3 })[0]?.entity.id === dog.id ? 1 : 0;
+  const label = rejoined ? "RETURN 17" : phase === "complete" ? "DONE 16" : `LEAD ${LEAD_PHASE[phase]}`;
+  player.onScreenDisplay.setActionBar(`QA ${label} ${turn} ${tilt} ${range} ${target}`);
 }
 
 async function prepare(owner, guest) {
@@ -119,6 +137,10 @@ async function observePair() {
   if (!lead) throw new Error("The harnessed dog lost its native lead component");
   const holder = lead.leashHolder?.id ?? lead.leashHolderEntityId;
   const previousPhase = state.phase;
+  if (LEAD_PHASE[previousPhase]) {
+    showAim(owner, dog, previousPhase, guestRejoined);
+    showAim(guest, dog, previousPhase, guestRejoined);
+  }
   switch (state.phase) {
     case "owner_lead":
       if (holder === owner.id) {

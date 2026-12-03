@@ -1,0 +1,111 @@
+"""Drive the native lead controls using the disposable fixture's read-only HUD."""
+
+from dataclasses import dataclass
+import re
+import time
+
+from lane_companion import LOOK_PITCH_DEGREES_PER_SECOND, turn_horizontally
+from realm_smoke import Blocked
+
+
+LEAD_HUD = re.compile(r'\b[QOD]A\s+(LEAD 1[1-5]|DONE 16|RETURN 17)\s+(\d{2,3})\s+(\d{2,3})\s+(\d{1,3})\s+([01])\b', re.I)
+WITNESS_PHASES = {
+    'MUSHROOM_LEAD_PAIR_READY': 11,
+    'MUSHROOM_LEAD_HANDOFF_VERIFIED': 16,
+    'MUSHROOM_LEAD_GUEST_REJOIN_VERIFIED': 17,
+}
+
+
+@dataclass(frozen=True)
+class LeadView:
+    phase: int
+    yaw: int
+    pitch: int
+    range_cm: int
+    on_dog: bool
+
+
+def lead_view(screen):
+    result = LEAD_HUD.search(screen)
+    if result is None:
+        return None
+    state, *details = result.groups()
+    yaw, pitch, distance, on_dog = map(int, details)
+    if not (20 <= yaw <= 380 and 20 <= pitch <= 380):
+        return None
+    return LeadView(int(state[-2:]), yaw - 200, pitch - 200, distance, bool(on_dog))
+
+
+def read_view(wait, phase, description, seconds=12):
+    def matches(screen):
+        view = lead_view(screen)
+        return view is not None and (phase is None or view.phase == phase)
+
+    return lead_view(wait(matches, seconds, description))
+
+
+def center_on_dog(read, look, approach, phase):
+    for _ in range(12):
+        view = read(None, 'the lead fixture HUD while aiming')
+        if view.phase != phase:
+            raise Blocked('The lead phase changed before the native input could be verified.')
+        if view.on_dog:
+            return
+        if view.range_cm > 260 and abs(view.yaw) < 12 and abs(view.pitch) < 12:
+            approach()
+        else:
+            look(view.yaw, view.pitch)
+        time.sleep(.23)
+    raise Blocked('The native player could not aim at the original Mushroom.')
+
+
+def mouse_delta(degrees):
+    return round(max(-160, min(160, degrees * 6)))
+
+
+def execute_handoff(guest, host, check_pause):
+    def host_wait(predicate, seconds, label):
+        return host.wait(predicate, label, seconds=seconds)[0]
+
+    def host_view(phase, label):
+        return read_view(host_wait, phase, label)
+
+    def switch_view(phase, label):
+        return read_view(guest.wait, phase, label)
+
+    def host_look(yaw, pitch):
+        host.command('look', x=mouse_delta(yaw), y=mouse_delta(pitch))
+
+    def switch_look(yaw, pitch):
+        check_pause()
+        if abs(yaw) > abs(pitch):
+            turn_horizontally(guest, yaw)
+        else:
+            guest.control.press('look-down' if pitch > 0 else 'look-up',
+                                duration=max(.06, min(.32, abs(pitch) / LOOK_PITCH_DEGREES_PER_SECOND)))
+
+    def switch_approach():
+        check_pause()
+        guest.control.press('forward', duration=.18)
+
+    host.key('one')
+    for phase, next_phase in ((11, 12), (12, 13)):
+        center_on_dog(host_view, host_look, lambda: host.key('forward'), phase)
+        host.command('use')
+        host_view(next_phase, 'the next owner lead phase')
+        guest.report.setdefault('lead_phases', []).append({'phase': next_phase, 'client': 'Windows', 'frame': host.frame})
+
+    center_on_dog(switch_view, switch_look, switch_approach, 13)
+    check_pause()
+    guest.control.press('use', duration=.16)
+    switch_view(14, 'the guest holding the lead')
+    for _ in range(4):
+        check_pause()
+        guest.control.press('strafe-right', duration=.64)
+        if switch_view(None, 'the original Mushroom walking with the guest').phase == 15:
+            break
+    else:
+        raise Blocked('The guest did not walk the original Mushroom far enough to release the lead.')
+    center_on_dog(switch_view, switch_look, switch_approach, 15)
+    check_pause()
+    guest.control.press('use', duration=.16)

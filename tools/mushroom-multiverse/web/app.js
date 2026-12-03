@@ -166,7 +166,7 @@ function select(label, field, options) {
 }
 const jobScenarios={"guest-rejoin":"Guest rejoin",local:"Local movement and inventory",causeway:"Causeway",
   "causeway-candidate":"Causeway candidate","companion-feed":"Feed Mushroom","companion-stay":"Stay and follow",
-  "companion-rescue":"Companion rescue"};
+  "companion-rescue":"Companion rescue","retail-lead-rejoin":"Windows and Switch lead handoff and rejoin"};
 
 function jobForm(snapshot, message) {
   const input=(label,name,attrs)=>el("label",{class:"job-field"},label,el("input",{name,required:"",...attrs}));

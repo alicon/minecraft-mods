@@ -15,7 +15,7 @@ POLICY = 'disposable-qa-v1'
 MISSION = 'Find gameplay defects and verify improvements to the Mushroom QA harness.'
 PLATFORMS = ('Mac · Java', 'Windows · Java', 'Mac · Bedrock', 'Switch · Bedrock')
 SCENARIOS = ('guest-rejoin', 'local', 'causeway', 'causeway-candidate', 'companion-feed',
-             'companion-stay', 'companion-rescue')
+             'companion-stay', 'companion-rescue', 'retail-lead-rejoin')
 JOB_FIELDS = ('request_id', 'objective', 'platforms', 'scenarios', 'duration_seconds',
               'max_attempts', 'required_passes', 'priority_seconds')
 BUDGET_BOUNDARY = 'QA job attempt allowance'

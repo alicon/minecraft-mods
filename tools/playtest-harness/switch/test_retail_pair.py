@@ -1,0 +1,103 @@
+import hashlib
+import io
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+from unittest.mock import Mock, call
+from zipfile import ZipFile
+
+from realm_smoke import Blocked
+from retail_fixture import LAST_PLAYED, LEVEL_NAME, copy_fixture
+from retail_host import RetailHost, matches_retail_world
+from retail_lead import LeadView, center_on_dog, lead_view
+from retail_pair import REQUIRED_WITNESSES, marker, matching_row, verified_receipts
+
+
+class RetailPairTests(unittest.TestCase):
+    def test_world_match_requires_the_exact_numeric_identity(self):
+        title = 'Mushroom QA 2200359743'
+        self.assertTrue(matches_retail_world('Mushroon QA 2200359743', title))
+        self.assertTrue(matches_retail_world('Mushroom OR 2200359743', title))
+        self.assertFalse(matches_retail_world('Mushroom QA 2200359748', title))
+        self.assertFalse(matches_retail_world('Mushroom Lead 2200359743', title))
+
+    def test_focus_must_be_the_world_advertised_by_the_expected_host(self):
+        title = 'Mushroom QA 2200359743'
+        self.assertTrue(matching_row(f'{title}\nQAAccount2018\nLAN world', title, 'QAAccount2018'))
+        self.assertTrue(matching_row('Mushroom DA 2200359743\nQAAccount2018\nLAN world', title, 'QAAccount2018'))
+        self.assertFalse(matching_row(f'{title}\nQAAccount2018', title, 'QAAccount2018'))
+        self.assertFalse(matching_row(f'{title}\nQAAccount2019\nLAN world', title, 'QAAccount2018'))
+
+    def test_copy_changes_listing_metadata_and_preserves_payload(self):
+        archive = io.BytesIO()
+        world_name = b'Reviewed fixture'
+        data = LEVEL_NAME + struct.pack('<H', len(world_name)) + world_name + LAST_PLAYED + struct.pack('<q', 1)
+        with ZipFile(archive, 'w') as copy:
+            copy.writestr('levelname.txt', world_name)
+            copy.writestr('level.dat', struct.pack('<II', 10, len(data)) + data)
+            copy.writestr('behavior_packs/mushroom/scripts/main.js', b'pinned assertion')
+        content = archive.getvalue()
+        digest = hashlib.sha256(content).hexdigest()
+        title, prepared = copy_fixture(content, digest, 'supervised-retail-lead-rejoin-20261203T061259639824Z')
+        with ZipFile(io.BytesIO(prepared)) as copy:
+            updated = copy.read('level.dat')
+            self.assertEqual(copy.read('levelname.txt'), title.encode())
+            self.assertIn(title.encode(), updated)
+            self.assertEqual(struct.unpack_from('<I', updated, 4)[0], len(updated) - 8)
+            position = updated.index(LAST_PLAYED) + len(LAST_PLAYED)
+            self.assertEqual(struct.unpack_from('<q', updated, position)[0], 1796278379)
+            self.assertEqual(copy.read('behavior_packs/mushroom/scripts/main.js'), b'pinned assertion')
+        with self.assertRaisesRegex(ValueError, 'SHA-256'):
+            copy_fixture(content, 'unexpected', 'supervised-retail-lead-rejoin-20261203T061259639824Z')
+
+    def test_ledger_requires_both_native_witnesses_and_windows_exit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / 'windows').mkdir()
+            witnesses = []
+            for index, marker in enumerate(sorted(REQUIRED_WITNESSES), 1):
+                windows = f'windows/{index:04}.jpg'
+                switch = f'{index:02}-witness.jpg'
+                (directory / windows).write_bytes(b'Windows evidence')
+                (directory / switch).write_bytes(b'Switch evidence')
+                witnesses.append({'marker': marker, 'windows_frame': windows, 'switch_frame': switch,
+                                  'windows_sha256': hashlib.sha256(b'Windows evidence').hexdigest(),
+                                  'switch_sha256': hashlib.sha256(b'Switch evidence').hexdigest()})
+            receipt = {'host_save_and_quit_verified': True, 'host_exit_verified': True,
+                       'shared_assertions': witnesses}
+            self.assertTrue(verified_receipts(directory, receipt))
+            self.assertFalse(verified_receipts(directory, dict(receipt, host_exit_verified=False)))
+            self.assertFalse(verified_receipts(directory, dict(receipt, shared_assertions=witnesses[:1])))
+            (directory / '02-witness.jpg').write_bytes(b'tampered screenshot')
+            self.assertFalse(verified_receipts(directory, receipt))
+
+    def test_windows_chat_closes_after_an_unverified_witness(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            host = RetailHost(directory, directory, {}, lambda: None)
+            host.capture = Mock(return_value=('Native HUD', []))
+            host.wait = Mock(side_effect=Blocked('The witness is missing.'))
+            host.key = Mock()
+            with self.assertRaisesRegex(Blocked, 'witness is missing'):
+                host.witness(lambda screen: 'MUSHROOM_LEAD' in screen, 'the handoff', seconds=10)
+            self.assertEqual(host.key.call_args_list, [call('chat'), call('escape', cleanup=True)])
+
+    def test_handoff_and_rejoin_have_distinct_native_hud_witnesses(self):
+        handoff = 'MUSHROOM_LEAD_HANDOFF_VERIFIED'
+        rejoin = 'MUSHROOM_LEAD_GUEST_REJOIN_VERIFIED'
+        self.assertTrue(marker('DA DONE 16 200 203 180 1', handoff))
+        self.assertFalse(marker('QA DONE 16 200 203 180 1', rejoin))
+        self.assertFalse(marker('QA DONE 17 200 203 180 1', rejoin))
+        self.assertTrue(marker('QA RETURN 17 200 203 180 1', rejoin))
+        self.assertEqual(lead_view('QA LEAD 11 180 234 420 0'), LeadView(11, -20, 34, 420, False))
+
+    def test_camera_waits_for_the_living_dog_in_the_current_native_view(self):
+        read = Mock(side_effect=[LeadView(11, -20, 35, 300, False),
+                                 LeadView(11, 5, 8, 300, False), LeadView(11, 0, 5, 230, True)])
+        look, approach = Mock(), Mock()
+        center_on_dog(read, look, approach, 11)
+        look.assert_called_once_with(-20, 35)
+        approach.assert_called_once_with()
+        with self.assertRaisesRegex(Blocked, 'phase changed'):
+            center_on_dog(Mock(return_value=LeadView(12, 0, 0, 110, True)), look, approach, 11)

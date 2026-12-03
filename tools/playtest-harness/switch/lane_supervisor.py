@@ -20,9 +20,11 @@ from lane_recovery import RigBlocked
 import lane_trial
 from lane_scenarios import LaneSmoke, assert_idle, verify_local
 from realm_smoke import Blocked, preflight, screen_reader
+from retail_pair import SCENARIO as RETAIL_PAIR, verified_receipts as retail_receipts, verify_retail_pair
 from switch_rig import Capture, Controller, rig_lock
 
-SCENARIOS = {"local": verify_local, "causeway": verify_causeway, "companion": verify_companion}
+SCENARIOS = {"local": verify_local, "causeway": verify_causeway, "companion": verify_companion,
+             "retail-pair": verify_retail_pair}
 REGRESSION_PRIORITY_DELAY = 300
 
 
@@ -217,11 +219,18 @@ def mission_dispatch(config, runtime, state, now, make_run, local_only):
                 or result.get("disposable") is not True
                 or result.get("status") not in ("passed", "failed", "blocked", "held")):
             return None
-        if result["status"] == "passed" and (not result.get("save_and_quit_verified")
-                or (scenario != "local" and not result.get("server_stop_verified"))):
-            return None
+        if result["status"] == "passed":
+            if not result.get("save_and_quit_verified"):
+                return None
+            if scenario == RETAIL_PAIR:
+                if not retail_receipts(path.parent, result):
+                    return None
+            elif scenario != "local" and not result.get("server_stop_verified"):
+                return None
         keys = ("status", "reason", "route", "platform", "input", "world", "elapsed_seconds",
                 "observed_client_version", "addon_sha256", "config_sha256", "variation_seed",
+                "fixture_sha256", "host_platform", "host_client_version", "host_input", "shared_assertions",
+                "host_save_and_quit_verified", "host_exit_verified", "host_save_utc",
                 "save_and_quit_verified", "server_stop_verified", "verified_gameplay_seconds",
                 "longest_verified_play_seconds")
         return dict({key: result[key] for key in keys if key in result}, path=str(path),
