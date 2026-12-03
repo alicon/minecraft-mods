@@ -82,3 +82,22 @@ test('egress planning distinguishes unsupported footing, mineable blockage and m
   cuts.cells[2].b = 'minecraft:lava';
   assert.equal(planSurvivalEgress(cuts, start, undefined, stock), undefined);
 });
+
+test('an unavailable tactic writes a uniquely scoped harness repair for a disposable replay', async t => {
+  const { createSurvivalSupervisor } = await import('./expedition-supervisor-handoff.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'mushroom-supervisor-repair-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const repairInbox = join(report, 'repairs');
+  const supervisor = createSurvivalSupervisor(report, async () => true, { repairInbox, plan: () => undefined });
+  const state = player(0);
+  const inputs = [];
+  const action = async name => { inputs.push(name); return {}; };
+  await supervisor(action, state, { objective: 'home', reason: 'unsupported passage' });
+  await supervisor(action, state, { objective: 'home', reason: 'unsupported passage' });
+  const [pending] = await readdir(repairInbox);
+  const repair = JSON.parse(await readFile(join(repairInbox, pending), 'utf8'));
+  assert.equal(pending, repair.id + '.json');
+  assert.deepEqual(repair.events.map(event => event.event), ['requested', 'unavailable']);
+  assert.deepEqual(repair.repair, { owner: 'harness', replay: 'disposable', reason: 'No supported safe egress' });
+  assert.deepEqual(inputs, ['get_blocks', 'get_inventory']);
+});

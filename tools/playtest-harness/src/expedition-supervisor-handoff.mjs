@@ -152,11 +152,16 @@ export function createSurvivalSupervisor(report, ownsInput, {
       receipt.events.push({ event, at: new Date(clock()).toISOString(), ...fields });
       await writeReceipt(path, receipt);
       if (repairInbox && fields.repair) {
-        const build = await readOptional(join(report, 'source-build.txt'));
-        const revision = /^Revision ([a-f0-9]{40})$/m.exec(build ?? '')?.[1];
-        await mkdir(repairInbox, { recursive: true });
-        await writeReceipt(join(repairInbox, `${incident}.json`),
-          { ...receipt, revision, checkout: report, repair: fields.repair });
+        try {
+          const build = await readOptional(join(report, 'source-build.txt'));
+          const revision = /^Revision ([a-f0-9]{40})$/m.exec(build ?? '')?.[1];
+          await mkdir(repairInbox, { recursive: true });
+          await writeReceipt(join(repairInbox, `${incident}.json`),
+            { ...receipt, revision, report, repair: fields.repair });
+        } catch (error) {
+          receipt.repairQueueError = error.message;
+          await writeReceipt(path, receipt);
+        }
       }
     };
     async function checkLease() {
@@ -219,7 +224,13 @@ export function createSurvivalSupervisor(report, ownsInput, {
       leaseOpen = false;
       try {
         if (accepted && await ownsInput()) {
-          await action('stop');
+          const stopped = await action('stop') ?? await action('stop');
+          if (!stopped) {
+            await record('handback-failed', { repair: {
+              owner: 'harness', replay: 'disposable', reason: 'Could not confirm that pending native input stopped',
+            } });
+            throw new Error('Unable to confirm that the supervisor released native input');
+          }
           await record('returned-to-rules');
         }
       } finally {
