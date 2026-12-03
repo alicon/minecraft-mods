@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
 import { createHash } from 'node:crypto';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -403,6 +404,7 @@ try {
     || (resume && ['nether', 'nether-powder', 'stronghold', 'expedition'].includes(stage) && start.dimension === NETHER)
     || (resume && stage === 'expedition' && start.dimension === END)),
   'The controller was not in its expected starting dimension');
+  if (!resume) await enableRestoredReflexes(dirname(statusFile), playerAction);
   if (!duel && milestoneObjectives[stage]) await narrate('Objective', milestoneObjectives[stage]);
   if (defenseVisibility) await runDefenseVisibility();
   else if (stage === 'defense') await runCompanionDrill(start);

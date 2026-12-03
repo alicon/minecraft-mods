@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
 import { fork } from 'node:child_process';
 import { appendFile, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -156,6 +157,7 @@ export async function runAssistedJob({ status, owner, script, trace, errors }) {
         await pulse();
       }
     }
+    if (!shutdown) await enableRestoredReflexes(report, action);
     const objective = (process.env.MUSHROOM_EXPEDITION_ASSISTED_OBJECTIVE || 'Run the assisted Survival scenario.')
       .replace(/\s+/g, ' ').slice(0, 180);
     await appendFile(join(report, 'playtest.log'), `[${new Date().toISOString()}] Objective | ${objective}\n`);
