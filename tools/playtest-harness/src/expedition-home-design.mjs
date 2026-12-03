@@ -111,7 +111,7 @@ export function inspectHomeDesign(volume, { door, inside }, stock, pose) {
     ...placements,
   };
   const materialGaps = Object.entries({ floor: timber, window: glazing, light }).filter(([kind, match]) =>
-    (kind === 'floor' ? featureState.floor.some(cell => !match.test(cell.block))
+    (kind === 'floor' ? featureState.floor.some(cell => earth.test(cell.block) || !hasDrySupport(cell.block))
       : !featureState[kind === 'window' ? 'windows' : 'lights'].length)
     && !Object.keys(stockCounts).some(item => match.test(item))).map(([kind]) => kind);
   return { options, stockCounts, featureState, materialGaps, views, protectedFixtures, sample: existing, site: { door, inside } };
@@ -216,7 +216,7 @@ export async function finishExpeditionHome(action, site, brief, { design = askHo
     && survey.protectedFixtures.every(fixture => verified.protectedFixtures
       .some(after => key(after.pos) === key(fixture.pos) && after.block === fixture.block)));
   const features = verified?.featureState;
-  const finished = intact && Boolean(features.floor.length && features.floor.every(cell => hasDrySupport(cell.block))
+  const finished = intact && Boolean(features.floor.length && features.floor.every(cell => hasDrySupport(cell.block) && !earth.test(cell.block))
     && features.lights.length && features.windows.length);
   return { status: placed.length && intact ? 'stage verified' : intact ? 'design deferred' : 'protected feature changed',
     provider: answer.provider, plan, placed, featuresBefore: survey.featureState, features,

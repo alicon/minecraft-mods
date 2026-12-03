@@ -1014,7 +1014,9 @@ async function playExpedition(start, stage, continued, takeover) {
   const reviewFleetJob = async () => {
     if (!fleetReview) return;
     if (await reviewFleetBoundary(await action('observe'))) return;
-    if (designHome) await designHome(await action('observe'), checkpoint.camp);
+    if (designHome && await fleetReview.portalCoach.isEnabled()) {
+      await designHome(await action('observe'), checkpoint.camp);
+    }
   };
   policy.reportScouting = message => narrate('Scouting', message, 20_000);
   if (live) policy.waitForCoaching = waitForCoaching;
