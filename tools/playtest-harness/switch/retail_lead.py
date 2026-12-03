@@ -9,7 +9,10 @@ from realm_smoke import Blocked, ScreenTimeout
 from retail_host import HostScreenTimeout
 
 
-LEAD_HUD = re.compile(r'\b[QOD]A\s+(LEA[DO] 1[1-5]|DONE 16|RETURN 17)\s+(\d{2,3})\s+(\d{2,3})\s+(\d{1,3})\s+([01])\b', re.I)
+LEAD_HUD = re.compile(
+    r'\b(?:[QOD]A|ON)\s+(LEA[DO] 1[1-5]|DONE 16|RETURN 17)\s+(\d{2,3})\s+(\d{2,3})\s+(\d{1,3})\s+([01])\b',
+    re.I,
+)
 WITNESS_PHASES = {
     'MUSHROOM_LEAD_PAIR_READY': 11,
     'MUSHROOM_LEAD_HANDOFF_VERIFIED': 16,
