@@ -35,8 +35,15 @@ Native Mac run `expedition-survival.G8LZQt` recorded an ordinary owner death fol
 
 Mac run `expedition-survival.uBnalB` reopened the closed dugout save on `3600b985`. The verifier checked the original owner's exact inventory and living Mushroom before the controller enabled the native reflexes. The bridge then observed food at 17 and the original beef in slot 3. The player continued the portal-scout task, but native defense interrupted the final floor cut, which stopped this canary. The next retry keeps defense enabled and resumes that work from verified dry footing.
 
-Mac run `expedition-survival.HF47MO` reopened the later 2.7 HP save on `5ff89b3c` and verified the same owner, inventory and original Mushroom before resuming hostile mob ticks. The skeleton killed the player once live play started. The client used native Respawn, the controller reattached to the same run, and the player slept until dawn and started provisioning for a return to Mushroom. See `feature-evidence/issue185/bedrock-dedicated-controls-18ec62dd/mac-startup-native-respawn.HF47MO.json`.
+Mac run `expedition-survival.HF47MO` reopened the later 2.7 HP save on `5ff89b3c` and verified the same owner, inventory and original Mushroom before resuming hostile mob ticks. The skeleton killed the player once live play started. The client used native Respawn and the controller reattached to the same run. The player slept, made replacement tools and fed the original Mushroom twice, raising his health from 5 to 7. When the dropped gear could no longer be verified, the controller started a field camp in the same world. See `feature-evidence/issue185/bedrock-dedicated-controls-18ec62dd/mac-startup-native-respawn.HF47MO.json`.
 
 The Mac-hosted Windows adviser retries model timeouts after 45 seconds. The longer cooldown still applies to capacity errors. Rules continues to drive the current save between available replies.
 
 Create `fleet-rules-only` in a Hybrid run’s report folder to switch the current world to Rules at a safe boundary. Remove the marker to resume advice. Set a lane’s `fleet_campaign_rollout` entry to `enabled: false` in the pool configuration to start future jobs in Rules. The coach test verifies that advice in flight expires when the operator switches modes. See [Testing](TESTING.md).
+
+
+## Bedrock qualification and fallback
+
+The native pair on the Windows-hosted LAN route observed both player identities, input modes, health, food, inventory and nearby threats. The dedicated test requires a server-side spawn for both retail clients before it issues isolated movement inputs. Run `supervised-retail-lead-rejoin-20261203T085538359425Z` reached the exact private address, accepted the native trust prompt and returned **Multiplayer Connection Failed (Door)** before a Windows spawn. The dedicated server shut down cleanly. Evidence is in `feature-evidence/issue185/supervised-retail-lead-rejoin-20261203T085538359425Z/windows/0017.jpg` and its `bds.log`.
+
+Windows and Switch retain the verified Windows-hosted LAN pair and their scripted native checks. Windows and Switch retail QA owns qualifying the independent action and resulting observation for each client before the fleet may use the Bedrock job driver. The Mac Bedrock and background Bedrock lanes use the scripted workflows in the matrix.
