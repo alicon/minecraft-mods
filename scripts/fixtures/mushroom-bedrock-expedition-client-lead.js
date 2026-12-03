@@ -1,12 +1,22 @@
 import { BlockVolume, GameMode, ItemStack, PlayerPermissionLevel, system, world } from "@minecraft/server";
+import { startSurvivalObserver } from "./survival-observer.js";
 
 const DOG = "mushroom_yorkie:mushroom_yorkie";
+const KNOT = "minecraft:leash_knot";
 const STATE = "qa_expedition_lead";
 const FLOOR_Y = 220;
+const TETHER_POST = false;
+const LEAD_PHASE = { owner_lead: 11, owner_release: 12, guest_lead: 13, guest_walk: 14, guest_release: 15, complete: 16 };
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const readState = () => JSON.parse(world.getDynamicProperty(STATE) ?? "{}");
 const writeState = state => world.setDynamicProperty(STATE, JSON.stringify(state));
 const health = dog => dog.getComponent("minecraft:health")?.currentValue ?? 0;
+
+startSurvivalObserver({ when: players => {
+  if (players.length !== 2) return false;
+  const { phase, owner, guest } = readState();
+  return Boolean(phase && players.some(player => player.id === owner) && players.some(player => player.id === guest));
+} });
 
 function inputMode(player) {
   try {
@@ -20,6 +30,8 @@ let running = false;
 let loadedCompletedWorld = false;
 let reopened = false;
 let waitingForDogSince;
+let guestAbsentWithOwner = false;
+let guestRejoined = false;
 
 function log(marker, state, dog) {
   const line = marker + " " + JSON.stringify({
@@ -31,6 +43,42 @@ function log(marker, state, dog) {
   world.sendMessage(line);
 }
 
+function showAim(player, target, phase, rejoined) {
+  // The action bar reports the live view ray. The runner still uses ordinary input.
+  const eyes = player.getHeadLocation();
+  const rotation = player.getRotation();
+  const { location, label: kind, entity } = target;
+  const dx = location.x - eyes.x;
+  const dz = location.z - eyes.z;
+  const horizontal = Math.hypot(dx, dz);
+  const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
+  const pitch = Math.atan2(eyes.y - location.y, horizontal) * 180 / Math.PI;
+  const turn = Math.round((yaw - rotation.y + 540) % 360 - 180) + 200;
+  const tilt = Math.round(pitch - rotation.x) + 200;
+  const range = Math.min(999, Math.round(horizontal * 100));
+  const block = target.block ? player.getBlockFromViewDirection({ maxDistance: 4 })?.block : undefined;
+  const hit = entity
+    ? player.getEntitiesFromViewDirection({ maxDistance: 3 })[0]?.entity.id === entity.id
+    : block && distance(block.location, target.block) === 0;
+  const label = rejoined ? "RETURN 17" : phase === "complete" ? "DONE 16" : `${kind} ${LEAD_PHASE[phase]}`;
+  player.onScreenDisplay.setActionBar(`QA ${label} ${turn} ${tilt} ${range} ${hit ? 1 : 0}`);
+}
+
+function aimTarget(state, dog, knot) {
+  if (state.phase === "guest_walk" && state.walkPoint) {
+    return { label: "PATH", location: state.walkPoint };
+  }
+  const releasing = state.phase === "owner_release" || state.phase === "guest_release";
+  if (knot && (state.phase === "guest_lead" || state.phase === "guest_release")) {
+    return { label: "KNOT", location: knot.location, entity: knot };
+  }
+  if (state.post && releasing) {
+    const { x, y, z } = state.post;
+    return { label: "POST", location: { x: x + .5, y: y + .7, z: z + .5 }, block: state.post };
+  }
+  return { label: "LEAD", location: { ...dog.location, y: dog.location.y + .25 }, entity: dog };
+}
+
 async function prepare(owner, guest) {
   const dimension = world.getDimension("overworld");
   if (owner.dimension.id !== dimension.id || guest.dimension.id !== dimension.id) {
@@ -38,8 +86,8 @@ async function prepare(owner, guest) {
   }
   const x = Math.floor(owner.location.x);
   const z = Math.floor(owner.location.z);
-  const from = { x: x - 5, y: FLOOR_Y, z: z - 3 };
-  const to = { x: x + 9, y: FLOOR_Y, z: z + 4 };
+  const from = { x: x - 5, y: FLOOR_Y, z: z - 6 };
+  const to = { x: x + 15, y: FLOOR_Y, z: z + 7 };
   world.gameRules.doMobSpawning = false;
   world.gameRules.doDayLightCycle = false;
   world.setTimeOfDay(1000);
@@ -48,6 +96,11 @@ async function prepare(owner, guest) {
     dimension, from, to: { ...to, y: FLOOR_Y + 3 },
   });
   dimension.fillBlocks(new BlockVolume(from, to), "minecraft:grass_block");
+  const post = TETHER_POST ? { x: x + 3, y: FLOOR_Y + 1, z: z + 1 } : undefined;
+  if (post) dimension.setBlockType(post, "minecraft:oak_fence");
+  const pathMarker = { x: x + 13, y: FLOOR_Y, z: z + 1 };
+  const walkPoint = { x: pathMarker.x + .5, y: FLOOR_Y + 1.5, z: pathMarker.z + .5 };
+  dimension.setBlockType(pathMarker, "minecraft:yellow_concrete");
   const dogAt = { x: x + 0.5, y: FLOOR_Y + 1, z: z + 0.5 };
   const ownerAt = { ...dogAt, x: x - 1.5 };
   const guestAt = { ...dogAt, z: z + 3.5 };
@@ -71,17 +124,27 @@ async function prepare(owner, guest) {
   for (const [player, at] of [[owner, ownerAt], [guest, guestAt]]) {
     player.setSpawnPoint({ ...at, dimension });
   }
-  const state = { owner: owner.id, guest: guest.id, dog: dog.id, phase: "owner_lead" };
+  const state = { owner: owner.id, guest: guest.id, dog: dog.id, phase: "owner_lead", post, walkPoint };
   writeState(state);
   log("MUSHROOM_LEAD_PAIR_READY", state, dog);
-  owner.sendMessage("Hold a lead and use it on Mushroom. Then release the lead so the guest can take it.");
-  guest.sendMessage("After the owner releases Mushroom, attach your lead and walk him along the platform.");
+  owner.sendMessage(post
+    ? "Attach the lead to Mushroom, then use the oak fence to tie him for the guest."
+    : "Attach Mushroom's lead, then release him with an empty hand so the guest can attach theirs.");
+  guest.sendMessage(post
+    ? "Take Mushroom's lead from the oak fence, then walk toward the yellow marker."
+    : "After the owner releases Mushroom, attach your lead and walk toward the yellow marker.");
 }
 
 async function observePair() {
   const players = world.getAllPlayers();
-  if (players.length !== 2 || players.some(player => player.getGameMode() !== GameMode.Survival)) return;
   const state = readState();
+  if (state.phase === "complete" && !loadedCompletedWorld) {
+    const onlyOwner = players.length === 1 && players[0].id === state.owner
+      && players[0].getGameMode() === GameMode.Survival;
+    if (onlyOwner) guestAbsentWithOwner = true;
+    else if (!players.some(player => player.id === state.owner)) guestAbsentWithOwner = false;
+  }
+  if (players.length !== 2 || players.some(player => player.getGameMode() !== GameMode.Survival)) return;
   const owner = players.find(player => player.id === state.owner) ?? (state.phase ? undefined : players[0]);
   const guest = players.find(player => state.phase ? player.id === state.guest : player.id !== owner?.id);
   if (!owner || !guest) return;
@@ -110,7 +173,15 @@ async function observePair() {
   const lead = dog.getComponent("minecraft:leashable");
   if (!lead) throw new Error("The harnessed dog lost its native lead component");
   const holder = lead.leashHolder?.id ?? lead.leashHolderEntityId;
+  const leashEntity = lead.leashHolder ?? (holder ? world.getEntity(holder) : undefined);
+  const tether = state.post && leashEntity?.typeId === KNOT && distance(leashEntity.location, state.post) < 2
+    ? leashEntity : undefined;
   const previousPhase = state.phase;
+  if (LEAD_PHASE[previousPhase]) {
+    const target = aimTarget(state, dog, tether);
+    showAim(owner, target, previousPhase, guestRejoined);
+    showAim(guest, target, previousPhase, guestRejoined);
+  }
   switch (state.phase) {
     case "owner_lead":
       if (holder === owner.id) {
@@ -119,7 +190,7 @@ async function observePair() {
       }
       break;
     case "owner_release":
-      if (!lead.isLeashed) state.phase = "guest_lead";
+      if (!lead.isLeashed || tether) state.phase = "guest_lead";
       break;
     case "guest_lead":
       if (holder === guest.id) {
@@ -133,17 +204,23 @@ async function observePair() {
       if (distance(dog.location, state.guestLeadStart) >= 3) {
         state.guestWalkInput = inputMode(guest);
         state.phase = "guest_release";
-        guest.sendMessage("Mushroom walked with you. Release the lead to finish the handoff.");
+        guest.sendMessage(state.post
+          ? "Mushroom walked with you. Tie him to the oak fence and break the knot to release him."
+          : "Mushroom walked with you. Release his lead with an empty hand.");
       }
       break;
     case "guest_release":
       if (!lead.isLeashed) {
         state.phase = "complete";
         log("MUSHROOM_LEAD_HANDOFF_VERIFIED", state, dog);
-        owner.sendMessage("Save and reopen this world. Both players should join again to verify the original dog.");
+        owner.sendMessage("Stay connected while the guest leaves and rejoins. Then save and reopen the world.");
       }
       break;
     case "complete":
+      if (guestAbsentWithOwner && !guestRejoined) {
+        guestRejoined = true;
+        log("MUSHROOM_LEAD_GUEST_REJOIN_VERIFIED", state, dog);
+      }
       if (loadedCompletedWorld && !reopened) {
         reopened = true;
         log("MUSHROOM_LEAD_REOPEN_VERIFIED", state, dog);
@@ -155,6 +232,8 @@ async function observePair() {
 
 world.afterEvents.worldLoad.subscribe(() => {
   loadedCompletedWorld = readState().phase === "complete";
+  guestAbsentWithOwner = false;
+  guestRejoined = false;
   console.warn("MUSHROOM_LEAD_CLIENT_WORLD_READY");
   const interval = system.runInterval(async () => {
     if (running) return;
@@ -177,4 +256,8 @@ world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
     writeState({ owner: player.id });
     player.sendMessage("Waiting for a second Survival player in this disposable lead test.");
   }
+});
+
+world.afterEvents.playerLeave.subscribe(({ playerId }) => {
+  if (playerId === readState().owner) guestAbsentWithOwner = false;
 });

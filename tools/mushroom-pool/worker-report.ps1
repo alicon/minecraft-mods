@@ -24,8 +24,57 @@ function Read-TraceTail($path) {
         # A closing worker may rotate its trace during this sample.
     }
 }
-$listeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-    Where-Object LocalAddress -eq '127.0.0.1' | Select-Object -ExpandProperty LocalPort)
+function Get-TimelineCapture($report, $traceAge, $status, $log) {
+    $folder = Join-Path $report.FullName 'progress-screenshots'
+    $last = Get-ChildItem -LiteralPath $folder -Filter '*.png' -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+    $age = if ($last) { ($now - $last.LastWriteTimeUtc).TotalSeconds } else { ($now - $report.CreationTimeUtc).TotalSeconds }
+    $pending = Join-Path $report.FullName 'campaign-progress-view'
+    $milestone = $false
+    if ($age -ge 60 -and $traceAge -le 75 -and $status -eq 'ready' -and (Test-Path -LiteralPath $log)) {
+        $recent = Get-Content -LiteralPath $log -Encoding utf8 -Tail 12 | Select-String -Pattern '^\[(?<at>[^\]]+)\]\s*(Result|Milestone|Verification)\s*\|.*\b(adopted|reunited|portal lit|entered the (Nether|End)|checkpoint saved|dragon defeated)\b' | Select-Object -Last 1
+        $when = [DateTime]::MinValue
+        if ($recent -and [DateTime]::TryParse($recent.Matches[0].Groups['at'].Value, [ref]$when)) {
+            $delta = ($now - $when.ToUniversalTime()).TotalSeconds
+            $milestone = $delta -ge 0 -and $delta -le [math]::Min(60, $age)
+        }
+        if (($milestone -or !$last -or $age -ge 240) -and !(Test-Path -LiteralPath $pending)) {
+            $kind = if ($milestone) { 'milestone' } else { 'gameplay' }
+            $label = '90-timeline-{0}-{1}' -f $kind, [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            try {
+                $out = [IO.File]::Open($pending, 'CreateNew', 'Write', 'None')
+                try {
+                    $bytes = [Text.Encoding]::ASCII.GetBytes($label)
+                    $out.Write($bytes, 0, $bytes.Length)
+                } finally { $out.Dispose() }
+            } catch [IO.IOException] {}
+        }
+    }
+    if (!$last -or $age -gt 600) { return }
+    try {
+        Add-Type -AssemblyName System.Drawing
+        $image = [Drawing.Image]::FromFile($last.FullName)
+        try {
+            $height = [math]::Max(1, [int]($image.Height * 560 / $image.Width))
+            $thumb = [Drawing.Bitmap]::new($image, 560, $height)
+            try {
+                $stream = [IO.MemoryStream]::new()
+                try {
+                    $thumb.Save($stream, [Drawing.Imaging.ImageFormat]::Jpeg)
+                    if ($stream.Length -le 250000) {
+                        @{ at = $last.LastWriteTimeUtc.ToString("yyyy-MM-ddTHH:mm:ss.fff'Z'")
+                            jpeg = [Convert]::ToBase64String($stream.ToArray())
+                            milestone = $last.Name -like '*-milestone-*' }
+                    }
+                } finally { $stream.Dispose() }
+            } finally { $thumb.Dispose() }
+        } finally { $image.Dispose() }
+    } catch {
+        # A client can be writing or rotating its frame when the sampler reads it.
+    }
+}
+$listeners = @([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
+    Where-Object { $_.Address.Equals([Net.IPAddress]::Loopback) } | Select-Object -ExpandProperty Port)
 $workerPorts = [System.Collections.Generic.HashSet[int]]::new()
 foreach ($process in (Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='java.exe' OR Name='node.exe'")) {
     if ($process.CommandLine -match 'expedition-[a-fA-F0-9]+-client-(?<port>[0-9]+)' -or
@@ -42,6 +91,7 @@ $reports = @(foreach ($work in Get-ChildItem $qa -Directory -Filter 'expedition-
     if ($work.Name -notmatch '^expedition-(?<revision>[a-fA-F0-9]+)-client-(?<port>[0-9]+)$') { continue }
     $port = [int] $Matches.port
     $revision = $Matches.revision
+    if (($includeTimeline -or $liveTelemetryOnly) -and !$workerPorts.Contains($port) -and $listeners -notcontains $port) { continue }
     $report = Get-ChildItem (Join-Path $work.FullName 'build\playtest-reports') -Directory -Filter 'expedition-survival.*' -ErrorAction SilentlyContinue |
         Where-Object Name -ne 'expedition-survival.promoted' |
         Sort-Object CreationTimeUtc -Descending | Select-Object -First 1
@@ -79,6 +129,27 @@ $reports = @(foreach ($work in Get-ChildItem $qa -Directory -Filter 'expedition-
         (Test-Path $gameLog) -and [bool](Get-Content $gameLog -Tail 30 |
             Select-String -Pattern '^BUILD FAILED\b|^> Task .*:runClientGameTest FAILED\b' |
             Select-Object -First 1)
+    $runState = if (Test-Path (Join-Path $report.FullName 'retired-for-capacity')) { 'stopped' }
+        elseif (Test-Path $status) { (Get-Content $status -Raw).Trim() }
+        elseif ((Test-Path $clientExit) -or $terminalBuildFailure) { 'launch_failed' } else { 'starting' }
+    $terminal = $null
+    $finished = $null
+    if (!$includeTimeline -and !$liveTelemetryOnly -and $runState -in @('failed','launch_failed','error')) {
+        $evidence = Get-Item -LiteralPath $clientExit,$gameLog -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+        if ($evidence -and ($now - $evidence.LastWriteTimeUtc).TotalHours -lt 2) {
+            $finished = $evidence.LastWriteTimeUtc.ToString('o')
+            $assertion = Get-Content -LiteralPath $gameLog -Tail 100 -ErrorAction SilentlyContinue |
+                Where-Object { $_ -match 'AssertionError:' -and $_ -notmatch 'The Survival controller reported a failure' } |
+                Select-Object -Last 1
+            $terminal = if ($assertion) { $assertion.Substring(0, [Math]::Min(500, $assertion.Length)) }
+                elseif ($runState -eq 'launch_failed') { 'Java client exited before native gameplay started. See game.log.' }
+                else { 'The Java client exited unsuccessfully. See game.log.' }
+        }
+    }
+    $frame = if ($includeTimeline -and $listeners.Contains($port) -and $null -ne $traceAge) {
+        Get-TimelineCapture $report $traceAge $runState $log
+    }
     [pscustomobject]@{
         run = $report.Name
         revision = $revision
@@ -87,8 +158,10 @@ $reports = @(foreach ($work in Get-ChildItem $qa -Directory -Filter 'expedition-
         bridge_listening = ($listeners -contains $port)
         worker_running = $workerPorts.Contains($port)
         action_age_seconds = $traceAge
-        status = $(if (Test-Path $status) { (Get-Content $status -Raw).Trim() }
-            elseif ((Test-Path $clientExit) -or $terminalBuildFailure) { 'launch_failed' } else { 'starting' })
+        status = $runState
+        finished_utc = $finished
+        terminal_reason = $terminal
+        timeline_capture = $frame
         controller = $(if (Test-Path $log) { (Get-Content $log -Encoding utf8 -First 1).ToString() })
         latest = @(if (Test-Path $log) {
             Get-Content $log -Encoding utf8 -Tail $(if ($includeTimeline) { 48 } else { 4 }) |

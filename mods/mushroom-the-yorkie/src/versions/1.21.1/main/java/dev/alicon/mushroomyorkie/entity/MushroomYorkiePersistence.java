@@ -7,6 +7,7 @@ import net.minecraft.nbt.NbtOps;
 
 final class MushroomYorkiePersistence {
 	private static final String HUNGER_KEY = "Hunger", POTTY_KEY = "Potty", MOOD_KEY = "Mood", ENERGY_KEY = "Energy";
+	private static final String LAST_HUNGER_TICK = "LastHungerTick", RESTING_FOR_HUNGER = "RestingForHunger";
 	private static final String NIGHT_WAKE_TICKS_KEY = "NightWakeTicks", HARNESS_KEY = "Harness";
 	private static final String PEACEFUL_MOB_BARK_MUTED_UNTIL_KEY = "PeacefulMobBarkMutedUntil";
 	private static final String LAST_FOOD_BOWL_DAY_KEY = "LastFoodBowlDay", LAST_WATER_BOWL_DAY_KEY = "LastWaterBowlDay";
@@ -18,6 +19,8 @@ final class MushroomYorkiePersistence {
 
 	static void save(MushroomYorkieEntity yorkie, CompoundTag tag) {
 		tag.putInt(HUNGER_KEY, yorkie.needs.hunger());
+		tag.putLong(LAST_HUNGER_TICK, yorkie.lastHungerTick);
+		tag.putBoolean(RESTING_FOR_HUNGER, yorkie.restingForHunger);
 		tag.putInt(POTTY_KEY, yorkie.needs.potty());
 		tag.putInt(MOOD_KEY, yorkie.needs.mood());
 		tag.putInt(ENERGY_KEY, yorkie.needs.energy());
@@ -49,6 +52,8 @@ final class MushroomYorkiePersistence {
 				tag.contains(MOOD_KEY) ? tag.getInt(MOOD_KEY) : PetNeeds.DEFAULT_MOOD,
 				tag.contains(ENERGY_KEY) ? tag.getInt(ENERGY_KEY) : PetNeeds.DEFAULT_ENERGY
 		);
+		yorkie.lastHungerTick = tag.contains(LAST_HUNGER_TICK) ? tag.getLong(LAST_HUNGER_TICK) : -1L;
+		yorkie.restingForHunger = tag.getBoolean(RESTING_FOR_HUNGER);
 		yorkie.nightWakeTicks = tag.contains(NIGHT_WAKE_TICKS_KEY) ? tag.getInt(NIGHT_WAKE_TICKS_KEY) : 0;
 		yorkie.setHarness(tag.contains(HARNESS_KEY) && tag.getBoolean(HARNESS_KEY));
 		yorkie.expeditionCamp.mark(tag.contains(MushroomCampState.ANCHOR_KEY)

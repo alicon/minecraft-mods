@@ -1,0 +1,67 @@
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import release
+
+
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.work = self.home / 'stage'
+        self.live = self.home / 'multiverse'
+        self.live.mkdir()
+        self.source = self.work / 'source' / release.SOURCE
+        self.source.mkdir(parents=True)
+        (self.live / 'server.py').write_text('previous')
+        (self.source / 'server.py').write_text('candidate')
+        self.production = self.home / 'production-web.json'
+        self.candidate = {
+            'id': 'candidate', 'revision': 'candidate', 'based_on': None, 'files': ['server.py'],
+            'before': release.fingerprints(self.live, ['server.py']),
+            'staged_files': release.fingerprints(self.source, ['server.py']),
+        }
+
+    def test_new_production_drift_cannot_overwrite_a_release(self):
+        (self.live / 'server.py').write_text('other thread')
+        with self.assertRaisesRegex(RuntimeError, 'Production changed'):
+            release.promote_web(self.candidate, self.work, self.home, self.production)
+        self.assertEqual((self.live / 'server.py').read_text(), 'other thread')
+
+    def test_failed_live_check_rolls_back_the_deployed_files(self):
+        with patch.object(release, 'restart_web') as restart, patch.object(
+            release, 'check_production', side_effect=[RuntimeError('candidate check failed'), None],
+        ):
+            with self.assertRaisesRegex(RuntimeError, 'candidate check failed'):
+                release.promote_web(self.candidate, self.work, self.home, self.production)
+        self.assertEqual(restart.call_count, 2)
+        self.assertEqual((self.live / 'server.py').read_text(), 'previous')
+        self.assertFalse(self.production.exists())
+        self.assertFalse(self.production.with_suffix('.pending').exists())
+
+    def test_promotion_records_the_exact_live_files(self):
+        with patch.object(release, 'restart_web'), patch.object(release, 'check_production'):
+            release.promote_web(self.candidate, self.work, self.home, self.production)
+        self.assertEqual((self.live / 'server.py').read_text(), 'candidate')
+        self.assertEqual(release.load(self.production)['files'], self.candidate['staged_files'])
+
+    def test_native_receipt_requires_clean_revision_and_gameplay(self):
+        (self.work / 'source-build.txt').write_text('Revision candidate\n M dirty-file\n')
+        with self.assertRaisesRegex(RuntimeError, 'exact clean staged commit'):
+            release.check_native_java(self.candidate, self.work)
+        (self.work / 'source-build.txt').write_text('Revision candidate\n')
+        (self.work / 'game.log').write_text('World loading finished\n')
+        log = self.work / 'playtest.log'
+        log.write_text('[time] Run | policy fleet-hybrid.\n')
+        with self.assertRaisesRegex(RuntimeError, 'observed Survival progress'):
+            release.check_native_java(self.candidate, self.work)
+        with log.open('a') as stream:
+            stream.write('[time] Action | Crafted 1 × wooden pickaxe.\n')
+        self.assertEqual(release.check_native_java(self.candidate, self.work)['run'], 'stage')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -37,11 +37,12 @@ final class ExpeditionFeedingClientScenario {
 			owner.getInventory().setItem(3, new ItemStack(Items.MUTTON, 2));
 			var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
 			dog.claimFor(owner);
-			dog.setPos(Vec3.atBottomCenterOf(camp.east(7)));
+			dog.setPos(Vec3.atBottomCenterOf(camp.east(4)));
 			dog.setHealth(STARTING_HEALTH);
 			level.addFreshEntity(dog);
 			var sheep = Objects.requireNonNull(EntityType.SHEEP.create(level, EntitySpawnReason.TRIGGERED));
-			sheep.setPos(Vec3.atBottomCenterOf(camp.east(12)));
+			// The peaceful-mob goal only considers prey within eight blocks of the owner.
+			sheep.setPos(Vec3.atBottomCenterOf(camp.east(7)));
 			sheep.setNoAi(true);
 			level.addFreshEntity(sheep);
 			return new Fixture(camp, sheep.blockPosition(), dog.getUUID(), dog.getId());

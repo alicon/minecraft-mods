@@ -48,11 +48,85 @@ Example client configuration:
 }
 ```
 
+## Agent QA reports and scenario selection
+
+The same contract is available through local MCP and the authenticated web API.
+Use `search_audit` or `GET /api/records` to find the evidence record IDs. The
+HTTP write requests use JSON and the header `X-Multiverse: qa`.
+
+| MCP tool | HTTP | Fields |
+| --- | --- | --- |
+| `report_bug` | `POST /api/qa/bugs` | `agent`, `fingerprint`, `area`, `title`, `expected`, `actual`, `evidence` |
+| `report_fix` | `POST /api/qa/fixes` | `agent`, `bug_id`, `commit`, `artifact`, `summary`, `baseline`, `replay` |
+| `get_qa_credit` | `GET /api/qa/credit?agent=...` | `agent` |
+| `get_qa_scenarios` | `GET /api/qa/scenarios` | Optional `platform`, `seed` and `scenario` |
+| `assign_qa_scenario` | `POST /api/qa/assignments` | `agent`, `platform`, `scenario`, `seed` |
+| `get_qa_assignments` | `GET /api/qa/assignments?platform=...` | `platform` |
+
+Use a short, stable agent label and a shared fingerprint such as
+`companion-feed.one-meal-heals-original-dog`. Reuse the fingerprint across
+lanes. The first reporter receives discovery credit. An additional independent
+run adds one observation. Retries reuse the existing IDs and attribution.
+The area is `Game and pack` or `Test harness`. Agent labels are declared by
+the caller on authenticated connections.
+
+Fix submissions require the full Git commit, replay artifact SHA-256, and
+two distinct evidence records on the same platform. A fix earns credit when the
+imported harness receipts show the same assertion failing and passing on the
+same scenario and variation, with distinct baseline and fixed artifacts.
+When structured proof is missing or cannot be matched, the submission is
+recorded as pending. Repeat it with the same keys after evidence is imported
+or submit a new replay. A verified fix counts once in Bugs squashed, and
+subsequent platform verifications add coverage.
+
+The scenario catalog records player goals, expected outcomes, and terrain,
+equipment, and training combinations. A seed with a platform picks a
+repeatable scenario and variant from the adapters available on that lane.
+Every lane can receive assignments. The inbox is an agent handoff and a
+persistent replay plan. When a runner imports a result, `latest_result`
+identifies its audit record, run, and outcome. Agents with a runnable adapter can use its entry point
+in a disposable world. Agents can stage unadapted plans themselves and use
+`report_bug` with the resulting evidence. Keep active campaign saves in their
+current world when picking up assigned work.
+
+### Scenario and agent browsers
+
+| MCP tool | HTTP | Fields |
+| --- | --- | --- |
+| `browse_qa_scenarios` | `GET /api/qa/scenario-browser` | None |
+| `propose_qa_scenario` | `POST /api/control/scenario-idea` | `id`, `title`, `goal`, `capability`, `assertion`, `reference` |
+| `browse_qa_agents` | `GET /api/qa/agent-browser` | None |
+| `guide_qa_agent` | `POST /api/control/agent-guidance` | `id`, `agent`, `prompt`, `duration_seconds` |
+
+Use the signed-in owner origin with `X-Multiverse: control` and a JSON body for HTTP writes.
+Local MCP writes require `MUSHROOM_MULTIVERSE_CONTROL=1`. Reuse the same ID and payload for retries.
+`reference` is an HTTPS source URL or an empty string. An idea remains a proposal until a fixture and runner are reviewed.
+Guidance lasts 60 seconds to 24 hours and applies to roles marked `steerable`. It focuses the next eligible research or review.
+The agent browser reports the harness and explicit model and effort settings. A missing model or effort means the provider chooses it.
+
+## Runner control
+
+`GET /api/control` returns the versioned runner inventory, capacity, and the last 20 requests. `POST /api/control/actions` accepts `request_id`, `target`, and `action` and returns a queued receipt. Use a fresh request ID for a new action and reuse it when retrying the same request. The coordinator applies one pending action per runner. A browser POST requires the existing owner-only Cloudflare Access identity, the same-origin browser `Origin`, `X-Multiverse: control`, and a JSON body. The private LAN link can read the inventory.
+
+`get_harness_status` reads the same inventory through MCP. Set `MUSHROOM_MULTIVERSE_CONTROL=1` only on an operator's local MCP connection to enable `request_harness_action`. Keep gameplay and model-review connections read-only for these controls.
+
+The API supplies each runner’s display state, problem, and operator action. Runner Control shows the scheduled retry time when the runner publishes one. The Mac menu bar reads the same local status contract and can manage the Multiverse web services while the site is stopped.
+
+Pause stops new automatic dispatch. Java clients already in progress retain their saves and continue normally. The Switch uses its driver's existing save and release path. Restart waits for the managed dispatcher to finish and requests a new service run. A registered Mac Bedrock runner tests a disposable local save when the desktop is idle and reports permission or launch blockers on its control card.
+
 ## Private HTTPS
 
 `https://mushroommultiverse.com` uses Cloudflare Access and the `mushroom-multiverse-mac` tunnel. Access allows only the configured owner email. The tunnel points at port 8765 on the Mac loopback address and validates the app-specific Access JWT. The origin independently checks the JWT signature, audience, issuer, expiration, hostname, and email. The tunnel credential is in the login Keychain under `com.alicon.mushroom-multiverse-tunnel`.
 
 The Cloudflare-facing jobs are `com.alicon.mushroom-multiverse-origin` and `com.alicon.mushroom-multiverse-tunnel`. To disconnect the domain, remove the published application route for this tunnel in Cloudflare. The port 8764 local access link continues to work independently.
+
+## Live gameplay
+
+Open **Live gameplay** to select and watch one of the active Mac Java
+campaigns. The view requests first-person frames from the native screenshot
+inbox while the tab is visible. Pause freezes the current frame. Image
+requests authenticate through the same route as the dashboard and are served
+without caching. The viewer does not control the game or capture the desktop.
 
 ## Timeline and deployment
 
@@ -63,6 +137,10 @@ then use Live to follow new samples again. Captures and failures open their
 evidence and review thread.
 
 The Mac and Windows Java sampler records observations about every 45 seconds.
+The standalone Mac Java launcher publishes reports under
+`MushroomQA/mac-java-reports` and leaves a link in the checkout. The sampler
+matches each report to its running checkout. A restored End fight appears as
+a Side quest with its reported gameplay objective.
 Active play comes from recent movement or a successful gameplay action. An
 explicit QA hold takes precedence. A running client with no recent gameplay is
 reported as stalled after the two-minute observation window. Live status expires
@@ -85,7 +163,7 @@ window, `get_overview` for totals, `get_screenshot` for image content,
 the audit JSON to a private temporary file.
 
 The QA harness source lives here. On the Mac, copy the Python modules,
-`lessons.json` and `web/` into
+`lessons.json`, `scenarios.json` and `web/` into
 `~/Library/Application Support/MushroomQA/multiverse`. That runtime copy lets
 the LaunchAgents read the code without requiring Documents folder access.
 Keep the audit database, captures and local access configuration in the
@@ -93,3 +171,76 @@ runtime directory. `MUSHROOM_MULTIVERSE_STATE` selects a different state
 directory for local tests. On upgrade, restart the web and origin jobs.
 Schedule `telemetry.py` as `com.alicon.mushroom-multiverse-telemetry` with
 `StartInterval` of 45 seconds and the same runtime copy as the web job.
+
+
+### Recording a Java stall recovery
+
+A continuously sampled Java stall turns red after 30 minutes. Verified
+gameplay during a recovery restarts the clock. A review or a failed retry
+does not restart it. The hourly QA diagnostic includes overdue run IDs,
+attempt counts and the most recent recorded outcome.
+
+The timeline counts verified checkpoint reopens and recorded recovery
+attempts for the exact run. Assisted actions can submit evidence in the
+dashboard runtime's `remediation/` directory using a JSON object with
+`platform`, `run`, and an `attempts` array. Each attempt has a stable `id`,
+an ISO 8601 `at`, a short `title`, and an evidence-based `outcome`. Set
+`resumed` to true only for an outcome that confirms in-game activity
+resumed. An imported strategy shows as an Astra review only when the
+run ID appears in the triage evidence attached to that published strategy.
+
+### Operator permissions
+
+Use the Multiverse MCP tool `request_permission` before crossing an operator boundary. Supply a stable request ID, agent, exact action, scope, boundary, and reason. The signed-in owner reviews the same request in Permissions on the website or iPhone. The request and grant expire 24 hours after submission. The agent can read `get_permission`. The trusted executor must compare the operation to the stored scope and consume its grant transactionally before starting. A successful claim authorizes that exact action once. Save the request ID with the action's evidence. If execution is interrupted after a claim, reconcile the actual result before requesting another grant. Other QA work can continue while a request waits.
+
+### Durable QA jobs
+
+Use **QA jobs** on the signed-in Multiverse or `submit_qa_job` on a control-enabled
+MCP session. A job ID doubles as its submission idempotency key. Retrying the
+same ID returns the original plan and deadline. An assignment has a wall-clock
+deadline, one active attempt, a maximum attempt count and a required pass count.
+Temporary priority expires on wall time, including time spent offline. Pausing
+preserves the job and prevents another attempt. An active native driver can
+finish and clean up under its existing lease.
+
+The app stores the job ledger at `meta-supervisor/mission.sqlite3`. Review the
+interpreted plan, decisions and attempt receipts with `get_qa_jobs`, or open the
+job in Multiverse. The job and its result decision link to the original native
+receipt. Multiverse checks the receipt against the digest saved with the attempt
+before serving it. Harness comparisons link to their separate comparison records.
+A runner must record its attempt before opening a client.
+Only its exact native result can close that attempt after a restart. A missing
+receipt spends an attempt and gets no pass or gameplay credit. Runner elapsed
+time includes setup and cleanup. Verified gameplay time requires separate native
+interval evidence.
+
+Enable job dispatch for the installed Switch supervisor by setting
+`mission_jobs: true` in its reviewed configuration. Job attempts select existing
+disposable cases under the same hardware lease as the standing rotation. The
+rotation prefers changed reviewed fixtures and cases with older verified passes.
+The Mac Java coordinator can dispatch `guest-rejoin` when `java_daycare` in
+`meta-supervisor/config.json` supplies two distinct clean, pinned
+`guest_checkout` and `owner_checkout` paths, their shared Git `revision` and
+the installed `java_home`. Keep these checkouts accessible to the launchd
+service, for example inside `MushroomQA/java-daycare`. Its receipt pins the
+revision and records both client logs. A plan waits for an eligible runner and
+expires if it reaches the deadline without enough passes.
+
+The multiplayer coverage plan uses these routes:
+
+| Edition | Clients and join route | Coverage |
+| --- | --- | --- |
+| Java | Two independently driven Mac Fabric clients on a disposable loopback server | Owner and guest join, lead interaction, and rejoin with the original dog. The `guest-rejoin` assignment records each client's evidence. |
+| Bedrock | A physical Switch using its own controller and HDMI capture, joining an isolated official Bedrock Dedicated Server through LAN discovery | Native remote join, gameplay, and save/leave on reviewed fixtures. The Switch runs local movement and inventory coverage when LAN is unavailable. |
+| Bedrock retail pair | Independently driven Mac Bedrock host and physical Switch guest on a disposable LAN world | Qualify both retail identities and the build pair before scheduling guest rejoin and shared-state checks. Use a separately approved test Realm for the Realm join route. |
+
+Record the route and proof from each client before crediting a retail-pair
+result. Keep the Java pair and the available Bedrock cases running when a
+retail account or route is waiting on an owner decision.
+
+For an owner-controlled attempt allowance change, use `request_qa_budget` with
+the job ID and proposed limit. The Permissions queue shows the current allowance,
+proposed allowance and policy version. The application claims an approval once
+and applies it only to that same active job and allowance. The interpreted
+plan remains in history. A crash after the claim leaves the grant consumed,
+so a runner cannot repeat an uncertain operation on startup.

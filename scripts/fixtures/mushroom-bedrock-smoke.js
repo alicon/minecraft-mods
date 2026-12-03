@@ -104,6 +104,9 @@ async function testDomesticCare(puppy, dimension) {
 
   const house = { x: 7, y: 201, z: 8 };
   const bed = { x: 6, y: 201, z: 9 };
+  const entrance = { ...house, z: house.z + 1 };
+  // Some seeds leave a snow layer at the entrance. Start with a clear path.
+  dimension.setBlockType(entrance, "minecraft:air");
   dimension.setBlockPermutation(house, BlockPermutation.resolve(NAMESPACE + "doghouse", {
     "minecraft:cardinal_direction": "south",
   }));
@@ -131,7 +134,6 @@ async function testDomesticCare(puppy, dimension) {
     throw new Error("Mushroom did not stay asleep after settling");
   }
 
-  const entrance = { ...house, z: house.z + 1 };
   dimension.setBlockType(entrance, "minecraft:stone");
   await waitFor(() => puppy.getProperty(NAMESPACE + "home_goal") === "sleep"
     && Math.floor(puppy.location.x) === bed.x && Math.floor(puppy.location.z) === bed.z,

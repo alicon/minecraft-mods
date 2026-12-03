@@ -1,0 +1,448 @@
+diff --git a/src/client/java/com/mcagent/mcp/client/McAgentClient.java b/src/client/java/com/mcagent/mcp/client/McAgentClient.java
+index 805c2e3..f7cfc43 100644
+--- a/src/client/java/com/mcagent/mcp/client/McAgentClient.java
++++ b/src/client/java/com/mcagent/mcp/client/McAgentClient.java
+@@ -17,0 +18 @@ import com.mcagent.mcp.client.tools.GoToTool;
++import com.mcagent.mcp.client.tools.CoverRetreatTool;
+@@ -132 +133,2 @@ public class McAgentClient implements ClientModInitializer {
+-		registry.register(new LookTool(bridge));
++		registry.register(new CoverRetreatTool(bridge, control));
++		registry.register(new LookTool(bridge, control));
+diff --git a/src/client/java/com/mcagent/mcp/client/control/AgentControl.java b/src/client/java/com/mcagent/mcp/client/control/AgentControl.java
+index 93f0593..47e4c2f 100644
+--- a/src/client/java/com/mcagent/mcp/client/control/AgentControl.java
++++ b/src/client/java/com/mcagent/mcp/client/control/AgentControl.java
+@@ -4,0 +5 @@ import com.mcagent.mcp.client.blocks.BlockScanner;
++import com.mcagent.mcp.tools.McpTool.ToolException;
+@@ -41,0 +43,2 @@ public final class AgentControl {
++	private TurnTask turn;
++	private final CoverRetreat cover = new CoverRetreat();
+@@ -65,0 +69 @@ public final class AgentControl {
++		if (cover.isRetreating()) return CompletableFuture.completedFuture(false);
+@@ -80,0 +85 @@ public final class AgentControl {
++		if (cover.isRetreating()) return;
+@@ -90,0 +96 @@ public final class AgentControl {
++		if (cover.isRetreating()) throw new ToolException("retreat to cover is in progress");
+@@ -101,0 +108 @@ public final class AgentControl {
++		if (c.cover.isRetreating()) return c.cover.input();
+@@ -157,0 +165 @@ public final class AgentControl {
++		if (cover.isRetreating()) return CompletableFuture.completedFuture(false);
+@@ -168,0 +177 @@ public final class AgentControl {
++		if (cover.isRetreating()) throw new ToolException("retreat to cover is in progress");
+@@ -183,0 +193 @@ public final class AgentControl {
++		if (cover.isRetreating()) throw new ToolException("retreat to cover is in progress");
+@@ -197,0 +208,38 @@ public final class AgentControl {
++	public CompletableFuture<JsonObject> startTurn(LocalPlayer player, float yaw, float pitch) {
++		if (cover.isRetreating()) throw new ToolException("retreat to cover is in progress");
++		cancelTurn("replaced by look");
++		turn = new TurnTask(player, yaw, pitch);
++		return turn.done;
++	}
++
++	private void cancelTurn(String reason) {
++		if (turn == null) return;
++		turn.done.completeExceptionally(new ToolException(reason));
++		turn = null;
++	}
++
++	public JsonObject armCover(Minecraft mc, BlockPos pos, int exposureTicks) {
++		return cover.arm(mc, pos, exposureTicks);
++	}
++
++	public JsonObject coverStatus() {
++		return cover.status();
++	}
++
++	public void disarmCover() {
++		cover.disarm();
++	}
++
++	public boolean isRetreating() {
++		return cover.isRetreating();
++	}
++
++	private void beginCoverRetreat(Minecraft mc, String reason) {
++		interruptAgent(mc, reason, true);
++		cancelTurn(reason);
++		finishMove(false);
++		finishUse(mc, false);
++		cancelMenuTask(reason);
++		lastInterrupt = reason;
++	}
++
+@@ -205,0 +254,6 @@ public final class AgentControl {
++		if (mc.player.isDeadOrDying()) {
++			stopAll(mc);
++			return;
++		}
++		cover.tick(mc, reason -> beginCoverRetreat(mc, reason));
++		if (cover.isRetreating()) return;
+@@ -209 +263,3 @@ public final class AgentControl {
+-		if (goTo != null && goTo.tick(mc) != null) {
++		boolean aiming = turn != null;
++		if (aiming && turn.tick(mc.player)) turn = null;
++		if (goTo != null && goTo.tick(mc, !aiming) != null) {
+@@ -235,0 +292,2 @@ public final class AgentControl {
++		cover.disarm();
++		cancelTurn("stopped");
+@@ -252,0 +311 @@ public final class AgentControl {
++		o.add("coverRetreat", cover.status());
+diff --git a/src/client/java/com/mcagent/mcp/client/control/CoverRetreat.java b/src/client/java/com/mcagent/mcp/client/control/CoverRetreat.java
+new file mode 100644
+index 0000000..1bbec70
+--- /dev/null
++++ b/src/client/java/com/mcagent/mcp/client/control/CoverRetreat.java
+@@ -0,0 +1,128 @@
++package com.mcagent.mcp.client.control;
++
++import com.google.gson.JsonObject;
++import com.mcagent.mcp.tools.McpTool.ToolException;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.multiplayer.ClientLevel;
++import net.minecraft.client.player.LocalPlayer;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
++import net.minecraft.world.entity.EntityType;
++import net.minecraft.world.entity.player.Input;
++import net.minecraft.world.level.ClipContext;
++import net.minecraft.world.phys.HitResult;
++import net.minecraft.world.phys.Vec3;
++
++import java.util.function.Consumer;
++
++/** Owns a bounded, same-level retreat so it can begin before the next harness call. */
++final class CoverRetreat {
++	private static final double RANGE = 6;
++	private static final int WALK_LIMIT_TICKS = 42;
++	private static final int PROJECTILE_LOOKAHEAD_TICKS = 10;
++
++	private BlockPos destination;
++	private ClientLevel armedLevel;
++	private int exposureLeft;
++	private float health;
++	private GoToTask walk;
++	private String state = "idle";
++	private String trigger;
++
++	JsonObject arm(Minecraft mc, BlockPos pos, int exposureTicks) {
++		LocalPlayer player = mc.player;
++		if (walk != null) throw new ToolException("retreat to cover is in progress");
++		if (pos.getY() != player.blockPosition().getY() || target(pos).distanceTo(player.position()) > RANGE
++				|| !dryFooting(mc.level, pos)) {
++			throw new ToolException("cover must be dry, within six blocks and on the same level");
++		}
++		destination = pos;
++		armedLevel = mc.level;
++		exposureLeft = exposureTicks;
++		health = player.getHealth();
++		state = "armed";
++		trigger = null;
++		return status();
++	}
++
++	void disarm() {
++		destination = null;
++		armedLevel = null;
++		walk = null;
++		state = "idle";
++		trigger = null;
++	}
++
++	boolean isRetreating() {
++		return walk != null;
++	}
++
++	Input input() {
++		return walk.input();
++	}
++
++	JsonObject status() {
++		JsonObject result = new JsonObject();
++		result.addProperty("state", state);
++		if (trigger != null) result.addProperty("trigger", trigger);
++		return result;
++	}
++
++	void tick(Minecraft mc, Consumer<String> interrupt) {
++		if (destination == null) return;
++		LocalPlayer player = mc.player;
++		if (mc.screen != null || armedLevel != mc.level) {
++			disarm();
++			return;
++		}
++		if (walk == null) {
++			String cause = hazard(player, armedLevel);
++			health = player.getHealth();
++			if (--exposureLeft > 0 && cause == null) return;
++			trigger = cause == null ? "exposure_limit" : cause;
++			if (!dryFooting(armedLevel, destination) || Math.abs(destination.getY() - player.getY()) > 0.5
++					|| target(destination).distanceTo(player.position()) > RANGE) {
++				destination = null;
++				state = "blocked";
++				return;
++			}
++			interrupt.accept("retreat to cover: " + trigger);
++			walk = new GoToTask(target(destination), 0, 0.35, WALK_LIMIT_TICKS, false);
++			state = "retreating";
++		}
++		JsonObject result = walk.tick(mc);
++		if (result != null) {
++			state = result.get("arrived").getAsBoolean() ? "arrived" : "blocked";
++			destination = null;
++			walk = null;
++		}
++	}
++
++	private static Vec3 target(BlockPos pos) {
++		return Vec3.atBottomCenterOf(pos);
++	}
++
++	static boolean dryFooting(ClientLevel level, BlockPos pos) {
++		return level.hasChunkAt(pos) && level.getFluidState(pos).isEmpty()
++				&& level.getFluidState(pos.above()).isEmpty()
++				&& level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()
++				&& level.getBlockState(pos.above()).getCollisionShape(level, pos.above()).isEmpty()
++				&& level.getBlockState(pos.below()).isFaceSturdy(level, pos.below(), Direction.UP);
++	}
++
++	private String hazard(LocalPlayer player, ClientLevel level) {
++		if (player.getHealth() < health - 0.01F) return "damage";
++		if (player.isOnFire()) return "fire";
++		var bounds = player.getBoundingBox().inflate(0.35);
++		for (var ball : level.getEntities(player, bounds.inflate(10), e -> e.getType() == EntityType.SMALL_FIREBALL)) {
++			Vec3 from = ball.position();
++			Vec3 to = from.add(ball.getDeltaMovement().scale(PROJECTILE_LOOKAHEAD_TICKS));
++			var impact = bounds.clip(from, to);
++			if (impact.isPresent() && level.clip(new ClipContext(from, impact.get(),
++					ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player)).getType() == HitResult.Type.MISS) {
++				return "incoming_fireball";
++			}
++		}
++		return null;
++	}
++}
+diff --git a/src/client/java/com/mcagent/mcp/client/control/GoToTask.java b/src/client/java/com/mcagent/mcp/client/control/GoToTask.java
+index 5398c1a..5803640 100644
+--- a/src/client/java/com/mcagent/mcp/client/control/GoToTask.java
++++ b/src/client/java/com/mcagent/mcp/client/control/GoToTask.java
+@@ -28 +28 @@ final class GoToTask {
+-	private static final float TURN_DEGREES_PER_TICK = 12.0F;
++	private static final float TURN_DEGREES_PER_TICK = 30.0F;
+@@ -34,0 +35 @@ final class GoToTask {
++	private final boolean faceTarget;
+@@ -42,0 +44,4 @@ final class GoToTask {
++		this(point, entityId, stopDistance, maxTicks, true);
++	}
++
++	GoToTask(Vec3 point, int entityId, double stopDistance, int maxTicks, boolean faceTarget) {
+@@ -46,0 +52 @@ final class GoToTask {
++		this.faceTarget = faceTarget;
+@@ -55,0 +62,4 @@ final class GoToTask {
++		return tick(mc, true);
++	}
++
++	JsonObject tick(Minecraft mc, boolean steer) {
+@@ -79 +89,2 @@ final class GoToTask {
+-		float yaw = p.getYRot() + Mth.clamp(yawError, -TURN_DEGREES_PER_TICK, TURN_DEGREES_PER_TICK);
++		boolean turning = faceTarget && steer;
++		float yaw = turning ? p.getYRot() + Mth.clamp(yawError, -TURN_DEGREES_PER_TICK, TURN_DEGREES_PER_TICK) : p.getYRot();
+@@ -83,4 +93,0 @@ final class GoToTask {
+-		if (Math.abs(direction) > 2) {
+-			input = NO_MOVEMENT;
+-			return null;
+-		}
+@@ -92,0 +100,5 @@ final class GoToTask {
++		if (!faceTarget && hazard == null) {
++			double step = Math.min(0.6, dist);
++			BlockPos next = BlockPos.containing(p.getX() + forwardX * step, target.y, p.getZ() + forwardZ * step);
++			if (!CoverRetreat.dryFooting(level, next)) hazard = "retreat footing is blocked";
++		}
+@@ -94 +106 @@ final class GoToTask {
+-			if (Math.abs(yawError) <= TURN_DEGREES_PER_TICK) return finish(p, false, hazard);
++			if (!turning || Math.abs(yawError) <= TURN_DEGREES_PER_TICK) return finish(p, false, hazard);
+@@ -105 +117 @@ final class GoToTask {
+-		boolean jump = (p.horizontalCollision && p.onGround()) || p.isInWater();
++		boolean jump = faceTarget && (p.horizontalCollision && p.onGround() || p.isInWater());
+@@ -107 +119,3 @@ final class GoToTask {
+-		input = new Input(Math.abs(direction) < 2, false, direction < 0, direction > 0, jump, false, sprint);
++		int turn = Math.abs(direction);
++		input = new Input(turn < 2, turn > 2, direction < 0 && turn < 4, direction > 0 && turn < 4,
++				jump, false, sprint);
+diff --git a/src/client/java/com/mcagent/mcp/client/control/TurnTask.java b/src/client/java/com/mcagent/mcp/client/control/TurnTask.java
+new file mode 100644
+index 0000000..6172aba
+--- /dev/null
++++ b/src/client/java/com/mcagent/mcp/client/control/TurnTask.java
+@@ -0,0 +1,39 @@
++package com.mcagent.mcp.client.control;
++
++import com.google.gson.JsonObject;
++import net.minecraft.client.player.LocalPlayer;
++import net.minecraft.util.Mth;
++
++import java.util.concurrent.CompletableFuture;
++
++/** Completes a turn in 1–6 client ticks, using the shortest yaw arc. */
++final class TurnTask {
++	final CompletableFuture<JsonObject> done = new CompletableFuture<>();
++	private final float yaw;
++	private final float pitch;
++	private final float yawDelta;
++	private final float pitchDelta;
++	private final int duration;
++	private int elapsed;
++
++	TurnTask(LocalPlayer player, float targetYaw, float targetPitch) {
++		yaw = player.getYRot();
++		pitch = player.getXRot();
++		yawDelta = Mth.wrapDegrees(targetYaw - yaw);
++		pitchDelta = targetPitch - pitch;
++		duration = Math.max(1, (int) Math.ceil(Math.max(Math.abs(yawDelta), Math.abs(pitchDelta)) / 30));
++	}
++
++	boolean tick(LocalPlayer player) {
++		float progress = (float) ++elapsed / duration;
++		player.setYRot(yaw + yawDelta * progress);
++		player.setYHeadRot(player.getYRot());
++		player.setXRot(pitch + pitchDelta * progress);
++		if (elapsed < duration) return false;
++		JsonObject view = new JsonObject();
++		view.addProperty("yaw", player.getYRot());
++		view.addProperty("pitch", player.getXRot());
++		done.complete(view);
++		return true;
++	}
++}
+diff --git a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
+index e022d53..5f4d3b0 100644
+--- a/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
++++ b/src/client/java/com/mcagent/mcp/client/reflex/Reflexes.java
+@@ -107 +107 @@ public final class Reflexes {
+-		if (mc.screen != null) return; // the agent is working in a GUI
++		if (mc.screen != null || control.isRetreating()) return;
+diff --git a/src/client/java/com/mcagent/mcp/client/tools/CoverRetreatTool.java b/src/client/java/com/mcagent/mcp/client/tools/CoverRetreatTool.java
+new file mode 100644
+index 0000000..2b6827c
+--- /dev/null
++++ b/src/client/java/com/mcagent/mcp/client/tools/CoverRetreatTool.java
+@@ -0,0 +1,60 @@
++package com.mcagent.mcp.client.tools;
++
++import com.google.gson.JsonObject;
++import com.mcagent.mcp.client.GameBridge;
++import com.mcagent.mcp.client.control.AgentControl;
++import com.mcagent.mcp.tools.Args;
++import com.mcagent.mcp.tools.McpTool;
++import com.mcagent.mcp.tools.Schema;
++import com.mcagent.mcp.tools.ToolCategory;
++import net.minecraft.client.Minecraft;
++import net.minecraft.core.BlockPos;
++
++/** Sets a short-lived cover position, checked and used by the client tick. */
++public final class CoverRetreatTool implements McpTool {
++	private final GameBridge bridge;
++	private final AgentControl control;
++
++	public CoverRetreatTool(GameBridge bridge, AgentControl control) {
++		this.bridge = bridge;
++		this.control = control;
++	}
++
++	@Override
++	public String name() {
++		return "cover_retreat";
++	}
++
++	@Override
++	public ToolCategory category() {
++		return ToolCategory.MOVEMENT;
++	}
++
++	@Override
++	public String description() {
++		return "Arm a same-level cover position within six blocks. Return on incoming blaze fireball, damage, "
++				+ "fire or expiry. Omit pos to read status, or set disarm=true to cancel.";
++	}
++
++	@Override
++	public JsonObject inputSchema() {
++		return Schema.object().pos("pos", "Known dry cover block [x,y,z] for the player's feet.")
++				.integer("exposureTicks", "Max client ticks until returning to cover (default 35, max 80).")
++				.bool("disarm", "Cancel the current cover retreat.")
++				.build();
++	}
++
++	@Override
++	public JsonObject call(JsonObject args) {
++		int[] pos = Args.getPos(args, "pos");
++		boolean disarm = Args.getBool(args, "disarm", false);
++		int exposure = Args.getInt(args, "exposureTicks", 35, 1, 80);
++		if (disarm && pos != null) throw new ToolException("choose a position or disarm");
++		return bridge.callOnGameThread(() -> {
++			if (disarm) control.disarmCover();
++			if (pos == null) return control.coverStatus();
++			GameBridge.requirePlayer();
++			return control.armCover(Minecraft.getInstance(), new BlockPos(pos[0], pos[1], pos[2]), exposure);
++		});
++	}
++}
+diff --git a/src/client/java/com/mcagent/mcp/client/tools/LookTool.java b/src/client/java/com/mcagent/mcp/client/tools/LookTool.java
+index 2f9fcb8..5aef310 100644
+--- a/src/client/java/com/mcagent/mcp/client/tools/LookTool.java
++++ b/src/client/java/com/mcagent/mcp/client/tools/LookTool.java
+@@ -4,0 +5 @@ import com.mcagent.mcp.client.GameBridge;
++import com.mcagent.mcp.client.control.AgentControl;
+@@ -14,0 +16,2 @@ import net.minecraft.world.phys.Vec3;
++import java.util.concurrent.CompletableFuture;
++
+@@ -17,4 +19,0 @@ public final class LookTool implements McpTool {
+-	private static final int MAX_TURN_TICKS = 24;
+-	private static final float YAW_STEP = 12.0F;
+-	private static final float PITCH_STEP = 10.0F;
+-
+@@ -23 +22 @@ public final class LookTool implements McpTool {
+-	private record View(float yaw, float pitch) {}
++	private final AgentControl control;
+@@ -25 +24 @@ public final class LookTool implements McpTool {
+-	public LookTool(GameBridge bridge) {
++	public LookTool(GameBridge bridge, AgentControl control) {
+@@ -26,0 +26 @@ public final class LookTool implements McpTool {
++		this.control = control;
+@@ -68 +68 @@ public final class LookTool implements McpTool {
+-		View destination = bridge.callOnGameThread(() -> {
++		CompletableFuture<JsonObject> done = bridge.callOnGameThread(() -> {
+@@ -79 +79 @@ public final class LookTool implements McpTool {
+-				return new View(hasYaw ? (float) yaw : p.getYRot(),
++				return control.startTurn(p, hasYaw ? (float) (yaw % 360) : p.getYRot(),
+@@ -83 +83 @@ public final class LookTool implements McpTool {
+-			return new View((float) Math.toDegrees(Math.atan2(-offset.x, offset.z)),
++			return control.startTurn(p, (float) Math.toDegrees(Math.atan2(-offset.x, offset.z)),
+@@ -86,27 +86 @@ public final class LookTool implements McpTool {
+-		// This loop runs on the HTTP thread. Yield between small rotations so
+-		// the game can render the turn and continue ticking the world.
+-		for (int i = 0; i < MAX_TURN_TICKS; i++) {
+-			JsonObject result = bridge.callOnGameThread(() -> turnToward(destination));
+-			if (result != null) return result;
+-			try {
+-				Thread.sleep(50);
+-			} catch (InterruptedException e) {
+-				Thread.currentThread().interrupt();
+-				throw new ToolException("turn was interrupted");
+-			}
+-		}
+-		throw new ToolException("view changed before the turn settled");
+-	}
+-
+-	private static JsonObject turnToward(View target) {
+-		LocalPlayer p = GameBridge.requirePlayer();
+-		float yawError = Mth.wrapDegrees(target.yaw() - p.getYRot());
+-		float pitchError = target.pitch() - p.getXRot();
+-		p.setYRot(p.getYRot() + Mth.clamp(yawError, -YAW_STEP, YAW_STEP));
+-		p.setYHeadRot(p.getYRot());
+-		p.setXRot(p.getXRot() + Mth.clamp(pitchError, -PITCH_STEP, PITCH_STEP));
+-		if (Math.abs(yawError) > YAW_STEP || Math.abs(pitchError) > PITCH_STEP) return null;
+-		JsonObject result = new JsonObject();
+-		result.addProperty("yaw", Json.round2(p.getYRot()));
+-		result.addProperty("pitch", Json.round2(p.getXRot()));
+-		return result;
++		return GameBridge.await(done, 3000);

@@ -1,7 +1,7 @@
 param(
     [string] $Revision = 'af2b96d',
-    [ValidateSet('adoption','expedition')] [string] $Stage = 'adoption',
-    [ValidateSet('rules','jev')] [string] $Policy = 'rules',
+    [ValidateSet('adoption','expedition','feeding')] [string] $Stage = 'adoption',
+    [ValidateSet('rules','jev','fleet-hybrid')] [string] $Policy = 'rules',
     [ValidateRange(1024,65535)] [int] $Port = 27970,
     [string] $Seed = '6001596423589271935',
     [string] $BridgeJar
@@ -26,6 +26,19 @@ $env:MUSHROOM_EXPEDITION_SEED = $Seed
 $env:MUSHROOM_EXPEDITION_SPAWN_RADIUS = '0'
 $env:MUSHROOM_EXPEDITION_BRIDGE_PORT = "$Port"
 $env:MUSHROOM_EXPEDITION_POLICY = $Policy
+if ($Policy -eq 'fleet-hybrid') {
+    $sharedGradleHome = if ($env:GRADLE_USER_HOME) { $env:GRADLE_USER_HOME } else { Join-Path $env:USERPROFILE '.gradle' }
+    $workerGradleHome = Join-Path $work '.gradle-fleet'
+    # Loom rewrites its generated mappings. Seed only the wrapper and dependency downloads.
+    foreach ($cache in @('wrapper\dists', 'caches\modules-2')) {
+        $source = Join-Path $sharedGradleHome $cache
+        if (!(Test-Path -LiteralPath $source -PathType Container)) { continue }
+        $target = Join-Path $workerGradleHome $cache
+        & robocopy.exe $source $target /E /XJ /R:1 /W:1 /XF '*.lock' '*.lck' /NJH /NJS /NFL /NDL /NP | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "Could not seed disposable Gradle cache $cache" }
+    }
+    $env:GRADLE_USER_HOME = $workerGradleHome
+}
 $jevKey = $null
 if ($Policy -eq 'jev') {
     $jevKey = $env:OPENROUTER_API_KEY
@@ -36,12 +49,13 @@ $jar = Join-Path $qa 'mc-agent-mcp-dev.jar'
 if ($BridgeJar) { $jar = $BridgeJar }
 $nativeLauncher = Join-Path $work 'scripts\run-mushroom-java-survival.ps1'
 if (Test-Path -LiteralPath $nativeLauncher) {
-    if (!$BridgeJar) { $jar = Join-Path $qa 'mc-agent-mcp-3285f04-sleep-dev.jar' }
-    if ($Policy -eq 'rules') { Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue }
+    if (!$BridgeJar) { $jar = Join-Path $qa 'mc-agent-mcp-stay-pose-dev.jar' }
+    if ($Policy -ne 'jev') { Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue }
     & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $nativeLauncher -BridgeJar $jar
     exit $LASTEXITCODE
 }
 
+if ($Stage -eq 'feeding') { throw 'This snapshot does not include the pinned native Survival launcher.' }
 $run = Join-Path $work ('build\playtest-reports\expedition-survival.win-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Force $run | Out-Null
 Write-Output "Report: $run"

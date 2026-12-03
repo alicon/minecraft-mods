@@ -20,6 +20,7 @@ final class MushroomStructureScentConfigTest {
 		assertEquals(80, config.minDistanceBlocks());
 		assertEquals(192, config.maxDistanceBlocks());
 		assertEquals(32, config.foundDistanceBlocks());
+		assertTrue(config.targets().contains("fortress"));
 	}
 
 	@Test

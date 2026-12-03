@@ -7,13 +7,16 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldBuilder;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.stats.Stats;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.EntityType;
@@ -22,20 +25,29 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.storage.LevelResource;
 
 record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, JsonObject camp,
 		JsonObject ironProgress, JsonObject reunion, JsonObject provision, JsonObject campaign, JsonObject inventory,
-		ChunkPos dogChunk) {
+		ChunkPos dogChunk, JsonObject continuation, Long lastDogMealAt) {
+	private boolean requiresCompanion() {
+		return continuation == null || !continuation.has("companion_optional")
+				|| !continuation.get("companion_optional").getAsBoolean();
+	}
+
 	static ExpeditionSaveRecovery fromManifest(Path status, String stage) {
 		String manifest = System.getenv("MUSHROOM_EXPEDITION_RESTORE_MANIFEST");
 		if (manifest == null) return null;
 		if (!"adoption".equals(stage) && !"stone".equals(stage) && !"iron".equals(stage) && !"nether".equals(stage) && !"nether-powder".equals(stage)
-				&& !"stronghold".equals(stage) && !"expedition".equals(stage) && !"end-return".equals(stage) && !"reunion".equals(stage)) {
+				&& !"stronghold".equals(stage) && !"assisted".equals(stage) && !"expedition".equals(stage) && !"end-return".equals(stage) && !"reunion".equals(stage)) {
 			throw new AssertionError("The selected stage does not accept an archived save");
 		}
 		try {
 			var recovery = ExpeditionSaveRecovery.read(Path.of(manifest), status);
-			if (recovery.campaign() != null && !stage.equals(recovery.campaign().get("stage").getAsString())
+			if ("assisted".equals(stage) != (recovery.continuation() != null)
+					|| recovery.continuation() != null && recovery.requiresCompanion()
+						&& (recovery.dogChunk() == null || recovery.dog() == null)
+					|| recovery.campaign() != null && !stage.equals(recovery.campaign().get("stage").getAsString())
 					|| recovery.provision() != null && ("end-return".equals(stage) || "reunion".equals(stage))
 					|| recovery.campaign() == null && recovery.provision() == null
 						&& ("adoption".equals(stage) || "stone".equals(stage))) {
@@ -71,7 +83,8 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 				UUID.fromString(json.get("owner").getAsString()),
 				provision == null ? UUID.fromString(json.get("dog").getAsString()) : null,
 				json.getAsJsonObject("camp"), json.getAsJsonObject("ironProgress"), json.getAsJsonObject("reunion"), provision,
-				json.getAsJsonObject("campaign"), json.getAsJsonObject("inventory"), dogChunk);
+				json.getAsJsonObject("campaign"), json.getAsJsonObject("inventory"), dogChunk,
+				json.getAsJsonObject("continuation"), json.has("lastDogMealAt") ? json.get("lastDogMealAt").getAsLong() : null);
 	}
 
 	TestSingleplayerContext openCopy(TestWorldBuilder builder) throws IOException {
@@ -82,7 +95,27 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 		var target = destination.getSaveDirectory();
 		Files.move(target, target.resolveSibling(target.getFileName() + "-empty"));
 		copyWorld(source, target);
+		if (holdCampaignWhileOpening()) {
+			Path opening = target.toAbsolutePath().normalize();
+			ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+				if (server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize().equals(opening)) {
+					server.tickRateManager().setFrozen(true);
+				}
+			});
+		}
 		return destination.open();
+	}
+
+	private boolean holdCampaignWhileOpening() {
+		return campaign != null && "1".equals(System.getenv("MUSHROOM_EXPEDITION_RECOVER_OWNER"));
+	}
+
+	static void copyAvatar(Path from, Path into) throws IOException {
+		var file = from.resolve("avatar-personality.json");
+		var target = into.resolve(file.getFileName());
+		if (Files.isRegularFile(file) && !Files.isSymbolicLink(file)) {
+			Files.copy(file, target, StandardCopyOption.REPLACE_EXISTING);
+		}
 	}
 
 	static void copyWorld(Path source, Path target) throws IOException {
@@ -102,13 +135,15 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			throws IOException {
 		var server = world.getServer();
 		boolean endPhase = campaign != null && ExpeditionCampaignCheckpoint.END_PHASES.contains(campaign.get("phase").getAsString());
-		var targetDim = endPhase ? Level.END : Level.OVERWORLD;
-		boolean forced = dogChunk != null && dog != null && server.computeOnServer(minecraft -> {
+		var targetDim = continuation != null
+				? dimension(requiresCompanion() ? "dog_dimension" : "player_dimension")
+				: endPhase ? Level.END : Level.OVERWORLD;
+		boolean forced = requiresCompanion() && dogChunk != null && dog != null && server.computeOnServer(minecraft -> {
 			var level = minecraft.getLevel(targetDim);
 			return level != null && level.getEntity(dog) == null && level.setChunkForced(dogChunk.x, dogChunk.z, true);
 		});
 		try {
-			if (dogChunk != null && dog != null) {
+			if (requiresCompanion() && dogChunk != null && dog != null) {
 				for (int attempt = 0; attempt < 20
 						&& !server.computeOnServer(minecraft -> {
 							var level = minecraft.getLevel(targetDim);
@@ -127,7 +162,12 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			}
 		}
 		var checkpoint = new JsonObject();
-		if (campaign != null) {
+		if (continuation != null) {
+			checkpoint.add("continuation", continuation);
+			checkpoint.addProperty("seed", Long.toString(seed));
+			checkpoint.addProperty("owner", owner.toString());
+			checkpoint.addProperty("dog", dog.toString());
+		} else if (campaign != null) {
 			checkpoint.add("campaign", campaign);
 		} else if (provision != null) {
 			checkpoint.add("provision", provision);
@@ -136,8 +176,14 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			checkpoint.addProperty("dog", dog.toString());
 			checkpoint.add("camp", camp);
 			if (ironProgress != null) checkpoint.add("ironProgress", ironProgress);
+			if (lastDogMealAt != null) checkpoint.addProperty("lastDogMealAt", lastDogMealAt);
 		}
+		copyAvatar(source, status.getParent());
 		Files.writeString(status.resolveSibling("restored-checkpoint.json"), checkpoint.toString());
+		if (holdCampaignWhileOpening()) {
+			// The checkpoint's enemies get their normal ticks once the saved state is attested.
+			server.runOnServer(minecraft -> minecraft.tickRateManager().setFrozen(false));
+		}
 	}
 
 	TravelEvidence readTravelEvidence(TestServerContext server, UUID ownerId) {
@@ -171,12 +217,29 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			var player = server.getPlayerList().getPlayer(loadedOwner);
 			var overworld = server.overworld();
 			boolean endPhase = campaign != null && ExpeditionCampaignCheckpoint.END_PHASES.contains(campaign.get("phase").getAsString());
-			var expectedDim = endPhase ? Level.END : Level.OVERWORLD;
-			var level = server.getLevel(expectedDim);
+			var expectedDim = continuation != null ? dimension("player_dimension") : endPhase ? Level.END : Level.OVERWORLD;
+			var level = server.getLevel(continuation != null && requiresCompanion() ? dimension("dog_dimension") : expectedDim);
 			if (!owner.equals(loadedOwner) || player == null || !player.isAlive() || level == null
 					|| player.level().dimension() != expectedDim || overworld.getSeed() != seed
 					|| !server.getWorldData().getLevelName().equals("Codex Expedition Survival")) {
 				throw new AssertionError("The expedition archive reopened with an unexpected world or owner");
+			}
+			if (continuation != null) {
+				var liveInventory = ExpeditionCampaignCheckpoint.inventory(player);
+				boolean inventoryMatches = inventory != null
+						? liveInventory.equals(inventory)
+							|| "1".equals(System.getenv("MUSHROOM_EXPEDITION_ASSISTED_CONTINUOUS"))
+								&& matchesAfterWear(inventory, liveInventory)
+						: continuation.has("empty_inventory") && continuation.get("empty_inventory").getAsBoolean()
+						  && player.getInventory().isEmpty();
+				if (!inventoryMatches) {
+					throw new AssertionError("The expedition archive reopened with unexpected inventory");
+				}
+				if (requiresCompanion() && (!(level.getEntity(dog) instanceof MushroomYorkieEntity mushroom)
+						|| !mushroom.isAlive() || !mushroom.isTame() || !mushroom.isOwnedBy(player))) {
+					throw new AssertionError("The expedition archive reopened without the required original companion");
+				}
+				return;
 			}
 			if (campaign != null) {
 				String phase = campaign.get("phase").getAsString();
@@ -210,11 +273,46 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 					|| player.getInventory().countItem(ModItems.FIELD_GUIDE) == 0
 					|| !level.getBlockState(position("bed")).is(BlockTags.BEDS)
 					|| !level.getBlockState(position("table")).is(Blocks.CRAFTING_TABLE)
+					|| lastDogMealAt != null && (lastDogMealAt < 0 || lastDogMealAt > overworld.getGameTime())
 					|| !(level.getEntity(dog) instanceof MushroomYorkieEntity mushroom)
 					|| !mushroom.isAlive() || !mushroom.isTame() || !mushroom.isOwnedBy(player)) {
 				throw new AssertionError("The archived Survival save did not reopen with its original owner, camp, stone kit, and living Mushroom");
 			}
 		});
+	}
+
+	/** The live client can take damage between loading its saved inventory and the restore check. */
+	private static boolean matchesAfterWear(JsonObject expected, JsonObject actual) {
+		var before = expected.deepCopy();
+		var after = actual.deepCopy();
+		var beforeSlots = before.getAsJsonArray("slots");
+		var afterSlots = after.getAsJsonArray("slots");
+		if (beforeSlots.size() != afterSlots.size()) return false;
+		for (int i = 0; i < beforeSlots.size(); i++) {
+			var oldStack = beforeSlots.get(i).getAsJsonObject();
+			var newStack = afterSlots.get(i).getAsJsonObject();
+			int oldWear = stripWear(oldStack);
+			int newWear = stripWear(newStack);
+			if (newWear < oldWear) return false;
+		}
+		return before.equals(after);
+	}
+
+	private static int stripWear(JsonObject stack) {
+		var properties = stack.getAsJsonObject("components");
+		if (properties == null) return 0;
+		var wear = properties.remove("minecraft:damage");
+		if (properties.isEmpty()) stack.remove("components");
+		return wear == null ? 0 : wear.getAsInt();
+	}
+
+	private ResourceKey<Level> dimension(String field) {
+		return switch (continuation.get(field).getAsString()) {
+			case "minecraft:overworld" -> Level.OVERWORLD;
+			case "minecraft:the_nether" -> Level.NETHER;
+			case "minecraft:the_end" -> Level.END;
+			default -> throw new IllegalArgumentException("Unknown saved dimension in " + field);
+		};
 	}
 
 	private BlockPos position(String key) {

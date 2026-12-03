@@ -1,19 +1,23 @@
 """Sample owned QA clients without making in-game inputs."""
+import base64
 from collections import defaultdict
 from contextlib import suppress
 from datetime import datetime, timezone
 import fcntl
+import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import sqlite3
 import subprocess
+import tempfile
 import time
 import urllib.request
 
-from audit import QA_HOME, connect, identity, initialize, put
-from ingest import GITHUB, STAMP, clean, read, read_json, tail
+from audit import QA_HOME, ROOT, connect, identity, initialize, put
+from ingest import GITHUB, STAMP, add_image, clean, read, read_json, tail
 from quests import campaign_quest, describe, local_quest, store_quest, worker_quest
 from timeline_data import SAMPLE_TTL, epoch
 
@@ -32,7 +36,9 @@ STATIONARY_ACTIVITY = {
 }
 MAC, WINDOWS = "Mac · Java", "Windows · Java"
 MAC_BEDROCK, SWITCH_BEDROCK = "Mac · Bedrock", "Switch · Bedrock"
+BEDROCK_SERVER = "Bedrock server"
 SWITCH_ESP32_URL = "http://192.168.0.106/api/status"
+SWITCH_OBSERVATION_TTL = 30
 SWITCH_OBSERVATIONS = {
     "play": ("active", "Native Switch inventory action verified"),
     "in_game": ("in_game", "Minecraft gameplay HUD verified on the Switch"),
@@ -41,6 +47,8 @@ SWITCH_OBSERVATIONS = {
     "disconnected": ("blocked", "Minecraft reported a host disconnect"),
     "dead": ("blocked", "Player died in the disposable Survival world · awaiting respawn"),
     "menu": ("held", "Switch is at a Minecraft menu"),
+    "home": ("held", "Switch HOME shown over HDMI · Minecraft is suspended"),
+    "no_signal": ("blocked", "Switch HDMI is black · bounded wake recovery"),
 }
 POSITION = re.compile(r"^At (-?\d+), (-?\d+), (-?\d+)\.")
 PLAY_ACTIONS = {"craft", "mine", "break_block", "place", "place_block", "attack", "interact",
@@ -50,7 +58,9 @@ def lines(path):
     for line in tail(path, 180_000).splitlines():
         if line.startswith("{"):
             with suppress(ValueError):
-                yield json.loads(line)
+                row = json.loads(line)
+                if isinstance(row, dict):
+                    yield row
 
 def last_gameplay(log, actions=()):
     seen = 0
@@ -66,8 +76,16 @@ def last_gameplay(log, actions=()):
                     seen = max(seen, epoch(at))
                 position = current
     position = None
+    trace_position = None
     for row in actions:
         result = row.get("observation") or {}
+        if isinstance(row.get("pos"), list) and len(row["pos"]) == 3:
+            axes = row["pos"]
+            if all(isinstance(axis, (int, float)) and math.isfinite(axis) for axis in axes):
+                current = tuple(math.floor(axis) for axis in axes)
+                if trace_position is not None and current != trace_position:
+                    seen = max(seen, epoch(row.get("at")))
+                trace_position = current
         if not isinstance(result,dict) or not row.get("ok"):
             continue
         action = row.get("action")
@@ -119,15 +137,17 @@ def stationary_activity(actions, sampled):
             current = at, "Sleeping in a bed"
     return current
 
-def classify(status, play, sampled, trace_age=None, stationary=None):
+def classify(status, play, sampled, trace_age=None, stationary=None, began=0):
     if status == "held":
         return "held", "Client running · QA hold"
     if status in {"starting","resuming"}:
         return "starting", "Client online · waiting for gameplay"
     if stationary and stationary[0] >= play:
         return "stationary", stationary[1]
-    if play and sampled - play <= PLAY_IDLE:
+    if play and 0 <= sampled - play <= PLAY_IDLE:
         return "active", "Gameplay observed in the last two minutes"
+    if not play and began and 0 <= sampled - began < PLAY_IDLE:
+        return "starting", "Client online · beginning first actions"
     if isinstance(trace_age,(int,float)) and trace_age >= CONTROLLER_SILENT:
         return "attention", "Controller trace silent for five minutes or more · check the worker"
     return "no_progress", "Client running · no movement or successful gameplay action observed in two minutes"
@@ -137,54 +157,194 @@ def first_stamp(log):
         return epoch(match[1])
     return 0
 
+GAMEDIR_JAVA = re.compile(
+    r"^\s*([A-Z])[^ ]*\s+/.+?/bin/java(?=\s).*?\bKnotClient\b.*?\s--gameDir\s+(.+?)(?=\s+--[a-zA-Z]|\s*$)"
+)
+
+def infer_workspace_phase(workspace, recent_log=""):
+    blob = workspace.name.lower() + "\n" + recent_log[:6000].lower()
+    for candidate in ("reopen-verified.json", "disk-companion.json"):
+        data = read_json(workspace / candidate)
+        if isinstance(data, dict):
+            dim = str(data.get("dimension") or "")
+            if "the_end" in dim:
+                return "end-surface"
+            if "the_nether" in dim:
+                return "nether"
+    if any(token in blob for token in ("the_nether", "bastion", "fortress", "nether-resume", "wither")):
+        return "nether"
+    if "portal" in blob:
+        return "portal-site"
+    return "iron"
+
 def assisted_java_client(processes, sampled):
+    results = {}
+    matched_profiles = set()
     session = read_json(QA_HOME/"assisted-java-session.json")
-    if not isinstance(session, dict):
-        return {}
-    profile, run = session.get("profile"), session.get("run")
-    if not isinstance(profile,str) or not profile or not isinstance(run,str) or not run:
-        return {}
-    command = re.compile(r"^\s*([A-Z])[^ ]*\s+/.+?/bin/java(?=\s).*?\s--gameDir\s+"
-                         + re.escape(profile) + r"(?=\s|$)")
-    process = next((match for line in processes if (match := command.search(line))),None)
-    if not process:
-        return {}
-    observed = epoch(session.get("observed_at"))
-    if not 0 < observed <= sampled:
-        return {}
-    quest = describe({"stage":"expedition"}, saved=[
-        {"stage":"expedition", "phase":session.get("verified_phase")},
-    ])
-    quest.update(mode="assisted", objective=clean(session.get("objective") or quest["objective"],180))
-    if process[1] == "T":
-        reason = clean(session.get("paused_observation") or "Assisted client paused",130)
-        return {run: (observed,"held",reason,quest)}
-    reason = clean(session.get("observation") or "Assisted session open",130)
-    return {run: (observed,"assisted",reason,quest)}
+    if isinstance(session, dict):
+        profile, run = session.get("profile"), session.get("run")
+        if isinstance(profile, str) and profile and isinstance(run, str) and run:
+            command = re.compile(r"^\s*([A-Z])[^ ]*\s+/.+?/bin/java(?=\s).*?\s--gameDir\s+"
+                                 + re.escape(profile) + r"(?=\s|$)")
+            process = next((match for line in processes if (match := command.search(line))), None)
+            observed = epoch(session.get("observed_at"))
+            if process and 0 < observed <= sampled:
+                matched_profiles.add(profile)
+                quest = describe({"stage": "expedition"}, saved=[
+                    {"stage": "expedition", "phase": session.get("verified_phase")},
+                ])
+                quest.update(mode="assisted", objective=clean(session.get("objective") or quest["objective"], 180))
+                if process[1] == "T":
+                    reason = clean(session.get("paused_observation") or "Assisted client paused", 130)
+                    results[run] = (observed, "held", reason, quest)
+                else:
+                    reason = clean(session.get("observation") or "Assisted session open", 130)
+                    results[run] = (observed, "assisted", reason, quest)
+
+    for line in processes:
+        if "-Dmushroom.expedition.survivalTest=true" in line:
+            continue
+        match = GAMEDIR_JAVA.search(line)
+        if not match:
+            continue
+        proc_state, profile_raw = match.group(1), match.group(2).strip()
+        if profile_raw in matched_profiles:
+            continue
+        profile = Path(profile_raw)
+        if not profile.is_absolute() or not (profile / "saves").is_dir():
+            continue
+        workspace = profile.parent
+        run = workspace.name if workspace.name not in {"", "tmp"} else profile.name
+        trace_times = []
+        for trace in workspace.glob("*.jsonl"):
+            with suppress(OSError):
+                trace_times.append((trace, int(trace.stat().st_mtime)))
+        actions = sorted((row for trace, mtime in trace_times
+                          if 0 <= sampled - mtime <= PLAY_IDLE + 60 for row in lines(trace)),
+                         key=lambda row: str(row.get("at", "")))
+        game_log = workspace / "game.log"
+        native_log = profile / "logs/latest.log"
+        recent_log = tail(game_log, 16000) + "\n" + tail(native_log, 16000)
+        play = last_gameplay(recent_log.splitlines(), actions)
+        mtimes = [mtime for _, mtime in trace_times]
+        for log in (game_log, native_log):
+            with suppress(OSError):
+                mtimes.append(int(log.stat().st_mtime))
+        began = first_stamp(read(game_log, 350)) or min(mtimes, default=0)
+        phase = infer_workspace_phase(workspace, recent_log)
+        quest = describe({"stage": "expedition"}, saved=[{"stage": "expedition", "phase": phase}])
+        quest.update(mode="assisted")
+        status = "held" if proc_state == "T" else "ready"
+        trace_age = sampled - max(mtime for _, mtime in trace_times) if trace_times else None
+        state, reason = classify(status, play, sampled, trace_age, stationary_activity(actions, sampled), began)
+        results[run] = (began or sampled, state, reason, quest)
+    return results
+
+CAPTURE_EVENT = re.compile(r"\b(adopted|reunited|portal lit|entered the (?:Nether|End)|checkpoint saved|dragon defeated)\b", re.I)
+
+
+def requested_mac_capture(report, sampled, began, state, log):
+    if state != "active" or sampled - began < 60:
+        return None
+    directory = report / "progress-screenshots"
+    last = max(directory.glob("*.png"), key=lambda path: path.stat().st_mtime, default=None)
+    age = sampled - int(last.stat().st_mtime) if last else sampled - began
+    # A later milestone can interrupt the timer once the previous frame is at least a minute old.
+    event = next((m for line in reversed(log.splitlines()) if (m := STAMP.fullmatch(line))
+                  and m[2].strip() in {"Result", "Milestone", "Verification"} and CAPTURE_EVENT.search(m[3])), None)
+    moment = event and 0 <= sampled - epoch(event[1]) <= min(60, age)
+    if (moment and age >= 60) or (age >= 240) or last is None:
+        pending = report / "campaign-progress-view"
+        if not pending.exists():
+            label = f"90-timeline-{'milestone' if moment else 'gameplay'}-{sampled}"
+            with tempfile.NamedTemporaryFile(mode="w", dir=report, delete=False) as out:
+                out.write(label + "\n")
+            try:
+                with suppress(FileExistsError):
+                    os.link(out.name, pending)
+            finally:
+                Path(out.name).unlink()
+    return last
+
+
+def store_windows_frame(db, run, frame):
+    if not isinstance(frame, dict) or not re.fullmatch(r"expedition-survival\.[a-zA-Z0-9.-]+", run):
+        return
+    encoded = frame.get("jpeg")
+    at = epoch(frame.get("at"))
+    if not isinstance(encoded, str) or len(encoded) > 350_000 or not at:
+        return
+    try:
+        jpeg = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        return
+    if not jpeg.startswith(b"\xff\xd8\xff") or not jpeg.endswith(b"\xff\xd9"):
+        return
+    asset = hashlib.sha256(jpeg).hexdigest()[:32] + ".jpg"
+    key = identity("image", run, asset)
+    if db.execute("SELECT 1 FROM records WHERE id=?", (key,)).fetchone():
+        return
+    target = ROOT / "assets" / asset
+    if not target.exists():
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
+            out.write(jpeg)
+        os.replace(out.name, target)
+    title = "Milestone capture" if frame.get("milestone") is True else "Gameplay capture"
+    put(db, key, "screenshot",
+        datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="seconds"),
+        WINDOWS, title, "Rendered by this Windows Java client.", run, GITHUB + "/issues/158", asset)
+
+
+def latest_mac_report(root):
+    candidates = []
+    shared = QA_HOME / "mac-java-reports"
+    with suppress(OSError):
+        candidates.extend(report for report in shared.glob("expedition-survival.*")
+                          if read(report / "source-root", 4096).strip() == str(root))
+    with suppress(OSError):
+        candidates.extend((root / "build/playtest-reports").glob("expedition-survival.*"))
+    reports = []
+    for report in candidates:
+        for marker in (report / "start", report / "status"):
+            with suppress(OSError):
+                reports.append((marker.stat().st_mtime_ns, report))
+                break
+    return max(reports, key=lambda entry: entry[0], default=(0, None))[1]
+
+
+def mac_java_commands():
+    processes = subprocess.run(["/usr/bin/pgrep", "-x", "java"], text=True, capture_output=True, timeout=5)
+    if processes.returncode == 1:
+        return []
+    processes.check_returncode()
+    pids = ",".join(processes.stdout.split())
+    details = subprocess.run(["/bin/ps", "-ww", "-p", pids, "-o", "state=,command="],
+                             text=True, capture_output=True, timeout=5)
+    if details.returncode == 1 and not details.stdout.strip() and not details.stderr.strip():
+        return []  # All selected processes exited before ps read them.
+    details.check_returncode()
+    return details.stdout.splitlines()
+
 
 def mac_clients(sampled):
-    output = subprocess.run(["/bin/ps","-ww","-axo","state=,command="],text=True,
-                            capture_output=True,timeout=5,check=True).stdout
+    commands = mac_java_commands()
     roots = defaultdict(set)
-    for line in output.splitlines():
+    for line in commands:
         if not re.match(r"^\s*[A-Z][^ ]*\s+/.+?/bin/java\s",line) or "-Dmushroom.expedition.survivalTest=true" not in line:
             continue
         if match := re.search(r"-Dfabric.dli.config=(.+?)/\.gradle/loom-cache/",line):
             root = Path(match[1])
             if root.is_absolute():
                 roots[root].add(line.split()[0][0])
-    results = assisted_java_client(output.splitlines(), sampled)
-    complete = True
+    results = assisted_java_client(commands, sampled)
     for root, states in roots.items():
-        try:
-            reports = [item for item in (root/"build/playtest-reports").iterdir()
-                       if item.name.startswith("expedition-survival.") and (item/"status").is_file()]
-            report = max(reports,key=lambda item: (item/"status").stat().st_mtime_ns)
-        except (OSError, ValueError):
-            complete = False
+        report = latest_mac_report(root)
+        if report is None:
+            state = "held" if states == {"T"} else "starting"
+            results[root.name] = (sampled, state, "Java client detected · awaiting its Survival report")
             continue
         log = report/"playtest.log"
-        status = read(report/"status",100).strip().lower()
+        status = read(report/"status",100).strip().lower() or "starting"
         if status in {"failed","finished","stopped","error","launch_failed"}:
             continue
         if states == {"T"}:
@@ -198,16 +358,28 @@ def mac_clients(sampled):
         play = last_gameplay(recent_log.splitlines(), actions)
         began = first_stamp(first_line) or int(report.stat().st_mtime)
         state, reason = classify(status,play,sampled,min((age for _, age in traces), default=None),
-                                 stationary_activity(actions,sampled))
-        results[report.name] = (began,state,reason,local_quest(report, first_line + "\n" + recent_log, status))
-    return results, complete
+                                 stationary_activity(actions,sampled), began=began)
+        quest = local_quest(report, first_line + "\n" + recent_log, status)
+        capture = None
+        if status == "ready":
+            with suppress(OSError):
+                capture = requested_mac_capture(report, sampled, began, state, recent_log)
+        results[report.name] = (began, state, reason, quest, capture)
+    return results, True
 
 def windows_clients(sampled):
     reporter = (QA_HOME/"dads-beast/worker-report.ps1").read_text(encoding="utf-8")
     quests = Path(__file__).with_name("windows_quests.ps1").read_text(encoding="utf-8")
-    script = '$includeTimeline = $true\n$worker = & {\n' + reporter + '\n} | ConvertFrom-Json\n' + quests
-    result = subprocess.run(["/usr/bin/python3",str(QA_HOME/"dads-beast/windows-qa-ssh.py")],
-                            input=script,text=True,capture_output=True,timeout=14,check=True)
+    command = ["/usr/bin/python3", str(QA_HOME/"dads-beast/windows-qa-ssh.py")]
+    script = '$liveTelemetryOnly = $true\n$worker = & {\n' + reporter + '\n} | ConvertFrom-Json\n' + quests
+    detailed = True
+    try:
+        result = subprocess.run(command, input='$includeTimeline = $true\n' + script,
+                                text=True, capture_output=True, timeout=14, check=True)
+    except subprocess.TimeoutExpired:
+        detailed = False
+        result = subprocess.run(command, input='$includeTimeline = $false\n' + script,
+                                text=True, capture_output=True, timeout=8, check=True)
     sampled = max(sampled, int(time.time()))
     results = {}
     for row in json.loads(result.stdout)["runs"]:
@@ -220,55 +392,90 @@ def windows_clients(sampled):
         age = row.get("report_age_seconds")
         age = min(720,max(0,int(age))) if isinstance(age,(int,float)) else 0
         began = first_stamp(row.get("controller") or "") or play or (sampled - age)
-        state, reason = classify(status,play,sampled,row.get("action_age_seconds"),stationary_activity(actions,sampled))
-        results[row["run"]] = (began,state,reason,worker_quest(row))
+        state, reason = classify(status,play,sampled,row.get("action_age_seconds"),stationary_activity(actions,sampled), began=began)
+        if not detailed and status == "ready" and state != "active":
+            state, reason = "in_game", "Game bridge verified · detailed gameplay observation delayed"
+        results[row["run"]] = (began,state,reason,worker_quest(row),row.get("timeline_capture"))
     return results, True
 
+def mac_bedrock_processes():
+    output = subprocess.run(["/bin/ps", "-ww", "-axo", "pid=,state=,comm="],
+                            capture_output=True, text=True, timeout=5, check=True).stdout
+    for line in output.splitlines():
+        fields = line.split(None, 2)
+        if len(fields) == 3 and fields[2].casefold().endswith("minecraft.windows.exe"):
+            yield int(fields[0]), fields[1]
+
+
 def mac_bedrock_clients(sampled):
-    output = subprocess.run(["/bin/ps","-ww","-axo","state=,etime=,command="],text=True,
-                            capture_output=True,timeout=5,check=True).stdout
-    running = [line.strip() for line in output.splitlines() if "Minecraft.Windows.exe" in line and "start.exe" not in line]
-    if not running:
-        return {}, True
-    proc_state = running[0].split(None, 2)[0]
-    bedrock_home = Path.home() / "Library/Application Support/BedrockOnMacOS"
-    latest_mtime = 0
-    world_label = "mac-bedrock-client"
-    with suppress(OSError):
-        world_roots = [
-            *bedrock_home.glob("default/shared-content/Minecraft Bedrock/Users/*/games/com.mojang/minecraftWorlds"),
-            *bedrock_home.glob("profiles/*/shared-content/Minecraft Bedrock/Users/*/games/com.mojang/minecraftWorlds"),
-        ]
-        for worlds_dir in world_roots:
-            if not worlds_dir.is_dir():
+    results = {}
+    lane = QA_HOME / "mac-bedrock"
+    managed = read_json(lane / "status.json")
+    if not isinstance(managed, dict):
+        managed = {}
+    updated = epoch(managed.get("observed_at"))
+    current = managed.get("status") if 0 <= sampled - updated <= PLAY_IDLE else None
+    run_id = managed.get("run")
+    valid_run = isinstance(run_id, str) and run_id.startswith("mac-bedrock-")
+    active_run = current == "playing" and valid_run and isinstance(managed.get("world"), str)
+    clients = list(mac_bedrock_processes())
+    transition = (valid_run and current in {"playing", "starting"} and len(clients) == 1
+                  and lane_locked(lane / "runner.lock"))
+    config = read_json(lane / "config.json") if transition and current == "starting" else None
+    configured_worlds = config.get("worlds") if isinstance(config, dict) else None
+    for pid, proc_state in clients:
+        files = subprocess.run(["/usr/sbin/lsof", "-nP", "-p", str(pid), "-Fn"],
+                               capture_output=True, text=True, timeout=5, check=True).stdout
+        worlds = set()
+        for line in files.splitlines():
+            if not line.startswith("n") or "/minecraftWorlds/" not in line:
                 continue
-            for world in worlds_dir.iterdir():
-                if not world.is_dir():
-                    continue
-                mtime = world.stat().st_mtime
-                db_dir = world / "db"
-                if db_dir.is_dir():
-                    for entry in db_dir.iterdir():
-                        with suppress(OSError):
-                            mtime = max(mtime, entry.stat().st_mtime)
-                if mtime >= latest_mtime:
-                    latest_mtime = mtime
-                    name_txt = read(world / "levelname.txt", 80).strip()
-                    if name_txt:
-                        slug = re.sub(r"[^a-z0-9]+", "-", name_txt.lower()).strip("-")[:36]
-                        if slug:
-                            world_label = f"mac-bedrock-{slug}"
-    began = int(latest_mtime) if latest_mtime else sampled
-    quest = {"kind": "side", "objective": "Bedrock client coverage" if world_label == "mac-bedrock-client"
-             else "Bedrock playtest · " + world_label.removeprefix("mac-bedrock-").replace("-", " ")}
-    if proc_state.startswith("T"):
-        return {world_label: (began, "held", "Bedrock client suspended · QA hold", quest)}, True
-    if latest_mtime and sampled - latest_mtime <= PLAY_IDLE:
-        return {world_label: (began, "active", "Bedrock world updated in the last two minutes", quest)}, True
-    return {world_label: (began, "held", "Bedrock client open · paused or at menu", quest)}, True
+            path = Path(line[1:])
+            if path.parent.name == "db":
+                worlds.add(path.parent.parent)
+        run = f"mac-bedrock-client-{pid}"
+        quest = {"kind": "side", "objective": "Bedrock client coverage"}
+        suspended = proc_state.startswith("T")
+        known_client = active_run and managed.get("pid") == pid
+        if known_client and not suspended and worlds == {Path(managed["world"])}:
+            quest["objective"] = clean(managed.get("scenario"), 180)
+            results[run_id] = (int(updated), "in_game", clean(managed.get("reason"), 180), quest)
+            continue
+        if transition and not suspended:
+            reason = None
+            if known_client and not worlds:
+                reason = "Saving or reopening the disposable world."
+            elif current == "starting" and (not worlds or (
+                len(worlds) == 1 and isinstance(configured_worlds, str)
+                and next(iter(worlds)).parent == Path(configured_worlds)
+            )):
+                reason = clean(managed.get("reason"), 180)
+            if reason:
+                quest["objective"] = clean(managed.get("scenario"), 180)
+                results[run_id] = (int(updated), "starting", reason, quest)
+                continue
+        label = ""
+        if len(worlds) == 1:
+            world = next(iter(worlds))
+            label = clean(read(world / "levelname.txt", 80).strip(), 80)
+            if label:
+                quest["objective"] = "Bedrock playtest · " + label
+        if suspended:
+            sample = "held", "Bedrock client suspended · QA hold"
+        elif worlds:
+            sample = "in_game", f"Local Bedrock world open{f' · {label}' if label else ''}"
+        elif current in ("blocked", "starting") and managed.get("reason"):
+            sample = current, clean(managed["reason"], 220)
+        else:
+            sample = "held", "Bedrock client open · waiting for local gameplay evidence"
+        results[run] = (sampled, *sample, quest)
+    return results, True
 
 def switch_rig_locked():
-    lock_path = QA_HOME / "switch-input.lock"
+    return lane_locked(QA_HOME / "switch-input.lock")
+
+
+def lane_locked(lock_path):
     if not lock_path.is_file():
         return False
     with suppress(OSError):
@@ -314,14 +521,82 @@ def switch_clients(sampled):
         result = ("rig_in_use", "Rig in use · waiting for a fresh console observation")
         observed_at = session.get("observed_at")
         observation = session.get("observation")
-        if (isinstance(observed_at,(int,float)) and 0 <= sampled - observed_at <= PLAY_IDLE
+        # The driver writes fractional frame times and can publish while the
+        # sampler waits on the ESP32. Compare against the time of this read.
+        if (isinstance(observed_at,(int,float))
+                and 0 <= time.time() - observed_at <= SWITCH_OBSERVATION_TTL
                 and isinstance(observation,str)):
             result = SWITCH_OBSERVATIONS.get(observation,result)
+            if observation == "controller" and session["run"].startswith("supervised-"):
+                result = "starting", "Assigning the Switch controller"
         return {session["run"]: (sampled, *result, quest)}, True
     if rig_busy or bool(esp and esp.get("controller_client_connected")):
         return {"switch-controller": (sampled, "rig_in_use", "Controller session detected · gameplay unverified",
                 {"kind":"unknown", "objective":"The test objective hasn’t been reported."})}, True
     return {}, True
+
+def bedrock_server_log_activity(log):
+    if not log.is_file() or time.time() - log.stat().st_mtime > PLAY_IDLE:
+        return None, True
+    owner = subprocess.run(["/usr/sbin/lsof", "-nP", "-Fa", str(log)],
+                           text=True, capture_output=True, timeout=3)
+    if owner.returncode not in (0, 1):
+        return None, False
+    if not {"aw", "au"}.intersection(owner.stdout.splitlines()):
+        return None, True
+    # The runner reopens its disposable server several times before gameplay.
+    _, stopped, recent = tail(log, 24000).rpartition("Quit correctly")
+    if "MUSHROOM_PLAY_PASS " in recent or "MUSHROOM_TEST_FAIL " in recent:
+        return None, True
+    playing = "MUSHROOM_PLAY_ACTION " in recent or "MUSHROOM_PLAY_RESULT " in recent
+    if stopped and not playing and "Server started." not in recent:
+        return None, True
+    if playing:
+        return ("active", "Simulated players observed in Bedrock Dedicated Server"), True
+    return ("starting", "Starting disposable Bedrock server test"), True
+
+
+def bedrock_server_clients(sampled):
+    lane = QA_HOME / "background-bedrock"
+    status = read_json(lane / "status.json")
+    if isinstance(status, dict):
+        run = status.get("run")
+        began = epoch(status.get("observed_at"))
+        if (status.get("status") == "running" and isinstance(run, str)
+                and re.fullmatch(r"bedrock-server-\d{8}T\d{12}Z", run)
+                and 0 <= sampled - began <= PLAY_IDLE):
+            activity, complete = bedrock_server_log_activity(lane / "evidence" / run / "server.log")
+            if activity:
+                quest = {"kind": "side", "objective": clean(status.get("scenario"), 180)}
+                return {run: (began, *activity, quest)}, complete
+            if not complete:
+                return {}, False
+
+    trials = {
+        "baseline": "Baseline guest interaction",
+        "candidate": "Candidate guest interaction",
+        "guest-guard": "Second guest interaction seed",
+        "owner-guard": "Survival companion follow",
+        "snow-door-guard": "Doghouse and fetch",
+        "duration-guard": "Survival feeding and inventory",
+    }
+    for record in (lane / "canaries").glob("*/result.json"):
+        comparison = read_json(record)
+        if not isinstance(comparison, dict) or comparison.get("state") not in ("preparing", "testing"):
+            continue
+        for trial, objective in trials.items():
+            log = record.with_name(trial + ".log")
+            activity, complete = bedrock_server_log_activity(log)
+            if activity:
+                info = log.stat()
+                began = int(getattr(info, "st_birthtime", info.st_mtime))
+                quest = {"kind": "side", "objective": objective}
+                run = f"bedrock-canary-{record.parent.name}-{trial}"
+                return {run: (began, *activity, quest)}, complete
+            if not complete:
+                return {}, False
+    return {}, isinstance(status, dict)
+
 
 def persistent_no_progress(db, platform, run, sampled):
     previous = sampled
@@ -345,6 +620,11 @@ def save(db, platform, sampled, runs, complete):
         began, state, reason = sample[:3]
         if len(sample) > 3:
             store_quest(db, platform, run, sampled, sample[3])
+        if len(sample) > 4 and sample[4]:
+            if platform == MAC:
+                add_image(db, sample[4], MAC, run, GITHUB + "/issues/158")
+            if platform == WINDOWS:
+                store_windows_frame(db, run, sample[4])
         if state == "no_progress" and persistent_no_progress(db, platform, run, sampled):
             state, reason = "attention", "Successive samples show no gameplay progress for five minutes · check the current objective"
         rows.append((platform,run,sampled,began,state,reason))
@@ -370,12 +650,14 @@ def main():
         (WINDOWS, windows_clients),
         (MAC_BEDROCK, mac_bedrock_clients),
         (SWITCH_BEDROCK, switch_clients),
+        (BEDROCK_SERVER, bedrock_server_clients),
     )
     for platform, read_clients in samplers:
         sampled = int(time.time())
         try:
             runs, complete = read_clients(sampled)
             with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
                 save(db,platform,sampled,runs,complete)
             print(f"{platform}: {len(runs)} observed clients; complete={complete}",flush=True)
         except (OSError, ValueError, KeyError, sqlite3.OperationalError, subprocess.SubprocessError) as error:

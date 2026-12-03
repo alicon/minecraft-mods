@@ -1,3 +1,6 @@
+import approvals
+import mission
+import qa_team
 import argparse
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,15 +14,25 @@ import shutil
 from urllib.parse import parse_qs, urlsplit
 
 from access_origin import Access
-from audit import ROOT, SOURCE, bug_counts, connect, decode, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
-from timeline_data import PLATFORMS, timeline_window
+from audit import QA_HOME, ROOT, SOURCE, bug_counts, connect, decode, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
+from control import ControlError, enqueue, status as control_status
+from incident_queue import incident_queue
+from live_views import LiveCapture, RUN as LIVE_RUN, list_views
+from qa_reports import agent_credit, report_bug, report_fix
+from release_status import release_status
+from scenarios import assign_scenario, scenario_assignments, scenario_catalog
+from timeline_data import PLATFORMS, SAMPLE_TTL, timeline_window
 
 WEB = SOURCE/"web"
 TOKEN = ROOT/"lan-token"
 STATIC = {"": "index.html","app.js":"app.js","style.css":"style.css","swimlanes.js":"swimlanes.js",
+          "incident-queue.js":"incident-queue.js", "live-views.js":"live-views.js",
+          "favicon.png":"favicon.png",
           "media/treat-truce.jpg":"media/treat-truce.jpg",
           "media/last-walk-home.jpg":"media/last-walk-home.jpg",
           "media/tiny-barrel-roll.jpg":"media/tiny-barrel-roll.jpg"}
+
+LIVE_CAPTURE = LiveCapture()
 
 def overview(db):
     meta = dict(db.execute("SELECT key,value FROM metadata").fetchall())
@@ -39,6 +52,55 @@ def overview(db):
             featured.append(decode(row))
     return {"counts":count,"last_sync":meta.get("last_sync"),"warnings":json.loads(meta.get("warnings","[]")),
             "lanes":lanes,"open_questions":queue,"featured":featured,"bugs":bug_counts(db)}
+
+
+def live_lanes(db):
+    recent = timeline_window(db, minutes=15)
+    control = control_status(QA_HOME)
+    supervised = {lane['platform']: lane for runner in control['runners'] for lane in runner['lanes']}
+    observed_states = {
+        'active': 'running', 'in_game': 'running', 'stationary': 'running', 'assisted': 'running',
+        'attention': 'stalled', 'overdue': 'stalled', 'no_progress': 'stalled', 'blocked': 'errors',
+        'starting': 'starting', 'held': 'stopped',
+    }
+    result = []
+    for lane in recent['lanes']:
+        platform = lane['platform']
+        current = supervised.get('Windows · Bedrock server' if platform == 'Bedrock server' else platform, {})
+        counts = dict.fromkeys(('running', 'stalled', 'errors', 'stopped', 'starting'), 0)
+        for run in lane['runs']:
+            if key := observed_states.get(run['state']):
+                counts[key] += 1
+        fresh = bool(lane['observed'] and recent['now'] - lane['observed'] <= SAMPLE_TTL)
+        state = current.get('state')
+        supervision = lane.get('supervision', {})
+        reported = supervision.get('active') or 0
+        starting = supervision.get('starting') or 0
+        if not lane['runs'] and not (reported or starting):
+            if state in ('running', 'playing'):
+                counts['running'] = 1
+            elif state in ('blocked', 'failed', 'error'):
+                counts['errors'] = 1
+            elif state in ('paused', 'held', 'stopped'):
+                counts['stopped'] = 1
+            elif state == 'starting':
+                counts['starting'] = 1
+        summary = current.get('scenario') or current.get('reason')
+        if (not fresh or not lane['runs']) and (reported or starting):
+            detail = ' · '.join(f'{count} {label}' for count, label in ((reported, 'active'), (starting, 'starting')) if count)
+            label = f'{detail} reported · telemetry delayed'
+        elif counts['running']:
+            label = 'Running'
+        elif counts['stalled']:
+            label = 'Likely stalled'
+        elif counts['errors']:
+            label = 'Blocked' if state == 'blocked' else 'Needs attention'
+        elif counts['starting']:
+            label = 'Starting'
+        else:
+            label = current.get('status_label') or ('Idle' if fresh else 'Awaiting telemetry')
+        result.append({'platform': platform, 'label': label, 'summary': summary, 'counts': counts})
+    return {'lanes': result}
 
 class AuditHTTP(BaseHTTPRequestHandler):
     server_version = "MushroomMultiverse"
@@ -108,10 +170,80 @@ class AuditHTTP(BaseHTTPRequestHandler):
         if not route.startswith("api/"):
             self.json({"error":"Route unavailable"},404)
             return
+        if route == "api/live-views":
+            self.json({"views": [view.summary() for view in list_views(QA_HOME)]})
+            return
+        if route.startswith("api/live-views/"):
+            run = route.removeprefix("api/live-views/").removesuffix("/frame")
+            view = next((view for view in list_views(QA_HOME) if view.run == run), None) if LIVE_RUN.fullmatch(run) else None
+            if not route.endswith("/frame") or view is None:
+                self.json({"error": "Live run unavailable."}, 404)
+                return
+            if pixels := LIVE_CAPTURE.frame(view):
+                self.response(200, "image/png", len(pixels))
+                self.wfile.write(pixels)
+            else:
+                self.json({"error": "Awaiting a fresh game frame."}, 503)
+            return
+        if route == "api/control":
+            self.json(control_status(QA_HOME, can_manage=self.server.cloudflare is not None))
+            return
+        if route in ('api/qa/attempt-receipt', 'api/qa/comparison-receipt'):
+            try:
+                if route.endswith('attempt-receipt'):
+                    result = mission.attempt_receipt(QA_HOME, query.get('id', [None])[0], query.get('run', [None])[0])
+                    name = 'mushroom-attempt-receipt.json'
+                else:
+                    result = mission.repair_receipt(QA_HOME, query.get('record', [None])[0])
+                    name = 'mushroom-comparison-receipt.json'
+            except ControlError as error:
+                self.json({'error': str(error)}, error.code)
+            else:
+                self.response(200, 'application/json; charset=utf-8', len(result), download=name)
+                self.wfile.write(result)
+            return
+        if route == "api/qa/jobs":
+            job_id = query.get("id", [None])[0]
+            try:
+                result = mission.inspect_job(QA_HOME, job_id) if job_id else mission.list_jobs(QA_HOME)
+            except ControlError as error:
+                self.json({"error":str(error)}, error.code)
+            else:
+                self.json(dict(result, can_manage=self.server.cloudflare is not None,
+                               **({'release_queue': release_status(QA_HOME)} if not job_id else {})))
+            return
+        if route == 'api/qa/scenario-browser':
+            self.json(dict(qa_team.scenario_browser(QA_HOME, scenario_catalog()), can_manage=self.server.cloudflare is not None))
+            return
+        if route in ('api/qa/agent-browser', 'api/qa/live-lanes'):
+            with connect() as db:
+                manage = self.server.cloudflare is not None
+                result = (live_lanes(db) if route.endswith('live-lanes') else
+                          qa_team.agent_browser(QA_HOME, manage, incidents=incident_queue(db)['items']))
+            self.json(dict(result, can_manage=manage))
+            return
         fields = {key:values[0] for key,values in query.items()}
         with connect() as db:
-            if route == "api/overview":
+            if route == "api/approvals":
+                if self.server.cloudflare is None:
+                    self.json({"error":"Sign in as the Multiverse owner."}, 403)
+                    return
+                result = approvals.listing(db, QA_HOME)
+            elif route == "api/overview":
                 result = overview(db)
+            elif route in {"api/qa/credit", "api/qa/scenarios", "api/qa/assignments"}:
+                try:
+                    if route.endswith("credit"):
+                        result = agent_credit(db, fields.get("agent"))
+                    elif route.endswith("assignments"):
+                        result = scenario_assignments(db, fields.get("platform"))
+                    else:
+                        result = scenario_catalog(fields.get("platform", ""), fields.get("seed"), fields.get("scenario"))
+                except ValueError as error:
+                    self.json({"error": str(error)}, 400)
+                    return
+            elif route == "api/incidents":
+                result = incident_queue(db)
             elif route == "api/timeline":
                 try:
                     result = timeline_window(db,focus=int(fields["focus"]) if fields.get("focus") else None,
@@ -144,6 +276,33 @@ class AuditHTTP(BaseHTTPRequestHandler):
 
     def do_POST(self):
         route,_ = self.route()
+        if route == "api/control/approval":
+            origin = self.server.cloudflare
+            if origin is None or self.headers.get("Origin") != "https://" + origin.hostname:
+                self.json({"error":"Use the signed-in owner panel."}, 403)
+                return
+            if self.headers.get_content_type() != "application/json" or self.headers.get("X-Multiverse") != "control":
+                self.json({"error":"Invalid approval request."}, 400)
+                return
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 2048:
+                    raise ValueError("Invalid request size.")
+                data = json.loads(self.rfile.read(size))
+                with connect() as db:
+                    result = approvals.decide(db, data, origin.email)
+            except (TypeError, ValueError) as error:
+                self.json({"error":str(error)}, 409)
+                return
+            self.json(result)
+            return
+        if route in {"api/control/actions", "api/control/jobs", "api/control/job-action",
+                     "api/control/scenario-idea", "api/control/agent-guidance"}:
+            self.control_action(route)
+            return
+        if route in {"api/qa/bugs", "api/qa/fixes", "api/qa/assignments"}:
+            self.qa_report(route)
+            return
         if route not in {"api/feedback","api/feedback/resolve"}:
             if route is not None:
                 self.json({"error":"Route unavailable"},404)
@@ -166,6 +325,54 @@ class AuditHTTP(BaseHTTPRequestHandler):
             self.json({"error":str(error)},400)
             return
         self.json(result,201)
+
+    def qa_report(self, route):
+        if self.headers.get_content_type() != "application/json" or self.headers.get("X-Multiverse") != "qa":
+            self.json({"error": "Invalid QA submission headers."}, 400)
+            return
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 12000:
+                raise ValueError("Invalid QA submission size.")
+            data = json.loads(self.rfile.read(size))
+            with connect() as db:
+                handler = {"api/qa/bugs": report_bug, "api/qa/fixes": report_fix,
+                           "api/qa/assignments": assign_scenario}[route]
+                result = handler(db, data)
+        except (ValueError, TypeError) as error:
+            self.json({"error": str(error)}, 400)
+            return
+        self.json(result)
+
+    def control_action(self, route):
+        origin = self.server.cloudflare
+        if origin is None or self.headers.get('Origin') != 'https://' + origin.hostname:
+            self.json({'error': 'Use the signed-in Multiverse site to manage runners.'}, 403)
+            return
+        if self.headers.get_content_type() != 'application/json' or self.headers.get('X-Multiverse') != 'control':
+            self.json({'error': 'Invalid runner control request.'}, 400)
+            return
+        try:
+            size = int(self.headers.get('Content-Length', '0'))
+            if not 0 < size <= 4096:
+                raise ControlError('Invalid runner control request size.')
+            data = json.loads(self.rfile.read(size))
+            if route == "api/control/jobs":
+                result = mission.submit(QA_HOME, data, 'operator-web')
+            elif route == "api/control/job-action":
+                result = mission.edit(QA_HOME, data)
+            elif route == 'api/control/scenario-idea':
+                result = qa_team.submit_idea(QA_HOME, data, 'operator-web')
+            elif route == 'api/control/agent-guidance':
+                result = qa_team.steer(QA_HOME, data, 'operator-web')
+            else:
+                result = enqueue(QA_HOME, data, 'web')
+        except ControlError as error:
+            self.json({'error': str(error)}, error.code)
+        except ValueError:
+            self.json({'error': 'Invalid runner control request.'}, 400)
+        else:
+            self.json(result, 202)
 
 def main():
     os.umask(0o077)

@@ -9,7 +9,7 @@ const nativeLauncher = process.platform === 'win32'
   ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned',
     '-File', 'scripts/run-mushroom-java-survival.ps1', '-BridgeJar']
   : ['sh', 'scripts/run-mushroom-java-survival.sh'];
-const reportsRoot = resolve('build', 'playtest-reports');
+const reportsRoot = resolve(process.env.MUSHROOM_EXPEDITION_REPORT_ROOT ?? 'build/playtest-reports');
 const reports = new Set();
 const restoreAttempts = new Map();
 const maxRestores = Math.max(1, Number(process.env.MUSHROOM_EXPEDITION_MAX_RESTORES || 6));
@@ -134,6 +134,7 @@ async function chooseRestore(allowOlder) {
 }
 
 const recoveryMarkers = new Map([
+  ["controller-timeout", "Controller heartbeat timed out"],
   ...EXPEDITION_DEATH_MARKERS,
   ['gameplay-stall', 'Gameplay stall'],
 ]);
@@ -164,7 +165,8 @@ for (let attempt = 0; attempt <= maxRestores; attempt++) {
     break;
   }
   if (await exists(resolve('stop-after-attempt'))) {
-    process.stdout.write('Stopped automatic recovery because a newer expedition build superseded this worker.\n');
+    const reason = (await readFile(resolve('stop-after-attempt'), 'utf8')).trim();
+    process.stdout.write(`Stopped automatic recovery after the attempt${reason ? ` (${reason})` : ''}.\n`);
     process.exitCode = code;
     break;
   }

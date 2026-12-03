@@ -56,15 +56,51 @@ test('continues after failures and persists evidence and complete report', async
   } finally { fs.rmSync(folder, { recursive: true }); }
 });
 
-test('records evidence and cleanup errors without hiding original failure', async () => {
-  const result = await runCases([{
-    name: 'failure', setup: async () => {}, run: async () => { throw Error('behavior'); },
-    cleanup: async () => { throw Error('cleanup'); }
-  }], { capture: async () => { throw Error('capture'); } });
-  assert.equal(result.cases[0].error, 'behavior');
-  assert.equal(result.cases[0].captureError, 'capture');
-  assert.equal(result.cases[0].cleanupError, 'cleanup');
-  assert.equal(result.ok, false);
+test('a cleanup error preserves the first failure in the case and summary', async () => {
+  const cleanup = async () => { throw Error('cleanup'); };
+  const report = await runCases([
+    { name: 'missing fixture', setup: async () => { throw Error('setup'); }, run: async () => {}, cleanup },
+    { name: 'wrong behavior', setup: async () => {}, run: async () => { throw Error('behavior'); }, cleanup },
+    { name: 'cleanup only', setup: async () => {}, run: async () => {}, cleanup }
+  ], { capture: async () => { throw Error('capture'); } });
+  assert.deepEqual(report.cases.map(result => result.status), ['setup_failed', 'failed', 'cleanup_failed']);
+  assert.deepEqual(report.summary, { setup_failed: 1, failed: 1, cleanup_failed: 1 });
+  assert.deepEqual(report.cases.map(result => result.error), ['setup', 'behavior', undefined]);
+  assert.deepEqual(report.cases.map(result => result.captureError), ['capture', 'capture', undefined]);
+  for (const result of report.cases) assert.equal(result.cleanupError, 'cleanup');
+  assert.equal(report.ok, false);
+});
+
+test('the report preserves a failed assertion during evidence capture and fixture cleanup', async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'case-failure-'));
+  t.after(() => fs.rmSync(folder, { recursive: true }));
+  const reportFile = path.join(folder, 'report.json');
+  const readReport = () => JSON.parse(fs.readFileSync(reportFile, 'utf8'));
+  let duringCapture;
+  let duringCleanup;
+  await runCases([{
+    name: 'arrival',
+    setup: async () => {},
+    run: async (fixture, result) => {
+      result.observed = { onGround: false };
+      throw Error('owner did not reach solid ground');
+    },
+    cleanup: async () => { duringCleanup = readReport(); }
+  }], {
+    reportFile,
+    capture: async () => {
+      duringCapture = readReport();
+      return { screenshot: 'arrival.png' };
+    }
+  });
+  for (const report of [duringCapture, duringCleanup]) {
+    assert.equal(report.complete, false);
+    assert.equal(report.cases[0].status, 'failed');
+    assert.equal(report.cases[0].error, 'owner did not reach solid ground');
+    assert.deepEqual(report.cases[0].observed, { onGround: false });
+  }
+  assert.deepEqual(duringCleanup.cases[0].evidence, { screenshot: 'arrival.png' });
+  assert.equal(readReport().complete, true);
 });
 
 test('an investigative failure retains its fixture and reports unexecuted cases', async () => {

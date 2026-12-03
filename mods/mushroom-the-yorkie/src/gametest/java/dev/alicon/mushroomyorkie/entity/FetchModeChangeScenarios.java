@@ -74,9 +74,9 @@ final class FetchModeChangeScenarios {
 	}
 
 	static void creativeCopyCannotBeCollectedAsInventory(GameTestHelper helper) {
-		MushroomYorkieEntity anchor = helper.spawn(ModEntities.MUSHROOM_YORKIE, 3, 2, 3);
+		MushroomYorkieEntity anchor = helper.spawn(ModEntities.MUSHROOM_YORKIE, 8, 2, 8);
 		anchor.setNoAi(true);
-		ServerPlayer owner = SurvivalGameTestPlayers.create(helper);
+		ServerPlayer owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
 		owner.setPos(anchor.getX(), anchor.getY(), anchor.getZ());
 		owner.setGameMode(GameType.CREATIVE);
 		owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.YORKIE_BALL));
@@ -118,7 +118,7 @@ final class FetchModeChangeScenarios {
 		fixture.yorkie().setPos(fixture.owner().getX() + 1, fixture.owner().getY(), fixture.owner().getZ());
 		fixture.fetch().tick();
 		fixture.fetch().stop();
-		int ground = helper.getLevel().getEntitiesOfClass(ItemEntity.class, fixture.owner().getBoundingBox().inflate(3),
+		int ground = helper.getLevel().getEntitiesOfClass(ItemEntity.class, helper.getBounds(),
 				item -> !item.isRemoved() && item.getItem().is(ModItems.YORKIE_BALL)).stream().mapToInt(item -> item.getItem().getCount()).sum();
 		helper.assertTrue(ground == 0 && inventory.countItem(ModItems.YORKIE_BALL) == (partial ? new ItemStack(ModItems.YORKIE_BALL).getMaxStackSize() : 0)
 				&& fixture.yorkie().getMainHandItem().getCount() == (partial ? 2 : 1),
@@ -139,10 +139,10 @@ final class FetchModeChangeScenarios {
 	}
 
 	private static Fixture carrying(GameTestHelper helper, boolean creativeThrow, boolean inheritedCopy) {
-		MushroomYorkieEntity yorkie = helper.spawn(ModEntities.MUSHROOM_YORKIE, 3, 2, 3);
+		MushroomYorkieEntity yorkie = helper.spawn(ModEntities.MUSHROOM_YORKIE, 8, 2, 8);
 		yorkie.setNoAi(true);
-		ServerPlayer owner = SurvivalGameTestPlayers.create(helper);
-		owner.setPos(yorkie.getX() - 8, yorkie.getY(), yorkie.getZ());
+		ServerPlayer owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		owner.setPos(yorkie.getX() - 6, yorkie.getY(), yorkie.getZ());
 		yorkie.claimFor(owner);
 		ItemEntity toy;
 		if (creativeThrow || inheritedCopy) {
@@ -154,13 +154,14 @@ final class FetchModeChangeScenarios {
 			owner.setItemInHand(InteractionHand.MAIN_HAND, original);
 			ModItems.YORKIE_BALL.use(helper.getLevel(), owner, InteractionHand.MAIN_HAND);
 			var thrown = helper.getLevel().getEntitiesOfClass(ItemEntity.class, owner.getBoundingBox().inflate(3),
-					item -> !item.isRemoved() && item.getItem().is(ModItems.YORKIE_BALL));
+					item -> !item.isRemoved() && item.getItem().is(ModItems.YORKIE_BALL) && item.getOwner() == owner);
 			helper.assertTrue(thrown.size() == 1, "Creative throw fixture did not create exactly one toy");
 			helper.assertTrue(owner.getInventory().countItem(ModItems.YORKIE_BALL) == (creativeThrow ? 1 : 0), "Throw consumed the wrong number of originals");
 			toy = thrown.getFirst();
 			toy.setPos(yorkie.getX(), yorkie.getY(), yorkie.getZ());
 		} else {
-			toy = helper.spawnItem(ModItems.YORKIE_BALL, 3, 2, 3);
+			toy = helper.spawnItem(ModItems.YORKIE_BALL, 8, 2, 8);
+			toy.setThrower(owner);
 		}
 		FetchBallGoal fetch = new FetchBallGoal(yorkie);
 		helper.assertTrue(fetch.canUse(), "Fixture toy was not found");
@@ -180,7 +181,7 @@ final class FetchModeChangeScenarios {
 
 	private static void assertOneOriginalInInventory(GameTestHelper helper, Fixture fixture) {
 		int inventory = fixture.owner().getInventory().countItem(ModItems.YORKIE_BALL);
-		int ground = helper.getLevel().getEntitiesOfClass(ItemEntity.class, fixture.yorkie().getBoundingBox().inflate(12),
+		int ground = helper.getLevel().getEntitiesOfClass(ItemEntity.class, helper.getBounds(),
 				item -> !item.isRemoved() && item.getItem().is(ModItems.YORKIE_BALL)).stream()
 				.mapToInt(item -> item.getItem().getCount()).sum();
 		int held = fixture.yorkie().getMainHandItem().is(ModItems.YORKIE_BALL) ? fixture.yorkie().getMainHandItem().getCount() : 0;

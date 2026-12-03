@@ -4,6 +4,29 @@ const test = require('node:test');
 const mat = 'mushroom_yorkie:camp_mat';
 const stock = (...items) => ({ slots: items.map(([id, count]) => ({ id, count })) });
 
+test('a carried mat is placed on a supported indoor tile within reach', async () => {
+  const { prepareShelteredCampMat } = await import('./expedition-gear.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 } };
+  const cells = [0, 1, 2, 3].map(x => ({ x, y: 63, z: 0, b: 'minecraft:cobblestone' }));
+  for (const x of [0, 1]) cells.push({ x, y: 66, z: 0, b: 'minecraft:oak_planks' });
+  for (const y of [64, 65]) cells.push({ x: 2, y, z: 0, b: 'minecraft:oak_door' });
+  const placed = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return player;
+      case 'get_inventory': return { slots: [{ id: mat, count: 1, slot: 0 },
+        { id: 'mushroom_yorkie:field_guide', count: 1, slot: 1 }] };
+      case 'select_slot': return { mainHand: { id: mat } };
+      case 'place_block': placed.push(args.pos); return { blockAtPos: mat };
+      default: assert.fail(name);
+    }
+  };
+  const shelter = { door: [2, 64, 0], entrance: [3, 64, 0] };
+  assert.deepEqual(await prepareShelteredCampMat(action, () => assert.fail('Mat already carried'), player, cells, shelter),
+    [1, 64, 0]);
+  assert.deepEqual(placed, [[1, 64, 0]]);
+});
+
 test('the player packs one bed from earned wool before leaving camp, then keeps it on repeat', async () => {
   const { packFieldBed } = await import('./expedition-gear.mjs');
   const table = [1, 64, 0];
@@ -159,6 +182,52 @@ test('gear scavenging releases a saved stay order before leaving with the origin
   await assert.rejects(prepareCompanionGear(action, () => assert.fail('Crafted before gathering supplies'), dog.uuid),
     error => error === scouting);
   assert.equal(uses, 1);
+});
+
+test('newly collected leather renews a nearly exhausted gear search', async () => {
+  const { prepareCompanionGear } = await import('./expedition-gear.mjs');
+  const dog = { uuid: 'original', type: 'mushroom_yorkie:mushroom_yorkie', health: 12, pos: [1.5, 70, 0.5], distance: 1 };
+  const resupplied = new Error('Scouted further after stocking two leather');
+  let inventoryChecks = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory':
+        if (++inventoryChecks > 160) throw resupplied;
+        return inventoryChecks >= 159 ? stock(['minecraft:leather', 2]) : stock();
+      case 'observe': return { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 70, z: 0.5 } };
+      case 'get_entities': return { entities: args.type === dog.type ? [dog] : [] };
+      case 'get_blocks': return { cells: [] };
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(prepareCompanionGear(action, () => assert.fail('Incomplete gear kit'), dog.uuid),
+    error => error === resupplied);
+});
+
+test('a wounded gear scout eats a spare ration before looking for spiders again', async () => {
+  const { prepareCompanionGear } = await import('./expedition-gear.mjs');
+  const player = { inWorld: true, onGround: true, health: 12, food: 10, position: { x: 0.5, y: 70, z: 0.5 } };
+  const recovered = new Error('Resumed gear search after native food use');
+  let rations = 3;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return stock(['minecraft:beef', rations]);
+      case 'observe': return { ...player };
+      case 'look': assert.equal(args.pitch, -75); return {};
+      case 'select_slot': return { mainHand: { id: 'minecraft:beef' } };
+      case 'use_item':
+        assert.equal(args.ticks, 36);
+        player.food += 3;
+        rations--;
+        return { completed: true, food: player.food };
+      case 'get_entities':
+        assert.equal(rations, 1, 'Use spare food and keep one ration for Mushroom');
+        throw recovered;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(prepareCompanionGear(action, () => assert.fail('Incomplete gear kit'), 'original'),
+    error => error === recovered);
 });
 
 test('a loaded seated dog can be recalled in place before the player walks out of the shelter', async () => {

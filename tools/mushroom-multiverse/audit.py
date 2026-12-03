@@ -7,11 +7,15 @@ from pathlib import Path
 import re
 import sqlite3
 
+from quests import MILESTONES
+
 SOURCE = Path(__file__).resolve().parent
 QA_HOME = Path(os.environ.get("MUSHROOM_QA_HOME", Path.home() / "Library/Application Support/MushroomQA"))
 ROOT = Path(os.environ.get("MUSHROOM_MULTIVERSE_STATE", QA_HOME / "multiverse"))
 DB = ROOT / "audit.sqlite3"
 UTC = timezone.utc
+SAMPLE_TTL = 150
+STALL_TIMEOUT = 30 * 60
 BUG_TEST_TYPES = {
     "Mac · Java", "Windows · Java", "Mac · Bedrock", "Windows · Bedrock",
     "Switch · Bedrock", "Bedrock server", "Project",
@@ -47,6 +51,11 @@ CREATE TABLE IF NOT EXISTS quest_observations (
   platform TEXT NOT NULL, run_id TEXT NOT NULL, seen INTEGER NOT NULL, quest TEXT NOT NULL,
   PRIMARY KEY(platform,run_id,seen)
 );
+CREATE TABLE IF NOT EXISTS campaign_saves (
+  id TEXT PRIMARY KEY, campaign TEXT NOT NULL, run_record TEXT NOT NULL,
+  title TEXT NOT NULL, saved_at TEXT NOT NULL, milestone INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS campaign_save_history ON campaign_saves(campaign,saved_at);
 """
 
 def now():
@@ -115,6 +124,21 @@ def run_summary(db, platform, run, meta):
         title = f"{prefix} {title[0].lower()}{title[1:]}"
     return f"{platform} · {title}", quest
 
+def saved_campaigns(db, *, recent=False):
+    order = "saved_at DESC,best DESC" if recent else "best DESC,saved_at DESC"
+    rows = db.execute(f"""
+        WITH ranked AS (
+          SELECT c.*, max(milestone) OVER (PARTITION BY campaign) AS best,
+                 row_number() OVER (PARTITION BY campaign ORDER BY saved_at DESC,c.id) AS latest
+          FROM campaign_saves c JOIN records r ON r.id=c.run_record
+        )
+        SELECT campaign,run_record,title,saved_at,best FROM ranked
+        WHERE latest=1 ORDER BY {order},campaign LIMIT 5
+    """)
+    return [dict(row, milestone=MILESTONES[row["best"]][1],
+                 percent=round(100 * row["best"] / (len(MILESTONES) - 1))) for row in rows]
+
+
 def bug_counts(db):
     categories = {
         **{platform: {platform} for platform in sorted(BUG_TEST_TYPES)},
@@ -164,6 +188,77 @@ def records(db, *, q="", kind="", platform="", run="", limit=40, offset=0, oldes
             item["display_title"], item["quest"] = run_summary(db, item["platform"], item["run_id"], item["meta"])
     return {"total": count, "items": items}
 
+def stall_since(db, platform, run, sampled):
+    cursor = sampled
+    for seen, state in db.execute("""
+        SELECT seen,state FROM activity WHERE platform=? AND run_id=? AND seen<=?
+        ORDER BY seen DESC
+    """, (platform, run, sampled)):
+        if state != "attention" or cursor - seen > SAMPLE_TTL:
+            break
+        cursor = seen
+    return cursor
+
+
+def stall_recovery(db, platform, run, sampled, clock):
+    since = stall_since(db, platform, run, sampled)
+    cutoff = datetime.fromtimestamp(clock, UTC).isoformat(timespec="seconds")
+    rows = [dict(zip(("id", "at", "title", "body", "type", "resumed", "guidance", "closed"), row)) for row in db.execute("""
+        SELECT id,at,title,body,
+               CASE WHEN kind='rewind' THEN 'attempt' ELSE json_extract(meta,'$.remediation_type') END,
+               json_extract(meta,'$.resumed'), json_extract(meta,'$.guidance'), json_extract(meta,'$.closed')
+        FROM records WHERE platform=? AND run_id=? AND at<=?
+          AND (kind='rewind' OR json_extract(meta,'$.remediation_type') IN ('attempt','review','disposition'))
+        ORDER BY at DESC,id
+    """, (platform, run, cutoff))]
+    attempts = [row for row in rows if row["type"] == "attempt"]
+    review = next((row for row in rows if row["type"] == "review"), None)
+    disposition = next((row for row in rows if row["type"] == "disposition"), None)
+    reset = max((datetime.fromisoformat(row["at"]).timestamp() for row in attempts if row["resumed"]),
+                default=0)
+    # Verified gameplay in a later recovery can restart the clock even if the controller trace stayed quiet.
+    since = int(max(since, reset))
+    return {"since": since, "deadline": since + STALL_TIMEOUT, "age": max(0, clock - since),
+            "overdue": clock >= since + STALL_TIMEOUT, "count": len(attempts),
+            "attempts": attempts[:12], "review": review, "disposition": disposition}
+
+
+def run_detail(db, record):
+    args = (record["platform"], record["run_id"])
+    sample = db.execute("""SELECT seen,state,reason FROM activity
+                           WHERE platform=? AND run_id=? ORDER BY seen DESC LIMIT 1""", args).fetchone()
+    summary = {}
+    if sample:
+        summary["activity"] = {"at": datetime.fromtimestamp(sample["seen"], UTC).isoformat(timespec="seconds"),
+                               "state": sample["state"], "reason": sample["reason"],
+                               "fresh": 0 <= datetime.now(UTC).timestamp() - sample["seen"] <= SAMPLE_TTL}
+        if sample["state"] in {"attention", "ended"} and record["platform"].endswith("Java"):
+            clock = int(datetime.now(UTC).timestamp())
+            if sample["state"] == "attention" and not summary["activity"]["fresh"]:
+                clock = sample["seen"]
+            recovery = stall_recovery(db, *args, sample["seen"], clock)
+            if sample["state"] == "attention" or recovery["disposition"]:
+                summary["recovery"] = recovery
+    quest = record["quest"]
+    for field in ("start", "index"):
+        index = quest.get(field)
+        if isinstance(index, int) and 0 <= index < len(MILESTONES):
+            summary[field] = MILESTONES[index][1]
+    summary["issues"] = [dict(row) for row in db.execute("""
+        SELECT id,at,title FROM records
+        WHERE platform=? AND run_id=? AND kind='failure'
+          AND title NOT IN ('gameplay-stall', 'owner-death', 'companion-loss')
+        ORDER BY coalesce(json_extract(meta, '$.terminal'), 0) DESC, at DESC, id LIMIT 12
+    """, args)]
+    if not summary["issues"]:
+        marker = db.execute("""
+            SELECT id,at,title FROM records WHERE platform=? AND run_id=? AND kind='failure'
+            ORDER BY at DESC, id LIMIT 1
+        """, args).fetchone()
+        if marker:
+            summary["issues"] = [dict(marker)]
+    return summary
+
 def detail(db, key):
     row = db.execute("SELECT * FROM records WHERE id=?", (key,)).fetchone()
     if not row:
@@ -173,19 +268,49 @@ def detail(db, key):
         result["meta"]["evidence"] = bug_evidence(db, result["meta"].get("fix_id"))
     if result["kind"] == "run":
         result["display_title"], result["quest"] = run_summary(db, result["platform"], result["run_id"], result["meta"])
+        result["run_detail"] = run_detail(db, result)
+        result["continuations"] = [decode(child) for child in db.execute("""
+            SELECT * FROM records WHERE platform=? AND kind='run'
+              AND json_extract(meta,'$.resumed_from')=? ORDER BY at DESC LIMIT 12
+        """, (result["platform"], key))]
+        if parent := result["meta"].get("resumed_from"):
+            prior = db.execute("SELECT * FROM records WHERE id=? AND platform=? AND kind='run'",
+                               (parent, result["platform"])).fetchone()
+            if prior:
+                result["resumed_from"] = decode(prior)
     if result["run_id"]:
         result["timeline"] = [decode(row) for row in db.execute(
             "SELECT * FROM records WHERE run_id=? AND id!=? ORDER BY at DESC LIMIT 200",
             (result["run_id"],key))]
     if result["kind"]=="run" and result["meta"].get("lineages"):
-        result["related_runs"] = [decode(row) for row in db.execute("""
+        related = db.execute("""
             SELECT DISTINCT r.* FROM records r, json_each(r.meta, '$.lineages') candidate
             WHERE r.kind='run' AND r.id!=? AND candidate.value IN (SELECT value FROM json_each(?))
             ORDER BY r.at DESC LIMIT 24
-        """,(key,json.dumps(result["meta"]["lineages"])))]
+        """,(key,json.dumps(result["meta"]["lineages"])))
+        result["related_runs"] = [related_attempt(db, decode(attempt)) for attempt in related]
     result["feedback"] = [dict(row) for row in db.execute(
         "SELECT * FROM feedback WHERE record_id=? ORDER BY id", (key,))]
     return result
+
+
+def related_attempt(db, attempt):
+    args = (attempt["platform"], attempt["run_id"])
+    reason = db.execute("""
+        SELECT id,title FROM records WHERE platform=? AND run_id=? AND kind='failure'
+        ORDER BY title LIKE 'Run stopped. %' DESC,
+                 title IN ('gameplay-stall', 'owner-death', 'companion-loss'),
+                 coalesce(json_extract(meta, '$.terminal'),0) DESC, at DESC, id LIMIT 1
+    """, args).fetchone()
+    if reason:
+        attempt["stop_reason"] = {"id": reason["id"], "title": reason["title"].removeprefix("Run stopped. ")}
+    sample = db.execute("""
+        SELECT state,seen,reason FROM activity WHERE platform=? AND run_id=?
+        ORDER BY seen DESC LIMIT 1
+    """, args).fetchone()
+    if sample and 0 <= datetime.now(UTC).timestamp() - sample["seen"] <= SAMPLE_TTL:
+        attempt["observation"] = {"state": sample["state"], "reason": sample["reason"]}
+    return attempt
 
 def submit_feedback(db, *, key, kind, body, author, role, parent=None):
     body = str(body).strip()

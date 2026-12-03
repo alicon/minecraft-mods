@@ -1,5 +1,7 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Objects;
@@ -20,6 +22,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
@@ -62,6 +65,11 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 		settings.setProperty("server-ip", "127.0.0.1");
 		settings.setProperty("server-port", Integer.toString(SERVER_PORT));
 		settings.setProperty("max-players", "2");
+		if ("1".equals(System.getenv("MUSHROOM_DAYCARE_GUEST_REJOIN"))) {
+			// The borrowed-dog test stays in a small spawn arena.
+			settings.setProperty("view-distance", "4");
+			settings.setProperty("simulation-distance", "4");
+		}
 		settings.setProperty("motd", "Mushroom Daycare Client GameTest");
 		try (var server = context.worldBuilder().createServer(settings); var connection = server.connect()) {
 			connection.getClientWorld().waitForChunksRender();
@@ -185,7 +193,9 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 			dog.setNoAi(false);
 			return dog.position();
 		});
+		long walkStarted = System.nanoTime();
 		holdMovement(context, options -> options.keyLeft, 30);
+		long walkElapsedNanos = System.nanoTime() - walkStarted;
 		context.waitTicks(10);
 		server.runOnServer(mc -> {
 			var walker = Objects.requireNonNull(mc.getPlayerList().getPlayer(walkerId));
@@ -198,11 +208,15 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 			}
 			System.out.printf("Daycare walk passed: dog=%s owner=%s walker=%s walkerDistance=%.2f dogDistance=%.2f%n",
 					dogId, ownerId, walkerId, walkerMovement, dogMovement);
+			System.out.printf("Daycare verified walk duration: dog=%s elapsedNs=%d%n", dogId, walkElapsedNanos);
 		});
 		context.takeScreenshot("daycare-client-walk");
 		if (activeOwner) verifyOwnerRejoin(context, server, ownerId, walkerId, dog);
 		if (soakSeconds > 0) {
 			soakWalks(context, server, walkerId, ownerId, dog, walkerStart.x(), soakSeconds);
+		}
+		if (activeOwner && "1".equals(System.getenv("MUSHROOM_DAYCARE_GUEST_REJOIN"))) {
+			verifyGuestRejoin(context, server, ownerId, walkerId, dog);
 		}
 	}
 
@@ -212,7 +226,18 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 			client.options.keyUse.setKey(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_R));
 			KeyMapping.resetMapping();
 		});
-		connectOwner(context);
+		String readyFile = System.getenv("MUSHROOM_DAYCARE_SERVER_READY");
+		if (readyFile != null) {
+			System.out.println("Daycare owner client is waiting for the disposable server");
+			long deadline = System.nanoTime() + Duration.ofMinutes(10).toNanos();
+			while (!Files.isRegularFile(Path.of(readyFile))) {
+				if (System.nanoTime() >= deadline) {
+					throw new IllegalStateException("The disposable daycare server did not become ready");
+				}
+				context.waitTick();
+			}
+		}
+		connectClient(context);
 		context.waitFor(client -> client.player != null && client.screen == null);
 		var input = context.getInput();
 		input.holdKey(options -> options.keyShift);
@@ -227,7 +252,7 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 		context.waitFor(client -> client.player != null && client.player.getMainHandItem().isEmpty());
 		context.takeScreenshot("daycare-owner-vest");
 		context.waitFor(client -> client.level == null, 1200);
-		connectOwner(context);
+		connectClient(context);
 		context.waitFor(client -> client.player != null && client.screen == null);
 		context.waitFor(client -> {
 			for (var entity : client.level.entitiesForRendering()) {
@@ -259,7 +284,7 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 		return false;
 	}
 
-	private static void connectOwner(ClientGameTestContext context) {
+	private static void connectClient(ClientGameTestContext context) {
 		context.runOnClient(client -> ConnectScreen.startConnecting(new TitleScreen(), client,
 				ServerAddress.parseString(SERVER_ADDRESS),
 				new ServerData("Mushroom Daycare", SERVER_ADDRESS, ServerData.Type.OTHER), false, null));
@@ -291,6 +316,47 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 			context.waitTick();
 		}
 		throw new AssertionError("The native owner client did not reconnect after saving");
+	}
+
+	private static void verifyGuestRejoin(ClientGameTestContext context, TestDedicatedServerContext server,
+			UUID ownerId, UUID walkerId, MushroomYorkieEntity dog) {
+		server.runCommand("save-all flush");
+		var ownerConnection = server.computeOnServer(mc -> mc.getPlayerList().getPlayer(ownerId).connection);
+		var guestPosition = server.computeOnServer(mc -> mc.getPlayerList().getPlayer(walkerId).position());
+		var oldGuestConnection = server.computeOnServer(mc -> {
+			var connection = mc.getPlayerList().getPlayer(walkerId).connection;
+			connection.disconnect(Component.literal("Daycare guest rejoin check"));
+			return connection;
+		});
+		context.waitFor(client -> client.level == null, 400);
+		connectClient(context);
+		context.waitFor(client -> client.player != null && client.player.getUUID().equals(walkerId)
+				&& client.screen == null, 600);
+		var dogId = dog.getUUID();
+		context.waitFor(client -> client.level.getEntity(dog.getId()) instanceof MushroomYorkieEntity sameDog
+				&& sameDog.getUUID().equals(dogId) && sameDog.getItemBySlot(EquipmentSlot.BODY).is(ModItems.PADDED_VEST),
+				400);
+		server.runOnServer(mc -> {
+			var owner = mc.getPlayerList().getPlayer(ownerId);
+			var walker = mc.getPlayerList().getPlayer(walkerId);
+			if (owner == null || owner.connection != ownerConnection || walker == null
+					|| walker.connection == oldGuestConnection || !walker.isAlive()
+					|| walker.isCreative() || walker.isSpectator() || mc.getPlayerList().isOp(walker.nameAndId())
+					|| walker.position().distanceTo(guestPosition) > 2) {
+				throw new AssertionError("Expected the same Survival guest at the saved location while the owner stayed connected");
+			}
+			if (dog.isRemoved() || !dog.isAlive() || !dog.isOwnedBy(owner) || !dog.hasHarness()
+					|| !dog.getItemBySlot(EquipmentSlot.BODY).is(ModItems.PADDED_VEST)) {
+				throw new AssertionError("Guest rejoin changed the original living Yorkie, owner, harness or vest");
+			}
+		});
+		context.getInput().pressKey(options -> options.keyInventory);
+		context.waitFor(client -> client.screen instanceof InventoryScreen, 100);
+		context.takeScreenshot("daycare-guest-rejoined");
+		context.getInput().pressKey(options -> options.keyInventory);
+		context.waitFor(client -> client.screen == null, 100);
+		System.out.printf("Daycare guest rejoin passed: dog=%s owner=%s guest=%s route=loopback-dedicated-server%n",
+				dogId, ownerId, walkerId);
 	}
 
 	private static void soakWalks(ClientGameTestContext context, TestDedicatedServerContext server, UUID walkerId,

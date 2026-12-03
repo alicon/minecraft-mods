@@ -39,6 +39,8 @@ EXPEDITION_DRAGON_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-d
 EXPEDITION_VICTORY_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-victory.js")
 EXPEDITION_EXIT_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-client-exit.js")
 EXPEDITION_LEAD_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-client-lead.js")
+EXPEDITION_CONTROLS_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-expedition-client-controls.js")
+SWITCH_GUIDE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-switch-field-guide.js")
 WOODLAND_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-woodland-probe.js")
 FLIGHT_PROBE_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-flight-probe.js")
 AUTOPLAY_SOURCE = PROBE_SOURCE.with_name("mushroom-bedrock-autoplay.js")
@@ -167,6 +169,10 @@ def main():
                         help="also stage victory and write a disposable .mcworld for the native client exit check")
     parser.add_argument("--export-expedition-client-lead", type=Path,
                         help="write a disposable .mcworld that verifies lead handoff and reopen with two real clients")
+    parser.add_argument("--export-expedition-client-controls", type=Path,
+                        help="write a disposable .mcworld for independent Survival input and observations")
+    parser.add_argument("--export-switch-field-guide", type=Path,
+                        help="write a disposable .mcworld to test Field Guide use on a rendered Switch")
     parser.add_argument("--verify-woodland", action="store_true", help="check squirrel chase, safety and native follow")
     parser.add_argument("--verify-flight", action="store_true", help="run an opt-in simulated-player Creative flight test")
     parser.add_argument("--play-seconds", type=int, help="run seeded simulated-player gameplay for at least this many seconds")
@@ -185,18 +191,33 @@ def main():
         parser.error("--play-seconds must be positive")
     if args.play_case and args.play_seconds is None:
         parser.error("--play-case requires --play-seconds")
+    if args.export_expedition_client_lead and args.export_switch_field_guide:
+        parser.error("Export one client fixture per run")
     client_exports = (
         (args.export_client_adoption, "--export-client-adoption", "Mushroom Sleep Adoption QA",
          "73ba10f8-b10a-4914-b77c-f4587cbe3452", "aa77dc94-87dd-4059-b216-d2388eb22513",
-         CLIENT_ADOPTION_SOURCE, "MUSHROOM_CLIENT_ADOPTION_WORLD_READY"),
+         CLIENT_ADOPTION_SOURCE, "MUSHROOM_CLIENT_ADOPTION_WORLD_READY", False),
         (args.export_client_camp, "--export-client-camp", "Mushroom Camp Mat QA",
          "80a1ef47-c94c-4a3d-aea1-b22343eef877", "a1d2c644-da09-47b2-87f9-c1b029cff951",
-         CLIENT_CAMP_SOURCE, "MUSHROOM_CLIENT_CAMP_WORLD_READY"),
+         CLIENT_CAMP_SOURCE, "MUSHROOM_CLIENT_CAMP_WORLD_READY", False),
         (args.export_client_iron_portal, "--export-client-iron-portal", "Mushroom Iron Portal QA",
          "91b2ef47-c94c-4a3d-aea1-b22343eef888", "b2e3c644-da09-47b2-87f9-c1b029cff962",
-         CLIENT_IRON_PORTAL_SOURCE, "MUSHROOM_CLIENT_IRON_PORTAL_WORLD_READY"),
+         CLIENT_IRON_PORTAL_SOURCE, "MUSHROOM_CLIENT_IRON_PORTAL_WORLD_READY", False),
+        (args.export_expedition_client_lead, "--export-expedition-client-lead", "Mushroom Lead Handoff QA",
+         "5fb1e147-df0b-4c5a-b6fe-d08c24e9ebd8", "cbe13d71-4c82-45cf-9812-7253b8ddccd3",
+         EXPEDITION_LEAD_SOURCE, "MUSHROOM_LEAD_CLIENT_WORLD_READY", True),
+        (args.export_expedition_client_controls, "--export-expedition-client-controls", "Mushroom Fleet Controls QA",
+         "07d5540a-720d-4ccc-aa24-cc13c4ce99a1", "32e77e0d-eb6c-49da-933f-962129049b0b",
+         EXPEDITION_CONTROLS_SOURCE, "MUSHROOM_FLEET_CONTROLS_WORLD_READY", True),
+        (args.export_switch_field_guide, "--export-switch-field-guide", "Mushroom Switch Guide QA",
+         "1aae7497-1082-4db4-aa03-8ce963df76c3", "a0ad85df-2cbe-4ca5-ba88-8bb2564e7f36",
+         SWITCH_GUIDE_SOURCE, "MUSHROOM_SWITCH_GUIDE_WORLD_READY", True),
     )
-    for path, option, name, probe_id, script_id, source, ready in client_exports:
+    if args.export_expedition_client_controls and (
+        args.export_expedition_client_exit or sum(entry[0] is not None for entry in client_exports) > 1
+    ):
+        parser.error("Export one client fixture per run")
+    for path, option, name, probe_id, script_id, source, ready, local_multiplayer in client_exports:
         if path is None:
             continue
         if path.suffix != ".mcworld" or path.exists():
@@ -204,27 +225,14 @@ def main():
         world = replace(WORLD, name=name, probe_id=probe_id, script_id=script_id)
         with disposable_run(args.failure_evidence, world) as server_dir:
             prepare_server(args.server_zip, server_dir, world)
-            install_probe(server_dir, world, source)
+            observes_survival = source in (EXPEDITION_LEAD_SOURCE, EXPEDITION_CONTROLS_SOURCE)
+            support_scripts = (source.with_name("survival-observer.js"),) if observes_survival else ()
+            install_probe(server_dir, world, source, support_scripts=support_scripts)
             install_addon(args.addon, server_dir, world)
+            if local_multiplayer:
+                install_companion_addons(args.with_addon, server_dir, world)
             exercise_world(server_dir, ready)
-            export_expedition_client_world(server_dir, world, path)
-        return
-    if args.export_expedition_client_lead:
-        path = args.export_expedition_client_lead
-        if path.suffix != ".mcworld" or path.exists():
-            parser.error("--export-expedition-client-lead must name a new .mcworld path")
-        world = replace(
-            WORLD, name="Mushroom Lead Handoff QA",
-            probe_id="5fb1e147-df0b-4c5a-b6fe-d08c24e9ebd8",
-            script_id="cbe13d71-4c82-45cf-9812-7253b8ddccd3",
-        )
-        with disposable_run(args.failure_evidence, world) as server_dir:
-            prepare_server(args.server_zip, server_dir, world)
-            install_probe(server_dir, world, EXPEDITION_LEAD_SOURCE)
-            install_addon(args.addon, server_dir, world)
-            install_companion_addons(args.with_addon, server_dir, world)
-            exercise_world(server_dir, "MUSHROOM_LEAD_CLIENT_WORLD_READY")
-            export_expedition_client_world(server_dir, world, path, local_multiplayer=True)
+            export_expedition_client_world(server_dir, world, path, local_multiplayer=local_multiplayer)
         return
     with disposable_run(args.failure_evidence) as server_dir:
         prepare_server(args.server_zip, server_dir, WORLD)

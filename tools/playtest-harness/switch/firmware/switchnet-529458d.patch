@@ -1,0 +1,165 @@
+diff --git a/partitions.csv b/partitions.csv
+index 1e56680..0866990 100644
+--- a/partitions.csv
++++ b/partitions.csv
+@@ -6 +6,2 @@ app1,        app,  ota_1,   0x1C0000, 0x1B0000,
+-spiffs,      data, spiffs,  0x370000, 0x80000,
++spiffs,      data, spiffs,  0x370000, 0x7F000,
++qa_wifi,     data, 0x40,     0x3EF000, 0x1000,
+diff --git a/src/App.cpp b/src/App.cpp
+index a612e7f..38d7136 100644
+--- a/src/App.cpp
++++ b/src/App.cpp
+@@ -47 +47 @@ void App::begin()
+-        storageReady && storage_.load(config_);
++        storage_.load(config_);
+diff --git a/src/Constants.h b/src/Constants.h
+index 699ca09..f9c4832 100644
+--- a/src/Constants.h
++++ b/src/Constants.h
+@@ -3 +3 @@
+-constexpr char AP_SSID[] = "SwitchNet Setup";
++constexpr char AP_SSID[] = "Switch QA Setup";
+@@ -5 +5 @@ constexpr char AP_SSID[] = "SwitchNet Setup";
+-constexpr char HOSTNAME[] = "switchnet";
++constexpr char HOSTNAME[] = "switch-qa-controller";
+diff --git a/src/NintendoProControllerBackend.cpp b/src/NintendoProControllerBackend.cpp
+index 3615488..dc482c4 100644
+--- a/src/NintendoProControllerBackend.cpp
++++ b/src/NintendoProControllerBackend.cpp
+@@ -4,0 +5 @@
++#include <tusb.h>
+@@ -132,4 +133,12 @@ void NintendoProControllerBackend::update()
+-    if (
+-        (sourceConnected_ || secondarySourceConnected_) &&
+-        !started_
+-    )
++    if (sourceConnected())
++    {
++        if (!started_)
++        {
++            startUsb();
++        }
++        else if (usbDetachedForIdle_ && tud_connect())
++        {
++            usbDetachedForIdle_ = false;
++        }
++    }
++    else if (started_ && !usbDetachedForIdle_ && tud_disconnect())
+@@ -137 +146,6 @@ void NintendoProControllerBackend::update()
+-        startUsb();
++        usbDetachedForIdle_ = true;
++        reportMode30_ = false;
++        secondaryReportMode30_ = false;
++        usbOnlyMode_ = false;
++        replyHead_ = 0;
++        replyTail_ = 0;
+diff --git a/src/NintendoProControllerBackend.h b/src/NintendoProControllerBackend.h
+index 9b3a4cd..4985927 100644
+--- a/src/NintendoProControllerBackend.h
++++ b/src/NintendoProControllerBackend.h
+@@ -110,0 +111 @@ private:
++    bool usbDetachedForIdle_ = false;
+diff --git a/src/Storage.cpp b/src/Storage.cpp
+index a7572ca..6429bca 100644
+--- a/src/Storage.cpp
++++ b/src/Storage.cpp
+@@ -2,0 +3 @@
++#include <Arduino.h>
+@@ -3,0 +5,84 @@
++#include <esp_partition.h>
++#include "Crc32.h"
++
++namespace
++{
++constexpr char PROFILE_MAGIC[] = "SQA1";
++struct WifiProfile
++{
++    std::uint32_t checksum;
++    char magic[4];
++    char ssid[33];
++    char password[65];
++    char hostname[32];
++};
++
++std::uint32_t profileChecksum(const WifiProfile& profile)
++{
++    return SwitchNetCrc32::compute(
++        reinterpret_cast<const std::uint8_t*>(profile.magic),
++        sizeof(profile.magic) + sizeof(profile.ssid) +
++            sizeof(profile.password) + sizeof(profile.hostname)
++    );
++}
++
++const esp_partition_t* wifiProfilePartition()
++{
++    return esp_partition_find_first(
++        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "qa_wifi"
++    );
++}
++
++bool readWifiProfile(Config& cfg)
++{
++    const esp_partition_t* partition = wifiProfilePartition();
++    WifiProfile profile{};
++    const void* mapped = nullptr;
++    esp_partition_mmap_handle_t mapping{};
++    const esp_err_t error = partition == nullptr ? ESP_ERR_NOT_FOUND :
++        esp_partition_mmap(partition, 0, sizeof(profile),
++            ESP_PARTITION_MMAP_DATA, &mapped, &mapping);
++    if (error == ESP_OK)
++    {
++        std::memcpy(&profile, mapped, sizeof(profile));
++        esp_partition_munmap(mapping);
++    }
++    const bool magicMatches = std::memcmp(profile.magic, PROFILE_MAGIC, sizeof(profile.magic)) == 0;
++    const bool checksumMatches = profile.checksum == profileChecksum(profile);
++    Serial.printf("[PROFILE] Mapped partition=%s addr=%lx read=%s magic=%d crc=%d validSsid=%d\n",
++        partition == nullptr ? "missing" : "found",
++        (unsigned long)(partition == nullptr ? 0 : partition->address),
++        esp_err_to_name(error), magicMatches, checksumMatches, profile.ssid[0] != '\0');
++    if (error != ESP_OK || !magicMatches || !checksumMatches ||
++        profile.ssid[0] == '\0' ||
++        profile.ssid[sizeof(profile.ssid) - 1] != '\0' ||
++        profile.password[sizeof(profile.password) - 1] != '\0' ||
++        profile.hostname[sizeof(profile.hostname) - 1] != '\0')
++    {
++        return false;
++    }
++
++    std::memcpy(cfg.ssid, profile.ssid, sizeof(cfg.ssid));
++    std::memcpy(cfg.password, profile.password, sizeof(cfg.password));
++    std::memcpy(cfg.hostname, profile.hostname, sizeof(cfg.hostname));
++    return true;
++}
++
++bool saveWifiProfile(const Config& cfg)
++{
++    const esp_partition_t* partition = wifiProfilePartition();
++    if (partition == nullptr || cfg.ssid[0] == '\0')
++    {
++        return false;
++    }
++
++    WifiProfile profile{};
++    std::memcpy(profile.magic, PROFILE_MAGIC, sizeof(profile.magic));
++    std::memcpy(profile.ssid, cfg.ssid, sizeof(profile.ssid));
++    std::memcpy(profile.password, cfg.password, sizeof(profile.password));
++    std::memcpy(profile.hostname, cfg.hostname, sizeof(profile.hostname));
++    profile.checksum = profileChecksum(profile);
++    return esp_partition_erase_range(partition, 0, partition->size) == ESP_OK &&
++        esp_partition_write(partition, 0, &profile, sizeof(profile)) == ESP_OK;
++}
++}
+@@ -53,0 +139,5 @@ bool Storage::load(Config& cfg)
++    if (!haveWifi)
++    {
++        haveWifi = readWifiProfile(cfg);
++    }
++
+@@ -116,2 +206,3 @@ bool Storage::save(const Config& cfg)
+-    return ssidWritten > 0 && runtimeSaved &&
+-           (cfg.password[0] == '\0' || passwordWritten > 0);
++    const bool profileSaved = saveWifiProfile(cfg);
++    return profileSaved || (ssidWritten > 0 && runtimeSaved &&
++           (cfg.password[0] == '\0' || passwordWritten > 0));

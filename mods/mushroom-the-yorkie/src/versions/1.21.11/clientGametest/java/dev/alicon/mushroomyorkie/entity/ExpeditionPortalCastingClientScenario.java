@@ -1,5 +1,7 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import dev.alicon.mushroomyorkie.block.ModBlocks;
+import dev.alicon.mushroomyorkie.item.ModItems;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,6 +20,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 
 final class ExpeditionPortalCastingClientScenario {
 	private static final List<BlockPos> FRAME = List.of(
@@ -132,6 +135,8 @@ final class ExpeditionPortalCastingClientScenario {
 
 	private static void runOpenBank(ClientGameTestContext ctx, TestServerContext server, UUID ownerId, Path status)
 			throws IOException {
+		boolean matStay = "1".equals(System.getenv("MUSHROOM_EXPEDITION_MAT_STAY"));
+		boolean cleanup = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CAST_CLEANUP"));
 		var station = server.computeOnServer(minecraft -> {
 			var level = minecraft.overworld();
 			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
@@ -147,19 +152,47 @@ final class ExpeditionPortalCastingClientScenario {
 			owner.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
 			owner.getInventory().add(new ItemStack(Items.FLINT));
 			owner.getInventory().add(new ItemStack(Items.IRON_INGOT));
+			if (matStay) {
+				level.setBlockAndUpdate(origin.offset(-2, 0, 2), ModBlocks.CAMP_MAT.defaultBlockState());
+				owner.getInventory().add(new ItemStack(ModItems.FIELD_GUIDE));
+				owner.getInventory().add(new ItemStack(Items.COOKED_BEEF, 2));
+			}
+			if (cleanup) {
+				for (var cell : FRAME) {
+					level.setBlockAndUpdate(origin.offset(0, cell.getY(), -cell.getZ()), Blocks.OBSIDIAN.defaultBlockState());
+				}
+				for (int column = 0; column < 2; column++) {
+					for (int height = 0; height <= 4; height++) {
+						level.setBlockAndUpdate(origin.offset(1, height, -column), Blocks.DIRT.defaultBlockState());
+						if (height > 0 && height < 4) {
+							level.setBlockAndUpdate(origin.offset(0, height, -column), Blocks.DIRT.defaultBlockState());
+						}
+					}
+				}
+			}
 			level.setDayTime(200);
-			owner.teleportTo(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+			var start = cleanup ? origin.offset(1, 0, 7) : origin;
+			owner.teleportTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
 			var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
 			dog.claimFor(owner);
-			dog.setPos(origin.getX() + 1.5, origin.getY(), origin.getZ() + 0.5);
+			dog.setPos(start.getX() + 1.5, start.getY(), start.getZ() + 0.5);
 			level.addFreshEntity(dog);
 			return Map.entry(origin, dog.getUUID());
 		});
 		var origin = station.getKey();
 		var dogId = station.getValue();
-		ctx.waitFor(client -> client.player.blockPosition().equals(origin));
+		var start = cleanup ? origin.offset(1, 0, 7) : origin;
+		ctx.waitFor(client -> client.player.blockPosition().equals(start));
 		Files.writeString(status.resolveSibling("casting-companion"), dogId.toString());
+		if (matStay) {
+			Files.writeString(status.resolveSibling("camp-stay-mat"), line(origin.offset(-2, 0, 2)));
+		}
+		if (cleanup) Files.writeString(status.resolveSibling("cast-cleanup-origin"), line(origin));
 		Files.writeString(status, "ready");
+		if (matStay) {
+			verifyMatStay(ctx, server, ownerId, status, origin, dogId);
+			return;
+		}
 		await(ctx, status, "finished", 24_000);
 		server.runOnServer(minecraft -> {
 			var level = minecraft.overworld();
@@ -184,6 +217,30 @@ final class ExpeditionPortalCastingClientScenario {
 			System.out.println("NATIVE_STONE_PICKAXE_PORTAL_PASS");
 		});
 		ctx.takeScreenshot("expedition-survival-dry-bank-cast");
+	}
+
+	private static void verifyMatStay(ClientGameTestContext ctx, TestServerContext server, UUID ownerId,
+			Path status, BlockPos origin, UUID dogId) throws IOException {
+		await(ctx, status, "mat-stay-parked", 1200);
+		server.runOnServer(minecraft -> {
+			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
+			if (!(owner.level().getEntity(dogId) instanceof MushroomYorkieEntity dog) || !dog.belongsTo(owner)
+					|| !dog.isOrderedToSit() || dog.isMushroomSleeping() || dog.getHealth() < 9
+				|| dog.distanceToSqr(Vec3.atBottomCenterOf(origin.offset(-2, 0, 2))) > 1.6 * 1.6
+					|| dog.distanceToSqr(owner) < 36) {
+				throw new AssertionError("The original Mushroom did not stay on the marked mat while the owner was away");
+			}
+		});
+		Files.writeString(status.resolveSibling("native-mat-stay"), dogId.toString());
+		await(ctx, status, "finished", 800);
+		server.runOnServer(minecraft -> {
+			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
+			if (!(owner.level().getEntity(dogId) instanceof MushroomYorkieEntity dog) || !dog.belongsTo(owner)
+					|| dog.isOrderedToSit() || dog.getHealth() < 9 || dog.distanceToSqr(owner) > 25) {
+				throw new AssertionError("The original Mushroom did not rejoin the owner after retracing the mat route");
+			}
+		});
+		System.out.println("NATIVE_DRY_BANK_MAT_STAY_AND_RECALL_PASS");
 	}
 
 	private static void addForm(ServerLevel level, BlockPos pos, Set<BlockPos> temporary, Set<BlockPos> cast) {

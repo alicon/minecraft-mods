@@ -110,8 +110,27 @@ def worker_quest(row):
         **(source.get("launch") or {}),
     }
     log = "\n".join([row.get("controller") or "", *(row.get("latest") or [])])
-    return describe(launch, log, restored=source.get("restored"), saved=source.get("saved") or (),
-                    finished=row.get("status") == "finished")
+    quest = describe(launch, log, restored=source.get("restored"), saved=source.get("saved") or (),
+                     finished=row.get("status") == "finished")
+    rotation = source.get("rotation")
+    if quest["kind"] == "side" and isinstance(rotation, dict):
+        passed, at, outcome, stage = (rotation.get(key) for key in ("passed", "at", "outcome", "stage"))
+        if (type(passed) is int and passed >= 0 and type(at) is int and at > 0
+                and outcome in ("passed", "failed", "timeout") and isinstance(stage, str)
+                and re.fullmatch(r"[a-z0-9-]{1,40}", stage)):
+            quest["rotation"] = {"passed": passed, "at": at, "outcome": outcome,
+                                 "scenario": SIDE_OBJECTIVES.get(stage, stage.replace("-", " ").capitalize())}
+    pace = source.get("pace")
+    if quest["kind"] == "side" and isinstance(pace, dict):
+        target, active, average, samples = (pace.get(key) for key in
+                                            ("target_seconds", "active_seconds", "avg_solve_seconds", "solve_samples"))
+        if type(target) is int and target > 0 and type(samples) is int and samples >= 0:
+            quest["pace"] = {
+                "target_seconds": target, "solve_samples": samples,
+                "active_seconds": active if type(active) is int and active >= 0 else None,
+                "avg_solve_seconds": average if type(average) is int and average > 0 and samples else None,
+            }
+    return quest
 
 
 def read_campaign(path):
@@ -127,6 +146,8 @@ def local_quest(report, log, status):
                       if "=" in line)
     except OSError:
         launch = {}
+    if not launch.get("stage") and (report / "archived-end-start.json").is_file():
+        launch = {"stage": "end-return", "mode": "restore"}
     if launch.get("stage") != "expedition" or launch.get("drill"):
         return describe(launch, log, finished=status == "finished")
     saved = (read_campaign(path) for path in report.glob("campaign-checkpoint-*/restore.json")

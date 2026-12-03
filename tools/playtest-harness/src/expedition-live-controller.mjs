@@ -3,11 +3,13 @@ import { spawn } from 'node:child_process';
 import { open, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
+import { runAssistedJob } from './expedition-assisted-controller.mjs';
 
 const status = process.env.MUSHROOM_EXPEDITION_STATUS;
 const owner = process.env.MUSHROOM_EXPEDITION_CONTROLLER_OWNER;
 const live = process.env.MUSHROOM_EXPEDITION_LIVE === '1';
-assert.ok(status && isAbsolute(status) && owner && (live || process.env.MUSHROOM_EXPEDITION_RECOVER_OWNER === '1'));
+const assisted = process.env.MUSHROOM_EXPEDITION_STAGE === 'assisted';
+assert.ok(status && isAbsolute(status) && owner && (assisted || live || process.env.MUSHROOM_EXPEDITION_RECOVER_OWNER === '1'));
 const directory = dirname(status);
 
 async function marker(name) {
@@ -37,36 +39,44 @@ const trace = await open(join(directory, 'actions.jsonl'), 'a');
 try {
   const errors = await open(join(directory, 'controller.log'), 'a');
   try {
-    let death = await marker('last-owner-death');
-    let resume = false;
-    for (;;) {
-      const env = { ...process.env };
-      if (resume) env.MUSHROOM_EXPEDITION_RESUME = '1';
-      else delete env.MUSHROOM_EXPEDITION_RESUME;
-      const child = spawn(process.execPath, ['tools/playtest-harness/src/expedition-supplies.mjs'], {
-        env, stdio: ['ignore', trace.fd, errors.fd], windowsHide: true,
-      });
-      const code = await new Promise((resolve, reject) => {
-        child.once('error', reject);
-        child.once('close', code => resolve(code ?? 1));
-      });
-      process.exitCode = code;
-      if (!code) break;
-      const respawn = await waitForRespawn(death);
-      if (!respawn || !await canResume()) {
-        if (!live && await readFile(status, 'utf8') === 'held' && await marker('controller-owner') === owner) {
-          const failed = `${status}.${process.pid}.failed`;
-          await writeFile(failed, 'failed', { flag: 'wx' });
-          await rename(failed, status);
-        }
-        break;
-      }
-      death = respawn;
-      resume = true;
-    }
+    if (assisted) {
+      process.exitCode = await runAssistedJob({ status, owner, script: process.env.MUSHROOM_EXPEDITION_ASSISTED_DRIVER, trace, errors });
+    } else await runRules(trace, errors);
   } finally {
     await errors.close();
   }
 } finally {
   await trace.close();
+}
+
+async function runRules(trace, errors) {
+  let death = await marker('last-owner-death');
+  let resume = false;
+  let remainingRespawns = process.env.MUSHROOM_EXPEDITION_SIDE_TRIP === '1' ? 2 : Infinity;
+  for (;;) {
+    const env = { ...process.env };
+    if (resume) env.MUSHROOM_EXPEDITION_RESUME = '1';
+    else delete env.MUSHROOM_EXPEDITION_RESUME;
+    const child = spawn(process.execPath, ['tools/playtest-harness/src/expedition-supplies.mjs'], {
+      env, stdio: ['ignore', trace.fd, errors.fd], windowsHide: true,
+    });
+    const code = await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', code => resolve(code ?? 1));
+    });
+    process.exitCode = code;
+    if (!code) break;
+    const respawn = remainingRespawns > 0 && await waitForRespawn(death);
+    if (!respawn || !await canResume()) {
+      if (!live && await readFile(status, 'utf8') === 'held' && await marker('controller-owner') === owner) {
+        const failed = `${status}.${process.pid}.failed`;
+        await writeFile(failed, 'failed', { flag: 'wx' });
+        await rename(failed, status);
+      }
+      break;
+    }
+    death = respawn;
+    resume = true;
+    remainingRespawns--;
+  }
 }

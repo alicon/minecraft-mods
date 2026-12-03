@@ -38,6 +38,9 @@ world.afterEvents.worldLoad.subscribe(async () => {
     }
     await waitFor(() => pet.getComponent("minecraft:is_tamed")?.tamedToPlayerId === owner.id,
       "Pet did not acquire its Creative owner");
+    // Taming gifts the Field Guide. Use an empty hand for the native sit order.
+    await system.waitTicks(2);
+    owner.getComponent("minecraft:inventory").container.setItem(owner.selectedSlotIndex, undefined);
     owner.interactWithEntity(pet);
     await waitFor(() => pet.getProperty(SIT) === true, "Pet did not sit before takeoff");
     owner.fly();

@@ -1,0 +1,589 @@
+#!/usr/bin/env python3
+"""Run a bounded retail Bedrock save/reopen check on a disposable Mac world."""
+
+from contextlib import suppress
+from datetime import datetime, timezone
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import selectors
+import sqlite3
+import shutil
+import struct
+import sys
+import subprocess
+import tempfile
+import time
+import zipfile
+
+from retail_scenarios import Blocked, GameplayFailure, TRAIL, exercise_adoption, generated_trail, pending_assignment
+
+TITLE = "Mushroom Mac QA"
+FOLDER = "MushroomMacQAAutomation"
+SCENARIO = "Retail Survival movement, inventory, and save/reopen"
+APP_SERIAL = re.compile(r"ASN:0x[0-9a-f]+-0x[0-9a-f]+", re.I)
+APP_PID = re.compile(r"\bpid\s*=\s*(\d+)")
+POSITION = re.compile(r"Position\s*:\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)", re.I)
+
+
+class OtherWorldOpen(Blocked):
+    pass
+
+
+class UnreadableFrame(Blocked):
+    pass
+
+
+def utc():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def write_json(path, data):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
+        json.dump(data, output, indent=2)
+        output.write("\n")
+    os.replace(output.name, path)
+
+
+def read_json(path):
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def executable(*args, timeout=8):
+    process = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    if process.returncode:
+        raise Blocked((process.stderr.strip() or "The game window did not respond.")[:240])
+    return process.stdout.strip()
+
+
+def client_pid():
+    apps = APP_SERIAL.findall(executable("/usr/bin/lsappinfo", "find", "bundleID=com.metalsharp.wine"))
+    if not apps:
+        return None
+    running = APP_PID.findall(executable("/usr/bin/lsappinfo", "info", "-only", "pid", *apps))
+    if not running:
+        return None
+    output = executable("/bin/ps", "-ww", "-p", ",".join(sorted(set(running))), "-o", "pid=,comm=")
+    pids = [int(row.split()[0]) for row in output.splitlines() if row.lower().endswith("minecraft.windows.exe")]
+    if len(pids) > 1:
+        raise Blocked("More than one retail Bedrock client is open.")
+    return next(iter(pids), None)
+
+
+def open_files(pid):
+    return [Path(line[1:]) for line in executable("/usr/sbin/lsof", "-nP", "-p", str(pid), "-Fn").splitlines()
+            if line.startswith("n/")]
+
+
+def open_worlds(paths):
+    return {item.parent.parent for item in paths
+            if item.parent.name == "db" and item.parent.parent.parent.name == "minecraftWorlds"}
+
+
+def exact_label(frame, text):
+    norm = lambda value: " ".join(value.casefold().replace("&", "and").split())
+    matches = [word for word in frame if norm(word["text"]) == norm(text)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def worlds_menu(frame):
+    return any(re.search(r"\bWorlds\b", word["text"], re.I)
+               and word["y"] < 0.29 and word["x"] < 0.35 for word in frame)
+
+
+def position(frame):
+    for row in frame:
+        if match := POSITION.search(row["text"]):
+            return tuple(map(int, match.groups()))
+    return None
+
+
+def selected(frame, label):
+    return (exact_label(frame, label) or {}).get("selected", False)
+
+
+def stage_world(archive, world):
+    if world.exists():
+        if (world / "levelname.txt").read_text().strip() != TITLE:
+            raise Blocked("The reserved QA save folder contains a different world.")
+        return
+    with tempfile.TemporaryDirectory(prefix=".mac-qa-", dir=world.parent) as directory:
+        with zipfile.ZipFile(archive) as fixture:
+            for item in fixture.infolist():
+                name = Path(item.filename)
+                if name.is_absolute() or ".." in name.parts:
+                    raise Blocked("The fixture contains an invalid archive path.")
+            fixture.extractall(directory)
+        root = Path(directory)
+        old = (root / "levelname.txt").read_bytes().strip()
+        header = b"\x08\x09\x00LevelName"
+        name = header + struct.pack("<H", len(old)) + old
+        level = (root / "level.dat").read_bytes()
+        if level[8:].count(name) != 1:
+            raise Blocked("The fixture's world name could not be verified.")
+        new = TITLE.encode()
+        payload = level[8:].replace(name, header + struct.pack("<H", len(new)) + new, 1)
+        # LevelDB and the mod packs stay as exported. These fields are needed
+        # for the local test list and an independently observable movement check.
+        for kind, tag, value in ((4, b"LastPlayed", struct.pack("<q", int(time.time()))),
+                                 (1, b"showcoordinates", b"\x01"),
+                                 (1, b"MultiplayerGame", b"\x00")):
+            marker = bytes([kind]) + struct.pack("<H", len(tag)) + tag
+            if payload.count(marker) != 1:
+                raise Blocked(f"The fixture is missing its {tag.decode()} setting.")
+            index = payload.index(marker) + len(marker)
+            payload = payload[:index] + value + payload[index + len(value):]
+        (root / "level.dat").write_bytes(level[:4] + struct.pack("<I", len(payload)) + payload)
+        (root / "levelname.txt").write_text(TITLE)
+        os.rename(root, world)
+
+
+def reset_world(archive, world):
+    if (world / "levelname.txt").read_text().strip() != TITLE:
+        raise Blocked("The reserved QA save folder contains a different world.")
+    with tempfile.TemporaryDirectory(prefix=".mac-qa-reset-", dir=world.parent) as directory:
+        previous = Path(directory) / FOLDER
+        world.rename(previous)
+        try:
+            stage_world(archive, world)
+        except BaseException:
+            previous.rename(world)
+            raise
+
+
+class LineWorker:
+    def __init__(self, command, **options):
+        self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, **options)
+
+    def request(self, message, *, timeout):
+        self.process.stdin.write(message.encode("utf-8") + b"\n")
+        self.process.stdin.flush()
+        response = bytearray()
+        deadline = time.monotonic() + timeout
+        with selectors.DefaultSelector() as selector:
+            selector.register(self.process.stdout, selectors.EVENT_READ)
+            while selector.select(timeout=max(0, deadline - time.monotonic())):
+                data = os.read(self.process.stdout.fileno(), 8192)
+                if not data:
+                    raise EOFError("Worker exited before confirming the request.")
+                response.extend(data)
+                if response.endswith(b"\n"):
+                    return response.strip()
+                if time.monotonic() >= deadline or len(response) > 256 * 1024:
+                    break
+        raise TimeoutError("Worker did not return a complete response.")
+
+    def close(self):
+        try:
+            self.process.stdin.close()
+            self.process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait(timeout=5)
+        finally:
+            self.process.stdout.close()
+
+
+class Session:
+    def __init__(self, home, config):
+        self.home = home
+        self.config = config
+        self.bin = str(home / "Mushroom Mac QA.app/Contents/MacOS/MushroomMacQA")
+        self.world = Path(config["worlds"]) / FOLDER
+        self.profile = Path(config["profile_directory"])
+        self.pid = None
+        self.run = None
+        self.out = None
+        self.ocr = None
+        self.keys = None
+        self.assignment = None
+
+    def publish(self, status, reason, *, scenario=None, **detail):
+        if status == "playing":
+            detail.update(pid=self.pid, world=str(self.world))
+        if status != "awaiting_work":
+            detail["scenario"] = scenario or (self.assignment.title if self.assignment else SCENARIO)
+        write_json(self.home / "status.json", dict(status=status, reason=reason, observed_at=utc(),
+                   **(self.assignment.metadata if self.assignment else {}),
+                   **({"run": self.run} if self.run else {}), **detail))
+
+    def ui(self, mode, *args):
+        if mode == "capture":
+            return executable(self.bin, mode, str(self.pid), *map(str, args), timeout=15)
+        if mode != "key":
+            raise ValueError(f"Unsupported UI action: {mode}")
+        if self.attached() - {self.world}:
+            raise OtherWorldOpen("A different world is open in the retail client.")
+        self.ensure_background()
+        if self.keys is None:
+            self.start_keys()
+            self.ensure_background()
+        key, = args
+        self.trace_key(key, "send")
+        try:
+            result = self.keys.request(key, timeout=30)
+        except (BrokenPipeError, EOFError, TimeoutError) as error:
+            self.close_keys()
+            raise Blocked(f"Background key {key} was not confirmed. {error}") from error
+        self.trace_key(key, "confirmed" if result == b"0" else "rejected")
+        if result != b"0":
+            raise Blocked(f"The Wine input helper rejected key {key} ({result.decode(errors='replace')}).")
+
+    def ensure_background(self):
+        front = executable("/usr/bin/lsappinfo", "front", timeout=3)
+        details = executable("/usr/bin/lsappinfo", "info", "-only", "pid", front, timeout=3)
+        match = APP_PID.search(details)
+        if not match or int(match[1]) == self.pid:
+            raise Blocked("The retail client is in the foreground. Waiting for it to return to the background.")
+
+    def trace_key(self, key, phase):
+        if self.out is not None:
+            with (self.out / "background-keys.jsonl").open("a") as output:
+                output.write(json.dumps(dict(at=utc(), key=key, phase=phase)) + "\n")
+
+    def start_keys(self):
+        prefix = self.profile / "prefixes/metalsharp-fex"
+        if not (prefix / "drive_c").is_dir():
+            raise Blocked("The Blockintosh QA profile has no configured FEX runtime.")
+        wine = Path("/Applications/Blockintosh.app/Contents/Resources/backend/runtime/"
+                    "blockintosh-wine-5.0/Blockintosh Wine.app/Contents/MacOS")
+        binary = "Z:" + str(self.home / "mushroom-input.exe").replace("/", chr(92))
+        self.keys = LineWorker([wine / "wine", binary, "--stream"], env={
+            **os.environ, "WINEPREFIX": str(prefix), "WINESERVER": str(wine / "wineserver"), "WINEDEBUG": "-all",
+        })
+        try:
+            if self.keys.request("verify", timeout=45) != b"0":
+                raise Blocked("The Wine helper could not verify a unique Minecraft window.")
+        except (BrokenPipeError, EOFError, TimeoutError) as error:
+            self.close_keys()
+            raise Blocked("The background Wine keyboard worker could not start.") from error
+
+    def close_keys(self):
+        if self.keys is not None:
+            with suppress(OSError, subprocess.SubprocessError):
+                self.keys.close()
+            self.keys = None
+
+    def frame(self, proof=None):
+        path = self.out / ((proof or "latest") + ".jpg")
+        for attempt in range(2):
+            try:
+                self.ui("capture", path)
+                break
+            except subprocess.TimeoutExpired as error:
+                if attempt:
+                    raise UnreadableFrame("The retail Minecraft window capture timed out twice.") from error
+        for attempt in range(2):
+            try:
+                return self.read_text(path)
+            except (BrokenPipeError, UnreadableFrame):
+                self.close_ocr()
+                if attempt:
+                    raise UnreadableFrame("Text recognition could not return the Minecraft frame after restarting.") from None
+
+    def read_text(self, path):
+        if self.ocr is None:
+            self.ocr = LineWorker([sys.executable, "-u", str(self.home / "ocr.py"), "--stream"])
+        try:
+            return json.loads(self.ocr.request(json.dumps(str(path)), timeout=20))
+        except (EOFError, TimeoutError) as error:
+            raise UnreadableFrame(str(error)) from error
+
+    def close_ocr(self):
+        if self.ocr is not None:
+            with suppress(OSError, subprocess.SubprocessError):
+                self.ocr.close()
+            self.ocr = None
+
+    def waits_for(self, condition, message, seconds=10):
+        stop = time.monotonic() + seconds
+        while time.monotonic() < stop:
+            try:
+                value = condition()
+            except UnreadableFrame:
+                value = None
+            if value:
+                return value
+            time.sleep(0.5)
+        raise Blocked(message)
+
+    def attached(self):
+        paths = open_files(self.pid)
+        if not any(self.profile in path.parents for path in paths):
+            raise Blocked("The running retail client belongs to a different Blockintosh profile.")
+        game = Path(self.config["game_directory"])
+        if not any(game in path.parents for path in paths):
+            raise Blocked("The running retail client does not match the pinned game build.")
+        return open_worlds(paths)
+
+    def in_fixture(self):
+        return self.attached() == {self.world}
+
+    def read_fixture(self, proof=None):
+        if not self.in_fixture():
+            raise Blocked("The disposable QA save is no longer the open world.")
+        return self.frame(proof)
+
+    def connect(self):
+        self.pid = client_pid()
+        if not self.pid:
+            raise Blocked("The pinned Blockintosh client is closed. Waiting for a background client.")
+        worlds = self.attached()
+        if worlds and worlds != {self.world}:
+            raise OtherWorldOpen("A different local world is open. Waiting for the player to leave it.")
+        def visible():
+            try:
+                return self.frame()
+            except Blocked as error:
+                if str(error) == "One visible Minecraft window is required.":
+                    return None
+                raise
+        return self.waits_for(visible, "Waiting for Minecraft's visible window.", seconds=45)
+
+    def fixture_row(self, frame):
+        if not worlds_menu(frame):
+            return None
+        # The pixel Q can look like O or D to Tesseract. Every accepted
+        # spelling requires that the fixture alone has the name prefix on disk.
+        aliases = {TITLE.casefold(), "mushroom mac oa", "mushroom mac ofa", "mushroom mac da"}
+        rows = [row for row in frame if row["text"].casefold() in aliases]
+        if not rows or any(abs(row["x"] - rows[0]["x"]) > .035 or abs(row["y"] - rows[0]["y"]) > .025
+                           for row in rows):
+            return None
+        prefix = TITLE.rsplit(" ", 1)[0].casefold()
+        matches = [path.parent for path in self.world.parent.glob("*/levelname.txt")
+                   if path.read_text().strip().casefold().startswith(prefix)]
+        if matches != [self.world]:
+            return None
+        return rows[0]
+
+    def enter(self, *, expect_position=True):
+        def world_row():
+            frame = self.frame()
+            return self.fixture_row(frame)
+
+        def title_play():
+            frame = self.frame()
+            return exact_label(frame, "Play") if not worlds_menu(frame) else None
+
+        row = world_row()
+        if not row:
+            if worlds_menu(self.frame()):
+                # Back out to clear a scrolled list before seeking the named row.
+                self.ui("key", "escape")
+            play = self.waits_for(title_play, "Minecraft must be on its main menu or local Worlds list.")
+            for _ in range(4):
+                if (play or {}).get("selected"):
+                    break
+                self.ui("key", "up")
+                play = title_play()
+            if not (play or {}).get("selected"):
+                raise Blocked("Keyboard navigation could not verify focus on Play.")
+            self.ui("key", "enter")
+            self.waits_for(lambda: worlds_menu(self.frame()), "Targeted Play input did not open Worlds.", seconds=12)
+            row = self.waits_for(world_row, "The exact disposable world is absent from the Worlds list.", seconds=12)
+        if self.attached():
+            raise Blocked("Another world opened before the test started.")
+        # Bedrock's focus advances across both the play and edit buttons for
+        # each tile. Only Enter on a fresh frame that proves the named tile's
+        # play area has the keyboard outline.
+        focused = row.get("selected")
+        for key in ("tab", "down", "down", "right", "right", "right", "right"):
+            if focused:
+                break
+            self.ui("key", key)
+            row = world_row()
+            focused = row and row.get("selected")
+        if not focused:
+            raise Blocked("Keyboard navigation could not verify focus on the disposable world.")
+        if not ((self.fixture_row(self.frame("selected-world")) or {}).get("selected")):
+            raise Blocked("The disposable world lost keyboard focus before the test could open it.")
+        self.ui("key", "enter")
+        self.waits_for(self.in_fixture, "The exact disposable save did not open.", seconds=24)
+        if not expect_position:
+            return None
+        self.publish("starting", "The disposable world is open. Waiting for the rendered coordinate HUD.")
+        return self.waits_for(lambda: position(self.read_fixture()), "No coordinate HUD in the disposable world.", seconds=110)
+
+    def save(self):
+        if not self.in_fixture():
+            raise Blocked("Cannot save without the disposable world open.")
+        frame = self.frame()
+        if exact_label(frame, "Crafting"):
+            self.ui("key", self.config.get("inventory_key", "c"))
+            self.waits_for(lambda: position(self.read_fixture()), "The inventory did not close.", seconds=25)
+        if not exact_label(frame, "Save & Quit"):
+            self.ui("key", "escape")
+        self.waits_for(lambda: exact_label(self.read_fixture(), "Save & Quit"), "Save & Quit was not visible.", seconds=25)
+        for key in ("down", "down", "down", "down", "down", "down"):
+            if selected(self.read_fixture(), "Save & Quit"):
+                break
+            self.ui("key", key)
+        if not selected(self.read_fixture("save-menu"), "Save & Quit"):
+            raise Blocked("Keyboard navigation could not verify focus on Save & Quit.")
+        self.ui("key", "enter")
+        self.waits_for(lambda: not self.attached(), "The disposable save did not close.", seconds=50)
+        def at_menu():
+            frame = self.frame()
+            return exact_label(frame, "Play") or worlds_menu(frame)
+
+        self.waits_for(at_menu, "Minecraft did not return to the menu.", seconds=50)
+
+    def prepare_fixture(self, archive):
+        self.connect()
+
+        def ready_for_reset():
+            worlds = self.attached()
+            if worlds - {self.world}:
+                raise OtherWorldOpen("A different local world is open. Waiting for the player to leave it.")
+            if worlds:
+                return True
+            frame = self.frame()
+            return worlds_menu(frame) or exact_label(frame, "Play")
+
+        self.waits_for(ready_for_reset, "Waiting for the local Worlds list or title menu to be available.", seconds=40)
+        if self.in_fixture():
+            self.save()
+        if self.attached():
+            raise Blocked("A world opened before the fixture reset.")
+        if self.world.exists():
+            reset_world(archive, self.world)
+        else:
+            stage_world(archive, self.world)
+
+    def exercise(self):
+        self.prepare_fixture(Path(self.config["fixture"]))
+        first = self.enter()
+        self.publish("playing", "Retail Bedrock rendered the coordinate HUD in the disposable Mushroom world.")
+        moved = first
+        for key in ("w", "d", "s", "a"):
+            if not self.in_fixture():
+                raise Blocked("The disposable QA save closed before movement.")
+            self.ui("key", key)
+            time.sleep(0.5)
+            moved = position(self.read_fixture("movement")) or first
+            if moved != first:
+                break
+        if moved == first:
+            raise Blocked("Keyboard movement did not change the rendered coordinates.")
+        self.publish("playing", "Retail Bedrock movement changed the rendered coordinates.")
+        inventory_key = self.config.get("inventory_key", "c")
+        self.ui("key", inventory_key)
+        self.waits_for(lambda: exact_label(self.read_fixture("inventory"), "Crafting"),
+                       "The Survival inventory did not open.", seconds=35)
+        self.ui("key", inventory_key)
+        moved = self.waits_for(lambda: position(self.read_fixture()), "The inventory did not return to gameplay.", seconds=30)
+        self.publish("playing", "Native movement and Survival inventory verified. Saving the disposable world.")
+        self.save()
+        restored = self.enter()
+        self.read_fixture("reopened")
+        if restored != moved:
+            raise Blocked(f"The reopened position {restored} differed from the last played position {moved}.")
+        self.save()
+        return {"start_position": first, "played_position": moved, "reopened_position": restored,
+                "verified": ["native movement", "Survival inventory", "save and quit", "reopen and retained position"]}
+
+
+def tick(home):
+    session = Session(home, read_json(home / "config.json"))
+    if (home / "paused").exists():
+        session.publish("paused", "The Mac Bedrock runner is paused.")
+        return
+    if executable(session.bin, "permissions").split()[-1:] != ["true"]:
+        session.publish("blocked", "Enable Screen & System Audio Recording for the Mushroom Mac QA helper.")
+        return
+    previous = read_json(home / "rotation.json")
+    if time.time() < previous.get("retry_at", 0):
+        result = previous["result"]
+        session.run = result["run"]
+        session.publish(result["status"], result["reason"], scenario=result["scenario"], retry_at=previous["retry_at"],
+                        **({"assignment_id": result["assignment_id"]} if "assignment_id" in result else {}))
+        return
+    preflight = previous.get("preflight")
+    managed = bool(session.config.get("scenario_fixtures"))
+    if managed:
+        try:
+            pid = client_pid()
+            if pid is None:
+                session.publish("blocked", "The pinned Blockintosh client is closed. Waiting for a background client.")
+                return
+            identity = [pid, executable("/bin/ps", "-p", str(pid), "-o", "lstart="), session.config["client"]]
+            if preflight == identity:
+                session.assignment = pending_assignment(home, session.config["scenario_fixtures"])
+                if session.assignment is None:
+                    session.assignment = generated_trail(session.config["scenario_fixtures"])
+                if session.assignment is None:
+                    session.publish("awaiting_work", "Retail client ready for a shared QA assignment.")
+                    return
+        except (Blocked, OSError, ValueError, subprocess.SubprocessError, sqlite3.Error) as error:
+            session.publish("blocked", f"Retail assignment preflight could not finish. {error}")
+            return
+    session.run = datetime.now(timezone.utc).strftime("mac-bedrock-%Y%m%dT%H%M%S%fZ")
+    session.out = home / "evidence" / session.run
+    session.out.mkdir(parents=True)
+    if session.assignment and session.assignment.id:
+        (home / "assignments").mkdir(exist_ok=True)
+        write_json(home / "assignments" / f"{session.assignment.id}.json", {"run": session.run})
+    status = "blocked"
+    detail = {}
+    try:
+        session.publish("starting", "Opening the disposable Mushroom QA save.")
+        if session.assignment:
+            detail = exercise_adoption(session, session.assignment)
+            status, reason = "passed", ("Retail adoption, care, three native trail legs, and the same Mushroom verified after reopening."
+                                         if session.assignment.adapter == TRAIL else
+                                         "Retail sleep adoption, one meal, and the same healed Mushroom verified after reopen.")
+        else:
+            detail = session.exercise()
+            status, reason = "passed", "Retail Survival movement, inventory, and saved position verified after reopen."
+            if managed:
+                preflight = identity
+    except OtherWorldOpen:
+        with suppress(OSError):
+            session.out.rmdir()
+        session.publish("blocked", "Another Bedrock world is open. QA retries after you return to the menu.")
+        return
+    except (Blocked, OSError, ValueError, subprocess.SubprocessError) as error:
+        if isinstance(error, GameplayFailure):
+            status = "failed"
+        reason = str(error)[:240]
+        if session.pid:
+            with suppress(Blocked, OSError, ValueError, subprocess.SubprocessError):
+                if session.in_fixture():
+                    session.read_fixture("failure")
+                    session.save()
+    finally:
+        session.close_keys()
+        session.close_ocr()
+    failures = previous.get("failures", 0) + 1 if status == "blocked" else 0
+    retry = time.time() + (min(600, 25 * 2 ** min(failures, 5)) if failures else (15 if managed else 120))
+    assignment = session.assignment
+    result = dict(status=status, reason=reason, run=session.run, scenario=assignment.title if assignment else SCENARIO,
+                  observed_at=utc(), client=session.config["client"],
+                  fixture_sha256=assignment.sha256 if assignment else session.config["fixture_sha256"],
+                  input="Window-targeted Win32 keyboard messages while the Mac game is in the background",
+                  route="local Worlds", **(assignment.metadata if assignment else {}), **detail)
+    write_json(session.out / "mac-bedrock-result.json", result)
+    write_json(home / "rotation.json", dict(failures=failures, retry_at=retry, result=result, preflight=preflight))
+    session.publish(status, reason, retry_at=retry)
+    # Keep recent screenshots and failures without growing the test evidence indefinitely.
+    evidence = home / "evidence"
+    for old in sorted(evidence.glob("mac-bedrock-*"), reverse=True)[120:]:
+        if old.is_dir() and not old.is_symlink() and (old / "mac-bedrock-result.json").is_file():
+            shutil.rmtree(old)
+
+
+def main():
+    home = Path(__file__).resolve().parent
+    with (home / "runner.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        tick(home)
+
+
+if __name__ == "__main__":
+    main()

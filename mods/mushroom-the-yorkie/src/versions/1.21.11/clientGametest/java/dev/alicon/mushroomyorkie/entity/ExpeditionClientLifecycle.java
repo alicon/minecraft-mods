@@ -1,0 +1,116 @@
+package dev.alicon.mushroomyorkie.entity;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.UUID;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
+import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldBuilder;
+import net.minecraft.client.gui.screens.DeathScreen;
+import net.minecraft.world.Difficulty;
+
+final class ExpeditionClientLifecycle {
+	private ExpeditionClientLifecycle() {
+	}
+
+	private static final long CONTROLLER_SILENT_MILLIS = 600_000L;
+
+	static boolean controllerTimedOut(Path status) throws IOException {
+		long lastActivity = Files.getLastModifiedTime(status).toMillis();
+		try {
+			lastActivity = Math.max(lastActivity, Files.getLastModifiedTime(status.resolveSibling("actions.jsonl")).toMillis());
+		} catch (NoSuchFileException ignored) {
+			// Before the controller's first action, measure from when the client became ready.
+		}
+		return System.currentTimeMillis() - lastActivity >= CONTROLLER_SILENT_MILLIS;
+	}
+
+	static void respawnOwner(ClientGameTestContext context, TestServerContext server,
+			UUID ownerId, Path status, int elapsed) throws IOException {
+		var death = server.computeOnServer(minecraft -> {
+			var owner = minecraft.getPlayerList().getPlayer(ownerId);
+			var position = owner.blockPosition();
+			return String.format("%s %d %d %d %d", owner.level().dimension().identifier(),
+					position.getX(), position.getY(), position.getZ(), minecraft.overworld().getGameTime());
+		});
+		context.takeScreenshot("expedition-survival-owner-death-" + elapsed);
+		System.out.println("Expedition Survival owner died: " + death);
+		context.waitTicks(21);
+		if (context.computeOnClient(client -> client.screen instanceof DeathScreen)) {
+			context.clickScreenButton("deathScreen.respawn");
+		}
+		context.waitFor(client -> client.player != null && client.player.isAlive()
+				&& !(client.screen instanceof DeathScreen));
+		Files.writeString(status.resolveSibling("last-owner-death"), death);
+		System.out.println("Expedition Survival owner respawned in the same save");
+	}
+
+	static void runAssisted(ClientGameTestContext context, TestWorldBuilder builder,
+			ExpeditionSaveRecovery recovery, Path status) throws IOException {
+		boolean spectate = "1".equals(System.getenv("MUSHROOM_EXPEDITION_SPECTATE"));
+		boolean controlsProbe = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CONTROL_PROBE"));
+		boolean continuityProbe = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CONTINUITY_PROBE"));
+		boolean survivalPilot = "1".equals(System.getenv("MUSHROOM_EXPEDITION_SURVIVAL_PILOT"));
+		int pollTicks = spectate || controlsProbe || continuityProbe || survivalPilot ? 1 : 10;
+		Path save;
+		try (var world = ExpeditionSaveRecovery.openWorld(builder, recovery)) {
+			save = world.getWorldSave().getSaveDirectory();
+			world.getClientWorld().waitForChunksRender();
+			UUID ownerId = context.computeOnClient(client -> client.player.getUUID());
+			var server = world.getServer();
+			server.runOnServer(minecraft -> {
+				if (minecraft.getWorldData().isAllowCommands() || minecraft.getWorldData().getDifficulty() != Difficulty.NORMAL
+						|| minecraft.getPlayerList().getPlayer(ownerId).isCreative()
+						|| minecraft.getPlayerList().getPlayer(ownerId).isSpectator()) {
+					throw new AssertionError("The assisted save must use Normal Survival with commands disabled");
+				}
+			});
+			recovery.verifyAndWriteCheckpoint(context, world, ownerId, status);
+			var pilot = survivalPilot ? ExpeditionSurvivalPilotFixture.prepare(server, ownerId, status.getParent()) : null;
+			var probe = controlsProbe ? ExpeditionControlsClientProbe.prepare(server, ownerId, status.getParent()) : null;
+			Files.writeString(status.resolveSibling("assisted-client.pid"), Long.toString(ProcessHandle.current().pid()));
+			Files.writeString(status, "ready", StandardOpenOption.CREATE_NEW);
+			for (int elapsed = 0; ; elapsed += pollTicks) {
+				String state = Files.readString(status);
+				if ("finished".equals(state) || "failed".equals(state)) break;
+				long heartbeat;
+				long expiry;
+				try {
+					heartbeat = Files.getLastModifiedTime(status.resolveSibling("assisted-runner-heartbeat")).toMillis();
+					expiry = 30_000L;
+				} catch (NoSuchFileException waitingForOwner) {
+					heartbeat = Files.getLastModifiedTime(status).toMillis();
+					expiry = 60_000L;
+				}
+				if (System.currentTimeMillis() - heartbeat >= expiry) {
+					Files.writeString(status.resolveSibling("controller-timeout"), "The assisted runner lost ownership of the client.");
+					Files.writeString(status, "failed");
+					break;
+				}
+				if (context.computeOnClient(client -> client.screen instanceof DeathScreen)) {
+					respawnOwner(context, server, ownerId, status, elapsed);
+				}
+				if (probe != null) probe.tick(server, ownerId);
+				if (pilot != null) pilot.tick(server, ownerId);
+				if (continuityProbe) {
+					ExpeditionContinuityProbe.tick(server, ownerId, recovery.dog(), status.getParent());
+				}
+				if (spectate) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
+				context.waitTicks(pollTicks);
+			}
+			context.takeScreenshot("expedition-survival-assisted-outcome");
+		}
+		// Complete the handoff even if the launcher process died while the client was open.
+		Path pending = status.resolveSibling("saved-world.pending");
+		ExpeditionSaveRecovery.copyWorld(save, pending);
+		ExpeditionSaveRecovery.copyAvatar(status.getParent(), pending);
+		if (Files.mismatch(save.resolve("level.dat"), pending.resolve("level.dat")) != -1) {
+			throw new IOException("The closed assisted archive did not verify");
+		}
+		Files.move(pending, status.resolveSibling("saved-world"));
+		Files.writeString(status.resolveSibling("assisted-save-closed"), "verified");
+	}
+}

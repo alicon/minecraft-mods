@@ -870,6 +870,39 @@ test('the starter bed can use two solid tiles covered in snow layers', async () 
   assert.deepEqual(await placeBeside(action, bed), foot);
 });
 
+test('gravel placement requires a server block before the miner reuses the material', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const gravel = 'minecraft:gravel';
+  const pos = [2, 64, 0];
+  for (const { persisted, acknowledged } of [
+    { persisted: false, acknowledged: true },
+    { persisted: true, acknowledged: true },
+    { persisted: true, acknowledged: false },
+  ]) {
+    let carried = 2;
+    let placements = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'get_inventory': return { slots: [{ id: gravel, slot: 3, count: carried }] };
+        case 'select_slot': return { mainHand: { id: gravel } };
+        case 'observe': return { position: { x: 0.5, y: 64, z: 0.5 }, onGround: true };
+        case 'get_blocks':
+          return { cells: args.size[0] === 1 ? (persisted ? [cell(...pos, 'gravel')] : []) : [cell(2, 63, 0)] };
+        case 'place_block':
+          assert.deepEqual(args.pos, pos);
+          placements++;
+          carried--;
+          return { placed: acknowledged, blockAtPos: gravel };
+        case 'get_entities': return { entities: [] };
+        default: assert.fail(name);
+      }
+    };
+    if (persisted) assert.deepEqual(await placeBeside(action, gravel), pos);
+    else await assert.rejects(placeBeside(action, gravel), /without leaving a confirmed block/);
+    assert.equal(placements, 1);
+  }
+});
+
 test('a wool scout takes a checked canopy descent before walking farther along the leaves', async () => {
   const { gatherWool } = await import('./expedition-home.mjs');
   const terrain = [
@@ -1972,6 +2005,27 @@ test('an emergency dugout can use solid snow but rejects a powder snow wall', as
   assert.equal(planEmergencyDugout(powder, [0, 64, 0]), null);
 });
 
+test('a scout can take one supported step away from arrows to a usable dugout site', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const terrain = [];
+  for (let x = -4; x <= 4; x++) {
+    for (let z = -4; z <= 4; z++) {
+      for (let y = 60; y <= 63; y++) terrain.push(cell(x, y, z, x === 1 && y === 61 && z === 0 ? 'water' : 'stone'));
+    }
+  }
+  const owner = { inWorld: true, onGround: true, health: 9, position: { x: 0.5, y: 64, z: 0.5 },
+    threats: [{ id: 22, type: 'minecraft:skeleton', distance: 8 }] };
+  const checkedMove = new Error('Reached the sheltered step');
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: terrain };
+    if (name === 'get_entities') return { entities: [{ id: 22, pos: [8.5, 64, 0.5] }] };
+    assert.equal(name, 'go_to');
+    assert.deepEqual(args.pos, [-1, 64, 0]);
+    throw checkedMove;
+  };
+  await assert.rejects(shelterUnderRangedFire(action, owner, { allowNearbySite: true }), error => error === checkedMove);
+});
+
 test('a zombie can interrupt the first dugout cut before shelter is retried from safe footing', async () => {
   const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
   const terrain = new Map();
@@ -1982,12 +2036,14 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
   }
   terrain.set('0,64,0', cell(0, 64, 0, 'leaf_litter'));
   let position = { x: 0.82, y: 64, z: 0.25 };
-  const player = { inWorld: true, health: 1, onGround: true, position };
+  const player = { inWorld: true, health: 9.7, onGround: true, position };
+  let health = player.health;
   let aim;
   let centered = false;
   let covered = false;
   let coveredPolls = 0;
   let combatInterrupt = true;
+  let finalCutInterrupts = 0;
   let selectedSlot = 0;
   const slots = [{ slot: 0, id: 'minecraft:stone_pickaxe', count: 1, maxDamage: 131 },
     { slot: 1, id: 'minecraft:cobblestone', count: 3 }];
@@ -2006,7 +2062,7 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
       case 'observe': {
         const hit = String(aim) === '0,63,0' && terrain.has('0,64,0') ? [0, 64, 0] : aim;
         const timeOfDay = covered ? [11_050, 13_000, 1_000][Math.min(coveredPolls++, 2)] : 11_000;
-        return { ...player, position, timeOfDay,
+        return { ...player, health, position, timeOfDay,
           crosshair: hit && { pos: hit, block: terrain.get(String(hit))?.b } };
       }
       case 'break_block':
@@ -2014,16 +2070,23 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
           combatInterrupt = false;
           return { broken: false, reason: 'interrupted: defending against minecraft:zombie' };
         }
+        if (String(args.pos) === '0,61,0' && finalCutInterrupts++ === 0) {
+          assert.equal(position.y, 62);
+          return { broken: false, reason: 'interrupted: defending against minecraft:skeleton' };
+        }
         if (covered && String(args.pos) === '0,63,0') {
           assert.ok(coveredPolls >= 3, 'Keep the roof closed until the first daylight sample after sunset');
         }
         assert.ok(centered && terrain.delete(String(args.pos)));
         if (args.pos[0] === 0 && args.pos[2] === 0 && args.pos[1] === position.y - 1) {
           position = { ...position, y: args.pos[1] };
+          // An arrow hit after the floor broke. The landing itself remains dry.
+          if (position.y === 63) health = 6.7;
         }
         return { broken: true };
       case 'place_block':
         assert.equal(position.y, 61);
+        assert.equal(health, 6.7);
         assert.deepEqual(args.pos, [0, 63, 0]);
         assert.equal(slots[selectedSlot].id, 'minecraft:cobblestone');
         terrain.set(String(args.pos), cell(...args.pos, 'cobblestone'));
@@ -2042,6 +2105,7 @@ test('a zombie can interrupt the first dugout cut before shelter is retried from
   assert.equal(await shelterUnderRangedFire(action, player), false);
   assert.ok(!covered && terrain.has('0,63,0') && !terrain.has('0,64,0'));
   assert.equal(await shelterUnderRangedFire(action, player, { waitThroughNight: true }), true);
+  assert.equal(finalCutInterrupts, 2, 'Retry the interrupted cut once after verifying footing');
   assert.deepEqual(ascents, [62, 63, 64]);
 });
 
@@ -2082,6 +2146,62 @@ test('the emergency dugout clears the short grass that hides its first dirt bloc
   };
   assert.equal(await shelterUnderRangedFire(action, player), false);
   assert.deepEqual(attempted, [surface, floor]);
+});
+
+test('a dugout stair still works after snow falls away with its support', async () => {
+  const { shelterUnderRangedFire } = await import('./expedition-home.mjs');
+  const surface = [-29, 70, -29];
+  const unsupportedSnow = [-28, 70, -29];
+  const terrain = new Map([[String(unsupportedSnow), cell(...unsupportedSnow, 'snow')]]);
+  for (let x = -33; x <= -25; x++) {
+    for (let z = -33; z <= -25; z++) {
+      for (let y = 65; y < 70; y++) terrain.set(String([x, y, z]), cell(x, y, z, 'dirt'));
+    }
+  }
+  const player = { inWorld: true, onGround: true, health: 20, timeOfDay: 100,
+    position: { x: -28.5, y: 70, z: -28.5 } };
+  const walks = [];
+  let aim;
+  let covered = false;
+  let checkedSnow = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_blocks':
+        if (args.size.every(side => side === 1)) {
+          assert.deepEqual(args.center, unsupportedSnow);
+          checkedSnow = true;
+          return { cells: [] };
+        }
+        return { cells: [...terrain.values()] };
+      case 'get_inventory': return { mainHand: { id: 'minecraft:dirt' },
+        slots: [{ id: 'minecraft:dirt', count: 4, slot: 0 }] };
+      case 'select_slot': return { mainHand: { id: 'minecraft:dirt' } };
+      case 'look': aim = args.at; return {};
+      case 'observe': {
+        const block = terrain.get(String(aim));
+        return { ...player, crosshair: block ? { type: 'block', pos: aim, block: block.b } : { type: 'miss' } };
+      }
+      case 'break_block': {
+        const [x, y, z] = args.pos;
+        assert.ok(terrain.delete(String(args.pos)));
+        if (!covered && x === surface[0] && z === surface[2]) player.position.y = y;
+        if (String(args.pos) === '-28,69,-29') terrain.delete(String(unsupportedSnow));
+        return { broken: true };
+      }
+      case 'place_block':
+        covered = true;
+        terrain.set(String(args.pos), cell(...args.pos, 'dirt'));
+        return { blockAtPos: 'minecraft:dirt' };
+      case 'go_to':
+        walks.push(args.pos);
+        player.position = { x: args.pos[0] + 0.5, y: args.pos[1], z: args.pos[2] + 0.5 };
+        return { arrived: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await shelterUnderRangedFire(action, player), true);
+  assert.equal(checkedSnow, true);
+  assert.deepEqual(walks, [[-28, 68, -29], [-27, 69, -29], [-26, 70, -29]]);
 });
 
 test('a creeper at fourteen blocks diverts the next scouting walk before the fuse', async () => {
@@ -2144,11 +2264,12 @@ test('retreat navigation rejects a route whose first step would approach the thr
   assert.deepEqual(dryWaypoint(floor, here, [], [-4, 64, 0], undefined, new Set(), threat), [0, 64, -1]);
 });
 
-test('a sheltered camp uses early daylight to craft supplies outside and closes its door on return', async () => {
+test('a sheltered camp crafts supplies without placing its workbench in the porch exit', async () => {
   const { prepareShelteredCamp } = await import('./expedition-home.mjs');
   const inside = [0, 64, 0];
   const door = [1, 64, 0];
   const entrance = [2, 64, 0];
+  const porchExit = [3, 63, 0];
   const table = [2, 64, 2];
   const bed = [-1, 64, 0];
   const slots = ['wooden_pickaxe', 'crafting_table', 'cobblestone', 'stick', 'mutton']
@@ -2162,7 +2283,7 @@ test('a sheltered camp uses early daylight to craft supplies outside and closes 
   const action = async (name, args) => {
     switch (name) {
       case 'observe': return { onGround: true, health: 20, timeOfDay, crosshair: { pos: crosshair },
-        position: { x: at[0] + 0.5, y: at[1], z: at[2] + 0.5 } };
+        position: { x: at[0] + (at === entrance ? 0.28 : 0.5), y: at[1], z: at[2] + 0.5 } };
       case 'get_inventory': return { slots };
       case 'go_to':
         if (!open && String(at) !== String(args.pos)) return { arrived: false };
@@ -2179,7 +2300,7 @@ test('a sheltered camp uses early daylight to craft supplies outside and closes 
         return { screenOpened: 'CraftingScreen' };
       case 'select_slot': return { mainHand: slots.find(item => item.slot === args.slot) };
       case 'get_blocks': return { cells: tablePlaced && String(args.center) === String(table)
-        ? [cell(...table, 'crafting_table')] : [cell(2, 63, 2, 'grass_block')] };
+        ? [cell(...table, 'crafting_table')] : [cell(...porchExit), cell(2, 63, 2)] };
       case 'place_block':
         assert.deepEqual(args.pos, table);
         assert.deepEqual(at, entrance);
@@ -2200,6 +2321,30 @@ test('a sheltered camp uses early daylight to craft supplies outside and closes 
   timeOfDay = 9_000;
   await prepareShelteredCamp(action, craft, camp);
   assert.deepEqual(events, []);
+});
+
+test('daylight stone work stays within nine blocks of an established shelter porch', async () => {
+  const { earnStoneKit } = await import('./expedition-home.mjs');
+  const porch = [12, 64, -387];
+  const camp = { bed: [8, 65, -387], table: [13, 64, -386] };
+  const terrain = Array.from({ length: 13 }, (_, index) => cell(12, 63, -387 - index));
+  const pickaxe = { id: 'minecraft:wooden_pickaxe', slot: 0, count: 1, maxDamage: 59 };
+  const planned = new Error('Reached the daylight scouting step');
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, timeOfDay: 1500,
+        position: { x: 12.5, y: 64, z: -386.5 } };
+      case 'get_inventory': return { slots: [pickaxe], mainHand: pickaxe };
+      case 'get_entities': return { entities: [] };
+      case 'get_blocks': return { cells: terrain };
+      case 'go_to':
+        assert.ok(Math.hypot(args.pos[0] - porch[0], args.pos[2] - porch[2]) <= 9, String(args.pos));
+        throw planned;
+      default: assert.fail(name);
+    }
+  };
+  await assert.rejects(earnStoneKit(action, () => assert.fail('No stone yet'), camp,
+    { beforeNight: true, surfaceOnly: true, returnPoint: porch }), error => error === planned);
 });
 
 test('a village camp harvests a nearby crop before bedtime and returns through its door', async () => {
@@ -2829,7 +2974,8 @@ test('visible gear selects direct recovery in safe daylight, then equips the shi
   const { daylightLoadoutIsVisible, recoverDroppedLoadout } = await import('./expedition-home.mjs');
   const guide = 'mushroom_yorkie:field_guide';
   const shield = 'minecraft:shield';
-  const player = { inWorld: true, onGround: true, health: 18.3, food: 17, timeOfDay: 2_200,
+  const player = { inWorld: true, dimension: 'minecraft:overworld', onGround: true,
+    health: 18.3, food: 17, timeOfDay: 2_200,
     position: { x: -20.5, y: 63, z: 51.5 } };
   const destination = [-21, 63, 51];
   const picked = [];
@@ -4836,6 +4982,21 @@ test('a regroup that finally reaches the quarry stairs can finish the descent', 
   }
 });
 
+test('a healthy Mushroom does not send quarry play back to the same empty food search', async () => {
+  const { quarryMealRetryAllowed } = await import('./expedition-home.mjs');
+  const deferred = { x: 1426, z: -2070, retryAt: 31_600 };
+  const player = { position: { x: 1426, y: 68, z: -2068 }, gameTime: 32_000 };
+  const dog = { health: 18 };
+  const empty = { slots: [] };
+  assert.equal(quarryMealRetryAllowed(player, dog, empty, deferred), false);
+  const freshGround = { ...player, position: { x: 1438, y: 69, z: -2068 } };
+  assert.equal(quarryMealRetryAllowed(freshGround, dog, empty, deferred), true);
+  assert.equal(quarryMealRetryAllowed({ ...freshGround, gameTime: 31_000 }, dog, empty, deferred), false);
+  assert.equal(quarryMealRetryAllowed(player, { health: 10 }, empty, deferred), true);
+  const meal = { slots: [{ id: 'minecraft:cooked_beef', count: 1 }] };
+  assert.equal(quarryMealRetryAllowed(player, dog, meal, deferred), true);
+});
+
 test('a safe regroup keeps closing on the original dog after the first walking budget', async () => {
   const { regroupExpeditionCompanion } = await import('./expedition-home.mjs');
   const dog = { uuid: 'original', pos: [76.5, 64, 0.5], health: 9 };
@@ -4996,6 +5157,40 @@ test('a wounded player retreats from a close zombie before digging cover from a 
       await assert.rejects(regroupExpeditionCompanion(action, dog.uuid, dog.pos), /unsafe during regrouping/);
     }
     assert.equal(retreats, Number(escapeIsOpen));
+  }
+});
+
+test('log pickup checks a dry side route when the direct approach ends at a gap', async () => {
+  const { collectDroppedLog } = await import('./expedition-home.mjs');
+  const log = { id: 324, pos: [2.5, 64, 0.5], item: { id: 'minecraft:spruce_log' } };
+  for (const dryAlternative of [true, false]) {
+    let lateral = false;
+    let pickups = 0;
+    const action = async (name, args) => {
+      switch (name) {
+        case 'observe':
+          return { inWorld: true, onGround: true, health: 20, position: { x: 0.5, y: 64, z: 0.5 } };
+        case 'get_entities':
+          return { entities: [log] };
+        case 'get_blocks':
+          return { cells: [cell(0, 63, 0), cell(0, 63, 1, dryAlternative ? 'grass_block' : 'water')] };
+        case 'go_to':
+          if (args.entityId === log.id) {
+            if (lateral) {
+              pickups++;
+              return { arrived: true };
+            }
+            return { arrived: false, reason: 'stuck 2 blocks away: no block directly ahead', position: [0.5, 64, 0.5] };
+          }
+          assert.deepEqual(args.pos, [0, 64, 1]);
+          lateral = true;
+          return { arrived: true, position: [0.5, 64, 1.5] };
+        default:
+          assert.fail(`Unexpected action: ${name}`);
+      }
+    };
+    await collectDroppedLog(action, log);
+    assert.equal(pickups, Number(dryAlternative));
   }
 });
 
@@ -6156,6 +6351,60 @@ test('feeding only succeeds when the original dog is reached and consumes one me
     assert.equal(await feedAdoptedDog(action, dog.uuid, [0, 64, 0], 1, { inPlace }), hit === dog.id && accepted);
     assert.equal(count, hit === dog.id ? 1 : 2);
   }
+});
+
+test('an uncertain feeding response does not spend another meal after the original dog heals', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  let meals = 3;
+  let health = 4;
+  let uses = 0;
+  const dog = { id: 22, uuid: 'original', distance: 2, pos: [2, 64, 0] };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { onGround: true, position: { x: 0, y: 64, z: 0 }, crosshair: { id: dog.id } };
+      case 'get_entities': return { entities: [{ ...dog, health }] };
+      case 'get_inventory': return { mainHand: { id: 'minecraft:mutton' }, slots: [{ id: 'minecraft:mutton', count: meals }] };
+      case 'look': return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        uses++;
+        meals--;
+        health += 2;
+        return null;
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await feedAdoptedDog(action, dog.uuid, [0, 64, 0], 3, { inPlace: true }), true);
+  assert.equal(uses, 1);
+  assert.equal(meals, 2);
+});
+
+test('a missing inventory sample after a successful feeding retries the read before offering more food', async () => {
+  const { feedAdoptedDog } = await import('./expedition-home.mjs');
+  const dog = { id: 22, uuid: 'original', health: 7, distance: 2, pos: [2, 64, 0] };
+  let meals = 2;
+  let uses = 0;
+  let readsAfterFeeding = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { onGround: true, position: { x: 0, y: 64, z: 0 }, crosshair: { id: dog.id } };
+      case 'get_entities': return { entities: [dog] };
+      case 'get_inventory':
+        if (uses && ++readsAfterFeeding === 1) return null;
+        return { mainHand: { id: 'minecraft:mutton' }, slots: [{ id: 'minecraft:mutton', count: meals }] };
+      case 'look': return {};
+      case 'interact_entity':
+        assert.equal(args.entityId, dog.id);
+        uses++;
+        meals--;
+        return { success: true };
+      default: assert.fail(name);
+    }
+  };
+  assert.equal(await feedAdoptedDog(action, dog.uuid, [0, 64, 0], 3, { inPlace: true }), true);
+  assert.equal(uses, 1);
+  assert.equal(readsAfterFeeding, 2);
+  assert.equal(meals, 1);
 });
 
 test('a miner waits on the landing for the original dog to come into feeding reach', async () => {
@@ -8321,6 +8570,31 @@ test('a predicted quarry workbench must still exist before its location is accep
   assert.deepEqual(attempts, [rejected, accepted]);
 });
 
+test('a consumed placement prediction gives a native quarry workbench time to appear', async () => {
+  const { placeBeside } = await import('./expedition-home.mjs');
+  const table = 'minecraft:crafting_table';
+  const pos = [-97, 71, 53];
+  let placed = false;
+  let sample = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'get_inventory': return { slots: placed ? [] : [{ id: table, slot: 2, count: 1 }] };
+      case 'select_slot': return { mainHand: { id: table } };
+      case 'observe': return { position: { x: -96.56, y: 71, z: 54.63 } };
+      case 'get_blocks':
+        if (args.size[0] !== 1) return { cells: [cell(-97, 70, 53), cell(-97, 70, 54)] };
+        return { cells: ++sample >= 2 ? [cell(...pos, 'crafting_table')] : [] };
+      case 'get_entities': return { entities: [] };
+      case 'place_block':
+        placed = true;
+        assert.deepEqual(args.pos, pos);
+        return { placed: true, blockAtPos: table };
+      default: assert.fail(name);
+    }
+  };
+  assert.deepEqual(await placeBeside(action, table), pos);
+});
+
 test('bed placement finds a supported pair beyond a crowded immediate neighbor', async () => {
   const { nearbyBuildingSpots } = await import('./expedition-navigation.mjs');
   const position = { x: 0.05, y: 1, z: 0.4 };
@@ -8543,4 +8817,63 @@ test('a restored quarry reclaims its nearby placed furnace before rebuilding too
     assert.fail(name);
   };
   assert.equal(await recoverNearbyQuarryFurnace(action), true);
+});
+
+test('a field recovery holds a breathing surface bearing beyond the ordinary swim window', async () => {
+  const { swimToDryGround } = await import('./expedition-home.mjs');
+  const bank = 240;
+  const terrain = Array.from({ length: bank }, (_, x) => cell(x, 62, 0, 'water'))
+    .concat(cell(bank, 62, 0, 'dirt'), cell(bank + 1, 62, 0, 'dirt'));
+  let x = 0.5;
+  let pulses = 0;
+  let largeViews = 0;
+  const observe = () => ({ inWorld: true, health: 16, onGround: x >= bank, inWater: x < bank, air: 300,
+    position: { x, y: x < bank ? 62.45 : 63, z: 0.5 } });
+  const action = async (name, args) => {
+    if (name === 'observe') return observe();
+    if (name === 'get_blocks') {
+      if (args.size[0] > 35) largeViews++;
+      return { cells: terrain.filter(({ x, y, z }) => [x, y, z].every((value, index) =>
+        Math.abs(value - args.center[index]) <= Math.floor(args.size[index] / 2))) };
+    }
+    assert.equal(name, 'move');
+    assert.equal(args.yaw, -90);
+    assert.equal(args.jump, true);
+    assert.equal(args.forward, true);
+    x += 3;
+    pulses++;
+    return {};
+  };
+  assert.equal(await swimToDryGround(action, observe(), false, undefined, { openWaterYaw: -90 }), true);
+  assert.ok(pulses > 48);
+  assert.ok(largeViews > 4);
+});
+
+test('eating restores the prior walking view', async () => {
+  const { eatExpeditionMeal } = await import('./expedition-home.mjs');
+  const viewChanges = [];
+  const meal = 'minecraft:golden_carrot';
+  const action = async (name, args) => {
+    if (name === 'look') viewChanges.push(args.pitch);
+    if (name === 'get_inventory') return { slots: [{ id: meal, count: 3, slot: 2 }] };
+    if (name === 'select_slot') return { mainHand: { id: meal } };
+    if (name === 'use_item') return { completed: true, food: 17 };
+    return {};
+  };
+  assert.equal(await eatExpeditionMeal(action, { food: 11, pitch: 7 }, meal), true);
+  assert.deepEqual(viewChanges, [-75, 7]);
+});
+
+test('a clear surveyed Overworld route walks the diagonal without braking at a grid corner', async () => {
+  const { dryWaypoint } = await import('./expedition-navigation.mjs');
+  const start = [0, 64, 0];
+  const destination = [5, 64, 5];
+  const floor = Array.from({ length: 8 }, (_, x) =>
+    Array.from({ length: 8 }, (_, z) => cell(x - 1, 63, z - 1))).flat();
+  const route = cells => dryWaypoint(cells, start, [], destination, 'surface', new Set(), undefined, undefined, {
+    smoothFrom: [0.5, 0.5],
+  });
+  assert.deepEqual(route(floor), destination);
+  assert.notDeepEqual(route([...floor, cell(2, 64, 3, 'stone')]), destination);
+  assert.notDeepEqual(route([...floor, cell(2, 63, 3, 'lava')]), destination);
 });

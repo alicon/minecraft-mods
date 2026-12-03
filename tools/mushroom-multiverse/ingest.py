@@ -1,6 +1,6 @@
 import argparse
 from collections import Counter
-from quests import campaign_quest, local_quest, store_quest, worker_quest
+from quests import INDEX, campaign_from_manifest, campaign_quest, local_quest, milestone, store_quest, worker_quest
 from contextlib import suppress
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 import sys
 
 from audit import BUG_TEST_TYPES, QA_HOME, ROOT, SOURCE, connect, file_time, identity, initialize, now, put
@@ -27,6 +28,7 @@ FAILURE = re.compile(r"\b(?:Run (?:held|stopped)|stalled|Mushroom (?:died|was sl
 SECRET = re.compile(r"(?i)(?:/Users/[^\s)<>'\x22]+|/private/tmp/[^\s)<>'\x22]+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:bearer|api[_-]?key|token|password)\s*[:=]\s*[^\s,)]+)")
 DOG_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",re.I)
 ENDINGS = {"failed", "held", "stopped", "finished", "error", "ready", "resuming", "starting"}
+REPLAN = "Change tactics in the same world: "
 
 def clean(value, limit=10000):
     return SECRET.sub("[local detail]", str(value or ""))[:limit]
@@ -74,17 +76,24 @@ def marked(db, source, stamp):
     db.execute("INSERT OR REPLACE INTO imports VALUES (?,?)",(source,stamp))
     return False
 
-def reports():
+def qa_workspaces(tmp_root):
+    for pattern in ("mushroom-*", "issue158-*"):
+        for base in Path(tmp_root).glob(pattern):
+            if not base.is_dir() or base.is_symlink():
+                continue
+            yield base
+            with suppress(OSError):
+                yield from (sub for sub in base.iterdir() if sub.is_dir() and not sub.is_symlink())
+
+def reports(tmp_root=Path("/private/tmp")):
     locations = {
+        QA/"mac-java-reports",
         REPO/"build/playtest-reports",
         PROJECT/"minecraft-mods-git/build/playtest-reports",
         PROJECT/"minecraft-mods-bedrock-realm-expedition/build/playtest-reports",
     }
-    for base in Path("/private/tmp").glob("mushroom-*"):
-        if base.is_dir():
-            locations.update(parent/"build/playtest-reports" for parent in (base,base/"native",base/"worktree"))
-    for entry in (Path("/private/tmp")/"mushroom-158-shelf-analysis").glob("mac-*"):
-        locations.add(entry/"build/playtest-reports")
+    for base in qa_workspaces(tmp_root):
+        locations.update(parent/"build/playtest-reports" for parent in (base, base/"checkout", base/"native", base/"worktree"))
     for location in sorted(locations):
         with suppress(OSError):
             for path in location.iterdir():
@@ -114,6 +123,8 @@ def source_for(platform):
     return GITHUB + ("/issues/148" if "Bedrock" in platform or "Switch" in platform else "/issues/158")
 
 def image_title(path):
+    if match := re.fullmatch(r"90-timeline-(milestone|gameplay)-\d+", path.stem):
+        return match[1].capitalize() + " capture"
     return re.sub(r"^\d+[-_]+", "", path.stem).replace("-", " ").replace("_"," ").strip().capitalize()
 
 def add_image(db, path, platform, run, source):
@@ -126,22 +137,122 @@ def add_image(db, path, platform, run, source):
 
 def event(db, run, platform, at, category, message, source):
     message = clean(message, 1700)
-    if category == "Status" or not IMPORTANT.search(message):
+    replanned = category == "Decision" and message.startswith(REPLAN)
+    if category == "Status" or (not replanned and not IMPORTANT.search(message)):
         return
-    kind = "failure" if FAILURE.search(message) else "event"
+    kind = "failure" if not replanned and FAILURE.search(message) else "event"
     put(db,identity(run,at,category,message),kind,at,platform,message,category,run,source)
+
+def last_player_status(lines):
+    for at, category, message in reversed(lines):
+        if category.strip() == "Status" and re.match(r"^At -?\d+, -?\d+, -?\d+\. Health ", message):
+            if observed := timestamp(at, ""):
+                return {"at": observed, "text": clean(message, 260)}
+    return None
+
+def record_campaign_save(db, key, run, saved_at, receipt, milestone):
+    seed, owner, dog = (str(receipt.get(field, "")) for field in ("seed", "owner", "dog"))
+    if milestone is None or not re.fullmatch(r"-?\d{1,20}", seed) or not DOG_ID.fullmatch(owner) or not DOG_ID.fullmatch(dog):
+        return
+    campaign = identity("survival-campaign", int(seed), owner.lower(), dog.lower())
+    title = clean(receipt.get("title"), 100).strip() or "Survival expedition"
+    db.execute("""
+        INSERT INTO campaign_saves VALUES (?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET run_record=excluded.run_record,title=excluded.title,
+          saved_at=excluded.saved_at,milestone=excluded.milestone
+    """, (key, campaign, identity("run", run), title, saved_at, milestone))
+
+
+def import_preserved_campaigns(db):
+    for root in (QA / "archived-assisted-java").glob("*"):
+        path = root / "campaign-save.json"
+        archived = root / "saved-world/level.dat"
+        if path.is_symlink() or not path.is_file() or not archived.is_file():
+            continue
+        receipt = read_json(path)
+        if isinstance(receipt, dict):
+            record_campaign_save(db, identity("preserved-campaign", root.name), root.name,
+                                 file_time(archived), receipt, INDEX.get(receipt.get("milestone")))
+
+
+def preserve_assisted_save(db, report, platform, verified):
+    closed = report / "assisted-save-closed"
+    if platform != "Mac · Java" or read(closed, 30).strip() != "verified" or (report/"verification-fixture").exists():
+        return
+    source = report / "saved-world"
+    archive = QA / "archived-assisted-java" / report.name
+    saved = archive / "saved-world"
+    if not (source / "level.dat").is_file():
+        return
+    seed, owner, dog = (str(verified.get(field, "")) for field in ("seed", "owner", "dog"))
+    if not re.fullmatch(r"-?\d{1,20}", seed) or not DOG_ID.fullmatch(owner) or not DOG_ID.fullmatch(dog):
+        return
+    campaign = identity("survival-campaign", int(seed), owner.lower(), dog.lower())
+    prior = db.execute("SELECT title,milestone FROM campaign_saves WHERE campaign=? ORDER BY milestone DESC,saved_at DESC LIMIT 1",
+                       (campaign,)).fetchone()
+    if prior is None:
+        return
+    if not saved.exists():
+        archive.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=archive) as temp:
+            pending = Path(temp) / "world"
+            shutil.copytree(source, pending, ignore=shutil.ignore_patterns("session.lock"))
+            if (pending/"level.dat").read_bytes() != (source/"level.dat").read_bytes():
+                raise ValueError("The closed assisted save did not match its retained copy")
+            pending.rename(saved)
+    record_campaign_save(db, identity("preserved-campaign", report.name), report.name,
+                         file_time(closed), dict(verified, title=prior["title"]), prior["milestone"])
+
+
+def assignment_reference(db, key, platform):
+    if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{24}", key):
+        return {}
+    row = db.execute("SELECT 1 FROM records WHERE id=? AND kind='qa-assignment' AND platform=?",
+                     (key, platform)).fetchone()
+    return {"assignment_id": key} if row else {}
+
+
+def import_java_feeding_proof(db, path, platform, at, source):
+    build = read(path / "feeding-fixture-build", 140).split()
+    if (len(build) != 2 or not re.fullmatch(r"[a-f0-9]{40}", build[0])
+            or not re.fullmatch(r"[a-f0-9]{64}", build[1])):
+        return
+    log = tail(path / "game.log")
+    seed = re.search(r"Expedition Survival ready: seed=(-?\d+) world=", log)
+    if not seed or not re.search(r"^stage=feeding$", read(path / "campaign-launch"), re.M):
+        return
+    if "Expedition native feeding passed:" in log and "BUILD SUCCESSFUL" in log:
+        status, body = "passed", "The client verified the chase, the original dog's healing, and exactly one meal used."
+    elif "AssertionError: Feeding fixture never observed Mushroom chasing the sheep" in log and "BUILD FAILED" in log:
+        status, body = "failed", "The feeding fixture never observed Mushroom chasing the sheep."
+    else:
+        return
+    check = "companion-feed.staged-sheep-chase"
+    assignment = assignment_reference(db, read(path / "qa-assignment", 40).strip(), platform)
+    put(db, identity(path.name, check), "evidence", at, platform, "Native Java feeding scenario", body,
+        path.name, source, meta={**assignment, "status": status, "qa_proof": {"scenario": "companion-feed", "check": check,
+        "artifact": build[1], "revision": build[0], "variation": seed[1], "result": status}})
+    store_quest(db, platform, path.name, int(datetime.fromisoformat(at).timestamp()),
+                {"kind":"side", "objective":"Recall and feed Mushroom at camp"})
+
 
 def import_report(db,path):
     log = path/"playtest.log"
     restored = path/"restored-checkpoint.json"
     launch = path/"campaign-launch"
+    archived_end = path/"archived-end-start.json"
     build = path/"source-build.txt"
     status_file = path/"status"
     snaps = list(path.glob("*.png")) + list((path/"progress-screenshots").glob("*.png"))
     if not log.is_file() and not snaps:
         return
     manifests = list(path.glob("campaign-checkpoint-*/restore.json"))
-    stamp = "v5:" + modified([log,restored,launch,build,status_file,*snaps,*manifests])
+    closed = path / "assisted-save-closed"
+    proof_build = path / "feeding-fixture-build"
+    proof_paths = [proof_build, path / "game.log", path / "qa-assignment"] if proof_build.is_file() else []
+    revision_stamp = "v10:" if archived_end.is_file() else "v9:"
+    stamp = revision_stamp + modified([log,restored,launch,archived_end,build,status_file,closed,
+                                      path/"verification-fixture",*snaps,*manifests,*proof_paths])
     if marked(db,str(path),stamp):
         return
     log_text = tail(log)
@@ -154,10 +265,14 @@ def import_report(db,path):
     archived = name.startswith("archive-")
     stage_policy = re.search(r"Stage ([\w-]+), policy ([\w-]+)",first)
     revision = re.search(r"(?i)(?:revision|commit)\s+([0-9a-f]{7,40})",read(build))
-    mode = "Restored" if restored.is_file() else "Fresh" if re.search(r"mode\s*=\s*fresh",read(launch)) else "Unclassified"
+    launch_text = read(launch)
+    mode = ("Restored" if restored.is_file() or archived_end.is_file() or re.search(r"^mode=restore$", launch_text, re.M)
+            else "Fresh" if re.search(r"^mode=fresh$", launch_text, re.M) else "Unclassified")
     final = clean(read(status_file,100)).strip().lower()
     status = final if final in ENDINGS else ("archive" if archived else "evidence")
     source = source_for(platform)
+    if proof_paths:
+        import_java_feeding_proof(db, path, platform, at, source)
     cps = len(manifests)
     recovery = read_json(restored)
     candidates = [recovery] + [read_json(item) for item in manifests[-12:]]
@@ -174,7 +289,7 @@ def import_report(db,path):
         if match:
             body += " Source checkpoint " + match[0] + "."
         put(db,identity(run,"restore"),"rewind",start,platform,"Checkpoint reopened",body,run,source)
-    failure = next((clean(read(path/key,480)) for key in ("companion-loss","owner-death","gameplay-stall","archived-controller-failure.txt") if (path/key).is_file()),"").strip()
+    failure = next((clean(read(path/key,480)) for key in ("controller-timeout","companion-loss","owner-death","gameplay-stall","archived-controller-failure.txt") if (path/key).is_file()),"").strip()
     if failure:
         put(db,identity(run,"terminal-signal"),"failure",at,platform,failure,"Native run marker",run,source)
     matched_lines = [m.groups() for line in log_text.splitlines() if (m:=STAMP.fullmatch(line))]
@@ -193,11 +308,54 @@ def import_report(db,path):
     highlights = [clean(m,280) for _,c,m in matched_lines if c.strip()!="Status" and IMPORTANT.search(m)]
     body = "\n".join(([failure] if failure else []) + highlights[-10:])
     meta = {"status":status,"mode":mode,"started":start,"rewinds":int(restored.is_file()),"checkpoints":cps,
-            "policy":stage_policy[2] if stage_policy else "", "stage":stage_policy[1] if stage_policy else "",
+            "policy":stage_policy[2] if stage_policy else "",
+            "stage":stage_policy[1] if stage_policy else "end-return" if archived_end.is_file() else "",
             "revision":revision[1][:10] if revision else "", "snapshot":archived, "loops":loops,
-            "loop_repeats":sum(count-1 for count in repeats.values() if count>1), "lineages":sorted(lineage)}
+            "loop_repeats":sum(count-1 for count in repeats.values() if count>1), "lineages":sorted(lineage),
+            "player_status":last_player_status(matched_lines)}
+    replans = [{"at": timestamp(when, at), "reason": clean(message.removeprefix(REPLAN).removesuffix(
+                ". Scout new ground and set up a field camp."), 250)}
+               for when, category, message in matched_lines if category.strip() == "Decision" and message.startswith(REPLAN)]
+    if replans:
+        meta["field_replans"] = replans[-8:]
+    continuation = recovery.get("continuation") if isinstance(recovery, dict) else None
+    if isinstance(continuation, dict) and isinstance(continuation.get("source_run"), str):
+        previous = identity("run", continuation["source_run"])
+        if db.execute("SELECT 1 FROM records WHERE id=? AND kind='run' AND platform=?", (previous, platform)).fetchone():
+            meta["resumed_from"] = previous
+        meta["mode"] = "Assisted"
+        objective = next((clean(message, 180) for _, category, message in reversed(matched_lines)
+                          if category.strip() == "Objective"), "")
+        progress = ["Verified the same player and original living Mushroom when opening the save."]
+        progress.extend(clean(message, 220) for _, category, message in matched_lines[-10:]
+                        if category.strip() == "Result")
+        meta["workspace_findings"] = {"objective": objective, "progress": progress}
+        if read(closed, 30).strip() == "verified" and (path/"saved-world/level.dat").is_file():
+            meta["verified_closed_save"] = True
+            outcome = read_json(path/"assisted-job-result.json")
+            if isinstance(outcome, dict) and outcome.get("reason"):
+                meta["assisted_exit"] = clean(outcome["reason"], 80)
+            elif (path/"controller-timeout").is_file():
+                meta["assisted_exit"] = "runner-expired"
     put(db,identity("run",run),"run" if log.is_file() else "evidence",at,platform,run,body,run,source,cover,meta)
+    for manifest in manifests:
+        if (manifest.parent/"world/level.dat").is_file():
+            payload = read_json(manifest)
+            if isinstance(payload, dict):
+                record_campaign_save(db, identity(run, manifest.parent.name), run, file_time(manifest),
+                                     payload, milestone(campaign_from_manifest(payload)))
+    if continuation and meta.get("verified_closed_save"):
+        try:
+            preserve_assisted_save(db, path, platform, recovery)
+        except (OSError, ValueError):
+            db.execute("DELETE FROM imports WHERE source=?", (str(path),))
+            raise
     if log.is_file():
+        if archived_end.is_file():
+            for when, category, message in matched_lines:
+                if category.strip() == "Objective":
+                    observed = int(datetime.fromisoformat(timestamp(when, at)).timestamp())
+                    store_quest(db, platform, run, observed, {"kind": "side", "objective": clean(message, 180)})
         quest = local_quest(path, first + "\n" + log_text, final)
         if quest["kind"] != "unknown":
             store_quest(db, platform, run, int(datetime.fromisoformat(at).timestamp()), quest)
@@ -226,6 +384,8 @@ def import_workers(db):
                     "policy":stage_policy[2] if stage_policy else "",
                     "rewind_reason":reason,"worker_observed_at":at}
             lines = [clean(line,700) for line in item.get("latest",[])]
+            matched_lines = [match.groups() for line in lines if (match := STAMP.fullmatch(line))]
+            meta["player_status"] = last_player_status(matched_lines)
             seen = int(datetime.fromisoformat(at).timestamp())
             quest = worker_quest(item)
             if item.get("quest_source") or not db.execute(
@@ -242,9 +402,8 @@ def import_workers(db):
                 key = identity(run,"restore")
                 if not db.execute("SELECT 1 FROM records WHERE id=?",(key,)).fetchone():
                     put(db,key,"rewind",at,platform,"Worker verified a checkpoint reopen",reason,run,source)
-            for line in lines:
-                if match := STAMP.fullmatch(line):
-                    event(db,run,platform,timestamp(match[1],at),match[2].strip(),match[3],source)
+            for at_text, category, message in matched_lines:
+                event(db,run,platform,timestamp(at_text,at),category.strip(),message,source)
     path = REVIEW/"expedition-checkpoint.json"
     snapshot = read_json(path)
     if snapshot and not marked(db,str(path),modified([path])):
@@ -300,7 +459,9 @@ def import_switch_reports(db):
     platform = "Switch · Bedrock"
     platform_name = "Nintendo Switch"
     source = source_for(platform)
-    for path in SWITCH.glob("*/report.json"):
+    reports = {path.parent.name: path for root in (SWITCH, QA / "switch-evidence")
+               for path in root.glob("*/report.json")}
+    for path in reports.values():
         report = read_json(path)
         if (not isinstance(report,dict) or report.get("platform") != platform_name
                 or not report.get("scenario")):
@@ -309,14 +470,14 @@ def import_switch_reports(db):
         for verdict_path in path.parent.glob("*-result.json"):
             verdict = read_json(verdict_path)
             if (isinstance(verdict,dict) and verdict.get("platform") == platform_name
-                    and report.get("world") and verdict.get("world") == report["world"]
+                    and belongs_to_switch_report(report, verdict)
                     and verdict.get("status") in {"passed","blocked","failed"} and verdict.get("reason")):
                 candidates.append((verdict_path.stat().st_mtime, verdict_path, verdict))
         latest = max(candidates,default=None)
         if latest is None and report.get("status") not in {"ended","passed","blocked","failed"}:
             continue
         inputs = [path, *(item[1] for item in candidates)]
-        if marked(db, str(path), "v3:"+modified(inputs)):
+        if marked(db, str(path), "v7:"+modified(inputs)):
             continue
         run = path.parent.name
         at = file_time(path)
@@ -332,6 +493,8 @@ def import_switch_reports(db):
         steps = verdict.get("steps") or report.get("steps") or []
         death = next((step for step in steps if isinstance(step,dict) and step.get("name") == "player-died"),None)
         body = f'Physical Switch test · {clean(verdict["status"]).capitalize()}'
+        if not latest and verdict.get("reason"):
+            body += ". " + clean(verdict["reason"],750)
         legacy_key = identity(run,"result")
         legacy = db.execute("SELECT title,at FROM records WHERE id=?",(legacy_key,)).fetchone()
         for _, result_path, result in candidates:
@@ -340,7 +503,16 @@ def import_switch_reports(db):
             summary = f'Physical Switch test · {clean(result["status"]).capitalize()}. {clean(result["reason"],750)}'
             # Keep the prior result's permalink when separating phases of the same run.
             key = legacy_key if legacy and (title,result_at) == tuple(legacy) else identity(run,"result",result_path.name)
-            put(db,key,"evidence",result_at,platform,title,summary,run,source)
+            metadata = {"status": result["status"], **assignment_reference(db, result.get("assignment_id"), platform)}
+            case, check = result.get("companion_case"), result.get("qa_check")
+            seed, artifact = result.get("variation_seed"), result.get("addon_sha256")
+            if (case == "feed" and check == "companion-feed.one-meal-heals-original-dog"
+                    and type(seed) is int and isinstance(artifact, str) and re.fullmatch(r"[0-9a-f]{64}", artifact)
+                    and result["status"] in {"failed", "passed"} and result.get("original_dog")
+                    and (result["status"] == "failed" or result.get("server_stop_verified"))):
+                metadata["qa_proof"] = {"scenario": "companion-feed", "check": check,
+                                        "variation": str(seed), "artifact": artifact, "result": result["status"]}
+            put(db,key,"evidence",result_at,platform,title,summary,run,source,meta=metadata)
             if result is verdict:
                 at, body = result_at, summary
         if death:
@@ -353,6 +525,121 @@ def import_switch_reports(db):
                     run,source,store_image(image))
         put(db,identity("run",run),"run",at,platform,scenario,body,run,source,
             meta={"status":verdict["status"],"started":began})
+
+def import_background_scenario_reports(db):
+    lane = "Windows · Bedrock server"
+    for path in (QA / "background-bedrock/evidence").glob("*/result.json"):
+        result = read_json(path)
+        if not isinstance(result, dict) or result.get("platform") != lane or result.get("run") != path.parent.name:
+            continue
+        assignment = assignment_reference(db, result.get("assignment_id"), lane)
+        if result.get("status") not in {"passed", "failed", "blocked"}:
+            continue
+        if marked(db, str(path), "background-v1:" + modified([path])):
+            continue
+        at = timestamp(result.get("observed_at"), file_time(path))
+        title = clean(result.get("scenario"), 180)
+        put(db, identity(path.parent.name, "background-scenario"), "evidence", at, "Bedrock server", title,
+            clean(result.get("reason"), 800), path.parent.name, source_for("Bedrock server"),
+            meta={**assignment, "status": result["status"], "case": result.get("case"), "seed": result.get("seed"),
+                  "artifact": result.get("bundle_sha256"), "input": "Simulated Bedrock players"})
+
+
+def import_mac_bedrock_reports(db):
+    platform = "Mac · Bedrock"
+    names = {"movement": "Retail movement verified", "inventory": "Native inventory open",
+             "reopened": "Reopened disposable save", "failure": "Last verified fixture screen"}
+    for path in (QA / "mac-bedrock/evidence").glob("*/mac-bedrock-result.json"):
+        report = read_json(path)
+        if not isinstance(report, dict) or report.get("status") not in {"passed", "blocked", "failed"}:
+            continue
+        run = report.get("run")
+        if run != path.parent.name or not str(run).startswith("mac-bedrock-"):
+            continue
+        if marked(db, str(path), "v2:" + modified([path])):
+            continue
+        at = timestamp(report.get("observed_at"), file_time(path))
+        began = at
+        with suppress(ValueError):
+            began = datetime.strptime(run.removeprefix("mac-bedrock-"), "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc).isoformat()
+        scenario = clean(report.get("scenario"), 180)
+        body = clean(f'{report["status"].capitalize()}. {report.get("reason", "")} '
+                     f'{report.get("client", "")}. Local world, window-targeted keyboard.', 600)
+        store_quest(db, platform, run, int(datetime.fromisoformat(began).timestamp()),
+                    {"kind": "side", "objective": scenario})
+        put(db, identity("run", run), "run", at, platform, scenario, body, run, source_for(platform),
+            meta={"status": report["status"], "started": began})
+        put(db, identity(run, "result"), "evidence", at, platform, scenario, body, run, source_for(platform),
+            meta={**assignment_reference(db, report.get("assignment_id"), platform),
+                  "status": report["status"], "seed": report.get("seed"),
+                  "fixture": report.get("fixture_sha256"), "input": report.get("input")})
+        screenshots = names
+        if report["status"] == "passed" and report.get("assignment_id"):
+            screenshots = {**names, "scenario-fed": "Native feeding verified in retail Minecraft",
+                           "scenario-reopened": "The same healed Mushroom verified after reopen"}
+        for name, caption in screenshots.items():
+            image = path.parent / (name + ".jpg")
+            if image.is_file():
+                with suppress(OSError):
+                    put(db, identity(run, name), "screenshot", file_time(image), platform, caption, "", run,
+                        source_for(platform), store_image(image))
+
+
+def import_local_guidance(db):
+    path = REVIEW / "latest.md"
+    title, _, body = read(path).partition("\n")
+    match = re.fullmatch(r"### Astra campaign strategy · ([0-9T.]+-[0-9a-f]+)", title)
+    if match and body.strip():
+        key = identity("local-guidance", match[1])
+        put(db, key, "guidance", file_time(path), "Project", "Astra campaign strategy",
+            clean(body.strip()), source=GITHUB + "/issues/158", meta={"author": "Astra"})
+        state = read_json(REVIEW / "strategy-state.json")
+        triage = read_json(REVIEW / "latest-triage.json")
+        strategy = state.get("latest_review", {}) if isinstance(state, dict) else {}
+        if (not isinstance(triage, dict) or strategy.get("id") != match[1]
+                or strategy.get("created_at") != triage.get("observed_at")):
+            return
+        for row in (triage.get("multiverse") or {}).get("stalled_java_runs", []):
+            platform, run = row.get("platform"), row.get("run")
+            if platform not in {"Mac · Java", "Windows · Java"} or not isinstance(run, str):
+                continue
+            put(db, identity(key, platform, run), "guidance", file_time(path), platform,
+                "Astra reviewed this stall", "The run was included in the evidence for Astra’s published strategy.",
+                run, source_for(platform), meta={"remediation_type": "review", "guidance": key})
+
+
+def import_recovery_receipts(db):
+    for path in (ROOT / "remediation").glob("*.json"):
+        receipt = read_json(path)
+        if not isinstance(receipt, dict) or receipt.get("platform") not in {"Mac · Java", "Windows · Java"}:
+            continue
+        platform = receipt["platform"]
+        run = receipt.get("run")
+        if not isinstance(run, str) or not re.fullmatch(r"[a-zA-Z0-9._-]{1,150}", run):
+            continue
+        entries = [("attempt", attempt) for attempt in (receipt.get("attempts") or [])]
+        if disposition := receipt.get("disposition"):
+            entries.append(("disposition", disposition))
+        for entry_type, attempt in entries:
+            if not isinstance(attempt, dict) or not isinstance(attempt.get("id"), str):
+                continue
+            at = timestamp(attempt.get("at"), "")
+            title = clean(attempt.get("title"), 140).strip()
+            body = clean(attempt.get("outcome"), 900).strip()
+            if not (at and title and body):
+                continue
+            put(db, identity(platform, run, "recovery-" + entry_type, attempt["id"]), "evidence",
+                at, platform, title, body, run, source_for(platform),
+                meta={"remediation_type": entry_type, "resumed": attempt.get("resumed") is True,
+                      "closed": attempt.get("closed") is True})
+
+
+def belongs_to_switch_report(report, verdict):
+    if report.get("world"):
+        return verdict.get("world") == report["world"]
+    return (report.get("route") == "dock HDMI / Switch system menus"
+            and verdict.get("route") == report["route"]
+            and verdict.get("scenario") == report["scenario"])
 
 def import_github(db):
     issues = {}
@@ -382,9 +669,12 @@ def import_github(db):
 def import_git(db):
     paths = ["tools/playtest-harness","scripts/run-mushroom-java-survival.sh","scripts/run-mushroom-java-survival.ps1",
              "scripts/summarize-mushroom-expedition.py","scripts/smoke-mushroom-bedrock.py","tools/mc-agent-mcp"]
-    result = subprocess.run(["/usr/bin/git","-C",str(REPO),"log","HEAD","--format=%H%x09%aI%x09%s","--",*paths],
-                            capture_output=True,text=True,timeout=20)
-    if result.returncode == 0:
+    try:
+        result = subprocess.run(["/usr/bin/git","-C",str(REPO),"log","HEAD","--format=%H%x09%aI%x09%s","--",*paths],
+                                capture_output=True,text=True,timeout=20)
+    except subprocess.TimeoutExpired:
+        result = None
+    if result is not None and result.returncode == 0:
         commits = [line.split("\t",2) for line in result.stdout.splitlines()]
     else:
         # Background macOS jobs may not read the Documents checkout.
@@ -447,6 +737,147 @@ def import_fix_receipts(db, comment):
                 write_verified_fix(db, dict(item, platforms=[platform],
                     at=timestamp(comment["createdAt"],now()), source=comment["url"]))
 
+def workspace_run_detail(db, traces, receipts, platform, run, source):
+    actions = []
+    for trace in traces:
+        for line in tail(trace).splitlines():
+            with suppress(ValueError):
+                row = json.loads(line)
+                if isinstance(row, dict) and (at := timestamp(row.get("at"), "")):
+                    actions.append((at, row))
+    actions.sort(key=lambda item: item[0])
+    progress = []
+    if any(row.get("action") == "fortress_covered_walk" for _, row in actions):
+        progress.append("Traversed the covered approach to the Nether fortress.")
+    if any(row.get("action") in ("roofed_sortie_shot", "bulkhead_sortie_shot")
+           and row.get("hit") is True for _, row in actions):
+        progress.append("Landed a bow hit on a Blaze.")
+    if any(row.get("action") == "salvage_gear_back_behind_cover" for _, row in actions):
+        progress.append("Recovered dropped gear and brought it back behind cover.")
+    rod_counts = [row.get(field) for _, row in actions for action, field in
+                  (("fortress_result", "carried"), ("bulkhead_sortie_complete", "rodCount"))
+                  if row.get("action") == action and type(row.get(field)) is int]
+    if any(count > 0 for count in rod_counts):
+        progress.append(f"Confirmed {max(rod_counts)} blaze rods in inventory during the attempt.")
+    elif progress:
+        progress.append("Blaze rod pickup is unverified.")
+
+    deaths = set()
+    last_respawn = None
+    for path in receipts:
+        receipt = read_json(path)
+        if not isinstance(receipt, dict):
+            continue
+        before = receipt.get("before")
+        if isinstance(before, dict) and before.get("dead") is True:
+            for entry in receipt.get("deaths") or []:
+                if not isinstance(entry, dict):
+                    continue
+                message = re.fullmatch(r"\S+ (was .+|drowned|fell .+|burned .+|died)", str(entry.get("text", "")))
+                millis = entry.get("timeMs")
+                if message and type(millis) is int and 0 < millis < 10**13:
+                    at = datetime.fromtimestamp(millis / 1000, timezone.utc).isoformat(timespec="seconds")
+                    deaths.add((at, "Player " + clean(message[1], 180)))
+        after = receipt.get("after")
+        if (isinstance(after, dict) and after.get("inWorld") is True and after.get("dead") is False
+                and isinstance(after.get("health"), (int, float)) and after["health"] > 0):
+            at = file_time(path)
+            if last_respawn is None or at > last_respawn[0]:
+                inventory = receipt.get("inventory")
+                health = after["health"]
+                maximum = after.get("maxHealth")
+                last_respawn = (at, {"at": at, "dimension": clean(after.get("dimension"), 60),
+                                     "health": health, "max_health": maximum,
+                                     "inventory_empty": isinstance(inventory, list) and not inventory})
+    for at, title in sorted(deaths):
+        put(db, identity(run, "native-death", at, title), "failure", at, platform, title,
+            "Death message captured by the Java client.", run, source, meta={"terminal": True})
+    for at, row in actions:
+        action = row.get("action")
+        if not isinstance(action, str) or not action.endswith("_stopped") or not row.get("reason"):
+            continue
+        if row.get("health") == 0 and any(0 <=
+                (datetime.fromisoformat(at) - datetime.fromisoformat(death_at)).total_seconds() <= 120
+                for death_at, _ in deaths):
+            continue
+        reason = re.sub(r"^AssertionError \[ERR_ASSERTION\]: ", "", clean(row["reason"], 400))
+        title = "Controller stopped the attempt"
+        if row.get("health") == 0:
+            title = "Attempt stopped at zero health"
+        elif reason.startswith("A hostile mob is too close"):
+            title = "A hostile mob was too close to continue"
+        elif reason.startswith(("Native geometry changed", "Could not find another dry path", "Could not settle on")):
+            title = "Terrain blocked the planned route"
+        put(db, identity(run, "trace-stop", at, action), "failure", at, platform, title,
+            reason, run, source, meta={"terminal": row.get("health") == 0})
+    result = {"progress": progress}
+    if progress:
+        result["objective"] = "Recover blaze rods at the Nether fortress."
+    if last_respawn and deaths and last_respawn[0] >= max(at for at, _ in deaths):
+        result["respawn"] = last_respawn[1]
+    return result, actions
+
+def import_gamedir_workspaces(db, tmp_root=Path("/private/tmp")):
+    for workspace in qa_workspaces(tmp_root):
+        # Each workspace is an independently retryable import. Give live telemetry
+        # and owner decisions a chance to write between large workspace batches.
+        with db:
+            import_gamedir_workspace(db, workspace)
+
+
+def import_gamedir_workspace(db, workspace):
+    profile = workspace / "profile"
+    if not (profile / "saves").is_dir() or profile.is_symlink():
+        return
+    run = workspace.name
+    traces = sorted(path for path in workspace.glob("*.jsonl") if not path.is_symlink())
+    receipts = sorted(path for pattern in ("*-death.json", "*-respawn.json")
+                      for path in workspace.glob(pattern) if not path.is_symlink())
+    snaps = sorted(profile.glob("screenshots/*.png"))
+    icons = sorted(profile.glob("saves/*/icon.png"))
+    reopen = workspace / "reopen-verified.json"
+    reunion = workspace / "reunion-result.json"
+    markers = [workspace / "game.log", reopen, reunion, *traces, *receipts, *snaps, *icons]
+    stamp = "ws4:" + modified(markers)
+    if marked(db, f"workspace:{workspace}", stamp):
+        return
+    platform = "Mac · Java"
+    source = source_for(platform)
+    cover = ""
+    for snap in snaps[:6]:
+        cover = add_image(db, snap, platform, run, source) or cover
+    for icon in icons[:6]:
+        if asset := store_image(icon):
+            put(db, identity("image", run, asset), "evidence", file_time(icon), platform,
+                "Saved world icon", "Thumbnail from the world selection screen.", run, source, asset)
+    findings, actions = workspace_run_detail(db, traces, receipts, platform, run, source)
+    highlights = [clean(row["action"], 200) for _, row in actions[-12:]
+                  if isinstance(row.get("action"), str)]
+    body = "\n".join(highlights) or "Native Mac runClient session."
+    at = max([file_time(path) for path in (*traces, *receipts)] or [file_time(profile)])
+    key = identity("run", run)
+    existing = db.execute("SELECT meta FROM records WHERE id=?", (key,)).fetchone()
+    meta = json.loads(existing[0]) if existing else {"mode": "Assisted", "stage": "expedition"}
+    meta["workspace_findings"] = findings
+    verified = read_json(reopen)
+    if isinstance(verified, dict) and verified.get("kind") == "assisted-continuation":
+        previous_run = verified.get("source_run")
+        previous_key = identity("run", previous_run)
+        if isinstance(previous_run, str) and previous_run != run and db.execute(
+            "SELECT 1 FROM records WHERE id=? AND platform=? AND kind='run'", (previous_key, platform)
+        ).fetchone():
+            meta["resumed_from"] = previous_key
+            findings["objective"] = clean(verified.get("objective"), 180)
+            confirmed = ["Opened a verified copy of the archived world with the same player."]
+            if any(row.get("action") == "salvage_nether_crossed" for _, row in actions):
+                confirmed.append("Returned through the existing Nether portal.")
+            result = read_json(reunion)
+            if isinstance(result, dict) and result.get("originalDog") == verified.get("original_dog"):
+                if result.get("originalDog") and result.get("health", 0) > 0:
+                    confirmed.append("Reunited with the original living Mushroom in the Nether refuge.")
+            findings["progress"] = confirmed
+    put(db, key, "run", at, platform, run, body, run, source, cover, meta)
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
@@ -455,18 +886,25 @@ def main():
     initialize()
     errors = []
     with connect() as db:
+        with db:
+            import_preserved_campaigns(db)
         for path in reports():
             try:
-                import_report(db,path)
+                # Release the write lock between reports so live sampling can keep up.
+                with db:
+                    import_report(db, path)
             except (OSError, ValueError) as error:
                 errors.append(str(error))
-        db.execute("""UPDATE records SET kind='event' WHERE kind='rewind'
-                    AND title NOT IN ('Checkpoint reopened','Worker verified a checkpoint reopen')""")
-        import_workers(db)
-        import_switch_reports(db)
-        import_lessons(db)
-        import_verified_fixes(db)
-        db.commit()
+        with db:
+            db.execute("""UPDATE records SET kind='event' WHERE kind='rewind'
+                        AND title NOT IN ('Checkpoint reopened','Worker verified a checkpoint reopen')""")
+        for operation in (
+            import_gamedir_workspaces, import_local_guidance, import_recovery_receipts,
+            import_workers, import_switch_reports, import_mac_bedrock_reports,
+            import_background_scenario_reports, import_lessons, import_verified_fixes,
+        ):
+            with db:
+                operation(db)
         if not args.local_only:
             for operation in (import_git,import_github):
                 try:
