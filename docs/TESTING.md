@@ -402,10 +402,12 @@ task's before and after ticks when reading the BDS log with
 checks inventory for the player assigned to the task. Only disposable QA
 worlds install this read-only probe.
 
-The exported two-client lead fixture uses the same read-only observer. On
-the retail host, enable the content log before opening the disposable
-fixture and collect its log for this run. Sampling starts after both
-registered players reach the staged Survival area.
+The exported lead fixture uses the same read-only observer. For a new
+control check independent of any lead or companion progress, export a
+fresh world with `--export-expedition-client-controls`. On the retail
+host, enable the content log before opening the disposable fixture and
+collect its log for this run. Sampling starts after both registered
+players reach the staged Survival area.
 
 For a paired control check, capture an input window for each retail
 client. Move one player at a time while the other stands still. Keep the
