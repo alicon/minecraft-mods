@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
+const { mkdtemp, readFile, rename, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { setTimeout } = require('node:timers/promises');
@@ -21,7 +21,8 @@ test('the Windows advice mailbox ignores the previous reply and returns only an 
   assert.equal(request.id, '12345678');
   assert.deepEqual(request.observation, observation);
   const choice = { goal: 'gather-food', reason: 'Hunger is low.' };
-  await writeFile(join(report, replyName), JSON.stringify({ id: request.id, choice, provider: 'test' }));
+  await writeFile(join(report, 'reply.pending'), JSON.stringify({ id: request.id, choice, provider: 'test' }));
+  await rename(join(report, 'reply.pending'), join(report, replyName));
   assert.deepEqual(await reply, { ...choice, provider: 'test' });
 });
 

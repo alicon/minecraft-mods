@@ -331,8 +331,9 @@ Read both active and completed trials with
 `python3 tools/mushroom-pool/campaign_comparison.py`.
 
 The fleet pilot uses policy `fleet-hybrid`. Rules keep input ownership at
-Survival task boundaries. The current pilot can accept a food task and
-verify food acquired or hunger restored. It records acceptance and outcome
+Survival task boundaries. The pilot can verify food acquired or hunger
+restored, and can bank spare supplies in an existing reachable camp
+chest while leaving a working tool and food with the player. It records acceptance and outcome
 under the same decision ID in `expedition-review-decisions.jsonl`.
 
 The Mac scheduler accepts a list of comparison cases. Each case shares a

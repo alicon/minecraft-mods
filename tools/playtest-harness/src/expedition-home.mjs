@@ -1915,6 +1915,85 @@ export async function packCampChestMeals(action, camp) {
   }
 }
 
+const isReserveTool = stack => /^minecraft:(?:wooden|stone|iron|golden|diamond|netherite)_pickaxe$/.test(stack.id);
+
+export function hasCampFallbackSupplies(inventory) {
+  return inventory.slots.filter(isReserveTool).length >= 2 && expeditionPlayerFoodCount(inventory) >= 3;
+}
+
+export function canStockCampFallback(player, camp) {
+  if (!camp?.bed || player?.dimension !== 'minecraft:overworld' || player.screen
+      || !safeCompanionWait(player)) return false;
+  const [x, y, z] = camp.bed;
+  return Math.hypot(player.position.x - x - 0.5, player.position.z - z - 0.5) <= 5
+    && Math.abs(player.position.y - y) <= 3;
+}
+
+function stockRecord(menu, chest) {
+  if (!menu?.slots) return;
+  const slots = menu.slots.filter(stack => stack.section === 'container');
+  return { containerType: 'chest', atCamp: true, chest, spareTools: slots.filter(isReserveTool).length,
+    foodUnits: expeditionPlayerFoodCount({ slots }) };
+}
+
+async function leaveSpareFood(action, menu) {
+  const carried = menu.slots.filter(stack => stack.section === 'player' && PLAYER_FOOD.includes(stack.id));
+  const foodUnits = expeditionPlayerFoodCount({ slots: carried });
+  if (foodUnits <= 2) return;
+  const wholeStack = carried.find(stack => foodUnits - stack.count >= 2);
+  if (wholeStack) {
+    await action('click_slot', { slot: wholeStack.slot, action: 'shift' });
+    return;
+  }
+  const slot = menu.emptyContainerSlots?.[0];
+  if (!Number.isInteger(slot) || menu.carried) return;
+  const source = carried[0];
+  const pickup = await action('click_slot', { slot: source.slot, action: 'left' });
+  try {
+    if (pickup?.carried?.id === source.id) await action('click_slot', { slot, action: 'right' });
+  } finally {
+    const current = await action('get_container');
+    if (current?.carried?.id === source.id) await action('click_slot', { slot: source.slot, action: 'left' });
+  }
+}
+
+export async function stockCampFallback(action, player, camp) {
+  if (!canStockCampFallback(player, camp)) return {};
+  const survey = await action('get_blocks', { center: camp.bed, size: [11, 9, 11], format: 'json' });
+  if (!survey?.cells || survey.stats?.unloadedChunks) return {};
+  const [bx, by, bz] = camp.bed;
+  const actualBed = survey.cells.some(({ x, y, z, b }) =>
+    x === bx && y === by && z === bz && /^minecraft:\w+_bed$/.test(b));
+  if (!actualBed) return {};
+  const bed = { position: camp.bed, dimension: player.dimension, usable: true };
+  for (const { x, y, z, b } of survey.cells) {
+    if (b !== 'minecraft:chest'
+        || Math.hypot(x + 0.5 - player.position.x, y - player.position.y, z + 0.5 - player.position.z) >= 3.8) continue;
+    const chest = [x, y, z];
+    const hit = await aimAtBlock(action, { at: chest });
+    if (hit?.block !== b || String(hit.pos) !== String(chest)
+        || (await action('interact_block', { pos: chest }))?.screenOpened !== 'ContainerScreen') continue;
+    try {
+      let menu = await action('get_container');
+      const initial = stockRecord(menu, chest);
+      if (!initial || menu.carried) return { bed };
+      const tools = menu.slots.filter(stack => stack.section === 'player' && isReserveTool(stack));
+      if (!initial.spareTools && tools.length > 1) {
+        await action('click_slot', { slot: tools.at(-1).slot, action: 'shift' });
+        menu = await action('get_container');
+      }
+      if (menu?.slots && !initial.foodUnits) await leaveSpareFood(action, menu);
+      // The bridge's click result can be client prediction. Read the chest
+      // again after the server has had time to confirm the inventory.
+      await setTimeout(150);
+      return { bed, reserve: stockRecord(await action('get_container'), chest) };
+    } finally {
+      await action('stop', { closeScreen: true });
+    }
+  }
+  return { bed };
+}
+
 async function packVisibleCampChest(action, player, chests) {
   for (const { x, y, z } of chests) {
     if (Math.hypot(x + 0.5 - player.position.x, y - player.position.y, z + 0.5 - player.position.z) >= 3.8) continue;

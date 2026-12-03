@@ -128,7 +128,7 @@ export async function campaignCoach(report, narrate, {
     shouldConsider(tick, review) {
       return Boolean(ready || (review && !request && requested < reviewLimit && tick >= nextTick));
     },
-    async consider(observation) {
+    async consider(observation, availableGoals = offeredGoals) {
       if (ready) {
         const delivered = ready;
         ready = undefined;
@@ -146,7 +146,7 @@ export async function campaignCoach(report, narrate, {
       requested++;
       const id = randomUUID().slice(0, 8);
       await log('requested', { id, tick: observation.tick, trigger: observation.review });
-      request = ask(report, id, observation, offeredGoals).then(result => {
+      request = ask(report, id, observation, availableGoals).then(result => {
         ready = { ...result, id, trigger: observation.review, observedTick: observation.tick,
           observedDimension: observation.dimension };
       }).catch(async () => {

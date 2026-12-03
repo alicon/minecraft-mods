@@ -8,7 +8,7 @@ import { askCampaignAdviser } from '../playtest-harness/src/expedition-coach.mjs
 import { replyName, requestName } from '../playtest-harness/src/expedition-adviser-mailbox.mjs';
 
 const idFormat = /^[a-f0-9]{8}$/;
-const allowedTasks = new Set(['gather-food', 'continue']);
+const allowedTasks = new Set(['gather-food', 'prepare-fallback', 'continue']);
 
 export function pendingWindowsAdvice(mail, now = Date.now()) {
   const request = mail?.request;
