@@ -280,8 +280,9 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						}
 					}
 					String result = Files.readString(status);
-					if ("ready".equals(result) && ExpeditionClientLifecycle.controllerTimedOut(status)) {
-						String reason = "The controller stopped reporting for ten minutes while the native client was ready.";
+					if (("ready".equals(result) || "resuming".equals(result))
+							&& ExpeditionClientLifecycle.controllerTimedOut(status)) {
+						String reason = "The controller stopped reporting for ten minutes while the campaign was active.";
 						Files.writeString(status.resolveSibling("controller-timeout"), reason);
 						Files.writeString(status, "failed");
 						throw new AssertionError(reason);

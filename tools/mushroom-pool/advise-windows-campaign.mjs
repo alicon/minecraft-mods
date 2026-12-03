@@ -87,7 +87,7 @@ $request = if (Test-Path -LiteralPath $requestFile) { Get-Content -LiteralPath $
 $reply = if (Test-Path -LiteralPath $replyFile) { Get-Content -LiteralPath $replyFile -Raw | ConvertFrom-Json }
 @{status=$status; owner=$owner; request=$request; replyId=$reply.id} | ConvertTo-Json -Depth 20 -Compress
 `);
-    if (file.status === 'held' && !once) {
+    if (['held', 'resuming'].includes(file.status) && !once) {
       await setTimeout(3500);
       continue;
     }

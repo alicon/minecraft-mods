@@ -999,8 +999,8 @@ async function playExpedition(start, stage, continued) {
       if (error.code === 'ENOENT') return null;
       throw error;
     });
+    await reportStatus('resuming');
     if (live && await worldTicks() !== null) {
-      await reportStatus('resuming');
       for (let attempt = 0; attempt < 40 && await worldTicks() !== 'running'; attempt++) {
         await setTimeout(125);
       }
