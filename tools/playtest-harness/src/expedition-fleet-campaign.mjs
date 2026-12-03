@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { campaignCoach } from './expedition-coach.mjs';
+import { askExpeditionMailbox } from './expedition-adviser-mailbox.mjs';
 import {
   eatExpeditionMeal, expeditionPlayerFoodCount, expeditionPlayerMeal, forageExpeditionMeal, isBedtime,
 } from './expedition-home.mjs';
@@ -25,7 +26,7 @@ function observation(player, inventory) {
 /** Ask between native jobs. Rules retain input ownership until a safe boundary accepts a fresh choice. */
 export async function createFleetCampaign(report, narrate, { ask, forage = forageExpeditionMeal, eat = eatExpeditionMeal } = {}) {
   const coach = await campaignCoach(report, narrate, {
-    ask, offeredGoals: goals, reviewLimit: Infinity, recordsName: 'expedition-review-decisions.jsonl',
+    ask: ask ?? (process.platform === 'win32' ? askExpeditionMailbox : undefined), offeredGoals: goals, reviewLimit: Infinity, recordsName: 'expedition-review-decisions.jsonl',
   });
   let priorEvidence;
   let lastResult;

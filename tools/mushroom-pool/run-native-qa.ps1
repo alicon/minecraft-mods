@@ -1,7 +1,7 @@
 param(
     [string] $Revision = 'af2b96d',
     [ValidateSet('adoption','expedition','feeding')] [string] $Stage = 'adoption',
-    [ValidateSet('rules','jev')] [string] $Policy = 'rules',
+    [ValidateSet('rules','jev','fleet-hybrid')] [string] $Policy = 'rules',
     [ValidateRange(1024,65535)] [int] $Port = 27970,
     [string] $Seed = '6001596423589271935',
     [string] $BridgeJar
@@ -37,7 +37,7 @@ if ($BridgeJar) { $jar = $BridgeJar }
 $nativeLauncher = Join-Path $work 'scripts\run-mushroom-java-survival.ps1'
 if (Test-Path -LiteralPath $nativeLauncher) {
     if (!$BridgeJar) { $jar = Join-Path $qa 'mc-agent-mcp-stay-pose-dev.jar' }
-    if ($Policy -eq 'rules') { Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue }
+    if ($Policy -ne 'jev') { Remove-Item Env:OPENROUTER_API_KEY -ErrorAction SilentlyContinue }
     & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $nativeLauncher -BridgeJar $jar
     exit $LASTEXITCODE
 }

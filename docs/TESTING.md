@@ -342,6 +342,14 @@ on a fresh case. Run both through normal admission. The comparison reader
 reports whether the native start matched, movement and observation timing,
 and the recorded task handoffs.
 
+For a Windows fleet canary, set `windows_fleet_canary` to the full
+`revision`, archive `sha256`, and `seed`. Stage the checksummed archive in
+the worker's `native-canaries` directory. The supervisor admits one
+disposable client through the normal Windows capacity checks. Local Rules
+continue while the Mac adviser reads the expiring task request through the
+existing QA SSH connection. It returns an allowed task to the same report
+and controller owner. Windows does not need the Mac provider credentials.
+
 A disposable Bedrock Survival server can record the same food outcome from
 the Switch Survival probe. The probe reports hunger, inventory, threats
 and companion ownership separately for every player. Use the controller

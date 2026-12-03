@@ -72,9 +72,9 @@ async function capture(report, id) {
   }
 }
 
-async function askCampaignAdviser(report, id, observation, offeredGoals = goals) {
+export async function askCampaignAdviser(report, id, observation, offeredGoals = goals, { captureView = true } = {}) {
   const started = performance.now();
-  const image = await capture(report, id);
+  const image = captureView ? await capture(report, id) : undefined;
   const { operatorPriority, ...evidence } = observation;
   const context = { ...evidence, recent: await readRecentLog(report), image: Boolean(image) };
   const prompt = 'You are the tactical coach for a disposable Minecraft Java Survival playtest. '

@@ -1080,7 +1080,7 @@ def make_seed(tag):
 
 
 def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
-                         *, shared_zones=(), feeding_snapshot=None, managed_feeding=False, side_quests=None):
+                         *, shared_zones=(), feeding_snapshot=None, managed_feeding=False, side_quests=None, fleet_snapshot=None):
     LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     mode_tag = f"ratchet-{promoted_cp['milestone']}" if promoted_cp else "fresh"
     archive = f"expedition-{revision}.zip"
@@ -1102,6 +1102,16 @@ def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt
         ]
     if side_quests:
         mode_tag = "side-quest"
+    if fleet_snapshot:
+        mode_tag = "fleet-canary"
+        archive = f"native-canaries\\expedition-{revision}-{fleet_snapshot}.zip"
+        launcher = "$p = Join-Path $work 'tools\\mushroom-pool\\run-native-qa.ps1'"
+        snapshot_checks = [
+            f"if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '{fleet_snapshot}') {{",
+            "    throw 'Windows fleet snapshot failed verification'",
+            "}",
+            "if (Test-Path -LiteralPath $work) { throw 'The fleet trial requires a new disposable checkout' }",
+        ]
     log_path = LOG_DIR / f"win-{port}-{policy}-{mode_tag}-{revision}.log"
 
     prep_lines = [
@@ -1221,6 +1231,13 @@ Write-Output "$taskName submitted. Windows log is in $job\\worker.log"
         )
     with proc.stdin:
         proc.stdin.write(base64.b64encode(registration.encode("utf-8")) + b"\n")
+    if fleet_snapshot:
+        broker_log = LOG_DIR / f"win-{port}-fleet-adviser-{revision}.log"
+        with broker_log.open("ab") as out:
+            subprocess.Popen([
+                str(MAC_RUNTIME / "bin/node"), str(fleet_broker_path()),
+                f"expedition-{revision}-client-{port}", "--wait-for-run",
+            ], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
     return {
         "host": "windows",
         "port": port,
@@ -1330,6 +1347,31 @@ def launch_campaign_comparison(request, ledger, port):
     launched[policy] = port
     save_ledger(ledger)
     return {**run, "milestone": "filled-bucket" if selected else "starter", "comparison": key}
+
+
+def fleet_broker_path():
+    return Path(__file__).parent / "fleet-adviser/tools/mushroom-pool/advise-windows-campaign.mjs" if (
+        Path(__file__).parent / "fleet-adviser").is_dir() else Path(__file__).with_name("advise-windows-campaign.mjs")
+
+
+def launch_windows_fleet_canary(request, ledger, port):
+    if not isinstance(request, dict):
+        return None
+    revision, digest, seed = request.get("revision"), request.get("sha256"), str(request.get("seed", ""))
+    if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{40}", revision):
+        return None
+    if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+        return None
+    if not re.fullmatch(r"-?[0-9]{1,19}", seed) or not -(2**63) <= int(seed) < 2**63:
+        return None
+    dispatched = ledger.setdefault("windows_fleet_canaries", {})
+    key = f"{revision}:{digest}:{seed}"
+    if key in dispatched or not fleet_broker_path().is_file():
+        return None
+    result = spawn_windows_client(revision, "fleet-hybrid", port, seed, fleet_snapshot=digest)
+    dispatched[key] = port
+    save_ledger(ledger)
+    return result
 
 
 def launch_priority_windows_seed(request, latest_revision, ledger, port):
@@ -1852,6 +1894,10 @@ def main():
                         feeding_snapshot=digest, managed_feeding=True, side_quests=side_plan,
                     ))
                 slots = min(slots, len(launched) + max(0, main_target - main_live))
+            if len(launched) < slots:
+                fleet = launch_windows_fleet_canary(cfg.get("windows_fleet_canary"), ledger, next_port + len(launched))
+                if fleet:
+                    launched.append(fleet)
             priority = launch_priority_checkpoint(
                 cfg.get("windows_priority_checkpoint_once"), win_rev, win_checkpoints, ledger,
                 next_port + len(launched), host="windows",

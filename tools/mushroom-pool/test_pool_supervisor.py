@@ -70,6 +70,20 @@ class PoolSupervisorTest(unittest.TestCase):
                     self.assertIsNone(call.kwargs["promoted_cp"])
                     self.assertEqual(call.kwargs["comparison_archive"], archive)
 
+    def test_windows_fleet_canary_dispatches_a_pinned_snapshot_once(self):
+        ledger = {}
+        request = {"revision": "a" * 40, "sha256": "b" * 64, "seed": "-123"}
+        with tempfile.TemporaryDirectory() as directory:
+            broker = Path(directory) / "advise-windows-campaign.mjs"
+            broker.touch()
+            with patch.object(pool, "fleet_broker_path", return_value=broker), patch.object(pool, "save_ledger"), \
+                    patch.object(pool, "spawn_windows_client", return_value={"policy": "fleet-hybrid"}) as spawn:
+                self.assertIsNone(pool.launch_windows_fleet_canary({**request, "sha256": "bad"}, ledger, 29250))
+                self.assertIsNotNone(pool.launch_windows_fleet_canary(request, ledger, 29250))
+                self.assertIsNone(pool.launch_windows_fleet_canary(request, ledger, 29251))
+                spawn.assert_called_once_with(request["revision"], "fleet-hybrid", 29250, "-123",
+                                              fleet_snapshot=request["sha256"])
+
     def test_comparison_retries_before_advancing_after_a_setup_only_exit(self):
         revision, save = "abcdef12", "campaign-checkpoint-1234-56"
         key = f"{revision}:{save}"
