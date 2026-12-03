@@ -68,8 +68,8 @@ test('the camp chest banks a spare pickaxe and one meal without emptying the onl
   const camp = { bed: [7, 72, 10] };
   const chest = [8, 72, 10];
   const slots = [
-    { slot: 25, section: 'player', id: 'minecraft:iron_pickaxe', count: 1 },
-    { slot: 26, section: 'player', id: 'minecraft:stone_pickaxe', count: 1 },
+    { slot: 25, section: 'player', invSlot: 8, id: 'minecraft:iron_pickaxe', count: 1 },
+    { slot: 26, section: 'player', invSlot: 9, id: 'minecraft:stone_pickaxe', count: 1 },
     { slot: 27, section: 'player', id: 'minecraft:cooked_porkchop', count: 4 },
   ];
   let menuOpen = false;
@@ -88,6 +88,9 @@ test('the camp chest banks a spare pickaxe and one meal without emptying the onl
         assert.deepEqual(args.pos, chest);
         menuOpen = true;
         return { screenOpened: 'ContainerScreen' };
+      case 'get_inventory':
+        return { slots: [{ slot: 8, id: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250 },
+          { slot: 9, id: 'minecraft:stone_pickaxe', count: 1, maxDamage: 131 }] };
       case 'get_container':
         assert.equal(menuOpen, true);
         return { slots: slots.map(stack => ({ ...stack })), emptyContainerSlots: [2], carried };
@@ -223,4 +226,48 @@ test('missed forage after respawn changes the return plan using fresh safety evi
   };
   assert.equal(await provisionDroppedLoadout(danger, destination, forage), 'packed');
   assert.deepEqual(searches, [{ toward: destination, minimum: 2 }, { minimum: 2 }]);
+});
+
+test('native camp inspection only credits an accessible workbench beside a supported bed', async () => {
+  const { inspectUsableCamp } = await import('./expedition-home.mjs');
+  const camp = { bed: [7, 72, 10] };
+  const station = [8, 72, 10];
+  const atCamp = { ...player, position: { x: 7.5, y: 72, z: 11.5 } };
+  const cells = [
+    { x: 7, y: 72, z: 10, b: 'minecraft:red_bed' },
+    { x: 7, y: 72, z: 9, b: 'minecraft:red_bed' },
+    { x: 7, y: 71, z: 10, b: 'minecraft:stone' },
+    { x: 8, y: 72, z: 10, b: 'minecraft:crafting_table' },
+  ];
+  let reachable = false;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells };
+    if (name === 'look') {
+      assert.deepEqual(args.at, station);
+      return true;
+    }
+    if (name === 'observe') return { ...atCamp,
+      crosshair: reachable ? { pos: station, block: 'minecraft:crafting_table' } : { block: 'minecraft:stone' } };
+    assert.fail(name);
+  };
+  assert.equal((await inspectUsableCamp(action, atCamp, camp)).camp, undefined);
+  reachable = true;
+  const proof = await inspectUsableCamp(action, atCamp, camp);
+  assert.deepEqual(proof.camp, { usable: true, facility: 'workbench', position: station });
+});
+
+test('the wool scout can defer movement to a safe supplies job and then refresh the wool count', async () => {
+  const { gatherWool } = await import('./expedition-home.mjs');
+  let refreshed = false;
+  const action = async name => {
+    if (name === 'get_inventory') return { slots: refreshed ? [{ id: 'minecraft:white_wool', count: 3 }] : [] };
+    if (name === 'observe') return player;
+    assert.fail(name);
+  };
+  const result = await gatherWool(action, null, null, null, null, [], { tendSupplies: async observed => {
+    assert.equal(observed.food, 6);
+    refreshed = true;
+    return true;
+  } });
+  assert.equal(result, 'white');
 });

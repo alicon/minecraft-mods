@@ -30,6 +30,19 @@ export function verifyExpeditionTask(goal, before, after) {
     }
     case 'return-home':
       return { completed: atBed(after), evidence: { position: after.position, bed: after.bed } };
+    case 'regroup-camp': {
+      const { camp, companion } = after;
+      const bedMatches = Array.isArray(before.campBed) && before.campBed.length === 3
+        && before.campBed.every((axis, index) => axis === after.bed?.position?.[index]);
+      const usable = camp?.usable === true && ['shelter', 'workbench'].includes(camp.facility)
+        && Array.isArray(camp.position) && camp.position.length === 3 && camp.position.every(Number.isFinite);
+      const partyArrived = before.companionId && companion?.id === before.companionId
+        && companion.dimension === after.dimension && companion.health > 0
+        && Number.isFinite(companion.distance) && companion.distance <= 6;
+      const completed = Boolean(before.dimension === after.dimension && bedMatches
+        && !atBed({ ...before, bed: after.bed }) && atBed(after) && usable && partyArrived);
+      return { completed, evidence: { position: after.position, bed: after.bed, camp, companion } };
+    }
     case 'prepare-fallback': {
       const { reserve } = after;
       const completed = atBed(after) && reserve?.containerType === 'chest' && reserve?.atCamp === true

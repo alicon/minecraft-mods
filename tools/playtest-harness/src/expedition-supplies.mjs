@@ -1295,6 +1295,7 @@ async function playExpedition(start, stage, continued) {
     checkpoint.camp = await prepareAdoptionCamp(action, craft, descendFromCanopy, {
       ...policy, observedTrail, timberSite: checkpoint.timberSite,
       tendShelter: fleetReview && (player => fleetReview.reviewShelter(action, player, craft)),
+      tendSupplies: fleetReview && (player => fleetReview.reviewAtBoundary(action, player, checkpoint)),
     });
     if (checkpoint.timberSite) {
       const timberTrail = campOutboundTrail(await recentActions(), checkpoint.timberSite);

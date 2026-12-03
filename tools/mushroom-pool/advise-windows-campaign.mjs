@@ -8,7 +8,7 @@ import { askCampaignAdviser } from '../playtest-harness/src/expedition-coach.mjs
 import { replyName, requestName } from '../playtest-harness/src/expedition-adviser-mailbox.mjs';
 
 const idFormat = /^[a-f0-9]{8}$/;
-const safeTasks = new Set(['gather-food', 'prepare-fallback', 'reunite-mushroom', 'continue']);
+const safeTasks = new Set(['gather-food', 'prepare-fallback', 'regroup-camp', 'reunite-mushroom', 'continue']);
 const campaignTasks = new Map([
   ['portal-scout', new Set(['gather-food', 'prepare-bed', 'search-lava', 'search-ruins', 'continue'])],
   ['sealed-shelter', new Set(['light-shelter', 'continue'])],

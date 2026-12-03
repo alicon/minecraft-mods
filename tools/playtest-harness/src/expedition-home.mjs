@@ -25,6 +25,7 @@ const WOODEN_FENCE = /^minecraft:(?!nether_brick_)\w+_fence$/;
 const TOOL_TIERS = ['netherite', 'diamond', 'iron', 'stone', 'wooden'];
 const COBBLESTONE = 'minecraft:cobblestone';
 const FURNACE = 'minecraft:furnace';
+const CHEST = 'minecraft:chest';
 const RAW_IRON = 'minecraft:raw_iron';
 const IRON_INGOT = 'minecraft:iron_ingot';
 export const MAX_IRON_QUARRY_STEPS = 64;
@@ -844,7 +845,8 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
   }
 }
 
-export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = [], tendShelter) {
+export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = [],
+    { tendShelter, tendSupplies } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
   const triedAnimals = new Map();
@@ -878,6 +880,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
 
     const player = await action('observe');
     assert.ok(player?.inWorld && !player.dead && player.health > 4, 'Sheep search ran out of safe health');
+    if (await tendSupplies?.(player)) continue;
     if (player.inWater) {
       await reportScouting?.('In water. Swim up for air and find a dry bank before scouting again.');
       assert.ok(await swimToDryGround(action, player), 'Could not swim to a verified dry bank while looking for sheep');
@@ -1098,7 +1101,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
   throw new Error('Sheep search ended before earning three matching wool blocks');
 }
 
-export async function placeBeside(action, item, { avoidColumns = [], required = true } = {}) {
+export async function placeBeside(action, item, { avoidColumns = [], required = true, placementAllowed } = {}) {
   const table = item === 'minecraft:crafting_table';
   const gravel = item === 'minecraft:gravel';
   await hold(action, item);
@@ -1116,7 +1119,8 @@ export async function placeBeside(action, item, { avoidColumns = [], required = 
     spots.push(...buildingSpotsWithGroundCover(cells, player.position, bed));
   }
   for (const { pos, clear } of spots) {
-    if (avoidColumns.some(([x, , z]) => x === pos[0] && z === pos[2])) continue;
+    if (avoidColumns.some(([x, , z]) => x === pos[0] && z === pos[2])
+        || (placementAllowed && !placementAllowed(pos))) continue;
     for (const cover of clear) await action('break_block', { pos: cover, maxTicks: 25 });
     if (bed) {
       // Bed orientation uses the player's rotation on the server.
@@ -1916,9 +1920,10 @@ export async function packCampChestMeals(action, camp) {
 }
 
 const isReserveTool = stack => /^minecraft:(?:wooden|stone|iron|golden|diamond|netherite)_pickaxe$/.test(stack.id);
+const readyReserveTool = stack => isReserveTool(stack) && durability(stack) >= 5;
 
 export function hasCampFallbackSupplies(inventory) {
-  return inventory.slots.filter(isReserveTool).length >= 2 && expeditionPlayerFoodCount(inventory) >= 3;
+  return inventory.slots.filter(readyReserveTool).length >= 2 && expeditionPlayerFoodCount(inventory) >= 3;
 }
 
 export function canStockCampFallback(player, camp) {
@@ -1927,6 +1932,35 @@ export function canStockCampFallback(player, camp) {
   const [x, y, z] = camp.bed;
   return Math.hypot(player.position.x - x - 0.5, player.position.z - z - 0.5) <= 5
     && Math.abs(player.position.y - y) <= 3;
+}
+
+export async function inspectUsableCamp(action, player, camp) {
+  if (!canStockCampFallback(player, camp)) return {};
+  const area = await action('get_blocks', { center: camp.bed, size: [11, 13, 11], format: 'json' });
+  if (!area?.cells || area.stats?.unloadedChunks) return {};
+  const [x, y, z] = camp.bed;
+  const bedBlock = area.cells.find(cell => cell.x === x && cell.y === y && cell.z === z);
+  const floor = area.cells.find(cell => cell.x === x && cell.y === y - 1 && cell.z === z);
+  if (!/^minecraft:\w+_bed$/.test(bedBlock?.b ?? '')
+      || !hasDrySupport(floor?.b) || !hasPlacedBed(area.cells, camp.bed, bedBlock.b)) return {};
+  const bed = { position: camp.bed, dimension: player.dimension, usable: true };
+  const shelter = shelteredBed(area.cells, camp.bed);
+  if (shelter && (!camp.door || String(camp.door) === String(shelter.door))
+      && Math.hypot(player.position.x - shelter.inside[0] - 0.5, player.position.y - shelter.inside[1],
+        player.position.z - shelter.inside[2] - 0.5) <= 2) {
+    return { bed, camp: { usable: true, facility: 'shelter', position: shelter.inside, door: shelter.door } };
+  }
+  const tables = area.cells.filter(cell => cell.b === 'minecraft:crafting_table'
+    && Math.hypot(cell.x + 0.5 - player.position.x, cell.y + 0.5 - player.position.y - 1.62,
+      cell.z + 0.5 - player.position.z) <= 4.25);
+  for (const table of tables) {
+    const position = [table.x, table.y, table.z];
+    const hit = await aimAtBlock(action, { at: position });
+    if (hit?.block === table.b && String(hit.pos) === String(position)) {
+      return { bed, camp: { usable: true, facility: 'workbench', position } };
+    }
+  }
+  return { bed };
 }
 
 function stockRecord(menu, chest) {
@@ -1957,6 +1991,33 @@ async function leaveSpareFood(action, menu) {
   }
 }
 
+async function placeCampCache(action, camp, survey, atCamp) {
+  const stock = await action('get_inventory');
+  if (!stock?.slots || !hasCampFallbackSupplies(stock)) return;
+  if (!count(stock, CHEST)) {
+    const planks = stock.slots.filter(stack => stack.id.endsWith('_planks'))
+      .reduce((total, stack) => total + stack.count, 0);
+    if (planks < 8) return;
+    const table = survey.cells.find(cell => cell.b === 'minecraft:crafting_table'
+      && atCamp([cell.x, cell.y, cell.z]));
+    if (!table) return;
+    const pos = [table.x, table.y, table.z];
+    const hit = await aimAtBlock(action, { at: pos });
+    if (hit?.block !== table.b || String(hit.pos) !== String(pos)
+        || (await action('interact_block', { pos }))?.screenOpened !== 'CraftingScreen') return;
+    try {
+      if (!(await action('craft', { item: CHEST, count: 1 }))?.success) return;
+    } finally {
+      await action('stop', { closeScreen: true });
+    }
+  }
+  if (!canStockCampFallback(await action('observe'), camp)) return;
+  const pos = await placeBeside(action, CHEST, { required: false, placementAllowed: atCamp });
+  if (!pos) return;
+  const proof = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
+  if (proof?.cells.some(block => block.b === CHEST)) return pos;
+}
+
 export async function stockCampFallback(action, player, camp) {
   if (!canStockCampFallback(player, camp)) return {};
   const survey = await action('get_blocks', { center: camp.bed, size: [11, 9, 11], format: 'json' });
@@ -1966,21 +2027,34 @@ export async function stockCampFallback(action, player, camp) {
     x === bx && y === by && z === bz && /^minecraft:\w+_bed$/.test(b));
   if (!actualBed) return {};
   const bed = { position: camp.bed, dimension: player.dimension, usable: true };
-  for (const { x, y, z, b } of survey.cells) {
-    if (b !== 'minecraft:chest'
-        || Math.hypot(x + 0.5 - player.position.x, y - player.position.y, z + 0.5 - player.position.z) >= 3.8) continue;
-    const chest = [x, y, z];
+  const atCamp = ([x, y, z]) => Math.hypot(x - bx, y - by, z - bz) <= 5;
+  const chests = survey.cells.filter(({ x, y, z, b }) => b === CHEST && atCamp([x, y, z])
+    && Math.hypot(x + 0.5 - player.position.x, y - player.position.y, z + 0.5 - player.position.z) < 3.8)
+    .map(({ x, y, z }) => [x, y, z]);
+  if (!chests.length) {
+    const placed = await placeCampCache(action, camp, survey, atCamp);
+    if (placed) chests.push(placed);
+  }
+  for (const chest of chests) {
     const hit = await aimAtBlock(action, { at: chest });
-    if (hit?.block !== b || String(hit.pos) !== String(chest)
+    if (hit?.block !== CHEST || String(hit.pos) !== String(chest)
         || (await action('interact_block', { pos: chest }))?.screenOpened !== 'ContainerScreen') continue;
     try {
       let menu = await action('get_container');
       const initial = stockRecord(menu, chest);
       if (!initial || menu.carried) return { bed };
-      const tools = menu.slots.filter(stack => stack.section === 'player' && isReserveTool(stack));
-      if (!initial.spareTools && tools.length > 1) {
-        await action('click_slot', { slot: tools.at(-1).slot, action: 'shift' });
-        menu = await action('get_container');
+      if (!initial.spareTools) {
+        const stock = await action('get_inventory');
+        const tools = stock?.slots?.filter(readyReserveTool)
+          .sort((first, second) => durability(first) - durability(second)) ?? [];
+        // Native menu slots report inventory indices but omit item durability.
+        const spare = tools.length > 1 && tools[0];
+        const menuSlot = spare && menu.slots.find(stack => stack.section === 'player'
+          && stack.invSlot === spare.slot && stack.id === spare.id);
+        if (menuSlot) {
+          await action('click_slot', { slot: menuSlot.slot, action: 'shift' });
+          menu = await action('get_container');
+        }
       }
       if (menu?.slots && !initial.foodUnits) await leaveSpareFood(action, menu);
       // The bridge's click result can be client prediction. Read the chest
@@ -2159,8 +2233,9 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
 }
 
 export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
-  { chooseRoute, reportScouting, timberSite, observedTrail, tendShelter } = {}) {
-  const bedding = await gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail, tendShelter);
+  { chooseRoute, reportScouting, timberSite, observedTrail, tendShelter, tendSupplies } = {}) {
+  const bedding = await gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail,
+    { tendShelter, tendSupplies });
   if (typeof bedding !== 'string') {
     return { bed: bedding.bed, door: bedding.door, entrance: bedding.entrance };
   }

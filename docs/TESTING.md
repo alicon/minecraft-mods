@@ -332,8 +332,9 @@ Read both active and completed trials with
 
 The fleet pilot uses policy `fleet-hybrid`. Rules keep input ownership at
 Survival task boundaries. The pilot can verify food acquired or hunger
-restored, and can bank spare supplies in an existing reachable camp
-chest while leaving a working tool and food with the player. It records
+restored. The player can bank spare supplies at camp while carrying a
+working tool and food. At a reachable workbench, the driver can make a
+chest from carried planks when the camp needs storage. It records
 acceptance and outcome under the same decision ID in
 `expedition-review-decisions.jsonl`. During the portal search, a route
 suggestion counts as accepted when the search priority changes. The route
@@ -342,6 +343,9 @@ feeding triggers a regroup with the original dog in the current world.
 At a safe job boundary, the fleet adviser can choose a reunion or feeding.
 The driver uses the checkpoint's dog UUID and observes whether that living
 dog came within reach or accepted a meal. Another nearby dog earns no credit.
+Regrouping requires the matching bed, an observed shelter or reachable
+workbench, and the original dog within reach. The food adviser can act
+between safe wool-scouting steps before the player earns a bed.
 During an early expedition night watch, the adviser can request a torch
 if the player is in a closed shelter with usable supplies. Rules place
 the torch and read back the world block before recording success.

@@ -41,3 +41,21 @@ test('a reunion proves the same living Mushroom came within reach', async () => 
   assert.equal(fed.evidence.reunited, false);
   assert.equal(fed.evidence.fed, true);
 });
+
+test('regrouping proves a usable camp and both original travelers arrived', async () => {
+  const { verifyExpeditionTask } = await import('./expedition-task-evidence.mjs');
+  const before = {
+    dimension: atCamp.dimension, position: { x: 23, y: 72, z: -10 },
+    campBed: atCamp.bed.position, companionId: 'original',
+  };
+  const camp = { usable: true, facility: 'workbench', position: [8, 72, -10] };
+  const companion = { id: 'original', health: 8, distance: 2, dimension: atCamp.dimension };
+  const arrived = { ...atCamp, camp, companion };
+  assert.equal(verifyExpeditionTask('return-home', before, atCamp).completed, true);
+  assert.equal(verifyExpeditionTask('regroup-camp', before, { ...atCamp, companion }).completed, false);
+  assert.equal(verifyExpeditionTask('regroup-camp', before, arrived).completed, true);
+  assert.equal(verifyExpeditionTask('regroup-camp', { ...before, position: atCamp.position }, arrived).completed, false);
+  assert.equal(verifyExpeditionTask('regroup-camp', before, {
+    ...arrived, companion: { ...companion, id: 'replacement' },
+  }).completed, false);
+});

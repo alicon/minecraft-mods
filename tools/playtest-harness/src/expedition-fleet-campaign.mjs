@@ -3,16 +3,18 @@ import { join } from 'node:path';
 import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import { campaignCoach } from './expedition-coach.mjs';
 import { askExpeditionMailbox } from './expedition-adviser-mailbox.mjs';
+import { returnToCampWithCompanion } from './expedition-eye-route.mjs';
 import {
   canStockCampFallback, dogMealCount, eatExpeditionMeal, expeditionPlayerFoodCount, expeditionPlayerMeal,
   feedAdoptedDog, forageExpeditionMeal, hasCampFallbackSupplies, hasShelterLightingSupplies, isBedtime,
-  lightOverworldShelter, regroupExpeditionCompanion, safeToLightShelter, stockCampFallback,
+  inspectUsableCamp, lightOverworldShelter, regroupExpeditionCompanion, safeToLightShelter, stockCampFallback,
 } from './expedition-home.mjs';
 import { verifyExpeditionTask } from './expedition-task-evidence.mjs';
 
 const goals = {
   'gather-food': 'Get the player fed using carried supplies or nearby forage. Measure food acquired or hunger restored.',
-  'prepare-fallback': 'Stock the reachable camp chest with spare tools and food without using the last player supplies.',
+  'regroup-camp': 'Bring the player and original Mushroom to a usable camp with shelter or a reachable workbench.',
+  'prepare-fallback': 'Stock a reachable camp chest with spare tools and food. Craft a chest at the camp if supplies allow.',
   'reunite-mushroom': 'Rejoin the original Mushroom or feed him if hurt. Verify his identity and the outcome in the world.',
   continue: 'Continue the current Survival job.',
 };
@@ -46,6 +48,7 @@ function observation(player, inventory) {
 export async function createFleetCampaign(report, narrate, {
   ask, forage = forageExpeditionMeal, eat = eatExpeditionMeal, stock = stockCampFallback,
   regroup = regroupExpeditionCompanion, feed = feedAdoptedDog, light = lightOverworldShelter,
+  returnToCamp = returnToCampWithCompanion, inspectCamp = inspectUsableCamp,
 } = {}) {
   const coach = await campaignCoach(report, narrate, {
     ask: ask ?? (process.platform === 'win32' ? askExpeditionMailbox : undefined), offeredGoals: goals, reviewLimit: Infinity, recordsName: 'expedition-review-decisions.jsonl', rulesOnlyMarker: 'fleet-rules-only',
@@ -95,18 +98,18 @@ export async function createFleetCampaign(report, narrate, {
       if (coach.ready) await coach.consider({ tick: player.gameTime, scope: 'fleet-jobs', dimension: player.dimension });
       return;
     }
-    const priority = await readFile(join(report, 'campaign-priority.txt'), 'utf8').then(text => text.trim().slice(0, 800))
-      .catch(error => {
-        if (error.code === 'ENOENT') return '';
-        throw error;
-      });
     const forageEligible = canForage(player);
     const cacheId = checkpoint.camp?.bed?.join(',');
     const cachePossible = cacheId && !stockedCamps.has(cacheId) && canStockCampFallback(player, checkpoint.camp);
     const companion = safeOverworldJob(player) && player.health >= 14
       ? await originalCompanion(action, checkpoint.dog, player.dimension) : undefined;
     const rescuePossible = companion && (companion.distance > 5 || companion.health <= 8);
-    if (!coach.ready && !forageEligible && !cachePossible && !rescuePossible) return;
+    const campBed = checkpoint.camp?.bed;
+    const campDistance = campBed ? Math.hypot(player.position.x - campBed[0] - 0.5,
+      player.position.z - campBed[2] - 0.5) : Infinity;
+    const regroupEligible = companion?.distance <= 6 && campDistance > 5 && campDistance <= 32
+      && player.food >= 8 && (player.health < 18 || player.food <= 14 || companion.health <= 8);
+    if (!coach.ready && !forageEligible && !cachePossible && !rescuePossible && !regroupEligible) return;
     const inventory = await action('get_inventory');
     if (!inventory?.slots) return;
     const cacheEligible = cachePossible && hasCampFallbackSupplies(inventory);
@@ -114,15 +117,22 @@ export async function createFleetCampaign(report, narrate, {
     const reasons = {
       ...(rescueEligible && { 'reunite-mushroom': 'the original Mushroom is separated or needs food' }),
       ...(forageEligible && { 'gather-food': 'food is low at a safe Survival task boundary' }),
+      ...(regroupEligible && { 'regroup-camp': 'the player or Mushroom needs a break near a known camp' }),
       ...(cacheEligible && { 'prepare-fallback': 'a reachable camp can hold fallback supplies' }),
     };
     const eligible = Object.keys(reasons);
     const available = Object.fromEntries([...eligible, 'continue'].map(goal => [goal, goals[goal]]));
+    const priority = await readFile(join(report, 'campaign-priority.txt'), 'utf8').then(text => text.trim().slice(0, 800))
+      .catch(error => {
+        if (error.code === 'ENOENT') return '';
+        throw error;
+      });
     const region = [player.position.x, player.position.z].map(axis => Math.floor(axis / 16));
     const evidence = JSON.stringify([checkpoint.phase, player.dimension, eligible, region, priority, lastResult]);
     const review = evidence !== priorEvidence ? reasons[eligible[0]] : undefined;
     if (!coach.shouldConsider(player.gameTime, review)) return;
-    const before = { ...observation(player, inventory), ...(companion && { companionId: checkpoint.dog, companion }) };
+    const before = { ...observation(player, inventory), position: player.position, campBed,
+      ...(companion && { companionId: checkpoint.dog, companion }) };
     const wasReady = coach.ready;
     const choice = await coach.consider({
       ...before, scope: 'fleet-jobs', phase: checkpoint.phase, tick: player.gameTime, review, position: player.position,
@@ -139,6 +149,25 @@ export async function createFleetCampaign(report, narrate, {
       return;
     }
     await coach.accepted(choice, { phase: checkpoint.phase, tick: player.gameTime, ...before });
+    if (choice.goal === 'regroup-camp') {
+      await narrate('Action', 'Bring Mushroom back to camp and check that there is usable shelter or a workbench.');
+      try {
+        await returnToCamp(action, checkpoint.dog, campBed, [], {
+          report: message => narrate('Decision', message, 15_000),
+        });
+      } catch (error) {
+        if (!(error instanceof ExpeditionStall)) throw error;
+      }
+      const arrived = await action('observe');
+      const base = await inspectCamp(action, arrived, checkpoint.camp);
+      const original = base.camp && await originalCompanion(action, checkpoint.dog, arrived.dimension);
+      const confirmed = verifyExpeditionTask(choice.goal, before, {
+        ...base, dimension: arrived?.dimension, position: arrived?.position, companion: original,
+      });
+      lastResult = confirmed.completed ? 'made-progress' : 'no-progress';
+      await coach.outcome(choice, lastResult, { phase: checkpoint.phase, ...confirmed.evidence });
+      return true;
+    }
     if (choice.goal === 'reunite-mushroom') {
       await narrate('Action', 'Regroup with the original Mushroom. Offer food if he is injured and within reach.');
       if (companion.distance > 5) {
@@ -167,7 +196,7 @@ export async function createFleetCampaign(report, narrate, {
       });
       lastResult = confirmation.completed ? 'made-progress' : 'no-progress';
       await coach.outcome(choice, lastResult, { phase: checkpoint.phase, tick: reached?.gameTime, ...confirmation.evidence });
-      return;
+      return true;
     }
     if (choice.goal === 'prepare-fallback') {
       await narrate('Action', 'Check the camp chest and leave spare tools and food if available.');
@@ -180,7 +209,7 @@ export async function createFleetCampaign(report, narrate, {
       lastResult = confirmation.completed ? 'made-progress' : 'no-progress';
       if (confirmation.completed) stockedCamps.add(cacheId);
       await coach.outcome(choice, lastResult, { phase: checkpoint.phase, tick: player.gameTime, ...confirmation.evidence });
-      return;
+      return true;
     }
     await narrate('Action', 'Pause the current job to look for food for the player.');
     let meal = expeditionPlayerMeal(inventory);
@@ -197,11 +226,12 @@ export async function createFleetCampaign(report, narrate, {
     const remaining = await action('get_inventory');
     if (!result?.inWorld || !remaining?.slots) {
       await coach.outcome(choice, 'evidence-unavailable', { phase: checkpoint.phase });
-      return;
+      return true;
     }
     const confirmation = verifyExpeditionTask(choice.goal, before, observation(result, remaining));
     lastResult = confirmation.completed ? 'made-progress' : 'no-progress';
     await coach.outcome(choice, lastResult, { phase: checkpoint.phase, tick: result.gameTime, ...confirmation.evidence });
+    return true;
   }
   return { reviewAtBoundary, reviewShelter, portalCoach: coach };
 }
