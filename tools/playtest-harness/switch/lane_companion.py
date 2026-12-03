@@ -213,7 +213,8 @@ def escort_across_ice(runner, start, sample, check_pause):
         turn_horizontally(runner, turn)
         state = sample(state["tick"])
 
-    for _ in range(18):
+    approach_steps = 18
+    for step in range(approach_steps + 6):
         check_pause()
         position = state["position"]
         if position["y"] < origin["y"] - 1:
@@ -230,6 +231,11 @@ def escort_across_ice(runner, start, sample, check_pause):
             # the inside of the three-block-wide ledge after leaving the pen.
             goal_x = max(goal_x, min(origin["x"] - 4, drop["x"]))
             goal_z = max(goal_z - .85, min(goal_z + .85, drop["z"]))
+        if step == approach_steps:
+            # Slow controller pulses can leave the player just short of a safe drop.
+            if not (tracking and drop["x"] == goal_x and drop["z"] == goal_z
+                    and 1.75 < separation(position, drop) <= 3):
+                break
         lateral = goal_z - position["z"]
         remaining = goal_x - position["x"]
         if abs(turn) > 7:
@@ -319,6 +325,40 @@ def verify_stay(runner, start, sample, check_pause):
     raise AssertionError("Mushroom stood after the cue but did not follow the owner.")
 
 
+def bring_rescue_supplies_home(runner, origin, sample, check_pause):
+    recovered = runner.report["arrival"]
+    # Stay on the observed center line of the same ledge. The variation seed
+    # sets the delivery spot on the wide part of the camp approach.
+    target_x = origin["position"]["x"] + (origin["seed"] % 3) * .4
+
+    def assert_return_safe(state):
+        if not state["supplies"]:
+            raise AssertionError("The player lost the recovered supplies on the return.")
+        if (state["dogHealth"] < recovered["dogHealth"]
+                or state["dogPosition"]["y"] < origin["position"]["y"] - 1):
+            raise AssertionError("The original Mushroom was hurt or fell while returning to camp.")
+
+    def sample_return(after):
+        state = sample(after)
+        assert_return_safe(state)
+        return state
+
+    state = walk(runner, recovered, target_x, origin["position"], sample_return, check_pause)
+    if abs(state["position"]["x"] - recovered["position"]["x"]) < 3:
+        raise Blocked("The controller did not travel from the supply ledge back to camp.")
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        check_pause()
+        assert_return_safe(state)
+        dog_x = state["dogPosition"]["x"]
+        if abs(dog_x - target_x) < 3 and abs(dog_x - recovered["dogPosition"]["x"]) >= 2:
+            runner.report["rescue_return"] = state
+            gameplay_receipt(runner, "original-mushroom-and-supplies-back-at-camp", runner.gameplay_screen())
+            return "The Switch player fed Mushroom, recovered the supplies, and brought both the supplies and the original dog back to camp."
+        state = sample_return(state["tick"])
+    raise AssertionError("The original Mushroom did not follow the recovered supplies back to camp.")
+
+
 def verify_companion(runner, check_pause):
     case = runner.args.companion_case
     runner.args.lan = dict(runner.args.lan, ready_marker="MUSHROOM_SWITCH_COMPANION_READY " + case)
@@ -359,6 +399,9 @@ def verify_companion(runner, check_pause):
                 if case == "rescue":
                     runner.report["qa_check"] = "companion-rescue.original-dog-reaches-supplies"
                     result = escort_across_ice(runner, after, sample, check_pause)
+                    if getattr(runner.args, "rescue_roundtrip", False) is True:
+                        runner.report["qa_check"] = "companion-rescue.original-dog-and-supplies-return-to-camp"
+                        result = bring_rescue_supplies_home(runner, start, sample, check_pause)
                 else:
                     result = f"Mushroom healed from {start['dogHealth']} to {after['dogHealth']} HP after eating one piece of beef."
             else:

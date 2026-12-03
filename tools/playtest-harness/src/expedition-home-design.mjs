@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -225,33 +225,50 @@ export async function finishExpeditionHome(action, site, brief, { design = askHo
     position: final.position, dimension: final.dimension, tick: final.gameTime, health: final.health };
 }
 
-/** Called by the managed controller while it owns the only native input lease. */
-export async function managedHomeDesign(report, narrate) {
+const blockPosition = value => Array.isArray(value) && value.length === 3 && value.every(Number.isSafeInteger);
+
+/** The existing runner remains the sole owner of native input while servicing a design request. */
+export async function expeditionHomeDesignRequests(report, action) {
   if (process.platform === 'win32' || process.env.MUSHROOM_EXPEDITION_HOME_DESIGN === '0') return;
-  const path = join(report, 'home-design-receipt.json');
-  const brief = 'Make a welcoming Survival field camp for the player and Mushroom. Keep the bed, workbench and the way out usable.';
-  let prior = await readFile(path, 'utf8').then(JSON.parse).catch(() => null);
-  return async (action, pose, camp) => {
-    if (!camp?.door || !camp.entrance || !safe(pose) || !withinReach(pose, camp.door, 3.5)) return;
+  const path = join(report, 'home-design-request.json');
+  const receipt = join(report, 'home-design-receipt.json');
+  let nextPoll = 0;
+  let prior = await readFile(receipt, 'utf8').then(JSON.parse).catch(() => null);
+  return async (pose, camp) => {
+    if (!safe(pose) || Date.now() < nextPoll) return false;
+    nextPoll = Date.now() + 20_000;
+    const requested = await readFile(path, 'utf8').then(JSON.parse).catch(() => null);
+    const request = requested ?? (blockPosition(camp?.door) && blockPosition(camp?.entrance) ? {
+      id: 'camp-' + key(camp.door), door: camp.door,
+      inside: camp.door.map((coordinate, axis) => 2 * coordinate - camp.entrance[axis]),
+      brief: 'Make a welcoming Survival field camp for the player and Mushroom. Keep the bed, workbench and exit usable.',
+    } : null);
+    if (!request || typeof request.id !== 'string' || !request.id || typeof request.brief !== 'string'
+        || !blockPosition(request.door) || !blockPosition(request.inside) || !withinReach(pose, request.door, 3.5)) {
+      return false;
+    }
+
     const stock = await action('get_inventory');
-    if (!Array.isArray(stock?.slots)) return;
-    const inside = camp.door.map((coordinate, axis) => 2 * coordinate - camp.entrance[axis]);
-    const materialKey = JSON.stringify([camp.door, stock.slots.filter(({ id }) =>
-      [timber, glazing, light, roof, flower, banner].some(filter => filter.test(id)))
-      .map(({ id, count }) => [id, count]).sort()]);
-    if (prior?.materialKey === materialKey && (!prior.retryAt || prior.retryAt > Date.now())) return;
+    const materialKey = JSON.stringify(stock.slots.filter(({ id }) => [timber, glazing, light, roof, flower, banner, shell, earth]
+      .some(filter => filter.test(id))).map(({ id, count }) => [id, count]).sort());
+    if (prior?.id === request.id && (prior.finished || prior.materialKey === materialKey && !prior.retryAt)) return false;
+    if (prior?.id === request.id && prior.retryAt > Date.now()) return false;
+    const started = new Date().toISOString();
     let result;
     try {
-      result = await finishExpeditionHome(action, { door: camp.door, inside }, brief);
+      result = await finishExpeditionHome(action, { door: request.door, inside: request.inside }, request.brief);
     } catch (error) {
       result = { status: 'design attempt failed', reason: error.message.slice(0, 220), retryAt: Date.now() + 120_000 };
     }
-    prior = { materialKey, ...result };
-    await writeFile(path + '.next', JSON.stringify(prior, null, 2), { mode: 0o600 });
-    await rename(path + '.next', path);
+    prior = { id: request.id, materialKey, started, ...result };
+    await writeFile(receipt + '.next', JSON.stringify(prior, null, 2));
+    await rename(receipt + '.next', receipt);
     if (result.placed?.length) {
+      const clean = value => value.replace(/[\p{Cc}\p{Cf}§]/gu, ' ').replace(/\s+/g, ' ').trim();
       const names = [...new Set(result.placed.map(block => block.category))].join(', ');
-      await narrate('Design', `${result.plan.name}. Installed ${names}.`);
+      await appendFile(join(report, 'playtest.log'), `[${new Date().toISOString()}] Design | ${clean(result.plan.name)}. Installed ${names}.
+`);
     }
+    return Boolean(result.placed?.length);
   };
 }

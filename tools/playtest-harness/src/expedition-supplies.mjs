@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { managedHomeDesign } from './expedition-home-design.mjs';
+import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
@@ -979,7 +979,7 @@ async function playExpedition(start, stage, continued, takeover) {
   const policy = await expeditionPolicy(policyMode, coachingFile, narrate);
   const fleetReview = full && policyMode === 'fleet-hybrid'
     ? await createFleetCampaign(dirname(statusFile), narrate) : null;
-  const designHome = fleetReview ? await managedHomeDesign(dirname(statusFile), narrate) : null;
+  const designHome = fleetReview ? await expeditionHomeDesignRequests(dirname(statusFile), action) : null;
   const handoffMarker = join(dirname(statusFile), 'campaign-stall-handoff.json');
   let lastHandoff;
   let nextHandoffCheck = 0;
@@ -1014,9 +1014,7 @@ async function playExpedition(start, stage, continued, takeover) {
   const reviewFleetJob = async () => {
     if (!fleetReview) return;
     if (await reviewFleetBoundary(await action('observe'))) return;
-    if (designHome && checkpoint.camp?.door) {
-      await designHome(action, await action('observe'), checkpoint.camp);
-    }
+    if (designHome) await designHome(await action('observe'), checkpoint.camp);
   };
   policy.reportScouting = message => narrate('Scouting', message, 20_000);
   if (live) policy.waitForCoaching = waitForCoaching;

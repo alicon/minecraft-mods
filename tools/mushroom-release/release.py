@@ -192,6 +192,61 @@ def promote_web(candidate, work, qa_home, production_path):
     journal.unlink()
 
 
+def pool_config(qa_home):
+    return qa_home / 'dads-beast/pool-config.json'
+
+
+def java_lane(target):
+    return target.removesuffix('-java')
+
+
+def check_native_java(candidate, report):
+    revision = (report / 'source-build.txt').read_text().splitlines()
+    if revision != [f"Revision {candidate['revision']}"]:
+        raise RuntimeError('The native report must come from the exact clean staged commit.')
+    game = (report / 'game.log').read_text(errors='replace')
+    play = (report / 'playtest.log').read_text(errors='replace')
+    if ('policy fleet-hybrid' not in play or 'World loading finished' not in game
+            or not any('] Result | ' in line or '] Action | Crafted ' in line for line in play.splitlines())):
+        raise RuntimeError('The canary needs native world load, a Fleet Hybrid run and observed Survival progress.')
+    return {'run': report.name, 'verified_at': timestamp()}
+
+
+def promote_mac_java(candidate, work, qa_home, production_path, report):
+    archive = work / candidate['artifact']
+    if sha(archive) != candidate['sha256']:
+        raise RuntimeError('The native package changed after staging.')
+    evidence = check_native_java(candidate, report)
+    config = pool_config(qa_home)
+    with lock(config.with_name('pool-supervisor.lock')):
+        state = load(config)
+        lanes = state.setdefault('fleet_campaign_rollout', {})
+        previous = lanes.get('mac')
+        if previous != candidate['before_pin']:
+            raise RuntimeError('The Mac Java pin changed since staging. Restage against the current configuration.')
+        live_archive = qa_home / 'mac-runtime' / archive.name
+        if live_archive.exists() and sha(live_archive) != candidate['sha256']:
+            raise RuntimeError('A different archive already uses the candidate name.')
+        if not live_archive.exists():
+            atomic(live_archive, archive.read_bytes())
+        pin = {'enabled': previous.get('enabled', True) if previous else True,
+               'revision': candidate['revision'][:8]}
+        lanes['mac'] = pin
+        save(work / 'mac-pin-before.json', previous)
+        save(config, state)
+        try:
+            save(production_path, {'revision': candidate['revision'], 'at': timestamp(),
+                                   'candidate': candidate['id'], 'previous_pin': previous,
+                                   'pin': pin, 'native': evidence})
+        except BaseException:
+            if previous is None:
+                lanes.pop('mac')
+            else:
+                lanes['mac'] = previous
+            save(config, state)
+            raise
+
+
 def stage_candidate(candidate, work, qa_home, production):
     revision = candidate['revision']
     base = production.get('revision')
@@ -218,6 +273,9 @@ def stage_candidate(candidate, work, qa_home, production):
             stage_web(web, work, qa_home, log)
         candidate['status'] = 'staged'
     else:
+        lane = java_lane(candidate['target'])
+        config = load(pool_config(qa_home), {})
+        candidate['before_pin'] = config.get('fleet_campaign_rollout', {}).get(lane)
         candidate['status'] = 'awaiting-native-canary'
 
 
@@ -229,6 +287,12 @@ def submit(args, queue):
         work.mkdir(exist_ok=True)
         path = work / 'release.json'
         if not path.exists():
+            active = next((row for row in read_queue(queue)
+                           if row['target'] == args.target and row['issue'] == args.issue
+                           and row['status'] not in {'live', 'canceled'}), None)
+            if active:
+                raise RuntimeError(f"{active['owner']} owns {active['id']} for this issue and target. "
+                                   "Coordinate the handoff or cancel the superseded candidate.")
             save(path, {'id': candidate_id, 'revision': revision, 'target': args.target, 'owner': args.owner,
                         'issue': args.issue, 'submitted_at': timestamp(), 'status': 'queued'})
     print(candidate_id)
@@ -272,6 +336,9 @@ def main():
     commands.add_parser('status')
     commands.add_parser('stage-next')
     commands.add_parser('recover-web')
+    mac = commands.add_parser('promote-mac-java')
+    mac.add_argument('candidate')
+    mac.add_argument('--native-report', type=Path, required=True)
     for action in ('stage', 'promote-web', 'cancel'):
         commands.add_parser(action).add_argument('candidate')
     args = parser.parse_args()
@@ -318,13 +385,16 @@ def main():
                 candidate['status'] = 'staging-failed'
                 save(path, candidate)
                 raise
-        elif candidate['target'] == 'web' and candidate['status'] == 'staged':
+        elif args.action == 'promote-mac-java' and candidate['target'] == 'mac-java' and candidate['status'] == 'awaiting-native-canary':
+            promote_mac_java(candidate, work, args.qa_home, production, args.native_report)
+            candidate['status'] = 'live'
+        elif args.action == 'promote-web' and candidate['target'] == 'web' and candidate['status'] == 'staged':
             if production.with_suffix('.pending').exists():
                 parser.error('Recover the interrupted web promotion first.')
             promote_web(candidate, work, args.qa_home, production)
             candidate['status'] = 'live'
         else:
-            parser.error('Only a staged web release can use promote-web.')
+            parser.error('Choose the promotion command for this staged target.')
         candidate['updated_at'] = timestamp()
         save(path, candidate)
         print(f"{candidate['id']} {candidate['status']}")

@@ -183,6 +183,18 @@ def inspect(report, now, providers):
     }
 
 
+def same_episode(prior, packet, now):
+    start = prior.get('opened_at')
+    latest = prior.get('latest')
+    position = latest.get('position') if isinstance(latest, dict) else None
+    return (prior.get('status') == 'escalated' and isinstance(start, int) and now - WINDOW <= start <= now
+            and isinstance(position, list) and len(position) == 3
+            and all(type(axis) in (int, float) and math.isfinite(axis) for axis in position)
+            and latest.get('dimension') == packet['latest']['dimension']
+            and (prior.get('failed_objective') or prior.get('objective')) == packet['failed_objective']
+            and math.dist(position, packet['latest']['position']) <= MAX_SPREAD)
+
+
 def observe_campaigns(home, roots, now):
     providers = read_packet(home / 'meta-supervisor/providers.json')
     queue = home / 'strategy-research/campaign-stalls'
@@ -201,13 +213,7 @@ def observe_campaigns(home, roots, now):
                 continue
             legacy = queue / (report.name + '.json')
             existing = [read_packet(path) for path in [legacy, *queue.glob(report.name + '--*.json')]]
-            latest = packet['latest']
-            duplicate = next((prior for prior in existing
-                              if prior.get('status') == 'escalated'
-                              and prior.get('latest', {}).get('dimension') == latest['dimension']
-                              and (prior.get('failed_objective') or prior.get('objective')) == packet['failed_objective']
-                              and math.dist(prior['latest']['position'], latest['position']) <= MAX_SPREAD
-                              and now - prior['opened_at'] <= WINDOW), None)
+            duplicate = next((prior for prior in existing if same_episode(prior, packet, now)), None)
             if duplicate:
                 packet = duplicate
             else:

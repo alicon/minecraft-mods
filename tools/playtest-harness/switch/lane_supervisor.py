@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 import fcntl
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -26,6 +27,7 @@ from switch_rig import Capture, Controller, rig_lock
 SCENARIOS = {"local": verify_local, "causeway": verify_causeway, "companion": verify_companion,
              "retail-pair": verify_retail_pair}
 REGRESSION_PRIORITY_DELAY = 300
+FIXED_PASS_LIMIT = 5
 
 
 class OperatorHold(Blocked):
@@ -47,6 +49,26 @@ def read_json(path):
     return {}
 
 
+@lru_cache(maxsize=1)
+def harness_digest():
+    checkout = Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    for name in ("lane_supervisor.py", "lane_lan.py", "lane_companion.py", "lane_scenarios.py"):
+        digest.update((checkout / name).read_bytes())
+    return digest.hexdigest()
+
+
+def case_build(scenario):
+    return f"{harness_digest()}:{scenario.get('lan', {}).get('addon_sha256', '')}"
+
+
+def passed_enough(scenario, outcomes):
+    if scenario.get("rescue_roundtrip") or scenario.get("kind") not in ("causeway", "companion"):
+        return False
+    saved = outcomes.get(scenario["id"], {})
+    return saved.get("pass_build") == case_build(scenario) and saved.get("build_passes", 0) >= FIXED_PASS_LIMIT
+
+
 def reviewed_fixture_changed(scenario, outcome):
     previous = outcome.get("tested_catalog_sha256")
     return previous is not None and previous != scenario_digest(scenario)
@@ -59,12 +81,13 @@ def scenario_ready(scenario, outcome, now):
 def select_scenario(scenarios, state, now):
     start = state.get("next", 0) % len(scenarios)
     outcomes = state.get("outcomes", {})
+    has_generator = any(case.get("rescue_roundtrip") for case in scenarios)
     eligible = []
     for offset in range(len(scenarios)):
         index = (start + offset) % len(scenarios)
         scenario = scenarios[index]
         saved = outcomes.get(scenario["id"], {})
-        if scenario_ready(scenario, saved, now):
+        if scenario_ready(scenario, saved, now) and not (has_generator and passed_enough(scenario, outcomes)):
             eligible.append((index, scenario))
     for candidate in eligible:
         scenario = candidate[1]
@@ -117,11 +140,14 @@ def advance(state, index, scenario, report, now):
     # eligible later, with a bounded delay after consecutive problems.
     retry_at = now + (min(900, 30 * (2 ** min(failures - 1, 5))) if failures
                       else scenario.get("min_interval_seconds", 0))
+    build = case_build(scenario)
+    passes = old.get("build_passes", 0) if old.get("pass_build") == build else 0
     outcomes[scenario["id"]] = {
         "run": report["run"], "status": report["status"], "reason": report["reason"],
         "failures": failures, "retry_at": retry_at,
         "last_pass": now if report["status"] == "passed" else old.get("last_pass", 0),
         "tested_catalog_sha256": catalog,
+        "pass_build": build, "build_passes": passes + int(report["status"] == "passed"),
     }
     state["next"] = index + 1
     return state
@@ -129,13 +155,22 @@ def advance(state, index, scenario, report, now):
 
 @contextmanager
 def issue_timeout(seconds):
+    restarted = False
+
     def expired(_signal, _frame):
-        raise Blocked(f"The scenario reached its {seconds}-second deadline")
+        phase = "replacement LAN attempt" if restarted else "scenario"
+        raise Blocked(f"The {phase} reached its {seconds}-second deadline")
+
+    def restart_once():
+        nonlocal restarted
+        if not restarted:
+            restarted = True
+            signal.alarm(seconds)
 
     old = signal.signal(signal.SIGALRM, expired)
     signal.alarm(seconds)
     try:
-        yield
+        yield restart_once
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, old)
@@ -189,7 +224,8 @@ def run_case(config, scenario, runtime, directory, dispatch=None):
                 assert_idle(runner)
             check_pause()
             before_scenario = False
-            with issue_timeout(scenario.get("timeout_seconds", 180)):
+            with issue_timeout(scenario.get("timeout_seconds", 180)) as restart_once:
+                runner.args.restart_lan_attempt_deadline = restart_once
                 report["reason"] = SCENARIOS[scenario["kind"]](runner, check_pause)
                 report["status"] = "passed"
     except (Exception, KeyboardInterrupt) as error:
@@ -278,7 +314,10 @@ def mission_dispatch(config, runtime, state, now, make_run, local_only):
         return None, None, None
     # A fixture with old or missing native proof needs time even during a
     # continuous stream of companion checks.
-    ready = [case["id"] for case in cases if scenario_ready(case, outcomes.get(case["id"], {}), now)]
+    has_generator = any(case.get("rescue_roundtrip") for case in cases)
+    ready = [case["id"] for case in cases if case["id"] in eligible
+             and scenario_ready(case, outcomes.get(case["id"], {}), now)
+             and not (has_generator and passed_enough(case, outcomes))]
     if ready:
         def changed(name):
             previous = outcomes.get(name, {}).get("tested_catalog_sha256")
@@ -373,6 +412,9 @@ def tick(config, runtime):
             scenario = cases[scenario_id][1]
             seed = scenario.get("first_seed")
             previous = state.get("outcomes", {}).get(scenario_id, {})
+            if scenario.get("rescue_roundtrip"):
+                seed = int.from_bytes(hashlib.sha256(run_id.encode()).digest()[:8], "big") % 1_000_000_000
+                return f"{run_id}-s{seed}"
             if (scenario.get("kind") == "companion" and previous.get("status") not in {"passed", "failed"}
                     and type(seed) is int and 0 <= seed < 1_000_000_000):
                 run_id += f"-s{seed}"
