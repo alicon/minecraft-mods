@@ -23,6 +23,16 @@ class RetailPairTests(unittest.TestCase):
         self.assertFalse(matches_retail_world('Mushroom QA 2200359748', title))
         self.assertFalse(matches_retail_world('Mushroom Lead 2200359743', title))
 
+    def test_scrolling_windows_worlds_can_hide_create_world_without_losing_identity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            host = RetailHost(directory, directory, {}, lambda: None)
+            host.title = 'Mushroom QA 2200359743'
+            screen = 'Norlds (36)\nPlay\nRealms\nServers\nSurvival\nMushroom QA 2200359743'
+            self.assertTrue(host.worlds_listing(screen))
+            self.assertFalse(host.worlds_listing(screen.replace('2200359743', '2200359744')))
+            self.assertFalse(host.worlds_listing(screen.replace('Servers', 'Settings')))
+
     def test_windows_storage_errors_block_before_lan_discovery(self):
         worlds = 'Worlds (34)\nSurvival\nMushroom QA 2200359743\nCreate new world'
         check_storage(worlds)
@@ -45,6 +55,26 @@ class RetailPairTests(unittest.TestCase):
             self.assertIsNone(host.finish())
             host.key.assert_has_calls([call('escape', cleanup=True), call('escape', cleanup=True),
                                        call('up', cleanup=True), call('enter', cleanup=True)])
+
+    def test_windows_cleanup_reuses_an_undelivered_sequence_without_repeating_input(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            host = RetailHost(directory, directory, {}, lambda: None)
+            host.owned = True
+            host.title = 'Mushroom QA 2200359743'
+            host.sequence = 17
+            host.unconfirmed_stream_command = True
+            host.capture = Mock(return_value=('World list', []))
+            host.wait = Mock(return_value=('Do you want to exit Minecraft?', []))
+            host.key = Mock()
+            host.command = Mock(return_value={'saved_at': 'fixture timestamp'})
+            host.remote = Mock(side_effect=['undelivered', 'closed'])
+            self.assertIsNone(host.finish())
+            self.assertEqual(host.sequence, 16)
+            host.capture.assert_called_once_with(cleanup=True)
+            host.key.assert_has_calls([call('escape', cleanup=True), call('up', cleanup=True),
+                                       call('enter', cleanup=True)])
+            self.assertFalse(host.unconfirmed_stream_command)
 
     def test_focus_must_be_the_world_advertised_by_the_expected_host(self):
         title = 'Mushroom QA 2200359743'

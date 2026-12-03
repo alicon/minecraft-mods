@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
+import time
 import uuid
 
 
@@ -50,7 +52,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Directory = Join-Path $env:USERPROFILE 'MushroomQA\retail-bedrock\RUN_ID'
 if (!(Test-Path -LiteralPath (Join-Path $Directory 'request.json'))) { throw 'Unknown retail run.' }
-while ($null -ne ($Line = [Console]::In.ReadLine())) {
+$Line = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('REQUEST_JSON'))
     $Id = 0
     try {
         $Command = ConvertFrom-Json -InputObject $Line
@@ -77,11 +79,47 @@ while ($null -ne ($Line = [Console]::In.ReadLine())) {
         $Failure = @{ id=$Id; status='blocked'; reason=$_.Exception.Message } | ConvertTo-Json -Compress
         [Console]::Out.WriteLine($Failure)
     }
-    [Console]::Out.Flush()
-}
 '''.replace('RUN_ID', run_id)
-    encoded = base64.b64encode(script.encode('utf-16le')).decode()
-    os.execv(args[0], [*args, 'powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded])
+    # Use separate SSH channels. Windows OpenSSH can stop relaying stdin after
+    # the first response on a long-running PowerShell session.
+    with tempfile.TemporaryDirectory(prefix='mushroom-retail-', dir='/tmp') as directory:
+        control = [*args[:-1], '-S', str(Path(directory) / 'ssh')]
+        target = args[-1]
+        master = subprocess.Popen([*control, '-M', '-N', target], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL)
+        try:
+            deadline = time.monotonic() + 7
+            while True:
+                check = subprocess.run([*control, '-O', 'check', target], stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+                if check.returncode == 0:
+                    break
+                if master.poll() is not None or time.monotonic() >= deadline:
+                    raise SystemExit('The Windows QA connection did not become ready.')
+                time.sleep(.1)
+            for line in sys.stdin:
+                request = base64.b64encode(line.strip().encode()).decode()
+                source = script.replace('REQUEST_JSON', request)
+                encoded = base64.b64encode(source.encode('utf-16le')).decode()
+                try:
+                    result = subprocess.run(
+                        [*control, target, 'powershell.exe', '-NoProfile', '-NonInteractive',
+                         '-EncodedCommand', encoded],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, check=True, timeout=10,
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    raise SystemExit('The Windows QA command channel did not return a receipt.')
+                sys.stdout.buffer.write(result.stdout)
+                sys.stdout.buffer.flush()
+        finally:
+            if master.poll() is None:
+                master.terminate()
+                try:
+                    master.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    master.kill()
+                    master.wait()
+    sys.exit(0)
 if options.upload_feeding:
     archive = options.upload_feeding.resolve()
     match = re.fullmatch(r'expedition-[0-9a-f]{40}-([0-9a-f]{64})\.zip', archive.name)

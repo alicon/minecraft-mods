@@ -63,6 +63,7 @@ class RetailHost:
         self.screens = directory / 'windows'
         self.screens.mkdir(exist_ok=True)
         self.control_stream = None
+        self.unconfirmed_stream_command = False
 
     def remote(self, script, timeout=30):
         helper = self.home / 'dads-beast' / 'windows-qa-ssh.py'
@@ -143,7 +144,10 @@ if (Test-Path -LiteralPath $State) { Get-Content -Raw -LiteralPath $State }
         self.sequence += 1
         payload = json.dumps(dict(details, id=self.sequence, action=action, frame=self.frame)).encode()
         if self.control_stream:
+            self.unconfirmed_stream_command = True
             receipt = self.stream_command(payload)
+            if receipt.get('id') == self.sequence and receipt.get('status') == 'ok':
+                self.unconfirmed_stream_command = False
         else:
             receipt = self.one_shot_command(action, encode(payload))
         if receipt.get('id') != self.sequence or receipt.get('status') != 'ok':
@@ -177,7 +181,7 @@ if (Test-Path -LiteralPath $State) { Get-Content -Raw -LiteralPath $State }
         except OSError as error:
             raise Blocked('The Windows native control stream closed.') from error
         response = bytearray()
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 12
         while len(response) < 4 * 1024 * 1024:
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not select.select([stream.stdout], [], [], remaining)[0]:
@@ -192,6 +196,25 @@ if (Test-Path -LiteralPath $State) { Get-Content -Raw -LiteralPath $State }
                 except ValueError as error:
                     raise Blocked('The Windows native control stream returned an invalid receipt.') from error
         raise Blocked('The Windows native control stream did not return a bounded receipt.')
+
+    def reconcile_stream_command(self):
+        state = self.remote(rf"""
+$Command = Join-Path $Directory 'command-{self.sequence}.json'
+$Response = Join-Path $Directory 'response-{self.sequence}.json'
+if (!(Test-Path -LiteralPath $Command)) {{ 'undelivered'; return }}
+$Until = [DateTime]::UtcNow.AddSeconds(8)
+while (!(Test-Path -LiteralPath $Response) -and [DateTime]::UtcNow -lt $Until) {{
+    Start-Sleep -Milliseconds 100
+}}
+if (Test-Path -LiteralPath $Response) {{ 'acknowledged' }} else {{ 'pending' }}
+""", timeout=12)
+        if state == 'undelivered':
+            # Cleanup will capture the current screen at the missing sequence.
+            # It never repeats the original input.
+            self.sequence -= 1
+        elif state != 'acknowledged':
+            raise Blocked('Windows has an unacknowledged native command. The worker will relinquish its lease.')
+        self.unconfirmed_stream_command = False
 
     def one_shot_command(self, action, message):
         response = self.remote(rf"""
@@ -316,8 +339,14 @@ while ([DateTime]::UtcNow -lt $Until) {{
         raise Blocked('The native Windows menu did not focus the exact disposable world.')
 
     def worlds_listing(self, screen):
-        return contains(screen, 'Create new world') and any(
-            matches_retail_world(line, self.title) for line in screen.splitlines())
+        lines = screen.splitlines()
+        if not any(matches_retail_world(line, self.title) for line in lines):
+            return False
+        if contains(screen, 'Create new world'):
+            return True
+        # Scrolling the world grid hides Create new world while leaving its tabs visible.
+        heading = any(re.fullmatch(r'[wn]orlds \d+', control_text(line)) for line in lines)
+        return heading and all(contains(screen, tab) for tab in ('Realms', 'Servers'))
 
     def advertise(self):
         address = IPv4Address(self.config['host_lan_address'])
@@ -369,6 +398,8 @@ ConvertTo-Json -InputObject $Ports -Compress
     def finish(self):
         if not self.owned:
             return None
+        if self.unconfirmed_stream_command:
+            self.reconcile_stream_command()
         saved_world = False
         screen, targets = self.capture(cleanup=True)
         if contains(screen, 'Out of storage space') and contains(screen, 'Close'):
