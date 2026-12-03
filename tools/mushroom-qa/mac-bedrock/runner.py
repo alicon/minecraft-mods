@@ -333,9 +333,17 @@ class Session:
 
     def exercise(self):
         self.connect()
-        frame = self.frame()
-        if not (self.in_fixture() or worlds_menu(frame) or exact_label(frame, "Play")):
-            raise Blocked("Waiting for the local Worlds list or title menu to be available.")
+
+        def ready_for_reset():
+            worlds = self.attached()
+            if worlds - {self.world}:
+                raise OtherWorldOpen("A different local world is open. Waiting for the player to leave it.")
+            if worlds:
+                return True
+            frame = self.frame()
+            return worlds_menu(frame) or exact_label(frame, "Play")
+
+        self.waits_for(ready_for_reset, "Waiting for the local Worlds list or title menu to be available.", seconds=40)
         if self.in_fixture():
             self.save()
         if self.attached():
