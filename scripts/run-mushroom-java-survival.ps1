@@ -134,8 +134,10 @@ try {
         Set-Content -Encoding ascii (Join-Path $run 'controller-exit-code') $controllerExit
         if ($controllerExit -ne 0 -and (Get-Content -Raw $status) -eq 'ready' -and (Get-Content -Raw $ownerFile) -eq $owner) {
             $pending = Join-Path $run 'controller-failed'
+            $backup = Join-Path $run 'controller-status-before-failure'
             [IO.File]::WriteAllText($pending, 'failed')
-            [IO.File]::Replace($pending, $status, $null)
+            [IO.File]::Replace($pending, $status, $backup)
+            Remove-Item -LiteralPath $backup
         }
     } elseif (!$client.HasExited) {
         throw "The native client did not become ready within twelve minutes. See $run"
@@ -153,6 +155,7 @@ try {
 }
 
 $runtime = Join-Path $root 'mods\mushroom-the-yorkie\build\run\clientGameTest'
+$nativeStatus = if (Test-Path -LiteralPath $status) { Get-Content -LiteralPath $status -Raw }
 $screens = @(Get-ChildItem -LiteralPath (Join-Path $runtime 'screenshots') -Filter '*expedition-survival-*' -File -ErrorAction SilentlyContinue |
     Where-Object { $_.LastWriteTimeUtc -gt $start.LastWriteTimeUtc })
 if ($screens.Count) {
@@ -164,22 +167,23 @@ if ($assisted) {
         throw "The native client did not confirm a closed assisted save. See $run"
     }
     Add-Content -Encoding UTF8 (Join-Path $run 'playtest.log') "[$([DateTime]::UtcNow.ToString('o'))] Archive | Preserved the closed Survival save in saved-world."
-} elseif ($clientExit -ne 0 -or $controllerExit -ne 0) {
+} elseif ($nativeStatus -and ($nativeStatus -ne 'finished' -or $clientExit -ne 0 -or $controllerExit -ne 0)) {
     $save = Join-Path $runtime 'saves\Codex Expedition Survival'
     $level = Join-Path $save 'level.dat'
-    if ((Test-Path -LiteralPath $status) -and (Test-Path -LiteralPath $level)) {
+    if (Test-Path -LiteralPath $level) {
         $pending = Join-Path $run 'saved-world.pending'
-        Copy-Item -LiteralPath $save -Destination $pending -Recurse
+        & robocopy.exe $save $pending /E /XJ /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "The closed Survival save could not be copied (robocopy code $LASTEXITCODE). See $run" }
         if ((Get-FileHash -LiteralPath $level).Hash -ne (Get-FileHash -LiteralPath (Join-Path $pending 'level.dat')).Hash) {
             throw "The closed Survival archive did not verify. See $run"
         }
-        Move-Item -LiteralPath $pending -Destination (Join-Path $run 'saved-world')
+        [IO.Directory]::Move($pending, (Join-Path $run 'saved-world'))
         Add-Content -Encoding UTF8 (Join-Path $run 'playtest.log') "[$([DateTime]::UtcNow.ToString('o'))] Archive | Preserved the closed Survival save in saved-world."
     }
 }
 if ($clientExit -ne 0) { exit $clientExit }
 if ($controllerExit -ne 0) { exit $controllerExit }
-if (!(Test-Path -LiteralPath $status) -or (Get-Content -Raw $status) -ne 'finished') {
+if ($nativeStatus -ne 'finished') {
     throw "The native client exited before finishing the expedition. See $run"
 }
 Add-Content -Encoding UTF8 (Join-Path $run 'playtest.log') "[$([DateTime]::UtcNow.ToString('o'))] Verification | The native game test passed."
