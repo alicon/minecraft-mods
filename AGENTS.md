@@ -30,6 +30,15 @@ handoffs. Search for a matching open issue before creating one. Maintain one
 owning issue for the current task; link separate reproducible gameplay bugs.
 Do not use company Jira for this personal project.
 
+## Mushroom Multiverse releases
+
+Identify the owning issue and integrating thread before changing a shared lane.
+Develop in an isolated worktree and submit a clean, pushed revision through
+[the Multiverse release queue](docs/MULTIVERSE_RELEASES.md). Stage and promote
+that revision through the Mac release coordinator. Record the candidate and
+native receipts on the issue so parallel threads can continue from the same
+source and current production pin.
+
 Checkpoint at meaningful milestones, before a handoff or ending a work session,
 and **before context compaction whenever advance notice permits**. Compaction
 may happen without an opportunity to act, so do not rely on that timing alone.
