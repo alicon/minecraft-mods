@@ -33,6 +33,8 @@ class RetailPairTests(unittest.TestCase):
         title = 'Mushroom QA 2200359743'
         self.assertTrue(matches_retail_world('Mushroon QA 2200359743', title))
         self.assertTrue(matches_retail_world('Mushroom OR 2200359743', title))
+        self.assertTrue(matches_retail_world('Mushroom ON 2200359743', title))
+        self.assertFalse(matches_retail_world('Mushroom ON 2200359748', title))
         self.assertFalse(matches_retail_world('Mushroom QA 2200359748', title))
         self.assertFalse(matches_retail_world('Mushroom Lead 2200359743', title))
 

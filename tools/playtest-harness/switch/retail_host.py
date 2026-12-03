@@ -33,7 +33,7 @@ def control_text(value):
 def matches_retail_world(text, title):
     # The run number remains exact when OCR confuses the small QA lettering.
     parts = control_text(text).split()
-    return (len(parts) == 3 and near(parts[0], 'mushroom') and parts[1] in {'qa', 'oa', 'or', 'da'}
+    return (len(parts) == 3 and near(parts[0], 'mushroom') and parts[1] in {'qa', 'oa', 'or', 'da', 'on'}
             and parts[2] == title.rsplit(' ', 1)[1])
 
 
