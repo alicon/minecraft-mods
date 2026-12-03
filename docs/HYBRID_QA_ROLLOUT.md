@@ -25,6 +25,10 @@ Both pairs used build `7a2faff5` and seed `-1221501434961450257`. The restored p
 
 Hybrid had the shorter median between walks in both samples. Observation latency and tail delays varied, and the runs produced different numbers of eligible movement samples. The restored Hybrid trace records Luna continuing the scout and Terra suggesting food. That request expired without reaching a safe task boundary.
 
+## Night-watch canary
+
+On Mac build `b4b5d8e5`, restored run `expedition-survival.YZF5pu` expired a food request when it reached no safe action window. The same controller requested a new scouting plan during the wait. It accepted Terra decision `77fe7ba5` and verified native departures from the shelter toward the next search area. The trace is at `feature-evidence/issue185/bedrock-dedicated-controls-18ec62dd/mac-native-night-replan.YZF5pu.json`. A usable portal frame is the remaining witness for that route.
+
 ## Same-save recovery and opt-out
 
 Native Mac run `expedition-survival.G8LZQt` recorded an ordinary owner death followed by Respawn in the same world. The controller continued with recovery provisioning. A later run reopened that recovery save and tried a different route. These receipts cover the recovery path separately from the matched timing trials.
