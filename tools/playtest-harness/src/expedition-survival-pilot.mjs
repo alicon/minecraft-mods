@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { appendFile, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { askExpeditionMailbox } from './expedition-adviser-mailbox.mjs';
 import { assistedAction } from './expedition-assisted-controller.mjs';
-import { createExpeditionAvatar } from './expedition-avatar.mjs';
+import { avatarDialogue } from './expedition-avatar.mjs';
+import { askCampaignAdviser } from './expedition-coach.mjs';
 import { replayPilotHomes } from './expedition-pilot-homes.mjs';
 import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
 import { quarryLandingIsClear } from './expedition-navigation.mjs';
@@ -33,6 +35,11 @@ if (process.env.MUSHROOM_PILOT_CASE === 'avatar') {
     if (error.code !== 'ENOENT') throw error;
   });
   const avatar = await createExpeditionAvatar(report, narrate, { voice: process.env.MUSHROOM_PILOT_AVATAR_VOICE });
+  if (!avatar) {
+    await writeFile(join(report, 'avatar-native-probe.json'), JSON.stringify({ enabled: false }) + '\n');
+    await setTimeout(10_000);
+    process.exit(0);
+  }
   const player = await input('observe');
   const dialogue = await avatar(input, player, { phase: 'stone', dog: restored.dog },
     prior ? 'Reopened the saved world and found my repaired path still intact.' : 'Back in familiar terrain and ready to explore.');
@@ -175,3 +182,22 @@ await narrate('Result', 'Rules crafted a replacement pickaxe after the superviso
 await dialogue?.settled;
 await setTimeout(8_000);
 process.exit(0);
+
+/** Exercise the managed avatar character without dispatching a gameplay objective in a disposable replay. */
+async function createExpeditionAvatar(report, narrate, { voice } = {}) {
+  const avatar = await avatarDialogue(report, narrate, undefined, voice);
+  if (!avatar) return;
+  return async function comment(action, player, checkpoint, moment) {
+    const view = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 8 });
+    const originalMushroom = view?.entities?.find(dog =>
+      dog.uuid === checkpoint.dog && dog.health > 0 && dog.distance <= 6)?.uuid;
+    const context = avatar.context(player.gameTime, originalMushroom);
+    if (!context.avatarVoice) return;
+    const settled = askCampaignAdviser(report, randomUUID().slice(0, 8), {
+      ...context, dimension: player.dimension, health: player.health, food: player.food, phase: checkpoint.phase, moment,
+    }, { continue: 'Give a short avatar line for the managed debug replay. The current Survival job continues.' },
+    { captureView: false }).then(reply => avatar.speak(player.gameTime, reply.say,
+      { originalMushroom, provider: reply.provider }));
+    return { settled };
+  };
+}

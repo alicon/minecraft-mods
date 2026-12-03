@@ -74,10 +74,12 @@ async function screenshot(report, name) {
 /** Replay the model-designed finishing work using only native Survival actions. */
 export async function replayPilotHomes(action, report, stage, narrate) {
   const results = [];
-  for (const [wood, wall, outlook] of [
+  const sites = [
     ['oak', 'cobblestone', 'an open rear garden over grass'],
     ['spruce', 'terracotta', 'an open front outlook over sand and a rear windbreak'],
-  ]) {
+  ];
+  for (const [wood, wall, outlook] of sites) {
+    if (process.env.MUSHROOM_PILOT_HOME_SITE && process.env.MUSHROOM_PILOT_HOME_SITE !== wood) continue;
     const door = await stage(wood + '-house');
     const site = { door, inside: offset(door, 0, 0, 1), entrance: offset(door, 0, 0, -1) };
     const stand = offset(door, 0, 0, 2);
@@ -112,9 +114,10 @@ export async function replayPilotHomes(action, report, stage, narrate) {
     assert.equal(Math.sign(window[2] - stand[2]), wood === 'oak' ? 1 : -1);
     await narrate('Design', design.plan.name + '. Verified the floor, torch and glazed view.');
     await action('look', { at: window });
-    await screenshot(report, '186-' + wood + '-home');
+    await screenshot(report, '86-' + wood + '-home');
     assert.ok(await leaveShelter(action, site) && await settleOnDryStep(action, site.entrance), 'Walk through the intact exit');
     results.push({ wood, wall, site, window, floor: design.features.floor, light: design.features.lights });
   }
+  assert.ok(results.length, 'Pick a known pilot site');
   await writeFile(join(report, 'home-design-native.json'), JSON.stringify(results, null, 2) + '\n');
 }

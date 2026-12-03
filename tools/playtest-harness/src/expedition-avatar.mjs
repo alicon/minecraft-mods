@@ -1,7 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { askCampaignAdviser } from './expedition-coach.mjs';
 
 export const avatarVoices = {
   surveyor: 'A patient, dry surveyor who notices materials and footing and understates mishaps.',
@@ -54,24 +53,5 @@ export async function avatarDialogue(report, narrate, enabled = process.env.MUSH
       await narrate('Avatar', line);
       return true;
     },
-  };
-}
-
-/** Exercise the managed avatar character without dispatching a gameplay objective in a disposable replay. */
-export async function createExpeditionAvatar(report, narrate, { voice } = {}) {
-  const avatar = await avatarDialogue(report, narrate, undefined, voice);
-  if (!avatar) return;
-  return async function comment(action, player, checkpoint, moment) {
-    const view = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 8 });
-    const originalMushroom = view?.entities?.find(dog =>
-      dog.uuid === checkpoint.dog && dog.health > 0 && dog.distance <= 6)?.uuid;
-    const context = avatar.context(player.gameTime, originalMushroom);
-    if (!context.avatarVoice) return;
-    const settled = askCampaignAdviser(report, randomUUID().slice(0, 8), {
-      ...context, dimension: player.dimension, health: player.health, food: player.food, phase: checkpoint.phase, moment,
-    }, { continue: 'Give a short avatar line for the managed debug replay. The current Survival job continues.' },
-    { captureView: false }).then(reply => avatar.speak(player.gameTime, reply.say,
-      { originalMushroom, provider: reply.provider }));
-    return { settled };
   };
 }
