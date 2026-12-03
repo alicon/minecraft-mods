@@ -116,7 +116,7 @@ async function run(report, configPath) {
   const owner = await readFile(ownerPath, 'utf8');
   assert.ok(owner.length);
   const launch = await readFile(join(report, 'campaign-launch'), 'utf8');
-  assert.match(launch, /^mode=(assisted|fresh|restore)\n/m);
+  assert.match(launch, /^mode=(assisted|fresh|restore)\r?\n/m);
   const active = async () => ['ready', 'held'].includes((await readFile(join(report, 'status'), 'utf8')).trim())
     && await readFile(ownerPath, 'utf8') === owner;
   const send = await connect(configPath, join(report, 'game.log'));

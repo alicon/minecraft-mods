@@ -589,7 +589,7 @@ command. A read-only call reports the trigger and whether the player reached
 cover. A `stop` cancels the guard. Run the assisted client with
 `MUSHROOM_EXPEDITION_SPECTATE=1` to service live screenshot requests every tick.
 
-The Mac Java Survival launcher shows Rules decisions, adviser summaries,
+The Java Survival launchers show Rules decisions, adviser summaries,
 and watchdog outcomes in Minecraft chat by default for disposable campaigns.
 Press T to review the campaign ID and recent messages. The relay reads the
 same run reports as the harness and sends a short update at most every six

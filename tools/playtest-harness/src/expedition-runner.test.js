@@ -254,7 +254,7 @@ test('the Windows launcher preserves child exit codes and the closed failed worl
   skip: process.platform !== 'win32',
   timeout: 20_000,
 }, async () => {
-  const root = await mkdtemp(join(tmpdir(), 'expedition-windows-launcher-'));
+  const root = await mkdtemp(join(tmpdir(), 'expedition windows launcher '));
   try {
     const scripts = join(root, 'scripts');
     const launcher = join(scripts, 'run-mushroom-java-survival.ps1');
@@ -278,8 +278,22 @@ test('the Windows launcher preserves child exit codes and the closed failed worl
       '  process.exitCode = 9;',
       '}, 50);',
     ].join('\n'));
-    await writeFile(join(harness, 'expedition-supplies.mjs'), [
+    await writeFile(join(harness, 'expedition-chat-debug.mjs'), [
       "import { writeFile } from 'node:fs/promises';",
+      "import { join } from 'node:path';",
+      "if (process.argv.length !== 3) process.exit(5);",
+      "await writeFile(join(process.argv[2], 'debug-started'), 'ok');",
+    ].join('\n'));
+    await writeFile(join(harness, 'expedition-supplies.mjs'), [
+      "import { access, writeFile } from 'node:fs/promises';",
+      "import { dirname, join } from 'node:path';",
+      "import { setTimeout } from 'node:timers/promises';",
+      "const debug = join(dirname(process.env.MUSHROOM_EXPEDITION_STATUS), 'debug-started');",
+      "for (let attempt = 0; attempt < 40; attempt++) {",
+      "  if (await access(debug).then(() => true, () => false)) break;",
+      "  await setTimeout(50);",
+      "}",
+      "await access(debug);",
       "await writeFile(process.env.MUSHROOM_EXPEDITION_STATUS, 'failed');",
       'process.exitCode = 7;',
     ].join('\n'));
@@ -287,12 +301,15 @@ test('the Windows launcher preserves child exit codes and the closed failed worl
     await assert.rejects(run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned',
       '-File', launcher, '-BridgeJar', join(root, 'bridge.jar')], {
       cwd: root,
-      env: { ...process.env, MUSHROOM_EXPEDITION_NODE: process.execPath, MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
+      env: { ...process.env, MUSHROOM_EXPEDITION_NODE: process.execPath, MUSHROOM_EXPEDITION_CHECKPOINTS: '0',
+        MUSHROOM_EXPEDITION_CHAT_DEBUG: '' },
     }), error => {
       assert.equal(error.code, 9, error.stderr);
       report = error.stdout.trim().replace(/^Report: /, '');
       return true;
     });
+    assert.equal(await readFile(join(report, 'debug-started'), 'utf8'), 'ok');
+    assert.match(await readFile(join(report, 'campaign-launch'), 'utf8'), /^mode=fresh\r?$/m);
     assert.equal((await readFile(join(report, 'controller-exit-code'), 'utf8')).trim(), '7');
     assert.equal(await readFile(join(report, 'saved-world/level.dat'), 'utf8'), 'failed world');
   } finally {

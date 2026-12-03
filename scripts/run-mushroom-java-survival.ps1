@@ -49,6 +49,9 @@ $start = New-Item -ItemType File (Join-Path $run 'start')
 Set-Content -Encoding ascii (Join-Path $run 'source-build.txt') "Revision $env:MUSHROOM_EXPEDITION_REVISION, $env:COMPUTERNAME, Windows native client"
 $env:MUSHROOM_EXPEDITION_STATUS = Join-Path $run 'status'
 $feedingInit = ''
+$campaignMode = if ($assisted) { 'assisted' } elseif ($env:MUSHROOM_EXPEDITION_RESTORE_MANIFEST) { 'restore' } elseif (
+    $env:MUSHROOM_EXPEDITION_STAGE -in @('feeding', 'scouted-trail')
+) { 'staged' } else { 'fresh' }
 if ($assisted) {
     Set-Content -Encoding ascii (Join-Path $run 'campaign-launch') @('mode=assisted', 'stage=assisted')
 } elseif ($env:MUSHROOM_EXPEDITION_STAGE -eq 'feeding') {
@@ -70,16 +73,16 @@ if ($assisted) {
         $fixtureDigest = (Get-FileHash -LiteralPath (Join-Path $root $fixturePath) -Algorithm SHA256).Hash.ToLowerInvariant()
         Set-Content -Encoding ascii (Join-Path $run 'feeding-fixture-build') "$revision $fixtureDigest"
     }
-} elseif ($checkpoints) {
-    $mode = if ($env:MUSHROOM_EXPEDITION_RESTORE_MANIFEST) { 'restore' } else { 'fresh' }
+} else {
     $drill = if ($env:MUSHROOM_EXPEDITION_RECOVERY_DRILL) { $env:MUSHROOM_EXPEDITION_RECOVERY_DRILL } else { $env:MUSHROOM_EXPEDITION_CHECKPOINT_DRILL }
     Set-Content -Encoding ascii (Join-Path $run 'campaign-launch') @(
-        "mode=$mode", "stage=$env:MUSHROOM_EXPEDITION_STAGE", "reason=$env:MUSHROOM_EXPEDITION_RECOVERY_REASON", "drill=$drill"
+        "mode=$campaignMode", "stage=$env:MUSHROOM_EXPEDITION_STAGE", "reason=$env:MUSHROOM_EXPEDITION_RECOVERY_REASON", "drill=$drill"
     )
 }
 
 $client = $null
 $controller = $null
+$chatRelay = $null
 $owner = "windows-$PID"
 $ownerFile = Join-Path $run 'controller-owner'
 $env:MUSHROOM_EXPEDITION_CONTROLLER_OWNER = $owner
@@ -100,6 +103,17 @@ try {
     }
     $controllerExit = 0
     if (Test-Path -LiteralPath $status) {
+        if ($campaignMode -ne 'staged' -and (!$env:MUSHROOM_EXPEDITION_CHAT_DEBUG -or $env:MUSHROOM_EXPEDITION_CHAT_DEBUG -eq '1')) {
+            try {
+                $chatRelay = Start-Process $node -ArgumentList 'tools/playtest-harness/src/expedition-chat-debug.mjs', ('"{0}"' -f $run) `
+                    -WorkingDirectory $root -NoNewWindow -PassThru `
+                    -RedirectStandardOutput (Join-Path $run 'chat-debug.log') `
+                    -RedirectStandardError (Join-Path $run 'chat-debug-stderr.log')
+                $null = $chatRelay.Handle
+            } catch {
+                Write-Warning "Could not start the expedition debug chat relay. See $run"
+            }
+        }
         $env:OPENROUTER_API_KEY = $key
         try {
             if ($assisted -or $env:MUSHROOM_EXPEDITION_LIVE -eq '1' -or $env:MUSHROOM_EXPEDITION_RECOVER_OWNER -eq '1') {
@@ -131,7 +145,7 @@ try {
     if ($null -eq $clientExit) { $clientExit = 1 }
     Set-Content -Encoding ascii (Join-Path $run 'client-exit-code') $clientExit
 } finally {
-    foreach ($child in @($controller, $client)) {
+    foreach ($child in @($chatRelay, $controller, $client)) {
         if ($child -and !$child.HasExited) {
             & taskkill.exe /PID $child.Id /T /F 2>&1 | Out-Null
         }
