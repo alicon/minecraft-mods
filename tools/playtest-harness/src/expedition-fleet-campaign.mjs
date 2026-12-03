@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ExpeditionStall } from './expedition-checkpoint.mjs';
+import { avatarDialogue } from './expedition-avatar.mjs';
 import { campaignCoach } from './expedition-coach.mjs';
 import { askExpeditionMailbox } from './expedition-adviser-mailbox.mjs';
 import { returnToCampWithCompanion } from './expedition-eye-route.mjs';
@@ -49,10 +50,12 @@ export async function createFleetCampaign(report, narrate, {
   ask, forage = forageExpeditionMeal, eat = eatExpeditionMeal, stock = stockCampFallback,
   regroup = regroupExpeditionCompanion, feed = feedAdoptedDog, light = lightOverworldShelter,
   returnToCamp = returnToCampWithCompanion, inspectCamp = inspectUsableCamp,
+  avatarChat = process.env.MUSHROOM_EXPEDITION_AVATAR_CHAT !== '0',
 } = {}) {
   const coach = await campaignCoach(report, narrate, {
     ask: ask ?? (process.platform === 'win32' ? askExpeditionMailbox : undefined), offeredGoals: goals, reviewLimit: Infinity, recordsName: 'expedition-review-decisions.jsonl', rulesOnlyMarker: 'fleet-rules-only',
   });
+  const avatar = await avatarDialogue(report, narrate, avatarChat);
   let priorEvidence;
   let lastResult;
   const stockedCamps = new Set();
@@ -78,8 +81,10 @@ export async function createFleetCampaign(report, narrate, {
       continue: goals.continue,
     };
     const choice = await coach.consider({ ...reportScope, position, review: canLight ? review : undefined,
-      clock: player.timeOfDay, health: player.health, food: player.food }, available);
+      clock: player.timeOfDay, health: player.health, food: player.food,
+      ...avatar?.context(player.gameTime, false) }, available);
     if (!choice) return;
+    await avatar?.speak(player.gameTime, choice.say);
     if (choice.goal === 'continue') {
       inspectedShelters.add(tile);
       await coach.outcome(choice, 'continued', { position });
@@ -137,9 +142,11 @@ export async function createFleetCampaign(report, narrate, {
     const choice = await coach.consider({
       ...before, scope: 'fleet-jobs', phase: checkpoint.phase, tick: player.gameTime, review, position: player.position,
       health: player.health, companionId: checkpoint.dog, timeOfDay: player.timeOfDay, operatorPriority: priority,
+      ...avatar?.context(player.gameTime, companion?.distance <= 8),
     }, available);
     if (!wasReady) priorEvidence = evidence;
     if (!choice) return;
+    await avatar?.speak(player.gameTime, choice.say);
     if (choice.goal === 'continue') {
       await coach.outcome(choice, 'continued', { phase: checkpoint.phase, ...before });
       return;

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { cleanAvatarLine } from './expedition-avatar.mjs';
 
 const execute = promisify(execFile);
 const adapter = fileURLToPath(new URL('../../mushroom-qa/providers.py', import.meta.url));
@@ -20,15 +21,16 @@ export const portalScoutGoals = {
 
 const emit = (action, fields) => console.log(JSON.stringify({ at: new Date().toISOString(), action, ...fields }));
 
-export function parseCampaignAdvice(answer, offeredGoals = portalScoutGoals, activeResearchId) {
+export function parseCampaignAdvice(answer, offeredGoals = portalScoutGoals, activeResearchId, { avatarVoice = false } = {}) {
   const result = JSON.parse(answer);
   if (!result || Array.isArray(result) || !Object.hasOwn(offeredGoals, result.goal)
       || typeof result.reason !== 'string' || !result.reason.trim() || result.reason.length > 220
-      || Object.keys(result).some(key => key !== 'goal' && key !== 'reason' && key !== 'researchId')
+      || Object.keys(result).some(key => key !== 'goal' && key !== 'reason' && key !== 'researchId' && !(avatarVoice && key === 'say'))
       || ('researchId' in result && (!Number.isSafeInteger(result.researchId) || result.researchId !== activeResearchId))) {
     throw new Error('Invalid campaign advice');
   }
-  return { goal: result.goal, reason: result.reason.replace(/\s+/g, ' ').trim(),
+  const say = avatarVoice && cleanAvatarLine(result.say);
+  return { goal: result.goal, ...(say && { say }), reason: result.reason.replace(/\s+/g, ' ').trim(),
     ...(result.researchId === undefined ? {} : { researchId: result.researchId }) };
 }
 
@@ -90,6 +92,7 @@ export async function askCampaignAdviser(report, id, observation, offeredGoals =
     + 'Answer with exactly one JSON object with goal and reason, at most 220 characters for reason. '
     + (failedResearch ? 'This strategy did not advance its objective in the last measured attempt. Change the tactic and omit researchId. '
       : research ? `If the chosen immediate goal applies the supplied strategy, include researchId ${research.id}. Otherwise omit researchId. Consider earlier attempts and avoid repeating the same failed tactic unchanged. ` : '')
+    + (observation.avatarVoice ? 'Optionally include say, an original in-character remark of up to 160 characters. Use the supplied personality and observed situation. Address Mushroom only when mushroomNearby is true. Keep it family-friendly and omit a repeated line. ' : '')
     + (operatorPriority ? `The run operator's current priority is ${JSON.stringify(operatorPriority)}. Use it to rank the offered goals. ` : '')
     + `Allowed goals: ${JSON.stringify(offeredGoals)}\nObserved evidence: ${JSON.stringify(context)}`;
   const args = [adapter, 'campaign-vision', '--timeout', '20', '--json'];
@@ -101,7 +104,8 @@ export async function askCampaignAdviser(report, id, observation, offeredGoals =
   child.child.stdin.end(prompt);
   const { stdout } = await child;
   const { provider, answer, usage } = JSON.parse(stdout);
-  return { ...parseCampaignAdvice(answer, offeredGoals, failedResearch ? undefined : research?.id), provider, image: Boolean(image), usage,
+  return { ...parseCampaignAdvice(answer, offeredGoals, failedResearch ? undefined : research?.id,
+    { avatarVoice: Boolean(observation.avatarVoice) }), provider, image: Boolean(image), usage,
     elapsedMs: Math.round(performance.now() - started) };
 }
 

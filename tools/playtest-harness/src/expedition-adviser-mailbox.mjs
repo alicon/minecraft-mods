@@ -19,7 +19,8 @@ export async function askExpeditionMailbox(report, id, observation, goals, { tim
       throw error;
     });
     if (answered?.id === id) {
-      const choice = parseCampaignAdvice(JSON.stringify(answered.choice), goals);
+      const choice = parseCampaignAdvice(JSON.stringify(answered.choice), goals, observation.strategyResearch?.id,
+        { avatarVoice: Boolean(observation.avatarVoice) });
       return { ...choice, provider: typeof answered.provider === 'string' ? answered.provider : 'fleet-mailbox' };
     }
     await setTimeout(interval);

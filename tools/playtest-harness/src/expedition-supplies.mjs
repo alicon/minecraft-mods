@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { managedHomeDesign } from './expedition-home-design.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
@@ -964,8 +965,13 @@ async function playExpedition(start, stage, continued) {
   const policy = await expeditionPolicy(policyMode, coachingFile, narrate);
   const fleetReview = full && policyMode === 'fleet-hybrid'
     ? await createFleetCampaign(dirname(statusFile), narrate) : null;
+  const designHome = fleetReview ? await managedHomeDesign(dirname(statusFile), narrate) : null;
   const reviewFleetJob = async () => {
-    if (fleetReview) await fleetReview.reviewAtBoundary(action, await action('observe'), checkpoint);
+    if (!fleetReview) return;
+    await fleetReview.reviewAtBoundary(action, await action('observe'), checkpoint);
+    if (designHome && checkpoint.camp?.door) {
+      await designHome(action, await action('observe'), checkpoint.camp);
+    }
   };
   policy.reportScouting = message => narrate('Scouting', message, 20_000);
   if (live) policy.waitForCoaching = waitForCoaching;

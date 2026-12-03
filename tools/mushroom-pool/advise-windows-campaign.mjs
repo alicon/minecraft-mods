@@ -106,7 +106,7 @@ $reply = if (Test-Path -LiteralPath $replyFile) { Get-Content -LiteralPath $repl
       }
       if (advice && Date.now() < request.expiresAt) {
         const packet = Buffer.from(JSON.stringify({
-          id: request.id, provider: advice.provider, choice: { goal: advice.goal, reason: advice.reason },
+          id: request.id, provider: advice.provider, choice: { goal: advice.goal, reason: advice.reason, ...(advice.say && { say: advice.say }) },
         })).toString('base64');
         const owner = Buffer.from(file.owner).toString('base64');
         const receipt = await powershell(ssh, guard + `
