@@ -356,6 +356,12 @@ export async function prepareNetherPortal(action, craft, camp, {
       : route === advice.goal ? 'route-target-verified' : 'different-route-verified', evidence);
   };
 
+  const expireFieldAdvice = async player => {
+    if (!activeAdvice || player.gameTime - activeAdvice.selectedTick < 1_200) return;
+    await portalCoach.outcome(activeAdvice, 'no-safe-task-boundary', { from: feet(player), tick: player.gameTime });
+    activeAdvice = undefined;
+  };
+
   const considerScoutAdvice = async (player, dog, review, attempt, { waitingForDaylight = false } = {}) => {
     if (activeAdvice || routeAdvice || !portalCoach?.shouldConsider(player.gameTime, review)
         || !player.onGround || player.inWater || player.onFire || player.health < 14
@@ -436,10 +442,7 @@ export async function prepareNetherPortal(action, craft, camp, {
       await onScoutReplan({ from: feet(current), tick: current.gameTime, strategy, explorationSector });
       continue;
     }
-    if (activeAdvice && player.gameTime - activeAdvice.selectedTick >= 1_200) {
-      await portalCoach.outcome(activeAdvice, 'no-safe-task-boundary', { from: here, tick: player.gameTime });
-      activeAdvice = undefined;
-    }
+    await expireFieldAdvice(player);
     const lastScoutStart = scoutStart;
     scoutStart = undefined;
     const underArrows = player.threats?.some(threat => threat.distance <= 14 && ARCHER.test(threat.type));
@@ -639,6 +642,8 @@ export async function prepareNetherPortal(action, craft, camp, {
             if (portalCoach?.ready || !seen || seen.health < 9 || seen.recentlyHurt || seen.distance > 12
                 || Math.abs(seen.pos[1] - current.position.y) > 4) return true;
             if (!portalCoach || (portalCoach.isEnabled && !await portalCoach.isEnabled())) return false;
+            await expireFieldAdvice(current);
+            if (routeAdvice && current.gameTime - routeAdvice.startedTick >= 1_200) await finishRoute(null, null, current);
             return considerScoutAdvice(current, seen, 'time lost waiting on the Overworld route', attempt,
               { waitingForDaylight: true });
           },

@@ -433,8 +433,12 @@ test('a scout waiting out the night can request and act on fresh advice', async 
   const site = portalCells('x').map(cell => ({ ...cell, y: cell.y + 64 }));
   const events = [];
   const portalCoach = {
-    shouldConsider: (_tick, trigger) => trigger === 'time lost waiting on the Overworld route',
+    shouldConsider: () => true,
     consider: async observation => {
+      if (observation.review === 'portal scout departure') {
+        events.push('bed-selected');
+        return { id: 'bed-before-night', goal: 'prepare-bed' };
+      }
       assert.equal(observation.daylightWaits, 1);
       assert.equal(observation.clock, 14_500);
       events.push('requested');
@@ -443,8 +447,12 @@ test('a scout waiting out the night can request and act on fresh advice', async 
     accepted: async () => { events.push('accepted'); },
     outcome: async (_choice, result) => { events.push(result); },
   };
+  let waits = 0;
   const action = async name => {
-    if (name === 'observe') return player;
+    if (name === 'observe') {
+      if (events.includes('bed-selected') && ++waits === 1) player.gameTime += 1_250;
+      return { ...player };
+    }
     if (name === 'get_entities') return { entities: [{ uuid: 'original', pos: [1, 64, 4], distance: 1, health: 16 }] };
     if (name === 'get_inventory') return { slots: [
       { id: 'minecraft:flint_and_steel', count: 1 }, { id: 'minecraft:beef', count: 4 },
@@ -457,7 +465,7 @@ test('a scout waiting out the night can request and act on fresh advice', async 
   const route = await prepareNetherPortal(action, () => assert.fail('Already carrying ignition'), undefined, {
     companionUuid: 'original', portalCoach, preferNaturalCasting: true,
   });
-  assert.deepEqual(events, ['requested', 'accepted', 'route-target-verified']);
+  assert.deepEqual(events, ['bed-selected', 'no-safe-task-boundary', 'requested', 'accepted', 'route-target-verified']);
   assert.equal(route.lighter, 'minecraft:flint_and_steel');
 });
 
