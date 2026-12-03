@@ -365,6 +365,16 @@ continue while the Mac adviser reads the expiring task request through the
 existing QA SSH connection. It returns an allowed task to the same report
 and controller owner. Windows does not need the Mac provider credentials.
 
+After a lane passes its native comparison, record the qualified build in
+`fleet_campaign_rollout` in the pool config. Set the lane's `enabled` flag
+and `revision` to the exact Mac archive revision or the full Windows
+revision. Windows also needs the verified archive `sha256` and the
+advice broker. The default applies to new regular Survival campaigns on
+that build. Disabling a lane or moving to an unqualified build selects
+Rules. Explicit comparison runs and staged fixture policies retain
+their own settings.
+
+
 A disposable Bedrock Survival server can record the same food outcome from
 the Switch Survival probe. Pass two distinct `--account` values to
 `scripts/prepare-switch-survival.py` to admit two independently controlled

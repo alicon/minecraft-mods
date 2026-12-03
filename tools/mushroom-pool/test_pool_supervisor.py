@@ -97,6 +97,32 @@ class PoolSupervisorTest(unittest.TestCase):
                     self.assertIsNone(call.kwargs["promoted_cp"])
                     self.assertEqual(call.kwargs["comparison_archive"], archive)
 
+    def test_fleet_default_is_per_lane_and_requires_the_qualified_revision(self):
+        mac_revision, windows_revision = "abcdef12", "b" * 40
+        mac_rollout = {"enabled": True, "revision": mac_revision}
+        windows_rollout = {"enabled": True, "revision": windows_revision, "sha256": "c" * 64}
+        settings = {"fleet_campaign_rollout": {"mac": mac_rollout, "windows": windows_rollout}}
+        with tempfile.TemporaryDirectory() as directory:
+            broker = Path(directory) / "advise.mjs"
+            with patch.object(pool, "fleet_broker_path", return_value=broker):
+                self.assertEqual(pool.fleet_campaign_defaults(settings, mac_revision, windows_revision[:8]),
+                                 ({"revision": mac_revision}, {}))
+                broker.touch()
+                mac, windows = pool.fleet_campaign_defaults(settings, mac_revision, windows_revision[:8])
+                self.assertEqual(mac, {"revision": mac_revision})
+                self.assertEqual(windows, {"revision": windows_revision, "sha256": "c" * 64})
+                self.assertEqual(pool.fleet_campaign_defaults(settings, "fedcba98", "a" * 8), ({}, {}))
+                windows_rollout["enabled"] = False
+                self.assertEqual(pool.fleet_campaign_defaults(settings, mac_revision, windows_revision[:8]), (mac, {}))
+        with patch.object(pool, "spawn_mac_client") as spawn_mac, patch.object(pool, "spawn_windows_client") as spawn_win:
+            pool.spawn_pool_campaign("mac", mac_revision, 29500, "-1", mac)
+            pool.spawn_pool_campaign("windows", windows_revision[:8], 29200, "-1", windows)
+            pool.spawn_pool_campaign("windows", windows_revision[:8], 29201, "-2")
+            spawn_mac.assert_called_once_with(mac_revision, "fleet-hybrid", 29500, "-1")
+            spawn_win.assert_any_call(windows_revision, "fleet-hybrid", 29200, "-1",
+                                      fleet_snapshot="c" * 64, fleet_default=True)
+            spawn_win.assert_any_call(windows_revision[:8], "rules", 29201, "-2")
+
     def test_windows_fleet_canary_dispatches_a_pinned_snapshot_once(self):
         ledger = {}
         request = {"revision": "a" * 40, "sha256": "b" * 64, "seed": "-123"}

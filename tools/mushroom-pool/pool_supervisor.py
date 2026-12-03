@@ -1080,7 +1080,8 @@ def make_seed(tag):
 
 
 def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
-                         *, shared_zones=(), feeding_snapshot=None, managed_feeding=False, side_quests=None, fleet_snapshot=None):
+                         *, shared_zones=(), feeding_snapshot=None, managed_feeding=False, side_quests=None,
+                         fleet_snapshot=None, fleet_default=False):
     LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     mode_tag = f"ratchet-{promoted_cp['milestone']}" if promoted_cp else "fresh"
     archive = f"expedition-{revision}.zip"
@@ -1103,7 +1104,8 @@ def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt
     if side_quests:
         mode_tag = "side-quest"
     if fleet_snapshot:
-        mode_tag = "fleet-canary"
+        if not fleet_default:
+            mode_tag = "fleet-canary"
         archive = f"native-canaries\\expedition-{revision}-{fleet_snapshot}.zip"
         launcher = "$p = Join-Path $work 'tools\\mushroom-pool\\run-native-qa.ps1'"
         snapshot_checks = [
@@ -1249,11 +1251,41 @@ Write-Output "$taskName submitted. Windows log is in $job\\worker.log"
         "source_checkpoint": promoted_cp["dir"] if promoted_cp else None,
         "log": str(log_path),
         "task": task,
-        **({"snapshot_sha256": feeding_snapshot} if feeding_snapshot else {}),
+        **({"snapshot_sha256": feeding_snapshot or fleet_snapshot} if feeding_snapshot or fleet_snapshot else {}),
     }
 
 
-def launch_priority_checkpoint(request, latest_revision, checkpoints, ledger, port, *, host):
+def fleet_campaign_defaults(settings, mac_revision, windows_revision):
+    rollout = settings.get("fleet_campaign_rollout")
+    if not isinstance(rollout, dict):
+        return {}, {}
+    mac = rollout.get("mac")
+    mac_enabled = (isinstance(mac, dict) and mac.get("enabled") is True and mac.get("revision") == mac_revision
+                   and isinstance(mac_revision, str) and re.fullmatch(r"[a-f0-9]{7,12}", mac_revision))
+    windows = rollout.get("windows")
+    revision = windows.get("revision") if isinstance(windows, dict) else None
+    digest = windows.get("sha256") if isinstance(windows, dict) else None
+    windows_enabled = (
+        isinstance(windows, dict) and windows.get("enabled") is True
+        and isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{40}", revision)
+        and isinstance(windows_revision, str) and re.fullmatch(r"[a-f0-9]{7,40}", windows_revision)
+        and revision.startswith(windows_revision)
+        and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest) and fleet_broker_path().is_file()
+    )
+    return ({"revision": mac_revision} if mac_enabled else {},
+            {"revision": revision, "sha256": digest} if windows_enabled else {})
+
+
+def spawn_pool_campaign(host, revision, port, seed, rollout=None, **options):
+    if host == "mac":
+        return spawn_mac_client(revision, "fleet-hybrid" if rollout else "rules", port, seed, **options)
+    if rollout:
+        return spawn_windows_client(rollout["revision"], "fleet-hybrid", port, seed,
+                                    fleet_snapshot=rollout["sha256"], fleet_default=True, **options)
+    return spawn_windows_client(revision, "rules", port, seed, **options)
+
+
+def launch_priority_checkpoint(request, latest_revision, checkpoints, ledger, port, *, host, rollout=None):
     if not request or request["revision"] != latest_revision:
         return None
     name = request["name"]
@@ -1265,8 +1297,7 @@ def launch_priority_checkpoint(request, latest_revision, checkpoints, ledger, po
     if key in dispatched:
         return None
     selected = {**checkpoint, "milestone": milestone_for_campaign(checkpoint)}
-    spawn = spawn_windows_client if host == "windows" else spawn_mac_client
-    launch = spawn(latest_revision, "rules", port, selected["seed"], promoted_cp=selected)
+    launch = spawn_pool_campaign(host, latest_revision, port, selected["seed"], rollout, promoted_cp=selected)
     dispatched[key] = port
     save_ledger(ledger)
     return {**launch, "milestone": selected["milestone"]}
@@ -1378,7 +1409,7 @@ def launch_windows_fleet_canary(request, ledger, port):
     return result
 
 
-def launch_priority_windows_seed(request, latest_revision, ledger, port):
+def launch_priority_windows_seed(request, latest_revision, ledger, port, rollout=None):
     if not isinstance(request, dict) or request.get("revision") != latest_revision:
         return None
     seed_text = str(request.get("seed", ""))
@@ -1389,7 +1420,7 @@ def launch_priority_windows_seed(request, latest_revision, ledger, port):
     dispatched = ledger.setdefault("priority_windows_seeds", {})
     if key in dispatched:
         return None
-    launch = spawn_windows_client(latest_revision, "rules", port, seed)
+    launch = spawn_pool_campaign("windows", latest_revision, port, seed, rollout)
     dispatched[key] = port
     save_ledger(ledger)
     return launch
@@ -1852,6 +1883,8 @@ def main():
         win_frontier_live = int(win.get("frontier_live", 0))
         win_frontier_target = int(cfg.get("frontier_slots", max(1, win_ratchet_target - 2)))
         win_rev = win.get("latest_revision") or ""
+        mac_rev = mac.get("latest_revision") or ""
+        mac_fleet, windows_fleet = fleet_campaign_defaults(cfg, mac_rev, win_rev)
         managed = managed_feeding_request() if not dispatch_paused else None
         side_quests = win.get("side_quests") or []
         side_live = len(side_quests)
@@ -1912,7 +1945,7 @@ def main():
                     launched.append(fleet)
             priority = launch_priority_checkpoint(
                 cfg.get("windows_priority_checkpoint_once"), win_rev, win_checkpoints, ledger,
-                next_port + len(launched), host="windows",
+                next_port + len(launched), host="windows", rollout=windows_fleet,
             ) if len(launched) < slots else None
             if priority:
                 launched.append(priority)
@@ -1922,7 +1955,7 @@ def main():
 
             if len(launched) < slots:
                 selected_seed = launch_priority_windows_seed(
-                    cfg.get("windows_priority_seed_once"), win_rev, ledger, next_port + len(launched),
+                    cfg.get("windows_priority_seed_once"), win_rev, ledger, next_port + len(launched), windows_fleet,
                 )
                 if selected_seed:
                     launched.append(selected_seed)
@@ -1951,8 +1984,8 @@ def main():
                 if promoted_cp:
                     promo_key = f"{promoted_cp['dog']}:{promoted_cp['milestone']}"
                     launched.append(
-                        spawn_windows_client(
-                            win_rev, "rules", port, promoted_cp["seed"],
+                        spawn_pool_campaign(
+                            "windows", win_rev, port, promoted_cp["seed"], windows_fleet,
                             promoted_cp=promoted_cp, attempt_offset=attempt_offset,
                             shared_zones=shared_failed_zones(ledger, promo_key),
                         )
@@ -1960,7 +1993,7 @@ def main():
                 else:
                     ledger["fresh_counter"] = int(ledger.get("fresh_counter", 0)) + 1
                     seed = make_seed(f"win-{win_rev}-{port}-{time.time_ns()}")
-                    launched.append(spawn_windows_client(win_rev, "rules", port, seed))
+                    launched.append(spawn_pool_campaign("windows", win_rev, port, seed, windows_fleet))
 
         # 2. Mac worker pool ramp & frontier ratcheting
         mac_target = cfg.get("mac_target_active", 2)
@@ -1977,8 +2010,6 @@ def main():
         mac_ratchet_live = int(mac.get("ratchet_live", 0))
         mac_frontier_live = int(mac.get("frontier_live", 0))
         mac_frontier_target = int(cfg.get("mac_frontier_slots", max(1, mac_ratchet_target - 1)))
-        mac_rev = mac.get("latest_revision") or ""
-
         mac_memory_slots = 0
         if not dispatch_paused and mac_rev and mac["memory_pressure"] <= 1:
             # A starting JVM has not yet claimed its full memory allowance.
@@ -1992,7 +2023,8 @@ def main():
             priority = launch_campaign_comparison(cfg.get("mac_campaign_comparison"), ledger, next_port)
             if not priority:
                 priority = launch_priority_checkpoint(
-                    cfg.get("mac_priority_checkpoint_once"), mac_rev, mac_checkpoints, ledger, next_port, host="mac",
+                    cfg.get("mac_priority_checkpoint_once"), mac_rev, mac_checkpoints, ledger, next_port,
+                    host="mac", rollout=mac_fleet,
                 )
             if priority:
                 launched.append(priority)
@@ -2024,8 +2056,8 @@ def main():
                 if promoted_cp:
                     promo_key = f"{promoted_cp['dog']}:{promoted_cp['milestone']}"
                     launched.append(
-                        spawn_mac_client(
-                            mac_rev, "rules", port, promoted_cp["seed"],
+                        spawn_pool_campaign(
+                            "mac", mac_rev, port, promoted_cp["seed"], mac_fleet,
                             promoted_cp=promoted_cp, attempt_offset=attempt_offset,
                             shared_zones=shared_failed_zones(ledger, promo_key),
                         )
@@ -2033,7 +2065,7 @@ def main():
                 else:
                     ledger["fresh_counter"] = int(ledger.get("fresh_counter", 0)) + 1
                     seed = make_seed(f"mac-{mac_rev}-{port}-{time.time_ns()}")
-                    launched.append(spawn_mac_client(mac_rev, "rules", port, seed))
+                    launched.append(spawn_pool_campaign("mac", mac_rev, port, seed, mac_fleet))
 
         save_ledger(ledger)
         if "inspection_error" not in win:
@@ -2048,6 +2080,8 @@ def main():
         summary = {
             "at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "dispatch_paused": dispatch_paused,
+            "campaign_default": {"mac": "fleet-hybrid" if mac_fleet else "rules",
+                                 "windows": "fleet-hybrid" if windows_fleet else "rules"},
             "mac": {k: v for k, v in mac.items() if k != "checkpoints"},
             "windows": {k: v for k, v in win.items() if k not in {"checkpoints", "completed_promotions"}},
             "synced_frontiers": synced,
