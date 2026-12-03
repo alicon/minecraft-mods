@@ -64,6 +64,7 @@ test('steady health and a return to bed give no credit for an unresolved food go
   const before = { ...pose, tick: 200, health: 18, food: 4 };
   const after = { ...before, tick: 900 };
   assert.equal(measureReview({ goal: 'stabilize' }, before, after).result, 'no-progress');
-  assert.equal(measureReview({ goal: 'gather-food' }, before, after).result, 'no-progress');
+  assert.equal(measureReview({ goal: 'gather-food' }, before, after), null);
+  assert.equal(measureReview({ goal: 'gather-food' }, before, { ...after, tick: 1_500 }).result, 'no-progress');
   assert.equal(measureReview({ goal: 'gather-food' }, before, { ...after, food: 6 }).result, 'made-progress');
 });

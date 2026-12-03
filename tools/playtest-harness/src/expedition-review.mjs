@@ -100,6 +100,8 @@ export function measureReview(advice, baseline, observation, home) {
   }
   if (advice.goal === 'stabilize' || advice.goal === 'gather-food') {
     const fed = observation.food > baseline.food;
+    // A native forage attempt can take longer than a navigation check.
+    if (advice.goal === 'gather-food' && !fed && since < 1_300) return null;
     const healed = observation.health >= baseline.health + 2;
     const requiresFood = advice.goal === 'gather-food' || baseline.food <= 10;
     return { result: fed || (!requiresFood && healed) ? 'made-progress' : 'no-progress',
@@ -144,6 +146,7 @@ export async function watchExpedition(report, home, { gatherFood = false } = {})
       trajectory.push(observation);
       while (trajectory.length && trajectory[0].tick < observation.tick - 1_050) trajectory.shift();
       observation.review ??= reviewProgress(trajectory, phaseStartTick);
+      let foragingInProgress = false;
       if (previousAdvice?.dimension === observation.dimension) {
         const accepted = await readFile(acceptedRecord, 'utf8').then(JSON.parse).catch(() => null);
         const measured = accepted?.id === previousAdvice.id
@@ -158,6 +161,7 @@ export async function watchExpedition(report, home, { gatherFood = false } = {})
           }
         }
         observation.previousPlan = { goal: previousAdvice.goal, chosenAtTick: previousAdvice.observedTick, followUp };
+        foragingInProgress = previousAdvice.goal === 'gather-food' && accepted?.id === previousAdvice.id && !followUp;
         if (followUp?.result === 'no-progress') {
           observation.review = 'the previous advice did not advance the objective; choose a materially different plan';
         } else if (followUp?.result === 'no-acceptance-record') {
@@ -166,6 +170,7 @@ export async function watchExpedition(report, home, { gatherFood = false } = {})
       } else {
         followUp = null;
       }
+      if (foragingInProgress && death === previousDeath) observation.review = null;
       if (first) observation.review ??= 'independent assessment of the watched campaign';
       if (observation.operatorPriority !== requestedPriority) observation.review = 'the run operator updated the campaign priority';
       first = false;
