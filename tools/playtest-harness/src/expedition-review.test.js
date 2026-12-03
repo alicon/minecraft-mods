@@ -1,0 +1,35 @@
+const assert = require('node:assert/strict');
+const { mkdtemp, rm, writeFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const test = require('node:test');
+
+const pose = { inWorld: true, gameTime: 200, dimension: 'minecraft:overworld',
+  position: { x: 12.5, y: 68, z: 20.5 }, health: 10, food: 6, saturation: 0 };
+
+test('the independent review sees carried food and a known bed after a setback', async () => {
+  const { reviewObservation } = await import('./expedition-review.mjs');
+  const rows = [{ action: 'observe', observation: pose }, {
+    action: 'get_inventory', observation: { slots: [{ id: 'minecraft:golden_carrot', count: 24, slot: 3 }] },
+  }, { action: 'go_to', observation: { arrived: false, reason: 'blocked' } }];
+  const home = { bed: [-16, 79, 220] };
+  const observation = reviewObservation(rows, false, home);
+  assert.equal(observation.review, 'health or hunger is becoming a liability');
+  assert.deepEqual(observation.inventory, [{ id: 'minecraft:golden_carrot', count: 24 }]);
+  assert.deepEqual(observation.home, home);
+  assert.equal(observation.recentMoves[0].reason, 'blocked');
+  const nether = { ...rows[0], observation: { ...pose, dimension: 'minecraft:the_nether' } };
+  assert.equal(reviewObservation([nether], true).review, 'new death and regrouping');
+});
+
+test('drivers ignore expired advice and advice from a previous dimension', async t => {
+  const { readExpeditionAdvice } = await import('./expedition-review.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'mushroom-review-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const advice = { id: 'first', goal: 'return-home', dimension: 'minecraft:overworld', validUntil: 225 };
+  await writeFile(join(report, 'expedition-review.json'), JSON.stringify(advice));
+  assert.deepEqual(await readExpeditionAdvice(report, pose), advice);
+  assert.equal(await readExpeditionAdvice(report, { ...pose, gameTime: 226 }), null);
+  assert.equal(await readExpeditionAdvice(report, { ...pose, dimension: 'minecraft:the_nether' }), null);
+  assert.equal(await readExpeditionAdvice(report, pose, 'first'), null);
+});

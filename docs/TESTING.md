@@ -634,6 +634,14 @@ The probe restarts the driver in place, triggers native deaths for the owner
 and dog, and verifies that the respawned owner accepts input. It writes
 `continuity-probe-verified.json` and requests a clean stop of the probe copy.
 
+The independent `watchExpedition(report, home)` review watches the same run's
+observations across dimensions. It gives the existing vision adviser the
+player's vitals, inventory, home landmarks, recent movement outcomes and a
+native frame. Poor health, a new death, or repeated movement stalls can prompt
+a review. The adviser recommends an objective while the driver continues
+to play. Drivers may read it with `readExpeditionAdvice`, which discards
+expired or mismatched decisions before the driver carries out the objective.
+
 With the dragon patch, a targeted entity query reports the dragon's current
 perch state and part positions. A melee action on a part requires that the
 native crosshair hit that part and that it be within normal attack reach.
