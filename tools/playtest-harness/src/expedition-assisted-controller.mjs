@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 
 const gameplay = new Set([
   'observe', 'get_blocks', 'scan_blocks', 'get_entities', 'get_inventory', 'get_chat',
-  'move', 'go_to', 'look', 'break_block', 'place_block', 'interact_block', 'attack_entity',
+  'move', 'go_to', 'look', 'cover_retreat', 'break_block', 'place_block', 'interact_block', 'attack_entity',
   'interact_entity', 'use_item', 'select_slot', 'get_container', 'click_slot', 'transfer_items',
   'get_recipes', 'craft', 'set_reflexes', 'stop',
 ]);

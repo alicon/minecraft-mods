@@ -577,7 +577,33 @@ git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patc
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-smooth-camera.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-dragon-combat.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-companion-sleep.patch"
+git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-combat-response.patch"
 ```
+
+The combat-response patch advances camera turns on the client tick. An assisted
+driver can arm `cover_retreat` with `pos` and `exposureTicks` before a short
+peek. Use a dry, same-height waypoint that the player can walk to and that
+breaks the enemy's line of sight. An incoming blaze fireball, a drop in health,
+fire, or exposure expiry hands movement to the client before the next driver
+command. A read-only call reports the trigger and whether the player reached
+cover. A `stop` cancels the guard. Run the assisted client with
+`MUSHROOM_EXPEDITION_SPECTATE=1` to service live screenshot requests every tick.
+
+To test the retreat against an incoming projectile, run the assisted stage with
+a disposable archived save manifest and set these alongside the usual runner
+variables:
+
+```shell
+export MUSHROOM_EXPEDITION_CONTROL_PROBE=1
+export MUSHROOM_EXPEDITION_ASSISTED_DRIVER="$PWD/tools/playtest-harness/src/expedition-control-probe.mjs"
+```
+
+The opt-in fixture builds a small test area around the restored player and
+launches one native blaze fireball. The driver arms cover and then only observes.
+The test requires the client to start retreating on the projectile, reach
+cover without damage, and finish wide camera turns within the timing budget.
+Read the turn durations and tick-by-tick retreat samples in the report's
+`controls-probe-result.json`.
 
 With the dragon patch, a targeted entity query reports the dragon's current
 perch state and part positions. A melee action on a part requires that the
