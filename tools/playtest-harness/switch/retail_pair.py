@@ -98,6 +98,21 @@ def open_guest_listing(guest, title, account, check_pause, stage, *, directions=
             return False
         return matching_row('\n'.join(guest.read_detail(crop)['lines']), title, account)
 
+    def refresh_focus():
+        check_pause()
+        guest.control.press('down', duration=.12)
+        time.sleep(.55)
+        guest.wait(guest.worlds_screen, 8, 'the Worlds list after moving off the retail listing')
+        if focused():
+            return
+        check_pause()
+        guest.control.press('up', duration=.12)
+        time.sleep(.55)
+        screen = guest.wait(guest.worlds_screen, 8, 'the Worlds list after returning to the retail listing')
+        if not focused():
+            raise WorldActivationStalled('The Switch could not refocus the exact Windows LAN listing.')
+        guest.record(f'{stage}-retail-listing-refocused', screen)
+
     for direction in (None, *directions):
         check_pause()
         if direction:
@@ -106,7 +121,7 @@ def open_guest_listing(guest, title, account, check_pause, stage, *, directions=
         screen = guest.wait(guest.worlds_screen, 8, 'the Worlds list during retail discovery')
         if focused():
             guest.record(f'{stage}-exact-lan-listing', screen)
-            guest.activate_world(focused, check_pause)
+            guest.activate_world(focused, check_pause, refresh_focus=refresh_focus)
             return
     guest.record(f'{stage}-listing-unverified', screen)
     raise ListingMissing('The physical Switch did not verify the exact Windows LAN listing.')

@@ -12,7 +12,7 @@ from realm_smoke import Blocked
 from retail_fixture import LAST_PLAYED, LEVEL_NAME, copy_fixture
 from retail_host import HostScreenTimeout, RetailHost, check_storage, matches_retail_world
 from retail_lead import LeadView, center_on_dog, lead_view, mouse_correction, use_lead
-from retail_pair import REQUIRED_WITNESSES, RetailConnectionFailed, join_with_recovery, marker, matching_row, verified_receipts
+from retail_pair import REQUIRED_WITNESSES, RetailConnectionFailed, join_with_recovery, marker, matching_row, open_guest_listing, verified_receipts
 
 
 class RetailPairTests(unittest.TestCase):
@@ -82,6 +82,19 @@ class RetailPairTests(unittest.TestCase):
         self.assertTrue(matching_row('Mushroom DA 2200359743\nQAAccount2018\nLAN world', title, 'QAAccount2018'))
         self.assertFalse(matching_row(f'{title}\nQAAccount2018', title, 'QAAccount2018'))
         self.assertFalse(matching_row(f'{title}\nQAAccount2019\nLAN world', title, 'QAAccount2018'))
+
+    def test_retail_row_is_refocused_and_reverified_before_the_next_press(self):
+        title = 'Mushroom QA 2200359743'
+        screen = 'Worlds'
+        guest = Mock(directory=Path('/tmp'))
+        guest.wait.return_value = screen
+        guest.read_detail.return_value = {'lines': [title, 'QAAccount2018', 'LAN world']}
+        guest.activate_world.side_effect = lambda *args, refresh_focus: refresh_focus()
+        with patch('retail_pair.assert_idle', return_value=screen), patch('retail_pair.is_title', return_value=False), \
+                patch('retail_pair.focused_world_crop', side_effect=[True, False, True]), patch('retail_pair.time.sleep'):
+            open_guest_listing(guest, title, 'QAAccount2018', Mock(), 'guest-join', directions=())
+        self.assertEqual(guest.control.press.call_args_list, [call('down', duration=.12), call('up', duration=.12)])
+        guest.record.assert_called_with('guest-join-retail-listing-refocused', screen)
 
     def test_copy_changes_listing_metadata_and_preserves_payload(self):
         archive = io.BytesIO()

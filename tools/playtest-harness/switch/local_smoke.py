@@ -125,7 +125,7 @@ class LocalSmoke(RigProbe):
         self.record("worlds-tab-unverified", screen)
         raise Blocked("The verified Play tabs did not return to Worlds.")
 
-    def activate_world(self, focused, check_pause, *, join_progressed=None):
+    def activate_world(self, focused, check_pause, *, join_progressed=None, refresh_focus=None):
         for attempt in range(3):
             check_pause()
             if join_progressed and join_progressed():
@@ -141,6 +141,8 @@ class LocalSmoke(RigProbe):
                 raise Blocked("The verified world selection changed before opening")
             if attempt < 2:
                 self.record("confirmed-world-row-still-focused", screen)
+            if attempt == 0 and refresh_focus:
+                refresh_focus()
         raise WorldActivationStalled("Worlds stayed on the verified row after three bounded A presses")
 
     def select_copy(self, check_pause=lambda: None):
