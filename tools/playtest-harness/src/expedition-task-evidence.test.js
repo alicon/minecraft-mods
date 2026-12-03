@@ -33,4 +33,11 @@ test('a reunion proves the same living Mushroom came within reach', async () => 
   assert.equal(verifyExpeditionTask('reunite-mushroom', before, { ...atCamp, companion }).completed, true);
   assert.equal(verifyExpeditionTask('reunite-mushroom', before, { ...atCamp, companion: { ...companion, id: 'replacement' } }).completed, false);
   assert.equal(verifyExpeditionTask('reunite-mushroom', before, { ...atCamp, companion: { ...companion, distance: 8 } }).completed, false);
+  const alreadyTogether = { ...before, companion, dimension: atCamp.dimension };
+  const nearby = { ...atCamp, companion };
+  assert.equal(verifyExpeditionTask('reunite-mushroom', alreadyTogether, nearby).completed, false);
+  const fed = verifyExpeditionTask('reunite-mushroom', alreadyTogether, { ...nearby, companionMealConfirmed: true });
+  assert.equal(fed.completed, true);
+  assert.equal(fed.evidence.reunited, false);
+  assert.equal(fed.evidence.fed, true);
 });

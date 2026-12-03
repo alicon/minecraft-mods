@@ -1,24 +1,40 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { ExpeditionStall } from './expedition-checkpoint.mjs';
 import { campaignCoach } from './expedition-coach.mjs';
 import { askExpeditionMailbox } from './expedition-adviser-mailbox.mjs';
 import {
-  canStockCampFallback, eatExpeditionMeal, expeditionPlayerFoodCount, expeditionPlayerMeal, forageExpeditionMeal,
-  hasCampFallbackSupplies, isBedtime, stockCampFallback,
+  canStockCampFallback, dogMealCount, eatExpeditionMeal, expeditionPlayerFoodCount, expeditionPlayerMeal,
+  feedAdoptedDog, forageExpeditionMeal, hasCampFallbackSupplies, isBedtime, regroupExpeditionCompanion, stockCampFallback,
 } from './expedition-home.mjs';
 import { verifyExpeditionTask } from './expedition-task-evidence.mjs';
 
 const goals = {
   'gather-food': 'Get the player fed using carried supplies or nearby forage. Measure food acquired or hunger restored.',
   'prepare-fallback': 'Stock the reachable camp chest with spare tools and food without using the last player supplies.',
+  'reunite-mushroom': 'Rejoin the original Mushroom or feed him if hurt. Verify his identity and the outcome in the world.',
   continue: 'Continue the current Survival job.',
 };
 
-function canForage(player) {
+function safeOverworldJob(player) {
   return player?.inWorld && !player.dead && player.dimension === 'minecraft:overworld'
     && player.onGround && !player.inWater && !player.onFire && !player.screen && !isBedtime(player)
-    && player.food <= 14 && player.health >= 8
+    && player.health >= 8
     && !player.threats?.some(threat => threat.distance <= 8);
+}
+
+function canForage(player) {
+  return safeOverworldJob(player) && player.food <= 14;
+}
+
+async function originalCompanion(action, uuid, dimension) {
+  if (!uuid) return;
+  const view = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 24 });
+  const observed = view?.entities?.find(entity => entity.uuid === uuid && entity.health > 0
+    && Number.isFinite(entity.distance) && entity.pos?.length === 3 && entity.pos.every(Number.isFinite));
+  if (observed) {
+    return { id: observed.uuid, health: observed.health, distance: observed.distance, pos: observed.pos, dimension };
+  }
 }
 
 function observation(player, inventory) {
@@ -26,7 +42,10 @@ function observation(player, inventory) {
 }
 
 /** Ask between native jobs. Rules retain input ownership until a safe boundary accepts a fresh choice. */
-export async function createFleetCampaign(report, narrate, { ask, forage = forageExpeditionMeal, eat = eatExpeditionMeal, stock = stockCampFallback } = {}) {
+export async function createFleetCampaign(report, narrate, {
+  ask, forage = forageExpeditionMeal, eat = eatExpeditionMeal, stock = stockCampFallback,
+  regroup = regroupExpeditionCompanion, feed = feedAdoptedDog,
+} = {}) {
   const coach = await campaignCoach(report, narrate, {
     ask: ask ?? (process.platform === 'win32' ? askExpeditionMailbox : undefined), offeredGoals: goals, reviewLimit: Infinity, recordsName: 'expedition-review-decisions.jsonl', rulesOnlyMarker: 'fleet-rules-only',
   });
@@ -47,19 +66,26 @@ export async function createFleetCampaign(report, narrate, { ask, forage = forag
     const forageEligible = canForage(player);
     const cacheId = checkpoint.camp?.bed?.join(',');
     const cachePossible = cacheId && !stockedCamps.has(cacheId) && canStockCampFallback(player, checkpoint.camp);
-    if (!coach.ready && !forageEligible && !cachePossible) return;
+    const companion = safeOverworldJob(player) && player.health >= 14
+      ? await originalCompanion(action, checkpoint.dog, player.dimension) : undefined;
+    const rescuePossible = companion && (companion.distance > 5 || companion.health <= 8);
+    if (!coach.ready && !forageEligible && !cachePossible && !rescuePossible) return;
     const inventory = await action('get_inventory');
     if (!inventory?.slots) return;
     const cacheEligible = cachePossible && hasCampFallbackSupplies(inventory);
-    const eligible = [forageEligible && 'gather-food', cacheEligible && 'prepare-fallback'].filter(Boolean);
+    const rescueEligible = rescuePossible && (companion.distance > 5 || dogMealCount(inventory) > 0);
+    const reasons = {
+      ...(rescueEligible && { 'reunite-mushroom': 'the original Mushroom is separated or needs food' }),
+      ...(forageEligible && { 'gather-food': 'food is low at a safe Survival task boundary' }),
+      ...(cacheEligible && { 'prepare-fallback': 'a reachable camp can hold fallback supplies' }),
+    };
+    const eligible = Object.keys(reasons);
     const available = Object.fromEntries([...eligible, 'continue'].map(goal => [goal, goals[goal]]));
     const region = [player.position.x, player.position.z].map(axis => Math.floor(axis / 16));
     const evidence = JSON.stringify([checkpoint.phase, player.dimension, eligible, region, priority, lastResult]);
-    const review = eligible.length && evidence !== priorEvidence
-      ? forageEligible ? 'food is low at a safe Survival task boundary' : 'a reachable camp can hold fallback supplies'
-      : null;
+    const review = evidence !== priorEvidence ? reasons[eligible[0]] : undefined;
     if (!coach.shouldConsider(player.gameTime, review)) return;
-    const before = observation(player, inventory);
+    const before = { ...observation(player, inventory), ...(companion && { companionId: checkpoint.dog, companion }) };
     const wasReady = coach.ready;
     const choice = await coach.consider({
       ...before, scope: 'fleet-jobs', phase: checkpoint.phase, tick: player.gameTime, review, position: player.position,
@@ -76,6 +102,36 @@ export async function createFleetCampaign(report, narrate, { ask, forage = forag
       return;
     }
     await coach.accepted(choice, { phase: checkpoint.phase, tick: player.gameTime, ...before });
+    if (choice.goal === 'reunite-mushroom') {
+      await narrate('Action', 'Regroup with the original Mushroom. Offer food if he is injured and within reach.');
+      if (companion.distance > 5) {
+        try {
+          await regroup(action, companion.id, companion.pos, [], { reachRetreatedDog: true });
+        } catch (error) {
+          if (!(error instanceof ExpeditionStall)) throw error;
+        }
+      }
+      let reached = await action('observe');
+      let reunited = reached?.inWorld && !reached.dead
+        ? await originalCompanion(action, companion.id, reached.dimension) : undefined;
+      let fed = false;
+      if (safeOverworldJob(reached) && reunited?.health <= 8 && reunited.distance <= 4.4) {
+        const carried = await action('get_inventory');
+        if (carried?.slots && dogMealCount(carried) > 0) {
+          const position = [reached.position.x, reached.position.y, reached.position.z].map(Math.floor);
+          fed = await feed(action, companion.id, position, 4, { inPlace: true });
+          reached = await action('observe');
+          reunited = reached?.inWorld && !reached.dead
+            ? await originalCompanion(action, companion.id, reached.dimension) : undefined;
+        }
+      }
+      const confirmation = verifyExpeditionTask(choice.goal, before, {
+        dimension: reached?.dimension, companion: reunited, companionMealConfirmed: fed,
+      });
+      lastResult = confirmation.completed ? 'made-progress' : 'no-progress';
+      await coach.outcome(choice, lastResult, { phase: checkpoint.phase, tick: reached?.gameTime, ...confirmation.evidence });
+      return;
+    }
     if (choice.goal === 'prepare-fallback') {
       await narrate('Action', 'Check the camp chest and leave spare tools and food if available.');
       const stockProof = await stock(action, player, checkpoint.camp);

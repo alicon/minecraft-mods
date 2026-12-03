@@ -126,3 +126,42 @@ test('the camp chest banks a spare pickaxe and one meal without emptying the onl
   await stockCampFallback(action, safePlayer, camp);
   assert.equal(actions.filter(name => name === 'click_slot').length, clicks);
 });
+
+test('a rescue job verifies the original Mushroom and refuses a different nearby dog', async t => {
+  const { createFleetCampaign } = await import('./expedition-fleet-campaign.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'mushroom-fleet-reunion-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const safe = { ...player, food: 18 };
+  const original = { uuid: 'original', distance: 9, health: 8, pos: [16, 72, 10] };
+  const replacement = { uuid: 'replacement', distance: 1, health: 15, pos: [8, 72, 10] };
+  let entities = [replacement, original];
+  let searched = 0;
+  let tick = 1000;
+  const { reviewAtBoundary: boundary } = await createFleetCampaign(report, async () => {}, {
+    ask: async () => ({ goal: 'reunite-mushroom', reason: 'Mushroom fell behind.', provider: 'test' }),
+    regroup: async (_action, dog, position) => {
+      assert.equal(dog, original.uuid);
+      assert.deepEqual(position, original.pos);
+      searched++;
+      entities = searched === 1 ? [replacement] : [replacement, { ...original, distance: 3 }];
+    },
+  });
+  const action = async name => {
+    if (name === 'get_inventory') return before;
+    if (name === 'get_entities') return { entities };
+    if (name === 'observe') return { ...safe, gameTime: tick + 10 };
+    assert.fail(name);
+  };
+  const checkpoint = { phase: 'iron', dog: original.uuid };
+  for (tick of [1000, 1020]) await boundary(action, { ...safe, gameTime: tick }, checkpoint);
+  assert.equal(searched, 1);
+  entities = [replacement, original];
+  for (tick of [3020, 3040]) await boundary(action, { ...safe, gameTime: tick }, checkpoint);
+  const events = (await readFile(join(report, 'expedition-review-decisions.jsonl'), 'utf8'))
+    .trim().split('\n').map(JSON.parse);
+  assert.equal(events.filter(event => event.event === 'accepted').length, 2);
+  const outcomes = events.filter(event => event.event === 'outcome');
+  assert.deepEqual(outcomes.map(event => event.result), ['no-progress', 'made-progress']);
+  assert.equal(outcomes[1].evidence.companion.id, original.uuid);
+  assert.equal(outcomes[1].evidence.companion.distance, 3);
+});

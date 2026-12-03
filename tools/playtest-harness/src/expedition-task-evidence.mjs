@@ -39,10 +39,16 @@ export function verifyExpeditionTask(goal, before, after) {
     }
     case 'reunite-mushroom': {
       const { companion } = after;
-      const completed = Boolean(before.companionId && companion?.id === before.companionId
-        && companion.dimension === after.dimension && companion.health > 0
-        && Number.isFinite(companion.distance) && companion.distance <= 5);
-      return { completed, evidence: { companionId: before.companionId, companion } };
+      const withinReach = before.companionId && companion?.id === before.companionId
+        && companion.dimension === after.dimension && (!before.dimension || before.dimension === after.dimension)
+        && companion.health > 0
+        && Number.isFinite(companion.distance) && companion.distance <= 5;
+      const reunited = Boolean(withinReach && (!before.companion || before.companion.distance > 5));
+      const fed = Boolean(withinReach && before.companion?.id === companion.id
+        && after.companionMealConfirmed === true);
+      return { completed: reunited || fed, evidence: {
+        companionId: before.companionId, companion, reunited, fed,
+      } };
     }
     default:
       return { completed: false, evidence: {} };

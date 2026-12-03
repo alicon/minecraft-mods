@@ -339,6 +339,9 @@ acceptance and outcome under the same decision ID in
 suggestion counts as accepted when the search priority changes. The route
 outcome requires an observed usable frame or casting site. A missed
 feeding triggers a regroup with the original dog in the current world.
+At a safe job boundary, the fleet adviser can choose a reunion or feeding.
+The driver uses the checkpoint's dog UUID and observes whether that living
+dog came within reach or accepted a meal. Another nearby dog earns no credit.
 
 Create `fleet-rules-only` in the report directory to resume Rules at the
 next task boundary in the same world. Pending advice expires and Rules
