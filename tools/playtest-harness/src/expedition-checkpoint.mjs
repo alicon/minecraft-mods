@@ -25,6 +25,7 @@ const MILESTONE_RANKS = {
 };
 
 export class ExpeditionStall extends Error {}
+export class ExpeditionLoadoutRecoveryBlocked extends ExpeditionStall {}
 export class ExpeditionOwnerDeath extends Error {}
 
 export const EXPEDITION_DEATH_MARKERS = new Map([
@@ -72,8 +73,13 @@ export function isRewindableFailure(error, { inWorld = false, hasProgress = fals
 const RETOOLABLE_OVERWORLD = /^(?:Could not (?:collect (?:a reachable log|wool)|earn (?:a meal|enough reachable iron)|find (?:food|a safe way back|a dry way out while looking for sheep)|open the placed iron furnace|reach (?:a dry bank|and chop a tree)|swim to a verified dry bank)|Sheep search ended before earning three matching wool blocks|No native night sleep and adoption)/i;
 
 export function retoolOverworldCheckpoint(error, checkpoint, player, sighting) {
-  // Keep earned progression intact so the launcher can rewind its last verified save.
-  if (!checkpoint || milestoneRank(checkpoint) >= milestoneRank('iron-home') || checkpoint.portalCasting
+  const abandonDroppedLoadout = error instanceof ExpeditionLoadoutRecoveryBlocked
+    && ['stone', 'iron', 'portal-site'].includes(checkpoint?.phase)
+    && Array.isArray(checkpoint.recoveryDestination) && checkpoint.recoveryDestination.length === 3
+    && checkpoint.recoveryDestination.every(Number.isInteger);
+  // A blocked return for lost tools can be replaced by a new field kit in this world.
+  if (!checkpoint || (!abandonDroppedLoadout && milestoneRank(checkpoint) >= milestoneRank('iron-home'))
+      || checkpoint.portalCasting
       || (checkpoint.fieldRecovery?.attempts ?? 0) >= 2
       || !player?.inWorld || player.dead || player.dimension !== 'minecraft:overworld'
       || !player.position
@@ -92,6 +98,7 @@ export function retoolOverworldCheckpoint(error, checkpoint, player, sighting) {
       failedZones, reason: error.message, previousPhase: checkpoint.phase,
       previousCamp: checkpoint.camp?.bed ?? prior?.previousCamp,
       lastSight: sighting ?? prior?.lastSight,
+      abandonedLoadout: abandonDroppedLoadout ? checkpoint.recoveryDestination : prior?.abandonedLoadout,
     },
   };
 }

@@ -653,6 +653,27 @@ test('a stalled advanced campaign retains its earned checkpoint and original com
   }
 });
 
+test('a blocked return for dropped portal gear starts a field recovery in the same world', async () => {
+  const { ExpeditionLoadoutRecoveryBlocked, retoolOverworldCheckpoint } = await import('./expedition-checkpoint.mjs');
+  const checkpoint = { owner: 'Survival', stage: 'expedition', phase: 'iron', hasWaterBucket: true,
+    camp: { bed: [7, 64, 10] }, dog: 'original', recoveryDestination: [21, 63, 42],
+    fieldRecovery: { attempts: 1, lastSight: [14.2, 62, 44.3] } };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', gameTime: 2_000,
+    position: { x: -12.2, y: 63, z: 42.9 } };
+  const blocked = new ExpeditionLoadoutRecoveryBlocked('The route to the dropped gear ran out of safe steps');
+  const next = retoolOverworldCheckpoint(blocked, checkpoint, player);
+  assert.equal(next.phase, 'starter');
+  assert.equal(next.owner, checkpoint.owner);
+  assert.equal(next.dog, checkpoint.dog);
+  assert.equal(next.gameTime, player.gameTime);
+  assert.equal(next.recoveryDestination, undefined);
+  assert.deepEqual(next.fieldRecovery.abandonedLoadout, checkpoint.recoveryDestination);
+  assert.deepEqual(next.fieldRecovery.lastSight, checkpoint.fieldRecovery.lastSight);
+  assert.equal(next.fieldRecovery.attempts, 2);
+  assert.equal(retoolOverworldCheckpoint(blocked, { ...checkpoint, recoveryDestination: undefined }, player), null);
+  assert.equal(retoolOverworldCheckpoint(blocked, checkpoint, { ...player, dead: true }), null);
+});
+
 test('a new search keeps the last observed position of the original dog only', async () => {
   const { lastCompanionSighting } = await import('./expedition-eye-route.mjs');
   const observation = (uuid, pos, health = 10) => JSON.stringify({

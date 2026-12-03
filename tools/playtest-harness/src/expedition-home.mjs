@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
-import { ExpeditionStall } from './expedition-checkpoint.mjs';
+import { ExpeditionLoadoutRecoveryBlocked, ExpeditionStall } from './expedition-checkpoint.mjs';
 import {
   buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
@@ -4101,7 +4101,7 @@ export async function recoverDroppedLoadout(action, destination,
     if (stalled >= 3) break;
   }
   await takeCover(action);
-  throw new Error('Could not verify the original expedition after returning to the dropped gear');
+  throw new ExpeditionLoadoutRecoveryBlocked('Could not verify the original expedition after returning to the dropped gear');
 }
 
 async function equipExpeditionShield(action) {

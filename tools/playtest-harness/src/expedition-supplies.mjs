@@ -16,7 +16,8 @@ import {
 } from './expedition-home.mjs';
 import { configureExploration, hasDrySupport, hasOpenTerrace } from './expedition-navigation.mjs';
 import {
-  CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, END_SAVE_PHASES, ExpeditionOwnerDeath, ExpeditionStall,
+  CAMPAIGN_SAVE_PHASES, campaignMilestone, campaignSaveDue, END_SAVE_PHASES,
+  ExpeditionLoadoutRecoveryBlocked, ExpeditionOwnerDeath, ExpeditionStall,
   isRewindableFailure, readExpeditionDeath, retoolOverworldCheckpoint,
 } from './expedition-checkpoint.mjs';
 import { recoverWorkbench } from './expedition-workbench.mjs';
@@ -924,6 +925,7 @@ async function planFieldRecovery(error, checkpoint, stage) {
   expeditionCheckpoint = next;
   await action('stop', { closeScreen: true });
   if (saveProgress) await writeCheckpoint(next);
+  if (nativeStatus === 'resuming') await reportStatus('ready');
   await narrate('Decision', `Change tactics in the same world: ${error.message}. Scout new ground and set up a field camp.`);
   console.log(JSON.stringify({ at: new Date().toISOString(), action: 'field_recovery_started',
     dog: checkpoint.dog, ...next.fieldRecovery }));
@@ -1104,7 +1106,7 @@ async function playExpedition(start, stage, continued) {
             }
           }
           if (provision === 'needs-recovery') {
-            throw new ExpeditionStall('Could not secure food or a safe daylight route back to the dropped gear');
+            throw new ExpeditionLoadoutRecoveryBlocked('Could not secure food or a safe daylight route back to the dropped gear');
           }
           if (provision === 'packed') {
             await narrate('Result', 'Packed food for the player and reserved one portion for Mushroom.');
