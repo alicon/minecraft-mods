@@ -214,6 +214,16 @@ function jobForm(snapshot, message) {
     el("div",{class:"job-form-footer"},message,el("button",{type:"submit"},"Submit job")));
 }
 
+function releaseQueueView(queue) {
+  if (!queue?.production.length && !queue?.candidates.length) return null;
+  const labels={web:"Multiverse website","mac-java":"Mac Java","windows-java":"Windows Java"};
+  const states={queued:"Queued",staging:"Staging",staged:"Ready for promotion","staging-failed":"Staging failed",
+    "awaiting-native-canary":"Waiting for native canary"};
+  return el("section",{class:"job-item"},el("h3",{},"Releases"),
+    el("ul",{},[...queue.production.map(row=>el("li",{},labels[row.target]+" · Live · "+row.revision.slice(0,8))),
+      ...queue.candidates.map(row=>el("li",{},labels[row.target]+" · "+(states[row.status]||row.status)+" · "+row.revision.slice(0,8)))]));
+}
+
 function jobsView(snapshot) {
   const message=el("output",{class:"job-message",role:"status"});
   const form=snapshot.can_manage&&!snapshot.focused&&jobForm(snapshot,message);
@@ -276,6 +286,7 @@ function jobsView(snapshot) {
     Object.keys(repair.trials).length>0&&el("ul",{},Object.entries(repair.trials).map(([name,trial])=>
       el("li",{},name," · ",pretty(trial.outcome),trial.run?" · "+trial.run:"")))));
   return [el("div",{class:"heading-row"},el("h2",{},"QA jobs"),button("Refresh",render,"secondary")),
+    releaseQueueView(snapshot.release_queue),
     snapshot.mission&&el("p",{class:"job-mission"},snapshot.mission),
     snapshot.focused&&el("a",{href:"#jobs",class:"job-back"},"All QA jobs"),form,!form&&message,
     !snapshot.focused&&el("h3",{class:"job-list-title"},"Recent jobs"),

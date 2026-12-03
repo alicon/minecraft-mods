@@ -19,6 +19,7 @@ from control import ControlError, enqueue, status as control_status
 from incident_queue import incident_queue
 from live_views import LiveCapture, RUN as LIVE_RUN, list_views
 from qa_reports import agent_credit, report_bug, report_fix
+from release_status import release_status
 from scenarios import assign_scenario, scenario_assignments, scenario_catalog
 from timeline_data import PLATFORMS, SAMPLE_TTL, timeline_window
 
@@ -208,7 +209,8 @@ class AuditHTTP(BaseHTTPRequestHandler):
             except ControlError as error:
                 self.json({"error":str(error)}, error.code)
             else:
-                self.json(dict(result, can_manage=self.server.cloudflare is not None))
+                self.json(dict(result, can_manage=self.server.cloudflare is not None,
+                               **({'release_queue': release_status(QA_HOME)} if not job_id else {})))
             return
         if route == 'api/qa/scenario-browser':
             self.json(dict(qa_team.scenario_browser(QA_HOME, scenario_catalog()), can_manage=self.server.cloudflare is not None))
