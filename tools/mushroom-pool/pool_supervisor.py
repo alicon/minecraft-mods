@@ -16,6 +16,8 @@ import struct
 import subprocess
 import time
 
+import mac_side_trips
+
 QA_HOME = Path.home() / "Library/Application Support/MushroomQA"
 BEAST_DIR = QA_HOME / "dads-beast"
 MULTIVERSE_DIR = QA_HOME / "multiverse"
@@ -1707,13 +1709,16 @@ def reserve_windows_feeding_slot(request, ledger, candidates):
 
 
 def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
-                     *, shared_zones=(), comparison_archive=None):
+                     *, shared_zones=(), comparison_archive=None, side_trip=None):
     LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     mode_tag = f"ratchet-{promoted_cp['milestone']}" if promoted_cp else "fresh"
+    if side_trip:
+        mode_tag = "side-quest"
     log_path = LOG_DIR / f"mac-{port}-{policy}-{mode_tag}-{revision}.log"
 
     work = (MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{port}").resolve()
-    zip_path = comparison_archive or MAC_RUNTIME / f"expedition-{revision}.zip"
+    archive_prefix = "side-trip-expedition" if side_trip else "expedition"
+    zip_path = comparison_archive or MAC_RUNTIME / f"{archive_prefix}-{revision}.zip"
     jar_candidates = sorted(MAC_RUNTIME.glob("mc-agent-mcp-*.jar"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not jar_candidates:
         raise FileNotFoundError(f"Missing mc-agent-mcp jar in {MAC_RUNTIME}")
@@ -1806,6 +1811,11 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
         seed_val = str(seed)
 
     env["MUSHROOM_EXPEDITION_SEED"] = seed_val
+    if side_trip:
+        env.update(MUSHROOM_EXPEDITION_STAGE=side_trip["stage"],
+                   MUSHROOM_EXPEDITION_CHECKPOINTS="0", MUSHROOM_EXPEDITION_TIMING="1",
+                   MUSHROOM_EXPEDITION_SIDE_TRIP="1", MUSHROOM_EXPEDITION_SIDE_TRIP_ORIGIN=side_trip["origin"],
+                   MUSHROOM_EXPEDITION_CLIENT_STARTUP_LOCK=str(MAC_RUNTIME / "side-trip-startup.lock"))
 
     with log_path.open("ab") as out:
         proc = subprocess.Popen(
@@ -1827,6 +1837,7 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
         "attempt_offset": attempt_offset if promoted_cp else 0,
         "seed": seed_val,
         "revision": revision,
+        **({"scenario": side_trip} if side_trip else {}),
         "source_checkpoint": promoted_cp["dir"] if promoted_cp else None,
         "log": str(log_path),
     }
@@ -2050,6 +2061,13 @@ def main():
         slots = min(mac_max_per_tick, mac_max_starting - mac_starting, mac_memory_slots)
         if mac_target is not None:
             slots = min(slots, mac_target - mac_in_flight)
+        mac_trip_revision = None
+        try:
+            mac_side_trips.reconcile(MAC_RUNTIME, MAC_POOL_ROOT, ledger)
+            if slots > 0:
+                mac_trip_revision = mac_side_trips.plan(cfg, MAC_RUNTIME)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"Mac side quest queue unavailable: {error}", flush=True)
         if slots > 0:
             next_port = int(mac["next_port"])
 
@@ -2067,6 +2085,22 @@ def main():
 
             for idx in range(int(bool(priority)), slots):
                 port = next_port + idx
+                if mac_trip_revision and not ledger.get("mac_side_trip") and not ledger.get("mac_trip_turn_served"):
+                    trip = None
+                    try:
+                        trip = mac_side_trips.claim(MAC_RUNTIME, mac_trip_revision)
+                        worker = spawn_mac_client(mac_trip_revision, "rules", port, trip["seed"], side_trip=trip)
+                    except (OSError, ValueError, subprocess.SubprocessError) as error:
+                        if trip:
+                            with suppress(OSError, ValueError, subprocess.SubprocessError):
+                                mac_side_trips.transact(MAC_RUNTIME, mac_trip_revision, "finish", trip["token"], "unknown", 0, 0)
+                        print(f"Mac side quest could not start: {error}", flush=True)
+                        mac_trip_revision = None
+                    else:
+                        launched.append(worker)
+                        ledger["mac_side_trip"] = {**worker, "token": trip["token"]}
+                        ledger["mac_trip_turn_served"] = True
+                        continue
                 want_ratchet = (mac_ratchet_live < mac_ratchet_target) and bool(mac_checkpoints)
                 promoted_cp = None
                 attempt_offset = 0
@@ -2099,6 +2133,8 @@ def main():
                     ledger["fresh_counter"] = int(ledger.get("fresh_counter", 0)) + 1
                     seed = make_seed(f"mac-{mac_rev}-{port}-{time.time_ns()}")
                     launched.append(spawn_pool_campaign("mac", mac_rev, port, seed, mac_fleet))
+                if mac_trip_revision:
+                    ledger["mac_trip_turn_served"] = False
 
         save_ledger(ledger)
         if "inspection_error" not in win:
@@ -2123,6 +2159,8 @@ def main():
             "checkpoint_pool_size": len(win_checkpoints) + len(mac_checkpoints),
             "frontier_checkpoint": top_ms,
             "launched": launched,
+            "mac_side_trip": ledger.get("mac_side_trip"),
+            "last_mac_side_trip": ledger.get("last_mac_side_trip"),
         }
         if side_plan:
             mac_managed = mac_in_flight - mac.get("external_active_count", 0)
