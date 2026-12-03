@@ -179,7 +179,8 @@ class RetailPairTests(unittest.TestCase):
         self.assertEqual(lead_view('ON LEAD 11 254 224 90 0'), LeadView(11, 54, 24, 90, False))
 
     def test_windows_mouse_uses_bounded_single_axis_pulses(self):
-        self.assertEqual(mouse_correction(-57, 23, False), (-48, 0))
+        self.assertEqual(mouse_correction(-57, 23, False), (-71, 0))
+        self.assertEqual(mouse_correction(-140, 12, False), (-96, 0))
         self.assertEqual(mouse_correction(-57, 110, True), (0, -48))
         self.assertEqual(mouse_correction(3, 12, False), (0, 15))
 

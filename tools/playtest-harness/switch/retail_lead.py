@@ -49,7 +49,7 @@ def read_view(wait, phase, description, seconds=12):
 
 
 def center_on_dog(read, look, move, phase):
-    for _ in range(16):
+    for _ in range(28):
         view = read(None, 'the lead fixture HUD while aiming')
         if view.phase != phase:
             raise Blocked('The lead phase changed before the native input could be verified.')
@@ -67,10 +67,11 @@ def center_on_dog(read, look, move, phase):
 
 
 def mouse_correction(yaw, pitch, invert_y):
-    # Correct one axis at a time. Large pulses overshot on the retail client's native input.
+    # Keep fine corrections small, but turn faster when the dog moves behind the camera.
     vertical = abs(pitch) > abs(yaw)
     degrees = (-pitch if invert_y else pitch) if vertical else yaw
-    delta = round(max(-48, min(48, degrees * 1.25)))
+    limit = 96 if not vertical and abs(yaw) > 48 else 48
+    delta = round(max(-limit, min(limit, degrees * 1.25)))
     return (0, delta) if vertical else (delta, 0)
 
 
