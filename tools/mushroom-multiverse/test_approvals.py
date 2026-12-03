@@ -136,4 +136,17 @@ class PermissionTests(unittest.TestCase):
             with db:
                 self.assertTrue(approvals.claim(db, {key: consumed[key] for key in ('id', *approvals.FIELDS)})['acquired'])
             self.assertEqual(apply(), 5)
+            self.assertEqual(approvals.get(db, 'lost-claim')['execution']['status'], 'blocked')
             self.assertEqual(mission.inspect_job(home, 'test-job')['plan']['max_attempts'], 3)
+
+            committed = request('lost-receipt', 9)
+            decide('lost-receipt', 'approved')
+            with db:
+                self.assertTrue(approvals.claim(db, {key: committed[key] for key in ('id', *approvals.FIELDS)})['acquired'])
+            scope = mission.budget_scope(home, 'test-job', 9)
+            self.assertEqual(mission.apply_budget(home, scope, 'lost-receipt', now), 'applied')
+            self.assertEqual(apply(), 9)
+            self.assertEqual(approvals.get(db, 'lost-receipt')['execution']['status'], 'executed')
+            self.assertEqual(apply(), 9)
+            job = mission.inspect_job(home, 'test-job')
+            self.assertEqual(sum(event['kind'] == 'budget_raised' for event in job['events']), 2)

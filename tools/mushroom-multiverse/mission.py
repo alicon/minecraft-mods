@@ -338,6 +338,15 @@ def apply_budget(home, scope, grant_id, now):
         return 'applied'
 
 
+def budget_was_applied(home, scope, grant_id):
+    """Verify the exact committed event without changing the job or using the grant."""
+    with ledger(home) as db:
+        event = db.execute("""SELECT detail FROM job_events
+            WHERE job_id=? AND kind='budget_raised' AND request_id=?""",
+                           (scope['job_id'], f'budget-grant:{grant_id}')).fetchone()
+        return event is not None and json.loads(event['detail']) == {**scope, 'approval_id': grant_id}
+
+
 def repair_evidence(home):
     """Read bounded native comparisons from the workers that own promotion."""
     java = home / 'meta-supervisor/native-evaluations'

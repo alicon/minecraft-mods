@@ -136,7 +136,7 @@ def request_budget(db, home, data):
 
 
 def execute_approved_budgets(home, now):
-    """Execute only the job-budget operation this worker owns."""
+    """Recover receipts and execute job-budget grants under the application control lease."""
     path = home / 'multiverse/audit.sqlite3'
     if not path.is_file():
         return
@@ -144,6 +144,19 @@ def execute_approved_budgets(home, now):
     db.row_factory = sqlite3.Row
     try:
         table(db)
+        interrupted = db.execute("""SELECT a.id,a.scope FROM approvals a
+            LEFT JOIN approval_execution e ON a.id=e.id
+            WHERE a.state='claimed' AND a.action=? AND a.boundary=?
+              AND (e.status IS NULL OR e.status='running')""", (mission.BUDGET_ACTION, mission.BUDGET_BOUNDARY)).fetchall()
+        for row in interrupted:
+            try:
+                applied = mission.budget_was_applied(home, json.loads(row['scope']), row['id'])
+            except (ValueError, KeyError, TypeError):
+                applied = False
+            with db:
+                record_execution(db, row['id'], 'executed' if applied else 'blocked',
+                                 'Recovered the recorded attempt limit change.' if applied else
+                                 'Execution was interrupted before the attempt limit changed.')
         rows = db.execute("""SELECT * FROM approvals WHERE state='approved'
             AND action=? AND boundary=?""", (mission.BUDGET_ACTION, mission.BUDGET_BOUNDARY)).fetchall()
         for row in rows:
