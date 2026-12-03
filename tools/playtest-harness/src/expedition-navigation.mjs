@@ -512,7 +512,8 @@ function clearWalkingLine(block, start, target, [fromX, fromZ]) {
 // Use the native movement controller for the resulting straight segment.
 export function dryWaypoint(cells, start, visited, destination, preferredGround, rejectedSteps = new Set(), avoid, exactTargets,
     { allowTwoBlockDrop = false, avoidOverheadCover = false, stayNear, longDryRoute = false, preferInland = false,
-      waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false, smoothFrom } = {}) {
+      waterHorizon, explorationSector, survey, hazardsUseBlockCenters = false, smoothFrom,
+      searchSteps = 12, minimumRange = 0, plannedRoute, knownAir } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const block = (x, y, z) => blocks.get(`${x},${y},${z}`);
   const surveyTop = survey?.origin && survey?.size ? survey.origin[1] + survey.size[1] - 1 : Infinity;
@@ -607,7 +608,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   let firstTargetLength = Infinity;
   search: for (const { pos, path, repeatCost, shoreCost, zoneCost, routeCost } of queue) {
     if (routeCost > bestRouteCosts.get(String(pos))) continue;
-    if (path.length >= (targets ? (longDryRoute ? 96 : 48) : 12)) continue;
+    if (path.length >= (targets ? (longDryRoute ? 96 : 48) : searchSteps)) continue;
     if (diversifyTargets && path.length > firstTargetLength + 16) continue;
     const [x, y, z] = pos;
     for (const [dx, dz] of CARDINAL) {
@@ -622,6 +623,9 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
         const supported = hasDrySupport(support) || preferredGround === 'stronghold'
           && (STRONGHOLD_STEPS.test(support ?? '') || INFESTED_STONE_BRICKS.test(support ?? ''));
         if (seen.has(key) || rejectedSteps.has(dryStepKey(pos, step)) || !supported
+            || (knownAir && (!knownAir.has(key) || !knownAir.has(String([tx, ty + 1, tz]))
+              || ty > y && !knownAir.has(String([x, ty + 1, z]))
+              || ty < y && !knownAir.has(String([tx, y + 1, tz]))))
             || Math.max(ty, y) + 1 > surveyTop
             || (stayNear && (Math.abs(ty - stayNear.pos[1]) > 4
               || distance([tx + 0.5, ty, tz + 0.5], stayNear.pos) > stayNear.distance))
@@ -671,6 +675,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
           }
           continue;
         }
+        if (minimumRange && Math.hypot(tx - start[0], tz - start[2]) < minimumRange) continue;
         const fresh = Math.min(12, ...visited.map(tile => distance(tile, step)));
         const pasture = preferredGround === 'grass' ? [[0, 0], ...CARDINAL].filter(([ox, oz]) => {
           const px = tx + ox;
@@ -719,6 +724,7 @@ export function dryWaypoint(cells, start, visited, destination, preferredGround,
   }
   const [first] = best;
   if (!first) return null;
+  plannedRoute?.(best);
   const dx = first[0] - start[0];
   const dz = first[2] - start[2];
   if (longDryRoute && first[1] !== start[1]) return first;
