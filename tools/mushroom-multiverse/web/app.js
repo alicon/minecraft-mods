@@ -134,17 +134,27 @@ function select(label, field, options) {
   control.value=state[field];
   return el("label",{},label,control);
 }
-function jobsView(snapshot) {
-  const message=el("output",{role:"status"});
-  const input=(label,name,attrs)=>el("label",{},label,el("input",{name,required:"",...attrs}));
-  const pick=(label,name,values)=>el("label",{},label,
-    el("select",{name,multiple:"",required:"",size:Math.min(values.length,4)},
-      values.map(value=>el("option",{value},value))));
+const jobScenarios={"guest-rejoin":"Guest rejoin",local:"Local movement and inventory",causeway:"Causeway",
+  "causeway-candidate":"Causeway candidate","companion-feed":"Feed Mushroom","companion-stay":"Stay and follow",
+  "companion-rescue":"Companion rescue"};
+
+function jobForm(snapshot, message) {
+  const input=(label,name,attrs)=>el("label",{class:"job-field"},label,el("input",{name,required:"",...attrs}));
+  const pick=(label,name,values)=>el("fieldset",{class:"job-options"},el("legend",{},label),
+    el("div",{class:"job-choices"},values.map(value=>el("label",{},el("input",{type:"checkbox",name,value}),
+      name==="scenarios"?(jobScenarios[value]||pretty(value)):value))));
   let pending;
-  const form=snapshot.can_manage&&!snapshot.focused&&el("form",{class:"lane",onsubmit:async event=>{
+  return el("form",{class:"job-form",onsubmit:async event=>{
     event.preventDefault();
-    const data=new FormData(event.currentTarget);
+    const form=event.currentTarget;
+    const data=new FormData(form);
     const plan={objective:data.get("objective"),platforms:data.getAll("platforms"),scenarios:data.getAll("scenarios")};
+    const missing=["platforms","scenarios"].find(name=>!plan[name].length);
+    if(missing) {
+      message.textContent=`Choose at least one ${missing==="platforms"?"platform":"scenario"}.`;
+      form.querySelector(`input[name="${missing}"]`)?.focus();
+      return;
+    }
     for(const field of ["duration_seconds","max_attempts","required_passes","priority_seconds"]) plan[field]=Number(data.get(field));
     const encoded=JSON.stringify(plan);
     if(pending?.encoded!==encoded) pending={encoded,request_id:crypto.randomUUID()};
@@ -153,21 +163,30 @@ function jobsView(snapshot) {
     try {
       const job=await api("control/jobs",{...plan,request_id:pending.request_id});
       await render();
-      content.querySelector("[role=status]").textContent=`Accepted QA job ${job.id}.`;
+      content.querySelector(".job-message").append("Job accepted. ",el("a",{href:`#job-${job.id}`},"View job"));
     } catch(error) {
       message.textContent=error.message;
       submit.disabled=false;
     }
   }},
-    el("h3",{},"Assign work"),
-    input("Objective","objective",{maxlength:"500"}),
-    pick("Platforms","platforms",snapshot.platforms),
-    pick("Scenarios","scenarios",snapshot.scenarios),
-    input("Duration (seconds)","duration_seconds",{type:"number",min:60,max:14400,value:1800}),
-    input("Attempt limit","max_attempts",{type:"number",min:1,max:12,value:3}),
-    input("Required passes","required_passes",{type:"number",min:1,max:12,value:1}),
-    input("Priority (seconds)","priority_seconds",{type:"number",min:0,max:14400,value:900}),
-    el("button",{type:"submit"},"Submit job"));
+    el("h3",{class:"job-form-title"},"Assign a test"),
+    el("div",{class:"job-form-body"},
+      el("div",{class:"job-targets"},
+        input("Objective","objective",{maxlength:"500"}),
+        pick("Platforms","platforms",snapshot.platforms),
+        pick("Scenarios","scenarios",snapshot.scenarios)),
+      el("div",{class:"job-limits"},
+        input("Duration (seconds)","duration_seconds",{type:"number",min:60,max:14400,value:1800}),
+        input("Priority (seconds)","priority_seconds",{type:"number",min:0,max:14400,value:900}),
+        input("Attempt limit","max_attempts",{type:"number",min:1,max:12,value:3}),
+        input("Required passes","required_passes",{type:"number",min:1,max:12,value:1}))),
+    el("div",{class:"job-form-footer"},message,el("button",{type:"submit"},"Submit job")));
+}
+
+function jobsView(snapshot) {
+  const message=el("output",{class:"job-message",role:"status"});
+  const form=snapshot.can_manage&&!snapshot.focused&&jobForm(snapshot,message);
+  const fact=(label,value)=>el("div",{},el("dt",{},label),el("dd",{},value));
   const jobs=snapshot.jobs.map(job=>{
     const plan=job.plan;
     const use=job.resource_use;
@@ -178,13 +197,19 @@ function jobsView(snapshot) {
       } catch(error) {message.textContent=error.message;}
     }
     const expiry=el("input",{type:"number",min:1,max:14400,value:600,"aria-label":"Priority seconds"});
-    return el("article",{class:"lane"},
-      el("h3",{},plan.objective),
-      el("p",{},pretty(job.state),job.priority_active?` · Priority until ${date(job.priority_until*1000)}`:""),
-      el("small",{},el("a",{href:"#job-"+job.id},job.id)," · ",plan.policy_version),
-      el("p",{},plan.platforms.join(", ")," · ",plan.scenarios.join(", ")),
-      el("p",{},`${use.attempts}/${job.effective_max_attempts} attempts · ${use.passed}/${plan.required_passes} passes · ${use.runner_seconds}s recorded runner time · ${use.verified_gameplay_seconds}s verified play · ${use.longest_verified_play_seconds}s longest verified span`),
-      el("p",{},job.next_action," Deadline ",date(job.deadline*1000),"."),
+    return el("article",{class:"job-card"},
+      el("header",{class:"job-card-title"},
+        el("div",{class:"job-card-status"},el("span",{class:`job-state ${job.state}`},pretty(job.state)),
+          job.priority_active&&el("span",{},`Priority until ${date(job.priority_until*1000)}`)),
+        el("h3",{},el("a",{href:`#job-${job.id}`},plan.objective)),
+        el("p",{},plan.platforms.join(", ")," · ",plan.scenarios.map(name=>jobScenarios[name]||name).join(", "))),
+      el("dl",{class:"job-metrics"},fact("Attempts",`${use.attempts} / ${job.effective_max_attempts}`),
+        fact("Passes",`${use.passed} / ${plan.required_passes}`),fact("Verified play",`${use.verified_gameplay_seconds}s`)),
+      el("div",{class:"job-card-footer"},
+      el("details",{},el("summary",{},"Plan and timing"),
+        el("dl",{class:"job-timing"},fact("Next action",job.next_action),fact("Deadline",date(job.deadline*1000)),
+          fact("Runner time",`${use.runner_seconds}s`),fact("Longest verified span",`${use.longest_verified_play_seconds}s`),
+          fact("Job ID",job.id),fact("Policy",plan.policy_version))),
       job.owner_requests?.length>0&&el("details",{},el("summary",{},"Owner requests"),
         el("ul",{},job.owner_requests.map(request=>el("li",{},request.id," · ",pretty(request.state),
           ` · Attempt limit ${request.scope.previous} → ${request.scope.max_attempts}`))),
@@ -204,7 +229,7 @@ function jobsView(snapshot) {
           attempt.evidence&&el("code",{},attempt.evidence.path))))),
       el("details",{},el("summary",{},"Decisions"),
         el("ol",{},job.events.map(event=>el("li",{},el("strong",{},pretty(event.kind)),
-          " · ",date(event.at*1000),event.kind!=="accepted"&&el("pre",{},JSON.stringify(event.detail,null,2)))))));
+          " · ",date(event.at*1000),event.kind!=="accepted"&&el("pre",{},JSON.stringify(event.detail,null,2))))))));
   });
   const repairs=snapshot.repairs?.map(repair=>el("li",{},
     el("strong",{},repair.recipe," · ",pretty(repair.state)),
@@ -214,7 +239,10 @@ function jobsView(snapshot) {
     Object.keys(repair.trials).length>0&&el("ul",{},Object.entries(repair.trials).map(([name,trial])=>
       el("li",{},name," · ",pretty(trial.outcome),trial.run?" · "+trial.run:"")))));
   return [el("div",{class:"heading-row"},el("h2",{},"QA jobs"),button("Refresh",render,"secondary")),
-    snapshot.mission&&el("p",{},snapshot.mission),snapshot.focused&&el("a",{href:"#jobs"},"All QA jobs"),form,message,...jobs,
+    snapshot.mission&&el("p",{class:"job-mission"},snapshot.mission),
+    snapshot.focused&&el("a",{href:"#jobs",class:"job-back"},"All QA jobs"),form,!form&&message,
+    !snapshot.focused&&el("h3",{class:"job-list-title"},"Recent jobs"),
+    jobs.length?el("div",{class:`job-grid${snapshot.focused?" focused":""}`},jobs):el("p",{class:"empty"},"No QA jobs yet."),
     repairs?.length>0&&el("details",{class:"lane"},el("summary",{},"Native harness comparisons"),el("ul",{},repairs))];
 }
 
@@ -225,7 +253,8 @@ function approvalSummary(item) {
       if (Number.isInteger(scope.previous) && Number.isInteger(scope.max_attempts)) {
         return {request:`Allow up to ${scope.max_attempts} attempts`,
           impact:`Changes the limit from ${scope.previous} to ${scope.max_attempts} if the job is still active.`,
-          risk:"More time on the QA runner.", riskLevel:"low", job:scope.job_id};
+          risk:"More time on the QA runner.", riskLevel:"low", job:scope.job_id,
+          displayScope:`${scope.previous} → ${scope.max_attempts} attempts · ${scope.policy_version}`};
       }
     } catch { /* Older requests may have a plain-text scope. */ }
   }
@@ -269,8 +298,8 @@ function permissionsView(items) {
       el("dl",{class:"permission-facts permission-summary"},row("Impact",summary.impact),
         row("Risk",el("p",{},el("span",{class:`risk-level ${summary.riskLevel}`},riskLabels[summary.riskLevel]),summary.risk))),
       el("div",{class:"permission-footer"},actions,
-        el("details",{},el("summary",{},"Details"),el("dl",{class:"permission-facts"},
-          row("Action",item.action),row("Scope",item.scope),row("Boundary",item.boundary),
+        el("details",{},el("summary",{},"Details"),el("dl",{class:"permission-facts permission-audit"},
+          row("Action",item.action),row("Scope",summary.displayScope||item.scope),row("Boundary",item.boundary),
           row("Reason",item.reason),row("Requested by",item.agent),
           row(item.decided?"Decided":"Expires",date(item.decided||item.expires)),
           row("Receipt",el("code",{},item.id)),summary.job&&row("QA job",el("a",{href:`#job-${summary.job}`},summary.job))))),
