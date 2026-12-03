@@ -327,6 +327,8 @@ same world, one comparison attempt at a time. The regular campaign
 build selection stays independent. Use the traces to compare nights spent
 waiting, time to a verified portal and same-dog return, companion care,
 and model usage. The run report names the exact starting save and policy.
+Read both active and completed trials with
+`python3 tools/mushroom-pool/campaign_comparison.py`.
 
 Write `coach.txt` inside the printed report directory to send one short gameplay
 instruction to the next Jev decision. The note is read again for every call

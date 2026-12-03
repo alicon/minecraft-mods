@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import incident_worker
 from incident_candidates import CHECK_FILE, git, stage_sources
-from incidents import incident_summary, update_incidents
+from incidents import campaign_coach_events, incident_summary, update_incidents
 from supervisor import write_json
 
 NOW = 1_800_000_000
@@ -30,6 +30,27 @@ def outcome(platform, run, at, *, proof=False, scope='scenario', scenario='Dispo
 
 
 class IncidentsTest(unittest.TestCase):
+    def test_campaign_coach_handoff_requires_two_distinct_native_outcomes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            report = home / 'mac-java-reports/expedition-survival.Hybrid'
+            report.mkdir(parents=True)
+            (report / 'source-build.txt').write_text('Revision ' + 'a' * 40 + '\n')
+            write_json(report / 'campaign-coach-handoff.json', {'at': stamp(NOW), 'goal': 'prepare-bed'})
+            log = report / 'campaign-coach-decisions.jsonl'
+            miss = {'event': 'outcome', 'goal': 'prepare-bed', 'result': 'bed-unavailable'}
+            rows = [{**miss, 'id': '00000001'}, {**miss, 'id': '00000001'}]
+            log.write_text('\n'.join(map(json.dumps, rows)))
+            self.assertEqual(list(campaign_coach_events(home, NOW)), [])
+            rows[1]['id'] = '00000002'
+            log.write_text('\n'.join(map(json.dumps, rows)))
+            found, = campaign_coach_events(home, NOW)
+            self.assertEqual(found['revision'], 'a' * 40)
+            self.assertEqual(len(found['steps']), 2)
+            agenda = update_incidents(home, {}, {}, NOW, reports=[found], java={})
+            item, = agenda['incidents'].values()
+            self.assertTrue(item['latest']['campaign_coach'])
+
     def test_feeding_review_includes_the_native_gate_and_retains_the_previous_verdict(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
