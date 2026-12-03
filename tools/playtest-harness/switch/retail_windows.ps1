@@ -132,7 +132,7 @@ try {
 
     $Last = 0
     $Frame = 0
-    $Keys = @{ enter=13; escape=27; down=40; up=38; one=49; forward=87; chat=84 }
+    $Keys = @{ enter=13; escape=27; down=40; up=38; one=49; two=50; forward=87; chat=84 }
     $Deadline = [DateTime]::UtcNow.AddSeconds(120)
     while ([DateTime]::UtcNow -lt $Deadline) {
         Start-Sleep -Milliseconds 100

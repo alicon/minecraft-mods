@@ -11,7 +11,7 @@ from local_smoke import WorldActivationStalled
 from realm_smoke import Blocked
 from retail_fixture import LAST_PLAYED, LEVEL_NAME, copy_fixture
 from retail_host import HostScreenTimeout, RetailHost, check_storage, matches_retail_world
-from retail_lead import LeadView, center_on_dog, lead_view, mouse_correction, use_lead
+from retail_lead import LeadView, center_on_dog, execute_handoff, lead_view, mouse_correction, use_lead
 from retail_pair import REQUIRED_WITNESSES, RetailConnectionFailed, join_with_recovery, marker, matching_row, open_guest_listing, verified_receipts
 
 
@@ -188,6 +188,17 @@ class RetailPairTests(unittest.TestCase):
         with patch('retail_lead.center_on_dog'), self.assertRaises(HostScreenTimeout):
             use_lead(Mock(side_effect=ambiguous), Mock(), Mock(), use, 11, 12)
         use.assert_called_once_with()
+
+    def test_retail_clients_switch_to_empty_hotbar_slots_before_release(self):
+        guest, host = Mock(report={}), Mock(frame=21)
+        guest.wait.return_value = 'QA LEAD 15 200 200 90 1'
+        with patch('retail_lead.use_lead') as use:
+            execute_handoff(guest, host, Mock())
+        self.assertEqual(host.key.call_args_list, [call('one'), call('two')])
+        self.assertEqual(guest.control.press.call_args_list,
+                         [call('strafe-right', duration=.64), call('r', duration=.12)])
+        self.assertEqual([record.args[-2:] for record in use.call_args_list],
+                         [(11, 12), (12, 13), (13, 14), (15, 16)])
 
     def test_native_nethernet_failure_retries_the_exact_world_once(self):
         guest, host, stack = Mock(report={}), Mock(title='Mushroom QA 2200359743'), Mock()

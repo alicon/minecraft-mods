@@ -111,8 +111,9 @@ def execute_handoff(guest, host, check_pause):
         check_pause()
         guest.control.press('use', duration=.16)
 
-    host.key('one')
-    for phase, next_phase in ((11, 12), (12, 13)):
+    for slot, phase, next_phase in (('one', 11, 12), ('two', 12, 13)):
+        # The disposable inventory starts with leads in slot one and an empty second slot.
+        host.key(slot)
         use_lead(host_view, host_look, lambda: host.key('forward'), lambda: host.command('use'), phase, next_phase)
         guest.report.setdefault('lead_phases', []).append({'phase': next_phase, 'client': 'Windows', 'frame': host.frame})
 
@@ -124,4 +125,6 @@ def execute_handoff(guest, host, check_pause):
             break
     else:
         raise Blocked('The guest did not walk the original Mushroom far enough to release the lead.')
+    check_pause()
+    guest.control.press('r', duration=.12)
     use_lead(switch_view, switch_look, switch_approach, switch_use, 15, 16)
