@@ -49,7 +49,8 @@ class RetailPairTests(unittest.TestCase):
     def test_windows_storage_errors_block_before_lan_discovery(self):
         worlds = 'Worlds (34)\nSurvival\nMushroom QA 2200359743\nCreate new world'
         check_storage(worlds)
-        for error in ('Out of storage space', 'Local storage is full. Manage your worlds to make space.'):
+        for error in ('Out of storage space', 'Local storage is full. Manage your worlds to make space.',
+                      'Your device is almost out of the space that Minecraft can use to save worlds and settings.'):
             with self.subTest(error=error), self.assertRaisesRegex(Blocked, 'reported full storage'):
                 check_storage(worlds + '\n' + error)
 
@@ -60,7 +61,8 @@ class RetailPairTests(unittest.TestCase):
             host.title = 'Mushroom QA 2200359743'
             host.owned = host.opened = True
             listing = ('Mushroom QA 2200359743\nCreate new world', [])
-            host.capture = Mock(return_value=('Out of storage space\nClose', []))
+            host.capture = Mock(return_value=(
+                'Your device is almost out of the space that Minecraft can use to save worlds.\nBack to menu\nReconnect', []))
             host.wait = Mock(side_effect=[listing, ('Do you want to exit Minecraft?', [])])
             host.key = Mock()
             host.command = Mock(return_value={'saved_at': 'fixture timestamp'})

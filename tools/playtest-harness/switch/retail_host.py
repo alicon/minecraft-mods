@@ -43,9 +43,15 @@ class HostScreenTimeout(Blocked):
         self.screen = screen
 
 
+def storage_warning(screen):
+    return any(contains(screen, message) for message in (
+        'Out of storage space', 'Local storage is full', 'out of the space that Minecraft can use',
+    ))
+
+
 def check_storage(screen):
-    if any(contains(screen, message) for message in ('Out of storage space', 'Local storage is full')):
-        raise Blocked('Minecraft for Windows reported full storage before hosting the disposable world.')
+    if storage_warning(screen):
+        raise Blocked('Minecraft for Windows reported full storage in the disposable retail run.')
 
 
 class RetailHost:
@@ -274,7 +280,10 @@ while ([DateTime]::UtcNow -lt $Until) {{
                                 input=f'{name}\n', capture_output=True, text=True, timeout=12)
         self.frame = receipt['id']
         value = json.loads(result.stdout)
-        return '\n'.join(value['lines']), value.get('targets', [])
+        screen = '\n'.join(value['lines'])
+        if not cleanup:
+            check_storage(screen)
+        return screen, value.get('targets', [])
 
     def wait(self, predicate, label, *, seconds=30, cleanup=False):
         deadline = time.monotonic() + seconds
@@ -340,10 +349,6 @@ while ([DateTime]::UtcNow -lt $Until) {{
         def title_menu(screen):
             return all(contains(screen, label) for label in ('Play', 'Settings', 'Marketplace')) and self.signed_in(screen)
 
-        def available_listing(screen):
-            check_storage(screen)
-            return self.worlds_listing(screen)
-
         _, targets = self.wait(title_menu, 'the registered Xbox profile at the title')
         for _ in range(8):
             if self.focused(targets, {'play', 'flay'}):
@@ -353,14 +358,14 @@ while ([DateTime]::UtcNow -lt $Until) {{
             _, targets = self.wait(title_menu, 'the title menu after moving focus', seconds=12)
         else:
             raise Blocked('The native Windows menu did not focus Play.')
-        _, targets = self.wait(available_listing, 'the disposable world in Worlds')
+        _, targets = self.wait(self.worlds_listing, 'the disposable world in Worlds')
         for _ in range(4):
             if self.focused_world(targets):
                 self.key('enter')
                 self.opened = True
                 return
             self.key('down')
-            _, targets = self.wait(available_listing, 'the disposable world after moving focus', seconds=12)
+            _, targets = self.wait(self.worlds_listing, 'the disposable world after moving focus', seconds=12)
         raise Blocked('The native Windows menu did not focus the exact disposable world.')
 
     def worlds_listing(self, screen):
@@ -415,8 +420,7 @@ ConvertTo-Json -InputObject $Ports -Compress
                 path = self.directory / 'windows-host-advertisement.json'
                 path.write_text(json.dumps(chosen, indent=2) + '\n')
                 return chosen
-            screen, _ = self.capture()
-            check_storage(screen)
+            self.capture()
             time.sleep(1)
         raise Blocked('No Windows advertisement matched the exact QA host and world. See the discovery logs.')
 
@@ -427,11 +431,14 @@ ConvertTo-Json -InputObject $Ports -Compress
             self.reconcile_stream_command()
         saved_world = False
         screen, targets = self.capture(cleanup=True)
-        if contains(screen, 'Out of storage space') and contains(screen, 'Close'):
+        if storage_warning(screen) and any(contains(screen, option) for option in ('Close', 'Back to menu')):
             self.key('escape', cleanup=True)
-            screen, targets = self.wait(self.worlds_listing, 'the world list after closing the storage alert',
-                                        cleanup=True)
-        if self.worlds_listing(screen):
+            screen, targets = self.wait(
+                lambda s: self.worlds_listing(s) or all(contains(s, label) for label in ('Play', 'Settings', 'Marketplace')),
+                'the menu after closing the storage alert', cleanup=True,
+            )
+            self.opened = False
+        elif self.worlds_listing(screen):
             self.opened = False
         if self.opened:
             def pause_menu(screen):
