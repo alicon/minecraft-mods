@@ -130,6 +130,10 @@ def inspect(report, now, providers):
             failures.append({'at': event[1], 'event': 'objective stalled', 'objective': match[1]})
         elif match := EXIT.fullmatch(event[2]):
             failures.append({'at': event[1], 'event': 'exit unresolved', 'walks': int(match[1])})
+    candidate_stalls = sum(event['event'] == 'objective stalled' for event in failures)
+    candidate_exits = len(failures) - candidate_stalls
+    if candidate_stalls < 2 or candidate_exits < 2 and candidate_stalls < 4:
+        return
     samples = position_samples(report, now)
     if len(samples) < 5 or now - time_of(samples[-1]['at']) > 15:
         return
