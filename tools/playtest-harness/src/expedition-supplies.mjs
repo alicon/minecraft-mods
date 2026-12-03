@@ -881,7 +881,7 @@ async function runExpedition(start, stage) {
     await readFile(ownerFile, 'utf8') === launchOwner && await readFile(statusFile, 'utf8') === 'ready');
   for (;;) {
     try {
-      return await playExpedition(start, stage, continued);
+      return await playExpedition(start, stage, continued, takeover);
     } catch (error) {
       const checkpoint = expeditionCheckpoint;
       if (!(error instanceof ExpeditionCompanionDeath)) {
@@ -963,7 +963,7 @@ async function planFieldRecovery(error, checkpoint, stage) {
   return { start, continued: next };
 }
 
-async function playExpedition(start, stage, continued) {
+async function playExpedition(start, stage, continued, takeover) {
   const full = stage === 'expedition';
   const findStronghold = stage === 'stronghold' || full;
   const huntBlazes = stage === 'nether-powder' || findStronghold;
@@ -981,11 +981,43 @@ async function playExpedition(start, stage, continued) {
     ? await createFleetCampaign(dirname(statusFile), narrate) : null;
   const homeDesign = fleetReview && process.platform !== 'win32' && process.env.MUSHROOM_EXPEDITION_HOME_DESIGN !== '0'
     && await expeditionHomeDesignRequests(dirname(statusFile), action);
+  const handoffMarker = join(dirname(statusFile), 'campaign-stall-handoff.json');
+  let lastHandoff;
+  let nextHandoffCheck = 0;
+  const reviewFleetBoundary = async player => {
+    if (takeover && player?.inWorld && Date.now() >= nextHandoffCheck) {
+      nextHandoffCheck = Date.now() + 2_000;
+      const handoff = await readFile(handoffMarker, 'utf8').then(JSON.parse).catch(error => {
+        if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+      });
+      const location = handoff?.latest?.position;
+      const here = [player.position.x, player.position.y, player.position.z];
+      if (handoff?.status === 'escalated' && handoff.opened_at !== lastHandoff
+          && Array.isArray(handoff.objective_stall_positions)
+          && Math.abs(Date.now() / 1000 - handoff.opened_at) < 180
+          && player.dimension === handoff.latest?.dimension
+          && location?.length === 3 && location.every(Number.isFinite)
+          && Math.hypot(...here.map((axis, index) => axis - location[index])) <= 5) {
+        lastHandoff = handoff.opened_at;
+        const recovered = await takeover(playerAction, player, {
+          objective: handoff.objective ?? checkpoint.phase, reason: 'repeated local recovery without verified progress',
+          camp: checkpoint.camp, observedFailures: handoff.objective_stall_positions,
+        });
+        if (recovered) {
+          await narrate('Result', 'Supervisor verified an exit. Rules is resuming the current Survival job.');
+          return true;
+        }
+        player = await action('observe');
+      }
+    }
+    return fleetReview.reviewAtBoundary(action, player, checkpoint);
+  };
   const reviewFleetJob = async () => {
-    if (!homeDesign && !fleetReview) return;
-    const player = await action('observe');
-    if (homeDesign && await fleetReview.portalCoach.isEnabled() && await homeDesign(player, checkpoint.camp)) return;
-    if (fleetReview) await fleetReview.reviewAtBoundary(action, player, checkpoint);
+    if (!fleetReview) return;
+    if (await reviewFleetBoundary(await action('observe'))) return;
+    if (homeDesign && await fleetReview.portalCoach.isEnabled()) {
+      await homeDesign(await action('observe'), checkpoint.camp);
+    }
   };
   policy.reportScouting = message => narrate('Scouting', message, 20_000);
   if (live) policy.waitForCoaching = waitForCoaching;
@@ -1338,7 +1370,7 @@ async function playExpedition(start, stage, continued) {
     checkpoint.camp = await prepareAdoptionCamp(action, craft, descendFromCanopy, {
       ...policy, observedTrail, timberSite: checkpoint.timberSite,
       tendShelter: fleetReview && (player => fleetReview.reviewShelter(action, player, craft)),
-      tendSupplies: fleetReview && (player => fleetReview.reviewAtBoundary(action, player, checkpoint)),
+      tendSupplies: fleetReview && reviewFleetBoundary,
     });
     if (checkpoint.timberSite) {
       const timberTrail = campOutboundTrail(await recentActions(), checkpoint.timberSite);

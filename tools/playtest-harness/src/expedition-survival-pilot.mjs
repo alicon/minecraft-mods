@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { appendFile, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
+import { askExpeditionMailbox } from './expedition-adviser-mailbox.mjs';
 import { assistedAction } from './expedition-assisted-controller.mjs';
 import { createExpeditionAvatar } from './expedition-avatar.mjs';
 import { replayPilotHomes } from './expedition-pilot-homes.mjs';
@@ -64,8 +65,10 @@ assert.equal(start.food, 15);
 assert.equal(expeditionPlayerFoodCount(await input('get_inventory')), 0);
 await stage('food');
 
+const checkMailbox = process.env.MUSHROOM_PILOT_CASE === 'windows-food';
 const fleet = await createFleetCampaign(report, narrate, {
-  ask: async (_report, _id, _observation, offered) => {
+  avatarChat: false,
+  ask: checkMailbox ? askExpeditionMailbox : async (_report, _id, _observation, offered) => {
     assert.ok(Object.hasOwn(offered, 'gather-food'), 'The wounded daylight player must be offered food recovery');
     return { goal: 'gather-food', reason: 'Pick up the nearby meal before resuming field work.', provider: 'pilot-fixture' };
   },
@@ -73,7 +76,7 @@ const fleet = await createFleetCampaign(report, narrate, {
 const restored = JSON.parse(await readFile(join(report, 'restored-checkpoint.json'), 'utf8'));
 const checkpoint = { phase: 'stone', dog: restored.dog };
 let attempted;
-for (let check = 0; check < 6 && !attempted; check++) {
+for (let check = 0; check < (checkMailbox ? 180 : 6) && !attempted; check++) {
   attempted = await fleet.reviewAtBoundary(input, await input('observe'), checkpoint);
   if (!attempted) await setTimeout(300);
 }
@@ -85,6 +88,11 @@ await writeFile(join(report, 'daylight-food-native.json'), JSON.stringify({
   after: { health: after.health, food: after.food, position: after.position },
 }) + '\n');
 await narrate('Result', `Picked up and ate a meal in daylight. Food increased from ${start.food} to ${after.food}.`);
+if (checkMailbox) {
+  await setTimeout(12_000);
+  process.exit(0);
+}
+
 const avatar = await createExpeditionAvatar(report, narrate, { voice: process.env.MUSHROOM_PILOT_AVATAR_VOICE });
 const dialogue = await avatar?.(input, after, checkpoint, 'Found a meal and caught my breath after getting stuck.');
 const receiptDirectory = join(report, 'survival-takeovers');

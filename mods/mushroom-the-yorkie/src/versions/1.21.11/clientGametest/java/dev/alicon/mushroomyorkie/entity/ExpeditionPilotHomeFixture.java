@@ -59,7 +59,7 @@ final class ExpeditionPilotHomeFixture {
 		set(level, door.offset(1, 0, -3), spruce ? Blocks.SPRUCE_LOG : Blocks.OAK_LOG);
 		set(level, door.offset(2, 0, -3), Blocks.SAND);
 		set(level, door.offset(3, 0, -3), Blocks.COAL_ORE);
-		set(level, door.offset(3, 1, -3), Blocks.COAL_ORE);
+		set(level, door.offset(3, 0, -1), Blocks.COAL_ORE);
 		set(level, door.offset(3, 0, -2), wall);
 		set(level, door.offset(2, 0, -2), Blocks.DIRT);
 		owner.getInventory().clearContent();
