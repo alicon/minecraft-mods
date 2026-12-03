@@ -16,6 +16,19 @@ from retail_pair import REQUIRED_WITNESSES, RetailConnectionFailed, join_with_re
 
 
 class RetailPairTests(unittest.TestCase):
+    def test_windows_waits_for_an_existing_qa_worker_to_release_the_client(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            host = RetailHost(directory, directory, {}, Mock())
+            host.remote = Mock(side_effect=['qa-worker-active', 'idle'])
+            with patch('retail_host.time.sleep') as sleep:
+                host.wait_for_idle()
+            sleep.assert_called_once_with(4)
+            self.assertEqual(host.remote.call_count, 2)
+            host.remote = Mock(return_value='occupied')
+            with self.assertRaisesRegex(Blocked, 'outside the QA worker lease'):
+                host.wait_for_idle()
+
     def test_world_match_requires_the_exact_numeric_identity(self):
         title = 'Mushroom QA 2200359743'
         self.assertTrue(matches_retail_world('Mushroon QA 2200359743', title))

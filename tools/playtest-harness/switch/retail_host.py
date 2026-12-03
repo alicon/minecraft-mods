@@ -84,8 +84,31 @@ $Task = "MushroomQA-$Run"
             raise Blocked(f'The Windows QA device did not complete the native request ({type(error).__name__}).') from error
         return result.stdout.strip()
 
+    def wait_for_idle(self):
+        deadline = time.monotonic() + 135
+        while time.monotonic() < deadline:
+            self.check_pause()
+            state = self.remote(r"""
+if (!(Get-Process Minecraft.Windows -ErrorAction SilentlyContinue)) { 'idle'; return }
+$Lock = Join-Path (Split-Path $Directory) 'host.lock'
+if (!(Test-Path -LiteralPath $Lock)) { 'occupied'; return }
+try {
+    $Lease = [IO.File]::Open($Lock, 'Open', 'ReadWrite', 'None')
+    $Lease.Dispose()
+    'occupied'
+} catch [IO.IOException] {
+    'qa-worker-active'
+}
+""", timeout=12)
+            if state == 'idle':
+                return
+            if state != 'qa-worker-active':
+                raise Blocked('An open Windows retail game is outside the QA worker lease.')
+            time.sleep(4)
+        raise Blocked('The previous Windows retail QA worker still owns its client.')
+
     def start(self):
-        self.check_pause()
+        self.wait_for_idle()
         self.title, fixture = copy_fixture(Path(self.config['archive']).read_bytes(),
                                            self.config['archive_sha256'], self.run)
         self.digest = sha256(fixture).hexdigest()
@@ -94,7 +117,7 @@ $Task = "MushroomQA-$Run"
         worker = Path(__file__).with_name('retail_windows.ps1').read_bytes()
         staging = self.remote(rf"""
 if (Test-Path -LiteralPath $Directory) {{ throw 'This attempt already exists.' }}
-if (Get-Process Minecraft.Windows -ErrorAction SilentlyContinue) {{ throw 'A retail game is already open.' }}
+if (Get-Process Minecraft.Windows -ErrorAction SilentlyContinue) {{ 'host-occupied'; return }}
 $Volume = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Directory))
 if ($Volume.AvailableFreeSpace -eq 0) {{
     'volume-full'
@@ -123,6 +146,8 @@ $Settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minu
 Register-ScheduledTask -TaskName $Task -Action $Action -Principal $Principal -Settings $Settings | Out-Null
 Start-ScheduledTask -TaskName $Task
 """, timeout=40)
+        if staging == 'host-occupied':
+            raise Blocked('Another retail game opened before the Windows fixture could be staged.')
         if staging == 'volume-full':
             raise Blocked('The Windows QA volume has no free space for the disposable world.')
         self.owned = True
