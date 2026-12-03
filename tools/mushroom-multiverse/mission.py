@@ -2,8 +2,10 @@
 
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
+from pathlib import Path
 import sqlite3
 import time
 
@@ -224,6 +226,32 @@ def inspect_job(home, key, now=None):
     return job
 
 
+def receipt_bytes(home, path):
+    try:
+        expected = home.resolve() / path.relative_to(home)
+        actual = path.resolve(strict=True)
+        if actual != expected or not actual.is_relative_to(home.resolve()):
+            raise ValueError('Receipt moved outside its registered location.')
+        return actual.read_bytes()
+    except (OSError, ValueError, RuntimeError) as error:
+        raise ControlError('Receipt unavailable.', 404) from error
+
+
+def attempt_receipt(home, key, run):
+    with ledger(home) as db:
+        row = db.execute('SELECT evidence FROM job_attempts WHERE job_id=? AND run=?', (key, run)).fetchone()
+    evidence = json.loads(row['evidence']) if row and row['evidence'] else {}
+    if not evidence.get('path') or not evidence.get('sha256'):
+        raise ControlError('This attempt has no native receipt.', 404)
+    path = Path(evidence['path'])
+    if path.parent.name != run or path.name not in ('receipt.json', 'lane-result.json'):
+        raise ControlError('Receipt unavailable.', 404)
+    content = receipt_bytes(home, path)
+    if hashlib.sha256(content).hexdigest() != evidence['sha256']:
+        raise ControlError('The native receipt changed after it was recorded.', 409)
+    return content
+
+
 def claim_attempt(home, platform, eligible, run, now):
     """Select and record an attempt while the runner holds its exclusive native lease.
 
@@ -347,16 +375,27 @@ def budget_was_applied(home, scope, grant_id):
         return event is not None and json.loads(event['detail']) == {**scope, 'approval_id': grant_id}
 
 
-def repair_evidence(home):
-    """Read bounded native comparisons from the workers that own promotion."""
+def repair_paths(home):
     java = home / 'meta-supervisor/native-evaluations'
     server = home / 'background-bedrock/canaries'
     switch = home / 'switch-supervisor'
     paths = sorted(java.glob('*/evaluation.json'))[-20:]
     paths += sorted(server.glob('*/result.json'))[-20:]
     paths.append(switch / 'rescue-controller-release.json')
+    return paths
+
+
+def repair_receipt(home, record):
+    for path in repair_paths(home):
+        if path.relative_to(home).as_posix() == record:
+            return receipt_bytes(home, path)
+    raise ControlError('Comparison receipt unavailable.', 404)
+
+
+def repair_evidence(home):
+    """Read bounded native comparisons from the workers that own promotion."""
     evaluations = []
-    for path in paths:
+    for path in repair_paths(home):
         data = read_state(path)
         if not data:
             continue

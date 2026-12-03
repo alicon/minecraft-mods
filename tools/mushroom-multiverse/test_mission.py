@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -56,6 +57,38 @@ class MissionTest(unittest.TestCase):
         self.assertEqual(self.read(141)['state'], 'passed')
         self.assertEqual(self.read(141)['resource_use']['verified_gameplay_seconds'], 0)
         self.assertEqual(self.read(141)['resource_use']['timed_attempts'], 0)
+
+    def test_native_receipt_is_bound_to_job_and_original_bytes(self):
+        mission.submit(self.home, self.plan, 'test', 10)
+        self.claim('first', 20)
+        path = self.home / 'switch-evidence/first/lane-result.json'
+        path.parent.mkdir(parents=True)
+        original = b'{"run":"first","status":"passed","disposable":true}\n'
+        path.write_bytes(original)
+        mission.recover_attempts(self.home, self.platform, lambda *_: {
+            'status': 'passed', 'path': str(path), 'sha256': hashlib.sha256(original).hexdigest(),
+        }, 30)
+        self.assertEqual(mission.attempt_receipt(self.home, 'job-182', 'first'), original)
+        with self.assertRaises(ControlError):
+            mission.attempt_receipt(self.home, 'other-job', 'first')
+        path.write_bytes(b'{}')
+        with self.assertRaisesRegex(ControlError, 'changed'):
+            mission.attempt_receipt(self.home, 'job-182', 'first')
+
+    def test_comparison_receipt_only_opens_records_from_the_comparison_feed(self):
+        path = self.home / 'background-bedrock/canaries/candidate/result.json'
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'{"state":"rolled_back"}\n')
+        record, = mission.repair_evidence(self.home)
+        self.assertEqual(mission.repair_receipt(self.home, record['record']), path.read_bytes())
+        unrelated = self.home / 'hidden.json'
+        unrelated.write_bytes(path.read_bytes())
+        with self.assertRaises(ControlError):
+            mission.repair_receipt(self.home, unrelated.name)
+        path.unlink()
+        path.symlink_to(unrelated)
+        with self.assertRaises(ControlError):
+            mission.repair_receipt(self.home, record['record'])
 
     def test_unmeasured_interruption_does_not_extend_measured_gameplay(self):
         mission.submit(self.home, dict(self.plan, required_passes=2), 'test', 10)

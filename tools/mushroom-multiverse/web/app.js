@@ -222,6 +222,9 @@ function jobsView(snapshot) {
     const use=job.resource_use;
     const hasTiming=(use.timed_attempts??Number(use.verified_gameplay_seconds>0))>0;
     const verifiedTime=value=>hasTiming?`${value}s`:"Not measured";
+    const receipts=new Map(job.attempts.filter(attempt=>attempt.evidence?.sha256&&attempt.evidence?.path)
+      .map(attempt=>[attempt.run,`./api/qa/attempt-receipt?${new URLSearchParams({id:job.id,run:attempt.run})}`]));
+    const receiptLink=run=>receipts.has(run)&&el("a",{href:receipts.get(run)},"Download native receipt");
     async function change(action,seconds=0) {
       try {
         await api("control/job-action",{id:job.id,request_id:crypto.randomUUID(),action,priority_seconds:seconds});
@@ -258,16 +261,17 @@ function jobsView(snapshot) {
               "Save":attempt.evidence.save_lineage||attempt.evidence.world,"Input":attempt.evidence.input,
               "Join route":attempt.evidence.route,"Receipt SHA-256":attempt.evidence.sha256})
               .filter(([,value])=>value).flatMap(([label,value])=>[el("dt",{},label),el("dd",{},value)])),
-          attempt.evidence&&el("code",{},attempt.evidence.path))))),
+          receiptLink(attempt.run))))),
       el("details",{},el("summary",{},"Decisions"),
         el("ol",{},job.events.map(event=>el("li",{},el("strong",{},pretty(event.kind)),
-          " · ",date(event.at*1000),event.kind!=="accepted"&&el("pre",{},JSON.stringify(event.detail,null,2))))))));
+          " · ",date(event.at*1000),event.kind!=="accepted"&&el("pre",{},JSON.stringify(event.detail,null,2)),
+          event.kind!=="dispatch"&&receiptLink(event.detail.run)))))));
   });
   const repairs=snapshot.repairs?.map(repair=>el("li",{},
     el("strong",{},repair.recipe," · ",pretty(repair.state)),
     repair.source_run&&el("p",{},"Source run ",repair.source_run),
     repair.reason&&el("p",{},repair.reason),
-    el("code",{},repair.record),
+    el("a",{href:`./api/qa/comparison-receipt?${new URLSearchParams({record:repair.record})}`},"Download comparison receipt"),
     Object.keys(repair.trials).length>0&&el("ul",{},Object.entries(repair.trials).map(([name,trial])=>
       el("li",{},name," · ",pretty(trial.outcome),trial.run?" · "+trial.run:"")))));
   return [el("div",{class:"heading-row"},el("h2",{},"QA jobs"),button("Refresh",render,"secondary")),

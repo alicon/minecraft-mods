@@ -197,7 +197,10 @@ finish and clean up under its existing lease.
 
 The app stores the job ledger at `meta-supervisor/mission.sqlite3`. Review the
 interpreted plan, decisions and attempt receipts with `get_qa_jobs`, or open the
-job in Multiverse. A runner must record its attempt before opening a client.
+job in Multiverse. The job and its result decision link to the original native
+receipt. Multiverse checks the receipt against the digest saved with the attempt
+before serving it. Harness comparisons link to their separate comparison records.
+A runner must record its attempt before opening a client.
 Only its exact native result can close that attempt after a restart. A missing
 receipt spends an attempt and gets no pass or gameplay credit. Runner elapsed
 time includes setup and cleanup. Verified gameplay time requires separate native

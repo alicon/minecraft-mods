@@ -169,6 +169,20 @@ class AuditHTTP(BaseHTTPRequestHandler):
         if route == "api/control":
             self.json(control_status(QA_HOME, can_manage=self.server.cloudflare is not None))
             return
+        if route in ('api/qa/attempt-receipt', 'api/qa/comparison-receipt'):
+            try:
+                if route.endswith('attempt-receipt'):
+                    result = mission.attempt_receipt(QA_HOME, query.get('id', [None])[0], query.get('run', [None])[0])
+                    name = 'mushroom-attempt-receipt.json'
+                else:
+                    result = mission.repair_receipt(QA_HOME, query.get('record', [None])[0])
+                    name = 'mushroom-comparison-receipt.json'
+            except ControlError as error:
+                self.json({'error': str(error)}, error.code)
+            else:
+                self.response(200, 'application/json; charset=utf-8', len(result), download=name)
+                self.wfile.write(result)
+            return
         if route == "api/qa/jobs":
             job_id = query.get("id", [None])[0]
             try:
