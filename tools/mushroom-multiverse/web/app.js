@@ -225,7 +225,7 @@ function approvalSummary(item) {
       if (Number.isInteger(scope.previous) && Number.isInteger(scope.max_attempts)) {
         return {request:`Allow up to ${scope.max_attempts} attempts`,
           impact:`Changes the limit from ${scope.previous} to ${scope.max_attempts} if the job is still active.`,
-          risk:"Extra runner time on disposable worlds.", riskLevel:"low", job:scope.job_id};
+          risk:"More time on the QA runner.", riskLevel:"low", job:scope.job_id};
       }
     } catch { /* Older requests may have a plain-text scope. */ }
   }
@@ -234,8 +234,8 @@ function approvalSummary(item) {
     const guest=item.scope.match(/Switch (\S+) client as guest\./)?.[1];
     if (host && guest) {
       return {request:`Use ${host} for one Bedrock test`,
-        impact:`${host} hosts on Mac. ${guest} rejoins from Switch.`,
-        risk:"Temporary sign-in on the Mac. The test uses a disposable world.", riskLevel:"medium"};
+        impact:`Disposable Mac world. ${guest} rejoins from Switch.`,
+        risk:"Temporary sign-in on the Mac.", riskLevel:"medium"};
     }
   }
   return {request:item.action, impact:item.scope, risk:item.boundary, riskLevel:"unrated"};
