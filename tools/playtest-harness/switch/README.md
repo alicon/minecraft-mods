@@ -112,8 +112,10 @@ Use the same builder's `--export-expedition-client-lead` option for the
 controlled Windows Bedrock client signed into a different Microsoft account.
 The guest should be a Realm member in Survival. Verify both gamertags on each
 client and save both clients' views. Drive the lead handoff through ordinary
-controls and capture the fixture's `MUSHROOM_LEAD_HANDOFF_VERIFIED` and
-`MUSHROOM_LEAD_REOPEN_VERIFIED` evidence. Record which player held or walked
+controls and capture the fixture's `MUSHROOM_LEAD_HANDOFF_VERIFIED` evidence.
+Keep the owner connected while the guest leaves and rejoins to record
+`MUSHROOM_LEAD_GUEST_REJOIN_VERIFIED`. Verify both players reconnect after
+Save & Quit with `MUSHROOM_LEAD_REOPEN_VERIFIED`. Record which player held or walked
 Mushroom, which client observed the change, and the result after rejoining.
 The ESP32 firmware has two controller slots. A separate Windows client
 exercises an independent Realm connection. See the [firmware notes](firmware/README.md)

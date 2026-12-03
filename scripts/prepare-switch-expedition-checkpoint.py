@@ -25,7 +25,7 @@ def prepare_switch_checkpoint(server_zip, addon, server_dir, *, account, port, p
     if portal_course is not None and portal_course not in PORTAL_COURSES:
         raise ValueError(f"Unsupported Switch portal course: {portal_course}")
     server_dir.mkdir(parents=True, exist_ok=False)
-    prepare_server(server_zip, server_dir, WORLD)
+    prepare_server(server_zip, server_dir, WORLD, transport="nethernet")
     filename, declaration = ("mushroom-bedrock-switch-expedition.js", "SWITCH_TARGET_MILESTONE")
     if portal_course:
         filename, declaration = ("mushroom-bedrock-client-iron-portal.js", "SWITCH_PORTAL_COURSE")

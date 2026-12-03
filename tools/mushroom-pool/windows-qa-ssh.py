@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
+import time
 import uuid
 
 
@@ -39,7 +41,85 @@ parser.add_argument('--jev', action='store_true')
 parser.add_argument('--port', type=int)
 parser.add_argument('--seed', type=int)
 parser.add_argument('--upload-feeding', type=Path)
+parser.add_argument('--retail-control')
 options = parser.parse_args()
+if options.retail_control:
+    run_id = options.retail_control
+    if not re.fullmatch(r'supervised-retail-lead-rejoin-\d{8}T\d{12}Z', run_id):
+        parser.error('--retail-control requires a registered retail run ID.')
+    script = r'''
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$Directory = Join-Path $env:USERPROFILE 'MushroomQA\retail-bedrock\RUN_ID'
+if (!(Test-Path -LiteralPath (Join-Path $Directory 'request.json'))) { throw 'Unknown retail run.' }
+$Line = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('REQUEST_JSON'))
+    $Id = 0
+    try {
+        $Command = ConvertFrom-Json -InputObject $Line
+        $Id = [int]$Command.id
+        if ($Id -lt 1 -or $Id -gt 5000) { throw 'Invalid retail command sequence.' }
+        $File = Join-Path $Directory "command-$Id.json"
+        $Pending = "$File.pending"
+        [IO.File]::WriteAllText($Pending, $Line)
+        [IO.File]::Move($Pending, $File)
+        $Response = Join-Path $Directory "response-$Id.json"
+        $Until = [DateTime]::UtcNow.AddSeconds(8)
+        while (!(Test-Path -LiteralPath $Response) -and [DateTime]::UtcNow -lt $Until) {
+            Start-Sleep -Milliseconds 40
+        }
+        if (!(Test-Path -LiteralPath $Response)) { throw 'The native Windows worker did not acknowledge the command.' }
+        $Receipt = Get-Content -Raw -LiteralPath $Response | ConvertFrom-Json
+        if ($Receipt.id -ne $Id) { throw 'The native receipt has another sequence.' }
+        if ($Command.action -eq 'capture' -and $Receipt.status -eq 'ok') {
+            $Frame = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $Directory "frame-$Id.jpg")))
+            $Receipt | Add-Member -NotePropertyName frame -NotePropertyValue $Frame
+        }
+        [Console]::Out.WriteLine(($Receipt | ConvertTo-Json -Compress))
+    } catch {
+        $Failure = @{ id=$Id; status='blocked'; reason=$_.Exception.Message } | ConvertTo-Json -Compress
+        [Console]::Out.WriteLine($Failure)
+    }
+'''.replace('RUN_ID', run_id)
+    # Use separate SSH channels. Windows OpenSSH can stop relaying stdin after
+    # the first response on a long-running PowerShell session.
+    with tempfile.TemporaryDirectory(prefix='mushroom-retail-', dir='/tmp') as directory:
+        control = [*args[:-1], '-S', str(Path(directory) / 'ssh')]
+        target = args[-1]
+        master = subprocess.Popen([*control, '-M', '-N', target], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL)
+        try:
+            deadline = time.monotonic() + 7
+            while True:
+                check = subprocess.run([*control, '-O', 'check', target], stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+                if check.returncode == 0:
+                    break
+                if master.poll() is not None or time.monotonic() >= deadline:
+                    raise SystemExit('The Windows QA connection did not become ready.')
+                time.sleep(.1)
+            for line in sys.stdin:
+                request = base64.b64encode(line.strip().encode()).decode()
+                source = script.replace('REQUEST_JSON', request)
+                encoded = base64.b64encode(source.encode('utf-16le')).decode()
+                try:
+                    result = subprocess.run(
+                        [*control, target, 'powershell.exe', '-NoProfile', '-NonInteractive',
+                         '-EncodedCommand', encoded],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, check=True, timeout=10,
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    raise SystemExit('The Windows QA command channel did not return a receipt.')
+                sys.stdout.buffer.write(result.stdout)
+                sys.stdout.buffer.flush()
+        finally:
+            if master.poll() is None:
+                master.terminate()
+                try:
+                    master.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    master.kill()
+                    master.wait()
+    sys.exit(0)
 if options.upload_feeding:
     archive = options.upload_feeding.resolve()
     match = re.fullmatch(r'expedition-[0-9a-f]{40}-([0-9a-f]{64})\.zip', archive.name)
@@ -103,5 +183,10 @@ if not options.jev:
         '& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($payload)))'
     )
 encoded = base64.b64encode(script.encode('utf-16le')).decode()
-sys.exit(subprocess.run([*args, 'powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-                        input=stdin, text=True).returncode)
+command = [*args, 'powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]
+# Replace the wrapper so a caller timing out reaps SSH itself.
+with tempfile.TemporaryFile() as payload:
+    payload.write(stdin.encode('utf-8'))
+    payload.seek(0)
+    os.dup2(payload.fileno(), 0)
+    os.execv(command[0], command)

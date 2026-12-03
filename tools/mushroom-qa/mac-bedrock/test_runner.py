@@ -60,7 +60,10 @@ class RunnerTest(unittest.TestCase):
         frame.pixels = {}
         for x, signature in samples:
             frame.pixels.update(cells(x, signature))
-        self.assertEqual(runner.position([{"text": fixture_coordinates(frame)}]), (7, 221, 0))
+        for height in (1365, 1368):
+            with self.subTest(height=height):
+                frame.size = (2400, height)
+                self.assertEqual(fixture_coordinates(frame), "position: 7, 221, 0")
         frame.pixels.update(cells(402, "01110 10001 10001 01110 10001 10001 01110 00000"))
         self.assertEqual(runner.position([{"text": fixture_coordinates(frame)}]), (7, 221, 8))
         frame.pixels[(431, 302)] = 240
@@ -190,6 +193,32 @@ class RunnerTest(unittest.TestCase):
             self.assertFalse((home / "rotation.json").exists())
             self.assertFalse(list((home / "evidence").iterdir()))
 
+    def test_cold_start_waits_for_menu_before_resetting_fixture(self):
+        home = Path("/example")
+        archive = home / "fixture.mcworld"
+        session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home),
+                                        "fixture": str(archive)})
+        with patch.object(session, "connect"), patch.object(session, "attached", return_value=set()), \
+                patch.object(session, "frame", side_effect=[[], [{"text": "Play"}]]) as capture, \
+                patch("runner.time.sleep"), patch("runner.reset_world") as reset, \
+                patch.object(session, "enter", side_effect=runner.Blocked("end of setup check")):
+            with self.assertRaisesRegex(runner.Blocked, "end of setup check"):
+                session.exercise()
+        self.assertEqual(capture.call_count, 2)
+        reset.assert_called_once_with(archive, session.world)
+
+    def test_wait_for_menu_yields_if_another_world_opens(self):
+        home = Path("/example")
+        session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home)})
+        with patch.object(session, "connect"), \
+                patch.object(session, "attached", side_effect=[set(), {home / "personal"}]), \
+                patch.object(session, "frame", return_value=[]), patch("runner.time.sleep"), \
+                patch("runner.reset_world") as reset, patch.object(session, "ui") as input_event:
+            with self.assertRaises(runner.OtherWorldOpen):
+                session.exercise()
+        reset.assert_not_called()
+        input_event.assert_not_called()
+
     def test_unchanged_or_mismatched_position_cannot_pass(self):
         fixture = {"worlds": "/example", "profile_directory": "/example", "fixture": "/example/fixture.mcworld"}
         for reopened, failure in (((1, 2, 3), "did not change"), ((9, 2, 3), "differed"),
@@ -198,7 +227,7 @@ class RunnerTest(unittest.TestCase):
                     patch.object(runner.Session, "connect"), patch.object(runner.Session, "frame", return_value=[
                         {"text": "Worlds (1)", "x": 0.1, "y": 0.2}]), \
                     patch.object(runner.Session, "attached", return_value=set()), \
-                    patch.object(runner.Session, "in_fixture", side_effect=[False, False, True, True, True, True]), \
+                    patch.object(runner.Session, "in_fixture", side_effect=[False, True, True, True, True]), \
                     patch.object(runner.Session, "ui") as ui, patch.object(runner.Session, "publish"), \
                     patch.object(runner.Session, "enter", side_effect=[(1, 2, 3), reopened]), \
                     patch.object(runner.Session, "read_fixture", return_value=[

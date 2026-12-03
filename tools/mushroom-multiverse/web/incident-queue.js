@@ -17,7 +17,8 @@ export function createIncidentQueue({el,api,openRecord,timeNode}) {
   const inspector = el("article",{class:"qa-inspector"},details,log);
   const connection = el("p",{class:"qa-connection muted",role:"status"},"Loading queue…");
   const root = el("section",{class:"qa-work-queue"},
-    el("h2",{},"QA work queue"),connection,controls,
+    el("div",{class:"heading-row"},el("h2",{},"QA work queue"),el("a",{href:"#agents"},"Managed by QA incident worker")),
+    connection,controls,
     el("div",{class:"qa-workspace"},list,inspector));
   const buttons = new Map();
   let items = [], selectedGroup, selectedId, timer, disposed = false;
@@ -69,10 +70,11 @@ export function createIncidentQueue({el,api,openRecord,timeNode}) {
     if (detailKey!==lastDetail) {
       lastDetail = detailKey;
       details.replaceChildren(
-        el("div",{class:"qa-detail-meta"},el("span",{class:"qa-status "+item.group},item.label),
-          item.owner && el("span",{class:"muted"},item.owner)),
-        el("h3",{},item.scenario),
-        el("p",{class:"muted"},item.platform," · ",item.attempts,item.attempts===1?" attempt":" attempts"),
+        el("div",{class:"permission-request qa-detail-heading"},
+          el("div",{class:"qa-detail-meta"},el("span",{class:"qa-status "+item.group},item.label),
+            item.owner && el("span",{class:"muted"},item.owner)),
+          el("h3",{},item.scenario),
+          el("p",{class:"muted"},item.platform," · ",item.attempts,item.attempts===1?" attempt":" attempts")),
         el("dl",{class:"qa-facts"},
           item.next_actor && [el("dt",{},"Next action by"),el("dd",{},item.next_actor)],
           item.group==="queued" && item.next_check_at && [el("dt",{},"Next QA check"),

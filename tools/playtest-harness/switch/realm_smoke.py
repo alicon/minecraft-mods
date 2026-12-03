@@ -26,6 +26,12 @@ class Blocked(RuntimeError):
     """The client could not reach the requested test state."""
 
 
+class ScreenTimeout(Blocked):
+    def __init__(self, description, screen):
+        super().__init__(f"Timed out waiting for {description}")
+        self.screen = screen
+
+
 def plain(value):
     return " ".join(re.findall(r"[a-z0-9.]+", value.lower()))
 
@@ -116,6 +122,12 @@ def inventory_open(screen):
     )
 
 
+def container_inventory_open(screen):
+    return all(contains(screen, label) for label in (
+        "Inventory", "Take Half", "Quick Move", "Exit",
+    ))
+
+
 def player_died(screen):
     return contains(screen, "You Died") and contains(screen, "Respawn")
 
@@ -139,12 +151,34 @@ def nethernet_disconnect(screen):
             and any(contains(screen, marker) for marker in ("NetherNet", "connection to multiplayer services")))
 
 
+def lan_disconnect_code(screen):
+    if contains(screen, "Back to menu"):
+        if contains(screen, "authenticate to Microsoft services") and contains(screen, "Guardian"):
+            return "guardian"
+        if contains(screen, "Connection timed out.") and contains(screen, "for Kelp for more information"):
+            return "kelp"
+        if contains(screen, "Disconnected from Server") and contains(screen, "Terracotta"):
+            return "terracotta"
+        if contains(screen, "An error has occurred") and contains(screen, 'for "Boat" for more information'):
+            return "boat"
+    return None
+
+
+def eshop_unavailable(screen):
+    return all(contains(screen, label) for label in (
+        "Error Code: 2622-1502", "Some Nintendo eShop services are currently",
+        "unavailable", "Close", "Details",
+    ))
+
+
 def classify_screen(screen, name=""):
+    if eshop_unavailable(screen):
+        return "eshop_unavailable"
     if needs_controller(screen) or is_grip_order(screen):
         return "controller"
     if name == "player-died" or player_died(screen):
         return "dead"
-    if nethernet_disconnect(screen) or any(
+    if nethernet_disconnect(screen) or lan_disconnect_code(screen) or any(
             contains(screen, label) for label in ("Disconnected from host", "Disconnected from Server")):
         return "disconnected"
     if any(contains(screen, label) for label in ("Connecting to multiplayer game", "Loading resources", "Locating server", "Generating World")):
@@ -159,7 +193,7 @@ def classify_screen(screen, name=""):
         return "menu"
     if name.startswith("inventory-") or (name.startswith("y-") and contains(screen, "All recipes")):
         return "play"
-    if has_hud(screen) or inventory_open(screen) or contains(screen, "All recipes"):
+    if has_hud(screen) or inventory_open(screen) or container_inventory_open(screen) or contains(screen, "All recipes"):
         return "in_game"
     return "unverified"
 
@@ -201,12 +235,13 @@ def publish_live(directory, report, pid, receipt=None):
 
 
 _OCR_TIMEOUT = 8
+_OCR_STARTUP_TIMEOUT = 18
 
 
 @contextmanager
-def screen_reader(executable, *, detailed=False):
-    def start():
-        return subprocess.Popen(executable, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def screen_reader(executable, *, detailed=False, alternate=None):
+    def start(command):
+        return subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
     def stop(process):
         if process.poll() is None:
@@ -219,27 +254,37 @@ def screen_reader(executable, *, detailed=False):
         process.stdin.close()
         process.stdout.close()
 
-    process = start()
+    command = executable
+    process = start(command)
+    answered = False
 
-    def recognize(path):
-        nonlocal process
+    def recognize(path, *, refresh=None):
+        nonlocal process, command, answered
         latest_error = None
         for attempt in range(2):
             try:
                 process.stdin.write(f"{path.resolve()}\n")
                 process.stdin.flush()
-                if not select.select([process.stdout], [], [], _OCR_TIMEOUT)[0]:
+                # Vision initializes lazily, so the first frame can cost more than a warm read.
+                timeout = _OCR_TIMEOUT if answered else _OCR_STARTUP_TIMEOUT
+                if not select.select([process.stdout], [], [], timeout)[0]:
                     raise TimeoutError("the reader did not respond")
                 line = process.stdout.readline()
                 if not line:
                     raise EOFError("the reader exited")
                 result = json.loads(line)
+                answered = True
                 return result if detailed else "\n".join(result)
             except (OSError, EOFError, ValueError) as error:
                 latest_error = error
                 if attempt == 0:
                     stop(process)
-                    process = start()
+                    if alternate is not None:
+                        command = alternate if command == executable else executable
+                    process = start(command)
+                    answered = False
+                    if refresh is not None:
+                        refresh()
         raise Blocked(f"The screen reader did not respond after restart: {latest_error}") from latest_error
 
     try:
@@ -304,7 +349,8 @@ class Smoke:
                 self.control.press("a")
             time.sleep(.8)
             response = self.screen()
-            if classify_screen(response) in {"menu", "in_game", "joining", "dead", "disconnected"}:
+            if classify_screen(response) in {"menu", "in_game", "joining", "dead", "disconnected",
+                                             "eshop_unavailable"}:
                 self.record("controller-reassigned", response)
                 return response
         self.record("controller-reassignment-blocked", response)
@@ -339,7 +385,7 @@ class Smoke:
                 return response
             time.sleep(.35)
         self.record("timeout", response)
-        raise Blocked(f"Timed out waiting for {description}")
+        raise ScreenTimeout(description, response)
 
     def open_play(self):
         response = self.wait(lambda s: contains(s, "Minecraft") or has_tabs(s) or is_title(s),
@@ -433,12 +479,13 @@ class Smoke:
 
     def close_inventory(self, screen):
         for _ in range(3):
-            if inventory_open(screen):
+            if inventory_open(screen) or container_inventory_open(screen):
                 self.control.press("b", duration=.26)
             deadline = time.monotonic() + 2
             while time.monotonic() < deadline:
                 screen = self.gameplay_screen()
-                if (has_hud(screen) or has_quit(screen) or local_worlds(screen)) and not inventory_open(screen):
+                if (has_hud(screen) or has_quit(screen) or local_worlds(screen)) and not (
+                        inventory_open(screen) or container_inventory_open(screen)):
                     return screen
                 time.sleep(.3)
         self.record("inventory-exit-unverified", screen)
@@ -514,11 +561,19 @@ def wait_for_controller(host, *, stable_samples=1):
 
 
 def preflight(host):
-    status = controller_status(host)
-    if not status.get("wifi_connected"):
-        raise Blocked("The ESP32 is reachable but has not joined Wi-Fi")
-    if status.get("controller_client_connected"):
-        raise Blocked("The ESP32 is already serving another controller session")
+    for attempt in range(3):
+        try:
+            status = controller_status(host)
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            if attempt == 2:
+                raise Blocked(f"Could not read the ESP32 preflight status after three attempts: {error}") from error
+            time.sleep(.75)
+            continue
+        if not status.get("wifi_connected"):
+            raise Blocked("The ESP32 is reachable but has not joined Wi-Fi")
+        if status.get("controller_client_connected"):
+            raise Blocked("The ESP32 is already serving another controller session")
+        return
 
 
 def main():

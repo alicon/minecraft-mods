@@ -37,7 +37,8 @@ def supervisor_lanes(current):
     try:
         snapshot = json.loads((QA_HOME / 'meta-supervisor/status.json').read_text())
         if 0 <= current - epoch(snapshot.get('observed_at')) <= SAMPLE_TTL:
-            lanes = {label: {key: lane[key] for key in ('state', 'reason', 'target') if key in lane}
+            lanes = {label: {key: lane[key] for key in ('state', 'reason', 'target', 'active', 'starting', 'held')
+                             if key in lane}
                      for label, lane in snapshot.get('lanes', {}).items() if isinstance(lane, dict)}
     except (OSError, ValueError, AttributeError):
         pass

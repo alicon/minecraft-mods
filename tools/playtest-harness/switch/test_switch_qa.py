@@ -9,13 +9,27 @@ import zlib
 
 from realm_smoke import (
     Blocked, Smoke, contains, has_quit, has_realm_play, has_tabs, local_worlds, matches_smoke_world,
-    matches_world, player_died, publish_live, wait_for_controller,
+    matches_world, player_died, preflight, publish_live, wait_for_controller,
 )
 from switch_checkpoint import publish
 from switch_rig import packet
 
 
 class ControllerReports(unittest.TestCase):
+    @patch("realm_smoke.time.sleep")
+    @patch("realm_smoke.controller_status")
+    def test_preflight_retries_a_slow_status_read(self, status, sleep):
+        status.side_effect = [TimeoutError("slow read"), {"wifi_connected": True}]
+        preflight("esp.local")
+        self.assertEqual(status.call_count, 2)
+        sleep.assert_called_once()
+
+    @patch("realm_smoke.controller_status", return_value={"wifi_connected": True, "controller_client_connected": True})
+    def test_preflight_does_not_retry_a_confirmed_busy_controller(self, status):
+        with self.assertRaisesRegex(Blocked, "already serving"):
+            preflight("esp.local")
+        status.assert_called_once_with("esp.local")
+
     @patch("realm_smoke.time.sleep")
     @patch("realm_smoke.controller_status")
     def test_wait_retries_status_errors_and_requires_secondary_handshake(self, status, sleep):

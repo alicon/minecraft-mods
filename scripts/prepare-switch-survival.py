@@ -35,7 +35,7 @@ def main():
         parser.error("Use a signed 64-bit Minecraft seed")
 
     args.server_dir.mkdir(parents=True, exist_ok=False)
-    prepare_server(args.server_zip, args.server_dir, WORLD)
+    prepare_server(args.server_zip, args.server_dir, WORLD, transport="nethernet")
     source = Path(__file__).with_name("fixtures") / "mushroom-bedrock-switch-survival.js"
     install_probe(args.server_dir, WORLD, source, support_scripts=(source.with_name("survival-observer.js"),))
     install_addon(args.addon, args.server_dir, WORLD)

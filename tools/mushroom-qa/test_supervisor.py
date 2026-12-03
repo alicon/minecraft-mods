@@ -32,6 +32,22 @@ class SupervisorTest(unittest.TestCase):
             result, requested = supervisor.java_status('mac', dict(healthy, **delta), {}, 20)
             self.assertEqual((result['state'], requested), (state, starts))
 
+    def test_explicitly_disabled_java_lane_is_not_reported_at_capacity(self):
+        sample = {'active_count': 0, 'starting_count': 0, 'latest_revision': 'abc1234'}
+        status, requested = supervisor.java_status('mac', sample, {'mac_target_active': 0}, 1)
+        self.assertEqual((status['state'], requested), ('paused', False))
+        self.assertIn('target is zero', status['reason'])
+
+    def test_adaptive_java_lane_reports_headroom_for_another_start(self):
+        sample = {'active_count': 2, 'starting_count': 0, 'latest_revision': 'abc1234',
+                  'memory_pressure': 1, 'avail_gib': 10}
+        config = {'mac_target_active': None}
+        ready, requested = supervisor.java_status('mac', sample, config, 1)
+        self.assertEqual((ready['target'], ready['state'], requested), (None, 'refilling', True))
+        waiting, requested = supervisor.java_status('mac', dict(sample, starting_count=1), config, 1)
+        self.assertEqual((waiting['state'], requested), ('capacity_limited', False))
+        self.assertIn('10.5 GiB', waiting['reason'])
+
     def test_switch_pause_and_cooldown_preserve_runner_ownership(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(supervisor, 'request_job') as dispatch:
             root = Path(tmp)
@@ -78,6 +94,23 @@ class SupervisorTest(unittest.TestCase):
 
 
 class ProviderTest(unittest.TestCase):
+    def test_default_codex_runtime_comes_only_from_the_cli_header(self):
+        header = 'OpenAI Codex v0.173.0-alpha.4.1\n--------\nmodel: gpt-6.2-sol\nreasoning effort: none'
+        output = header + '\n--------\nuser\nmodel: misleading\nreasoning effort: high'
+        settings = {'model': 'gpt-6.2-sol', 'effort': 'none'}
+        self.assertEqual(providers.codex_runtime(output), settings)
+        self.assertEqual(providers.codex_runtime(header), {})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
+            root = Path(tmp)
+
+            def evaluate(*args, on_runtime):
+                on_runtime(settings)
+                return 'A test suggestion', None
+
+            run.side_effect = evaluate
+            self.assertEqual(providers.advise(root, 'research', 'test'), ('codex', 'A test suggestion'))
+            self.assertEqual(supervisor.read_json(root / 'providers.json')['codex']['runtime'], settings)
+
     def test_guidance_and_implementation_select_distinct_profiles(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
             run.return_value = ('A focused experiment', None)

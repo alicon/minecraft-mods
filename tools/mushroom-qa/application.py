@@ -7,11 +7,14 @@ import fcntl
 import os
 from pathlib import Path
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
 
 from supervisor import QA_HOME, write_json
+from mission import MISSION, expire
+from approvals import execute_approved_budgets
 from control import APPLICATION_PAUSE, APPLICATION_PAUSE_OWNER, application_control, mark_pause, marker_is, registry
 
 LABEL = 'com.alicon.mushroom-qa-supervisor'
@@ -22,9 +25,18 @@ PHASES = {
     'native_replay': 'native_replay.py',
     'switch_comparison': 'lane_trial.py',
     'windows_feeding': 'windows_feeding.py',
+    'java_daycare': 'java_daycare.py',
+    'scenario_scout': 'scenario_scout.py',
 }
 INTERVAL = 30
-MISSION = 'Keep finding gameplay bugs and verify improvements to the Minecraft QA harness.'
+
+
+def boot_session():
+    try:
+        return subprocess.check_output(['/usr/sbin/sysctl', '-n', 'kern.bootsessionuuid'],
+                                       stderr=subprocess.DEVNULL, text=True, timeout=2).strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
 def sync_pause_markers(home):
@@ -60,6 +72,7 @@ class Application:
         self.due = dict.fromkeys(PHASES, 0)
         self.exits = {}
         self.started = self.timestamp(time.time())
+        self.boot_session = boot_session()
         self.stopping = False
 
     @staticmethod
@@ -75,6 +88,13 @@ class Application:
 
         with application_control(self.home):
             paused = sync_pause_markers(self.home)
+            if not self.stopping and now >= self.due['coordinator']:
+                expire(self.home, now)
+                if not paused:
+                    try:
+                        execute_approved_budgets(self.home, now)
+                    except (OSError, sqlite3.Error) as error:
+                        print(f'Permission queue unavailable: {type(error).__name__}', file=sys.stderr)
             if not self.stopping:
                 for phase, module in PHASES.items():
                     if phase in self.children or now < self.due[phase]:
@@ -83,7 +103,7 @@ class Application:
                         continue
                     if phase not in ('coordinator', 'agent') and not (self.meta / module).is_file():
                         continue
-                    self.due[phase] = now + INTERVAL
+                    self.due[phase] = now + (300 if phase == 'scenario_scout' else INTERVAL)
                     try:
                         self.children[phase] = self.spawn(
                             [sys.executable, '-B', str(self.meta / module), '--qa-home', str(self.home)],
@@ -94,6 +114,7 @@ class Application:
         write_json(self.meta / 'application-status.json', {
             'pid': os.getpid(),
             'started_at': self.started,
+            'boot_session': self.boot_session,
             'observed_at': self.timestamp(now),
             'mission': MISSION,
             'state': 'draining' if self.stopping else 'paused' if paused else 'running',

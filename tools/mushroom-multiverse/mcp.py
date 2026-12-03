@@ -15,9 +15,34 @@ from qa_reports import DISCOVERY_FIELDS, FIX_FIELDS, agent_credit, report_bug, r
 from scenarios import assign_scenario, scenario_assignments, scenario_catalog
 
 VERSIONS = {"2024-11-05","2025-03-26","2025-06-18","2025-11-25"}
+import approvals
+import mission
+import qa_team
+
 TEXT = {"type":"string"}
 INTEGER = {"type":"integer"}
 TOOLS = {
+    "get_qa_jobs": ("Read the standing mission and recent durable jobs. Supply an ID for any particular job.",
+                    {"id": TEXT}, []),
+    'browse_qa_scenarios': ('Browse reviewed scenarios and proposed gameplay ideas.', {}, []),
+    'browse_qa_agents': ('Browse QA roles, current incidents, and scoped guidance on operator connections.', {}, []),
+    'propose_qa_scenario': ('Contribute a QA idea. It enters the proposal list for review.',
+                            dict.fromkeys(qa_team.IDEA_FIELDS, TEXT), qa_team.IDEA_FIELDS),
+    'guide_qa_agent': ('Supply temporary tactical guidance to a role that accepts it.',
+                       {'id': TEXT, 'agent': TEXT, 'prompt': TEXT, 'duration_seconds': INTEGER}, qa_team.GUIDANCE_FIELDS),
+    "submit_qa_job": ("Submit an interpreted disposable QA plan with a stable request ID.",
+        {"request_id": TEXT, "objective": TEXT, "platforms": {"type":"array","items":{"enum":mission.PLATFORMS}},
+         "scenarios":{"type":"array","items":{"enum":mission.SCENARIOS}}, "duration_seconds": INTEGER,
+         "max_attempts": INTEGER, "required_passes": INTEGER, "priority_seconds": INTEGER}, mission.JOB_FIELDS),
+    "edit_qa_job": ("Pause, resume or temporarily prioritize a durable QA job.",
+        {"id": TEXT, "request_id": TEXT, "action": {"enum":["pause","resume","prioritize"]},
+         "priority_seconds": INTEGER}, ["id","request_id","action","priority_seconds"]),
+    "request_qa_budget": ("Ask the owner to increase the attempt allowance for a disposable QA job.",
+        {"id":TEXT, "job_id":TEXT, "max_attempts":INTEGER, "agent":TEXT, "reason":TEXT},
+        ["id","job_id","max_attempts","agent","reason"]),
+    "request_permission": ("Ask the operator for one specific out-of-policy action. Reuse the ID on retry. A materially changed action requires a new request.",
+        dict.fromkeys(("id", *approvals.FIELDS), TEXT), ["id", *approvals.FIELDS]),
+    "get_permission": ("Read the decision for an exact permission request.", {"id":TEXT}, ["id"]),
     "get_overview": ("Get dashboard totals, platform lanes, and featured evidence.",{},[]),
     "get_timeline": ("Read the shared QA timeline with live state or a historical wall-clock focus.",
                      {"focus":INTEGER,"minutes":INTEGER},[]),
@@ -54,13 +79,31 @@ TOOLS = {
     "export_audit": ("Write the same full audit JSON that the browser downloads to a private local file.",
                      {},[]),
 }
-WRITES = {"report_bug", "report_fix", "assign_qa_scenario", "add_feedback","set_review_state","export_audit", "request_harness_action"}
+JOB_WRITES = {"submit_qa_job", "edit_qa_job", 'propose_qa_scenario', 'guide_qa_agent'}
+WRITES = JOB_WRITES | {"request_qa_budget", "request_permission", "report_bug", "report_fix", "assign_qa_scenario", "add_feedback","set_review_state","export_audit", "request_harness_action"}
 
 
 def control_enabled():
     return os.environ.get('MUSHROOM_MULTIVERSE_CONTROL') == '1'
 
 def run_tool(name, args):
+    if name == 'get_qa_jobs':
+        return mission.inspect_job(QA_HOME, args["id"]) if "id" in args else mission.list_jobs(QA_HOME)
+    if name == 'browse_qa_scenarios':
+        return qa_team.scenario_browser(QA_HOME, scenario_catalog())
+    if name == 'browse_qa_agents':
+        with connect() as db:
+            return qa_team.agent_browser(QA_HOME, control_enabled(), incidents=incident_queue(db)['items'])
+    if name in JOB_WRITES:
+        if not control_enabled():
+            raise ValueError('Job controls are disabled for this MCP connection.')
+        if name == 'submit_qa_job':
+            return mission.submit(QA_HOME, args, 'operator-mcp')
+        if name == 'propose_qa_scenario':
+            return qa_team.submit_idea(QA_HOME, args, 'operator-mcp')
+        if name == 'guide_qa_agent':
+            return qa_team.steer(QA_HOME, args, 'operator-mcp')
+        return mission.edit(QA_HOME, args)
     if name == 'get_harness_status':
         return control_status(QA_HOME, can_manage=control_enabled())
     if name == 'request_harness_action':
@@ -70,6 +113,12 @@ def run_tool(name, args):
     if name == "get_qa_scenarios":
         return scenario_catalog(args.get("platform", ""), args.get("seed"), args.get("scenario"))
     with connect() as db:
+        if name == "request_qa_budget":
+            return approvals.request_budget(db, QA_HOME, args)
+        if name == "request_permission":
+            return approvals.submit(db, args)
+        if name == "get_permission":
+            return approvals.get(db, args["id"])
         if name == "assign_qa_scenario":
             return assign_scenario(db, args)
         if name == "get_qa_assignments":
@@ -132,7 +181,7 @@ def handle(method, params):
                           "annotations":{"readOnlyHint":name not in WRITES,
                                          "destructiveHint": name == 'request_harness_action'}}
                          for name,(desc,fields,required) in sorted(TOOLS.items())
-                         if name != 'request_harness_action' or control_enabled()]}
+                         if name not in JOB_WRITES | {'request_harness_action'} or control_enabled()]}
     if method == "tools/call":
         try:
             value = run_tool(params.get("name"),params.get("arguments") or {})

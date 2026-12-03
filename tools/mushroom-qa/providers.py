@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -14,15 +15,8 @@ import tempfile
 import time
 
 from supervisor import QA_HOME, read_json, write_json
-
-PROFILES = {
-    'incident': ['codex-guidance'],
-    'research': ['codex', 'carbon'],
-    'hourly': ['carbon', 'codex'],
-    'guidance': ['codex-guidance', 'carbon', 'codex'],
-    'implementation': ['codex-implementation', 'codex', 'carbon'],
-    'campaign-vision': ['codex-terra', 'codex-luna'],
-}
+from qa_team import (CARBON_MODEL, GUIDANCE_EFFORT, GUIDANCE_MODEL, IMPLEMENTATION_EFFORT,
+                     IMPLEMENTATION_MODEL, PROFILES, provider_profile)
 COOLDOWN = 900
 CAMPAIGN_TIMEOUT_RETRY = 45
 CODEX_APP = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
@@ -43,13 +37,13 @@ def commands(config, sandbox):
         return ([*argv, '-'], output, False)
 
     available = {
-        'carbon': ([agy, '--model', config.get('carbon_model', 'gemini-4-carbon-medium'), '--sandbox',
+        'carbon': ([agy, '--model', config.get('carbon_model', CARBON_MODEL), '--sandbox',
                    '--mode', 'plan', '--output-format', 'text', '--print'], None, True),
         'codex': codex_command('codex'),
         'codex-terra': codex_command('codex-terra', 'gpt-6.1-terra', 'low'),
         'codex-luna': codex_command('codex-luna', 'gpt-6-luna', 'low'),
-        'codex-guidance': codex_command('codex-guidance', config.get('guidance_model', 'gpt-6.2-astra'), 'high'),
-        'codex-implementation': codex_command('codex-implementation', config.get('implementation_model', 'gpt-6.2-sol'), 'low'),
+        'codex-guidance': codex_command('codex-guidance', config.get('guidance_model', GUIDANCE_MODEL), GUIDANCE_EFFORT),
+        'codex-implementation': codex_command('codex-implementation', config.get('implementation_model', IMPLEMENTATION_MODEL), IMPLEMENTATION_EFFORT),
     }
     extra = config.get('providers')
     if isinstance(extra, dict):
@@ -91,7 +85,19 @@ def communicate_events(process, prompt, timeout, on_event):
             return stdout, stderr
 
 
-def run_provider(argv, output, takes_argument, prompt, workdir, timeout, *, on_event=None):
+def codex_runtime(stderr):
+    parts = stderr.split('\n--------\n', 2)
+    if len(parts) != 3 or not re.search(r'^OpenAI Codex v[\w.\-+]+$', parts[0], re.MULTILINE):
+        return {}
+    settings = {}
+    for label, key in (('model', 'model'), ('reasoning effort', 'effort')):
+        pattern = rf'^{label}: ([A-Za-z0-9][A-Za-z0-9_.:/-]{{0,79}})$'
+        if match := re.search(pattern, parts[1], re.MULTILINE):
+            settings[key] = match[1]
+    return settings
+
+
+def run_provider(argv, output, takes_argument, prompt, workdir, timeout, *, on_event=None, on_runtime=None):
     # agy print mode expects a prompt argument. Codex reads its prompt on stdin.
     if takes_argument:
         argv = [*argv, prompt]
@@ -116,6 +122,8 @@ def run_provider(argv, output, takes_argument, prompt, workdir, timeout, *, on_e
                 capacity = any(message in (stdout + stderr).lower()
                                for message in ('quota', 'rate limit', 'resource_exhausted', 'overloaded'))
                 return None, 'capacity' if capacity else 'unavailable'
+            if on_runtime:
+                on_runtime(codex_runtime(stderr))
         return (output.read_text() if output else stdout).strip(), None
     except OSError:
         return None, 'unavailable'
@@ -132,11 +140,7 @@ def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=
         state_path = home / 'providers.json'
         config = read_json(home / 'config.json')
         available = commands(config, Path(temporary))
-        preferences = config.get('profiles')
-        choices = preferences.get(kind) if isinstance(preferences, dict) else None
-        if not isinstance(choices, list):
-            choices = PROFILES[kind]
-        for name in choices:
+        for name in provider_profile(config, kind):
             if not isinstance(name, str) or name not in available:
                 continue
             with (home / f'{name}.lock').open('a') as lease:
@@ -151,12 +155,16 @@ def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=
                 if time.time() < retry_at:
                     continue
                 argv, output, takes_argument = available[name]
+                runtime = {}
                 if images and name in {'codex-guidance', 'codex-terra', 'codex-luna'} and argv[-1] == '-':
                     argv = [*argv[:-1], *(part for path in images for part in ('--image', str(path))), '-']
                 if on_event and name in {'codex-guidance', 'codex-terra', 'codex-luna'} and argv[1:2] == ['exec']:
                     argv = [*argv[:2], '--json', *argv[2:]]
                     answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout,
                                                  on_event=on_event)
+                elif name == 'codex' and output is not None:
+                    answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout,
+                                                 on_runtime=runtime.update)
                 else:
                     answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout)
                 if not error and (not answer or not all(heading in answer.splitlines() for heading in headings)):
@@ -167,6 +175,8 @@ def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=
                     state = read_json(state_path)
                     state[name] = ({'status': error, 'checked_at': now, 'retry_at': now + retry_delay(kind, error)} if error else
                                    {'status': 'available', 'checked_at': now, 'last_profile': kind})
+                    if not error and runtime:
+                        state[name]['runtime'] = runtime
                     write_json(state_path, state)
                 if not error:
                     return name, answer

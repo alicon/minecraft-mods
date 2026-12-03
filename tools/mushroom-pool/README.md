@@ -26,6 +26,12 @@ on a launch. Confirm the native report reached `ready` before counting it.
 The pool runs the Rules controller on both hosts. Each fresh launch gets its
 own seed, including workers launched in the same scheduling cycle.
 
+Set `mac_target_active` to `null` for memory-based capacity. A positive
+number sets a fixed ceiling, and zero pauses the lane. During temporary
+memory pressure, keep the target in place. The pool retries when pressure is
+normal and available memory covers the reserve plus allowances for pending
+starts and the next worker. Startup limits control how fast the pool grows.
+
 The current capacity evidence lives in `scale-results.json`. Its tick and
 observation timings come from read-only samples against concurrently loaded
 clients. For a new measurement, stage starts in pairs, wait for each to enter

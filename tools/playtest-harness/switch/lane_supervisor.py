@@ -4,23 +4,28 @@ import argparse
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import signal
+import sys
 import time
 from types import SimpleNamespace
 
-from lane_lan import verify_causeway
+from lane_lan import discovery_status, verify_causeway
 from lane_companion import verify_companion
 from lane_recovery import RigBlocked
 import lane_trial
 from lane_scenarios import LaneSmoke, assert_idle, verify_local
 from realm_smoke import Blocked, preflight, screen_reader
+from retail_pair import SCENARIO as RETAIL_PAIR, verified_receipts as retail_receipts, verify_retail_pair
 from switch_rig import Capture, Controller, rig_lock
 
-SCENARIOS = {"local": verify_local, "causeway": verify_causeway, "companion": verify_companion}
+SCENARIOS = {"local": verify_local, "causeway": verify_causeway, "companion": verify_companion,
+             "retail-pair": verify_retail_pair}
+REGRESSION_PRIORITY_DELAY = 300
 
 
 class OperatorHold(Blocked):
@@ -42,6 +47,15 @@ def read_json(path):
     return {}
 
 
+def reviewed_fixture_changed(scenario, outcome):
+    previous = outcome.get("tested_catalog_sha256")
+    return previous is not None and previous != scenario_digest(scenario)
+
+
+def scenario_ready(scenario, outcome, now):
+    return outcome.get("retry_at", 0) <= now or reviewed_fixture_changed(scenario, outcome)
+
+
 def select_scenario(scenarios, state, now):
     start = state.get("next", 0) % len(scenarios)
     outcomes = state.get("outcomes", {})
@@ -50,8 +64,14 @@ def select_scenario(scenarios, state, now):
         index = (start + offset) % len(scenarios)
         scenario = scenarios[index]
         saved = outcomes.get(scenario["id"], {})
-        if saved.get("retry_at", 0) <= now:
+        if scenario_ready(scenario, saved, now):
             eligible.append((index, scenario))
+    for candidate in eligible:
+        scenario = candidate[1]
+        outcome = outcomes.get(scenario["id"], {})
+        if (scenario.get("kind") != "companion" and outcome
+                and now - outcome.get("retry_at", now) >= REGRESSION_PRIORITY_DELAY):
+            return candidate
     for candidate in eligible:
         scenario = candidate[1]
         outcome = outcomes.get(scenario["id"], {})
@@ -61,13 +81,38 @@ def select_scenario(scenarios, state, now):
     for candidate in eligible:
         if candidate[1].get("kind") == "companion":
             return candidate
-    return next(iter(eligible), None)
+    if eligible:
+        return eligible[0]
+    # When network cases are backing off, keep exercising the physical rig
+    # with the already qualified local copy. Respect a failed copy's cooldown.
+    return verified_local_case(scenarios, outcomes)
+
+
+def verified_local_case(scenarios, outcomes):
+    return next(((index, scenario) for index, scenario in enumerate(scenarios)
+                 if scenario.get("kind") == "local"
+                 and outcomes.get(scenario["id"], {}).get("status") == "passed"), None)
+
+
+def scenario_digest(scenario):
+    digest = hashlib.sha256(json.dumps(scenario, sort_keys=True).encode())
+    if scenario.get("kind") == "retail-pair":
+        source = Path(__file__).resolve().parent
+        for name in ("retail_fixture.py", "retail_host.py", "retail_lead.py", "retail_pair.py",
+                     "retail_windows.ps1", "local_smoke.py", "lane_recovery.py"):
+            digest.update((source / name).read_bytes())
+    return digest.hexdigest()
 
 
 def advance(state, index, scenario, report, now):
     outcomes = state.setdefault("outcomes", {})
     old = outcomes.get(scenario["id"], {})
-    failures = 0 if report["status"] == "passed" else old.get("failures", 0) + 1
+    catalog = (report.get("dispatch") or {}).get("catalog_sha256")
+    previous_catalog = old.get("tested_catalog_sha256")
+    previous_failures = old.get("failures", 0)
+    if catalog and previous_catalog and catalog != previous_catalog:
+        previous_failures = 0
+    failures = 0 if report["status"] == "passed" else previous_failures + 1
     # A blocked listing must not monopolize the rig. Each retry remains
     # eligible later, with a bounded delay after consecutive problems.
     retry_at = now + (min(900, 30 * (2 ** min(failures - 1, 5))) if failures
@@ -75,6 +120,8 @@ def advance(state, index, scenario, report, now):
     outcomes[scenario["id"]] = {
         "run": report["run"], "status": report["status"], "reason": report["reason"],
         "failures": failures, "retry_at": retry_at,
+        "last_pass": now if report["status"] == "passed" else old.get("last_pass", 0),
+        "tested_catalog_sha256": catalog,
     }
     state["next"] = index + 1
     return state
@@ -105,7 +152,7 @@ def scheduled_tick(lock_file):
             yield True
 
 
-def run_case(config, scenario, runtime, directory):
+def run_case(config, scenario, runtime, directory, dispatch=None):
     report = {
         "run": directory.name, "scenario": scenario["scenario"], "status": "running",
         "world": scenario["world"], "route": scenario["route"], "platform": "Nintendo Switch",
@@ -113,6 +160,10 @@ def run_case(config, scenario, runtime, directory):
         "input": "SwitchNet slot 2 over ESP32 Wi-Fi and dock USB",
         "steps": [], "started": time.monotonic(),
     }
+    if dispatch:
+        report["dispatch"] = dispatch
+        report["scenario_id"] = scenario["id"]
+        report["config_sha256"] = scenario_digest(scenario)
     seed_tag = directory.name.rsplit("-", 1)[-1]
     if seed_tag.startswith("s") and seed_tag[1:].isdigit() and scenario.get("assignment_id"):
         report["assignment_id"] = scenario["assignment_id"]
@@ -129,9 +180,10 @@ def run_case(config, scenario, runtime, directory):
     try:
         check_pause()
         preflight(config["controller_host"])
+        reader = [config["ocr"], "--observe"]
         with Capture(config["capture_host"], directory, ssh_config=config.get("capture_ssh_config")) as capture, \
                 Controller(config["controller_host"], 2) as control, \
-                screen_reader([config["ocr"], "--observe"], detailed=True) as recognize:
+                screen_reader(reader, detailed=True, alternate=[*reader, "--accelerated"]) as recognize:
             runner = LaneSmoke(args, control, capture, recognize, report)
             with issue_timeout(210):
                 assert_idle(runner)
@@ -156,11 +208,88 @@ def run_case(config, scenario, runtime, directory):
             with suppress(OSError):
                 runner.record(report["status"], "")
     finally:
-        report.pop("started")
+        report["elapsed_seconds"] = round(time.monotonic() - report.pop("started"), 2)
         report["finished_utc"] = datetime.now(timezone.utc).isoformat()
         atomic_json(directory / "report.json", report)
         atomic_json(directory / "lane-result.json", report)
     return report
+
+
+def mission_dispatch(config, runtime, state, now, make_run, local_only):
+    if not config.get("mission_jobs"):
+        return None, None, None
+    home = runtime.parent
+    # Installed by the QA app. Use the trusted deployment, alongside control.py.
+    source = str(home / "meta-supervisor")
+    if source not in sys.path:
+        sys.path.insert(0, source)
+    import mission
+
+    def receipt_for(run, job_id, scenario):
+        if Path(run).name != run:
+            return None
+        path = Path(config["evidence"]) / run / "lane-result.json"
+        try:
+            raw = path.read_bytes()
+            result = json.loads(raw)
+        except (OSError, ValueError):
+            return None
+        if (result.get("run") != run or result.get("scenario_id") != scenario
+                or (result.get("dispatch") or {}).get("job_id") != job_id
+                or result.get("disposable") is not True
+                or result.get("status") not in ("passed", "failed", "blocked", "held")):
+            return None
+        if result["status"] == "passed":
+            if not result.get("save_and_quit_verified"):
+                return None
+            if scenario == RETAIL_PAIR:
+                if not retail_receipts(path.parent, result):
+                    return None
+            elif scenario != "local" and not result.get("server_stop_verified"):
+                return None
+        keys = ("status", "reason", "route", "platform", "input", "world", "elapsed_seconds",
+                "observed_client_version", "addon_sha256", "config_sha256", "variation_seed",
+                "fixture_sha256", "host_platform", "host_client_version", "host_input", "shared_assertions",
+                "host_save_and_quit_verified", "host_exit_verified", "host_save_utc",
+                "save_and_quit_verified", "server_stop_verified", "verified_gameplay_seconds",
+                "longest_verified_play_seconds")
+        return dict({key: result[key] for key in keys if key in result}, path=str(path),
+                    sha256=hashlib.sha256(raw).hexdigest())
+
+    platform = "Switch · Bedrock"
+
+    def reconcile():
+        mission.recover_attempts(home, platform, receipt_for, time.time())
+
+    reconcile()
+    outcomes = state.get("outcomes", {})
+    cases = [case for case in config["scenarios"] if not local_only or case["kind"] == "local"]
+    eligible = {
+        case["id"]: case.get("timeout_seconds", 180) + 300 for case in cases
+        if scenario_ready(case, outcomes.get(case["id"], {}), now)
+        or outcomes.get(case["id"], {}).get("status") == "passed"
+    }
+    catalogs = {case["id"]: scenario_digest(case) for case in cases}
+    assignment = mission.claim_attempt(home, platform, eligible, make_run, now)
+    if assignment:
+        assignment["catalog_sha256"] = catalogs[assignment["scenario"]]
+        return assignment["scenario"], assignment, reconcile
+    if (home / "meta-supervisor/application-paused").exists():
+        return None, None, None
+    # A fixture with old or missing native proof needs time even during a
+    # continuous stream of companion checks.
+    ready = [case["id"] for case in cases if scenario_ready(case, outcomes.get(case["id"], {}), now)]
+    if ready:
+        def changed(name):
+            previous = outcomes.get(name, {}).get("tested_catalog_sha256")
+            return previous is not None and previous != catalogs[name]
+
+        selected = min(ready, key=lambda name: (not changed(name), outcomes.get(name, {}).get("last_pass", 0), name))
+        return selected, {
+            "selection": "Reviewed fixture changed" if changed(selected) else "Oldest verified coverage",
+            "catalog_sha256": catalogs[selected], "deferred_scenarios": sorted(set(ready) - {selected}),
+        }, None
+    return None, None, None
 
 
 def tick(config, runtime):
@@ -169,6 +298,8 @@ def tick(config, runtime):
 
     def report_state(status, reason, **details):
         stamp = datetime.now(timezone.utc).isoformat()
+        if status == "running":
+            details["pid"] = os.getpid()
         atomic_json(status_path, {"status": status, "reason": reason, "observed_at": stamp, **details})
         print(stamp, status, reason, flush=True)
 
@@ -187,6 +318,28 @@ def tick(config, runtime):
                      attempts=rig.get("attempts"))
         return
     comparison = lane_trial.pending(runtime)
+    selected = select_scenario(config["scenarios"], state, now)
+    local = verified_local_case(config["scenarios"], state.get("outcomes", {}))
+    if comparison:
+        request = comparison[1]
+        case_id = lane_trial.scenario_id(request["recipe"], request["stage"])
+        planned = next((item for item in config["scenarios"] if item["id"] == case_id), {})
+    else:
+        planned = selected[1] if selected else {}
+    server = planned.get("lan", {}).get("server")
+    local_reason = None
+    if local and state.get("local_after_lan_exhaustion"):
+        local_reason = "Both disposable LAN routes failed."
+        report_state("deferred", f"{local_reason} Running the verified local Switch case before retrying LAN.")
+        selected, comparison = local, None
+    elif server and local:
+        discovery = discovery_status(server)
+        if discovery != "available":
+            local_reason = ("Another Bedrock server owns LAN discovery." if discovery == "occupied"
+                            else "The disposable Bedrock guest is unavailable for LAN discovery.")
+            report_state("deferred", f"{local_reason} Running the verified local Switch case.")
+            selected, comparison = local, None
+
     if comparison:
         request_dir, request = comparison
         with rig_lock():
@@ -196,31 +349,59 @@ def tick(config, runtime):
                          run=request["run"], scenario=label)
             result = lane_trial.execute(config, runtime, Path(__file__).resolve().parent,
                                         request_dir, request, run_case)
+            if result.get("lan_transport_exhausted"):
+                state["local_after_lan_exhaustion"] = True
+                atomic_json(scheduler_path, state)
             report_state(result["status"], result["reason"], run=request["run"],
                          scenario=result.get("scenario", label),
                          failure_scope=result.get("failure_scope"))
         return
-    selected = select_scenario(config["scenarios"], state, now)
     if selected is None:
         earliest = min(state["outcomes"][scenario["id"]]["retry_at"] for scenario in config["scenarios"])
         report_state("cooldown", "All configured scenarios are waiting for their next bounded retry.",
                      retry_at=earliest)
         return
     with rig_lock():
-        index, scenario = selected
+        if ((runtime / "paused").exists()
+                or (runtime.parent / "meta-supervisor/application-paused").exists()):
+            return
+        cases = {scenario["id"]: (index, scenario) for index, scenario in enumerate(config["scenarios"])}
+
+        def make_run(scenario_id):
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            run_id = f"supervised-{scenario_id}-{stamp}"
+            scenario = cases[scenario_id][1]
+            seed = scenario.get("first_seed")
+            previous = state.get("outcomes", {}).get(scenario_id, {})
+            if (scenario.get("kind") == "companion" and previous.get("status") not in {"passed", "failed"}
+                    and type(seed) is int and 0 <= seed < 1_000_000_000):
+                run_id += f"-s{seed}"
+            return run_id
+
+        chosen, dispatch, reconcile = mission_dispatch(config, runtime, state, time.time(), make_run, bool(local_reason))
+        index, scenario = cases[chosen] if chosen else selected
+        if config.get("mission_jobs") and local_reason:
+            dispatch = {
+                **(dispatch or {}), "selection": "Safe local fallback", "reason": local_reason,
+                "catalog_sha256": scenario_digest(scenario),
+                "deferred_scenarios": sorted(case["id"] for case in config["scenarios"] if "lan" in case),
+            }
         scenario = lane_trial.select_rescue_policy(config, scenario, runtime, Path(__file__).parent)
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        run_id = f"supervised-{scenario['id']}-{stamp}"
-        seed = scenario.get("first_seed")
-        previous = state.get("outcomes", {}).get(scenario["id"], {})
-        if (scenario.get("kind") == "companion" and previous.get("status") not in {"passed", "failed"}
-                and type(seed) is int and 0 <= seed < 1_000_000_000):
-            run_id += f"-s{seed}"
+        run_id = (dispatch or {}).get("run") or make_run(scenario["id"])
         directory = Path(config["evidence"]) / run_id
         directory.mkdir(parents=True)
         report_state("running", "Claimed the rig for a disposable scenario.", run=directory.name,
                      scenario=scenario["scenario"])
-        result = run_case(config, scenario, runtime, directory)
+        if dispatch:
+            result = run_case(config, scenario, runtime, directory, dispatch)
+        else:
+            result = run_case(config, scenario, runtime, directory)
+        if reconcile:
+            reconcile()
+        if scenario.get("kind") == "local":
+            state.pop("local_after_lan_exhaustion", None)
+        if result.get("lan_transport_exhausted"):
+            state["local_after_lan_exhaustion"] = True
         if result.get("failure_scope") == "rig":
             attempts = rig.get("attempts", 0) + 1 if rig.get("reason") == result["reason"] else 1
             delay = min(900, 60 * 2 ** min(attempts - 1, 4))

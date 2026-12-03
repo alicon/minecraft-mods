@@ -193,12 +193,18 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
       .map(([state,label])=>counts[state]+" "+label)
       :[lane.runs.length?lane.runs.length+" in view":""].filter(Boolean);
     const supervision=live && lane.supervision;
+    const reported=live && (!fresh || !lane.runs.length) && (supervision?.active || supervision?.starting);
+    const reportedCounts=reported ? [
+      supervision.active && `${supervision.active} active`,
+      supervision.starting && `${supervision.starting} starting`
+    ].filter(Boolean).join(" · ") : "";
+    const reportedCaption=reportedCounts && `${reportedCounts} reported by coordinator · gameplay telemetry delayed`;
     const switchState=lane.single && supervision && (
       supervision.state==="cooldown" && supervision.failure_scope==="rig" ? "Test blocked · retry scheduled" :
       supervision.state==="blocked" ? "Test blocked" :
       supervision.state==="held" ? "Test paused" : ""
     );
-    const caption=switchState || pieces.join(" · ") || (live ? (lane.single?(fresh?"Controller online · no test running":"Switch telemetry unavailable"):(fresh?"No running clients":"No live signal")) : "No runs in view");
+    const caption=switchState || pieces.join(" · ") || reportedCaption || (live ? (lane.single?(fresh?"Controller online · no test running":"Switch telemetry unavailable"):(fresh?"No running clients":"No live signal")) : "No runs in view");
     const title=el("span",{class:"swim-label-title"},lane.platform);
     const summary=el("small",live && lane.observed?{title:"Last checked "+format(time,lane.observed)}:{},caption);
     const reason=supervision?.reason && !["playing","at_capacity","running"].includes(supervision.state)
@@ -225,7 +231,7 @@ export function createSwimlanes({el,api,openRecord,photo,browseBugs,focused:init
     if (expanded) {
       for(const run of lane.runs) output.append(runRow(run));
       if (!lane.single && !lane.runs.length) output.append(el("div",{class:"swim-row empty-lane"},
-          labelCell(el("span",{},live?"No verified running clients":"No recorded runs here")),timelineTrack([])));
+          labelCell(el("span",{},reported?"Waiting for fresh gameplay telemetry":live?"No verified running clients":"No recorded runs here")),timelineTrack([])));
     }
     return output;
   }

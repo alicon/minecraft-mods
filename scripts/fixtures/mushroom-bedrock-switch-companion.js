@@ -5,9 +5,12 @@ const SEED = typeof SWITCH_COMPANION_SEED === "undefined" ? 0 : SWITCH_COMPANION
 const PREFIX = "mushroom_yorkie:";
 const Y = 105;
 const FEEDS = CASE === "feed" || CASE === "rescue";
+const STARTING_HEALTH = 5 + SEED % 4;
 let staging = false;
 let ownerId;
 let dogId;
+let suppliesId;
+let rescueExit;
 let interactions = 0;
 let setupStep = "starting";
 
@@ -23,13 +26,15 @@ async function stage(player) {
   dimension.fillBlocks(new BlockVolume(from, to), "minecraft:air");
   dimension.fillBlocks(new BlockVolume(from, { ...to, y: Y - 1 }), "minecraft:grass_block");
   if (FEEDS) {
-    // Keep Mushroom in reach while the client loads. The rescue route stays open behind the player.
+    // Keep Mushroom in reach while the retail client finishes loading.
     for (const side of [-1, 1]) {
       dimension.fillBlocks(new BlockVolume({ x: x, y: Y, z: z + side },
         { x: x + 3, y: Y, z: z + side }), "minecraft:oak_fence");
     }
     dimension.setBlockType({ x: x + 3, y: Y, z }, "minecraft:oak_fence");
-    if (CASE === "feed") dimension.setBlockType({ x: x - 1, y: Y, z }, "minecraft:oak_fence");
+    const exit = (CASE === "rescue" ? [-1, 0, 1] : [0]).map(offset => ({ x: x - 1, y: Y, z: z + offset }));
+    for (const block of exit) dimension.setBlockType(block, "minecraft:oak_fence");
+    if (CASE === "rescue") rescueExit = exit;
   }
   if (CASE === "rescue") {
     dimension.fillBlocks(new BlockVolume({ x: x - 8, y: Y - 1, z: z - 1 },
@@ -40,7 +45,7 @@ async function stage(player) {
       { x: x - 2, y: Y + 1, z: z - 2 }), "minecraft:snow");
     const supplies = new ItemStack("minecraft:bread", 1);
     supplies.nameTag = "Lost camp supplies";
-    dimension.spawnItem(supplies, { x: x - 8.5, y: Y, z: z + 0.5 });
+    suppliesId = dimension.spawnItem(supplies, { x: x - 8.5, y: Y, z: z + 0.5 }).id;
   }
   player.teleport({ x: x + 0.5, y: Y, z: z + 0.5 }, { rotation: { x: 30, y: -90 } });
   setupStep = "spawning dog";
@@ -54,7 +59,7 @@ async function stage(player) {
   inventory.clearAll();
   player.selectedSlotIndex = 0;
   if (FEEDS) {
-    dog.getComponent("minecraft:health").setCurrentValue(5 + SEED % 4);
+    dog.getComponent("minecraft:health").setCurrentValue(STARTING_HEALTH);
     inventory.setItem(0, new ItemStack("minecraft:cooked_beef", CASE === "rescue" ? 2 : 3));
     if (CASE === "rescue") {
       inventory.setItem(1, new ItemStack(SEED % 2 ? "minecraft:lead" : "minecraft:torch", 1));
@@ -116,6 +121,13 @@ system.runInterval(() => {
     }
   }
   const health = dog.getComponent("minecraft:health");
+  if (rescueExit && interactions > 0 && held?.typeId === "minecraft:cooked_beef" && held.amount === 1
+      && health.currentValue === STARTING_HEALTH + 4) {
+    // Open the original ledge route only after the player actually feeds Mushroom.
+    for (const block of rescueExit) owner.dimension.setBlockType(block, "minecraft:air");
+    rescueExit = undefined;
+  }
+  const droppedSupplies = suppliesId && world.getEntity(suppliesId);
   console.warn("MUSHROOM_SWITCH_COMPANION_STATE " + JSON.stringify({
     tick: system.currentTick, scenario: CASE, seed: SEED, owner: owner.id, dog: dog.id,
     position: owner.location, head: owner.getHeadLocation(), rotation: owner.getRotation(), dogPosition: dog.location,
@@ -123,5 +135,7 @@ system.runInterval(() => {
     food: held?.typeId === "minecraft:cooked_beef" ? held.amount : 0,
     held: held?.typeId ?? null, dogHealth: health.currentValue, maxHealth: health.effectiveMax,
     sitting: dog.getProperty(PREFIX + "ordered_sit"), interactions, supplies,
+    suppliesPosition: droppedSupplies?.isValid ? droppedSupplies.location : null,
+    rescueExitOpen: CASE === "rescue" && !rescueExit,
   }));
 }, 5);

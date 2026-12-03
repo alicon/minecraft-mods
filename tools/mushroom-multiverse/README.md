@@ -89,6 +89,21 @@ in a disposable world. Agents can stage unadapted plans themselves and use
 `report_bug` with the resulting evidence. Keep active campaign saves in their
 current world when picking up assigned work.
 
+### Scenario and agent browsers
+
+| MCP tool | HTTP | Fields |
+| --- | --- | --- |
+| `browse_qa_scenarios` | `GET /api/qa/scenario-browser` | None |
+| `propose_qa_scenario` | `POST /api/control/scenario-idea` | `id`, `title`, `goal`, `capability`, `assertion`, `reference` |
+| `browse_qa_agents` | `GET /api/qa/agent-browser` | None |
+| `guide_qa_agent` | `POST /api/control/agent-guidance` | `id`, `agent`, `prompt`, `duration_seconds` |
+
+Use the signed-in owner origin with `X-Multiverse: control` and a JSON body for HTTP writes.
+Local MCP writes require `MUSHROOM_MULTIVERSE_CONTROL=1`. Reuse the same ID and payload for retries.
+`reference` is an HTTPS source URL or an empty string. An idea remains a proposal until a fixture and runner are reviewed.
+Guidance lasts 60 seconds to 24 hours and applies to roles marked `steerable`. It focuses the next eligible research or review.
+The agent browser reports the harness and explicit model and effort settings. A missing model or effort means the provider chooses it.
+
 ## Runner control
 
 `GET /api/control` returns the versioned runner inventory, capacity, and the last 20 requests. `POST /api/control/actions` accepts `request_id`, `target`, and `action` and returns a queued receipt. Use a fresh request ID for a new action and reuse it when retrying the same request. The coordinator applies one pending action per runner. A browser POST requires the existing owner-only Cloudflare Access identity, the same-origin browser `Origin`, `X-Multiverse: control`, and a JSON body. The private LAN link can read the inventory.
@@ -165,3 +180,59 @@ an ISO 8601 `at`, a short `title`, and an evidence-based `outcome`. Set
 `resumed` to true only for an outcome that confirms in-game activity
 resumed. An imported strategy shows as an Astra review only when the
 run ID appears in the triage evidence attached to that published strategy.
+
+### Operator permissions
+
+Use the Multiverse MCP tool `request_permission` before crossing an operator boundary. Supply a stable request ID, agent, exact action, scope, boundary, and reason. The signed-in owner reviews the same request in Permissions on the website or iPhone. The request and grant expire 24 hours after submission. The agent can read `get_permission`. The trusted executor must compare the operation to the stored scope and consume its grant transactionally before starting. A successful claim authorizes that exact action once. Save the request ID with the action's evidence. If execution is interrupted after a claim, reconcile the actual result before requesting another grant. Other QA work can continue while a request waits.
+
+### Durable QA jobs
+
+Use **QA jobs** on the signed-in Multiverse or `submit_qa_job` on a control-enabled
+MCP session. A job ID doubles as its submission idempotency key. Retrying the
+same ID returns the original plan and deadline. An assignment has a wall-clock
+deadline, one active attempt, a maximum attempt count and a required pass count.
+Temporary priority expires on wall time, including time spent offline. Pausing
+preserves the job and prevents another attempt. An active native driver can
+finish and clean up under its existing lease.
+
+The app stores the job ledger at `meta-supervisor/mission.sqlite3`. Review the
+interpreted plan, decisions and attempt receipts with `get_qa_jobs`, or open the
+job in Multiverse. The job and its result decision link to the original native
+receipt. Multiverse checks the receipt against the digest saved with the attempt
+before serving it. Harness comparisons link to their separate comparison records.
+A runner must record its attempt before opening a client.
+Only its exact native result can close that attempt after a restart. A missing
+receipt spends an attempt and gets no pass or gameplay credit. Runner elapsed
+time includes setup and cleanup. Verified gameplay time requires separate native
+interval evidence.
+
+Enable job dispatch for the installed Switch supervisor by setting
+`mission_jobs: true` in its reviewed configuration. Job attempts select existing
+disposable cases under the same hardware lease as the standing rotation. The
+rotation prefers changed reviewed fixtures and cases with older verified passes.
+The Mac Java coordinator can dispatch `guest-rejoin` when `java_daycare` in
+`meta-supervisor/config.json` supplies two distinct clean, pinned
+`guest_checkout` and `owner_checkout` paths, their shared Git `revision` and
+the installed `java_home`. Keep these checkouts accessible to the launchd
+service, for example inside `MushroomQA/java-daycare`. Its receipt pins the
+revision and records both client logs. A plan waits for an eligible runner and
+expires if it reaches the deadline without enough passes.
+
+The multiplayer coverage plan uses these routes:
+
+| Edition | Clients and join route | Coverage |
+| --- | --- | --- |
+| Java | Two independently driven Mac Fabric clients on a disposable loopback server | Owner and guest join, lead interaction, and rejoin with the original dog. The `guest-rejoin` assignment records each client's evidence. |
+| Bedrock | A physical Switch using its own controller and HDMI capture, joining an isolated official Bedrock Dedicated Server through LAN discovery | Native remote join, gameplay, and save/leave on reviewed fixtures. The Switch runs local movement and inventory coverage when LAN is unavailable. |
+| Bedrock retail pair | Independently driven Mac Bedrock host and physical Switch guest on a disposable LAN world | Qualify both retail identities and the build pair before scheduling guest rejoin and shared-state checks. Use a separately approved test Realm for the Realm join route. |
+
+Record the route and proof from each client before crediting a retail-pair
+result. Keep the Java pair and the available Bedrock cases running when a
+retail account or route is waiting on an owner decision.
+
+For an owner-controlled attempt allowance change, use `request_qa_budget` with
+the job ID and proposed limit. The Permissions queue shows the current allowance,
+proposed allowance and policy version. The application claims an approval once
+and applies it only to that same active job and allowance. The interpreted
+plan remains in history. A crash after the claim leaves the grant consumed,
+so a runner cannot repeat an uncertain operation on startup.

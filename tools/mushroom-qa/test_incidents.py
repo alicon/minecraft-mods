@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import incident_worker
-from incident_candidates import CHECK_FILE, git, stage_sources
+from incident_candidates import CHECK_FILE, git, replay_check, stage_sources
 from incidents import campaign_coach_events, incident_summary, update_incidents
 from supervisor import write_json
 
@@ -347,6 +347,29 @@ class IncidentsTest(unittest.TestCase):
             installed.write_text('local untracked change\n')
             stage_sources(meta, repo)
             self.assertEqual(json.loads(manifest.read_text())['Switch · Bedrock']['revision'], old)
+
+    @unittest.skipUnless(Path('/usr/bin/sandbox-exec').exists(), 'requires the Mac execution sandbox')
+    def test_candidate_replay_can_write_scratch_but_cannot_change_reference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            checkout = root / 'candidate'
+            checkout.mkdir()
+            reference = root / 'evidence.json'
+            reference.write_text('original')
+            test = checkout / 'test_isolated.py'
+            test.write_text(
+                'import tempfile, unittest\n'
+                'from pathlib import Path\n'
+                'class Candidate(unittest.TestCase):\n'
+                '    def test_boundary(self):\n'
+                '        with tempfile.TemporaryDirectory() as path:\n'
+                '            (Path(path) / "scratch").write_text("ok")\n'
+                '        with self.assertRaises(PermissionError):\n'
+                '            (Path(__file__).parents[1] / "evidence.json").write_text("changed")\n'
+            )
+            result = replay_check(root, root, checkout, Path(test.name), 'python')
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            self.assertEqual(reference.read_text(), 'original')
 
     def test_full_worktree_can_fix_product_javascript_and_produce_a_verifiable_handoff(self):
         with tempfile.TemporaryDirectory() as tmp:

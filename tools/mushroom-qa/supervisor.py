@@ -77,24 +77,33 @@ def start_job(label):
 
 
 def java_status(host, sample, config, age):
-    target = int(config.get(f'{host}_target_active', 2 if host == 'mac' else 7))
+    target = config.get(f'{host}_target_active', 2 if host == 'mac' else 7)
+    target = None if host == 'mac' and target is None else int(target)
     active = int(sample.get('active_count', 0))
     starting = int(sample.get('starting_count', 0))
     lane = {'target': target, 'active': active, 'starting': starting,
             'held': int(sample.get('held_count', 0)), 'next_revision': sample.get('latest_revision')}
+    if target is not None and target <= 0:
+        return dict(lane, state='paused', reason='Configured Java worker target is zero'), False
     if age > POOL_STALE or sample.get('inspection_error'):
         return dict(lane, state='stale', reason='Java pool observation unavailable or stale'), True
-    if active + starting >= target:
+    if target is not None and active + starting >= target:
         return dict(lane, state='at_capacity', reason='Target workers playing or starting'), False
     if not sample.get('latest_revision'):
         return dict(lane, state='blocked', reason='No verified worker snapshot available'), False
     if starting >= int(config.get(f'{host}_max_starting', 2)):
         return dict(lane, state='starting', reason='Concurrent startup limit reached'), False
     if host == 'mac':
-        headroom = sample.get('avail_gib', 0) - float(config.get('mac_min_avail_gib', 5.5))
+        available = sample.get('avail_gib', 0)
+        reserve = float(config.get('mac_min_avail_gib', 5.5)) + 2.5 * starting
+        headroom = available - reserve
         required = 2.5
         if sample.get('memory_pressure', 1) > 1:
-            return dict(lane, state='capacity_limited', reason='Mac memory pressure is elevated'), False
+            return dict(lane, state='capacity_limited',
+                        reason='Waiting for normal Mac memory pressure before starting Java'), False
+        if headroom < required:
+            return dict(lane, state='capacity_limited',
+                        reason=f'Waiting for {reserve + required:g} GiB available on the Mac ({available:g} GiB now)'), False
     else:
         headroom = min(sample.get('free_gib', 0) - float(config.get('windows_min_free_gib', 6.5)),
                        sample.get('commit_headroom_gib', 0) - float(config.get('windows_min_commit_headroom_gib', 3.2)))

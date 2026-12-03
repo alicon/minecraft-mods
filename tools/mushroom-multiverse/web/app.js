@@ -9,13 +9,14 @@ const detailContent = document.querySelector("#detail-content");
 const formatter = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
 const clock = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"});
 const views = {
-  overview:["Overview",""], timeline:["Expedition timeline",""], failures:["Failures and rewinds","failure"],
+  jobs:["QA jobs",""], approvals:["Agent-to-human requests",""], overview:["Overview",""], timeline:["Expedition timeline",""], failures:["Failures and rewinds","failure"],
   harness:["Harness history","harness"], control:["Runner control",""], guidance:["Hourly guidance","guidance"],
-  lessons:["Lessons learned","lesson"], reviews:["Review queue",""], incidents:["QA work queue",""]
+  lessons:["Lessons learned","lesson"], reviews:["Review queue",""], incidents:["QA work queue",""],
+  scenarios:["Scenarios",""], agents:["Agents",""]
 };
 const kinds = {run:"Run",event:"Milestone / action",failure:"Failure / stall",rewind:"Rewind",screenshot:"Screenshot",
   evidence:"Evidence",harness:"Harness change",guidance:"Hourly review",lesson:"Lesson",bugfix:"🐛 Bug fix"};
-const state = {view:"overview",q:"",kind:"",platform:"",run:"",order:"newest",offset:0,record:null,request:0};
+const state = {view:"overview",job:"",q:"",kind:"",platform:"",run:"",order:"newest",offset:0,record:null,request:0};
 let stats, swimlanes, incidentQueue;
 
 function el(tag, attributes = {}, ...children) {
@@ -61,7 +62,7 @@ async function api(path, data) {
   return value;
 }
 function navigate(view, filters = {}) {
-  Object.assign(state,{view,q:"",kind:views[view][1],platform:"",run:"",order:view==="harness"?"oldest":"newest",offset:0},filters);
+  Object.assign(state,{view,job:"",q:"",kind:views[view][1],platform:"",run:"",order:view==="harness"?"oldest":"newest",offset:0},filters);
   search.value = state.q;
   history.pushState(null,"","#"+view);
   render();
@@ -103,6 +104,41 @@ async function refreshStats() {
   document.querySelector("#sync").textContent=stats.last_sync?"History synced "+date(stats.last_sync):"Awaiting first import";
   document.querySelector("#queue-count").textContent=stats.open_questions ? " · "+num(stats.open_questions) : "";
 }
+function laneSummary(lane) {
+  const use=lane.counts;
+  const metrics=[["Running",use.running,"running"],["Stalled",use.stalled,"stalled"],
+    ["Errors",use.errors,"errors"],["Stopped",use.stopped,"stopped"]];
+  const tone=use.running?"running":use.starting?"starting":use.errors?"errors":use.stalled?"stalled":"";
+  return el("article",{class:"lane-summary"},
+    el("div",{class:"lane-summary-title"},el("h3",{},lane.platform),
+      el("p",{class:`lane-live ${tone}`},el("span",{class:"lane-pulse","aria-hidden":"true"}),lane.label)),
+    el("div",{class:"lane-readout"},
+      el("dl",{},metrics.map(([label,value,status])=>el("div",{class:value?status:""},el("dt",{},label),el("dd",{},value)))),
+      lane.summary&&el("p",{title:lane.summary},lane.summary)),
+    button("View timeline",()=>navigate("timeline",{platform:lane.platform,kind:""}),"secondary"));
+}
+
+let laneTimer;
+async function refreshLaneCards(grid) {
+  const report=grid.parentElement.querySelector(".lane-refresh");
+  try {
+    const snapshot=await api("qa/live-lanes");
+    if(!grid.isConnected)return;
+    const current=JSON.stringify(snapshot.lanes);
+    if(grid.dataset.snapshot!==current) {
+      const focused=grid.contains(document.activeElement)?[...grid.querySelectorAll("button")].indexOf(document.activeElement):-1;
+      grid.replaceChildren(...snapshot.lanes.map(laneSummary));
+      grid.dataset.snapshot=current;
+      if(focused>=0)grid.querySelectorAll("button")[focused]?.focus({preventScroll:true});
+    }
+    report.textContent="Updates every 15 seconds";
+  } catch {
+    if(grid.isConnected)report.textContent=grid.children.length?"Last available status · retrying":"Waiting for lane status";
+  } finally {
+    if(grid.isConnected)laneTimer=setTimeout(()=>refreshLaneCards(grid),15000);
+  }
+}
+
 function overview() {
   const chosen = stats.featured.length ? stats.featured : stats.lanes.flatMap(lane=>lane.latest.filter(item=>item.image)).slice(0,6);
   const counts = stats.counts;
@@ -115,17 +151,11 @@ function overview() {
     [["Run records",counts.run,"timeline",{}],["Failure and stall records",counts.failure,"failures",{}],
      ["Verified reopen markers",counts.rewind,"failures",{kind:"rewind"}],["Hourly reviews",counts.guidance,"guidance",{}]]
       .map(([label,value,view,filters])=>el("button",{class:"stat",type:"button",onclick:()=>navigate(view,filters)},el("strong",{},num(value)),label)));
-  const lanes=el("section",{},el("div",{class:"heading-row"},el("h2",{},"Test lanes")),
-    el("div",{class:"lanes"},stats.lanes.map(lane=>{
-      const rows=(lane.runs.length?lane.runs:lane.latest).slice(0,3);
-      return el("article",{class:"lane"},el("h3",{},lane.name),el("div",{class:"lane-items"},
-        rows.map(row=>el("button",{class:"lane-item",type:"button",onclick:()=>openRecord(row.id)},row.display_title || row.title,
-          el("small",{},[row.quest?.objective,pretty(row.meta.mode),pretty(row.meta.status),row.kind==="run"?num(row.meta.rewinds)+" reopen":"",date(row.at)].filter(Boolean).join(" · ")))),
-        button("View lane",()=>navigate("timeline",{platform:lane.name,kind:""}),"secondary")));
-    })));
+  const lanes=el("section",{},el("div",{class:"heading-row"},el("h2",{},"Test lanes"),
+    el("small",{class:"lane-refresh muted"},"Checking lane status")),el("div",{class:"live-lanes"}));
   const evidence=el("section",{},el("div",{class:"heading-row"},el("h2",{},"Captured moments"),
     button("All screenshots",()=>navigate("timeline",{kind:"screenshot"}),"secondary")),gallery(chosen));
-  return [hero,cards,bugSummary(el,stats.bugs,()=>navigate("timeline",{kind:"bugfix"})),lanes,evidence,
+  return [lanes,hero,cards,bugSummary(el,stats.bugs,()=>navigate("timeline",{kind:"bugfix"})),evidence,
     stats.warnings?.length?el("p",{class:"tagline"},"Some sources were unavailable on the last import. Previously indexed evidence is still available."):null];
 }
 function select(label, field, options) {
@@ -134,6 +164,190 @@ function select(label, field, options) {
   control.value=state[field];
   return el("label",{},label,control);
 }
+const jobScenarios={"guest-rejoin":"Guest rejoin",local:"Local movement and inventory",causeway:"Causeway",
+  "causeway-candidate":"Causeway candidate","companion-feed":"Feed Mushroom","companion-stay":"Stay and follow",
+  "companion-rescue":"Companion rescue","retail-lead-rejoin":"Windows and Switch lead handoff and rejoin"};
+
+function jobForm(snapshot, message) {
+  const input=(label,name,attrs)=>el("label",{class:"job-field"},label,el("input",{name,required:"",...attrs}));
+  const pick=(label,name,values)=>el("fieldset",{class:"job-options"},el("legend",{},label),
+    el("div",{class:"job-choices"},values.map(value=>el("label",{},el("input",{type:"checkbox",name,value}),
+      name==="scenarios"?(jobScenarios[value]||pretty(value)):value))));
+  let pending;
+  return el("form",{class:"job-form",onsubmit:async event=>{
+    event.preventDefault();
+    const form=event.currentTarget;
+    const data=new FormData(form);
+    const plan={objective:data.get("objective"),platforms:data.getAll("platforms"),scenarios:data.getAll("scenarios")};
+    const missing=["platforms","scenarios"].find(name=>!plan[name].length);
+    if(missing) {
+      message.textContent=`Choose at least one ${missing==="platforms"?"platform":"scenario"}.`;
+      form.querySelector(`input[name="${missing}"]`)?.focus();
+      return;
+    }
+    for(const field of ["duration_seconds","max_attempts","required_passes","priority_seconds"]) plan[field]=Number(data.get(field));
+    const encoded=JSON.stringify(plan);
+    if(pending?.encoded!==encoded) pending={encoded,request_id:crypto.randomUUID()};
+    const submit=event.currentTarget.querySelector("button");
+    submit.disabled=true;
+    try {
+      const job=await api("control/jobs",{...plan,request_id:pending.request_id});
+      await render();
+      content.querySelector(".job-message").append("Job accepted. ",el("a",{href:`#job-${job.id}`},"View job"));
+    } catch(error) {
+      message.textContent=error.message;
+      submit.disabled=false;
+    }
+  }},
+    el("h3",{class:"job-form-title"},"Assign a test"),
+    el("div",{class:"job-form-body"},
+      el("div",{class:"job-targets"},
+        input("Objective","objective",{maxlength:"500"}),
+        pick("Platforms","platforms",snapshot.platforms),
+        pick("Scenarios","scenarios",snapshot.scenarios)),
+      el("div",{class:"job-limits"},
+        input("Duration (seconds)","duration_seconds",{type:"number",min:60,max:14400,value:1800}),
+        input("Priority (seconds)","priority_seconds",{type:"number",min:0,max:14400,value:900}),
+        input("Attempt limit","max_attempts",{type:"number",min:1,max:12,value:3}),
+        input("Required passes","required_passes",{type:"number",min:1,max:12,value:1}))),
+    el("div",{class:"job-form-footer"},message,el("button",{type:"submit"},"Submit job")));
+}
+
+function jobsView(snapshot) {
+  const message=el("output",{class:"job-message",role:"status"});
+  const form=snapshot.can_manage&&!snapshot.focused&&jobForm(snapshot,message);
+  const fact=(label,value)=>el("div",{},el("dt",{},label),el("dd",{},value));
+  const jobs=snapshot.jobs.map(job=>{
+    const plan=job.plan;
+    const use=job.resource_use;
+    const hasTiming=(use.timed_attempts??Number(use.verified_gameplay_seconds>0))>0;
+    const verifiedTime=value=>hasTiming?`${value}s`:"Not measured";
+    const receipts=new Map(job.attempts.filter(attempt=>attempt.evidence?.sha256&&attempt.evidence?.path)
+      .map(attempt=>[attempt.run,`./api/qa/attempt-receipt?${new URLSearchParams({id:job.id,run:attempt.run})}`]));
+    const receiptLink=run=>receipts.has(run)&&el("a",{href:receipts.get(run)},"Download native receipt");
+    async function change(action,seconds=0) {
+      try {
+        await api("control/job-action",{id:job.id,request_id:crypto.randomUUID(),action,priority_seconds:seconds});
+        await render();
+      } catch(error) {message.textContent=error.message;}
+    }
+    const expiry=el("input",{type:"number",min:1,max:14400,value:600,"aria-label":"Priority seconds"});
+    return el("article",{class:"job-card"},
+      el("header",{class:"job-card-title"},
+        el("div",{class:"job-card-status"},el("span",{class:`job-state ${job.state}`},pretty(job.state)),
+          job.priority_active&&el("span",{},`Priority until ${date(job.priority_until*1000)}`)),
+        el("h3",{},el("a",{href:`#job-${job.id}`},plan.objective)),
+        el("p",{},plan.platforms.join(", ")," · ",plan.scenarios.map(name=>jobScenarios[name]||name).join(", "))),
+      el("dl",{class:"job-metrics"},fact("Attempts",`${use.attempts} / ${job.effective_max_attempts}`),
+        fact("Passes",`${use.passed} / ${plan.required_passes}`),fact("Verified play",verifiedTime(use.verified_gameplay_seconds))),
+      el("div",{class:"job-card-footer"},
+      el("details",{},el("summary",{},"Plan and timing"),
+        el("dl",{class:"job-timing"},fact("Next action",job.next_action),fact("Deadline",date(job.deadline*1000)),
+          fact("Runner time",`${use.runner_seconds}s`),fact("Longest verified span",verifiedTime(use.longest_verified_play_seconds)),
+          fact("Job ID",job.id),fact("Policy",plan.policy_version))),
+      job.owner_requests?.length>0&&el("details",{},el("summary",{},"Owner requests"),
+        el("ul",{},job.owner_requests.map(request=>el("li",{},request.id," · ",pretty(request.state),
+          ` · Attempt limit ${request.scope.previous} → ${request.scope.max_attempts}`))),
+        snapshot.can_manage&&el("a",{href:"#approvals"},"Open agent requests")),
+      snapshot.can_manage&&["queued","running","paused"].includes(job.state)&&el("div",{class:"actions"},
+        job.state==="paused"?button("Resume",()=>change("resume")):button("Pause",()=>change("pause")),
+        expiry,button("Set priority",()=>{if(expiry.reportValidity())change("prioritize",Number(expiry.value))},"secondary")),
+      job.attempts.length>0&&el("details",{},el("summary",{},"Native attempts"),
+        el("ul",{},job.attempts.map(attempt=>el("li",{},attempt.scenario," · ",pretty(attempt.state)," · ",attempt.run,
+          attempt.evidence&&el("p",{},attempt.evidence.reason),
+          attempt.evidence&&el("dl",{class:"runner-details"},
+            Object.entries({"Platform":attempt.platform,"Client":attempt.evidence.client_version||attempt.evidence.observed_client_version,
+              "Build":attempt.evidence.revision||attempt.evidence.addon_sha256||attempt.evidence.config_sha256,
+              "Save":attempt.evidence.save_lineage||attempt.evidence.world,"Input":attempt.evidence.input,
+              "Join route":attempt.evidence.route,"Receipt SHA-256":attempt.evidence.sha256})
+              .filter(([,value])=>value).flatMap(([label,value])=>[el("dt",{},label),el("dd",{},value)])),
+          receiptLink(attempt.run))))),
+      el("details",{},el("summary",{},"Decisions"),
+        el("ol",{},job.events.map(event=>el("li",{},el("strong",{},pretty(event.kind)),
+          " · ",date(event.at*1000),event.kind!=="accepted"&&el("pre",{},JSON.stringify(event.detail,null,2)),
+          event.kind!=="dispatch"&&receiptLink(event.detail.run)))))));
+  });
+  const repairs=snapshot.repairs?.map(repair=>el("li",{},
+    el("strong",{},repair.recipe," · ",pretty(repair.state)),
+    repair.source_run&&el("p",{},"Source run ",repair.source_run),
+    repair.reason&&el("p",{},repair.reason),
+    el("a",{href:`./api/qa/comparison-receipt?${new URLSearchParams({record:repair.record})}`},"Download comparison receipt"),
+    Object.keys(repair.trials).length>0&&el("ul",{},Object.entries(repair.trials).map(([name,trial])=>
+      el("li",{},name," · ",pretty(trial.outcome),trial.run?" · "+trial.run:"")))));
+  return [el("div",{class:"heading-row"},el("h2",{},"QA jobs"),button("Refresh",render,"secondary")),
+    snapshot.mission&&el("p",{class:"job-mission"},snapshot.mission),
+    snapshot.focused&&el("a",{href:"#jobs",class:"job-back"},"All QA jobs"),form,!form&&message,
+    !snapshot.focused&&el("h3",{class:"job-list-title"},"Recent jobs"),
+    jobs.length?el("div",{class:`job-grid${snapshot.focused?" focused":""}`},jobs):el("p",{class:"empty"},"No QA jobs yet."),
+    repairs?.length>0&&el("details",{class:"lane"},el("summary",{},"Native harness comparisons"),el("ul",{},repairs))];
+}
+
+function approvalSummary(item) {
+  if (item.boundary === "QA job attempt allowance") {
+    try {
+      const scope=JSON.parse(item.scope);
+      if (Number.isInteger(scope.previous) && Number.isInteger(scope.max_attempts)) {
+        return {request:`Allow up to ${scope.max_attempts} attempts`,
+          impact:`Changes the limit from ${scope.previous} to ${scope.max_attempts} if the job is still active.`,
+          risk:"More time on the QA runner.", riskLevel:"low", job:scope.job_id,
+          displayScope:`${scope.previous} → ${scope.max_attempts} attempts · ${scope.policy_version}`};
+      }
+    } catch { /* Older requests may have a plain-text scope. */ }
+  }
+  if (item.boundary === "Add one Bedrock account to a disposable QA run") {
+    const host=item.action.match(/^Use (\S+) in the Mac Bedrock client for one disposable LAN rejoin run$/)?.[1];
+    const guest=item.scope.match(/Switch (\S+) client as guest\./)?.[1];
+    if (host && guest) {
+      return {request:`Use ${host} for one Bedrock test`,
+        impact:`Disposable Mac world. ${guest} rejoins from Switch.`,
+        risk:"Temporary sign-in on the Mac.", riskLevel:"medium"};
+    }
+  }
+  return {request:item.action, impact:item.scope, risk:item.boundary, riskLevel:"unrated"};
+}
+
+function permissionsView(items) {
+  const row=(label,value)=>[el("dt",{},label),el("dd",{},value)];
+  const riskLabels={low:"Low",medium:"Medium",unrated:"Unrated"};
+  const cards=items.map(item=>{
+    const summary=approvalSummary(item);
+    const message=el("output",{role:"status"});
+    const pending=item.state==="pending";
+    const status={pending:"Needs decision",approved:"Approved pending execution",denied:"Denied",expired:"Expired",
+      claimed:"Awaiting execution result",running:"Execution started",executed:"Executed",blocked:"Execution blocked",
+      unavailable:"Approved · job changed"};
+    const execution=item.execution?.status||item.state;
+    const actions=pending&&el("div",{class:"actions"},
+      button("Approve once",()=>decide("approved")),button("Deny",()=>decide("denied"),"secondary"));
+    async function decide(next) {
+      for(const control of actions.querySelectorAll("button")) control.disabled=true;
+      try {
+        await api("control/approval",{id:item.id,state:next});
+        await render();
+      } catch(error) {
+        message.textContent=error.message;
+        for(const control of actions.querySelectorAll("button")) control.disabled=false;
+      }
+    }
+    return el("article",{class:"permission-card"},
+      el("div",{class:"permission-request"},
+        el("div",{class:"permission-header"},el("span",{},"Request"),
+          el("span",{class:`permission-status ${execution}`,title:item.execution?.summary},status[execution]||pretty(execution))),
+        el("h3",{},summary.request)),
+      el("dl",{class:"permission-facts permission-summary"},row("Impact",summary.impact),
+        row("Risk",el("p",{},el("span",{class:`risk-level ${summary.riskLevel}`},riskLabels[summary.riskLevel]),summary.risk))),
+      el("div",{class:"permission-footer"},actions,
+        el("details",{},el("summary",{},"Details"),el("dl",{class:"permission-facts permission-audit"},
+          row("Action",item.action),row("Scope",summary.displayScope||item.scope),row("Boundary",item.boundary),
+          row("Reason",item.reason),item.execution?.summary&&row("Outcome",item.execution.summary),row("From",item.agent),
+          row(item.decided?"Decided":"Expires",date(item.decided||item.expires)),
+          row("Receipt",el("code",{},item.id)),summary.job&&row("QA job",el("a",{href:`#job-${summary.job}`},summary.job))))),
+      message);
+  });
+  return [el("div",{class:"heading-row"},el("h2",{},"Agent-to-human requests"),button("Refresh",render,"secondary")),
+    cards.length?el("div",{class:"permission-grid"},cards):el("p",{class:"empty"},"No permission requests yet.")];
+}
+
 function controlView(snapshot) {
   const labels={check:"Check now", restart:"Restart safely", pause:"Pause", resume:"Resume"};
   const names=Object.fromEntries(snapshot.runners.map(run=>[run.id,run.name]));
@@ -158,7 +372,7 @@ function controlView(snapshot) {
   function condition(lane) {
     const tone=["healthy","waiting","attention","idle"].includes(lane.tone)?lane.tone:"idle";
     return [el("span",{class:`runner-status ${tone}`},lane.status_label||"Awaiting observation"),
-      lane.target!=null&&el("small",{},`${lane.active} active · ${lane.starting} starting · target ${lane.target}`),
+      Object.hasOwn(lane,"target")&&el("small",{},`${lane.active} active · ${lane.starting} starting · ${lane.target==null?"memory-based capacity":"target "+lane.target}`),
       lane.next_revision&&el("small",{},`Next worker build ${lane.next_revision}`),
       lane.scenario&&el("small",{},lane.scenario),
       lane.retry_at&&el("small",{},`Next retry ${date(lane.retry_at*1000)}${lane.retry_scenario ? ` · ${lane.retry_scenario}` : ""}`),
@@ -182,6 +396,149 @@ function controlView(snapshot) {
     !snapshot.can_manage&&el("p",{class:"muted"},"Sign in at mushroommultiverse.com to queue actions."),
     cards,message,history];
 }
+
+function catalogPanel(rows) {
+  return el("dl",{class:"catalog-facts permission-facts permission-audit"},
+    rows.filter(([,value])=>value).flatMap(([label,value])=>[el("dt",{},label),el("dd",{},value)]));
+}
+
+function catalogCard(title, status, rows, footer, metadata) {
+  return el("article",{class:"permission-card catalog-card"},
+    el("div",{class:"permission-request"},el("h3",{},title),status&&el("small",{class:"muted"},status)),
+    metadata,catalogPanel(rows),footer);
+}
+
+function publicReference(value) {
+  if (!value) return null;
+  try {
+    const ref=new URL(value);
+    return ref.protocol==="https:" && !ref.username && !ref.password
+      ? el("a",{href:ref.href,target:"_blank",rel:"noreferrer"},ref.hostname) : null;
+  } catch { return null; }
+}
+
+function catalogForm(title, submit, endpoint, fields, collect) {
+  let submitted;
+  const result=el("output",{class:"catalog-result","aria-live":"polite"});
+  const save=el("button",{type:"submit"},submit);
+  const form=el("form",{class:"catalog-form-fields",onsubmit:async event=>{
+    event.preventDefault();
+    const view=state.view;
+    const payload=collect(new FormData(event.currentTarget));
+    const signature=JSON.stringify(payload);
+    if (submitted?.signature!==signature) submitted={signature,id:crypto.randomUUID()};
+    save.disabled=true;
+    result.textContent="";
+    try {
+      await api(endpoint,{...payload,id:submitted.id});
+      if (state.view!==view) return;
+      await render();
+      if (state.view===view) {
+        const feedback=el("p",{class:"catalog-result-message",role:"status",tabindex:"-1"},
+          view==="scenarios"?"Scenario idea submitted.":"Guidance saved.");
+        content.querySelector(".heading-row")?.after(feedback);
+        feedback.focus({preventScroll:true});
+      }
+    } catch(error) {
+      result.textContent=error.message;
+      save.disabled=false;
+    }
+  }},fields,el("div",{class:"actions catalog-submit"},save,result));
+  return el("details",{class:"catalog-form"},el("summary",{},title),form);
+}
+
+function catalogInput(label,name,limit,{multiline=false,optional=false,type="text"}={}) {
+  return el("label",{},label,el(multiline?"textarea":"input",
+    {name,maxlength:limit,required:optional?null:"",type:multiline?null:type,rows:multiline?2:null}));
+}
+
+function scenariosView({catalog,job_scenarios:jobs,proposals,can_manage:canManage}) {
+  const filter=el("input",{type:"search","aria-label":"Filter scenarios",placeholder:"Filter scenarios",autocomplete:"off"});
+  const audited=catalog.map(item=>{
+    const lanes=Object.keys(item.lanes);
+    return {text:JSON.stringify(item).toLowerCase(), card:catalogCard(item.title,lanes.length?"Has a runner":"Fixture needed",[
+      ["Player goal",item.player_goal],["Verify",el("ul",{},item.checks.map(check=>el("li",{},check)))],
+      ["Runners",lanes.join(", ")],["Source",publicReference(item.inspired_by)]
+    ],el("details",{class:"catalog-disclosure"},el("summary",{},`Variations (${item.variations.length})`),
+      el("ul",{},item.variations.map(variation=>el("li",{},[variation.terrain,variation.equipment,variation.training].filter(Boolean).join(" · "))))))};
+  });
+  const suggested=proposals.map(item=>({text:JSON.stringify(item).toLowerCase(),card:catalogCard(item.title,
+    item.source==="scenario-scout"?"Proposed by Scenario scout":"Proposed by operator",[
+      ["Player goal",item.goal],["Mod feature",item.capability],["Verify",item.assertion],["Source",publicReference(item.reference)]
+    ])}));
+  const slots=[el("div",{class:"permission-grid"}),el("div",{class:"permission-grid"}),el("ul",{class:"catalog-job-list"})];
+  function show() {
+    const query=filter.value.trim().toLowerCase();
+    for (const [index,list] of [audited,suggested].entries()) {
+      const matches=list.filter(item=>item.text.includes(query));
+      slots[index].replaceChildren(...(matches.length?matches.map(item=>item.card):[
+        el("p",{class:"empty"},query?"No matching scenarios.":"No ideas proposed yet.")]));
+    }
+    const names=jobs.map(name=>jobScenarios[name]||pretty(name)).filter(name=>name.toLowerCase().includes(query));
+    slots[2].replaceChildren(...names.map(name=>el("li",{},name)));
+  }
+  filter.addEventListener("input",show);
+  show();
+  const fields=[
+    catalogInput("Title","title",100),catalogInput("Mod feature","capability",200),
+    catalogInput("Player goal","goal",500,{multiline:true}),catalogInput("What should the runner verify?","assertion",500,{multiline:true}),
+    catalogInput("Source URL (optional)","reference",350,{optional:true,type:"url"})
+  ];
+  return [
+    el("div",{class:"heading-row"},el("h2",{}, "Scenarios"),button("Refresh",render,"secondary")),
+    el("div",{class:"catalog-toolbar"},filter,canManage&&catalogForm("Propose a scenario","Submit idea","control/scenario-idea",
+      fields,data=>Object.fromEntries(data))),
+    el("section",{class:"catalog-section"},el("h3",{},`Scenario library (${catalog.length})`),slots[0]),
+    el("section",{class:"catalog-section"},el("h3",{},`Proposed ideas (${proposals.length})`),slots[1]),
+    el("section",{class:"catalog-section"},el("div",{class:"heading-row"},el("h3",{},`QA job options (${jobs.length})`),
+      el("a",{href:"#jobs"},"Assign work")),slots[2])
+  ];
+}
+
+function agentRuntime(runtime) {
+  if (!runtime) return null;
+  const effort=runtime.effort?.replace(/^./,letter=>letter.toUpperCase());
+  const fields=[
+    ["Harness",runtime.harness],
+    ["Model",runtime.scripted?"No model":runtime.model||"Provider default"],
+    ["Reasoning effort",runtime.scripted?"Not applicable":effort||"Provider default"]
+  ];
+  return el("dl",{class:"agent-runtime"},fields.map(([label,value])=>
+    el("div",{},el("dt",{},label),el("dd",{},value))));
+}
+
+function agentsView({agents,scout,guidance=[],can_manage:canManage}) {
+  const phases=agents.map(agent=>{
+    const recent=agent.last_exit?.at;
+    const next=agent.next_case;
+    const queue=agent.queue;
+    const state=queue?.active?`${queue.active} active`:agent.active?"Checking":queue?.queued?`${queue.queued} queued`:"";
+    const prompts=guidance.filter(item=>item.agent===agent.id);
+    return catalogCard(agent.name,state,[
+      ["Role",agent.responsibility],["Boundary",agent.boundary],
+      ["Queue",queue ? `${queue.active} active · ${queue.queued} queued` : null],
+      ["Next case",next?.scenario||next?.label],["Next check",next?.next_check_at&&date(next.next_check_at*1000)],
+      ["Last check",recent&&date(recent)],
+      ["Research",agent.id==="scenario-scout" && scout?.status ? [scout.status,scout.reason].filter(Boolean).join(" · ") : null],
+      ["Next research",agent.id==="scenario-scout" && scout?.retry_at ? date(scout.retry_at*1000) : null]
+    ],prompts.length?el("details",{class:"catalog-disclosure"},el("summary",{},`Guidance (${prompts.filter(item=>item.active).length} active)`),
+      el("ul",{},prompts.map(item=>el("li",{},el("p",{},item.prompt),
+        el("small",{},`${item.active?"Expires":"Expired"} ${date(item.expires*1000)}`))))):null,agentRuntime(agent.runtime));
+  });
+  const steering=agents.filter(agent=>agent.steerable);
+  const fields=[
+    el("label",{},"Agent",el("select",{name:"agent"},steering.map(agent=>el("option",{value:agent.id},agent.name)))),
+    el("label",{},"Duration",el("select",{name:"duration_seconds"},[[3600,"1 hour"],[21600,"6 hours"],[86400,"24 hours"]]
+      .map(([value,label])=>el("option",{value},label)))),
+    catalogInput("What should this agent focus on?","prompt",700,{multiline:true})
+  ];
+  return [
+    el("div",{class:"heading-row"},el("h2",{},"Agents"),button("Refresh",render,"secondary")),
+    canManage&&steering.length>0&&catalogForm("Guide an agent","Save guidance","control/agent-guidance",fields,data=>
+      ({agent:data.get("agent"),prompt:data.get("prompt"),duration_seconds:Number(data.get("duration_seconds"))})),
+    el("div",{class:"permission-grid catalog-section"},phases)
+  ].filter(Boolean);
+}
 let controlTimer;
 function refreshControl(fn, delay=5000) {
   clearTimeout(controlTimer);
@@ -189,6 +546,7 @@ function refreshControl(fn, delay=5000) {
 }
 async function render() {
   const request = ++state.request;
+  clearTimeout(laneTimer);
   incidentQueue?.dispose();
   incidentQueue=null;
   for (const a of tabs.querySelectorAll("[data-view]")) {
@@ -200,6 +558,26 @@ async function render() {
     if (request!==state.request) return;
     swimlanes?.dispose();
     swimlanes=null;
+    if (state.view==="jobs"&&!state.q) {
+      const snapshot=await api("qa/jobs"+(state.job?"?"+new URLSearchParams({id:state.job}):""));
+      if (request!==state.request) return;
+      const view=state.job?{jobs:[snapshot],focused:true,can_manage:snapshot.can_manage}:snapshot;
+      content.replaceChildren(...jobsView(view).filter(Boolean));
+      return;
+    }
+    if (state.view==="approvals"&&!state.q) {
+      const {items}=await api("approvals");
+      if (request!==state.request) return;
+      content.replaceChildren(...permissionsView(items));
+      return;
+    }
+    if (["scenarios","agents"].includes(state.view)&&!state.q) {
+      const view=state.view;
+      const snapshot=await api(view==="scenarios"?"qa/scenario-browser":"qa/agent-browser");
+      if (request!==state.request) return;
+      content.replaceChildren(...(view==="scenarios"?scenariosView(snapshot):agentsView(snapshot)));
+      return;
+    }
     if (state.view==="incidents"&&!state.q) {
       incidentQueue=createIncidentQueue({el,api,openRecord,timeNode});
       content.replaceChildren(incidentQueue.element);
@@ -213,6 +591,7 @@ async function render() {
     }
     if (state.view==="overview"&&!state.q) {
       content.replaceChildren(...overview().filter(Boolean));
+      refreshLaneCards(content.querySelector(".live-lanes"));
       return;
     }
     if (state.view==="control"&&!state.q) {
@@ -468,13 +847,19 @@ function restoreHash() {
   const hash=location.hash.slice(1);
   if (hash.startsWith("record-")) { showRecord(hash.slice(7));return; }
   if(dialog.open) dialog.close();
-  Object.assign(state,{view:views[hash]?hash:"timeline",q:"",platform:"",kind:views[hash]?.[1]||"",run:"",order:hash==="harness"?"oldest":"newest",offset:0});
+  const job=/^job-([A-Za-z0-9_-]{1,80})$/.exec(hash)?.[1]||"";
+  Object.assign(state,{view:job?"jobs":views[hash]?hash:"timeline",job,q:"",platform:"",kind:views[hash]?.[1]||"",run:"",order:hash==="harness"?"oldest":"newest",offset:0});
   search.value="";
   render();
 }
 tabs.addEventListener("click",event=>{
   const a=event.target.closest("[data-view]");
-  if(a){event.preventDefault();navigate(a.dataset.view);}
+  if(a){event.preventDefault();tabs.querySelector(".tabs-more").open=false;navigate(a.dataset.view);}
+});
+const tabsMore=tabs.querySelector(".tabs-more");
+document.addEventListener("click",event=>{if(tabsMore.open&&!tabsMore.contains(event.target))tabsMore.open=false;});
+tabsMore.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&tabsMore.open){tabsMore.open=false;tabsMore.querySelector("summary").focus();}
 });
 document.querySelector("#search-form").addEventListener("submit",event=>{
   event.preventDefault();
