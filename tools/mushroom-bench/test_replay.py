@@ -69,6 +69,9 @@ class CategoryReplayTests(unittest.TestCase):
         result = {'revision': self.revision, 'run_id': 'replay', 'scope': 'category-replay',
                   'segments': {SEGMENT: {'runs': [row]}}}
         self.assertIs(reproduction(fixture, self.category, result)['reproduced'], True)
+        row['category'] = 'M7-stay: Moved 12 blocks'
+        self.assertIs(reproduction(fixture, 'MN-stay: Moved N blocks', result)['reproduced'], True)
+        self.assertIs(reproduction(fixture, 'M8-stay: Moved N blocks', result)['reproduced'], False)
         row['category'] = 'Error: Player ran out of food'
         self.assertIs(reproduction(fixture, self.category, result)['reproduced'], False)
         row['outcome'] = 'timeout'

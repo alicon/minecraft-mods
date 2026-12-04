@@ -155,8 +155,9 @@ Imports are idempotent by platform and native run ID, or by benchmark
 attempt, segment and fixture. After rescoring saved native logs, pass
 `--refresh-classification` to `ingest-bench` to refresh the outcome and category
 of each already-imported report. The category comes from the final controller
-error where available. Windows snapshot rows may carry only the terminal
-reason. Terminal failures that have lost their diagnostics have a blank
+error where available. Native monitor categories keep their identifier, such
+as `M7-stay`, while normalizing numbers in the detail. Windows snapshot rows
+may carry only the terminal reason. Terminal failures with lost diagnostics have a blank
 category and contribute only to the unclassified failure total. Reports
 with no terminal evidence, retired runs and active Windows rows are skipped.
 

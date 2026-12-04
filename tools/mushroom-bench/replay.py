@@ -10,7 +10,7 @@ import tempfile
 from uuid import UUID
 
 from fixtures import copy_fixture, now, read_json, protect_fixture, sha256, write_json
-from results import NATIVE_ERROR, normalize_category, read_log
+from results import NATIVE_ERROR, category_matches, normalize_category, read_log
 
 
 STAGES = {'adoption', 'stone', 'iron', 'nether', 'nether-powder', 'stronghold', 'expedition'}
@@ -215,10 +215,10 @@ def reproduction(fixture, category, result):
     if (verified and mode == 'staged' and row.get('host') == 'windows' and not row.get('ready_receipt')
             and row['outcome'] == 'fail-harness' and (row.get('returncode') or 0) > 0 and not row.get('timed_out')):
         terminal = next((line.strip() for line in reversed(game.splitlines()) if NATIVE_ERROR.search(line)), None)
-        if terminal and normalize_category(terminal) == normalize_category(category):
+        if terminal and category_matches(terminal, category):
             observed = normalize_category(terminal)
             evidence = 'native-terminal-log'
-    matches = bool(observed and normalize_category(observed) == normalize_category(category))
+    matches = bool(observed and category_matches(observed, category))
     if not verified or row.get('timed_out'):
         reproduced = None
     elif row['outcome'] in ('fail-harness', 'timeout') and not matches:

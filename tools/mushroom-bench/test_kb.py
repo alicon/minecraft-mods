@@ -146,6 +146,18 @@ class KnowledgeTests(unittest.TestCase):
         with sqlite3.connect(self.database) as db:
             self.assertEqual(db.execute('SELECT report FROM run').fetchall(), [('/report/mac',)])
 
+    def test_ingest_keeps_native_monitor_id_in_the_category_key(self):
+        manifest = self.root / 'result.json'
+        runs = [{'fixture': f'seed-{seed}', 'host': 'mac', 'outcome': 'fail-mushroom',
+                 'category': f'{monitor}: Drifted 12 blocks', 'report': f'/report/{seed}'}
+                for seed, monitor in enumerate(('M7-stay', 'M8-stay'))]
+        manifest.write_text(json.dumps({'run_id': 'one', 'revision': 'a' * 40, 'finished_at': self.at, 'tick_rate': 20,
+                                        'segments': {'S6-end-entry': {'runs': runs}}}))
+        self.assertEqual(ingest(self.database, benchmark_runs(manifest))['bench']['inserted'], 2)
+        with sqlite3.connect(self.database) as db:
+            self.assertEqual(db.execute('SELECT key FROM category ORDER BY key').fetchall(),
+                             [('M7-stay: Drifted N blocks',), ('M8-stay: Drifted N blocks',)])
+
     def test_can_freeze_and_run_an_alternate_with_the_registered_fixture_intact(self):
         category = 'Error: Could not finish the stage'
         original = self.root / 'registered'
