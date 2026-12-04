@@ -12,6 +12,7 @@ import sqlite3
 import sys
 import time
 
+import fix_attempts
 from fixtures import now
 from history import Run, historical_reports
 from replay import freeze_replay, run_replay
@@ -39,7 +40,7 @@ CREATE TABLE IF NOT EXISTS hypothesis (
     shelved_reason TEXT, evidence TEXT, owner TEXT, opened_at TEXT, closed_at TEXT
 );
 CREATE INDEX IF NOT EXISTS run_category ON run(category);
-"""
+""" + fix_attempts.SCHEMA
 
 CATEGORY_KIND = {'fail-bot': 'bot', 'fail-mushroom': 'mushroom', 'fail-harness': 'harness'}
 HYPOTHESIS_STATES = ('open', 'confirmed', 'refuted', 'shelved')
@@ -66,24 +67,32 @@ def writer(database, timeout=5):
                 yield connection
 
 
-def record_gate_permission(qa_home, path, receipt):
+def record_gate_result(qa_home, path, receipt):
     qa_home = qa_home.resolve()
     candidate = receipt.get('candidate', '')
     base = receipt.get('base', '')
     host = receipt.get('host')
-    if (receipt.get('version') != 1 or receipt.get('verdict') != 'PASS'
+    if (receipt.get('version') != 1 or receipt.get('verdict') not in ('PASS', 'REJECT')
             or not REVISION.fullmatch(candidate) or not REVISION.fullmatch(base)
             or host not in ('mac', 'windows')):
-        raise ValueError('The authorization must be a passing Java benchmark decision for exact revisions')
+        raise ValueError('The receipt must be a Java benchmark decision for exact revisions')
     if path.resolve() != qa_home / 'bench' / 'gates' / f'{candidate}.json':
         raise ValueError('The gate file path must match the candidate revision')
 
-    decision = f'Benchmark gate granted {candidate} permission against {base} on {host}'
-    why = f'{receipt["reason"]}. Gate file {path}.'
     with writer(qa_home / KNOWLEDGE_DATABASE, timeout=10) as db:
-        db.execute('''INSERT INTO decision (at, decision, why)
-            SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM decision WHERE decision = ?)''',
-                   (receipt['at'], decision, why, decision))
+        if receipt['verdict'] == 'PASS':
+            decision = f'Benchmark gate granted {candidate} permission against {base} on {host}'
+            why = f'{receipt["reason"]}. Gate file {path}.'
+            db.execute('''INSERT INTO decision (at, decision, why)
+                SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM decision WHERE decision = ?)''',
+                       (receipt['at'], decision, why, decision))
+        return fix_attempts.record_attempts(db, path, receipt)
+
+
+def record_gate_permission(qa_home, path, receipt):
+    if receipt.get('verdict') != 'PASS':
+        raise ValueError('Only a passing benchmark decision grants permission')
+    return record_gate_result(qa_home, path, receipt)
 
 
 def benchmark_runs(path):
@@ -331,15 +340,26 @@ def main():
     hypo_list.add_argument('--status', choices=HYPOTHESIS_STATES)
     permission = commands.add_parser('record-gate-permission')
     permission.add_argument('--gate-file', type=Path, required=True)
+    gate_result = commands.add_parser('record-gate-result')
+    gate_result.add_argument('--gate-file', type=Path, required=True)
+    commands.add_parser('sync-architecture', help='file or update issues from recorded architecture suspects')
     args = parser.parse_args()
     qa_home = args.qa_home.resolve()
     database = args.database or qa_home / KNOWLEDGE_DATABASE
     try:
-        if args.command == 'record-gate-permission':
+        if args.command in ('record-gate-permission', 'record-gate-result'):
             if args.database is not None:
                 parser.error('Use --qa-home to select the gate and knowledge paths together.')
             os.umask(0o077)
-            record_gate_permission(qa_home, args.gate_file, json.load(sys.stdin))
+            record = record_gate_permission if args.command == 'record-gate-permission' else record_gate_result
+            suspect = record(qa_home, args.gate_file, json.load(sys.stdin))
+            if args.command == 'record-gate-result':
+                print(json.dumps({'architecture_suspect': suspect}))
+        elif args.command == 'sync-architecture':
+            if args.database is not None:
+                parser.error('Use --qa-home to select the knowledge and filing receipt paths together.')
+            for action, number in fix_attempts.sync_architecture(qa_home, database):
+                print(f'{action} #{number}')
         elif args.command == 'categories':
             if args.limit < 1:
                 raise ValueError('--limit must be positive')

@@ -24,9 +24,13 @@ RECEIPTS = DEFAULT_LOCK.with_suffix('.json')
 
 
 class Github:
-    def __init__(self, repository, token):
+    def __init__(self, repository, token, *, label=LABEL, label_color='d73a4a',
+                 label_description='Observed Mushroom invariant violation'):
         self.repository = repository
         self.token = token
+        self.label = label
+        self.label_color = label_color
+        self.label_description = label_description
 
     def request(self, method, path, body=None):
         url = 'https://api.github.com/repos/' + self.repository + path
@@ -38,7 +42,7 @@ class Github:
 
     def issues(self):
         for page in range(1, 101):
-            batch = self.request('GET', f'/issues?state=all&labels={LABEL}&per_page=100&page={page}')
+            batch = self.request('GET', f'/issues?state=all&labels={self.label}&per_page=100&page={page}')
             yield from (issue for issue in batch
                         if 'pull_request' not in issue and issue.get('state_reason') != 'duplicate')
             if len(batch) < 100:
@@ -47,17 +51,17 @@ class Github:
 
     def ensure_label(self):
         try:
-            self.request('GET', '/labels/' + LABEL)
+            self.request('GET', '/labels/' + self.label)
         except HTTPError as error:
             if error.code != 404:
                 raise
             try:
-                self.request('POST', '/labels', {'name': LABEL, 'color': 'd73a4a',
-                                                  'description': 'Observed Mushroom invariant violation'})
+                self.request('POST', '/labels', {'name': self.label, 'color': self.label_color,
+                                                  'description': self.label_description})
             except HTTPError as conflict:
                 if conflict.code != 422:
                     raise
-                self.request('GET', '/labels/' + LABEL)
+                self.request('GET', '/labels/' + self.label)
 
 
 @contextmanager
@@ -71,7 +75,7 @@ def filing_lock(path):
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise TimeoutError('Another violation filing run still holds the lock')
+                    raise TimeoutError(f'Another issue filing run still holds {path.name}')
                 time.sleep(0.2)
         yield
 
@@ -140,7 +144,7 @@ def reconcile(github, items, receipt_path):
             write_json(receipt_path, filing_state)
             try:
                 receipt = github.request('POST', '/issues', {
-                    'title': item['title'], 'body': marker + '\n\n' + evidence, 'labels': [LABEL],
+                    'title': item['title'], 'body': marker + '\n\n' + evidence, 'labels': [github.label],
                 })
             except HTTPError as error:
                 if 400 <= error.code < 500 and error.code != 408:
