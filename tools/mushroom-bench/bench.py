@@ -25,6 +25,8 @@ from windows_worker import collect_windows_trial, launch_windows_trial
 
 DEFAULT_QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 DEFINITIONS = Path(__file__).resolve().with_name('segments.json')
+HUD_SOURCE = ('mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/'
+              'dev/alicon/mushroomyorkie/entity/ExpeditionDebugHud.java')
 
 
 def git(*args):
@@ -37,7 +39,8 @@ def import_trials(paths, expected, roster, definitions):
     key_fields = ('revision', 'tick_rate', 'bridge_sha256', 'suite_sha256', 'snapshot_sha256')
     for path in paths:
         previous = read_json(path)
-        if any(previous.get(key) != expected.get(key) for key in key_fields):
+        if (any(previous.get(key) != expected.get(key) for key in key_fields)
+                or previous.get('hud_debug', False) != expected.get('hud_debug', False)):
             raise ValueError(f'Prior attempt does not match this revision, runtime and suite: {path}')
         for name, segment in previous['segments'].items():
             by_fixture = {case[0]: case for case in roster.get(name, ())}
@@ -99,6 +102,8 @@ def reattach_requests(paths, bench, output, roster, definitions, collected):
                 or request.get('stage') != definitions[name]['stage']
                 or request.get('fixture') != fixture_id or request.get('seed') != str(seed)
                 or request.get('fixture_sha256') != digest
+                or (request.get('environment', {}).get('MUSHROOM_EXPEDITION_HUD_DEBUG') == '1')
+                != output.get('hud_debug', False)
                 or any(request.get(key) != output[key] for key in ('revision', 'tick_rate', 'bridge_sha256', 'snapshot_sha256'))):
             raise ValueError(f'Incompatible Windows launch receipt: {path}')
         key = name, fixture_id
@@ -128,6 +133,7 @@ def mac_reattach_requests(paths, bench, output, roster, definitions, collected, 
         if (case is None or identity in collected or identity in requests or 'windows_job' in request
                 or request.get('revision') != revision or request.get('seed') != case[1]
                 or request.get('stage') != definitions[name]['stage'] or type(request.get('pid')) is not int
+                or request.get('hud_debug', False) != output.get('hud_debug', False)
                 or request['pid'] < 2 or output['tick_rate'] != 20):
             raise ValueError(f'Incompatible Mac launch receipt: {path}')
         if case[2]:
@@ -147,13 +153,17 @@ def run(args, qa_home, definitions):
     unknown = (set(args.segments) if args.segments else set()) - definitions.keys()
     if unknown:
         raise ValueError(f'Unknown segments: {", ".join(sorted(unknown))}')
-    selected = {name: item for name, item in definitions.items()
-                if args.segments is None or name in args.segments}
-    if args.baseline and (args.segments is not None or args.k != K or args.tick_rate != 20):
-        raise ValueError('A production baseline requires the full fixed suite at 20 TPS')
+    hud_debug = getattr(args, 'hud_debug', False)
+    selected = {name: {**item, 'environment': {**item.get('environment', {}),
+                                               'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0'}}
+                for name, item in definitions.items() if args.segments is None or name in args.segments}
+    if args.baseline and (args.segments is not None or args.k != K or args.tick_rate != 20 or hud_debug):
+        raise ValueError('A production baseline requires the full fixed suite at 20 TPS with the HUD off')
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
         raise ValueError('--revision must identify an immutable commit by SHA')
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
+    if hud_debug and not git('ls-tree', '-r', '--name-only', revision, '--', HUD_SOURCE):
+        raise ValueError('The pinned revision has no expedition HUD support')
     status = git('status', '--short', '--untracked-files=all')
     bench = qa_home / 'bench'
     pool = qa_home / 'dads-beast'
@@ -179,6 +189,7 @@ def run(args, qa_home, definitions):
         'revision': revision,
         'run_id': run_id,
         'tick_rate': args.tick_rate,
+        'hud_debug': hud_debug,
         'started_at': now(),
         'finished_at': None,
         'launcher_policy': 'rules',
@@ -364,7 +375,7 @@ def run(args, qa_home, definitions):
     canonical = results / f'{revision}.json'
     # The full result stays the revision's default after a segment rerun.
     existing = read_json(canonical) if canonical.exists() else None
-    if args.baseline or args.segments is None and args.k == K or not existing:
+    if not hud_debug and (args.baseline or args.segments is None and args.k == K or not existing):
         write_json(canonical, output)
     if args.baseline:
         write_json(results / f'baseline-{revision}.json', output)
@@ -393,6 +404,7 @@ def parse_args():
                          metavar='TPS')
     execute.add_argument('--slot-wait', type=int, default=240, metavar='SECONDS')
     execute.add_argument('--baseline', action='store_true')
+    execute.add_argument('--hud-debug', action='store_true')
     execute.add_argument('--host', choices=('mac', 'windows', 'mixed'), default='mac')
     execute.add_argument('--resume', action='append', default=[], type=Path, metavar='ATTEMPT_JSON')
     execute.add_argument('--reattach', action='append', default=[], type=Path, metavar='WINDOWS_LAUNCH_JSON')

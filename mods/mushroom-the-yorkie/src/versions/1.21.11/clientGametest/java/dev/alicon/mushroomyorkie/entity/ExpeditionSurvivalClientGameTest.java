@@ -14,7 +14,6 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
-import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.client.gui.screens.WinScreen;
 import net.minecraft.server.level.ServerPlayer;
@@ -48,15 +47,11 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			throw new AssertionError("Set MUSHROOM_EXPEDITION_STATUS to a new absolute run status path");
 		}
 		Path status = Path.of(statusPath);
-		int framerate = Integer.parseInt(System.getenv().getOrDefault("MUSHROOM_EXPEDITION_CLIENT_FPS", "30"));
-		context.runOnClient(client -> {
-			// The test's integrated server tick follows the client frame loop.
-			client.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
-			client.options.framerateLimit().set(framerate);
-		});
+		ExpeditionClientLifecycle.configureClient(context, status.getParent());
 		boolean live = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE"));
 		boolean recoverOwner = live || "1".equals(System.getenv("MUSHROOM_EXPEDITION_RECOVER_OWNER"));
 		boolean checkpoints = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CHECKPOINTS"));
+		boolean liveView = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE_VIEW"));
 		var campaignCheckpoints = checkpoints ? new ExpeditionCampaignCheckpoint() : null;
 		var campRecall = new ExpeditionCampRecall(status.getParent());
 		String seed = System.getenv("MUSHROOM_EXPEDITION_SEED");
@@ -270,6 +265,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 					ExpeditionSideTripStart.nearVillage(context, server, ownerId, status);
 					world.getClientWorld().waitForChunksRender();
 				}
+				if (liveView) Files.writeString(status.resolveSibling("live-view-enabled"), "1");
 				Files.writeString(status, "ready", StandardOpenOption.CREATE_NEW);
 				boolean passed = false;
 				boolean verifiedEndVictory = false;
@@ -422,11 +418,15 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						passed = true;
 						break;
 					}
-					if ("ready".equals(result)) campRecall.observe(server, ownerId, originalDog.get());
-					if (campaignCheckpoints != null && "ready".equals(result)) {
-						ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
-						campaignCheckpoints.service(server, ownerId, originalDog.get(), save.getSaveDirectory(),
-								status.getParent(), stage);
+					if ("ready".equals(result)) {
+						campRecall.observe(server, ownerId, originalDog.get());
+						if (liveView || campaignCheckpoints != null) {
+							ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
+						}
+						if (campaignCheckpoints != null) {
+							campaignCheckpoints.service(server, ownerId, originalDog.get(), save.getSaveDirectory(),
+									status.getParent(), stage);
+						}
 					}
 					context.waitTicks(10);
 				}
