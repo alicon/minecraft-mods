@@ -7,6 +7,10 @@ import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.utils.BlockOptionalMetaLookup;
 import baritone.api.utils.input.Input;
 import com.google.gson.JsonObject;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -41,9 +45,31 @@ public final class BridgeBaritonePath implements Runnable {
 
 	@Override
 	public void run() {
+		ClientLifecycleEvents.CLIENT_STARTED.register(ignored -> configureDisplay());
 		ClientTickEvents.END_CLIENT_TICK.register(ignored -> tick());
 		ClientLifecycleEvents.CLIENT_STOPPING.register(ignored -> finish("failed", "client_stopping"));
 		BridgeClientHooks.registerPathProvider(this::dispatch);
+	}
+
+	private static void configureDisplay() {
+		Settings config = BaritoneAPI.getSettings();
+		boolean showOverlay = "1".equals(System.getenv().getOrDefault("MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG", "1"));
+		config.renderGoal.value = showOverlay;
+		config.renderPath.value = showOverlay;
+		config.renderSelectionBoxes.value = showOverlay;
+		String status = System.getenv("MUSHROOM_EXPEDITION_STATUS");
+		if (status == null) return;
+		var receipt = new JsonObject();
+		receipt.addProperty("renderGoal", config.renderGoal.value);
+		receipt.addProperty("renderPath", config.renderPath.value);
+		receipt.addProperty("renderSelectionBoxes", config.renderSelectionBoxes.value);
+		receipt.addProperty("freeLook", config.freeLook.value);
+		receipt.addProperty("blockFreeLook", config.blockFreeLook.value);
+		try {
+			Files.writeString(Path.of(status).resolveSibling("baritone-settings.json"), receipt.toString() + "\n");
+		} catch (IOException failure) {
+			throw new UncheckedIOException("Could not record the expedition Baritone settings", failure);
+		}
 	}
 
 	private CompletableFuture<JsonObject> dispatch(MinecraftServer server, BridgePathRequest request) {
