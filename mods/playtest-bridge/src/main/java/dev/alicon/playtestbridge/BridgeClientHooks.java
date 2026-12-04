@@ -2,12 +2,14 @@ package dev.alicon.playtestbridge;
 
 import com.google.gson.JsonObject;
 import java.util.concurrent.CompletableFuture;
+import net.minecraft.server.MinecraftServer;
 
 final class BridgeClientHooks {
 	private static volatile ScreenshotProvider screenshotProvider;
 	private static volatile QuitProvider quitProvider;
 	private static volatile InputProvider inputProvider;
 	private static volatile RespawnProvider respawnProvider;
+	private static volatile PathProvider pathProvider;
 
 	private BridgeClientHooks() {
 	}
@@ -63,6 +65,22 @@ final class BridgeClientHooks {
 		return provider == null
 				? CompletableFuture.failedFuture(new IllegalStateException("respawn requires a Minecraft client"))
 				: provider.respawn(request);
+	}
+
+	static void registerPathProvider(PathProvider provider) {
+		pathProvider = provider;
+	}
+
+	static CompletableFuture<JsonObject> path(MinecraftServer server, BridgePathRequest request) {
+		PathProvider provider = pathProvider;
+		return provider == null
+				? CompletableFuture.failedFuture(new IllegalStateException("path commands require the opt-in expedition client"))
+				: provider.path(server, request);
+	}
+
+	@FunctionalInterface
+	interface PathProvider {
+		CompletableFuture<JsonObject> path(MinecraftServer server, BridgePathRequest request);
 	}
 
 	@FunctionalInterface

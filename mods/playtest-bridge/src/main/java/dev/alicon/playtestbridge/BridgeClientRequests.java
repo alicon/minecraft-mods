@@ -33,6 +33,17 @@ final class BridgeClientRequests {
 		return BridgeClientHooks.requestQuit(expectedSave).get(10, TimeUnit.SECONDS);
 	}
 
+	static JsonObject path(MinecraftServer server, JsonObject state, String command, JsonObject body) throws Exception {
+		validateTestWorld(state, body, command.substring(1));
+		var future = BridgeClientHooks.path(server, BridgePathRequest.parse(command, body));
+		try {
+			return future.get(2, TimeUnit.SECONDS);
+		} catch (Exception failure) {
+			future.cancel(false);
+			throw failure;
+		}
+	}
+
 	static JsonObject input(MinecraftServer server, JsonObject state, JsonObject body) throws Exception {
 		BridgeInputRequest request = BridgeInputRequest.parse(state, body);
 		BridgeNativeInputTrace.arm(server, request);

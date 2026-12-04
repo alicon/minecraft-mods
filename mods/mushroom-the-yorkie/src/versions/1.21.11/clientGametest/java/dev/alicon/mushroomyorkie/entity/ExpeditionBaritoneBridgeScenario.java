@@ -1,0 +1,135 @@
+package dev.alicon.mushroomyorkie.entity;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+
+final class ExpeditionBaritoneBridgeScenario {
+	static final String SAVE_NAME = "Codex Baritone Smoke";
+	private final ClientGameTestContext context;
+	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+	private final String base = "http://127.0.0.1:" + System.getProperty("playtest.bridge.port");
+
+	ExpeditionBaritoneBridgeScenario(ClientGameTestContext context) {
+		this.context = context;
+	}
+
+	void run(TestSingleplayerContext world) {
+		BlockPos start = context.computeOnClient(client -> client.player.blockPosition());
+		BlockPos distant = start.east(40);
+		var stale = moveTo(distant, 140);
+		stale.addProperty("expectedSave", "Codex Different Save");
+		post("/path_to", stale, 500);
+		requireState(call("/path_status"), "idle", "no_request");
+
+		requireState(post("/path_to", moveTo(distant, 140), 200), "pathing", "accepted");
+		context.waitTicks(2);
+		requireState(call("/path_cancel"), "idle", "cancelled");
+		requireState(call("/path_status"), "idle", "cancelled");
+
+		requireState(post("/path_to", moveTo(distant, 1), 200), "pathing", "accepted");
+		JsonObject expiration = awaitTerminal(30);
+		requireState(expiration, "failed", "tick_timeout");
+		if (expiration.get("ticks").getAsInt() != 1) throw new AssertionError(expiration);
+
+		BlockPos goal = context.computeOnClient(client -> client.player.blockPosition()).east(8);
+		requireState(post("/path_to", moveTo(goal, 180), 200), "pathing", "accepted");
+		JsonObject arrived = awaitTerminal(200);
+		requireState(arrived, "arrived", "goal_reached");
+		if (!arrived.getAsJsonObject("pos").equals(jsonPosition(goal))) {
+			throw new AssertionError("Bridge reported arrival outside the requested block: " + arrived);
+		}
+
+		var ownerId = context.computeOnClient(client -> client.player.getUUID());
+		world.getServer().runOnServer(server -> {
+			var owner = server.getPlayerList().getPlayer(ownerId);
+			owner.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
+			owner.level().setBlockAndUpdate(goal.east(3), Blocks.DIAMOND_ORE.defaultBlockState());
+		});
+		context.waitTicks(5);
+		var mine = payload();
+		var blocks = new JsonArray();
+		blocks.add("minecraft:diamond_ore");
+		mine.add("blocks", blocks);
+		mine.addProperty("count", 1);
+		mine.addProperty("maxTicks", 300);
+		requireState(post("/mine", mine, 200), "pathing", "accepted");
+		requireState(awaitTerminal(320), "arrived", "goal_reached");
+		if (!context.computeOnClient(client -> client.player.getInventory().getNonEquipmentItems().stream()
+				.anyMatch(stack -> stack.is(Items.DIAMOND)))) {
+			throw new AssertionError("The quarry did not yield a diamond to the native inventory");
+		}
+		System.out.println("Expedition Baritone bridge | wrong save rejected | cancel and deadline | path arrived | mined diamond");
+	}
+
+	private JsonObject awaitTerminal(int ticks) {
+		for (int waited = 0; waited < ticks; waited += 4) {
+			JsonObject current = call("/path_status");
+			if (!"pathing".equals(current.get("state").getAsString())) return current;
+			context.waitTicks(4);
+		}
+		throw new AssertionError("Path bridge produced no terminal result");
+	}
+
+	private static void requireState(JsonObject response, String state, String reason) {
+		if (!state.equals(response.get("state").getAsString()) || !reason.equals(response.get("reason").getAsString())) {
+			throw new AssertionError("Expected " + state + "/" + reason + " but got " + response);
+		}
+	}
+
+	private JsonObject call(String path) {
+		return post(path, payload(), 200);
+	}
+
+	private JsonObject post(String path, JsonObject body, int status) {
+		try {
+			var request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(5))
+					.header("Content-Type", "application/json")
+					.POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
+			var result = http.send(request, HttpResponse.BodyHandlers.ofString());
+			if (result.statusCode() != status) {
+				throw new AssertionError(path + " returned " + result.statusCode() + ": " + result.body());
+			}
+			return JsonParser.parseString(result.body()).getAsJsonObject();
+		} catch (IOException error) {
+			throw new UncheckedIOException(error);
+		} catch (InterruptedException error) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Path bridge fixture interrupted", error);
+		}
+	}
+
+	private static JsonObject moveTo(BlockPos target, int ticks) {
+		var body = payload();
+		body.add("pos", jsonPosition(target));
+		body.addProperty("maxTicks", ticks);
+		return body;
+	}
+
+	private static JsonObject payload() {
+		var result = new JsonObject();
+		result.addProperty("expectedSave", SAVE_NAME);
+		return result;
+	}
+
+	private static JsonObject jsonPosition(BlockPos position) {
+		var result = new JsonObject();
+		result.addProperty("x", position.getX());
+		result.addProperty("y", position.getY());
+		result.addProperty("z", position.getZ());
+		return result;
+	}
+}

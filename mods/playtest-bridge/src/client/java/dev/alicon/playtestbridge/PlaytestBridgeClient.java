@@ -17,9 +17,21 @@ public final class PlaytestBridgeClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		BridgeClientInput.register();
+		if (Boolean.getBoolean("playtest.bridge.baritone")) {
+			registerPathProvider();
+		}
 		BridgeClientHooks.registerScreenshotProvider(this::captureScreenshot);
 		BridgeClientHooks.registerQuitProvider(this::requestQuit);
 		PlaytestBridge.LOGGER.info("Playtest bridge client screenshot hook initialized");
+	}
+
+	private static void registerPathProvider() {
+		try {
+			Class.forName("dev.alicon.playtestbridge.BridgeBaritonePath")
+					.asSubclass(Runnable.class).getConstructor().newInstance().run();
+		} catch (ReflectiveOperationException failure) {
+			throw new IllegalStateException("The expedition path commands require a bridge built with Baritone", failure);
+		}
 	}
 
 	private CompletableFuture<JsonObject> requestQuit(String expectedSave) {
