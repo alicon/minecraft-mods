@@ -81,6 +81,22 @@ class ConvergeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Invalid measured structural bet'):
             validate_review(REVIEW | {'bets': [BET | {'category': 'invented'}]}, packet)
 
+    def test_observer_counts_exclude_calibration_and_distinguish_repeat_frames_from_runs(self):
+        with sqlite3.connect(self.db) as db:
+            db.execute("DROP TABLE IF EXISTS wtf")
+            db.execute("""CREATE TABLE wtf (
+                kind TEXT, revision TEXT, run TEXT, purpose TEXT, score INTEGER
+            )""")
+            db.executemany("INSERT INTO wtf VALUES (?, ?, ?, ?, ?)", [
+                ('starving', 'base', 'one', 'live', 3), ('starving', 'base', 'one', 'live', 2),
+                ('starving', 'base', 'two', 'live', 1), ('starving', 'base', 'archive', 'calibration', 3),
+                ('starving', 'candidate', 'three', 'live', 2),
+            ])
+        self.assertEqual(knowledge_evidence(self.db)['observer_verdicts'], [
+            {'kind': 'starving', 'revision': 'base', 'verdicts': 3, 'flagged_frames': 2, 'flagged_runs': 1},
+            {'kind': 'starving', 'revision': 'candidate', 'verdicts': 1, 'flagged_frames': 1, 'flagged_runs': 1},
+        ])
+
     def test_reviewer_keeps_prior_hypotheses_out_of_the_first_packet(self):
         set_hypothesis(self.db, {'experiment': 'A prior plan'}, claim='A known proposal')
         with patch('converge.churn', return_value={}), patch('converge.git') as git, \
