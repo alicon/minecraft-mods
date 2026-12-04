@@ -405,8 +405,14 @@ try {
     await awaitNativeProof('status', 'ready', 'The blocking skeleton fixture did not become ready');
   }
   const start = await action('observe');
+  const restoreRequested = !resume && process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST;
+  const netherEntryRestore = restoreRequested && stage === 'nether-powder' && start?.dimension === NETHER
+    ? JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8')) : null;
+  const restoredNetherEntry = netherEntryRestore?.benchmark_start === 'nether-entry'
+    && netherEntryRestore.campaign?.stage === stage && netherEntryRestore.campaign?.phase === 'nether'
+    && netherEntryRestore.campaign?.owner === start.name;
   const startDimension = ['end-crystal', 'generated-end-crystals', 'end-return'].includes(stage) ? 'minecraft:the_end' : OVERWORLD;
-  assert.ok(start?.inWorld && !start.dead && (start.dimension === startDimension
+  assert.ok(start?.inWorld && !start.dead && (start.dimension === startDimension || restoredNetherEntry
     || (resume && ['nether', 'nether-powder', 'stronghold', 'expedition'].includes(stage) && start.dimension === NETHER)
     || (resume && stage === 'expedition' && start.dimension === END)),
   'The controller was not in its expected starting dimension');
