@@ -62,6 +62,10 @@ def benchmark_slots(cfg, host):
     return value
 
 
+def windows_available_gib(observation):
+    return observation.get("available_gib", observation.get("free_gib", 0))
+
+
 def load_config():
     defaults = {
         "enabled": True,
@@ -761,11 +765,13 @@ $os = Get-CimInstance Win32_OperatingSystem
 $mem = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory
 $headroomGib = [math]::Round(($mem.CommitLimit - $mem.CommittedBytes) / 1GB, 2)
 $freeGib = [math]::Round($os.FreePhysicalMemory / 1MB, 2)
+$availableGib = if ($null -ne $mem.AvailableMBytes) {{ [math]::Round($mem.AvailableMBytes / 1024, 2) }} else {{ $freeGib }}
 $maxPort = 28500
 foreach ($p in $usedPorts) {{ if ($p -ge $maxPort -and $p -lt 29500) {{ $maxPort = $p + 1 }} }}
 
 [pscustomobject]@{{
     free_gib = $freeGib
+    available_gib = $availableGib
     commit_headroom_gib = $headroomGib
     latest_revision = $rev
     active_count = $active
@@ -1975,6 +1981,7 @@ def main():
         win_max_starting = int(cfg.get("windows_max_starting", 2))
         win_max_per_tick = int(cfg.get("windows_max_launches_per_tick", 2))
         win_min_free = float(cfg.get("windows_min_free_gib", 6.5))
+        win_available = windows_available_gib(win)
         win_min_commit = float(cfg.get("windows_min_commit_headroom_gib", 3.2))
 
         side_plan = windows_side_quest_plan(cfg, win_target)
@@ -1999,7 +2006,7 @@ def main():
                            for run in side_quests)
         win_admission_starting = win.get("starting_count", 0) - side_warmups
         windows_bench_idle = max(0, win_bench_reserved - win.get("bench_active_count", 0))
-        windows_memory_slots = int(min(win.get("free_gib", 0) - win_min_free,
+        windows_memory_slots = int(min(win_available - win_min_free,
                                        win.get("commit_headroom_gib", 0) - win_min_commit) // 2.2)
         side_target = min(win_target, side_plan["slots"]) if side_plan else 0
         if windows_bench_idle > windows_memory_slots and windows_bench_idle:
@@ -2025,7 +2032,7 @@ def main():
         if (
             not dispatch_paused
             and win_rev
-            and win["free_gib"] >= win_min_free
+            and win_available >= win_min_free
             and win["commit_headroom_gib"] >= win_min_commit
             and win_admission_starting < win_max_starting
             and win_in_flight < win_target

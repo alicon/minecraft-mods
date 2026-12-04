@@ -32,6 +32,10 @@ memory pressure, keep the target in place. The pool retries when pressure is
 normal and available memory covers the reserve plus allowances for pending
 starts and the next worker. Startup limits control how fast the pool grows.
 
+Windows admission uses `Memory\Available MBytes`, which includes standby
+cache. The existing `windows_min_free_gib` setting is the available-memory
+reserve. Commit headroom is checked independently before dispatch.
+
 The current capacity evidence lives in `scale-results.json`. Its tick and
 observation timings come from read-only samples against concurrently loaded
 clients. For a new measurement, stage starts in pairs, wait for each to enter
