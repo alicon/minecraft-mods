@@ -97,7 +97,20 @@ if (expeditionBaritoneJar != null || expeditionBaritoneSmoke) {
 	dependencies {
 		modRuntimeOnly files(baritoneJar)
 	}
+	// Loom's development remap omits nested mods. Load the exact copy shipped in the pinned release.
+	def baritoneLibraries = layout.buildDirectory.dir('expedition-baritone')
+	def netherPathfinderJar = baritoneLibraries.map { it.file('nether-pathfinder-1.6.jar') }
+	def unpackNetherPathfinder = tasks.register('unpackExpeditionNetherPathfinder', Copy) {
+		from({ zipTree(baritoneJar) }) {
+			include 'META-INF/jars/nether-pathfinder-1.6.jar'
+			eachFile { path = name }
+			includeEmptyDirs = false
+		}
+		into baritoneLibraries
+	}
 	tasks.named('runClientGameTest') {
+		dependsOn unpackNetherPathfinder
+		classpath files(netherPathfinderJar)
 		systemProperty 'mushroom.expedition.baritoneSha256', digest
 		if (expeditionBaritoneSmoke) systemProperty 'mushroom.expedition.baritoneSmoke', 'true'
 	}
