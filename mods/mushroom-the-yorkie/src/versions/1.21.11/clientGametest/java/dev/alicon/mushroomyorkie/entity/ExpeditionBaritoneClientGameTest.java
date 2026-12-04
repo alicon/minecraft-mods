@@ -18,9 +18,13 @@ public final class ExpeditionBaritoneClientGameTest implements FabricClientGameT
 		if (!version.equals("1.17.0")) {
 			throw new AssertionError("Expected Baritone v1.17.0, got " + version);
 		}
+		boolean previousPause = context.computeOnClient(client -> client.options.pauseOnLostFocus);
+		context.runOnClient(client -> client.options.pauseOnLostFocus = false);
 		try (var world = context.worldBuilder().create()) {
 			world.getClientWorld().waitForChunksRender();
 			context.runOnClient(client -> verifyCancellation(client.player.blockPosition()));
+		} finally {
+			context.runOnClient(client -> client.options.pauseOnLostFocus = previousPause);
 		}
 		System.out.println("Expedition Baritone smoke | Fabric " + version
 				+ " SHA-256 " + System.getProperty("mushroom.expedition.baritoneSha256") + " | path started and cancelled");
