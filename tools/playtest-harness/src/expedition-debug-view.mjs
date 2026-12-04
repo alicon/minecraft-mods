@@ -53,7 +53,8 @@ export function project(log, actions, reviews, previous = {}) {
     if (!Array.isArray(sightings)) continue;
     const nearby = sightings.find(entity => entity?.type === dogType && (!companion || entity.uuid === companion));
     if (!nearby || !Number.isFinite(nearby.health)) continue;
-    const distance = Number.isFinite(nearby.distance) ? `, ${Math.round(nearby.distance)} blocks away` : '';
+    const blocks = Number.isFinite(nearby.distance) ? Math.round(nearby.distance) : null;
+    const distance = blocks === null ? '' : `, ${blocks} ${blocks === 1 ? 'block' : 'blocks'} away`;
     dog = `${Number(nearby.health.toFixed(1))} HP${distance}${nearby.recentlyHurt ? ', recently hurt' : ''}`;
   }
   for (const row of records(reviews)) {

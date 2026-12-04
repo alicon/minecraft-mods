@@ -13,7 +13,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.FormattedCharSequence;
 
 final class ExpeditionDebugHud {
 	private static final int MAX_BYTES = 2048;
@@ -26,17 +28,30 @@ final class ExpeditionDebugHud {
 			return thread;
 		});
 		reader.scheduleWithFixedDelay(() -> read(report.resolve("debug-view.json"), view), 0, 2, TimeUnit.SECONDS);
+		var layout = new Layout();
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("mushroom_yorkie", "expedition_debug"), (graphics, ticks) -> {
 			var client = Minecraft.getInstance();
 			if (client.level == null || client.options.hideGui) return;
-			int width = client.getWindow().getGuiScaledWidth() - 16;
+			int width = Math.max(1, client.getWindow().getGuiScaledWidth() - 16);
+			var source = view.get();
+			if (width != layout.width || !source.equals(layout.source)) {
+				layout.width = width;
+				layout.source = source;
+				layout.lines = source.stream().flatMap(line -> client.font.split(Component.literal(line), width).stream()).toList();
+			}
 			int y = 8;
-			for (String line : view.get()) {
-				graphics.drawString(client.font, client.font.plainSubstrByWidth(line, width), 8, y, 0xfffaf4df, true);
+			for (var line : layout.lines) {
+				graphics.drawString(client.font, line, 8, y, 0xfffaf4df, true);
 				y += 12;
 			}
 		});
 		System.out.println("Expedition debug HUD enabled");
+	}
+
+	private static final class Layout {
+		int width;
+		List<String> source = List.of();
+		List<FormattedCharSequence> lines = List.of();
 	}
 
 	private static void read(Path path, AtomicReference<List<String>> view) {
