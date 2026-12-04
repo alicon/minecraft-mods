@@ -77,7 +77,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			case "stronghold" -> STRONGHOLD_WINDOW_TICKS;
 			case "expedition" -> COMPLETE_WINDOW_TICKS;
 			case "end-kit", "defense", "feeding", "portal", "portal-cast", "nether-supplies", "nether-distant-supplies", "shelter", "field-sleep", "equipment", "end-entry", "end-camp", "end-camp-route", "end-crystal", "generated-end-crystals",
-					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "quarry-care", "quarry-wake", "camp-return", "scouted-trail", "end-return", "reunion", "handoff-safety", "assisted" -> 0;
+					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "quarry-care", "quarry-wake", "camp-return", "scouted-trail", "path-handoff", "end-return", "reunion", "handoff-safety", "assisted" -> 0;
 			default -> throw new AssertionError("Unknown expedition stage " + stage);
 		};
 		// Allow hour-scale Survival work at the earlier scopes while keeping their native success checks.
@@ -96,17 +96,19 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				companionDeath.set(source.getLocalizedDeathMessage(dog).getString());
 			}
 		});
-		var builder = context.worldBuilder().setUseConsistentSettings("ender-supplies".equals(stage)).adjustSettings(settings -> {
-			settings.setName("Codex Expedition Survival");
-			settings.setDifficulty(Difficulty.NORMAL);
-			settings.setAllowCommands(false);
-			if (seed != null) {
-				settings.setSeed(seed);
-			}
-			if (spawnRadius != null) {
-				settings.getGameRules().set(GameRules.RESPAWN_RADIUS, Integer.parseInt(spawnRadius), null);
-			}
-		});
+		boolean handoffFixture = "path-handoff".equals(stage);
+		var builder = context.worldBuilder().setUseConsistentSettings("ender-supplies".equals(stage) || handoffFixture)
+				.adjustSettings(settings -> {
+					settings.setName("Codex Expedition Survival");
+					settings.setDifficulty(Difficulty.NORMAL);
+					settings.setAllowCommands(false);
+					if (seed != null) {
+						settings.setSeed(seed);
+					}
+					if (spawnRadius != null) {
+						settings.getGameRules().set(GameRules.RESPAWN_RADIUS, Integer.parseInt(spawnRadius), null);
+					}
+				});
 		if ("assisted".equals(stage)) {
 			if (recovery == null) throw new AssertionError("An assisted run requires a verified closed save");
 			try {
@@ -159,6 +161,10 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						minecraft.overworld().getSeed(), minecraft.getWorldData().getLevelName(), ownerId);
 			});
 			try {
+				if (handoffFixture) {
+					ExpeditionPathHandoffClientScenario.run(context, server, ownerId, originalDog, status);
+					return;
+				}
 				if ("handoff-safety".equals(stage)) {
 					ExpeditionLiveHandoff.verifySafety(context, server, ownerId, status);
 					return;

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from bench import (DEFINITIONS, cached_gate_results, evaluate_gate, gate_category_evidence,
+from bench import (DEFINITIONS, cached_gate_results, evaluate_gate, fresh_seed_list, gate_category_evidence,
                    import_standing_trials, parse_args)
 from fixtures import read_json, sha256, write_json
 from gate import compare_gate, gate_table
@@ -263,6 +263,51 @@ class GateTests(unittest.TestCase):
             result, receipts = cached_gate_results(root, candidate, args, {'S4-blaze': {}}, ['S4-blaze'])
             self.assertEqual(result['segments'], {})
             self.assertEqual(receipts, [])
+
+    def test_mac_gate_cache_requires_the_artifact_and_the_exact_native_attestation(self):
+        revision, digest, name = 'a' * 40, 'b' * 64, 'S1-stone'
+        definitions = {name: {'start': {'origin': 'natural'}, 'stage': 'stone',
+                              'pass': {'status': 'finished', 'log_markers': ['Native win']}}}
+        args = Namespace(host='mac', tick_rate=20)
+        with tempfile.TemporaryDirectory() as tmp, patch('bench.cases', return_value=[('seed-1', 1, None)]):
+            root = Path(tmp)
+            bridge = root / 'mac-runtime/mc-agent-mcp-proof.jar'
+            bridge.parent.mkdir()
+            bridge.write_bytes(b'bridge')
+            report = root / 'native'
+            report.mkdir()
+            source = report / 'source-build.txt'
+            (report / 'status').write_text('finished\n')
+            (report / 'playtest.log').write_text('Native win\n')
+            trial = {'host': 'mac', 'origin': 'natural', 'seed': 1, 'fixture': 'seed-1',
+                     'fixture_sha256': None, 'outcome': 'pass', 'category': None,
+                     'returncode': 0, 'report': str(report)}
+            write_json(root / 'bench/results' / f'{revision}.json',
+                       {'revision': revision, 'run_id': 'cached', 'finished_at': 'done', 'tick_rate': 20,
+                        'hosts': ['mac'], 'suite_sha256': sha256(DEFINITIONS), 'bridge_sha256': sha256(bridge),
+                        'baritone_sha256': digest, 'segments': {name: summarize([trial])}})
+            clean = f'Revision {revision}\nBaritone 1.17.0 SHA-256 {digest}\n'
+            source.write_text(f'Revision {revision}\n')
+            self.assertEqual(cached_gate_results(root, revision, args, definitions, [name],
+                                                 baritone_digest=digest)[1], [])
+            source.write_text(clean + ' M changed-controller\n')
+            self.assertEqual(cached_gate_results(root, revision, args, definitions, [name],
+                                                 baritone_digest=digest)[1], [])
+            source.write_text(clean)
+            self.assertEqual(cached_gate_results(root, revision, args, definitions, [name])[1], [])
+            self.assertEqual(cached_gate_results(root, revision, args, definitions, [name],
+                                                 baritone_digest=digest)[1], ['cached'])
+
+    def test_fresh_seed_comparison_keeps_signed_long_seeds_exact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'seeds.json'
+            extremes = [-(2 ** 63), 2 ** 63 - 1]
+            write_json(path, extremes)
+            self.assertEqual(fresh_seed_list(path), extremes)
+            for invalid in ([1, 1], [False], [2 ** 63], []):
+                write_json(path, invalid)
+                with self.assertRaisesRegex(ValueError, 'distinct signed 64-bit integers'):
+                    fresh_seed_list(path)
 
     def test_cache_rescores_native_deadline_recorded_as_transport_failure(self):
         revision = 'a' * 40

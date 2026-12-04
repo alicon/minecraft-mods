@@ -378,7 +378,7 @@ export async function hunt(action, animal, dropMatches, canContinue, clearObstru
 export async function stepOut(action, player, visited, destination, preferredGround, rejectedSteps = new Set(),
   chooseRoute, avoid, maxTicks = 90, {
     volume: observed, exactTargets, onBlocked, allowTwoBlockDrop, avoidOverheadCover, leaveCanopy, stayNear, longDryRoute,
-    preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters,
+    preferInland, waterHorizon, explorationSector, hazardsUseBlockCenters, pathWalk,
   } = {}) {
   const center = feet(player);
   if (preferredGround === 'stronghold' && player.onGround) center[1] = Math.ceil(player.position.y);
@@ -452,7 +452,8 @@ export async function stepOut(action, player, visited, destination, preferredGro
     }
     pos = (await chooseRoute(player, routes, destination)).pos;
   }
-  const result = await action('go_to', { pos, stopDistance: 0.3, maxTicks });
+  const result = pathWalk ? await pathWalk(pos, maxTicks, { visited, rejectedSteps })
+    : await action('go_to', { pos, stopDistance: 0.3, maxTicks });
   if (!result?.arrived && result?.reason) onBlocked?.(result.reason);
   const displacement = Math.hypot(result?.position?.[0] - player.position.x,
     result?.position?.[2] - player.position.z);
@@ -510,6 +511,18 @@ async function clearOverlappingFence(action, center, fence) {
   return exit && Boolean((await breakVisible(action, center))?.broken);
 }
 
+function scoutingThreatWarning(player, threat, melee = 7, rangedRange = melee) {
+  const ranged = ARCHER.test(threat.type);
+  const enderman = player.dimension === 'minecraft:overworld' && threat.type === 'minecraft:enderman';
+  const normal = ranged ? rangedRange : melee;
+  return enderman || ranged && player.health <= 14 ? Math.max(normal, 16) : normal;
+}
+
+export function nearbyScoutingThreat(player) {
+  return player.threats?.find(threat => threat.distance <= (threat.type === 'minecraft:creeper' ? 16 : scoutingThreatWarning(player, threat))
+    && !isDistantDaylightSpider(player, threat));
+}
+
 export async function retreatFromNearbyMob(action, player, visited, rejectedSteps,
   warningDistance = 7, creeperWarning = 16, skeletonWarning = warningDistance) {
   // A scouting walk can cover ten blocks before the next observation.
@@ -519,11 +532,9 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   for (const threat of player.threats ?? []) {
     const creeper = threat.type === 'minecraft:creeper';
     const ranged = ARCHER.test(threat.type);
-    const enderman = player.dimension === 'minecraft:overworld' && threat.type === 'minecraft:enderman';
     const woundedUnderFire = ranged && player.health <= 14;
-    const normalWarning = ranged ? skeletonWarning : warningDistance;
     // The bridge reports nearby Endermen as hostile before its melee reflex engages them.
-    const warning = woundedUnderFire || enderman ? Math.max(normalWarning, 16) : normalWarning;
+    const warning = scoutingThreatWarning(player, threat, warningDistance, skeletonWarning);
     if (threat.distance > (creeper ? creeperWarning : warning)
         || isDistantDaylightSpider(player, threat)) continue;
     pursuit = woundedUnderFire || threat.distance < (warning > 7 ? 7 : 3) && !creeper;
@@ -562,11 +573,11 @@ export async function retreatFromNearbyMob(action, player, visited, rejectedStep
   return true;
 }
 
-export async function approachStarterTrunk(action, player, logs, visited, rejectedSteps, walk) {
+export async function approachStarterTrunk(action, player, logs, visited, rejectedSteps, walk, pathWalk) {
   const [x, y, z] = feet(player);
   const volume = await action('get_blocks', { center: [x, y - 2, z], size: [17, 13, 17], format: 'json' });
   if (!volume?.cells || volume.stats?.unloadedChunks) return 'unreachable';
-  if (!volume.cells.some(cell => cell.b === 'minecraft:lava')) {
+  if (!pathWalk && !volume.cells.some(cell => cell.b === 'minecraft:lava')) {
     return await walk(logs[1]) ? 'direct' : 'unreachable';
   }
 
@@ -575,6 +586,11 @@ export async function approachStarterTrunk(action, player, logs, visited, reject
     && logs.every(([tx, ty, tz]) => Math.hypot(tx - x, (ty + 0.5) - (y + 1 + 1.62), tz - z) <= 4.1))
     .map(({ x, y, z }) => [x, y + 1, z]);
   if (targets.some(([tx, ty, tz]) => tx === x && ty === y && tz === z)) return 'in-reach';
+  if (pathWalk) {
+    const landing = dryWaypoint(volume.cells, [x, y, z], visited, logs[1], 'surface',
+      rejectedSteps, undefined, targets);
+    return landing && (await pathWalk(landing, 90, { visited, rejectedSteps })).arrived ? 'in-reach' : 'unreachable';
+  }
   return await stepOut(action, player, visited, logs[1], 'surface', rejectedSteps, undefined, undefined, 90,
     { volume, exactTargets: targets }) ? 'routed' : 'unreachable';
 }
@@ -847,7 +863,7 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
 }
 
 export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = [],
-    { tendShelter, tendSupplies } = {}) {
+    { tendShelter, tendSupplies, pathWalk } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
   const triedAnimals = new Map();
@@ -1082,7 +1098,7 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
     const routeChoice = chooseRoute && (sheep && target === sheep
       || !target && !lastSeen && walksWithoutTarget >= SCOUT_WALKS_BEFORE_ROUTE_CHOICE);
     const moved = await stepOut(action, here, visited, target?.pos ?? lastSeen, terrain, rejectedSteps,
-      routeChoice ? chooseRoute : undefined, undefined, 90, { leaveCanopy });
+      routeChoice ? chooseRoute : undefined, undefined, 90, { leaveCanopy, pathWalk });
     if (target || lastSeen || routeChoice) walksWithoutTarget = 0;
     else if (moved) walksWithoutTarget++;
     if (lastSeen && !moved) sheepSighting = undefined;
@@ -2305,9 +2321,9 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
 }
 
 export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
-  { chooseRoute, reportScouting, timberSite, observedTrail, tendShelter, tendSupplies } = {}) {
+  { chooseRoute, reportScouting, timberSite, observedTrail, tendShelter, tendSupplies, pathWalk } = {}) {
   const bedding = await gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail,
-    { tendShelter, tendSupplies });
+    { tendShelter, tendSupplies, pathWalk });
   if (typeof bedding !== 'string') {
     return { bed: bedding.bed, door: bedding.door, entrance: bedding.entrance };
   }

@@ -17,8 +17,10 @@ import java.util.Set;
 import java.util.UUID;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.LevelResource;
 
 /** Writes one event per invariant and distinct detail transition, with one consistent save per invariant. */
@@ -36,6 +38,29 @@ final class MushroomViolationReport {
 	void finishSample() {
 		previousSample = Set.copyOf(observed);
 		observed.clear();
+	}
+
+	void recordPathCare(UUID original, long tick, ResourceKey<Level> dimension, MushroomYorkieEntity dog,
+			boolean following, Float distance, double followLimit, int followGraceTicks) {
+		var sample = new JsonObject();
+		sample.addProperty("dog", original.toString());
+		sample.addProperty("tick", tick);
+		sample.addProperty("dimension", dimension.identifier().toString());
+		sample.addProperty("following", following);
+		sample.addProperty("staying", dog != null && (dog.isOrderedToSit() || dog.isHoldingExpeditionShelter()));
+		sample.addProperty("hunger", dog == null ? null : dog.needs.hunger());
+		sample.addProperty("needsFood", dog != null && dog.needs.hunger() >= DomesticCarePolicy.FOOD_HUNGER_THRESHOLD);
+		sample.addProperty("distance", distance);
+		sample.addProperty("followLimit", followLimit);
+		sample.addProperty("followGraceTicks", followGraceTicks);
+		Path pending = report.resolve(".path-care.pending");
+		try {
+			Files.writeString(pending, sample.toString());
+			Files.move(pending, report.resolve("mushroom-path-care.json"),
+					StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+		} catch (IOException failure) {
+			System.err.printf("Could not publish the Mushroom path care sample: %s%n", failure.getMessage());
+		}
 	}
 
 	void record(MinecraftServer server, String id, String detail, UUID original, MushroomYorkieEntity dog,

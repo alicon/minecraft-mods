@@ -144,6 +144,11 @@ final class MushroomInvariantMonitor {
 			report(server, "M2-identity", "Original UUID is duplicated or has the wrong owner", dog, owner,
 					Map.of("matches", matches, "expected_matches", 1, "expected_owner", ownerId.toString()));
 		}
+		if (Boolean.getBoolean("playtest.bridge.baritone")) {
+			boolean found = matches == 1 && dog.level() == owner.level() && dog.isOwnedBy(owner);
+			evidence.recordPathCare(originalId, tick, owner.level().dimension(), found ? dog : null,
+					found && following(dog), found ? dog.distanceTo(owner) : null, FOLLOW_DISTANCE, FOLLOW_GRACE_TICKS);
+		}
 		if (dog == null) {
 			if (absentSince < 0) absentSince = tick;
 			boolean unloaded = lastDog != null && lastDog.getRemovalReason() == Entity.RemovalReason.UNLOADED_TO_CHUNK;

@@ -321,6 +321,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
     returncode = None
     timed_out = False
     report = root
+    baritone_digest = segment.get('baritone_sha256')
     try:
         restore = prepare_restore(fixture, root) if fixture else None
         # The capacity lease owns a worker slot. Give each client a fresh port
@@ -328,7 +329,13 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', 0))
             port = probe.getsockname()[1]
+            if baritone_digest:
+                with socket.socket() as path_probe:
+                    path_probe.bind(('127.0.0.1', 0))
+                    path_port = path_probe.getsockname()[1]
         env = environment(runtime, revision, root, segment, seed, port, restore, tick_rate)
+        if baritone_digest:
+            env['MUSHROOM_EXPEDITION_BARITONE_PORT'] = str(path_port)
         # Native stage windows bound game ticks. The wall-clock backstop
         # leaves space for the first Gradle build and client startup.
         wall_timeout = wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=600)
@@ -343,6 +350,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
                 'pid': process.pid, 'revision': revision, 'slot': slot, 'port': port, 'seed': seed,
                 'stage': segment['stage'], 'wall_timeout_seconds': wall_timeout,
                 'hud_debug': env.get('MUSHROOM_EXPEDITION_HUD_DEBUG') == '1',
+                'baritone_sha256': baritone_digest,
             })
             try:
                 deadline = time.monotonic() + wall_timeout
@@ -363,6 +371,8 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         if report == root and returncode:
             detail = (root / 'launcher.log').read_text(encoding='utf-8', errors='replace').strip()
             raise ValueError(detail or 'The native launcher exited before creating a report')
+        if baritone_digest and not clean_source_build(report, revision, baritone_digest):
+            raise ValueError('The native report did not attest the requested Baritone artifact')
         record_native_proof(report, criteria, returncode)
     except (OSError, ValueError, KeyError) as error:
         (report / 'benchmark-setup-error').write_text(f'{type(error).__name__}: {error}\n', encoding='utf-8')
@@ -384,7 +394,15 @@ def mac_trial_result(report, segment, case, returncode, timed_out):
         'returncode': returncode,
         'timed_out': timed_out,
         'fixture_sha256': read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None,
+        'baritone_sha256': segment.get('baritone_sha256'),
     }
+
+
+def clean_source_build(report, revision, baritone_digest=None):
+    expected = [f'Revision {revision}']
+    if baritone_digest is not None:
+        expected.append(f'Baritone 1.17.0 SHA-256 {baritone_digest}')
+    return read_log(report, 'source-build.txt').splitlines() == expected
 
 
 def collect_mac_trial(root, request, segment, case, stop):
@@ -402,7 +420,7 @@ def collect_mac_trial(root, request, segment, case, stop):
     if len(reports) != 1:
         return None
     report = reports[0]
-    if (read_log(report, 'source-build.txt').strip() != f'Revision {request["revision"]}'
+    if (not clean_source_build(report, request['revision'], request.get('baritone_sha256'))
             or f'stage={request["stage"]}' not in read_log(report, 'campaign-launch').splitlines()
             or f'Expedition Survival ready: seed={request["seed"]} world=' not in read_log(report, 'game.log')):
         raise ValueError(f'The original Mac report did not confirm the requested start: {report}')

@@ -2,6 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
+import { createScoutingPath } from './expedition-path-handoff.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -141,6 +142,16 @@ let session;
 let id = 0;
 let lastPlayer;
 let companion;
+const baritonePort = process.env.MUSHROOM_EXPEDITION_BARITONE_PORT;
+const scoutingPath = baritonePort && createScoutingPath({
+  port: Number(baritonePort),
+  expectedSave: 'Codex Expedition Survival',
+  action: playerAction,
+  careFile: join(dirname(statusFile), 'mushroom-path-care.json'),
+  report: (action, evidence) => console.log(JSON.stringify({ at: new Date().toISOString(), action, ...evidence })),
+});
+const pathWalk = scoutingPath && ((pos, ticks, scope) =>
+  scoutingPath(pos, ticks, { ...scope, companion, defend: companion ? checkCompanion : undefined }));
 let lastScentSample = -Infinity;
 let checkedCompanionAt = -Infinity;
 let companionEmergency = false;
@@ -421,6 +432,7 @@ try {
   if (!duel && milestoneObjectives[stage]) await narrate('Objective', milestoneObjectives[stage]);
   if (defenseVisibility) await runDefenseVisibility();
   else if (stage === 'defense') await runCompanionDrill(start);
+  else if (stage === 'path-handoff') await runPathHandoffFixture();
   else if (stage === 'reunion') await runReunion(start);
   else if (stage === 'scouted-trail') {
     const route = JSON.parse(await readFile(join(dirname(statusFile), 'scouted-trail-fixture.json'), 'utf8'));
@@ -552,7 +564,7 @@ try {
     assert.ok(/^[\da-f-]{36}$/i.test(companion));
     await earnEyes(companion, 1);
   } else if (stage === 'shelter') {
-    const camp = await prepareAdoptionCamp(action, craft, descendFromCanopy);
+    const camp = await prepareAdoptionCamp(action, craft, descendFromCanopy, { pathWalk });
     assert.ok(camp.door, 'Expected to find a furnished house in the shelter replay');
     await adoptAtNight(action, camp, craft);
   } else if (stage === 'equipment') {
@@ -778,6 +790,19 @@ async function runDefenseVisibility() {
   const visible = await action('break_block', { pos, maxTicks: 100 });
   assert.equal(visible?.broken, false);
   assert.match(visible?.reason ?? '', /interrupted: defending against minecraft:skeleton/);
+}
+
+async function runPathHandoffFixture() {
+  assert.ok(pathWalk, 'The handoff fixture requires the opt-in path bridge');
+  const report = dirname(statusFile);
+  const fixture = JSON.parse(await readFile(join(report, 'path-handoff-fixture.json'), 'utf8'));
+  companion = fixture.dog;
+  const declined = await pathWalk(fixture.goal, 260, {});
+  assert.equal(declined.reason, 'companion_needs_care', 'A long path took Mushroom away from his stay or meal');
+  await writeFile(join(report, 'path-care-checked'), companion);
+  await awaitNativeProof('path-follow-ready', companion, 'Mushroom was not ready to travel');
+  const arrived = await pathWalk(fixture.goal, 260, {});
+  assert.ok(arrived.arrived, `Could not complete the interrupted native path: ${arrived.reason}`);
 }
 
 async function runQuarryCare() {
@@ -1376,7 +1401,7 @@ async function playExpedition(start, stage, continued, takeover) {
     await narrate('Objective', 'Find a sheltered bed, or gather wool to make one.');
     const observedTrail = resume ? groundedScoutingTrail(await recentActions()) : undefined;
     checkpoint.camp = await prepareAdoptionCamp(action, craft, descendFromCanopy, {
-      ...policy, observedTrail, timberSite: checkpoint.timberSite,
+      ...policy, observedTrail, timberSite: checkpoint.timberSite, pathWalk,
       tendShelter: fleetReview && (player => fleetReview.reviewShelter(action, player, craft)),
       tendSupplies: fleetReview && reviewFleetBoundary,
     });
@@ -2515,7 +2540,7 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
     if (trunk?.distance <= 6 && !ascent) {
       if (!await retreatFromNearbyMob(action, positionAtStart, visited, rejected)) {
         const approach = await approachStarterTrunk(action, positionAtStart, trunk.logs, visited, rejected,
-          pos => walk(pos, 2.8, alternate));
+          pos => walk(pos, 2.8, alternate), pathWalk);
         if (approach !== 'routed') {
           if (approach !== 'unreachable' && await chopStarterTrunk(action, trunk.logs, visited, rejected)) {
             harvestedFromDryRoute = approach === 'in-reach';
@@ -2574,7 +2599,8 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
         ascent.stalled = y > ascent.height ? 0 : ascent.stalled + 1;
         ascent.height = Math.max(y, ascent.height);
         const climbed = ascent.stalled >= 3 && await cutScoutingFoothold(action, positionAtStart, ascent);
-        if (!climbed && !await stepOut(action, positionAtStart, visited, ascent.anchor, 'uphill', rejected)) {
+        if (!climbed && !await stepOut(action, positionAtStart, visited, ascent.anchor, 'uphill', rejected,
+          undefined, undefined, 90, { pathWalk })) {
           await cutScoutingFoothold(action, await action('observe'), ascent);
         }
       } else {
@@ -2588,7 +2614,7 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
           || (sustainedSearch && walksWithoutTimber % 12 === 0);
         const chooseRoute = chooseAnotherRoute ? chooseTimberRoute : undefined;
         const moved = await stepOut(action, positionAtStart, visited, target, terrain, rejected, chooseRoute, undefined, 90,
-          { allowTwoBlockDrop: sustainedSearch, avoidOverheadCover: !target });
+          { allowTwoBlockDrop: sustainedSearch, avoidOverheadCover: !target, pathWalk });
         if (!moved && !companion) {
           const landing = await descendFromCanopy(await action('observe'),
             { starterRecovery: true, visited, toward: target, rejected });

@@ -199,6 +199,7 @@ public final class BridgeBaritonePath implements Runnable {
 		response.addProperty("state", state);
 		response.addProperty("reason", reason);
 		response.addProperty("ticks", ticks);
+		response.addProperty("gameTime", client.level.getGameTime());
 		var input = BaritoneAPI.getProvider().getPrimaryBaritone().getInputOverrideHandler();
 		response.addProperty("inputsHeld", Arrays.stream(Input.values()).anyMatch(input::isInputForcedDown));
 		var position = new JsonObject();
