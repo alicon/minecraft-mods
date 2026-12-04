@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from history import historical_reports, mac_report, windows_report
-from kb import benchmark_runs, categories, ingest, writer
+from kb import benchmark_runs, brief, categories, hypotheses, ingest, set_hypothesis, writer
 
 
 class KnowledgeTests(unittest.TestCase):
@@ -119,6 +119,41 @@ class KnowledgeTests(unittest.TestCase):
                 self.fail('opened a second writer')
         with writer(self.database, timeout=0) as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM run').fetchone(), (0,))
+
+    def test_brief_reads_legacy_history_and_counts_only_the_latest_attempt(self):
+        with sqlite3.connect(self.database) as db:
+            db.executescript('CREATE TABLE run (id, source, revision, finished_at, category);'
+                             'CREATE TABLE category (key, status, fix_attempts);')
+            db.executemany('INSERT INTO category VALUES (?, ?, ?)', [
+                ('Old category', 'open', 0), ('Current category', 'open', 0),
+                ('Repeated defect', 'architecture-suspect', 2),
+            ])
+            db.executemany('INSERT INTO run VALUES (?, ?, ?, ?, ?)', [
+                ('bench:a:older:S1:one', 'bench', 'a', '2026-12-03T11:00:00Z', 'Old category'),
+                ('bench:a:latest:S1:one', 'bench', 'a', self.at, 'Current category'),
+                ('bench:a:latest:S1:two', 'bench', 'a', self.at, None),
+                ('bench:a:latest-other:S1:one', 'bench', 'a', '2026-12-03T10:00:00Z', 'Old category'),
+            ])
+        summary = brief(self.database)
+        self.assertIn('Latest benchmark `latest`', summary)
+        self.assertIn('Current category (1/2, 50%)', summary)
+        self.assertIn('Repeated defect', summary)
+        self.assertNotIn('Old category', summary)
+        self.assertLess(len(summary.splitlines()), 80)
+        self.assertEqual(hypotheses(self.database, None), [])
+
+    def test_hypothesis_retries_preserve_evidence_and_shelving_reason(self):
+        added = set_hypothesis(self.database, {'experiment': 'Try both routes'}, claim='Compare routes')
+        with self.assertRaisesRegex(ValueError, 'shelving'):
+            set_hypothesis(self.database, {'status': 'shelved'}, hypothesis_id=added['id'])
+        shelved = set_hypothesis(self.database, {'status': 'shelved', 'shelved_reason': 'Missing fixture',
+                                                 'evidence': 'Native report'}, hypothesis_id=added['id'])
+        self.assertEqual(set_hypothesis(self.database, {}, claim=added['claim']), shelved)
+        self.assertEqual(hypotheses(self.database, 'shelved'), [shelved])
+        self.assertIn('Compare routes (Missing fixture)', brief(self.database))
+        reopened = set_hypothesis(self.database, {'status': 'open'}, hypothesis_id=added['id'])
+        self.assertEqual(reopened['evidence'], 'Native report')
+        self.assertIsNone(reopened['closed_at'])
 
     @staticmethod
     def _pass():

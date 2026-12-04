@@ -132,3 +132,18 @@ error where available. Windows snapshot rows may carry only the terminal
 reason. Terminal failures that have lost their diagnostics have a blank
 category and contribute only to the unclassified failure total. Reports
 with no terminal evidence, retired runs and active Windows rows are skipped.
+
+Use `brief` before starting dragon or harness work. Category rates use the
+scored trials in the most recent imported benchmark attempt. The brief also
+shows architecture suspects, open and shelved hypotheses, and recent gate
+decisions.
+
+```sh
+python3 tools/mushroom-bench/kb.py brief
+python3 tools/mushroom-bench/kb.py hypo add 'Claim' --experiment 'Test plan' --owner 'Owner'
+python3 tools/mushroom-bench/kb.py hypo update 1 --status confirmed --result 'Observed outcome' --evidence 'Report or issue'
+python3 tools/mushroom-bench/kb.py hypo list --status open
+```
+
+Adding the same claim returns the existing hypothesis. Use `update` to record
+new evidence or change its status. A shelved hypothesis needs a reason.
