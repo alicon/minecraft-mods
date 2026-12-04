@@ -1211,6 +1211,17 @@ the original dragon died and Mushroom is still at shelter before the
 pilot recalls him and enters the exit. The server checks both identities
 in the Overworld and again after reopening. This continuation starts
 with the equipment and world state from the crystal fixture.
+
+For the End camp calibration, run the same archived start twice with
+`MUSHROOM_EXPEDITION_END_CAMP_CALIBRATION=roof-only` and `enclosed`.
+Use the same Java pin, bridge, inventory and tick rate. The fixture
+checks the obsidian roof and open shelter perimeter, then brings the
+original living dragon to 200 health in both arms before the controller
+starts. The enclosed arm adds two-block-high obsidian walls and opens an
+entrance after native victory, so recovery and reload can still be checked.
+Match the owner, dog, dragon and starting inventory in
+`end-camp-calibration.json` before comparing dog health and displacement.
+
 In live mode, a controller hold also freezes the archived fight. The
 `live-handoff-safety` file confirms when the paused world can be handed over.
 The pilot shoots from outside the fountain during flight. While healthy,
