@@ -14,7 +14,6 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
-import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.client.gui.screens.WinScreen;
 import net.minecraft.server.level.ServerPlayer;
@@ -48,15 +47,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			throw new AssertionError("Set MUSHROOM_EXPEDITION_STATUS to a new absolute run status path");
 		}
 		Path status = Path.of(statusPath);
-		int framerate = Integer.parseInt(System.getenv().getOrDefault("MUSHROOM_EXPEDITION_CLIENT_FPS", "30"));
-		context.runOnClient(client -> {
-			// The test's integrated server tick follows the client frame loop.
-			client.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
-			client.options.framerateLimit().set(framerate);
-			if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_HUD_DEBUG"))) {
-				ExpeditionDebugHud.install(status.getParent());
-			}
-		});
+		ExpeditionClientLifecycle.configureClient(context, status.getParent());
 		boolean live = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE"));
 		boolean recoverOwner = live || "1".equals(System.getenv("MUSHROOM_EXPEDITION_RECOVER_OWNER"));
 		boolean checkpoints = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CHECKPOINTS"));
