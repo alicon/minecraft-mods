@@ -24,11 +24,19 @@ public static class RetailGame {
     [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] private struct Point { public int X, Y; }
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd, ref Point origin);
     [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags, int x, int y, uint data, IntPtr extra);
+
+    public static bool RequestForeground(IntPtr hwnd) {
+        if (hwnd == IntPtr.Zero) return false;
+        if (hwnd == GetForegroundWindow()) return true;
+        SetForegroundWindow(hwnd);
+        return hwnd == GetForegroundWindow();
+    }
 
     private static Rectangle Bounds(IntPtr hwnd) {
         Rect rect;
@@ -128,6 +136,20 @@ try {
     }
     $OwnedPid = $Candidates[0].Id
     $OwnedStart = $Candidates[0].StartTime.Ticks
+    # Windows can launch the game behind the current app on the QA console.
+    # Request focus for this child before reporting readiness. Capture and input
+    # still verify the exact foreground window after every command.
+    $FocusDeadline = [DateTime]::UtcNow.AddSeconds(6)
+    do {
+        $Game = Get-OwnedGame $OwnedPid $OwnedStart
+        $Focused = [RetailGame]::RequestForeground($Game.MainWindowHandle)
+        if ($Focused) { break }
+        Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $FocusDeadline)
+    if (!$Focused) {
+        [void]$Game.CloseMainWindow()
+        throw 'Windows did not bring the owned retail client to the foreground.'
+    }
     Write-Receipt 'host.json' @{ status = 'ready'; pid = $OwnedPid; package = $Package.Version.ToString() }
 
     $Last = 0

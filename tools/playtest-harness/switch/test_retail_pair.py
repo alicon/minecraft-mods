@@ -166,6 +166,17 @@ class RetailPairTests(unittest.TestCase):
             with self.subTest(error=error), self.assertRaisesRegex(Blocked, 'reported full storage'):
                 check_storage(worlds + '\n' + error)
 
+    def test_windows_recognizes_a_title_partly_covered_by_a_notification(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            host = RetailHost(directory, directory, {
+                'host_account': 'QAAccount2018', 'host_account_ocr': ['QAAccoumt2018'],
+            }, Mock())
+            title = 'Social (1)\nPlay\nQAAccoumt2018\nSettings\nRealm\nMarketpl'
+            self.assertTrue(host.title_menu(title))
+            self.assertFalse(host.title_menu(title.replace('QAAccoumt2018', 'OtherAccount')))
+            self.assertFalse(host.title_menu(title.replace('Realm', 'Worlds')))
+
     def test_windows_exit_after_storage_alert_does_not_certify_save_and_quit(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)

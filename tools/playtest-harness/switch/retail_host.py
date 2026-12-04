@@ -422,10 +422,12 @@ while ([DateTime]::UtcNow -lt $Until) {{
         names = (self.config['host_account'], *self.config.get('host_account_ocr', ()))
         return any(contains(screen, name) for name in names)
 
-    def open_world(self):
-        def title_menu(screen):
-            return all(contains(screen, label) for label in ('Play', 'Settings', 'Marketplace')) and self.signed_in(screen)
+    def title_menu(self, screen):
+        return all(contains(screen, label) for label in ('Play', 'Settings')) and (
+            contains(screen, 'Marketplace') or (contains(screen, 'Realms') and self.signed_in(screen))
+        )
 
+    def open_world(self):
         clear_since = None
 
         def ready_title(screen):
@@ -434,7 +436,7 @@ while ([DateTime]::UtcNow -lt $Until) {{
             startup_overlay = any(contains(screen, label) for label in (
                 'GeForce Experience', 'in-game overlay', 'Press Alt+Z',
             ))
-            if not title_menu(screen) or startup_overlay:
+            if not self.title_menu(screen) or not self.signed_in(screen) or startup_overlay:
                 clear_since = None
                 return False
             now = time.monotonic()
@@ -448,7 +450,8 @@ while ([DateTime]::UtcNow -lt $Until) {{
                 self.key('enter')
                 break
             self.key('down')
-            _, targets = self.wait(title_menu, 'the title menu after moving focus', seconds=12)
+            _, targets = self.wait(lambda screen: self.title_menu(screen) and self.signed_in(screen),
+                                   'the title menu after moving focus', seconds=12)
         else:
             raise Blocked('The native Windows menu did not focus Play.')
         _, targets = self.wait(self.worlds_listing, 'the disposable world in Worlds')
@@ -527,7 +530,7 @@ ConvertTo-Json -InputObject $Ports -Compress
         if storage_warning(screen) and any(contains(screen, option) for option in ('Close', 'Back to menu')):
             self.key('escape', cleanup=True)
             screen, targets = self.wait(
-                lambda s: self.worlds_listing(s) or all(contains(s, label) for label in ('Play', 'Settings', 'Marketplace')),
+                lambda s: self.worlds_listing(s) or self.title_menu(s),
                 'the menu after closing the storage alert', cleanup=True,
             )
             self.opened = False
@@ -556,8 +559,7 @@ ConvertTo-Json -InputObject $Ports -Compress
             self.opened = False
             saved_world = True
         self.key('escape', cleanup=True)
-        screen, _ = self.wait(lambda s: contains(s, 'Do you want to exit Minecraft')
-                              or all(contains(s, label) for label in ('Play', 'Settings', 'Marketplace')),
+        screen, _ = self.wait(lambda s: contains(s, 'Do you want to exit Minecraft') or self.title_menu(s),
                               'the game exit route', cleanup=True)
         if not contains(screen, 'Do you want to exit Minecraft'):
             self.key('escape', cleanup=True)
