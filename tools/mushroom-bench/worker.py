@@ -9,6 +9,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -421,6 +422,11 @@ def discard_mac_fixture_copy(root, result):
         request = read_json(root / 'launch.json')
         pid = request.get('pid') if isinstance(request, dict) else None
         if type(pid) is int and pid > 1 and not mac_launcher_alive(pid):
+            # copytree preserves directory modes from the read-only fixture.
+            for _, _, _, directory in os.fwalk(copy):
+                mode = stat.S_IMODE(os.fstat(directory).st_mode)
+                if not mode & stat.S_IWUSR:
+                    os.fchmod(directory, mode | stat.S_IWUSR)
             shutil.rmtree(copy)
     except (OSError, ValueError) as error:
         print(f'Mac fixture cleanup skipped for {root}: {error}', file=sys.stderr, flush=True)

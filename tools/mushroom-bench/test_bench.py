@@ -431,6 +431,11 @@ class MacWorkerTests(unittest.TestCase):
             for world in (copy, failure, frozen):
                 world.mkdir(parents=True)
                 (world / 'level.dat').write_text('world')
+            (copy / 'region').mkdir()
+            (copy / 'region' / 'r.0.0.mca').write_text('region')
+            (copy / 'region').chmod(0o555)
+            copy.chmod(0o555)
+            frozen.chmod(0o555)
             write_json(root / 'restore.json', {'source': str(copy.resolve())})
             write_json(root / 'launch.json', {'pid': 42})
             result = {'host': 'mac', 'returncode': 1, 'fixture_sha256': 'a' * 64}
@@ -449,6 +454,7 @@ class MacWorkerTests(unittest.TestCase):
                 discard_mac_fixture_copy(root, result)
             self.assertTrue(copy.is_symlink())
             self.assertTrue((frozen / 'level.dat').is_file())
+            self.assertEqual(frozen.stat().st_mode & 0o777, 0o555)
 
     def test_wall_backstop_does_not_assume_request_equals_achieved_cadence(self):
         for startup_seconds in (600, 720):

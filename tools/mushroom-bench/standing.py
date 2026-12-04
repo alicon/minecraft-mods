@@ -142,7 +142,11 @@ class Backlog:
         with ThreadPoolExecutor() as executor:
             for run_id, entry in list(state['live'].items()):
                 trial = trials[entry['index'] % len(trials)]
-                if self.receipt_path(trial, run_id).is_file():
+                receipt = self.receipt_path(trial, run_id)
+                if receipt.is_file():
+                    if host == 'mac':
+                        result, = read_json(receipt)['segments'][trial.name]['runs']
+                        discard_mac_fixture_copy(self.trial_path(trial, run_id), result)
                     del state['live'][run_id]
                 else:
                     jobs[executor.submit(self.recover, host, trial, run_id)] = (run_id, trial, None)
