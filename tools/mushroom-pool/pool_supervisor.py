@@ -15,6 +15,7 @@ import socket
 import struct
 import subprocess
 import time
+import zipfile
 
 import mac_side_trips
 from windows_ssh import (benchmark_occupancy_script, legacy_reaper_script, powershell_stdin,
@@ -65,6 +66,81 @@ def benchmark_slots(cfg, host):
 
 def windows_available_gib(observation):
     return observation.get("available_gib", observation.get("free_gib", 0))
+
+
+def recorded_java_pin(qa_home, config, host):
+    rollout = config.get("fleet_campaign_rollout")
+    lane = rollout.get(host) if isinstance(rollout, dict) else None
+    pin = (lane.get("exact_revision") or lane.get("revision")) if isinstance(lane, dict) else None
+    if not pin:
+        path = qa_home / "releases" / f"production-{host}-java.json"
+        try:
+            receipt = json.loads(path.read_text(encoding="utf-8"))
+            pin = receipt.get("revision") if isinstance(receipt, dict) else None
+        except FileNotFoundError:
+            pass
+    if not isinstance(pin, str) or not re.fullmatch(r"[a-f0-9]{7,40}", pin):
+        raise ValueError(f"Could not identify the current {host} Java production pin")
+    return pin
+
+
+def benchmark_host_receipts(path, revision):
+    document = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(document, dict) or document.get("candidate") != revision:
+        raise ValueError("The benchmark gate contains a different candidate.")
+    if document.get("version") == 1:
+        return {document.get("host"): document} if document.get("host") in ("mac", "windows") else {}
+    hosts = document.get("hosts")
+    if document.get("version") != 2 or not isinstance(hosts, dict) or any(
+            host not in ("mac", "windows") or not isinstance(receipt, dict)
+            or receipt.get("version") != 1 or receipt.get("candidate") != revision
+            or receipt.get("host") != host for host, receipt in hosts.items()):
+        raise ValueError("The benchmark gate has invalid host receipts.")
+    return hosts
+
+
+def require_benchmark_pass(qa_home, revision, *, host, base=None):
+    if not re.fullmatch(r"[a-f0-9]{40}", revision or ""):
+        raise RuntimeError("Benchmark promotion requires the candidate's full commit SHA.")
+    path = qa_home / "bench" / "gates" / f"{revision}.json"
+    try:
+        receipt = benchmark_host_receipts(path, revision).get(host)
+    except FileNotFoundError:
+        raise RuntimeError(f"No benchmark PASS for {revision}: {path}") from None
+    except (OSError, ValueError) as error:
+        raise RuntimeError(f"Could not read the benchmark gate for {revision}: {path}") from error
+    if (receipt is None or receipt.get("verdict") != "PASS"
+            or not re.fullmatch(r"[a-f0-9]{40}", str(receipt.get("base", "")))):
+        raise RuntimeError(f"Benchmark gate did not grant PASS for {revision} on {host}: {path}")
+    if base is not None and receipt["base"] != base:
+        raise RuntimeError(f"Benchmark PASS for {revision} compared a different production pin: {path}")
+    return receipt
+
+
+def campaign_commit(host, revision):
+    if host == "mac" and re.fullmatch(r"[a-f0-9]{7,12}", revision):
+        with zipfile.ZipFile(MAC_RUNTIME / f"expedition-{revision}.zip") as source:
+            exact = source.comment.decode("ascii")
+        if not re.fullmatch(r"[a-f0-9]{40}", exact) or not exact.startswith(revision):
+            raise RuntimeError(f"Mac archive does not identify the selected revision {revision}.")
+        return exact
+    if not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise RuntimeError(f"The {host} campaign revision must identify an exact commit.")
+    return revision
+
+
+def campaign_gate_error(host, revision, config):
+    if not revision:
+        return None
+    try:
+        full = campaign_commit(host, revision)
+        current = campaign_commit(host, recorded_java_pin(QA_HOME, config, host))
+        # The active pin keeps its original promotion receipt. A new revision
+        # needs a comparison against the current pin before it can take over.
+        require_benchmark_pass(QA_HOME, full, host=host, base=current if full != current else None)
+    except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as error:
+        return str(error)
+    return None
 
 
 def load_config():
@@ -2012,6 +2088,12 @@ def main():
         # Only the explicit production pins may feed exploration in the dragon lane.
         mac_rev = mac_fleet.get("revision", "" if java_dragon_lane else mac_rev)
         win_rev = windows_fleet.get("revision", "" if java_dragon_lane else win_rev)
+        gate_errors = {}
+        if not dispatch_paused:
+            for host, revision in (("mac", mac_rev), ("windows", win_rev)):
+                error = campaign_gate_error(host, revision, cfg)
+                if error:
+                    gate_errors[host] = error
         managed = managed_feeding_request() if not dispatch_paused else None
         side_quests = win.get("side_quests") or []
         side_live = len(side_quests)
@@ -2081,6 +2163,8 @@ def main():
                                                      next_port + len(launched), win_checkpoints)
                 if fleet:
                     launched.append(fleet)
+            if "windows" in gate_errors:
+                slots = len(launched)
             priority = launch_priority_checkpoint(
                 cfg.get("windows_priority_checkpoint_once"), win_rev, win_checkpoints, ledger,
                 next_port + len(launched), host="windows", rollout=windows_fleet,
@@ -2174,7 +2258,7 @@ def main():
             priority = None
             if not java_dragon_lane:
                 priority = launch_campaign_comparison(cfg.get("mac_campaign_comparison"), ledger, next_port)
-                if not priority:
+                if not priority and "mac" not in gate_errors:
                     priority = launch_priority_checkpoint(
                         cfg.get("mac_priority_checkpoint_once"), mac_rev, mac_checkpoints, ledger, next_port,
                         host="mac", rollout=mac_fleet,
@@ -2203,6 +2287,8 @@ def main():
                         ledger["mac_side_trip"] = {**worker, "token": trip["token"]}
                         ledger["mac_trip_turn_served"] = True
                         continue
+                if "mac" in gate_errors:
+                    break
                 if not mac_rev:
                     continue
                 promoted_cp = None
@@ -2250,6 +2336,7 @@ def main():
         summary = {
             "at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "dispatch_paused": dispatch_paused,
+            "campaign_gate_errors": gate_errors,
             "campaign_default": {
                 name: pin.get("policy", "fleet-hybrid") if pin else "rules"
                 for name, pin in (("mac", mac_fleet), ("windows", windows_fleet))

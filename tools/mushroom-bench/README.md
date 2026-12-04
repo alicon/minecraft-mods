@@ -39,6 +39,10 @@ exit. The report distinguishes client failures, timeouts, bot failures
 and verified Mushroom violations. Unavailable or invalid segments leave
 the full-chain estimate blank.
 
+For a single-host run, `--resume-standing` reclassifies saved native logs
+from the standing backlog when their benchmark conditions match. The
+runner measures any fixtures with missing or unusable receipts.
+
 ## Keep reserved slots filled
 
 While traditional Java dispatch is paused, run `standing.py` with a roster
@@ -53,6 +57,21 @@ python3 tools/mushroom-bench/standing.py --plan /path/to/plan.json --state-dir /
 ```
 
 Each trial writes a separate result and leaves the canonical baseline alone.
+When a gate on the same host needs native trials, it gets first claim on new
+leases under the usual memory limits. Running trials finish normally. The
+standing backlog can claim free slots once the gate's last waiting trial has
+a lease.
+
+Mac admission pauses at 85% usage on either the QA volume or the client
+workspace volume. The dispatcher tries the oldest scored disposable copies
+first and resumes admission when both volumes are below the ceiling. It
+records each removed copy and its logical size in `bench/retention.jsonl`.
+Scored Mac trials discard their disposable restored fixture copy after
+writing the result. A managed client workspace and its build output are
+removed when its worker exits. Frozen fixtures, receipts, logs, native
+failure saves and violation snapshots remain available for verification and
+replay.
+
 Use the same plan and state directory to collect outstanding native trials
 after a restart. To drain the backlog, create `stop-standing` in the state
 directory. Remove it before resuming. Use a new state directory for a changed
@@ -127,7 +146,9 @@ python3 tools/mushroom-bench/kb.py ingest-bench /path/to/completed-result.json
 `kb.py` writes to `knowledge/knowledge.sqlite3` under the QA root. Use
 `--database` before the command to inspect or populate a separate database.
 Imports are idempotent by platform and native run ID, or by benchmark
-attempt, segment and fixture. The category comes from the final controller
+attempt, segment and fixture. After rescoring saved native logs, pass
+`--refresh-classification` to `ingest-bench` to refresh the outcome and category
+of each already-imported report. The category comes from the final controller
 error where available. Windows snapshot rows may carry only the terminal
 reason. Terminal failures that have lost their diagnostics have a blank
 category and contribute only to the unclassified failure total. Reports
@@ -169,3 +190,13 @@ The replay uses the normal Java admission limits and writes under
 terminal category is a reproduction. A wall-clock stop, an unverified
 restore, or a harness error that prevents observing the category is
 inconclusive. The attempt stays outside the fixed scoreboard.
+
+The gate records the rate and significance for each declared category when
+the comparison has valid results for its full scope. It records measured
+claims on rejected candidates as well. Retries of the same evidence keep one
+row, and the alarm counts candidate revisions so Mac and Windows results for
+one change count as one patch. Two ineffective changes, or three changes
+without lowering the latest rate below half the first comparable baseline,
+mark the category `architecture-suspect`. The rate comparison uses the same
+host, tick rate, suite and bridge. The gate files the history for #198. A deferred
+filing can be retried with `kb.py sync-architecture` and a GitHub token.

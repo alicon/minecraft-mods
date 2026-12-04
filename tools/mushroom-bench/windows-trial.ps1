@@ -143,6 +143,7 @@ try {
     $env:MUSHROOM_EXPEDITION_POLICY = 'rules'
     $env:MUSHROOM_EXPEDITION_TICK_RATE = [string]$request.tick_rate
     $env:MUSHROOM_EXPEDITION_CHAT_DEBUG = '0'
+    $env:MUSHROOM_EXPEDITION_HUD_DEBUG = '0'
     $env:MUSHROOM_EXPEDITION_LIVE_VIEW = '1'
     $env:MUSHROOM_EXPEDITION_RECOVERY_INBOX = Join-Path $Job 'recovery-inbox'
     foreach ($entry in $request.environment.PSObject.Properties) {

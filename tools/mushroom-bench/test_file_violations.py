@@ -6,6 +6,7 @@ from file_violations import LABEL, observations, reconcile
 
 
 class FakeGithub:
+    label = LABEL
     repository = 'alicon/minecraft-mods'
 
     def __init__(self):

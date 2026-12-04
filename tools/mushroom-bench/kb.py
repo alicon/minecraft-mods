@@ -1,15 +1,18 @@
-"""Store and query the Mushroom QA failure backfill."""
+"""Store Mushroom QA failure history and benchmark decisions."""
 
 import argparse
 from collections import Counter
 from contextlib import closing, contextmanager
 import fcntl
 import json
+import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import time
 
+import fix_attempts
 from fixtures import now
 from history import Run, historical_reports
 from replay import freeze_replay, run_replay
@@ -18,6 +21,7 @@ from results import OUTCOMES, normalize_category
 
 DEFAULT_QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 KNOWLEDGE_DATABASE = Path('knowledge/knowledge.sqlite3')
+REVISION = re.compile(r'[a-f0-9]{40}\Z')
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS run (
@@ -36,7 +40,7 @@ CREATE TABLE IF NOT EXISTS hypothesis (
     shelved_reason TEXT, evidence TEXT, owner TEXT, opened_at TEXT, closed_at TEXT
 );
 CREATE INDEX IF NOT EXISTS run_category ON run(category);
-"""
+""" + fix_attempts.SCHEMA
 
 CATEGORY_KIND = {'fail-bot': 'bot', 'fail-mushroom': 'mushroom', 'fail-harness': 'harness'}
 HYPOTHESIS_STATES = ('open', 'confirmed', 'refuted', 'shelved')
@@ -61,6 +65,34 @@ def writer(database, timeout=5):
             connection.executescript(SCHEMA)
             with connection:
                 yield connection
+
+
+def record_gate_result(qa_home, path, receipt):
+    qa_home = qa_home.resolve()
+    candidate = receipt.get('candidate', '')
+    base = receipt.get('base', '')
+    host = receipt.get('host')
+    if (receipt.get('version') != 1 or receipt.get('verdict') not in ('PASS', 'REJECT')
+            or not REVISION.fullmatch(candidate) or not REVISION.fullmatch(base)
+            or host not in ('mac', 'windows')):
+        raise ValueError('The receipt must be a Java benchmark decision for exact revisions')
+    if path.resolve() != qa_home / 'bench' / 'gates' / f'{candidate}.json':
+        raise ValueError('The gate file path must match the candidate revision')
+
+    with writer(qa_home / KNOWLEDGE_DATABASE, timeout=10) as db:
+        if receipt['verdict'] == 'PASS':
+            decision = f'Benchmark gate granted {candidate} permission against {base} on {host}'
+            why = f'{receipt["reason"]}. Gate file {path}.'
+            db.execute('''INSERT INTO decision (at, decision, why)
+                SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM decision WHERE decision = ?)''',
+                       (receipt['at'], decision, why, decision))
+        return fix_attempts.record_attempts(db, path, receipt)
+
+
+def record_gate_permission(qa_home, path, receipt):
+    if receipt.get('verdict') != 'PASS':
+        raise ValueError('Only a passing benchmark decision grants permission')
+    return record_gate_result(qa_home, path, receipt)
 
 
 def benchmark_runs(path):
@@ -94,7 +126,13 @@ def insert_run(db, run):
         ON CONFLICT(id) DO NOTHING
         """, (run.id, run.revision, run.segment, run.fixture, run.source, run.outcome,
               run.category, run.report, run.tick_rate, run.finished_at)).rowcount
-    if inserted and run.category:
+    if inserted:
+        record_category(db, run)
+    return inserted
+
+
+def record_category(db, run):
+    if run.category:
         db.execute("""
             INSERT INTO category (key, example, first_seen, segment, kind, status)
             VALUES (?, ?, ?, ?, ?, 'open')
@@ -103,10 +141,20 @@ def insert_run(db, run):
             WHERE excluded.first_seen IS NOT NULL AND
                 (category.first_seen IS NULL OR excluded.first_seen < category.first_seen)
             """, (run.category, run.example, run.finished_at, run.segment, CATEGORY_KIND.get(run.outcome)))
-    return inserted
 
 
-def ingest(database, records):
+def refresh_classification(db, run):
+    existing = db.execute('SELECT source, report, outcome, category FROM run WHERE id = ?', (run.id,)).fetchone()
+    if not existing or existing[:2] != ('bench', run.report) or run.source != 'bench':
+        raise ValueError(f'Cannot refresh a different or unregistered benchmark report: {run.id}')
+    if existing[2:] == (run.outcome, run.category):
+        return 'duplicates'
+    db.execute('UPDATE run SET outcome = ?, category = ? WHERE id = ?', (run.outcome, run.category, run.id))
+    record_category(db, run)
+    return 'reclassified'
+
+
+def ingest(database, records, *, refresh=False):
     counts = {}
     with writer(database) as db:
         for platform, run in records:
@@ -118,7 +166,11 @@ def ingest(database, records):
             summary['terminal'] += 1
             summary['categorized'] += bool(run.category)
             summary[run.outcome] += 1
-            summary['inserted' if insert_run(db, run) else 'duplicates'] += 1
+            if refresh:
+                action = refresh_classification(db, run)
+            else:
+                action = 'inserted' if insert_run(db, run) else 'duplicates'
+            summary[action] += 1
     return counts
 
 
@@ -258,6 +310,8 @@ def main():
     reports.add_argument('paths', type=Path, nargs='+')
     benchmark = commands.add_parser('ingest-bench', help='ingest a completed benchmark result')
     benchmark.add_argument('path', type=Path)
+    benchmark.add_argument('--refresh-classification', action='store_true',
+                           help='replace scores for the same already-ingested native reports')
     query = commands.add_parser('categories', help='print failure counts in Markdown')
     query.add_argument('--source', choices=('historical', 'bench', 'all'), default='historical')
     query.add_argument('--limit', type=int, default=15)
@@ -284,11 +338,29 @@ def main():
             command.add_argument('--' + field.replace('_', '-'), choices=choices)
     hypo_list = hypo.add_parser('list')
     hypo_list.add_argument('--status', choices=HYPOTHESIS_STATES)
+    permission = commands.add_parser('record-gate-permission')
+    permission.add_argument('--gate-file', type=Path, required=True)
+    gate_result = commands.add_parser('record-gate-result')
+    gate_result.add_argument('--gate-file', type=Path, required=True)
+    commands.add_parser('sync-architecture', help='file or update issues from recorded architecture suspects')
     args = parser.parse_args()
     qa_home = args.qa_home.resolve()
     database = args.database or qa_home / KNOWLEDGE_DATABASE
     try:
-        if args.command == 'categories':
+        if args.command in ('record-gate-permission', 'record-gate-result'):
+            if args.database is not None:
+                parser.error('Use --qa-home to select the gate and knowledge paths together.')
+            os.umask(0o077)
+            record = record_gate_permission if args.command == 'record-gate-permission' else record_gate_result
+            suspect = record(qa_home, args.gate_file, json.load(sys.stdin))
+            if args.command == 'record-gate-result':
+                print(json.dumps({'architecture_suspect': suspect}))
+        elif args.command == 'sync-architecture':
+            if args.database is not None:
+                parser.error('Use --qa-home to select the knowledge and filing receipt paths together.')
+            for action, number in fix_attempts.sync_architecture(qa_home, database):
+                print(f'{action} #{number}')
+        elif args.command == 'categories':
             if args.limit < 1:
                 raise ValueError('--limit must be positive')
             print(categories(database, args.source, args.limit))
@@ -320,14 +392,14 @@ def main():
                 records = [record for path in args.paths for record in historical_reports(path)]
             else:
                 records = list(benchmark_runs(args.path))
-            counts = ingest(database, records)
+            counts = ingest(database, records, refresh=getattr(args, 'refresh_classification', False))
             for category in sorted({run.category for _, run in records if run is not None and run.category}):
                 try:
                     category_replay(database, category)
                 except (OSError, sqlite3.Error, ValueError) as error:
                     print(f'Could not freeze replay for {category}: {error}', file=sys.stderr)
             print(json.dumps(counts, indent=2, sort_keys=True))
-    except (KeyError, OSError, RuntimeError, sqlite3.Error, ValueError) as error:
+    except (KeyError, OSError, RuntimeError, TypeError, sqlite3.Error, ValueError) as error:
         print(f'Knowledge database: {error}', file=sys.stderr)
         return 1
     return 0

@@ -15,6 +15,8 @@ import time
 import zipfile
 
 from fixtures import prepare_restore, read_json, sha256, write_json
+from mac_retention import (MAC_DISK_CEILING_PERCENT, mac_launcher_alive, mac_trial_disk_has_room,
+                           make_room_for_mac_trial)
 from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts
 
 
@@ -42,8 +44,45 @@ def pool_lock(pool, timeout=60):
         yield
 
 
-def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0):
+def gate_queue_path(pool, host):
+    return pool / f'bench-{host}-gate-queue.lock'
+
+
+@contextmanager
+def queue_gate_trials(pool, host, timeout, stop):
+    """Give one host's gate first claim on new leases while it has unassigned trials."""
     deadline = time.monotonic() + timeout
+    with gate_queue_path(pool, host).open('a') as request:
+        while not stop.is_set():
+            try:
+                with pool_lock(pool, min(0.5, max(0, deadline - time.monotonic()))):
+                    fcntl.flock(request, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except (BlockingIOError, TimeoutError):
+                pass
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f'Could not queue the {host} gate before the admission deadline')
+            stop.wait(min(0.5, remaining))
+        else:
+            raise RuntimeError(f'Interrupted while queuing {host} gate trials')
+        yield request
+
+
+def yield_to_gate(pool, host):
+    if not gate_queue_path(pool, host).is_file():
+        return
+    with gate_queue_path(pool, host).open('a') as request:
+        try:
+            fcntl.flock(request, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise TimeoutError(f'The {host} gate is first in the benchmark queue') from error
+
+
+def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_to_gate=False):
+    deadline = time.monotonic() + timeout
+    if host == 'mac' and not make_room_for_mac_trial(pool.parent):
+        raise TimeoutError(f'Mac benchmark admission is paused at {MAC_DISK_CEILING_PERCENT}% disk usage')
     while True:
         live_windows = None
         sampled_slots = 0
@@ -52,6 +91,10 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0):
             if sampled_slots:
                 live_windows = live_windows_bench_sample(pool, ssh_base_cmd(), sampled_slots)
         with pool_lock(pool, max(0, min(timeout, deadline - time.monotonic()))):
+            if defer_to_gate:
+                yield_to_gate(pool, host)
+            if host == 'mac' and not mac_trial_disk_has_room(pool.parent):
+                raise TimeoutError(f'Mac benchmark admission is paused at {MAC_DISK_CEILING_PERCENT}% disk usage')
             config = read_json(pool / 'pool-config.json')
             reserved = benchmark_slots(config, host)
             if not reserved:
@@ -180,6 +223,7 @@ def environment(runtime, revision, root, segment, seed, port, restore, tick_rate
         # Avoid the live repair inbox and keep the benchmark's runs private.
         'MUSHROOM_EXPEDITION_RECOVERY_INBOX': str(root / 'recovery-inbox'),
         'MUSHROOM_EXPEDITION_CHAT_DEBUG': '0',
+        'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
         'MUSHROOM_EXPEDITION_LIVE_VIEW': '1',
     }
     env.update(segment.get('environment', {}))
@@ -341,16 +385,6 @@ def mac_trial_result(report, segment, case, returncode, timed_out):
         'timed_out': timed_out,
         'fixture_sha256': read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None,
     }
-
-
-def mac_launcher_alive(pid):
-    probe = subprocess.run(['/bin/ps', '-p', str(pid), '-o', 'pgid=', '-o', 'stat=', '-o', 'command='],
-                           capture_output=True, text=True, check=False)
-    if probe.returncode:
-        return False
-    fields = probe.stdout.strip().split(maxsplit=2)
-    return (len(fields) == 3 and fields[0] == str(pid) and not fields[1].startswith('Z')
-            and 'scripts/run-mushroom-java-survival.sh' in fields[2])
 
 
 def collect_mac_trial(root, request, segment, case, stop):

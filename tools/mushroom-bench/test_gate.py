@@ -1,0 +1,443 @@
+from argparse import Namespace
+from contextlib import redirect_stdout
+import io
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from bench import (DEFINITIONS, cached_gate_results, evaluate_gate, gate_category_evidence,
+                   import_standing_trials, parse_args)
+from fixtures import read_json, sha256, write_json
+from gate import compare_gate, gate_table
+from results import OWNER_DEATH_CATEGORY, classify, fisher_exact, summarize
+
+
+def attempt(passes, *, harness_failures=0, category='route', tick_rate=20, host='mac'):
+    trials = []
+    for seed in range(10):
+        if seed < passes:
+            outcome = 'pass'
+        elif seed >= 10 - harness_failures:
+            outcome = 'fail-harness'
+        else:
+            outcome = 'fail-bot'
+        trials.append({'fixture': f'seed-{seed}', 'seed': seed, 'origin': 'assisted',
+                       'fixture_sha256': str(seed) * 64, 'host': host, 'outcome': outcome,
+                       'category': category if outcome == 'fail-bot' else None})
+    return {'bridge_sha256': 'a' * 64, 'suite_sha256': 'b' * 64, 'tick_rate': tick_rate, 'hosts': [host],
+            'segments': {'S4-blaze': summarize(trials)}}
+
+
+class GateTests(unittest.TestCase):
+    def evaluate(self, base, candidate, claims=(), **kwargs):
+        return compare_gate(base, candidate, ('S4-blaze',), claims, **kwargs)
+
+    def test_legacy_adapter_is_used_only_for_assisted_starts_on_both_arms(self):
+        base, candidate, adapted_base, adapted_candidate = (char * 40 for char in 'abcd')
+        natural, assisted = 'S3-portal', 'S4-blaze'
+        definitions = {natural: {'start': {'origin': 'natural'}},
+                       assisted: {'start': {'origin': 'assisted'}}}
+        args = Namespace(claims=[], host='windows', tick_rate=20, issue=None, override=None,
+                         change_kind='refactor', slot_wait=5)
+        adapter = {'origin': 'assisted', 'segments': [assisted], 'approved_adapter_sha': adapted_base,
+                   'diff_sha256': 'e' * 64,
+                   'runtime_revisions': {'base': adapted_base, 'candidate': adapted_candidate}}
+        scheduled = [(base, [natural]), (adapted_base, [assisted]),
+                     (candidate, [natural]), (adapted_candidate, [assisted])]
+
+        def measure(options, *_):
+            result = attempt(10, host='windows')
+            segment, = options.segments
+            trials = result['segments'][assisted]['runs']
+            for trial in trials:
+                trial['origin'] = definitions[segment]['start']['origin']
+            result['segments'] = {segment: summarize(trials)}
+            return {**result, 'run_id': options.revision}
+
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            path = root / 'bench' / 'gates' / f'{candidate}.json'
+            with patch('bench.production_pin', return_value=base), \
+                    patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
+                    patch('bench.assisted_comparison', return_value=adapter), \
+                    patch('bench.cached_gate_results', return_value=({'segments': {}}, [])) as cache, \
+                    patch('bench.run', side_effect=measure) as run:
+                self.assertEqual(evaluate_gate(args, root, definitions, candidate, base, path), 0)
+            self.assertEqual([(call.args[1], call.args[4]) for call in cache.call_args_list], scheduled)
+            self.assertEqual([(call.args[0].revision, call.args[0].segments)
+                              for call in run.call_args_list], scheduled)
+            receipt = read_json(path)['hosts']['windows']
+            self.assertEqual((receipt['base'], receipt['candidate']), (base, candidate))
+            self.assertEqual(receipt['fixture_adapter'], adapter)
+
+    def test_one_sided_tail_follows_the_candidate_direction(self):
+        lower = fisher_exact(9, 1, 4, 6, 'less')
+        self.assertLess(lower, 0.10)
+        self.assertEqual(lower, fisher_exact(4, 6, 9, 1, 'greater'))
+        self.assertGreater(fisher_exact(9, 1, 4, 6, 'greater'), 0.10)
+        self.assertEqual(self.evaluate(attempt(9), attempt(4))['regressions'], ['S4-blaze'])
+        self.assertEqual(self.evaluate(attempt(4), attempt(9), ('S4-blaze',))['verdict'], 'PASS')
+
+    def test_category_claim_counts_failures_even_when_pass_rates_are_flat(self):
+        result = self.evaluate(attempt(2), attempt(2, category='other'), ('category:route',))
+        self.assertEqual(result['verdict'], 'PASS')
+        self.assertLess(result['claims']['category:route'], 0.10)
+
+    def test_passive_stay_event_cannot_hide_an_unchanged_owner_death(self):
+        claim = f'category:{OWNER_DEATH_CATEGORY}'
+        criteria = {'status': 'finished', 'log_markers': ['Benchmark native | Exit']}
+        definitions = {'S8-dragon': {'pass': criteria}}
+        candidate, base = 'a' * 40, 'b' * 40
+        args = Namespace(claims=[claim], host='mac', tick_rate=20, issue=None,
+                         override=None, change_kind='fix')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def native_attempt(side, with_events):
+                result = attempt(0)
+                runs = result['segments']['S4-blaze']['runs']
+                for index, trial in enumerate(runs):
+                    report = root / f'{side}-{index}'
+                    report.mkdir()
+                    (report / 'status').write_text('failed')
+                    (report / 'game.log').write_text(
+                        'Caused by: java.lang.AssertionError: The Survival player is dead\n')
+                    if index < with_events:
+                        (report / 'mushroom-violations.jsonl').write_text(
+                            '{"id":"M7-stay","detail":"Moved away from the stay position"}\n')
+                    outcome, category = classify(report, criteria, 1)
+                    trial.update(outcome=outcome, category=category, report=str(report), returncode=1)
+                result['segments'] = {'S8-dragon': summarize(runs)}
+                return result, []
+
+            before, after = native_attempt('base', 0), native_attempt('candidate', 6)
+            path = root / 'bench/gates' / f'{candidate}.json'
+            with patch('bench.production_pin', return_value=base), \
+                    patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
+                    patch('bench.cached_gate_results', side_effect=[before, after]), redirect_stdout(io.StringIO()):
+                self.assertEqual(evaluate_gate(args, root, definitions, candidate, base, path), 1)
+            receipt = read_json(path)['hosts']['mac']
+            self.assertEqual(receipt['category_counts'][claim], {'base': 10, 'candidate': 10})
+            self.assertEqual(receipt['unmet_claims'], [claim])
+            with sqlite3.connect(root / 'knowledge/knowledge.sqlite3') as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM decision').fetchone(), (0,))
+                self.assertEqual(db.execute('SELECT category, rate_before, rate_after, effective FROM fix_attempt').fetchall(),
+                                 [(OWNER_DEATH_CATEGORY, 1.0, 1.0, 0)])
+
+    def test_passive_category_uses_each_eligible_run_with_a_comparable_monitor(self):
+        claim = 'category:M7-stay: Moved away from the stay position'
+        criteria = {'status': 'finished', 'log_markers': []}
+        definitions = {'S4-blaze': {'pass': criteria}}
+        event = '{"id":"M7-stay","detail":"Moved away from the stay position"}\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clean = root / 'clean'
+            observed = root / 'observed'
+            for report in (clean, observed):
+                report.mkdir()
+                (report / 'status').write_text('finished')
+            (observed / 'mushroom-violations.jsonl').write_text(event * 2)
+            base, candidate = attempt(10), attempt(10)
+            for result, marked in ((base, 6), (candidate, 0)):
+                for index, trial in enumerate(result['segments']['S4-blaze']['runs']):
+                    trial.update(report=str(observed if index < marked else clean), returncode=0)
+
+            for comparable, expected_count, verdict in ((True, 6, 'PASS'), (False, 0, 'REJECT')):
+                with self.subTest(comparable=comparable):
+                    def evidence(name, trial):
+                        return gate_category_evidence(definitions, comparable, name, trial)
+
+                    result = self.evaluate(base, candidate, (claim,), category_evidence=evidence)
+                    self.assertEqual(result['category_counts'][claim], {'base': expected_count, 'candidate': 0})
+                    self.assertEqual(result['verdict'], verdict)
+
+    def test_exact_category_claim_keeps_commas_and_combines_with_segment_claims(self):
+        category = 'category:Error: Could not gather wool, leather, string and black dye for Mushroom’s expedition gear'
+        argv = ['bench.py', 'gate', '--candidate', 'a' * 40, '--base', 'b' * 40,
+                '--claims', 'S3-portal,S5-eyes', '--claim', category, '--claim', 'S7-crystals']
+        with patch('sys.argv', argv):
+            self.assertEqual(parse_args().claims, ['S3-portal', 'S5-eyes', category, 'S7-crystals'])
+        with patch('sys.argv', argv[:6] + ['--claim', category]):
+            self.assertEqual(parse_args().claims, [category])
+        with patch('sys.argv', argv[:6] + ['--claims', category]):
+            split = parse_args()
+        with tempfile.TemporaryDirectory() as tmp, patch('bench.production_pin') as pin:
+            root = Path(tmp)
+            with self.assertRaisesRegex(ValueError, 'Use --claim for category keys containing commas'):
+                evaluate_gate(split, root, {}, split.candidate, split.base, root / f'{split.candidate}.json')
+            pin.assert_not_called()
+
+    def test_category_claim_requires_fewer_failures_even_with_more_scorable_runs(self):
+        def many_segments(harness_failures, route_counts):
+            result = attempt(0, harness_failures=harness_failures, category='other')
+            trials = result['segments']['S4-blaze']['runs']
+            result['segments'] = {
+                f'S{segment}': summarize([
+                    {**trial, 'category': 'route'} if index < count else trial
+                    for index, trial in enumerate(trials)
+                ]) for segment, count in enumerate(route_counts)
+            }
+            return result
+
+        base = many_segments(2, [7] * 9)
+        claim = 'category:route'
+        for extra in (False, True):
+            with self.subTest(extra=extra):
+                candidate = many_segments(0, [7 + extra] + [7] * 8)
+                count = 63 + extra
+                result = compare_gate(base, candidate, list(base['segments']), [claim])
+                self.assertLess(result['claims'][claim], 0.10)
+                self.assertEqual(result['verdict'], 'REJECT')
+                self.assertEqual(result['unmet_claims'], [claim])
+                self.assertEqual(result['category_counts'][claim], {'base': 63, 'candidate': count})
+                self.assertIn(f'count 63 → {count}', gate_table(result))
+
+    def test_neutral_structural_change_can_pass_while_a_claimed_fix_requires_evidence(self):
+        result = self.evaluate(attempt(6), attempt(6), ('S4-blaze',), change_kind='refactor')
+        self.assertEqual((result['verdict'], result['reason']), ('PASS', 'no measurable effect'))
+        result = self.evaluate(attempt(6), attempt(6), ('S4-blaze',))
+        self.assertEqual(result['verdict'], 'REJECT')
+        self.assertEqual(self.evaluate(attempt(6), attempt(6))['reason'], 'no measurable effect')
+
+    def test_invalid_segment_blocks_promotion_pending_new_data(self):
+        result = self.evaluate(attempt(4), attempt(7, harness_failures=3))
+        self.assertEqual(result['verdict'], 'REJECT')
+        self.assertEqual(result['invalid_segments'], ['S4-blaze'])
+
+    def test_comparison_verifies_roster_and_conditions(self):
+        base = attempt(4)
+        with self.assertRaisesRegex(ValueError, 'differs in tick_rate'):
+            self.evaluate(base, attempt(4, tick_rate=40))
+        with self.assertRaisesRegex(ValueError, 'differs in hosts'):
+            self.evaluate(base, attempt(4, host='windows'))
+        wrong = attempt(4)
+        wrong['segments']['S4-blaze']['runs'][0]['fixture_sha256'] = 'f' * 64
+        with self.assertRaisesRegex(ValueError, 'different or repeated fixtures'):
+            self.evaluate(base, wrong)
+
+    def test_resumed_receipts_cannot_use_trials_from_another_host(self):
+        base, candidate = attempt(4, host='windows'), attempt(4, host='windows')
+        candidate['segments']['S4-blaze']['runs'][0]['host'] = 'mac'
+        with self.assertRaisesRegex(ValueError, 'another host for S4-blaze'):
+            self.evaluate(base, candidate)
+
+    def test_gate_checks_the_native_rate_even_when_requested_rates_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            configured = root / 'configured'
+            different = root / 'different'
+            configured.mkdir()
+            different.mkdir()
+            (configured / 'playtest.log').write_bytes(b'[date] Tick rate | 40\r\n')
+            (different / 'playtest.log').write_text('[date] Tick rate | 20\n')
+            base, candidate = attempt(5, tick_rate=40), attempt(5, tick_rate=40)
+            for result in (base, candidate):
+                for trial in result['segments']['S4-blaze']['runs']:
+                    trial['report'] = str(configured)
+            self.assertEqual(self.evaluate(base, candidate)['verdict'], 'PASS')
+            rows = candidate['segments']['S4-blaze']['runs']
+            rows[0]['report'] = str(different)
+            rows[1]['report'] = str(root / 'missing')
+            decision = self.evaluate(base, candidate)
+            self.assertEqual(decision['verdict'], 'REJECT')
+            self.assertEqual(decision['invalid_segments'], ['S4-blaze'])
+            self.assertEqual(decision['segments']['S4-blaze']['tick_rate_mismatches'],
+                             {'base': [], 'candidate': ['seed-0', 'seed-1']})
+
+    def test_cache_skips_windows_attempt_with_a_mac_trial(self):
+        candidate = 'a' * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bridge = root / 'mac-runtime/mc-agent-mcp-proof.jar'
+            bridge.parent.mkdir()
+            bridge.write_bytes(b'bridge')
+            data = attempt(4, host='windows')
+            data['segments']['S4-blaze']['runs'][0]['host'] = 'mac'
+            data.update(revision=candidate, finished_at='finished', suite_sha256=sha256(DEFINITIONS),
+                        bridge_sha256=sha256(bridge))
+            write_json(root / 'bench/results' / f'{candidate}.json', data)
+            args = Namespace(host='windows', tick_rate=20)
+            result, receipts = cached_gate_results(root, candidate, args, {'S4-blaze': {}}, ['S4-blaze'])
+            self.assertEqual(result['segments'], {})
+            self.assertEqual(receipts, [])
+
+    def test_cache_rescores_native_deadline_recorded_as_transport_failure(self):
+        revision = 'a' * 40
+        category = 'The Survival controller did not finish the selected stage within its window'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bridge = root / 'mac-runtime/mc-agent-mcp-proof.jar'
+            bridge.parent.mkdir()
+            bridge.write_bytes(b'bridge')
+            data = attempt(9, harness_failures=1)
+            runs = data['segments']['S4-blaze']['runs']
+            for trial in runs:
+                report = root / 'reports' / trial['fixture']
+                report.mkdir(parents=True)
+                (report / 'source-build.txt').write_text(f'Revision {revision}\n')
+                terminal = trial['outcome'] == 'fail-harness'
+                (report / 'status').write_text('failed' if terminal else 'finished')
+                if terminal:
+                    (report / 'game.log').write_text(f'Caused by: java.lang.AssertionError: {category}\n')
+                    (report / 'playtest.log').write_text('[time] Result | Run stopped. fetch failed\n')
+                trial.update(fixture_sha256=None, report=str(report), returncode=int(terminal))
+            data.update(revision=revision, run_id='cached', finished_at='finished',
+                        suite_sha256=sha256(DEFINITIONS), bridge_sha256=sha256(bridge))
+            write_json(root / 'bench/results' / f'{revision}.json', data)
+            definitions = {'S4-blaze': {'start': {'origin': 'assisted'},
+                                       'pass': {'status': 'finished', 'log_markers': []}}}
+            starts = [(trial['fixture'], trial['seed'], None) for trial in runs]
+            with patch('bench.cases', return_value=starts):
+                result, receipts = cached_gate_results(
+                    root, revision, Namespace(host='mac', tick_rate=20), definitions, ['S4-blaze'])
+            self.assertEqual(receipts, ['cached'])
+            scored = result['segments']['S4-blaze']
+            self.assertEqual(scored['pass_rate'], 0.9)
+            self.assertEqual(scored['runs'][-1]['category'], category)
+
+    def test_cached_segment_reclassifies_the_native_report_and_requires_matching_readiness(self):
+        revision, name = 'a' * 40, 'S1-stone'
+        definitions = {name: {'start': {'origin': 'natural'}, 'stage': 'stone',
+                              'pass': {'status': 'finished', 'log_markers': ['Native win']}}}
+        args = Namespace(host='windows', tick_rate=20)
+        with tempfile.TemporaryDirectory() as tmp, patch('bench.cases', return_value=[('seed-1', 1, None)]):
+            root = Path(tmp)
+            bridge = root / 'mac-runtime/mc-agent-mcp-proof.jar'
+            bridge.parent.mkdir()
+            bridge.write_bytes(b'bridge')
+            report = root / 'expedition-survival.win-20261204-021707-b9cc4f65'
+            report.mkdir()
+            (report / 'source-build.txt').write_text(f'Revision {revision}\n')
+            (report / 'status').write_text('failed\n')
+            (report / 'controller.log').write_text('Error: Stone ran out\n')
+            ready_path = root / 'windows-ready.json'
+            ready = {'status': 'ready', 'seed': '1', 'fixture': 'seed-1', 'revision': revision, 'stage': 'iron',
+                     'fixture_sha256': None, 'report': f'C:\\reports\\{report.name}'}
+            trial = {'host': 'windows', 'origin': 'natural', 'seed': 1, 'fixture': 'seed-1',
+                     'fixture_sha256': None, 'outcome': 'pass', 'category': None, 'returncode': 1, 'report': str(report),
+                     'ready_receipt': str(ready_path)}
+            write_json(root / 'bench/results' / f'{revision}.json',
+                       {'revision': revision, 'run_id': 'cached', 'finished_at': 'done', 'tick_rate': 20,
+                        'hosts': ['windows'], 'suite_sha256': sha256(DEFINITIONS), 'bridge_sha256': sha256(bridge),
+                        'segments': {name: summarize([trial])}})
+            write_json(ready_path, ready)
+            result, receipts = cached_gate_results(root, revision, args, definitions, [name])
+            self.assertEqual((result['segments'], receipts), ({}, []))
+            write_json(ready_path, {**ready, 'stage': 'stone', 'report': 'C:\\reports\\wrong-run'})
+            result, receipts = cached_gate_results(root, revision, args, definitions, [name])
+            self.assertEqual((result['segments'], receipts), ({}, []))
+            write_json(ready_path, {**ready, 'stage': 'stone'})
+            result, receipts = cached_gate_results(root, revision, args, definitions, [name])
+            self.assertEqual(receipts, ['cached'])
+            self.assertEqual(result['segments'][name]['runs'][0]['outcome'], 'fail-bot')
+            self.assertEqual(result['segments'][name]['pass'], 0)
+
+    def test_standing_resume_reuses_latest_exact_native_log_and_remeasures_missing(self):
+        revision, name = 'a' * 40, 'S2-iron'
+        expected = {'revision': revision, 'tick_rate': 20, 'bridge_sha256': 'b' * 64, 'suite_sha256': 'c' * 64,
+                    'snapshot_sha256': 'd' * 64, 'hosts': ['mac'], 'launcher_policy': 'rules'}
+        roster = {name: [('seed-1', 1, None), ('seed-2', 2, None), ('seed-3', 3, None)]}
+        definitions = {name: {'stage': 'iron', 'pass': {'status': 'finished', 'log_markers': ['Native win']}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            bench = Path(tmp)
+
+            def save(seed, at, *, complete=True, marker='', **changes):
+                run_id = f'{at}-standing-mac'
+                trial = bench / 'runs' / revision / name / f'seed-{seed}' / run_id
+                report = trial / 'expedition-survival.abcdef'
+                report.mkdir(parents=True)
+                write_json(trial / 'launch.json', {'revision': revision, 'stage': 'iron', 'seed': seed})
+                if complete:
+                    (report / 'source-build.txt').write_text(f'Revision {revision}\n')
+                    (report / 'status').write_text('finished\n')
+                    (report / 'playtest.log').write_text('Native win\n' + marker)
+                path = bench / 'results' / revision / f'{run_id}.json'
+                row = {'host': 'mac', 'fixture': f'seed-{seed}', 'seed': seed, 'fixture_sha256': None,
+                       'outcome': 'fail-bot', 'returncode': 0, 'report': str(report)}
+                write_json(path, {**expected, **changes, 'finished_at': 'done', 'run_id': run_id,
+                                  'standing_backlog': 'frozen-control', 'segments': {name: {'runs': [row]}}})
+                return path
+
+            save(1, '001')
+            latest = save(1, '002')
+            save(1, '003', tick_rate=40)
+            with_hud = save(1, '006', hud_debug=True)
+            save(1, '007', chat_debug=True)
+            save(2, '004')
+            save(2, '005', complete=False)
+            save(3, '008')
+            save(3, '009', marker='[date] Tick rate | 60\n')
+            imported = import_standing_trials(bench, expected, roster, definitions, set())
+            self.assertEqual(list(imported), [(name, 'seed-1')])
+            self.assertEqual(imported[name, 'seed-1']['imported_from'], str(latest))
+            self.assertEqual(imported[name, 'seed-1']['outcome'], 'pass')
+            imported = import_standing_trials(bench, {**expected, 'hud_debug': True}, roster, definitions, set())
+            self.assertEqual(imported[name, 'seed-1']['imported_from'], str(with_hud))
+
+    def test_clean_cached_results_cannot_authorize_unmeasured_segments(self):
+        base, candidate = 'a' * 40, 'b' * 40
+        selected = {'S4-blaze': {}, 'S5-eyes': {}}
+        args = Namespace(host='mac', tick_rate=20, issue=None, override=None,
+                         claims=[], change_kind='fix', slot_wait=1)
+        cached = [(attempt(10), ['base-S4']), (attempt(10), ['candidate-S4'])]
+        before, after = attempt(10), attempt(0)
+        for data, name in ((before, 'base-S5'), (after, 'candidate-S5')):
+            data['segments']['S5-eyes'] = data['segments'].pop('S4-blaze')
+            data['run_id'] = name
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / f'{candidate}.json'
+            with patch('bench.production_pin', return_value=base), \
+                    patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
+                    patch('bench.cached_gate_results', side_effect=cached), \
+                    patch('bench.run', side_effect=[before, after]) as run, redirect_stdout(io.StringIO()):
+                self.assertEqual(evaluate_gate(args, root, selected, candidate, base, path), 1)
+            self.assertEqual([call.args[0].segments for call in run.call_args_list], [['S5-eyes'], ['S5-eyes']])
+            self.assertTrue(all(call.args[0].gate_priority for call in run.call_args_list))
+            receipt = read_json(path)['hosts']['mac']
+            self.assertEqual(receipt['regressions'], ['S5-eyes'])
+            self.assertEqual(receipt['measured_scope'], list(selected))
+
+    def test_invalid_segment_is_remeasured_without_standing_receipts(self):
+        base, candidate = 'a' * 40, 'b' * 40
+        selected = {'S4-blaze': {}}
+        args = Namespace(host='mac', tick_rate=20, issue=None, override=None,
+                         claims=[], change_kind='fix', slot_wait=1)
+        rerun = {**attempt(0), 'run_id': 'rerun'}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / f'{candidate}.json'
+            (root / 'playtest.log').write_text('[date] Tick rate | 60\n')
+            wrong_rate = attempt(0)
+            wrong_rate['segments']['S4-blaze']['runs'][0]['report'] = str(root)
+            for invalid_result in (attempt(0, harness_failures=3), wrong_rate):
+                invalid = {**invalid_result, 'run_id': 'invalid'}
+                cached = [(attempt(10), ['base-S4']), ({'segments': {}}, [])]
+                with self.subTest(invalid=invalid_result['segments']['S4-blaze']['invalid']), \
+                        patch('bench.production_pin', return_value=base), \
+                        patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
+                        patch('bench.cached_gate_results', side_effect=cached), \
+                        patch('bench.run', side_effect=[invalid, rerun]) as run, redirect_stdout(io.StringIO()):
+                    self.assertEqual(evaluate_gate(args, root, selected, candidate, base, path), 1)
+                self.assertEqual([call.args[0].revision for call in run.call_args_list], [candidate, candidate])
+                self.assertEqual([call.args[0].resume_standing for call in run.call_args_list], [True, False])
+
+    def test_windows_publication_preserves_an_existing_mac_grant(self):
+        candidate, mac_base, windows_base = 'a' * 40, 'b' * 40, 'c' * 40
+        args = Namespace(host='windows', tick_rate=20, issue=None, override=None,
+                         claims=[], change_kind='infrastructure', slot_wait=1)
+        existing = {'version': 1, 'candidate': candidate, 'base': mac_base, 'host': 'mac', 'verdict': 'PASS'}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / 'bench/gates' / f'{candidate}.json'
+            write_json(path, existing)
+            with patch('bench.production_pin', return_value=windows_base), \
+                    patch('bench.git', return_value='docs/TESTING.md'), redirect_stdout(io.StringIO()):
+                self.assertEqual(evaluate_gate(args, root, {}, candidate, windows_base, path), 0)
+            effective = read_json(path)['hosts']
+            self.assertEqual(effective['mac'], existing)
+            self.assertEqual(effective['windows']['base'], windows_base)
+            self.assertEqual(effective['windows']['verdict'], 'PASS')

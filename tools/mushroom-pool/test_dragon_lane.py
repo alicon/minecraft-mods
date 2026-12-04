@@ -4,6 +4,7 @@ import json
 import re
 import tempfile
 import unittest
+import zipfile
 from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -12,6 +13,7 @@ import pool_supervisor as pool
 
 
 MAC_PIN = "321abcd"
+MAC_COMMIT = MAC_PIN.ljust(40, "a")
 WINDOWS_PIN = "b" * 40
 WINDOWS_DIGEST = "c" * 64
 NEWEST_SNAPSHOT = "765abcd"
@@ -21,8 +23,9 @@ class DragonLaneTest(unittest.TestCase):
     def start_pool(self, root, config, mac, windows, stack):
         stack.enter_context(patch.multiple(pool, BEAST_DIR=root, LOCK_PATH=root / "lock",
                                           STATE_PATH=root / "state.json", HISTORY_PATH=root / "ledger.json",
-                                          MAC_RUNTIME=root))
-        (root / f"expedition-{MAC_PIN}.zip").touch()
+                                          MAC_RUNTIME=root, QA_HOME=root))
+        with zipfile.ZipFile(root / f"expedition-{MAC_PIN}.zip", "w") as snapshot:
+            snapshot.comment = MAC_COMMIT.encode("ascii")
         stack.enter_context(patch.object(pool, "load_config", return_value=config))
         stack.enter_context(patch.object(pool, "inspect_and_reap_mac", return_value=mac))
         stack.enter_context(patch.object(pool, "inspect_and_reap_windows", return_value=windows))
@@ -81,6 +84,18 @@ class DragonLaneTest(unittest.TestCase):
 
             mac.update(avail_gib=12, bench_active_count=1, active_count=1)
             windows.update(free_gib=13, bench_active_count=3)
+            pool.main()
+            blocked = json.loads((root / "state.json").read_text())
+            self.assertEqual(blocked["launched"], [])
+            self.assertEqual(set(blocked["campaign_gate_errors"]), {"mac", "windows"})
+            for error in blocked["campaign_gate_errors"].values():
+                self.assertIn("No benchmark PASS", error)
+            gates = root / "bench" / "gates"
+            gates.mkdir(parents=True)
+            for host, revision in (("mac", MAC_COMMIT), ("windows", WINDOWS_PIN)):
+                (gates / f"{revision}.json").write_text(json.dumps({
+                    "version": 1, "candidate": revision, "base": "a" * 40, "host": host, "verdict": "PASS",
+                }))
             pool.main()
             second = json.loads((root / "state.json").read_text())
             self.assertEqual(second["java_dragon_lane"]["exploration_revision"],

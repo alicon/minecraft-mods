@@ -3,6 +3,7 @@ import base64
 from datetime import datetime, timedelta, timezone
 import io
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -14,6 +15,7 @@ from unittest.mock import Mock, patch
 
 from bench import import_trials, mac_reattach_requests, run as run_benchmark
 from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
+from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room, make_room_for_mac_trial
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
 from worker import admit_workers, close_trial, collect_mac_trial, launch_trial, wall_timeout_seconds
@@ -70,6 +72,45 @@ class BenchmarkCloseTests(unittest.TestCase):
 
 
 class AdmissionTests(unittest.TestCase):
+    def test_waiting_gate_gets_the_next_slot_and_standing_resumes_during_play(self):
+        with tempfile.TemporaryDirectory() as directory:
+            qa = Path(directory)
+            pool = qa / 'dads-beast'
+            runtime = qa / 'mac-runtime'
+            runtime.mkdir()
+            (runtime / 'mc-agent-mcp-test.jar').write_bytes(b'bridge')
+            slots = {'mac': 1, 'windows': 2}
+            write_json(pool / 'pool-config.json', {'bench_slots': slots})
+            write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': slots, 'mac': {},
+                                                 'windows': {'available_gib': 13, 'commit_headroom_gib': 20}})
+            revision = 'a' * 40
+            args = Namespace(revision=revision, segments=None, k=1, tick_rate=20, baseline=False,
+                             host='windows', slot_wait=1, resume=[], reattach=[], reattach_mac=[], gate_priority=True)
+            definitions = {'S4': {'id': 'S4', 'start': {}, 'max_ticks': 200}}
+
+            def admit(*arguments):
+                with self.assertRaisesRegex(TimeoutError, 'gate is first'):
+                    admit_workers(pool, 1, 0, 'windows', defer_to_gate=True)
+                mac_slot, mac_lease = admit_workers(pool, 1, 0, 'mac', defer_to_gate=True)[0]
+                with mac_lease:
+                    self.assertEqual(mac_slot, 0)
+                return admit_workers(*arguments)
+
+            def launch(_archive, _digest, _jar, _bridge, _revision, root, _segment, case, gate_slot, _rate, _stop):
+                standing_slot, standing_lease = admit_workers(pool, 1, 0, 'windows', defer_to_gate=True)[0]
+                with standing_lease:
+                    self.assertEqual((gate_slot, standing_slot), (0, 1))
+                return {'fixture': case[0], 'outcome': 'pass', 'category': None, 'report': str(root)}
+
+            with patch('bench.git', return_value=revision), \
+                    patch('bench.snapshot', return_value=(qa / 'archive.zip', 'digest')), \
+                    patch('bench.cases', return_value=[('seed-1', 1, None)]), \
+                    patch('worker.mac_available_memory_gib', return_value=(12, 1)), \
+                    patch('bench.admit_workers', side_effect=admit), \
+                    patch('bench.launch_windows_trial', side_effect=launch):
+                result = run_benchmark(args, qa, definitions)
+            self.assertEqual(result['segments']['S4']['pass'], 1)
+
     def setUp(self):
         probe = patch('worker.live_windows_bench_sample', return_value=None)
         self.probe = probe.start()
@@ -247,6 +288,11 @@ class ClassifierTests(unittest.TestCase):
         self.write(status='failed', controller_log='Error: socket hang up, port 28500\n')
         self.assertEqual(classify(self.report, PASS, 1), ('fail-harness', 'Error: socket hang up, port N'))
 
+    def test_ready_fixture_outside_the_controller_start_dimension_is_invalid_setup(self):
+        message = 'AssertionError [ERR_ASSERTION]: The controller was not in its expected starting dimension'
+        self.write(status='failed', controller_log=message + '\n')
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-harness', message))
+
     def test_native_player_death_takes_precedence_over_bridge_shutdown(self):
         self.write(status='failed',
                    playtest_log='[time] Result | Run stopped. fetch failed\n',
@@ -254,6 +300,21 @@ class ClassifierTests(unittest.TestCase):
                    game_log='Caused by: java.lang.AssertionError: The Survival player is dead\n')
         self.assertEqual(classify(self.report, PASS, 1),
                          ('fail-bot', 'ExpeditionOwnerDeath [Error]: The Survival player died and needs to recover before continuing'))
+
+    def test_native_companion_death_takes_precedence_over_bridge_shutdown(self):
+        failure = 'Caused by: java.lang.AssertionError: Expedition lost the original companion: Mushroom was slain by Zombie'
+        self.write(status='failed', playtest_log='[time] Result | Run stopped. fetch failed\n',
+                   controller_log='[cause]: Error: connect ECONNREFUSED 127.0.0.1:63755\n',
+                   game_log=f'{failure}\n')
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-mushroom', failure))
+
+    def test_native_stage_deadline_takes_precedence_over_bridge_shutdown(self):
+        message = 'The Survival controller did not finish the selected stage within its window'
+        self.write(status='failed',
+                   playtest_log='[time] Result | Run stopped. fetch failed\n',
+                   controller_log='TypeError: fetch failed\n  [cause]: Error: read ECONNRESET\n',
+                   game_log=f'[time] [Server thread/INFO] Stopping server\nCaused by: java.lang.AssertionError: {message}\n')
+        self.assertEqual(classify(self.report, PASS, 1), ('timeout', message))
 
     def test_pre_ready_assertion_is_infrastructure(self):
         self.write(game_log='java.lang.AssertionError: Expected the campaign phase\n')
@@ -350,6 +411,92 @@ class FixtureTests(unittest.TestCase):
                 prepare_restore(fixture, report)
 
 class MacWorkerTests(unittest.TestCase):
+    def test_mac_disk_ceiling_blocks_admission_at_eighty_five_percent(self):
+        below = Namespace(f_blocks=100, f_bfree=16, f_bavail=16)
+        at_limit = Namespace(f_blocks=100, f_bfree=15, f_bavail=15)
+        with tempfile.TemporaryDirectory() as temp:
+            pool = Path(temp)
+            with patch('mac_retention.os.statvfs', return_value=below):
+                self.assertTrue(mac_trial_disk_has_room(pool))
+            with patch('mac_retention.os.statvfs', return_value=at_limit):
+                with self.assertRaisesRegex(TimeoutError, '85% disk usage'):
+                    admit_workers(pool, 1, 0)
+            self.assertFalse((pool / 'bench-mac-0.lock').exists())
+
+    def test_scored_mac_trial_removes_only_its_closed_fixture_copy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / 'trial'
+            copy = root / 'fixture-world'
+            failure = root / 'expedition-survival.test' / 'saved-world'
+            frozen = Path(temp) / 'frozen-fixture' / 'world'
+            for world in (copy, failure, frozen):
+                world.mkdir(parents=True)
+                (world / 'level.dat').write_text('world')
+            (copy / 'region').mkdir()
+            (copy / 'region' / 'r.0.0.mca').write_text('region')
+            (copy / 'region').chmod(0o555)
+            copy.chmod(0o555)
+            frozen.chmod(0o555)
+            write_json(root / 'restore.json', {'source': str(copy.resolve())})
+            write_json(root / 'launch.json', {'pid': 42})
+            result = {'host': 'mac', 'returncode': 1, 'fixture_sha256': 'a' * 64}
+            log = Path(temp) / 'retention.jsonl'
+            with patch('mac_retention.mac_launcher_alive', return_value=True):
+                discard_mac_fixture_copy(root, result, log)
+            self.assertTrue(copy.is_dir())
+            with patch('mac_retention.mac_launcher_alive', return_value=False):
+                discard_mac_fixture_copy(root, result, log)
+                discard_mac_fixture_copy(root, result, log)
+            self.assertFalse(copy.exists())
+            self.assertTrue((failure / 'level.dat').is_file())
+            self.assertTrue((frozen / 'level.dat').is_file())
+            self.assertTrue((root / 'restore.json').is_file())
+            copy.symlink_to(frozen, target_is_directory=True)
+            with patch('mac_retention.mac_launcher_alive', return_value=False):
+                discard_mac_fixture_copy(root, result, log)
+            self.assertTrue(copy.is_symlink())
+            self.assertTrue((frozen / 'level.dat').is_file())
+            self.assertEqual(frozen.stat().st_mode & 0o777, 0o555)
+            self.assertEqual(len(log.read_text().splitlines()), 1)
+
+    def test_mac_disk_pressure_prunes_oldest_scored_copy_and_preserves_failure_saves(self):
+        with tempfile.TemporaryDirectory() as temp:
+            qa = Path(temp).resolve()
+            revision = 'a' * 40
+            fixtures = []
+            for name, launched, scored in (('new', 200, True), ('old', 100, True), ('active', 90, False)):
+                trial = qa / 'bench' / 'runs' / revision / 'S4' / 'seed-1' / name
+                copy = trial / 'fixture-world'
+                copy.mkdir(parents=True)
+                (copy / 'level.dat').write_bytes(b'x' * 3)
+                report = trial / 'expedition-survival.test'
+                failure = report / 'saved-world'
+                failure.mkdir(parents=True)
+                (failure / 'level.dat').write_text('retained world')
+                write_json(trial / 'launch.json', {'pid': 42})
+                os.utime(trial / 'launch.json', (launched, launched))
+                write_json(trial / 'restore.json', {'source': str(copy)})
+                if scored:
+                    row = {'host': 'mac', 'returncode': 1, 'report': str(report), 'fixture_sha256': 'a' * 64}
+                    write_json(qa / 'bench' / 'results' / revision / f'{name}.json',
+                               {'segments': {'S4': {'runs': [row]}}})
+                fixtures.append((copy, failure))
+
+            def simulated_volume(_path):
+                used = 78 + sum(3 for copy, _ in fixtures if copy.is_dir())
+                return Namespace(f_blocks=100, f_bfree=100 - used, f_bavail=100 - used)
+
+            with patch('mac_retention.os.statvfs', side_effect=simulated_volume), \
+                    patch('mac_retention.mac_launcher_alive', return_value=False):
+                self.assertFalse(mac_trial_disk_has_room(qa))
+                self.assertTrue(make_room_for_mac_trial(qa))
+                self.assertEqual(100 - simulated_volume(qa).f_bavail, 84)
+            self.assertEqual([copy.exists() for copy, _ in fixtures], [True, False, True])
+            for _, failure in fixtures:
+                self.assertEqual((failure / 'level.dat').read_text(), 'retained world')
+            log = (qa / 'bench' / 'retention.jsonl').read_text().splitlines()
+            self.assertEqual([json.loads(line)['removed'] for line in log], [str(fixtures[1][0])])
+
     def test_wall_backstop_does_not_assume_request_equals_achieved_cadence(self):
         for startup_seconds in (600, 720):
             vanilla = wall_timeout_seconds(96_000, 20, startup_seconds)

@@ -62,6 +62,47 @@ class ReleaseTests(unittest.TestCase):
             stream.write('[time] Action | Crafted 1 × wooden pickaxe.\n')
         self.assertEqual(release.check_native_java(self.candidate, self.work)['run'], 'stage')
 
+    def test_mac_promotion_refuses_an_ungated_candidate_before_installing_anything(self):
+        revision = 'a' * 40
+        config = release.pool_config(self.home)
+        previous = {'enabled': True, 'revision': 'b' * 8, 'exact_revision': 'b' * 40}
+        release.save(config, {'fleet_campaign_rollout': {'mac': previous}})
+        with self.assertRaisesRegex(RuntimeError, f'No benchmark PASS for {revision}'):
+            release.promote_mac_java({'revision': revision, 'before_pin': previous},
+                                     self.work, self.home, self.production, self.work)
+        self.assertEqual(release.load(config)['fleet_campaign_rollout']['mac'], previous)
+        self.assertFalse(self.production.exists())
+
+    def test_mac_promotion_refuses_an_old_gate_after_the_active_pin_changes(self):
+        revision = 'a' * 40
+        config = release.pool_config(self.home)
+        previous = {'enabled': True, 'revision': 'c' * 8, 'exact_revision': 'c' * 40}
+        release.save(config, {'fleet_campaign_rollout': {'mac': previous}})
+        release.save(self.home / 'bench' / 'gates' / f'{revision}.json', {
+            'version': 1, 'verdict': 'PASS', 'base': 'b' * 40, 'candidate': revision, 'host': 'mac',
+        })
+        with self.assertRaisesRegex(RuntimeError, 'different production pin'):
+            release.promote_mac_java({'revision': revision, 'before_pin': previous},
+                                     self.work, self.home, self.production, self.work)
+        self.assertEqual(release.load(config)['fleet_campaign_rollout']['mac'], previous)
+        self.assertFalse(self.production.exists())
+
+    def test_mac_promotion_refuses_a_windows_only_gate(self):
+        revision, base = 'a' * 40, 'b' * 40
+        config = release.pool_config(self.home)
+        previous = {'enabled': True, 'revision': base[:8], 'exact_revision': base}
+        release.save(config, {'fleet_campaign_rollout': {'mac': previous}})
+        release.save(self.home / 'bench' / 'gates' / f'{revision}.json', {
+            'version': 2, 'candidate': revision, 'hosts': {'windows': {
+                'version': 1, 'verdict': 'PASS', 'base': base, 'candidate': revision, 'host': 'windows',
+            }},
+        })
+        with self.assertRaisesRegex(RuntimeError, 'did not grant PASS.*on mac'):
+            release.promote_mac_java({'revision': revision, 'before_pin': previous},
+                                     self.work, self.home, self.production, self.work)
+        self.assertEqual(release.load(config)['fleet_campaign_rollout']['mac'], previous)
+        self.assertFalse(self.production.exists())
+
 
 if __name__ == '__main__':
     unittest.main()
