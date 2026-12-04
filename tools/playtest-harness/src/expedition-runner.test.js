@@ -413,6 +413,55 @@ test('a restored full expedition requests native respawn without interactive hol
   }
 });
 
+test('the Mac launcher preserves the closed world when only the controller fails', {
+  skip: process.platform === 'win32',
+  timeout: 10_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-controller-failure-'));
+  try {
+    const scripts = join(root, 'scripts');
+    const launcher = join(scripts, 'run-mushroom-java-survival.sh');
+    await mkdir(scripts);
+    await cp(resolve(__dirname, '../../../scripts/run-mushroom-java-survival.sh'), launcher);
+    const bridge = join(root, 'bridge.jar');
+    await writeFile(bridge, '');
+    await writeFile(join(root, 'gradlew'), [
+      '#!/bin/sh',
+      'save="mods/mushroom-the-yorkie/build/run/clientGameTest/saves/Codex Expedition Survival"',
+      'mkdir -p "$save"',
+      'printf "closed world" > "$save/level.dat"',
+      'printf finished > "$MUSHROOM_EXPEDITION_STATUS"',
+    ].join('\n'), { mode: 0o755 });
+    const fakeNode = join(root, 'controller');
+    await writeFile(fakeNode, '#!/bin/sh\nexit 7\n', { mode: 0o755 });
+    const reportRoot = join(root, 'reports');
+    const options = {
+      cwd: root,
+      env: { ...process.env, MUSHROOM_EXPEDITION_REPORT_ROOT: reportRoot, MUSHROOM_EXPEDITION_NODE: fakeNode,
+        MUSHROOM_EXPEDITION_STAGE: 'iron', MUSHROOM_EXPEDITION_CHECKPOINTS: '0',
+        MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_RECOVER_OWNER: '0' },
+    };
+    let failedReport;
+    await assert.rejects(run('sh', [launcher, bridge], options), error => {
+      assert.equal(error.code, 7);
+      failedReport = error.stdout.trim().split('\n')[0];
+      return true;
+    });
+    assert.equal(await readFile(join(failedReport, 'saved-world', 'level.dat'), 'utf8'), 'closed world');
+    assert.match(await readFile(join(failedReport, 'playtest.log'), 'utf8'), /Preserved the closed Survival save/);
+    await writeFile(join(root, 'gradlew'), '#!/bin/sh\nexit 6\n');
+    let setupReport;
+    await assert.rejects(run('sh', [launcher, bridge], options), error => {
+      assert.equal(error.code, 6);
+      setupReport = error.stdout.trim().split('\n')[0];
+      return true;
+    });
+    await assert.rejects(readFile(join(setupReport, 'saved-world', 'level.dat')), { code: 'ENOENT' });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('a native death marker takes precedence over the disconnected controller', async () => {
   const { ExpeditionOwnerDeath, isRewindableFailure, readExpeditionDeath } = await import('./expedition-checkpoint.mjs');
   const messages = new Map([
