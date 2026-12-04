@@ -39,6 +39,10 @@ exit. The report distinguishes client failures, timeouts, bot failures
 and verified Mushroom violations. Unavailable or invalid segments leave
 the full-chain estimate blank.
 
+For a single-host run, `--resume-standing` reclassifies saved native logs
+from the standing backlog when their benchmark conditions match. The
+runner measures any fixtures with missing or unusable receipts.
+
 ## Keep reserved slots filled
 
 While traditional Java dispatch is paused, run `standing.py` with a roster

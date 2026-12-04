@@ -83,6 +83,52 @@ def import_trials(paths, expected, roster, definitions):
     return collected
 
 
+def import_standing_trials(bench, expected, roster, definitions, already):
+    """Reuse native logs from the most recent settled standing trial per fixture."""
+    host, = expected['hosts']
+    revision = expected['revision']
+    fields = ('revision', 'tick_rate', 'bridge_sha256', 'suite_sha256', 'snapshot_sha256', 'hosts', 'launcher_policy')
+    wanted = {(name, fixture): seed for name, starts in roster.items() for fixture, seed, _ in starts}
+    seen = set(already)
+    collected = {}
+    for path in sorted((bench / 'results' / revision).glob(f'*-standing-{host}.json'), reverse=True):
+        try:
+            receipt = read_json(path)
+            if (not receipt.get('standing_backlog') or not receipt.get('finished_at')
+                    or receipt.get('run_id') != path.stem or receipt.get('hud_debug') or receipt.get('chat_debug')
+                    or any(receipt.get(key) != expected[key] for key in fields)):
+                continue
+            sections = receipt['segments']
+            if len(sections) != 1:
+                continue
+            name, section = next(iter(sections.items()))
+            trial, = section['runs']
+            key = name, trial['fixture']
+            if key not in wanted or key in seen or trial.get('host') != host:
+                continue
+            # A newer incomplete native run needs remeasurement. Do not fall back
+            # to an earlier outcome for the same fixture.
+            seen.add(key)
+            root = bench / 'runs' / revision / name / trial['fixture'] / path.stem
+            report = Path(trial['report']).resolve()
+            if not report.is_relative_to(root.resolve()):
+                continue
+            launch = read_json(root / 'launch.json')
+            source = (report / 'source-build.txt').read_text(encoding='utf-8').strip().split(',', 1)[0]
+            if (source != f'Revision {revision}' or launch.get('revision') != revision
+                    or launch.get('stage') != definitions[name]['stage']
+                    or str(launch.get('seed')) != str(wanted[key])):
+                continue
+            if host == 'windows' and (Path(trial['ready_receipt']).resolve() != (root / 'windows-ready.json').resolve()
+                                      or any(launch.get(field) != expected[field] for field in
+                                             ('tick_rate', 'snapshot_sha256', 'bridge_sha256'))):
+                continue
+            collected.update(import_trials([path], expected, roster, definitions))
+        except (KeyError, OSError, TypeError, ValueError):
+            continue
+    return collected
+
+
 def reattach_requests(paths, bench, output, roster, definitions, collected):
     requests = {}
     for path in paths:
@@ -151,8 +197,11 @@ def run(args, qa_home, definitions):
         raise ValueError(f'Unknown segments: {", ".join(sorted(unknown))}')
     selected = {name: item for name, item in definitions.items()
                 if args.segments is None or name in args.segments}
-    if args.baseline and (args.segments is not None or args.k != K or args.tick_rate != 20):
+    resume_standing = getattr(args, 'resume_standing', False)
+    if args.baseline and (args.segments is not None or args.k != K or args.tick_rate != 20 or resume_standing):
         raise ValueError('A production baseline requires the full fixed suite at 20 TPS')
+    if resume_standing and args.host == 'mixed':
+        raise ValueError('Standing receipts require one benchmark host')
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
         raise ValueError('--revision must identify an immutable commit by SHA')
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
@@ -199,6 +248,11 @@ def run(args, qa_home, definitions):
         raise ValueError('Mac reattachment requires a Mac or mixed run')
     if reattach.keys() & mac_reattach.keys():
         raise ValueError('A Mac and Windows reattachment claim the same fixture')
+    if resume_standing:
+        standing = import_standing_trials(bench, output, roster, definitions,
+                                          collected.keys() | reattach.keys() | mac_reattach.keys())
+        collected.update(standing)
+        output['standing_trials_imported'] = len(standing)
     pending = []
     pending_lock = Lock()
     completed = Queue()
@@ -476,10 +530,10 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     publish({**metadata, 'verdict': 'REJECT', 'reason': 'Benchmark evaluation in progress'})
     attempts = {base: [], candidate: []}
 
-    def measure(revision, names):
+    def measure(revision, names, *, resume_standing=True):
         result = run(argparse.Namespace(revision=revision, segments=names, k=K, tick_rate=args.tick_rate,
                                        baseline=False, host=args.host, slot_wait=args.slot_wait, resume=[],
-                                       reattach=[], reattach_mac=[]), qa_home, definitions)
+                                       reattach=[], reattach_mac=[], resume_standing=resume_standing), qa_home, definitions)
         attempts[revision].append(result['run_id'])
         return result
 
@@ -515,7 +569,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
                 for revision, result in zip((base, candidate), results):
                     invalid = [name for name in decision['invalid_segments'] if result['segments'][name]['invalid']]
                     if invalid:
-                        retried = measure(revision, invalid)
+                        retried = measure(revision, invalid, resume_standing=False)
                         result['segments'].update(retried['segments'])
                 decision = compare_gate(*results, selected, args.claims, change_kind=args.change_kind)
     if base != production_pin(qa_home, args.host):
@@ -548,6 +602,8 @@ def parse_args():
     execute.add_argument('--baseline', action='store_true')
     execute.add_argument('--host', choices=('mac', 'windows', 'mixed'), default='mac')
     execute.add_argument('--resume', action='append', default=[], type=Path, metavar='ATTEMPT_JSON')
+    execute.add_argument('--resume-standing', action='store_true',
+                         help='reuse matching native trial receipts from the standing backlog')
     execute.add_argument('--reattach', action='append', default=[], type=Path, metavar='WINDOWS_LAUNCH_JSON')
     execute.add_argument('--reattach-mac', action='append', default=[], type=Path, metavar='MAC_LAUNCH_JSON')
     report = cmds.add_parser('report')
