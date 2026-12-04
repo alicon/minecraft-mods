@@ -1,3 +1,4 @@
+import gzip
 from pathlib import Path
 import tempfile
 import unittest
@@ -58,8 +59,8 @@ class CategoryReplayTests(unittest.TestCase):
         report = self.root / 'new-report'
         report.mkdir()
         (report / 'source-build.txt').write_text(f'Revision {self.revision}\n')
-        (report / 'game.log').write_text('Expedition Survival ready: seed=-11 world=Copied Survival\n')
         manifest = read_json(fixture / 'restore.json')
+        (report / 'game.log').write_text(f'Expedition Survival ready: seed=-11 world=Copied Survival owner={manifest["owner"]}\n')
         checkpoint = report / 'restored-checkpoint.json'
         write_json(checkpoint, {'campaign': manifest['campaign']})
         row = {'report': str(report), 'seed': -11, 'outcome': 'fail-bot', 'category': self.category,
@@ -78,3 +79,39 @@ class CategoryReplayTests(unittest.TestCase):
         write_json(path, result)
         with self.assertRaisesRegex(ValueError, 'outside the frozen benchmark'):
             list(benchmark_runs(path))
+
+    def test_separate_archive_requires_the_failure_reports_exact_native_reopen(self):
+        source = self.archive('matching-failure', 1)
+        manifest = source.parent / 'restore.json'
+        data = read_json(manifest)
+        report = source.parent.parent
+        checkpoint = report / 'restored-checkpoint.json'
+        write_json(checkpoint, {'campaign': {**data['campaign'], 'phase': 'stone'}})
+        (report / 'game.log').write_text(f'Expedition Survival ready: seed=-11 world=Copied Survival owner={data["owner"]}\n')
+        self.assertIsNone(category_replay(self.database, self.category, checkpoint_path=manifest))
+        write_json(checkpoint, {'campaign': data['campaign']})
+        fixture = category_replay(self.database, self.category, checkpoint_path=manifest)
+        self.assertEqual(read_json(fixture / 'fixture.json')['start'], 'native-reopen-checkpoint')
+
+    def test_staged_seed_preserves_archive_game_rule_and_checks_native_mode(self):
+        report = self.root / 'staged'
+        (report / 'saved-world').mkdir(parents=True)
+        owner = '12345678-0000-0000-0000-000000000001'
+        (report / 'game.log').write_text(f'Expedition Survival ready: seed=-11 world=Copied Survival owner={owner}\n')
+        (report / 'source-build.txt').write_text(f'Revision {self.revision}\n')
+        (report / 'campaign-launch').write_text('mode=staged\nstage=feeding\n')
+        name = b'minecraft:respawn_radius'
+        tag = b'\x03' + len(name).to_bytes(2, 'big') + name
+        (report / 'saved-world/level.dat').write_bytes(gzip.compress(tag + b'\x00\x00\x00\x05'))
+        row = Run('staged', self.revision, 'feeding', None, 'manual', 'fail-harness', self.category, str(report),
+                  20, '2026-12-04T00:00:01+00:00', self.category)
+        ingest(self.database, [('mac', row)])
+        fixture = category_replay(self.database, self.category, use_seed=True)
+        self.assertEqual(read_json(fixture / 'fixture.json')['spawn_radius'], 5)
+        trial = {'report': str(report), 'seed': -11, 'outcome': 'fail-harness', 'category': self.category}
+        result = {'revision': self.revision, 'run_id': 'probe', 'segments': {SEGMENT: {'runs': [trial]}}}
+        receipt = reproduction(fixture, self.category, result)
+        self.assertTrue(receipt['reproduced'])
+        self.assertIsNone(receipt['native_restore_verified'])
+        (report / 'campaign-launch').write_text('mode=fresh\nstage=iron\n')
+        self.assertIsNone(reproduction(fixture, self.category, result)['reproduced'])

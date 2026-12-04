@@ -158,6 +158,12 @@ python3 tools/mushroom-bench/kb.py freeze-replay 'Exact category from kb.py cate
 python3 tools/mushroom-bench/kb.py replay 'Exact category from kb.py categories' --revision FULL_SHA --host mac
 ```
 
+Use `freeze-replay --checkpoint PATH` when the failure report's native reopen
+receipt identifies an archive stored separately. Use `freeze-replay
+--seed-start` for a recorded fresh rules start or the staged feeding case.
+Seed fixtures preserve the launch mode, native seed, stage and spawn radius,
+with hashes of the source log and saved level data.
+
 The replay uses the normal Java admission limits and writes under
 `knowledge/replays`. Once the pinned client verifies the restore, a matching
 terminal category is a reproduction. A wall-clock stop, an unverified
