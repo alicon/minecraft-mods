@@ -1,0 +1,273 @@
+diff --git a/mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionBenchmarkStart.java b/mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionBenchmarkStart.java
+new file mode 100644
+index 00000000..fdaaf109
+--- /dev/null
++++ b/mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionBenchmarkStart.java
+@@ -0,0 +1,72 @@
++package dev.alicon.mushroomyorkie.entity;
++
++import com.google.gson.JsonObject;
++import com.google.gson.JsonPrimitive;
++import java.io.IOException;
++import net.minecraft.resources.ResourceKey;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.stats.Stats;
++import net.minecraft.world.entity.EntityType;
++import net.minecraft.world.item.Items;
++import net.minecraft.world.level.Level;
++
++enum ExpeditionBenchmarkStart {
++	NETHER_ENTRY("nether-entry", "nether-powder", "nether", Level.NETHER),
++	POST_BLAZE("post-blaze", "stronghold", "gather-eyes", Level.OVERWORLD);
++
++	final String id;
++	final String stage;
++	final String phase;
++	final ResourceKey<Level> dimension;
++
++	ExpeditionBenchmarkStart(String id, String stage, String phase, ResourceKey<Level> dimension) {
++		this.id = id;
++		this.stage = stage;
++		this.phase = phase;
++		this.dimension = dimension;
++	}
++
++	static ExpeditionBenchmarkStart read(JsonObject manifest) throws IOException {
++		if (!manifest.has("benchmark_start")) return null;
++		if (!manifest.get("benchmark_start").isJsonPrimitive()) {
++			throw new IOException("Expected the assisted benchmark start identifier");
++		}
++		var start = switch (manifest.get("benchmark_start").getAsString()) {
++			case "nether-entry" -> NETHER_ENTRY;
++			case "post-blaze" -> POST_BLAZE;
++			default -> throw new IOException("Unknown assisted benchmark start");
++		};
++		var campaign = manifest.getAsJsonObject("campaign");
++		if (!new JsonPrimitive("assisted").equals(manifest.get("origin"))
++				|| manifest.has("continuation") || manifest.has("provision") || !manifest.has("dogPosition")
++				|| campaign == null || !new JsonPrimitive(start.stage).equals(campaign.get("stage"))
++				|| !new JsonPrimitive(start.phase).equals(campaign.get("phase"))) {
++			throw new IOException("Expected an assisted campaign manifest for " + start.id);
++		}
++		return start;
++	}
++
++	void verify(ServerPlayer owner, MushroomYorkieEntity dog) {
++		if (!ExpeditionCampaignCheckpoint.readyForNether(owner, dog)
++				|| owner.getInventory().countItem(Items.IRON_PICKAXE) == 0
++				|| owner.getInventory().countItem(Items.SHIELD) == 0
++				|| owner.getInventory().countItem(Items.WATER_BUCKET) == 0) {
++			throw new AssertionError("Expected the owner and equipped original companion to reopen with expedition gear");
++		}
++		var stats = owner.getStats();
++		var inventory = owner.getInventory();
++		if (this == NETHER_ENTRY && (inventory.countItem(Items.BLAZE_ROD) != 0
++				|| inventory.countItem(Items.BLAZE_POWDER) != 0
++				|| stats.getValue(Stats.ENTITY_KILLED.get(EntityType.BLAZE)) != 0
++				|| stats.getValue(Stats.ITEM_CRAFTED.get(Items.BLAZE_POWDER)) != 0)) {
++			throw new AssertionError("Expected the Nether-entry start before earning blaze supplies");
++		}
++		if (this == POST_BLAZE && (inventory.countItem(Items.BLAZE_POWDER) < ExpeditionSurvivalVictory.STRONGHOLD_EYES
++				|| inventory.countItem(Items.ENDER_PEARL) < ExpeditionSurvivalVictory.STRONGHOLD_EYES
++				|| inventory.countItem(Items.ENDER_EYE) != 0
++				|| stats.getValue(Stats.ITEM_CRAFTED.get(Items.ENDER_EYE)) != 0
++				|| stats.getValue(Stats.ITEM_USED.get(Items.ENDER_EYE)) != 0)) {
++			throw new AssertionError("Expected the post-blaze start with ingredients and no previously crafted or thrown Eyes");
++		}
++	}
++}
+diff --git a/mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionSaveRecovery.java b/mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionSaveRecovery.java
+index 9c2a286c..80930276 100644
+--- a/mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionSaveRecovery.java
++++ b/mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionSaveRecovery.java
+@@ -25,11 +25,12 @@ import net.minecraft.world.item.Items;
+ import net.minecraft.world.level.ChunkPos;
+ import net.minecraft.world.level.Level;
+ import net.minecraft.world.level.block.Blocks;
++import net.minecraft.world.level.gamerules.GameRules;
+ import net.minecraft.world.level.storage.LevelResource;
+ 
+ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, JsonObject camp,
+ 		JsonObject ironProgress, JsonObject reunion, JsonObject provision, JsonObject campaign, JsonObject inventory,
+-		ChunkPos dogChunk, JsonObject continuation, Long lastDogMealAt) {
++		ChunkPos dogChunk, JsonObject continuation, Long lastDogMealAt, ExpeditionBenchmarkStart benchmarkStart) {
+ 	private boolean requiresCompanion() {
+ 		return continuation == null || !continuation.has("companion_optional")
+ 				|| !continuation.get("companion_optional").getAsBoolean();
+@@ -84,7 +85,8 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
+ 				provision == null ? UUID.fromString(json.get("dog").getAsString()) : null,
+ 				json.getAsJsonObject("camp"), json.getAsJsonObject("ironProgress"), json.getAsJsonObject("reunion"), provision,
+ 				json.getAsJsonObject("campaign"), json.getAsJsonObject("inventory"), dogChunk,
+-				json.getAsJsonObject("continuation"), json.has("lastDogMealAt") ? json.get("lastDogMealAt").getAsLong() : null);
++				json.getAsJsonObject("continuation"), json.has("lastDogMealAt") ? json.get("lastDogMealAt").getAsLong() : null,
++				ExpeditionBenchmarkStart.read(json));
+ 	}
+ 
+ 	TestSingleplayerContext openCopy(TestWorldBuilder builder) throws IOException {
+@@ -134,10 +136,9 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
+ 	void verifyAndWriteCheckpoint(ClientGameTestContext context, TestSingleplayerContext world, UUID loadedOwner, Path status)
+ 			throws IOException {
+ 		var server = world.getServer();
+-		boolean endPhase = campaign != null && ExpeditionCampaignCheckpoint.END_PHASES.contains(campaign.get("phase").getAsString());
+ 		var targetDim = continuation != null
+ 				? dimension(requiresCompanion() ? "dog_dimension" : "player_dimension")
+-				: endPhase ? Level.END : Level.OVERWORLD;
++				: campaignDimension();
+ 		boolean forced = requiresCompanion() && dogChunk != null && dog != null && server.computeOnServer(minecraft -> {
+ 			var level = minecraft.getLevel(targetDim);
+ 			return level != null && level.getEntity(dog) == null && level.setChunkForced(dogChunk.x, dogChunk.z, true);
+@@ -169,6 +170,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
+ 			checkpoint.addProperty("dog", dog.toString());
+ 		} else if (campaign != null) {
+ 			checkpoint.add("campaign", campaign);
++			if (benchmarkStart != null) checkpoint.addProperty("benchmark_start", benchmarkStart.id);
+ 		} else if (provision != null) {
+ 			checkpoint.add("provision", provision);
+ 			if (camp != null) checkpoint.add("camp", camp);
+@@ -188,7 +190,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
+ 
+ 	TravelEvidence readTravelEvidence(TestServerContext server, UUID ownerId) {
+ 		String phase = campaign == null ? "" : campaign.get("phase").getAsString();
+-		if (!ExpeditionCampaignCheckpoint.POST_NETHER_PHASES.contains(phase)) {
++		if (benchmarkStart != ExpeditionBenchmarkStart.NETHER_ENTRY && !ExpeditionCampaignCheckpoint.POST_NETHER_PHASES.contains(phase)) {
+ 			return new TravelEvidence(false, false, null);
+ 		}
+ 		return server.computeOnServer(minecraft -> {
+@@ -196,7 +198,11 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
+ 			if (owner == null) {
+ 				return new TravelEvidence(false, false, null);
+ 			}
+-			boolean crossedNether = owner.getStats().getValue(Stats.ENTITY_KILLED.get(EntityType.BLAZE)) > 0;
++			boolean crossedNether = benchmarkStart == ExpeditionBenchmarkStart.NETHER_ENTRY
++					? owner.level().dimension() == Level.NETHER
++						&& owner.level().getEntity(dog) instanceof MushroomYorkieEntity mushroom
++						&& mushroom.isAlive() && mushroom.belongsTo(owner)
++					: owner.getStats().getValue(Stats.ENTITY_KILLED.get(EntityType.BLAZE)) > 0;
+ 			boolean crossedEnd = ExpeditionCampaignCheckpoint.END_PHASES.contains(phase)
+ 					&& owner.level().dimension().equals(Level.END);
+ 			var fight = crossedEnd ? owner.level().getDragonFight() : null;
+@@ -212,12 +218,17 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
+ 	record TravelEvidence(boolean crossedNether, boolean crossedEnd, UUID dragonId) {
+ 	}
+ 
++	private ResourceKey<Level> campaignDimension() {
++		if (benchmarkStart != null) return benchmarkStart.dimension;
++		return campaign != null && ExpeditionCampaignCheckpoint.END_PHASES.contains(campaign.get("phase").getAsString())
++				? Level.END : Level.OVERWORLD;
++	}
++
+ 	private void verifyOpenedWorld(TestSingleplayerContext world, UUID loadedOwner) {
+ 		world.getServer().runOnServer(server -> {
+ 			var player = server.getPlayerList().getPlayer(loadedOwner);
+ 			var overworld = server.overworld();
+-			boolean endPhase = campaign != null && ExpeditionCampaignCheckpoint.END_PHASES.contains(campaign.get("phase").getAsString());
+-			var expectedDim = continuation != null ? dimension("player_dimension") : endPhase ? Level.END : Level.OVERWORLD;
++			var expectedDim = continuation != null ? dimension("player_dimension") : campaignDimension();
+ 			var level = server.getLevel(continuation != null && requiresCompanion() ? dimension("dog_dimension") : expectedDim);
+ 			if (!owner.equals(loadedOwner) || player == null || !player.isAlive() || level == null
+ 					|| player.level().dimension() != expectedDim || overworld.getSeed() != seed
+@@ -254,6 +265,12 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
+ 						|| !ExpeditionCampaignCheckpoint.inventory(player).equals(inventory)) {
+ 					throw new AssertionError("Expected the campaign phase, original living Mushroom, and exact saved inventory");
+ 				}
++				if (benchmarkStart != null) {
++					if (!overworld.getGameRules().get(GameRules.BLOCK_DROPS)) {
++						throw new AssertionError("Expected normal block drops when the assisted benchmark reopens");
++					}
++					benchmarkStart.verify(player, mushroom);
++				}
+ 				return;
+ 			}
+ 			if (provision != null) {
+diff --git a/mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionSurvivalClientGameTest.java b/mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionSurvivalClientGameTest.java
+index 542dc102..656b3119 100644
+--- a/mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionSurvivalClientGameTest.java
++++ b/mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionSurvivalClientGameTest.java
+@@ -71,6 +71,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
+ 		boolean reunion = "reunion".equals(stage);
+ 		boolean visitsNether = "nether".equals(stage) || powderTrip || strongholdTrip || full;
+ 		var recovery = ExpeditionSaveRecovery.fromManifest(status, stage);
++		boolean assistedPostBlaze = recovery != null && recovery.benchmarkStart() == ExpeditionBenchmarkStart.POST_BLAZE;
+ 		boolean adaptiveTrip = "1".equals(System.getenv("MUSHROOM_EXPEDITION_SIDE_TRIP"));
+ 		int standardWindow = switch (stage) {
+ 			case "adoption" -> ADOPTION_WINDOW_TICKS;
+@@ -392,7 +393,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
+ 								|| !owner.getInventory().contains(stack -> stack.is(Items.SHIELD)))) {
+ 							throw new AssertionError("The player did not finish with the earned iron pickaxe, bucket and shield");
+ 						}
+-						if (visitsNether && (!togetherInNether.get() || !owner.level().dimension().equals(Level.OVERWORLD)
++						if (visitsNether && ((!togetherInNether.get() && !assistedPostBlaze) || !owner.level().dimension().equals(Level.OVERWORLD)
+ 								|| !equipped(dogs.getFirst()))) {
+ 							throw new AssertionError("Expected the same equipped dog through the Nether round trip");
+ 						}
+@@ -404,7 +405,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
+ 								|| owner.getInventory().countItem(Items.BLAZE_POWDER) < PORTAL_POWDER)) {
+ 							throw new AssertionError("Expected the fresh expedition to earn and craft its stronghold powder supply");
+ 						}
+-						if (strongholdTrip) ExpeditionSurvivalVictory.verifyStrongholdArrival(owner, dogs.getFirst());
++						if (strongholdTrip) ExpeditionSurvivalVictory.verifyStrongholdArrival(owner, dogs.getFirst(), assistedPostBlaze);
+ 						return dogs.getFirst().getUUID().toString();
+ 					});
+ 					if (fallen != null && !fallen.equals(originalDog.get())) {
+@@ -467,7 +468,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
+ 								|| owner.getInventory().countItem(Items.BLAZE_POWDER) < PORTAL_POWDER)) {
+ 							throw new AssertionError("The earned powder and its owner did not reload back home");
+ 						}
+-						if (strongholdTrip) ExpeditionSurvivalVictory.verifyStrongholdArrival(owner, dogs.getFirst());
++						if (strongholdTrip) ExpeditionSurvivalVictory.verifyStrongholdArrival(owner, dogs.getFirst(), assistedPostBlaze);
+ 					});
+ 					System.out.printf("Expedition Survival %s reopened: dog=%s owner=%s%n", stage, originalDog.get(), ownerId);
+ 					context.takeScreenshot("expedition-survival-" + stage + "-reopened");
+diff --git a/mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionSurvivalVictory.java b/mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionSurvivalVictory.java
+index d9abb63f..8224a0fd 100644
+--- a/mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionSurvivalVictory.java
++++ b/mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/dev/alicon/mushroomyorkie/entity/ExpeditionSurvivalVictory.java
+@@ -20,7 +20,7 @@ import net.minecraft.world.level.block.Blocks;
+ import net.minecraft.world.level.entity.EntityTypeTest;
+ 
+ final class ExpeditionSurvivalVictory {
+-	private static final int STRONGHOLD_EYES = 20;
++	static final int STRONGHOLD_EYES = 20;
+ 
+ 	private ExpeditionSurvivalVictory() {
+ 	}
+@@ -71,15 +71,15 @@ final class ExpeditionSurvivalVictory {
+ 		});
+ 	}
+ 
+-	static void verifyStrongholdArrival(ServerPlayer owner, MushroomYorkieEntity dog) {
++	static void verifyStrongholdArrival(ServerPlayer owner, MushroomYorkieEntity dog, boolean assistedPostBlaze) {
+ 		var underground = owner.level().findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, owner.blockPosition(), 16, false);
+ 		var stats = owner.getStats();
+ 		var position = owner.blockPosition();
+ 		boolean atPortal = BlockPos.betweenClosedStream(position.offset(-6, -2, -6), position.offset(6, 2, 6))
+ 				.filter(pos -> owner.level().getBlockState(pos).is(Blocks.END_PORTAL_FRAME)).count() == 12;
+-		if (underground == null || !atPortal || dog.distanceTo(owner) > 16
+-				|| stats.getValue(Stats.ENTITY_KILLED.get(EntityType.BLAZE)) == 0
+-				|| stats.getValue(Stats.ITEM_CRAFTED.get(Items.BLAZE_POWDER)) < STRONGHOLD_EYES
++		boolean blazeSupplies = assistedPostBlaze || (stats.getValue(Stats.ENTITY_KILLED.get(EntityType.BLAZE)) > 0
++				&& stats.getValue(Stats.ITEM_CRAFTED.get(Items.BLAZE_POWDER)) >= STRONGHOLD_EYES);
++		if (underground == null || !atPortal || dog.distanceTo(owner) > 16 || !blazeSupplies
+ 				|| stats.getValue(Stats.ITEM_CRAFTED.get(Items.ENDER_EYE)) < STRONGHOLD_EYES
+ 				|| stats.getValue(Stats.ITEM_USED.get(Items.ENDER_EYE)) < 2
+ 				|| owner.getInventory().countItem(Items.ENDER_EYE) < 12
+diff --git a/tools/playtest-harness/src/expedition-supplies.mjs b/tools/playtest-harness/src/expedition-supplies.mjs
+index 78d23174..4f7583c7 100644
+--- a/tools/playtest-harness/src/expedition-supplies.mjs
++++ b/tools/playtest-harness/src/expedition-supplies.mjs
+@@ -405,8 +405,14 @@ try {
+     await awaitNativeProof('status', 'ready', 'The blocking skeleton fixture did not become ready');
+   }
+   const start = await action('observe');
++  const restoreRequested = !resume && process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST;
++  const netherEntryRestore = restoreRequested && stage === 'nether-powder' && start?.dimension === NETHER
++    ? JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8')) : null;
++  const restoredNetherEntry = netherEntryRestore?.benchmark_start === 'nether-entry'
++    && netherEntryRestore.campaign?.stage === stage && netherEntryRestore.campaign?.phase === 'nether'
++    && netherEntryRestore.campaign?.owner === start.name;
+   const startDimension = ['end-crystal', 'generated-end-crystals', 'end-return'].includes(stage) ? 'minecraft:the_end' : OVERWORLD;
+-  assert.ok(start?.inWorld && !start.dead && (start.dimension === startDimension
++  assert.ok(start?.inWorld && !start.dead && (start.dimension === startDimension || restoredNetherEntry
+     || (resume && ['nether', 'nether-powder', 'stronghold', 'expedition'].includes(stage) && start.dimension === NETHER)
+     || (resume && stage === 'expedition' && start.dimension === END)),
+   'The controller was not in its expected starting dimension');

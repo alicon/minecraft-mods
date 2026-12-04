@@ -2,6 +2,7 @@
 """Run and compare the fixed Mushroom Survival segment benchmark."""
 
 import argparse
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime, timezone
@@ -19,6 +20,7 @@ import sys
 import tempfile
 from threading import Event, Lock
 
+from fixture_adapters import assisted_comparison
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
 from gate import compare_gate, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
 from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, summarize,
@@ -632,14 +634,31 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
 
     publish({**metadata, 'verdict': 'REJECT', 'reason': 'Benchmark evaluation in progress'})
     attempts = {base: [], candidate: []}
+    adapter = assisted_comparison(REPO, args.host, base, candidate, selected, definitions)
+    runtimes = {}
+    if adapter:
+        metadata['fixture_adapter'] = adapter
+        for side, revision in (('base', base), ('candidate', candidate)):
+            runtimes[revision] = adapter['runtime_revisions'][side]
+
+    def runtime_groups(revision, names):
+        groups = defaultdict(list)
+        for name in names:
+            runtime = runtimes[revision] if adapter and name in adapter['segments'] else revision
+            groups[runtime].append(name)
+        return groups
 
     def measure(revision, names, *, resume_standing=True):
-        result = run(argparse.Namespace(revision=revision, segments=names, k=K, tick_rate=args.tick_rate,
-                                       baseline=False, host=args.host, slot_wait=args.slot_wait, resume=[],
-                                       reattach=[], reattach_mac=[], resume_standing=resume_standing,
-                                       gate_priority=True), qa_home, definitions)
-        attempts[revision].append(result['run_id'])
-        return result
+        combined = {'segments': {}}
+        for runtime, scope in runtime_groups(revision, names).items():
+            scopes = None if scope == list(definitions) else scope
+            result = run(argparse.Namespace(revision=runtime, segments=scopes, k=K, tick_rate=args.tick_rate,
+                                           baseline=False, host=args.host, slot_wait=args.slot_wait, resume=[],
+                                           reattach=[], reattach_mac=[], resume_standing=resume_standing,
+                                           gate_priority=True), qa_home, definitions)
+            attempts[revision].append(result['run_id'])
+            combined = {**result, 'segments': {**combined['segments'], **result['segments']}}
+        return combined
 
     if args.override is not None:
         reason = args.override.strip()
@@ -659,9 +678,13 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
 
         results = []
         for revision in (base, candidate):
-            cached, run_ids = cached_gate_results(qa_home, revision, args, definitions, selected)
-            attempts[revision].extend(run_ids)
-            results.append(cached)
+            combined = {'segments': {}}
+            for runtime, scope in runtime_groups(revision, selected).items():
+                cached, run_ids = cached_gate_results(qa_home, runtime, args, definitions, scope)
+                attempts[revision].extend(run_ids)
+                if cached['segments']:
+                    combined = {**cached, 'segments': {**combined['segments'], **cached['segments']}}
+            results.append(combined)
         matched = [name for name in selected if all(name in result['segments'] for result in results)]
         early = compare_gate(*results, matched) if matched and category_evidence is None else None
         if early and early['regressions']:
@@ -672,7 +695,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             for index, (revision, result) in enumerate(zip((base, candidate), results)):
                 missing = [name for name in selected if name not in result['segments']]
                 if missing:
-                    fresh = measure(revision, None if missing == list(definitions) else missing)
+                    fresh = measure(revision, missing)
                     results[index] = {**fresh, 'segments': {**result['segments'], **fresh['segments']}}
             decision = compare_gate(*results, selected, args.claims, change_kind=args.change_kind,
                                     category_evidence=category_evidence)
