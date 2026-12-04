@@ -138,7 +138,19 @@ $Line = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('REQUEST_JSO
             Start-Sleep -Milliseconds 40
         }
         if (!(Test-Path -LiteralPath $Response)) { throw 'The native Windows worker did not acknowledge the command.' }
-        $Receipt = Get-Content -Raw -LiteralPath $Response | ConvertFrom-Json
+        # The published receipt can be briefly locked by another Windows reader.
+        # Only retry its read, since the worker may have already applied the command.
+        for ($ReadAttempt = 0; ; $ReadAttempt++) {
+            try {
+                $ReceiptText = [IO.File]::ReadAllText($Response)
+                break
+            } catch {
+                $Code = $_.Exception.GetBaseException().HResult -band 0xffff
+                if ($ReadAttempt -ge 9 -or $Code -notin @(32, 33)) { throw }
+                Start-Sleep -Milliseconds 60
+            }
+        }
+        $Receipt = $ReceiptText | ConvertFrom-Json
         if ($Receipt.id -ne $Id) { throw 'The native receipt has another sequence.' }
         if ($Command.action -eq 'capture' -and $Receipt.status -eq 'ok') {
             $Frame = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $Directory "frame-$Id.jpg")))
