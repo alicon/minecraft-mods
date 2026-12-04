@@ -113,8 +113,9 @@
     "id": "S4-blaze",
     "stage": "nether-powder",
     "start": {
-      "kind": "unavailable",
-      "reason": "No verified Nether-entry archive. The nether campaign phase saves the camp before crossing, and nether-powder only restores this phase in the Overworld."
+      "kind": "archive",
+      "fixture": "S4-blaze/fixtures.json",
+      "origin": "assisted"
     },
     "pass": {
       "status": "finished",
@@ -134,8 +135,9 @@
     "id": "S5-eyes",
     "stage": "stronghold",
     "start": {
-      "kind": "unavailable",
-      "reason": "No verified earned blaze checkpoint with compatible campaign phase, inventory and the original companion."
+      "kind": "archive",
+      "fixture": "S5-eyes/fixtures.json",
+      "origin": "assisted"
     },
     "pass": {
       "status": "finished",

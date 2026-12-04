@@ -71,6 +71,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		boolean reunion = "reunion".equals(stage);
 		boolean visitsNether = "nether".equals(stage) || powderTrip || strongholdTrip || full;
 		var recovery = ExpeditionSaveRecovery.fromManifest(status, stage);
+		boolean assistedPostBlaze = recovery != null && recovery.benchmarkStart() == ExpeditionBenchmarkStart.POST_BLAZE;
 		boolean adaptiveTrip = "1".equals(System.getenv("MUSHROOM_EXPEDITION_SIDE_TRIP"));
 		int standardWindow = switch (stage) {
 			case "adoption" -> ADOPTION_WINDOW_TICKS;
@@ -393,7 +394,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 								|| !owner.getInventory().contains(stack -> stack.is(Items.SHIELD)))) {
 							throw new AssertionError("The player did not finish with the earned iron pickaxe, bucket and shield");
 						}
-						if (visitsNether && (!togetherInNether.get() || !owner.level().dimension().equals(Level.OVERWORLD)
+						if (visitsNether && ((!togetherInNether.get() && !assistedPostBlaze) || !owner.level().dimension().equals(Level.OVERWORLD)
 								|| !equipped(dogs.getFirst()))) {
 							throw new AssertionError("Expected the same equipped dog through the Nether round trip");
 						}
@@ -405,7 +406,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 								|| owner.getInventory().countItem(Items.BLAZE_POWDER) < PORTAL_POWDER)) {
 							throw new AssertionError("Expected the fresh expedition to earn and craft its stronghold powder supply");
 						}
-						if (strongholdTrip) ExpeditionSurvivalVictory.verifyStrongholdArrival(owner, dogs.getFirst());
+						if (strongholdTrip) ExpeditionSurvivalVictory.verifyStrongholdArrival(owner, dogs.getFirst(), assistedPostBlaze);
 						return dogs.getFirst().getUUID().toString();
 					});
 					if (fallen != null && !fallen.equals(originalDog.get())) {
@@ -468,7 +469,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 								|| owner.getInventory().countItem(Items.BLAZE_POWDER) < PORTAL_POWDER)) {
 							throw new AssertionError("The earned powder and its owner did not reload back home");
 						}
-						if (strongholdTrip) ExpeditionSurvivalVictory.verifyStrongholdArrival(owner, dogs.getFirst());
+						if (strongholdTrip) ExpeditionSurvivalVictory.verifyStrongholdArrival(owner, dogs.getFirst(), assistedPostBlaze);
 					});
 					System.out.printf("Expedition Survival %s reopened: dog=%s owner=%s%n", stage, originalDog.get(), ownerId);
 					context.takeScreenshot("expedition-survival-" + stage + "-reopened");

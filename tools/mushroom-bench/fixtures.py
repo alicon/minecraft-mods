@@ -12,6 +12,10 @@ from datetime import datetime, timezone
 
 
 K = 10
+ASSISTED_CAMPAIGN_STARTS = {
+    'S4-blaze': ('nether-entry', 'nether'),
+    'S5-eyes': ('post-blaze', 'gather-eyes'),
+}
 
 
 def now():
@@ -106,6 +110,13 @@ def freeze_segment(root, segment, sources, provenance=None):
                 valid = phase == 'iron' and {
                     'minecraft:iron_pickaxe', 'minecraft:water_bucket', 'minecraft:shield',
                 } <= ids
+            elif segment['id'] in ASSISTED_CAMPAIGN_STARTS:
+                valid = (data.get('benchmark_start'), phase) == ASSISTED_CAMPAIGN_STARTS[segment['id']]
+                valid = valid and data['campaign']['stage'] == segment['stage']
+                reopen = source.parent / 'restored-checkpoint.json'
+                if ((world / 'session.lock').exists() or not reopen.is_file()
+                        or read_json(reopen).get('campaign') != data['campaign']):
+                    raise ValueError(f'Expected matching native reopen evidence from a closed assisted save at {source}')
             else:
                 valid = data['campaign']['stage'] == segment['stage']
             if not valid:
