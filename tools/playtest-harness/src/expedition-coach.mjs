@@ -76,11 +76,13 @@ async function capture(report, id) {
   }
 }
 
-export async function askCampaignAdviser(report, id, observation, offeredGoals = portalScoutGoals, { captureView = true } = {}) {
+export async function askCampaignAdviser(report, id, observation, offeredGoals = portalScoutGoals, {
+  captureView = true, includeRecent = true, totalTimeoutMs,
+} = {}) {
   const started = performance.now();
   const image = captureView ? await capture(report, id) : undefined;
   const { operatorPriority, ...evidence } = observation;
-  const context = { ...evidence, recent: await readRecentLog(report), image: Boolean(image) };
+  const context = { ...evidence, ...(includeRecent && { recent: await readRecentLog(report) }), image: Boolean(image) };
   const research = observation.strategyResearch;
   const failedResearch = research?.lastTrial?.result === 'no-progress';
   const prompt = 'You are the tactical coach for a disposable Minecraft Java Survival playtest. '
@@ -96,9 +98,10 @@ export async function askCampaignAdviser(report, id, observation, offeredGoals =
     + (operatorPriority ? `The run operator's current priority is ${JSON.stringify(operatorPriority)}. Use it to rank the offered goals. ` : '')
     + `Allowed goals: ${JSON.stringify(offeredGoals)}\nObserved evidence: ${JSON.stringify(context)}`;
   const args = [adapter, 'campaign-vision', '--timeout', '20', '--json'];
+  if (totalTimeoutMs !== undefined) args.push('--total-timeout', String(totalTimeoutMs / 1000));
   if (image) args.push('--image', image);
   const child = execute(process.env.MUSHROOM_EXPEDITION_COACH_PYTHON ?? '/usr/bin/python3', args, {
-    timeout: 45_000, maxBuffer: 40_000, windowsHide: true,
+    timeout: totalTimeoutMs === undefined ? 45_000 : totalTimeoutMs + 2_000, maxBuffer: 40_000, windowsHide: true,
   });
   child.child.stdin.on('error', () => {});
   child.child.stdin.end(prompt);

@@ -12,7 +12,7 @@ import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
 import { quarryLandingIsClear } from './expedition-navigation.mjs';
 import { canRecoverDaylightFood, expeditionPlayerFoodCount, openNearbyExpeditionTable, retreatFromNearbyMob } from './expedition-home.mjs';
 
-import { createSurvivalSupervisor, executeSurvivalEgress } from './expedition-supervisor-handoff.mjs';
+import { createSurvivalSupervisor, executeSurvivalEgress, recoverSurvivalAssertion } from './expedition-supervisor-handoff.mjs';
 
 const report = process.env.MUSHROOM_ASSISTED_REPORT;
 const narrate = (kind, message) => appendFile(join(report, 'playtest.log'),
@@ -152,20 +152,14 @@ async function stage(name) {
   assert.fail('Native fixture did not reach ' + name);
 }
 
-async function repeatBlockedWalk(origin, evidence) {
-  const goal = [origin[0], origin[1], origin[2] + 2];
+async function repeatDoorwayStall(camp, reason) {
   let resume;
   for (let tries = 0; tries < 2; tries++) {
-    if (evidence.camp) {
-      const survey = await input('get_blocks', { center: evidence.camp.door, size: [5, 5, 5], format: 'json' });
-      assert.equal(quarryLandingIsClear(survey.cells, evidence.camp.door), false, 'Rules must identify unsafe footing');
-    } else {
-      const walk = await input('go_to', { pos: goal, stopDistance: 0.3, maxTicks: 30 });
-      assert.equal(walk?.arrived, false, 'Rules must encounter the staged blockage');
-    }
+    const survey = await input('get_blocks', { center: camp.door, size: [5, 5, 5], format: 'json' });
+    assert.equal(quarryLandingIsClear(survey.cells, camp.door), false, 'Rules must identify unsafe footing');
     const stalled = await input('observe');
-    await narrate('Rules', 'Local path stalled at the ' + evidence.reason + '.');
-    resume = await supervisor(input, stalled, evidence);
+    await narrate('Rules', 'Local path stalled at the ' + reason + '.');
+    resume = await supervisor(input, stalled, { objective: 'leave home', reason, camp });
   }
   return resume;
 }
@@ -173,22 +167,30 @@ async function repeatBlockedWalk(origin, evidence) {
 const hut = await stage('hut');
 const camp = { door: [hut[0], hut[1], hut[2] + 1], entrance: [hut[0], hut[1], hut[2] + 2] };
 cancelHandoff = true;
-assert.equal(await repeatBlockedWalk(hut, { objective: 'leave home', reason: 'interrupt drill', camp }), undefined);
+assert.equal(await repeatDoorwayStall(camp, 'interrupt drill'), undefined);
 assert.ok(await input('look', { yaw: 0 }), 'Rules can send native input after cancellation');
 cancelHandoff = false;
-assert.ok(await repeatBlockedWalk(hut, { objective: 'leave home', reason: 'missing door footing', camp }),
+assert.ok(await repeatDoorwayStall(camp, 'missing door footing'),
   'The supervised hut repair must verify passage in both directions');
 
 const excavation = await stage('blocked-exit');
-assert.ok(await repeatBlockedWalk(excavation, { objective: 'reach the workbench', reason: 'blocked exit' }),
-  'The supervised excavation must verify safe footing outside the cut');
+const goal = [excavation[0], excavation[1], excavation[2] + 2];
+let recovered;
+try {
+  const walk = await input('go_to', { pos: goal, stopDistance: 0.3, maxTicks: 30 });
+  assert.ok(walk?.arrived, 'Rules could not reach the workbench beyond the blocked exit');
+} catch (error) {
+  if (!(error instanceof assert.AssertionError)) throw error;
+  recovered = await recoverSurvivalAssertion(supervisor, input, error, { phase: 'reach the workbench' });
+}
+assert.ok(recovered, 'The assertion recovery must verify safe footing outside the cut');
 assert.ok(await openNearbyExpeditionTable(input), 'Rules must reach the workbench after handback');
 const crafted = await input('craft', { item: 'minecraft:wooden_pickaxe', count: 1 });
 assert.ok(crafted?.success, 'Rules must craft a new pickaxe after handback');
 await input('stop', { closeScreen: true });
 const finish = await input('observe');
 await writeFile(join(report, 'survival-takeover-native.json'), JSON.stringify({
-  hut, excavation, crafted, position: finish.position, tick: finish.gameTime,
+  hut, excavation, crafted, recoveredTick: recovered.gameTime, position: finish.position, tick: finish.gameTime,
 }) + '\n');
 await narrate('Result', 'Rules crafted a replacement pickaxe after the supervisor handed back control.');
 await dialogue?.settled;

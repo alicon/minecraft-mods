@@ -159,6 +159,15 @@ class ProviderTest(unittest.TestCase):
             with patch.object(providers.time, 'time', return_value=NOW + 46):
                 self.assertEqual(providers.advise(root, 'campaign-vision', 'test')[0], 'codex-terra')
 
+    def test_provider_fallback_shares_one_total_deadline(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run, \
+                patch.object(providers.time, 'monotonic', side_effect=[0, 1, 5]):
+            run.return_value = None, 'timeout'
+            with self.assertRaisesRegex(RuntimeError, 'No configured model'):
+                providers.advise(Path(tmp), 'campaign-vision', 'test', timeout=20, total_timeout=5)
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[5], 4)
+
     def test_research_prefers_codex_and_empty_reply_does_not_count(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
             run.side_effect = [('', None), ('A safer scenario', None)]

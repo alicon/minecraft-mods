@@ -101,3 +101,48 @@ test('an unavailable tactic writes a uniquely scoped harness repair for a dispos
   assert.deepEqual(repair.repair, { owner: 'harness', replay: 'disposable', reason: 'No supported safe egress' });
   assert.deepEqual(inputs, ['get_blocks', 'get_inventory']);
 });
+
+test('one gameplay assertion can request bounded recovery without retrying the same incident', async t => {
+  const { createSurvivalSupervisor, recoverSurvivalAssertion } = await import('./expedition-supervisor-handoff.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'mushroom-supervisor-assertion-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  let current = player(0);
+  const inputs = [];
+  const reviews = [];
+  const plan = { tactic: 'mine-blocked-exit', landing: [2, 64, 0] };
+  const action = async name => {
+    inputs.push(name);
+    return name === 'observe' ? current : {};
+  };
+  const supervisor = createSurvivalSupervisor(report, async () => true, {
+    clock: () => 1000,
+    plan: () => plan,
+    advise: async (evidence, remainingMs) => {
+      reviews.push({ evidence, remainingMs });
+      return { goal: 'recover', reason: 'Verified support beyond the cut', provider: 'test' };
+    },
+    recover: async leased => {
+      await leased('break_block', {});
+      current = player(2);
+      return { landing: plan.landing };
+    },
+  });
+  const checkpoint = { phase: 'iron' };
+  const failure = new assert.AssertionError({ message: 'No reachable workbench' });
+  assert.equal(await recoverSurvivalAssertion(supervisor, action, new Error('Transport ended'), checkpoint), undefined);
+  assert.deepEqual(inputs, []);
+  assert.deepEqual(await recoverSurvivalAssertion(supervisor, action, failure, checkpoint), player(2));
+  assert.equal(await recoverSurvivalAssertion(supervisor, action, failure, checkpoint), undefined);
+  assert.equal(reviews.length, 1);
+  assert.equal(reviews[0].remainingMs, 45_000);
+  assert.equal(reviews[0].evidence.reason, failure.message);
+  assert.deepEqual(reviews[0].evidence.plan, plan);
+  assert.equal(inputs.filter(name => name === 'break_block').length, 1);
+  const directory = join(report, 'survival-takeovers');
+  const [name] = await readdir(directory);
+  const receipt = JSON.parse(await readFile(join(directory, name), 'utf8'));
+  assert.equal(receipt.kind, 'harness');
+  assert.equal(receipt.trigger, 'assertion');
+  assert.deepEqual(receipt.events.map(({ event }) => event),
+    ['requested', 'advised', 'accepted', 'attempted', 'verified', 'returned-to-rules']);
+});

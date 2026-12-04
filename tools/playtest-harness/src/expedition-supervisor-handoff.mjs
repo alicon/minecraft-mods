@@ -1,6 +1,8 @@
+import { AssertionError } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { askCampaignAdviser } from './expedition-coach.mjs';
 import { hasDrySupport } from './expedition-navigation.mjs';
 import { breakVisible, hold, settleOnDryStep } from './expedition-home.mjs';
 import { enterShelter, leaveShelter } from './expedition-shelter.mjs';
@@ -115,14 +117,27 @@ async function writeReceipt(path, receipt) {
   await rename(pending, path);
 }
 
-/** Rules call this only after their synchronous job has yielded on a stall. */
+export async function recoverSurvivalAssertion(supervisor, action, error, checkpoint) {
+  if (!(error instanceof AssertionError) || !checkpoint) return;
+  return supervisor(action, await action('observe'), {
+    objective: checkpoint.phase, reason: error.message, camp: checkpoint.camp, trigger: 'assertion',
+  });
+}
+
+/** Rules call this only after their synchronous job has yielded. */
 export function createSurvivalSupervisor(report, ownsInput, {
-  limitMs = 45_000, repairInbox = process.env.MUSHROOM_EXPEDITION_RECOVERY_INBOX, plan = planSurvivalEgress, recover = executeSurvivalEgress, clock = Date.now,
+  limitMs = 45_000, repairInbox = process.env.MUSHROOM_EXPEDITION_RECOVERY_INBOX,
+  plan = planSurvivalEgress, recover = executeSurvivalEgress, clock = Date.now,
+  advise = (evidence, remainingMs) => askCampaignAdviser(report, evidence.incident, evidence, {
+    recover: 'Use the verified local Survival egress, then return control to Rules.',
+    continue: 'Leave the terrain alone and return control to Rules for normal fallback.',
+  }, { captureView: false, includeRecent: false, totalTimeoutMs: Math.min(22_000, remainingMs) }),
 } = {}) {
   const recent = [];
   const directory = join(report, 'survival-takeovers');
   let active = false;
-  return async function onStall(action, player, { objective, reason, camp, observedFailures = [] }) {
+  let assertionReviews = 0;
+  return async function onYield(action, player, { objective, reason, camp, observedFailures = [], trigger = 'stall' }) {
     if (!await ownsInput() || !safe(player) || active) return;
     const position = tile(player);
     const now = clock();
@@ -136,13 +151,14 @@ export function createSurvivalSupervisor(report, ownsInput, {
       && Number.isInteger(proof.tick) && proof.tick <= player.gameTime
       && proof.position?.length === 3 && proof.position.every(Number.isFinite)
       && distance(proof.position, position) <= 8);
-    if (!sameStall.length && new Set(observed.map(proof => proof.tick)).size < 2) return;
+    if (trigger === 'stall' && !sameStall.length && new Set(observed.map(proof => proof.tick)).size < 2) return;
 
     active = true;
     failure.incident = randomUUID();
     const incident = failure.incident;
     const path = join(directory, `${incident}.json`);
-    const receipt = { id: incident, run: basename(report), at: new Date(now).toISOString(), objective, reason, dimension: player.dimension,
+    const receipt = { id: incident, kind: 'harness', trigger, run: basename(report),
+      at: new Date(now).toISOString(), objective, reason, dimension: player.dimension,
       position, failures: [...observed, ...sameStall, failure].map(({ position, tick }) => ({ position, tick })), events: [], inputs: [] };
     let accepted = false;
     let leaseOpen = true;
@@ -201,6 +217,27 @@ export function createSurvivalSupervisor(report, ownsInput, {
         return;
       }
       await checkLease();
+      if (trigger === 'assertion') {
+        if (assertionReviews >= 3) {
+          await record('unavailable', { repair: {
+            owner: 'harness', replay: 'disposable', reason: 'Assertion recovery review budget exhausted',
+          } });
+          return;
+        }
+        assertionReviews++;
+        const advice = await advise({ incident, objective, reason, position, dimension: player.dimension,
+          health: player.health, food: player.food, plan: choice }, Math.max(1, deadline - clock()));
+        await checkLease();
+        const authorized = advice.goal === 'recover';
+        await record(authorized ? 'advised' : 'declined', { advice: {
+          goal: advice.goal, reason: advice.reason, provider: advice.provider,
+        }, ...(!authorized && { repair: {
+          owner: 'harness', replay: 'disposable', reason: 'Adviser declined the observed egress',
+        } }) });
+        if (!authorized) return;
+        const current = await leasedAction('observe');
+        if (!safe(current) || String(tile(current)) !== String(position)) throw new Error('unsafe');
+      }
       accepted = true;
       await record('accepted', { tactic: choice.tactic, deadline });
       await checkLease();
