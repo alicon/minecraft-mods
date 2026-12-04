@@ -8,7 +8,9 @@ import re
 
 OUTCOMES = ('pass', 'fail-bot', 'fail-mushroom', 'fail-harness', 'timeout')
 LAUNCH_PASS = 'Verification | The native game test passed.'
-BOT_ERROR = re.compile(r'^(?:AssertionError|Error|Expedition\w+Error|ExpeditionOwnerDeath):\s*\S')
+BOT_ERROR = re.compile(
+    r'^(?:AssertionError|Error|Expedition\w+Error|ExpeditionOwnerDeath)(?: \[\w+\])?:\s*\S',
+)
 NATIVE_ERROR = re.compile(r'(?:java\.lang\.(?:AssertionError|IllegalStateException)|Caused by:|^Error:)')
 TRANSPORT = re.compile(
     r'ECONNREFUSED|ECONNRESET|ETIMEDOUT|EADDRINUSE|ENOTFOUND|socket hang up|'
@@ -24,7 +26,7 @@ MUSHROOM_INVARIANT = re.compile(
 
 
 def normalize_category(error):
-    return re.sub(r'\d+', 'N', error.strip())
+    return re.sub(r'\d+', 'N', ' '.join(error.split()))
 
 
 def read_log(report, name):
@@ -80,7 +82,7 @@ def classify(report, criteria, returncode, timed_out=False):
         elif transport_error:
             outcome, error = 'fail-harness', transport_error
         elif status in ('ready', 'resuming', 'held', 'failed') and (reported_errors or bot_errors):
-            outcome, error = 'fail-bot', (reported_errors or bot_errors)[-1]
+            outcome, error = 'fail-bot', (bot_errors or reported_errors)[-1]
         elif status == 'finished' and returncode and native_errors:
             outcome, error = 'fail-bot', native_errors[-1]
         else:

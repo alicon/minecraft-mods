@@ -34,8 +34,8 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual(classify(self.report, PASS, 1)[0], 'fail-harness')
 
     def test_bot_error_category_uses_last_error_without_dynamics(self):
-        self.write(status='failed', controller_log='Error: test 4\nError: Block at -42, 64, 193\n    at bot.js:10\n')
-        self.assertEqual(classify(self.report, PASS, 1), ('fail-bot', 'Error: Block at -N, N, N'))
+        self.write(status='failed', controller_log='Error: test 4\nAssertionError [ERR_ASSERTION]: Block  at -42,\t64, 193\n    at bot.js:10\n')
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-bot', 'AssertionError [ERR_ASSERTION]: Block at -N, N, N'))
 
     def test_transport_error_even_after_native_ready(self):
         self.write(status='failed', controller_log='Error: socket hang up, port 28500\n')
