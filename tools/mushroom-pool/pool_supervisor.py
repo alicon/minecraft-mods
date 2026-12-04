@@ -1354,7 +1354,7 @@ Write-Output "$taskName submitted. Windows log is in $job\\worker.log"
         )
     with proc.stdin:
         proc.stdin.write(payload)
-    if fleet_snapshot:
+    if fleet_snapshot and policy == "fleet-hybrid":
         broker_log = LOG_DIR / f"win-{port}-fleet-adviser-{revision}.log"
         with broker_log.open("ab") as out:
             subprocess.Popen([
@@ -1376,7 +1376,7 @@ Write-Output "$taskName submitted. Windows log is in $job\\worker.log"
     }
 
 
-def fleet_campaign_defaults(settings, mac_revision, windows_revision):
+def fleet_campaign_defaults(settings, mac_revision, windows_revision, *, exploration_only=False):
     rollout = settings.get("fleet_campaign_rollout")
     if not isinstance(rollout, dict):
         return {}, {}
@@ -1392,21 +1392,26 @@ def fleet_campaign_defaults(settings, mac_revision, windows_revision):
         isinstance(windows, dict) and windows.get("enabled") is True
         and isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{40}", revision)
         and isinstance(windows_revision, str) and re.fullmatch(r"[a-f0-9]{7,40}", windows_revision)
-        and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest) and fleet_broker_path().is_file()
+        and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
+        and (exploration_only or fleet_broker_path().is_file())
     )
-    return ({"revision": mac_pin} if mac_enabled else {},
-            {"revision": revision, "sha256": digest} if windows_enabled else {})
+    mac = {"revision": mac_pin} if mac_enabled else {}
+    windows = {"revision": revision, "sha256": digest} if windows_enabled else {}
+    if exploration_only:
+        for pin in (mac, windows):
+            if pin:
+                pin["policy"] = "rules"
+    return mac, windows
 
 
 def spawn_pool_campaign(host, revision, port, seed, rollout=None, **options):
+    policy = rollout.get("policy", "fleet-hybrid") if rollout else "rules"
     if host == "mac":
-        if rollout:
-            return spawn_mac_client(rollout["revision"], "fleet-hybrid", port, seed, **options)
-        return spawn_mac_client(revision, "rules", port, seed, **options)
+        return spawn_mac_client(rollout["revision"] if rollout else revision, policy, port, seed, **options)
     if rollout:
-        return spawn_windows_client(rollout["revision"], "fleet-hybrid", port, seed,
+        return spawn_windows_client(rollout["revision"], policy, port, seed,
                                     fleet_snapshot=rollout["sha256"], fleet_default=True, **options)
-    return spawn_windows_client(revision, "rules", port, seed, **options)
+    return spawn_windows_client(revision, policy, port, seed, **options)
 
 
 def launch_priority_checkpoint(request, latest_revision, checkpoints, ledger, port, *, host, rollout=None):
@@ -2038,26 +2043,30 @@ def main():
             print("Pool supervisor disabled in pool-config.json.")
             return
 
+        java_dragon_lane = cfg.get("java_dragon_lane", False)
+        if type(java_dragon_lane) is not bool:
+            raise ValueError("java_dragon_lane must be a boolean")
         dispatch_paused = (BEAST_DIR / "paused").exists()
         ledger = load_ledger()
         mac = observe_host(inspect_and_reap_mac, cfg)
         win = observe_host(inspect_and_reap_windows, cfg)
         win_checkpoints = win.get("checkpoints") or []
         mac_checkpoints = mac.get("checkpoints") or []
-        harvest_mac_rewind_memory(ledger, mac.get("latest_revision") or "")
-        harvest_windows_rewind_memory(ledger, win.get("completed_promotions") or [])
         synced = []
-        if "inspection_error" not in win and "inspection_error" not in mac:
-            with suppress(OSError, ValueError, subprocess.SubprocessError):
-                synced = sync_frontier_across_machines(win_checkpoints, mac_checkpoints)
+        if not java_dragon_lane:
+            harvest_mac_rewind_memory(ledger, mac.get("latest_revision") or "")
+            harvest_windows_rewind_memory(ledger, win.get("completed_promotions") or [])
+            if "inspection_error" not in win and "inspection_error" not in mac:
+                with suppress(OSError, ValueError, subprocess.SubprocessError):
+                    synced = sync_frontier_across_machines(win_checkpoints, mac_checkpoints)
 
         launched = []
-        max_promos = int(cfg.get("max_promotions_per_checkpoint", 8))
-        excluded_promotions = set(cfg.get("excluded_promotion_keys", []))
+        max_promos = 0 if java_dragon_lane else int(cfg.get("max_promotions_per_checkpoint", 8))
+        excluded_promotions = set() if java_dragon_lane else set(cfg.get("excluded_promotion_keys", []))
 
         # 1. Windows worker pool ramp & frontier ratcheting
         win_target = int(cfg.get("windows_target_active", 7))
-        win_ratchet_target = int(cfg.get("ratchet_slots", 5))
+        win_ratchet_target = 0 if java_dragon_lane else int(cfg.get("ratchet_slots", 5))
         win_bench_reserved = benchmark_slots(cfg, "windows")
         win_max_starting = int(cfg.get("windows_max_starting", 2))
         win_max_per_tick = int(cfg.get("windows_max_launches_per_tick", 2))
@@ -2072,12 +2081,13 @@ def main():
             win_in_flight += win.get("pool_held_count", 0)
         win_ratchet_live = int(win.get("ratchet_live", 0))
         win_frontier_live = int(win.get("frontier_live", 0))
-        win_frontier_target = int(cfg.get("frontier_slots", max(1, win_ratchet_target - 2)))
+        win_frontier_target = 0 if java_dragon_lane else int(cfg.get("frontier_slots", max(1, win_ratchet_target - 2)))
         win_rev = win.get("latest_revision") or ""
         mac_rev = mac.get("latest_revision") or ""
-        mac_fleet, windows_fleet = fleet_campaign_defaults(cfg, mac_rev, win_rev)
-        mac_rev = mac_fleet.get("revision", mac_rev)
-        win_rev = windows_fleet.get("revision", win_rev)
+        mac_fleet, windows_fleet = fleet_campaign_defaults(cfg, mac_rev, win_rev, exploration_only=java_dragon_lane)
+        # Only the explicit production pins may feed exploration in the dragon lane.
+        mac_rev = mac_fleet.get("revision", "" if java_dragon_lane else mac_rev)
+        win_rev = windows_fleet.get("revision", "" if java_dragon_lane else win_rev)
         gate_errors = {}
         if not dispatch_paused:
             for host, revision in (("mac", mac_rev), ("windows", win_rev)):
@@ -2118,7 +2128,8 @@ def main():
 
         if (
             not dispatch_paused
-            and win_rev
+            and "inspection_error" not in win
+            and (win_rev or java_dragon_lane and (managed or side_plan or cfg.get("windows_native_feeding_once")))
             and win_available >= win_min_free
             and win["commit_headroom_gib"] >= win_min_commit
             and win_admission_starting < win_max_starting
@@ -2147,7 +2158,7 @@ def main():
                         feeding_snapshot=digest, managed_feeding=True, side_quests=side_plan,
                     ))
                 slots = min(slots, len(launched) + max(0, main_target - main_live))
-            if len(launched) < slots:
+            if not java_dragon_lane and len(launched) < slots:
                 fleet = launch_windows_fleet_canary(cfg.get("windows_fleet_canary"), ledger,
                                                      next_port + len(launched), win_checkpoints)
                 if fleet:
@@ -2157,23 +2168,23 @@ def main():
             priority = launch_priority_checkpoint(
                 cfg.get("windows_priority_checkpoint_once"), win_rev, win_checkpoints, ledger,
                 next_port + len(launched), host="windows", rollout=windows_fleet,
-            ) if len(launched) < slots else None
+            ) if not java_dragon_lane and len(launched) < slots else None
             if priority:
                 launched.append(priority)
                 win_ratchet_live += 1
                 if MILESTONE_RANKS.get(priority["milestone"], 0) >= FRONTIER_MIN_RANK:
                     win_frontier_live += 1
 
-            if len(launched) < slots:
+            if not java_dragon_lane and len(launched) < slots:
                 selected_seed = launch_priority_windows_seed(
                     cfg.get("windows_priority_seed_once"), win_rev, ledger, next_port + len(launched), windows_fleet,
                 )
                 if selected_seed:
                     launched.append(selected_seed)
 
-            for idx in range(len(launched), slots):
+            for idx in range(len(launched), slots if win_rev else len(launched)):
                 port = next_port + idx
-                want_ratchet = (win_ratchet_live < win_ratchet_target) and bool(win_checkpoints)
+                want_ratchet = win_ratchet_live < win_ratchet_target and bool(win_checkpoints)
                 promoted_cp = None
                 attempt_offset = 0
                 if want_ratchet:
@@ -2209,7 +2220,7 @@ def main():
         # 2. Mac worker pool ramp & frontier ratcheting
         mac_target = cfg.get("mac_target_active", 2)
         mac_target = int(mac_target) if mac_target is not None else None
-        mac_ratchet_target = int(cfg.get("mac_ratchet_slots", 2))
+        mac_ratchet_target = 0 if java_dragon_lane else int(cfg.get("mac_ratchet_slots", 2))
         mac_max_starting = int(cfg.get("mac_max_starting", 2))
         mac_max_per_tick = int(cfg.get("mac_max_launches_per_tick", 2))
         mac_min_avail = float(cfg.get("mac_min_avail_gib", 5.5))
@@ -2220,9 +2231,10 @@ def main():
             mac_in_flight += mac.get("pool_held_count", 0)
         mac_ratchet_live = int(mac.get("ratchet_live", 0))
         mac_frontier_live = int(mac.get("frontier_live", 0))
-        mac_frontier_target = int(cfg.get("mac_frontier_slots", max(1, mac_ratchet_target - 1)))
+        mac_frontier_target = 0 if java_dragon_lane else int(cfg.get("mac_frontier_slots", max(1, mac_ratchet_target - 1)))
         mac_memory_slots = 0
-        if not dispatch_paused and mac_rev and mac["memory_pressure"] <= 1:
+        if (not dispatch_paused and "inspection_error" not in mac and (mac_rev or java_dragon_lane)
+                and mac["memory_pressure"] <= 1):
             # A starting JVM has not yet claimed its full memory allowance.
             mac_memory_slots = max(0, int((mac["avail_gib"] - mac_min_avail) // 2.5) - mac_starting)
         # An active benchmark JVM is already reflected in observed memory
@@ -2243,12 +2255,14 @@ def main():
         if slots > 0:
             next_port = int(mac["next_port"])
 
-            priority = launch_campaign_comparison(cfg.get("mac_campaign_comparison"), ledger, next_port)
-            if not priority and "mac" not in gate_errors:
-                priority = launch_priority_checkpoint(
-                    cfg.get("mac_priority_checkpoint_once"), mac_rev, mac_checkpoints, ledger, next_port,
-                    host="mac", rollout=mac_fleet,
-                )
+            priority = None
+            if not java_dragon_lane:
+                priority = launch_campaign_comparison(cfg.get("mac_campaign_comparison"), ledger, next_port)
+                if not priority and "mac" not in gate_errors:
+                    priority = launch_priority_checkpoint(
+                        cfg.get("mac_priority_checkpoint_once"), mac_rev, mac_checkpoints, ledger, next_port,
+                        host="mac", rollout=mac_fleet,
+                    )
             if priority:
                 launched.append(priority)
                 mac_ratchet_live += 1
@@ -2275,10 +2289,14 @@ def main():
                         continue
                 if "mac" in gate_errors:
                     break
+                if not mac_rev:
+                    continue
                 promoted_cp = None
                 attempt_offset = 0
-                for tier in mac_promotion_tiers(mac_ratchet_live, mac_frontier_live,
-                                                mac_ratchet_target, mac_frontier_target):
+                tiers = () if java_dragon_lane else mac_promotion_tiers(
+                    mac_ratchet_live, mac_frontier_live, mac_ratchet_target, mac_frontier_target,
+                )
+                for tier in tiers:
                     promoted_cp, attempt_offset = select_frontier_checkpoint(
                         mac_checkpoints, ledger, max_promos, mac_rev,
                         excluded_keys=excluded_promotions, tier=tier,
@@ -2319,13 +2337,16 @@ def main():
             "at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "dispatch_paused": dispatch_paused,
             "campaign_gate_errors": gate_errors,
-            "campaign_default": {"mac": "fleet-hybrid" if mac_fleet else "rules",
-                                 "windows": "fleet-hybrid" if windows_fleet else "rules"},
+            "campaign_default": {
+                name: pin.get("policy", "fleet-hybrid") if pin else "rules"
+                for name, pin in (("mac", mac_fleet), ("windows", windows_fleet))
+            },
             "mac": {k: v for k, v in mac.items() if k != "checkpoints"},
             "windows": {k: v for k, v in win.items() if k not in {"checkpoints", "completed_promotions"}},
             "synced_frontiers": synced,
-            "retired_terrain_count": sum(len(workers) >= TERRAIN_STALL_LIMIT
-                                         for workers in (ledger.get("terrain_stalls") or {}).values()),
+            "retired_terrain_count": 0 if java_dragon_lane else sum(
+                len(workers) >= TERRAIN_STALL_LIMIT for workers in (ledger.get("terrain_stalls") or {}).values()
+            ),
             "checkpoint_pool_size": len(win_checkpoints) + len(mac_checkpoints),
             "frontier_checkpoint": top_ms,
             "launched": launched,
@@ -2333,6 +2354,12 @@ def main():
             "mac_side_trip": ledger.get("mac_side_trip"),
             "last_mac_side_trip": ledger.get("last_mac_side_trip"),
         }
+        if java_dragon_lane:
+            summary["java_dragon_lane"] = {
+                "exploration_revision": {"mac": mac_rev or None, "windows": win_rev or None},
+                "reserved_before_exploration": {"mac": mac_bench_idle, "windows": windows_bench_idle},
+                "search_steering": "frozen",
+            }
         if side_plan:
             mac_managed = mac_in_flight - mac.get("external_active_count", 0)
             summary["side_quest_allocation"] = {
