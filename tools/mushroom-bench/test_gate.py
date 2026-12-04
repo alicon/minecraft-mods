@@ -1,5 +1,13 @@
+from argparse import Namespace
+from contextlib import redirect_stdout
+import io
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
+from bench import evaluate_gate
+from fixtures import read_json
 from gate import compare_gate
 from results import fisher_exact
 
@@ -57,3 +65,26 @@ class GateTests(unittest.TestCase):
         wrong['segments']['S4-blaze']['runs'][0]['fixture_sha256'] = 'f' * 64
         with self.assertRaisesRegex(ValueError, 'different or repeated fixtures'):
             self.evaluate(base, wrong)
+
+    def test_clean_cached_results_cannot_authorize_unmeasured_segments(self):
+        base, candidate = 'a' * 40, 'b' * 40
+        selected = {'S4-blaze': {}, 'S5-eyes': {}}
+        args = Namespace(host='mac', tick_rate=20, issue=None, override=None,
+                         claims=[], change_kind='fix', slot_wait=1)
+        cached = [(attempt(10), ['base-S4']), (attempt(10), ['candidate-S4'])]
+        before, after = attempt(10), attempt(0)
+        for data, name in ((before, 'base-S5'), (after, 'candidate-S5')):
+            data['segments']['S5-eyes'] = data['segments'].pop('S4-blaze')
+            data['run_id'] = name
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / f'{candidate}.json'
+            with patch('bench.production_pin', return_value=base), \
+                    patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
+                    patch('bench.cached_gate_results', side_effect=cached), \
+                    patch('bench.run', side_effect=[before, after]) as run, redirect_stdout(io.StringIO()):
+                self.assertEqual(evaluate_gate(args, root, selected, candidate, base, path), 1)
+            self.assertEqual([call.args[0].segments for call in run.call_args_list], [['S5-eyes'], ['S5-eyes']])
+            receipt = read_json(path)
+            self.assertEqual(receipt['regressions'], ['S5-eyes'])
+            self.assertEqual(receipt['measured_scope'], list(selected))

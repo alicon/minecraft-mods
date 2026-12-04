@@ -395,28 +395,44 @@ def production_pin(qa_home, host):
     return git('rev-parse', '--verify', selected + '^{commit}')
 
 
-def cached_gate_result(qa_home, revision, args, definitions, selected):
-    path = qa_home / 'bench/results' / f'{revision}.json'
-    if not path.is_file():
-        return None
-    result = read_json(path)
+def cached_gate_results(qa_home, revision, args, definitions, selected):
+    root = qa_home / 'bench/results'
+    paths = [root / f'{revision}.json', *sorted((root / revision).glob('*.json'), reverse=True)]
     bridge = max((qa_home / 'mac-runtime').glob('mc-agent-mcp-*.jar'),
                  key=lambda p: p.stat().st_mtime_ns, default=None)
-    if (result.get('revision') != revision or not result.get('finished_at')
-            or result.get('tick_rate') != args.tick_rate or result.get('hosts') != [args.host]
-            or result.get('suite_sha256') != sha256(DEFINITIONS)
-            or bridge is None or result.get('bridge_sha256') != sha256(bridge)
-            or result.get('chat_debug', False) or result.get('hud_debug', False)):
-        return None
-    for name in selected:
-        fixture_cases = cases(qa_home / 'bench/fixtures', definitions[name], K)
-        expected = sorted((key, seed, definitions[name]['start']['origin'],
-                           read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None)
-                          for key, seed, fixture in fixture_cases)
-        section = result.get('segments', {}).get(name, {})
-        if section.get('invalid') or not expected or trial_roster(section.get('runs', [])) != expected:
-            return None
-    return result
+    sections, attempts = {}, []
+    combined = {'segments': sections}
+    if bridge is None:
+        return combined, attempts
+    identity = {'revision': revision, 'tick_rate': args.tick_rate, 'hosts': [args.host],
+                'suite_sha256': sha256(DEFINITIONS), 'bridge_sha256': sha256(bridge)}
+    expected = {}
+    for path in paths:
+        if not path.is_file():
+            continue
+        result = read_json(path)
+        if (not result.get('finished_at') or any(result.get(key) != value for key, value in identity.items())
+                or result.get('chat_debug', False) or result.get('hud_debug', False)):
+            continue
+        accepted = False
+        for name in selected:
+            section = result['segments'].get(name)
+            if name in sections or not section or section.get('invalid'):
+                continue
+            if name not in expected:
+                fixture_cases = cases(qa_home / 'bench/fixtures', definitions[name], K)
+                expected[name] = sorted((key, seed, definitions[name]['start']['origin'],
+                                         read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None)
+                                        for key, seed, fixture in fixture_cases)
+            if expected[name] and trial_roster(section.get('runs', [])) == expected[name]:
+                sections[name] = section
+                accepted = True
+        if accepted:
+            combined = {**result, 'segments': sections}
+            attempts.append(result['run_id'])
+        if len(sections) == len(selected):
+            break
+    return combined, attempts
 
 
 def run_gate(args, qa_home, definitions):
@@ -472,18 +488,29 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     else:
         results = []
         for revision in (base, candidate):
-            cached = cached_gate_result(qa_home, revision, args, definitions, selected)
-            if cached:
-                attempts[revision].append(cached['run_id'])
-            results.append(cached or measure(revision, None))
-        decision = compare_gate(*results, selected, args.claims, change_kind=args.change_kind)
-        if decision['invalid_segments']:
-            for revision, result in zip((base, candidate), results):
-                invalid = [name for name in decision['invalid_segments'] if result['segments'][name]['invalid']]
-                if invalid:
-                    retried = measure(revision, invalid)
-                    result['segments'].update(retried['segments'])
+            cached, run_ids = cached_gate_results(qa_home, revision, args, definitions, selected)
+            attempts[revision].extend(run_ids)
+            results.append(cached)
+        matched = [name for name in selected if all(name in result['segments'] for result in results)]
+        early = compare_gate(*results, matched) if matched else None
+        if early and early['regressions']:
+            # A measured regression is enough to reject. Only a complete
+            # comparison can grant permission to promote.
+            decision = early
+        else:
+            for index, (revision, result) in enumerate(zip((base, candidate), results)):
+                missing = [name for name in selected if name not in result['segments']]
+                if missing:
+                    fresh = measure(revision, None if missing == list(definitions) else missing)
+                    results[index] = {**fresh, 'segments': {**result['segments'], **fresh['segments']}}
             decision = compare_gate(*results, selected, args.claims, change_kind=args.change_kind)
+            if decision['invalid_segments']:
+                for revision, result in zip((base, candidate), results):
+                    invalid = [name for name in decision['invalid_segments'] if result['segments'][name]['invalid']]
+                    if invalid:
+                        retried = measure(revision, invalid)
+                        result['segments'].update(retried['segments'])
+                decision = compare_gate(*results, selected, args.claims, change_kind=args.change_kind)
     if base != production_pin(qa_home, args.host):
         raise ValueError('The Java production pin changed during the evaluation')
     table = gate_table(decision)
@@ -491,7 +518,12 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     if args.issue is not None and not (args.issue == 191 and args.override is not None):
         metadata['issue_comment'] = post_gate_comment(
             args.issue, f'Benchmark `{candidate}` against `{base}` on {args.host} at {args.tick_rate} TPS.\n\n{table}')
-    write_json(path, {**metadata, **decision, 'attempts': attempts})
+    receipt = {**metadata, **decision, 'measured_scope': list(decision['segments']), 'attempts': attempts}
+    if decision['verdict'] == 'PASS':
+        subprocess.run([sys.executable, str(Path(__file__).with_name('kb.py')), '--qa-home', str(qa_home),
+                        'record-gate-permission', '--gate-file', str(path)],
+                       input=json.dumps(receipt), text=True, check=True, timeout=18)
+    write_json(path, receipt)
     return int(decision['verdict'] != 'PASS')
 
 
