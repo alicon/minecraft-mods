@@ -189,6 +189,10 @@ Use `freeze-replay --source-run RUN_ID` with either of those options to freeze
 an alternate from an exact recorded run in the same category. Pass the printed
 path to `replay --fixture PATH`. The category keeps its registered fixture.
 
+Fixtures from a Baritone run record the native JAR digest. Give the Mac
+replay that same artifact with `--baritone-jar PATH`. The replay checks the
+native attestation again before crediting a reproduction.
+
 The replay uses the normal Java admission limits and writes under
 `knowledge/replays`. Once the pinned client verifies the restore, a matching
 terminal category is a reproduction. A wall-clock stop, an unverified

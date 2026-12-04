@@ -334,6 +334,7 @@ def main():
     replay.add_argument('--fixture', type=Path, help='use the path of an alternate frozen replay fixture')
     replay.add_argument('--revision', required=True)
     replay.add_argument('--host', choices=('mac', 'windows'), default='mac')
+    replay.add_argument('--baritone-jar', type=Path, help='pinned Baritone Fabric JAR for the Mac replay')
     replay.add_argument('--max-ticks', type=int, default=6000, help='size the replay wall-clock budget')
     replay.add_argument('--slot-wait', type=int, default=900, help='seconds to wait for normal admission')
     hypo = commands.add_parser('hypo', help='manage tracked hypotheses').add_subparsers(dest='action', required=True)
@@ -385,7 +386,7 @@ def main():
                 print(fixture)
             else:
                 result = run_replay(fixture, args.category, qa_home, args.revision,
-                                    args.host, args.max_ticks, args.slot_wait)
+                                    args.host, args.max_ticks, args.slot_wait, baritone_jar=args.baritone_jar)
                 print(json.dumps(result, indent=2))
                 return int(result['reproduced'] is None)
         elif args.command == 'hypo':

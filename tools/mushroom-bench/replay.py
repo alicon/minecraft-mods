@@ -18,6 +18,7 @@ SEGMENT = 'category-replay'
 SEED_MODES = {'fresh-seed': 'fresh', 'staged-seed': 'staged'}
 NATIVE_READY = re.compile(r'Expedition Survival ready: seed=(-?\d+) world=.* owner=([\da-f-]{36})\s*$', re.MULTILINE)
 SIDE_TRIP_ORIGIN = re.compile(r'Expedition side trip origin: ((?:village|wilderness) [^\r\n]+)\r?$', re.MULTILINE)
+BARITONE_SOURCE = re.compile(r'Baritone \S+ SHA-256 ([a-f0-9]{64})')
 
 
 def matches_archive(raw_source, manifest, world, report):
@@ -105,6 +106,16 @@ def side_trip_origin(game):
     return next(iter(origins), None)
 
 
+def native_baritone_digest(report):
+    lines = [line for line in read_log(report, 'source-build.txt').splitlines() if line.startswith('Baritone ')]
+    if not lines:
+        return None
+    match = BARITONE_SOURCE.fullmatch(lines[0])
+    if len(lines) != 1 or match is None:
+        raise ValueError(f'Invalid Baritone source attestation in {report}')
+    return match[1]
+
+
 def seed_start(report):
     launch = dict(line.split('=', 1) for line in read_log(report, 'campaign-launch').splitlines() if '=' in line)
     stage, mode = launch.get('stage'), launch.get('mode')
@@ -163,6 +174,9 @@ def freeze_replay(root, category, sources, *, checkpoint_path=None, use_seed=Fal
         with tempfile.TemporaryDirectory(prefix='.freeze-', dir=root) as work:
             pending = Path(work) / 'fixture'
             evidence = {'category': category, 'source_report': str(report), 'source_run': run_id}
+            digest = native_baritone_digest(report)
+            if digest is not None:
+                evidence['baritone_sha256'] = digest
             if seed is not None:
                 write_json(pending / 'fixture.json', {**evidence, **seed, 'created_at': now()})
             else:
@@ -188,11 +202,19 @@ def reproduction(fixture, category, result):
     row = trials[0]
     report = Path(row['report'])
     metadata = replay_metadata(fixture)
-    actual_revision = read_log(report, 'source-build.txt').strip().split(',', 1)[0]
+    source = read_log(report, 'source-build.txt').strip().splitlines()
+    actual_revision = source[0].split(',', 1)[0] if source else ''
     game = read_log(report, 'game.log')
     ready = NATIVE_READY.search(game)
+    baritone_digest = result.get('baritone_sha256')
+    recorded_digest = metadata.get('baritone_sha256')
+    try:
+        verified_artifact = (native_baritone_digest(report) == baritone_digest
+                             and (recorded_digest is None or recorded_digest == baritone_digest))
+    except ValueError:
+        verified_artifact = False
     verified = (row.get('seed') == metadata['seed'] and actual_revision == f'Revision {result["revision"]}'
-                and ready is not None and int(ready[1]) == metadata['seed'])
+                and verified_artifact and ready is not None and int(ready[1]) == metadata['seed'])
     mode = SEED_MODES.get(metadata['start'])
     restored = None
     if mode:
@@ -228,19 +250,23 @@ def reproduction(fixture, category, result):
     return {'category': category, 'reproduced': reproduced, 'native_start_verified': verified,
             'native_restore_verified': restored, 'start': metadata['start'],
             'side_trip_origin': metadata.get('side_trip_origin'),
+            'baritone_sha256': baritone_digest, 'recorded_baritone_sha256': recorded_digest,
             'observed_category': observed, 'category_evidence': evidence,
             'outcome': row['outcome'], 'revision': result['revision'],
             'fixture': str(fixture), 'report': str(report), 'run_id': result['run_id']}
 
 
-def run_replay(fixture, category, qa_home, revision, host, max_ticks, slot_wait):
-    from bench import run
+def run_replay(fixture, category, qa_home, revision, host, max_ticks, slot_wait, *, baritone_jar=None):
+    from bench import pathfinder_profile, run
 
     if max_ticks <= 0:
         raise ValueError('--max-ticks must be positive')
     data = replay_metadata(fixture)
     if data['category'] != category or data['stage'] not in STAGES | {'feeding'}:
         raise ValueError(f'The frozen replay fixture does not identify {category}')
+    baritone_jar, digest = pathfinder_profile(baritone_jar, host)
+    if data.get('baritone_sha256') and data['baritone_sha256'] != digest:
+        raise ValueError(f'Use --baritone-jar with the recorded Baritone artifact {data["baritone_sha256"]}')
     seed = data['seed']
     from_seed = data['start'] in SEED_MODES
     definition = {SEGMENT: {'id': SEGMENT, 'stage': data['stage'], 'max_ticks': max_ticks,
@@ -252,8 +278,11 @@ def run_replay(fixture, category, qa_home, revision, host, max_ticks, slot_wait)
             environment.update(MUSHROOM_EXPEDITION_SIDE_TRIP='1', MUSHROOM_EXPEDITION_SIDE_TRIP_ORIGIN='village')
         definition[SEGMENT]['environment'] = environment
     args = Namespace(revision=revision, host=host, segments=[SEGMENT], k=1, tick_rate=20,
-                     baseline=False, slot_wait=slot_wait, resume=[], reattach=[], reattach_mac=[])
+                     baseline=False, slot_wait=slot_wait, resume=[], reattach=[], reattach_mac=[],
+                     baritone_jar=baritone_jar)
     result = run(args, qa_home, definition, replay_case=(f'seed-{seed}', seed, None if from_seed else fixture))
+    if result.get('baritone_sha256') != digest:
+        raise ValueError('The benchmark did not record the requested Baritone condition')
     summary = reproduction(fixture, category, result)
     path = qa_home / 'knowledge/replays/results' / result['revision'] / f'{result["run_id"]}-reproduction.json'
     write_json(path, summary)

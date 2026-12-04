@@ -1,4 +1,5 @@
 import gzip
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -177,3 +178,44 @@ class CategoryReplayTests(unittest.TestCase):
         (archived / 'game.log').write_text(header)
         with self.assertRaisesRegex(ValueError, 'source game log'):
             reproduction(legacy, self.category, result)
+
+    def test_baritone_seed_replay_requires_the_recorded_artifact_and_native_attestation(self):
+        report = self.root / 'baritone-report'
+        world = report / 'saved-world'
+        world.mkdir(parents=True)
+        jar = self.root / 'baritone.jar'
+        jar.write_bytes(b'fixture artifact')
+        digest = hashlib.sha256(jar.read_bytes()).hexdigest()
+        owner = '12345678-0000-0000-0000-000000000001'
+        (report / 'game.log').write_text(f'Expedition Survival ready: seed=-11 world=Survival owner={owner}\n')
+        source_build = report / 'source-build.txt'
+        source_build.write_text(f'Revision {self.revision}\nBaritone 1.17.0 SHA-256 {digest}\n')
+        (report / 'campaign-launch').write_text('mode=fresh\nstage=adoption\n')
+        (report / 'playtest.log').write_text('Stage adoption, policy rules.\n')
+        name = b'minecraft:respawn_radius'
+        tag = b'\x03' + len(name).to_bytes(2, 'big') + name
+        (world / 'level.dat').write_bytes(gzip.compress(tag + b'\x00\x00\x00\x00'))
+        row = Run('baritone', self.revision, 'adoption', None, 'bench', 'fail-bot', self.category,
+                  str(report), 20, '2026-12-04T00:00:01+00:00', self.category)
+        ingest(self.database, [('mac', row)])
+        fixture = category_replay(self.database, self.category, use_seed=True)
+        self.assertEqual(read_json(fixture / 'fixture.json')['baritone_sha256'], digest)
+
+        trial = {'report': str(report), 'seed': -11, 'outcome': 'fail-bot', 'category': self.category}
+        result = {'revision': self.revision, 'run_id': 'probe', 'baritone_sha256': digest,
+                  'segments': {SEGMENT: {'runs': [trial]}}}
+        other_jar = self.root / 'other-baritone.jar'
+        other_jar.write_bytes(b'different artifact')
+        with patch('bench.run', return_value=result) as run:
+            for supplied in (None, other_jar):
+                with self.assertRaisesRegex(ValueError, 'recorded Baritone artifact'):
+                    run_replay(fixture, self.category, self.root, self.revision, 'mac', 6000, 2, baritone_jar=supplied)
+            run.assert_not_called()
+            receipt = run_replay(fixture, self.category, self.root, self.revision, 'mac', 6000, 2, baritone_jar=jar)
+        self.assertTrue(receipt['reproduced'])
+        self.assertEqual(receipt['baritone_sha256'], digest)
+        self.assertEqual(run.call_args.args[0].baritone_jar, jar.resolve())
+        source_build.write_text(f'Revision {self.revision}\n')
+        self.assertIsNone(reproduction(fixture, self.category, result)['reproduced'])
+        source_build.write_text(f'Revision {self.revision}\nBaritone 1.17.0 SHA-256 {"d" * 64}\n')
+        self.assertIsNone(reproduction(fixture, self.category, result)['reproduced'])
