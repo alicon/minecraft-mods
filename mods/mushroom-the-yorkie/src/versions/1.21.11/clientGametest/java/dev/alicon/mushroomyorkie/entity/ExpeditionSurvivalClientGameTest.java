@@ -181,6 +181,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 							recovery.campaign() != null ? recovery.campaign().get("phase").getAsString()
 								: recovery.provision() == null ? "iron" : "provision", recovery.dog(), ownerId);
 				}
+				ExpeditionTickRate.apply(server, status);
 				if ("defense".equals(stage)) {
 					ExpeditionCompanionClientScenario.run(context, server, ownerId, status);
 					return;

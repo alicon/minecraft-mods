@@ -82,6 +82,7 @@ final class ExpeditionClientLifecycle {
 				}
 			});
 			recovery.verifyAndWriteCheckpoint(context, world, ownerId, status);
+			ExpeditionTickRate.apply(server, status);
 			var pilot = survivalPilot ? ExpeditionSurvivalPilotFixture.prepare(server, ownerId, status.getParent()) : null;
 			var probe = controlsProbe ? ExpeditionControlsClientProbe.prepare(server, ownerId, status.getParent()) : null;
 			Files.writeString(status.resolveSibling("assisted-client.pid"), Long.toString(ProcessHandle.current().pid()));
