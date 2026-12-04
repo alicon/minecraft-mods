@@ -16,7 +16,6 @@ import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.client.gui.screens.WinScreen;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
 import net.minecraft.world.Difficulty;
@@ -91,16 +90,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		var originalDragon = new AtomicReference<UUID>();
 		var companionDeath = new AtomicReference<String>();
 		var fallenCompanion = new AtomicReference<UUID>();
-		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damage, blocked) -> {
-			if (damage > 0 && !blocked && entity instanceof MushroomYorkieEntity dog
-					&& dog.getUUID().equals(originalDog.get()) && dog.level() instanceof ServerLevel level) {
-				var attacker = source.getEntity();
-				System.out.printf("Expedition companion hurt: dog=%s source=%s amount=%.2f health=%.2f dimension=%s pos=%s attacker=%s tick=%d%n",
-						dog.getUUID(), source.getMsgId(), damage, dog.getHealth(), level.dimension().identifier(), dog.blockPosition(),
-						attacker == null ? "none" : attacker.getType().builtInRegistryHolder().key().identifier(),
-						level.getServer().overworld().getGameTime());
-			}
-		});
+		MushroomInvariantMonitor.logExpeditionDamage(originalDog::get);
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
 			if (entity instanceof MushroomYorkieEntity dog && dog.getUUID().equals(originalDog.get())) {
 				companionDeath.set(source.getLocalizedDeathMessage(dog).getString());
