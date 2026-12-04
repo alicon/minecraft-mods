@@ -147,3 +147,19 @@ python3 tools/mushroom-bench/kb.py hypo list --status open
 
 Adding the same claim returns the existing hypothesis. Use `update` to record
 new evidence or change its status. A shelved hypothesis needs a reason.
+
+Importing a failed run registers its category's first usable archived restore.
+The registry requires a matching closed world and native restore manifest. A
+failure save without its manifest can still supply evidence alongside an
+earlier checkpoint from the same run. The fixture records which start it used.
+
+```sh
+python3 tools/mushroom-bench/kb.py freeze-replay 'Exact category from kb.py categories'
+python3 tools/mushroom-bench/kb.py replay 'Exact category from kb.py categories' --revision FULL_SHA --host mac
+```
+
+The replay uses the normal Java admission limits and writes under
+`knowledge/replays`. Once the pinned client verifies the restore, a matching
+terminal category is a reproduction. A wall-clock stop, an unverified
+restore, or a harness error that prevents observing the category is
+inconclusive. The attempt stays outside the fixed scoreboard.

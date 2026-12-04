@@ -1,0 +1,80 @@
+from pathlib import Path
+import tempfile
+import unittest
+
+from fixtures import prepare_restore, read_json, tar_digest, write_json
+from history import Run
+from kb import benchmark_runs, category_replay, ingest
+from replay import SEGMENT, reproduction
+
+
+class CategoryReplayTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.database = self.root / 'knowledge.sqlite3'
+        self.category = 'Error: Could not find a dry landing'
+        self.revision = 'a' * 40
+
+    def archive(self, name, stamp, *, locked=False, relocated=False):
+        report = self.root / name
+        checkpoint = report / 'campaign-checkpoint-1'
+        world = checkpoint / 'world'
+        (world / 'region').mkdir(parents=True)
+        (world / 'level.dat').write_text(name)
+        (world / 'region/r.0.0.mca').write_text('region')
+        if locked:
+            (world / 'session.lock').touch()
+        owner = '12345678-0000-0000-0000-000000000001'
+        dog = '12345678-0000-0000-0000-000000000002'
+        source = f'C:\\QA\\{name}\\{checkpoint.name}\\world' if relocated else str(world)
+        write_json(checkpoint / 'restore.json', {'source': source, 'seed': -11, 'owner': owner, 'dog': dog,
+                   'inventory': {'slots': []}, 'campaign': {'stage': 'expedition', 'phase': 'iron', 'dog': dog}})
+        row = Run(name, self.revision, 'expedition', None, 'pool', 'fail-bot', self.category, str(report),
+                  20, f'2026-12-04T00:00:0{stamp}+00:00', self.category)
+        ingest(self.database, [('mac', row)])
+        return world
+
+    def test_freezes_the_first_usable_checkpoint_and_copies_by_digest(self):
+        self.archive('locked', 1, locked=True)
+        source = self.archive('earliest-usable', 2, relocated=True)
+        self.archive('later', 3)
+        fixture = category_replay(self.database, self.category)
+        meta = read_json(fixture / 'fixture.json')
+        self.assertEqual(meta['source_run'], 'earliest-usable')
+        self.assertEqual(meta['start'], 'preceding-checkpoint')
+        self.assertEqual(meta['sha256_of_tar'], tar_digest(source))
+        self.assertEqual(fixture, category_replay(self.database, self.category))
+        scratch = self.root / 'restore-copy'
+        scratch.mkdir()
+        prepared = read_json(prepare_restore(fixture, scratch))
+        self.assertEqual(prepared['source'], str((scratch / 'fixture-world').resolve()))
+        self.assertEqual(tar_digest(scratch / 'fixture-world'), meta['sha256_of_tar'])
+
+    def test_category_match_requires_native_identity_and_complete_observation(self):
+        self.archive('source', 1)
+        fixture = category_replay(self.database, self.category)
+        report = self.root / 'new-report'
+        report.mkdir()
+        (report / 'source-build.txt').write_text(f'Revision {self.revision}\n')
+        (report / 'game.log').write_text('Expedition Survival ready: seed=-11 world=Copied Survival\n')
+        manifest = read_json(fixture / 'restore.json')
+        checkpoint = report / 'restored-checkpoint.json'
+        write_json(checkpoint, {'campaign': manifest['campaign']})
+        row = {'report': str(report), 'seed': -11, 'outcome': 'fail-bot', 'category': self.category,
+               'fixture_sha256': read_json(fixture / 'fixture.json')['sha256_of_tar']}
+        result = {'revision': self.revision, 'run_id': 'replay', 'scope': 'category-replay',
+                  'segments': {SEGMENT: {'runs': [row]}}}
+        self.assertIs(reproduction(fixture, self.category, result)['reproduced'], True)
+        row['category'] = 'Error: Player ran out of food'
+        self.assertIs(reproduction(fixture, self.category, result)['reproduced'], False)
+        row['outcome'] = 'timeout'
+        self.assertIsNone(reproduction(fixture, self.category, result)['reproduced'])
+        row.update(outcome='fail-bot', category=self.category)
+        write_json(checkpoint, {'campaign': {**manifest['campaign'], 'dog': 'different native dog'}})
+        self.assertIsNone(reproduction(fixture, self.category, result)['reproduced'])
+        path = self.root / 'replay.json'
+        write_json(path, result)
+        with self.assertRaisesRegex(ValueError, 'outside the frozen benchmark'):
+            list(benchmark_runs(path))
