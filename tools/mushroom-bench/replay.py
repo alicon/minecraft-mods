@@ -17,6 +17,7 @@ STAGES = {'adoption', 'stone', 'iron', 'nether', 'nether-powder', 'stronghold', 
 SEGMENT = 'category-replay'
 SEED_MODES = {'fresh-seed': 'fresh', 'staged-seed': 'staged'}
 NATIVE_READY = re.compile(r'Expedition Survival ready: seed=(-?\d+) world=.* owner=([\da-f-]{36})\s*$', re.MULTILINE)
+SIDE_TRIP_ORIGIN = re.compile(r'Expedition side trip origin: ((?:village|wilderness) [^\r\n]+)\r?$', re.MULTILINE)
 
 
 def matches_archive(raw_source, manifest, world, report):
@@ -97,6 +98,13 @@ def archived_spawn_radius(level):
     return int.from_bytes(data[start:start + 4], 'big', signed=True)
 
 
+def side_trip_origin(game):
+    origins = set(SIDE_TRIP_ORIGIN.findall(game))
+    if len(origins) > 1:
+        raise ValueError('The native game log records multiple side-trip starts')
+    return next(iter(origins), None)
+
+
 def seed_start(report):
     launch = dict(line.split('=', 1) for line in read_log(report, 'campaign-launch').splitlines() if '=' in line)
     stage, mode = launch.get('stage'), launch.get('mode')
@@ -106,7 +114,8 @@ def seed_start(report):
         return None
     if fresh and f'Stage {stage}, policy rules.' not in read_log(report, 'playtest.log'):
         return None
-    match = NATIVE_READY.search(read_log(report, 'game.log'))
+    game = read_log(report, 'game.log')
+    match = NATIVE_READY.search(game)
     source = read_log(report, 'source-build.txt').splitlines()
     revision = re.fullmatch(r'Revision ([a-f0-9]{40})', source[0]) if source else None
     level = report / 'saved-world/level.dat'
@@ -115,10 +124,26 @@ def seed_start(report):
     radius = archived_spawn_radius(level)
     if radius is None or radius < 0:
         return None
+    side_trip = side_trip_origin(game) if fresh else None
     return {'seed': int(match[1]), 'stage': stage, 'start': 'fresh-seed' if fresh else 'staged-seed',
-            'origin': 'natural' if fresh else 'assisted', 'spawn_radius': radius,
+            'origin': 'assisted' if staged or (side_trip and side_trip.startswith('village ')) else 'natural',
+            'side_trip_origin': side_trip, 'spawn_radius': radius,
             'source_revision': revision[1], 'source_level_sha256': sha256(level),
             'source_game_log_sha256': sha256(report / 'game.log')}
+
+
+def replay_metadata(fixture):
+    data = read_json(fixture / 'fixture.json')
+    if data['start'] == 'fresh-seed' and 'side_trip_origin' not in data:
+        # Old fixtures already pin the source log. Recover its start without
+        # rewriting the frozen directory or trusting a changed archive.
+        game = (Path(data['source_report']) / 'game.log').read_bytes()
+        if hashlib.sha256(game).hexdigest() != data['source_game_log_sha256']:
+            raise ValueError('The source game log no longer matches the frozen replay')
+        data['side_trip_origin'] = side_trip_origin(game.decode('utf-8', errors='replace'))
+        if data['side_trip_origin'] and data['side_trip_origin'].startswith('village '):
+            data['origin'] = 'assisted'
+    return data
 
 
 def freeze_replay(root, category, sources, *, checkpoint_path=None, use_seed=False):
@@ -162,7 +187,7 @@ def reproduction(fixture, category, result):
         raise ValueError('The replay did not return its single scheduled trial')
     row = trials[0]
     report = Path(row['report'])
-    metadata = read_json(fixture / 'fixture.json')
+    metadata = replay_metadata(fixture)
     actual_revision = read_log(report, 'source-build.txt').strip().split(',', 1)[0]
     game = read_log(report, 'game.log')
     ready = NATIVE_READY.search(game)
@@ -173,6 +198,7 @@ def reproduction(fixture, category, result):
     if mode:
         launch = read_log(report, 'campaign-launch').splitlines()
         verified = verified and f'mode={mode}' in launch and f'stage={metadata["stage"]}' in launch
+        verified = verified and side_trip_origin(game) == metadata.get('side_trip_origin')
     else:
         manifest = read_json(fixture / 'restore.json')
         try:
@@ -201,6 +227,7 @@ def reproduction(fixture, category, result):
         reproduced = matches
     return {'category': category, 'reproduced': reproduced, 'native_start_verified': verified,
             'native_restore_verified': restored, 'start': metadata['start'],
+            'side_trip_origin': metadata.get('side_trip_origin'),
             'observed_category': observed, 'category_evidence': evidence,
             'outcome': row['outcome'], 'revision': result['revision'],
             'fixture': str(fixture), 'report': str(report), 'run_id': result['run_id']}
@@ -211,7 +238,7 @@ def run_replay(fixture, category, qa_home, revision, host, max_ticks, slot_wait)
 
     if max_ticks <= 0:
         raise ValueError('--max-ticks must be positive')
-    data = read_json(fixture / 'fixture.json')
+    data = replay_metadata(fixture)
     if data['category'] != category or data['stage'] not in STAGES | {'feeding'}:
         raise ValueError(f'The frozen replay fixture does not identify {category}')
     seed = data['seed']
@@ -220,7 +247,10 @@ def run_replay(fixture, category, qa_home, revision, host, max_ticks, slot_wait)
                             'start': {'origin': data['origin']},
                             'pass': {'status': 'finished', 'log_markers': [], 'native_markers': []}}}
     if from_seed:
-        definition[SEGMENT]['environment'] = {'MUSHROOM_EXPEDITION_SPAWN_RADIUS': str(data['spawn_radius'])}
+        environment = {'MUSHROOM_EXPEDITION_SPAWN_RADIUS': str(data['spawn_radius'])}
+        if data.get('side_trip_origin'):
+            environment.update(MUSHROOM_EXPEDITION_SIDE_TRIP='1', MUSHROOM_EXPEDITION_SIDE_TRIP_ORIGIN='village')
+        definition[SEGMENT]['environment'] = environment
     args = Namespace(revision=revision, host=host, segments=[SEGMENT], k=1, tick_rate=20,
                      baseline=False, slot_wait=slot_wait, resume=[], reattach=[], reattach_mac=[])
     result = run(args, qa_home, definition, replay_case=(f'seed-{seed}', seed, None if from_seed else fixture))
