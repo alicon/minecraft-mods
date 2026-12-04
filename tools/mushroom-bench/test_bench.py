@@ -5,6 +5,7 @@ import unittest
 from bench import import_trials
 from fixtures import prepare_restore, read_json, sha256, tar_digest, write_json
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, wilson95
+from windows_worker import read_native_receipt
 
 
 PASS = {
@@ -164,3 +165,8 @@ class AttemptImportTests(unittest.TestCase):
             write_json(receipt_path, {**receipt, 'seed': '1'})
             results = import_trials([attempt], identity, roster, definitions)
             self.assertEqual(results['S0', 'seed-1']['host'], 'windows')
+
+    def test_receipt_transport_accepts_raw_json_and_rejects_serialization_metadata(self):
+        self.assertEqual(read_native_receipt('{"status":"ready"}'), {'status': 'ready'})
+        with self.assertRaisesRegex(ValueError, 'invalid receipt'):
+            read_native_receipt({'value': '{"status":"ready"}', 'PSPath': 'unexpected'})

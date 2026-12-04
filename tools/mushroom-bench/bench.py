@@ -4,6 +4,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import json
 from itertools import zip_longest
@@ -18,8 +19,8 @@ from threading import Event, Lock
 
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
 from results import classify, compare, headline, summarize
-from worker import REPO, admit_workers, launch_trial, snapshot, unpack
-from windows_worker import launch_windows_trial
+from worker import REPO, admit_workers, launch_trial, pool_lock, snapshot, unpack
+from windows_worker import collect_windows_trial, launch_windows_trial
 
 
 DEFAULT_QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
@@ -75,6 +76,33 @@ def import_trials(paths, expected, roster, definitions):
     return collected
 
 
+def reattach_requests(paths, bench, output, roster, definitions, collected):
+    requests = {}
+    for path in paths:
+        path = path.resolve()
+        if path.name != 'launch.json' or not path.is_relative_to(bench / 'runs' / output['revision']):
+            raise ValueError(f'Use a Windows launch receipt under this revision: {path}')
+        root = path.parent
+        name = root.parent.parent.name
+        request = read_json(path)
+        case = next((case for case in roster.get(name, ()) if case[0] == root.parent.name), None)
+        if case is None or (name, case[0]) in collected:
+            raise ValueError(f'Unexpected pending benchmark fixture: {root}')
+        fixture_id, seed, fixture = case
+        digest = read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None
+        if (not re.fullmatch(r'[a-f0-9]{24}', request.get('windows_job', ''))
+                or request.get('stage') != definitions[name]['stage']
+                or request.get('fixture') != fixture_id or request.get('seed') != str(seed)
+                or request.get('fixture_sha256') != digest
+                or any(request.get(key) != output[key] for key in ('revision', 'tick_rate', 'bridge_sha256', 'snapshot_sha256'))):
+            raise ValueError(f'Incompatible Windows launch receipt: {path}')
+        key = name, fixture_id
+        if key in requests:
+            raise ValueError(f'Both live tasks claim {name}/{fixture_id}')
+        requests[key] = (root, request, case)
+    return requests
+
+
 def run(args, qa_home, definitions):
     if args.slot_wait <= 0:
         raise ValueError('--slot-wait must be positive')
@@ -123,6 +151,9 @@ def run(args, qa_home, definitions):
         'git_status_short': status.splitlines(),
     }
     collected = import_trials(args.resume, output, roster, definitions)
+    reattach = reattach_requests(args.reattach, bench, output, roster, definitions, collected)
+    if reattach and 'windows' not in output['hosts']:
+        raise ValueError('Windows reattachment requires a Windows or mixed run')
     pending = []
     pending_lock = Lock()
     completed = Queue()
@@ -131,7 +162,7 @@ def run(args, qa_home, definitions):
     names = sorted(roster, key=lambda name: selected[name]['max_ticks'])
     for wave in zip_longest(*(roster[name] for name in names)):
         for name, case in zip(names, wave):
-            if case is not None and (name, case[0]) not in collected:
+            if case is not None and (name, case[0]) not in collected and (name, case[0]) not in reattach:
                 requires_mac = args.host == 'mixed' and name == 'S6-end-entry'
                 pending.append((name, case, run_id, requires_mac))
 
@@ -175,12 +206,19 @@ def run(args, qa_home, definitions):
                 else:
                     result = launch_trial(runtime, jar, revision, source, case_root, selected[name],
                                           case, slot, handle, args.tick_rate, stop)
-                if host == 'windows' and args.host == 'mixed' and not result['ready_receipt']:
-                    with pending_lock:
-                        pending.insert(0, (name, case, trial_id + '-mac-recovery', True))
-                    completed.put((name, {**result, 'unmeasured': True}))
-                else:
-                    completed.put((name, result))
+                finish_case(host, name, case, trial_id, result)
+
+    def finish_case(host, name, case, trial_id, result):
+        if host == 'windows' and args.host == 'mixed' and not result['ready_receipt']:
+            with pending_lock:
+                pending.insert(0, (name, case, trial_id + '-mac-recovery', True))
+            completed.put((name, {**result, 'unmeasured': True}))
+        else:
+            completed.put((name, result))
+
+    def recover(name, root, request, case):
+        item = collect_windows_trial(root, selected[name], case, request, stop)
+        finish_case('windows', name, case, run_id, item)
 
     def drain():
         while True:
@@ -205,6 +243,20 @@ def run(args, qa_home, definitions):
         try:
             with ThreadPoolExecutor() as executor:
                 try:
+                    if reattach:
+                        with pool_lock(pool):
+                            slots = read_json(pool / 'pool-config.json')['bench_slots']['windows']
+                            for (name, _), (root, request, case) in reattach.items():
+                                slot = request.get('slot')
+                                if type(slot) is not int or not 0 <= slot < slots:
+                                    raise ValueError(f'Windows task has no reserved slot: {root}')
+                                handle = (pool / f'bench-windows-{slot}.lock').open('a')
+                                try:
+                                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                                    jobs[executor.submit(recover, name, root, request, case)] = handle
+                                except BaseException:
+                                    handle.close()
+                                    raise
                     while len(collected) < planned and not stop.is_set():
                         drain()
                         for job in tuple(jobs):
@@ -278,6 +330,7 @@ def parse_args():
     execute.add_argument('--baseline', action='store_true')
     execute.add_argument('--host', choices=('mac', 'windows', 'mixed'), default='mac')
     execute.add_argument('--resume', action='append', default=[], type=Path, metavar='ATTEMPT_JSON')
+    execute.add_argument('--reattach', action='append', default=[], type=Path, metavar='WINDOWS_LAUNCH_JSON')
     report = cmds.add_parser('report')
     report.add_argument('before')
     report.add_argument('after')

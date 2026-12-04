@@ -109,8 +109,10 @@ Start-ScheduledTask -TaskName $taskName
 def inspect(job_id, slot):
     value = remote(f"""
 $job = Join-Path $bench 'jobs\\{job_id}'
-$result = Get-Content -Raw -LiteralPath (Join-Path $job 'exit.json') -ErrorAction SilentlyContinue
-$ready = Get-Content -Raw -LiteralPath (Join-Path $job 'ready.json') -ErrorAction SilentlyContinue
+$exitPath = Join-Path $job 'exit.json'
+$readyPath = Join-Path $job 'ready.json'
+$result = if ([IO.File]::Exists($exitPath)) {{ [IO.File]::ReadAllText($exitPath) }}
+$ready = if ([IO.File]::Exists($readyPath)) {{ [IO.File]::ReadAllText($readyPath) }}
 $task = Get-ScheduledTask -TaskName 'MushroomQA-Bench-{slot}' -ErrorAction SilentlyContinue
 [pscustomobject]@{{result=$result; ready=$ready; task=[string]$task.State;
     submitted=(Test-Path -LiteralPath (Join-Path $job "submitted"))}} | ConvertTo-Json -Compress
@@ -141,10 +143,6 @@ def launch_windows_trial(archive, digest, jar, bridge_digest, revision, root, se
     job_id = hashlib.sha256(str(root).encode()).hexdigest()[:24]
     dog = None
     fixture_digest = None
-    report = root
-    returncode = None
-    ready = False
-    timed_out = False
     request = {
         'revision': revision, 'stage': segment['stage'], 'fixture': fixture_id,
         'seed': str(seed), 'slot': slot, 'port': 28130 + slot, 'tick_rate': tick_rate,
@@ -169,7 +167,8 @@ def launch_windows_trial(archive, digest, jar, bridge_digest, revision, root, se
                 request['fixture_archive_sha256'] = sha256(tar_path)
                 request['fixture_archive'] = stage_file(tar_path, 'fixture', request['fixture_archive_sha256'])
         request.update(dog=dog, fixture_sha256=fixture_digest)
-        write_json(root / 'launch.json', {**request, 'windows_job': job_id})
+        request['windows_job'] = job_id
+        write_json(root / 'launch.json', request)
         try:
             submit(job_id, slot, request)
         except (OSError, subprocess.TimeoutExpired):
@@ -177,6 +176,32 @@ def launch_windows_trial(archive, digest, jar, bridge_digest, revision, root, se
             observed = inspect(job_id, slot)
             if not observed['ready'] and not observed['result'] and not observed.get('submitted'):
                 raise
+        return collect_windows_trial(root, segment, case, request, stop)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
+        write_setup_error(root, error)
+        return trial_result(root, root, segment, case, fixture_digest, None, False, False)
+
+
+def read_native_receipt(value):
+    if not isinstance(value, str):
+        raise ValueError('The Windows task returned an invalid receipt')
+    data = json.loads(value)
+    if not isinstance(data, dict):
+        raise ValueError('The Windows task returned an invalid receipt')
+    return data
+
+
+def collect_windows_trial(root, segment, case, request, stop):
+    """Collect a known task without relaunching its disposable native client."""
+    job_id = request['windows_job']
+    slot = request['slot']
+    fixture_id = case[0]
+    fixture_digest = request.get('fixture_sha256')
+    report = root
+    ready = False
+    returncode = None
+    timed_out = False
+    try:
         deadline = time.monotonic() + request['wall_timeout_seconds'] + 180
         start_limit = time.monotonic() + 45
         observed = None
@@ -187,7 +212,7 @@ def launch_windows_trial(archive, digest, jar, bridge_digest, revision, root, se
                 stop.wait(5)
                 continue
             if observed['ready'] and not ready:
-                receipt = json.loads(observed['ready'])
+                receipt = read_native_receipt(observed['ready'])
                 keys = ('revision', 'stage', 'seed', 'fixture', 'dog', 'fixture_sha256')
                 if any(receipt.get(key) != request.get(key) for key in keys):
                     raise ValueError('Windows native readiness receipt has a different fixture or revision')
@@ -203,7 +228,7 @@ def launch_windows_trial(archive, digest, jar, bridge_digest, revision, root, se
             remote(f"New-Item -ItemType File -Force (Join-Path $bench 'jobs\\{job_id}\\stop') | Out-Null")
             ready = ready and not stop.is_set()
             raise ValueError('The Windows benchmark task did not return a verified terminal receipt')
-        result = json.loads(observed['result'])
+        result = read_native_receipt(observed['result'])
         returncode = result['returncode']
         timed_out = result['timed_out']
         fetch_report(job_id, root)
@@ -216,13 +241,21 @@ def launch_windows_trial(archive, digest, jar, bridge_digest, revision, root, se
                 raise ValueError(detail)
             raise ValueError('Windows client never confirmed readiness on the expected fixture')
         record_native_proof(report, segment['pass'], returncode)
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
-        detail_path = report / 'benchmark-setup-error'
-        if not detail_path.exists():
-            detail_path.write_text(f'{type(error).__name__}: {error}\n', encoding='utf-8')
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
+        write_setup_error(report, error)
+    return trial_result(root, report, segment, case, fixture_digest, returncode, timed_out, ready)
+
+
+def write_setup_error(report, error):
+    detail_path = report / 'benchmark-setup-error'
+    if not detail_path.exists():
+        detail_path.write_text(f'{type(error).__name__}: {error}\n', encoding='utf-8')
+
+
+def trial_result(root, report, segment, case, fixture_digest, returncode, timed_out, ready):
     outcome, category = classify(report, segment['pass'], returncode, timed_out and ready)
     return {
-        'fixture': fixture_id, 'seed': seed, 'origin': segment['start']['origin'], 'host': 'windows',
+        'fixture': case[0], 'seed': case[1], 'origin': segment['start']['origin'], 'host': 'windows',
         'outcome': outcome, 'category': category, 'report': str(report), 'returncode': returncode,
         'fixture_sha256': fixture_digest, 'ready_receipt': str(root / 'windows-ready.json') if ready else None,
     }
