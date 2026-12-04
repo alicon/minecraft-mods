@@ -16,10 +16,17 @@ python3 tools/mushroom-bench/bench.py report baseline-GIT_SHA /path/to/repeat.js
 python3 -m unittest discover -s tools/mushroom-bench
 ```
 
-Use `--k` for a trial subset. The runner uses the same seed order, Rules
-controller and bridge on both sides of a comparison. It launches from a
-verified source archive of the requested commit. A nondefault tick rate
-requires support in that revision's Java client test.
+Use `--k` for a trial subset and `--host windows` to qualify a Windows worker
+independently. The runner uses the same seed order, Rules controller and
+bridge on both sides of a comparison. It launches from a verified source
+archive of the requested commit. A nondefault tick rate requires support in
+that revision's Java client test.
+
+To continue an interrupted baseline, pass its attempt JSON via `--resume`
+with the same revision, suite and bridge. The runner reclassifies the settled
+reports from their saved logs. Pass a Windows `launch.json` via `--reattach`
+if that scheduled task still owns its trial. Mixed runs keep End entry on
+Mac for the matched repeatability check.
 
 Results are in `~/Library/Application Support/MushroomQA/bench/results`.
 Each attempt keeps its own JSON under the revision directory and writes
