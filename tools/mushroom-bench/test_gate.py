@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from bench import DEFINITIONS, cached_gate_results, evaluate_gate, import_standing_trials
+from bench import DEFINITIONS, cached_gate_results, evaluate_gate, import_standing_trials, parse_args
 from fixtures import read_json, sha256, write_json
 from gate import compare_gate, gate_table
 from results import fisher_exact, summarize
@@ -44,6 +44,22 @@ class GateTests(unittest.TestCase):
         result = self.evaluate(attempt(2), attempt(2, category='other'), ('category:route',))
         self.assertEqual(result['verdict'], 'PASS')
         self.assertLess(result['claims']['category:route'], 0.10)
+
+    def test_exact_category_claim_keeps_commas_and_combines_with_segment_claims(self):
+        category = 'category:Error: Could not gather wool, leather, string and black dye for Mushroom’s expedition gear'
+        argv = ['bench.py', 'gate', '--candidate', 'a' * 40, '--base', 'b' * 40,
+                '--claims', 'S3-portal,S5-eyes', '--claim', category, '--claim', 'S7-crystals']
+        with patch('sys.argv', argv):
+            self.assertEqual(parse_args().claims, ['S3-portal', 'S5-eyes', category, 'S7-crystals'])
+        with patch('sys.argv', argv[:6] + ['--claim', category]):
+            self.assertEqual(parse_args().claims, [category])
+        with patch('sys.argv', argv[:6] + ['--claims', category]):
+            split = parse_args()
+        with tempfile.TemporaryDirectory() as tmp, patch('bench.production_pin') as pin:
+            root = Path(tmp)
+            with self.assertRaisesRegex(ValueError, 'Use --claim for category keys containing commas'):
+                evaluate_gate(split, root, {}, split.candidate, split.base, root / f'{split.candidate}.json')
+            pin.assert_not_called()
 
     def test_category_claim_requires_fewer_failures_even_with_more_scorable_runs(self):
         def many_segments(harness_failures, route_counts):

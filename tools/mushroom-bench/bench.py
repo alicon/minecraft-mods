@@ -559,6 +559,9 @@ def run_gate(args, qa_home, definitions):
 
 
 def evaluate_gate(args, qa_home, definitions, candidate, base, path):
+    for claim in args.claims:
+        if claim not in definitions and not (claim.startswith('category:') and claim[9:].strip()):
+            raise ValueError(f'Unknown benchmark claim: {claim!r}. Use --claim for category keys containing commas.')
     if base != production_pin(qa_home, args.host):
         raise ValueError('The gate base differs from the current Java production pin')
     changed = git('diff', '--no-renames', '--name-only', base, candidate, '--').splitlines()
@@ -677,7 +680,10 @@ def parse_args():
     gate = cmds.add_parser('gate')
     gate.add_argument('--candidate', required=True)
     gate.add_argument('--base', required=True)
-    gate.add_argument('--claims', type=lambda value: value.split(','), default=[])
+    gate.add_argument('--claims', type=lambda value: value.split(','), action='extend', default=[],
+                      help='comma-separated claims without embedded commas')
+    gate.add_argument('--claim', dest='claims', action='append',
+                      help='one exact claim, including any commas in a category key (repeatable)')
     gate.add_argument('--change-kind', choices=('fix', 'refactor', 'infrastructure'), default='fix')
     gate.add_argument('--issue', type=int, help='post the verdict to the owning GitHub issue')
     gate.add_argument('--override', help='reason for an emergency infrastructure repair, posted to #191')
