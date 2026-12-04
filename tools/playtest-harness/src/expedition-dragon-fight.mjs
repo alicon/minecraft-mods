@@ -699,7 +699,8 @@ export async function recallEndCompanion(action, uuid, shelter, report, trail) {
             && entity.distance <= 5 && entity.pos[1] >= tile[1] - 1.2)) return;
         await setTimeout(250);
       }
-      throw new Error(`The original Mushroom has not followed up the End staircase near ${tile}`);
+      throw await companionPrerequisiteError(uuid, `The original Mushroom has not followed up the End staircase near ${tile}`,
+        ['M1-exists', 'M3-follow', 'M5-stuck']);
     });
   }
 }

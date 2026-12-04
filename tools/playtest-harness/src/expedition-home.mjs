@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { ExpeditionLoadoutRecoveryBlocked, ExpeditionStall } from './expedition-checkpoint.mjs';
+import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import {
   buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
@@ -3922,7 +3923,10 @@ export async function regroupExpeditionCompanion(action, uuid, lastPosition, tra
     }
     approach++;
     lastPosition = dog?.pos ?? lastPosition;
-    assert.ok(lastPosition, 'The original Mushroom is out of sight and has no recorded position');
+    if (!lastPosition) {
+      throw await companionPrerequisiteError(uuid, 'The original Mushroom is out of sight and has no recorded position',
+        ['M1-exists', 'M3-follow', 'M4-dimension', 'M5-stuck']);
+    }
     const here = feet(player);
     if (waypointIndex === undefined) {
       const closest = trail.map((point, index) => ({ index, distance: distanceFrom(here, point) }))

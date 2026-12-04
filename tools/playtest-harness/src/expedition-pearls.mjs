@@ -197,8 +197,10 @@ export async function earnEnderPearls(action, uuid, wanted, report = async () =>
       if (await retreatFromNearbyMob(action, otherThreats, visited, rejected)) continue;
       const view = await action('get_entities', { radius: 24, max: 96 });
       const currentDog = view?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
-      assert.ok(currentDog && distance(currentDog.pos, settled) <= 3,
-        'The original Mushroom left cover during the pearl hunt');
+      if (!(currentDog && distance(currentDog.pos, settled) <= 3)) {
+        throw await companionPrerequisiteError(uuid, 'The original Mushroom left cover during the pearl hunt',
+          ['M1-exists', 'M5-stuck', 'M7-stay']);
+      }
       const enemies = view.entities.filter(entity => entity.type === ENDERMAN);
       const drop = view.entities.find(entity => entity.item?.id === PEARL && entity.distance <= 10
         && !view.entities.some(threat => threat.hostile && distance(threat.pos, entity.pos) < 7));

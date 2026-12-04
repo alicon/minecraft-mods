@@ -191,7 +191,10 @@ async function scoutNetherFortress(action, uuid, exit, readFortressScent) {
     const scentLead = dog?.distance >= 3 && dog.distance <= 14
       && Math.abs(dog.pos[1] - here[1]) <= 3 && dog.health > 9 && !dog.sitting && await readFortressScent();
     if (!dog || dog.distance > 6 && !scentLead) {
-      if (++regroupChecks >= 18) throw new Error('The original Mushroom could not regroup on the fortress approach');
+      if (++regroupChecks >= 18) {
+        throw await companionPrerequisiteError(uuid, 'The original Mushroom could not regroup on the fortress approach',
+          ['M1-exists', 'M3-follow', 'M5-stuck']);
+      }
       if (lastDogPosition && regroupChecks % 6 === 0) await returnToShelter(action, lastDogPosition, 3);
       await setTimeout(300);
       continue;
