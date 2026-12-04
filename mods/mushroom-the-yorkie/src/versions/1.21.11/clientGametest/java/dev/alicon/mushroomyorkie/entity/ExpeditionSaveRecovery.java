@@ -23,10 +23,11 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.gamerules.GameRules;
 
 record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, JsonObject camp,
 		JsonObject ironProgress, JsonObject reunion, JsonObject provision, JsonObject campaign, JsonObject inventory,
-		ChunkPos dogChunk, JsonObject continuation) {
+		ChunkPos dogChunk, JsonObject continuation, ExpeditionBenchmarkStart benchmarkStart) {
 	private boolean requiresCompanion() {
 		return continuation == null || !continuation.has("companion_optional")
 				|| !continuation.get("companion_optional").getAsBoolean();
@@ -81,7 +82,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 				provision == null ? UUID.fromString(json.get("dog").getAsString()) : null,
 				json.getAsJsonObject("camp"), json.getAsJsonObject("ironProgress"), json.getAsJsonObject("reunion"), provision,
 				json.getAsJsonObject("campaign"), json.getAsJsonObject("inventory"), dogChunk,
-				json.getAsJsonObject("continuation"));
+				json.getAsJsonObject("continuation"), ExpeditionBenchmarkStart.read(json));
 	}
 
 	TestSingleplayerContext openCopy(TestWorldBuilder builder) throws IOException {
@@ -111,10 +112,9 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 	void verifyAndWriteCheckpoint(ClientGameTestContext context, TestSingleplayerContext world, UUID loadedOwner, Path status)
 			throws IOException {
 		var server = world.getServer();
-		boolean endPhase = campaign != null && ExpeditionCampaignCheckpoint.END_PHASES.contains(campaign.get("phase").getAsString());
 		var targetDim = continuation != null
 				? dimension(requiresCompanion() ? "dog_dimension" : "player_dimension")
-				: endPhase ? Level.END : Level.OVERWORLD;
+				: campaignDimension();
 		boolean forced = requiresCompanion() && dogChunk != null && dog != null && server.computeOnServer(minecraft -> {
 			var level = minecraft.getLevel(targetDim);
 			return level != null && level.getEntity(dog) == null && level.setChunkForced(dogChunk.x, dogChunk.z, true);
@@ -146,6 +146,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			checkpoint.addProperty("dog", dog.toString());
 		} else if (campaign != null) {
 			checkpoint.add("campaign", campaign);
+			if (benchmarkStart != null) checkpoint.addProperty("benchmark_start", benchmarkStart.id);
 		} else if (provision != null) {
 			checkpoint.add("provision", provision);
 			if (camp != null) checkpoint.add("camp", camp);
@@ -159,7 +160,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 
 	TravelEvidence readTravelEvidence(TestServerContext server, UUID ownerId) {
 		String phase = campaign == null ? "" : campaign.get("phase").getAsString();
-		if (!ExpeditionCampaignCheckpoint.POST_NETHER_PHASES.contains(phase)) {
+		if (benchmarkStart != ExpeditionBenchmarkStart.NETHER_ENTRY && !ExpeditionCampaignCheckpoint.POST_NETHER_PHASES.contains(phase)) {
 			return new TravelEvidence(false, false, null);
 		}
 		return server.computeOnServer(minecraft -> {
@@ -167,7 +168,11 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			if (owner == null) {
 				return new TravelEvidence(false, false, null);
 			}
-			boolean crossedNether = owner.getStats().getValue(Stats.ENTITY_KILLED.get(EntityType.BLAZE)) > 0;
+			boolean crossedNether = benchmarkStart == ExpeditionBenchmarkStart.NETHER_ENTRY
+					? owner.level().dimension() == Level.NETHER
+						&& owner.level().getEntity(dog) instanceof MushroomYorkieEntity mushroom
+						&& mushroom.isAlive() && mushroom.belongsTo(owner)
+					: owner.getStats().getValue(Stats.ENTITY_KILLED.get(EntityType.BLAZE)) > 0;
 			boolean crossedEnd = ExpeditionCampaignCheckpoint.END_PHASES.contains(phase)
 					&& owner.level().dimension().equals(Level.END);
 			var fight = crossedEnd ? owner.level().getDragonFight() : null;
@@ -183,12 +188,17 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 	record TravelEvidence(boolean crossedNether, boolean crossedEnd, UUID dragonId) {
 	}
 
+	private ResourceKey<Level> campaignDimension() {
+		if (benchmarkStart != null) return benchmarkStart.dimension;
+		return campaign != null && ExpeditionCampaignCheckpoint.END_PHASES.contains(campaign.get("phase").getAsString())
+				? Level.END : Level.OVERWORLD;
+	}
+
 	private void verifyOpenedWorld(TestSingleplayerContext world, UUID loadedOwner) {
 		world.getServer().runOnServer(server -> {
 			var player = server.getPlayerList().getPlayer(loadedOwner);
 			var overworld = server.overworld();
-			boolean endPhase = campaign != null && ExpeditionCampaignCheckpoint.END_PHASES.contains(campaign.get("phase").getAsString());
-			var expectedDim = continuation != null ? dimension("player_dimension") : endPhase ? Level.END : Level.OVERWORLD;
+			var expectedDim = continuation != null ? dimension("player_dimension") : campaignDimension();
 			var level = server.getLevel(continuation != null && requiresCompanion() ? dimension("dog_dimension") : expectedDim);
 			if (!owner.equals(loadedOwner) || player == null || !player.isAlive() || level == null
 					|| player.level().dimension() != expectedDim || overworld.getSeed() != seed
@@ -224,6 +234,12 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 						|| "nether".equals(phase) && !ExpeditionCampaignCheckpoint.readyForNether(player, mushroom)
 						|| !ExpeditionCampaignCheckpoint.inventory(player).equals(inventory)) {
 					throw new AssertionError("Expected the campaign phase, original living Mushroom, and exact saved inventory");
+				}
+				if (benchmarkStart != null) {
+					if (!overworld.getGameRules().get(GameRules.BLOCK_DROPS)) {
+						throw new AssertionError("Expected normal block drops when the assisted benchmark reopens");
+					}
+					benchmarkStart.verify(player, mushroom);
 				}
 				return;
 			}
