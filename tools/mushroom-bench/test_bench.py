@@ -47,6 +47,37 @@ class AdmissionTests(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 claim_count()
 
+    def test_windows_reserves_remote_tasks_even_without_local_leases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            sample = {'available_gib': 11.5, 'commit_headroom_gib': 20,
+                      'bench_active_count': 2, 'bench_active_slots': [0, 2],
+                      'bench_starting_count': 1, 'bench_starting_slots': [1]}
+            write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': {'windows': 4},
+                                                 'windows': sample})
+            claims = admit_workers(pool, 4, 0, 'windows')
+            self.addCleanup(claims[0][1].close)
+            self.assertEqual([slot for slot, _ in claims], [3])
+
+    def test_windows_accounts_for_work_between_polls_and_remote_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            sample = {'available_gib': 11.5, 'commit_headroom_gib': 20,
+                      'bench_active_count': 1, 'bench_active_slots': [0],
+                      'bench_starting_count': 0, 'bench_starting_slots': []}
+            state = {'at_utc': now(), 'bench_slots': {'windows': 4}, 'windows': sample}
+            write_json(pool / 'pool-state.json', state)
+            claims = admit_workers(pool, 1, 0, 'windows')
+            self.addCleanup(claims[0][1].close)
+            self.assertEqual(claims[0][0], 1)
+            sample['bench_starting_count'] = 1
+            sample['bench_starting_slots'] = [2]
+            write_json(pool / 'pool-state.json', state)
+            with self.assertRaises(TimeoutError):
+                admit_workers(pool, 1, 0, 'windows')
+
 
 class ClassifierTests(unittest.TestCase):
     def setUp(self):
@@ -288,6 +319,27 @@ class WindowsTransportTests(unittest.TestCase):
         disconnect = subprocess.CompletedProcess([], 255, b'', b'Connection reset by peer')
         with patch('windows_worker.subprocess.run', return_value=disconnect) as run:
             with self.assertRaisesRegex(OSError, 'Connection reset by peer'):
+                remote('Start-ScheduledTask -TaskName trial')
+        run.assert_called_once()
+
+    def test_retries_when_the_loader_reports_an_incomplete_payload(self):
+        failures = ((124, b'MushroomQA SSH stdin timed out.\r\n'),
+                    (65, b'MushroomQA SSH stdin ended before the full payload.\r\n'))
+        for code, error in failures:
+            with self.subTest(code=code):
+                incomplete = subprocess.CompletedProcess([], code, b'', error)
+                success = subprocess.CompletedProcess([], 0, b'receipt\n', b'')
+                with patch('windows_worker.subprocess.run', side_effect=[incomplete, success]) as run, \
+                        patch('windows_worker.time.sleep') as sleep:
+                    self.assertEqual(remote('Start-ScheduledTask -TaskName trial'), 'receipt')
+                self.assertEqual(run.call_count, 2)
+                self.assertEqual(run.call_args_list[0].kwargs['input'], run.call_args_list[1].kwargs['input'])
+                sleep.assert_called_once_with(1)
+
+    def test_does_not_retry_a_script_that_exits_with_the_loaders_status(self):
+        command_timeout = subprocess.CompletedProcess([], 124, b'', b'Client command timed out')
+        with patch('windows_worker.subprocess.run', return_value=command_timeout) as run:
+            with self.assertRaisesRegex(OSError, 'Client command timed out'):
                 remote('Start-ScheduledTask -TaskName trial')
         run.assert_called_once()
 

@@ -39,6 +39,25 @@ exit. The report distinguishes client failures, timeouts, bot failures
 and verified Mushroom violations. Unavailable or invalid segments leave
 the full-chain estimate blank.
 
+## Keep reserved slots filled
+
+While traditional Java dispatch is paused, run `standing.py` with a roster
+and a durable state directory. The roster has `mac` and `windows` lists. Each
+entry has `label`, `revision` (the full commit SHA), `tick_rate` and `segments`.
+The dispatcher interleaves the fixed seeds across entries and starts the next
+trial as soon as the host can admit it. The existing pool locks, memory
+reserves and Windows scheduled-task checks still apply.
+
+```sh
+python3 tools/mushroom-bench/standing.py --plan /path/to/plan.json --state-dir /path/to/state
+```
+
+Each trial writes a separate result and leaves the canonical baseline alone.
+Use the same plan and state directory to collect outstanding native trials
+after a restart. To drain the backlog, create `stop-standing` in the state
+directory. Remove it before resuming. Use a new state directory for a changed
+roster.
+
 ## Freeze archived starts
 
 ```sh

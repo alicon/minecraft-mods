@@ -38,7 +38,7 @@ def pool_lock(pool, timeout=60):
         yield
 
 
-def admit_workers(pool, wanted, timeout, host='mac'):
+def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0):
     deadline = time.monotonic() + timeout
     while True:
         with pool_lock(pool, max(0, min(timeout, deadline - time.monotonic()))):
@@ -51,10 +51,12 @@ def admit_workers(pool, wanted, timeout, host='mac'):
             fresh = (datetime.now(timezone.utc) - observed).total_seconds() <= 180
             acknowledged = fresh and state.get('bench_slots', {}).get(host) == reserved
             memory_slots = 0
+            remote_slots = set()
+            remote_starting = set()
             if acknowledged and host == 'mac':
                 available, pressure = mac_available_memory_gib()
                 headroom = available - float(config.get('mac_min_avail_gib', 5.5))
-                booting = state['mac'].get('starting_count', 0)
+                booting = state['mac'].get('starting_count', 0) + local_starting
                 if pressure <= 1:
                     memory_slots = max(0, int(headroom // 2.5) - booting)
                 target = config.get('mac_target_active')
@@ -69,9 +71,13 @@ def admit_workers(pool, wanted, timeout, host='mac'):
                 ordinary = current.get('active_count', 0) + current.get('starting_count', 0)
                 fleet_target = int(config.get('windows_target_active', 7))
                 memory_slots = max(0, min(int(min(available, commit) // 2.2), fleet_target - ordinary))
+                remote_starting = set(current.get('bench_starting_slots', []))
+                remote_slots = set(current.get('bench_active_slots', [])) | remote_starting
             claimed = []
             occupied = 0
             for slot in range(reserved):
+                if slot in remote_slots:
+                    continue
                 if host == 'mac' and len(claimed) >= min(wanted, memory_slots):
                     break
                 handle = (pool / f'bench-{host}-{slot}.lock').open('a')
@@ -84,8 +90,11 @@ def admit_workers(pool, wanted, timeout, host='mac'):
             if host == 'windows':
                 # A Windows lease can still be transferring or building when
                 # its JVM's footprint is absent from the last fleet sample.
-                known_active = current.get('bench_active_count', 0) if acknowledged else 0
-                unsampled = max(0, occupied - known_active)
+                if acknowledged and 'bench_active_slots' in current:
+                    unsampled = occupied + len(remote_starting)
+                else:
+                    known_active = current.get('bench_active_count', 0) if acknowledged else 0
+                    unsampled = max(0, occupied - known_active)
                 budget = min(wanted, max(0, memory_slots - unsampled))
                 for _, handle in claimed[budget:]:
                     handle.close()

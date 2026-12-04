@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Refill the reserved native Java slots from a continuous benchmark roster."""
+
+import argparse
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import fcntl
+from itertools import zip_longest
+from pathlib import Path
+import re
+import signal
+import tempfile
+from threading import Event
+
+from bench import DEFAULT_QA_HOME, DEFINITIONS, git
+from fixtures import K, cases, now, read_json, sha256, write_json
+from results import summarize
+from windows_worker import collect_windows_trial, launch_windows_trial
+from worker import admit_workers, collect_mac_trial, launch_trial, snapshot, unpack
+
+
+@dataclass(frozen=True)
+class Trial:
+    label: str
+    revision: str
+    rate: int
+    name: str
+    case: tuple
+
+
+def roster(plan, definitions, fixtures):
+    groups = []
+    for group in plan:
+        label, revision, rate = (group[key] for key in ('label', 'revision', 'tick_rate'))
+        if not re.fullmatch(r'[a-f0-9]{40}', revision) or type(rate) is not int or not 1 <= rate <= 1000:
+            raise ValueError(f'Expected an exact commit and a valid tick rate for {label}')
+        for name in group['segments']:
+            starts = cases(fixtures, definitions[name], K)
+            if not starts:
+                raise ValueError(f'{name} has no native fixtures')
+            groups.append([Trial(label, revision, rate, name, case) for case in starts])
+    return [trial for row in zip_longest(*groups) for trial in row if trial is not None]
+
+
+def is_starting(root):
+    for status in root.glob('expedition-survival.*/status'):
+        with suppress(OSError):
+            if status.read_text().strip() in {'ready', 'resuming', 'finished', 'failed'}:
+                return False
+    return True
+
+
+class Backlog:
+    def __init__(self, qa, state_dir, plan_path):
+        self.qa = qa
+        self.bench = qa / 'bench'
+        self.pool = qa / 'dads-beast'
+        self.state_dir = state_dir
+        self.runtime = qa / 'mac-runtime'
+        self.jar = max(self.runtime.glob('mc-agent-mcp-*.jar'), key=lambda jar: jar.stat().st_mtime_ns)
+        self.bridge_digest = sha256(self.jar)
+        self.suite_digest = sha256(DEFINITIONS)
+        self.plan_digest = sha256(plan_path)
+        self.definitions = {entry['id']: entry for entry in read_json(DEFINITIONS)}
+        plan = read_json(plan_path)
+        self.rosters = {host: roster(plan[host], self.definitions, self.bench / 'fixtures') for host in ('mac', 'windows')}
+        self.archives = {}
+        for revision in dict.fromkeys(trial.revision for trials in self.rosters.values() for trial in trials):
+            if git('rev-parse', '--verify', f'{revision}^{{commit}}') != revision:
+                raise ValueError(f'Unknown exact commit {revision}')
+            self.archives[revision] = snapshot(revision, self.bench / 'snapshots')
+        self.draining = Event()
+        # Graceful shutdown stops claims. Native trials keep their original buffers and deadlines.
+        self.native_stop = Event()
+
+    def trial_path(self, trial, run_id):
+        return self.bench / 'runs' / trial.revision / trial.name / trial.case[0] / run_id
+
+    def receipt_path(self, trial, run_id):
+        return self.bench / 'results' / trial.revision / f'{run_id}.json'
+
+    def native_trial(self, host, slot, lease, trial, run_id):
+        archive, digest = self.archives[trial.revision]
+        root = self.trial_path(trial, run_id)
+        segment = self.definitions[trial.name]
+        if host == 'windows':
+            return launch_windows_trial(archive, digest, self.jar, self.bridge_digest, trial.revision, root,
+                                        segment, trial.case, slot, trial.rate, self.native_stop)
+        with tempfile.TemporaryDirectory(prefix='mushroom-bench-', dir='/private/tmp') as scratch:
+            source = Path(scratch)
+            unpack(archive, digest, source, trial.revision)
+            return launch_trial(self.runtime, self.jar, trial.revision, source, root, segment, trial.case,
+                                slot, lease, trial.rate, self.native_stop)
+
+    def recover(self, host, trial, run_id):
+        root = self.trial_path(trial, run_id)
+        launch = root / 'launch.json'
+        if not launch.is_file():
+            return None
+        request = read_json(launch)
+        segment = self.definitions[trial.name]
+        if host == 'windows':
+            return collect_windows_trial(root, segment, trial.case, request, self.native_stop)
+        return collect_mac_trial(root, request, segment, trial.case, self.native_stop)
+
+    def publish(self, host, trial, run_id, began, result, error=None):
+        if result is None:
+            fixture, seed, path = trial.case
+            result = {'host': host, 'fixture': fixture, 'seed': seed,
+                      'origin': self.definitions[trial.name]['start']['origin'],
+                      'fixture_sha256': read_json(path / 'fixture.json')['sha256_of_tar'] if path else None,
+                      'outcome': 'fail-harness', 'category': error or 'Standing trial lost its launcher receipt',
+                      'report': str(self.trial_path(trial, run_id)), 'returncode': None, 'timed_out': False}
+        write_json(self.receipt_path(trial, run_id), {
+            'revision': trial.revision, 'run_id': run_id, 'tick_rate': trial.rate,
+            'started_at': began, 'finished_at': now(), 'launcher_policy': 'rules',
+            'snapshot_sha256': self.archives[trial.revision][1], 'bridge_sha256': self.bridge_digest,
+            'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,
+            'segments': {trial.name: summarize([result])}, 'headline': {'product_of_pass_rates': None},
+        })
+        print(f'{host} settled {run_id} {trial.label} {trial.name}/{trial.case[0]} {result["outcome"]}', flush=True)
+
+    def run_host(self, host):
+        trials = self.rosters[host]
+        if not trials:
+            return
+        state_path = self.state_dir / f'{host}-trials.json'
+        identity = {'bridge_sha256': self.bridge_digest, 'suite_sha256': self.suite_digest,
+                    'archives': {revision: digest for revision, (_, digest) in self.archives.items()}}
+        state = (read_json(state_path) if state_path.exists() else
+                 {'next': 0, 'live': {}, 'plan_sha256': self.plan_digest, 'identity': identity})
+        if state['plan_sha256'] != self.plan_digest:
+            raise ValueError('Use a new state directory when changing a standing roster')
+        if state['live'] and state['identity'] != identity:
+            raise ValueError('Recover outstanding standing trials with their original bridge and suite')
+        state['identity'] = identity
+        jobs = {}
+        with ThreadPoolExecutor() as executor:
+            for run_id, entry in list(state['live'].items()):
+                trial = trials[entry['index'] % len(trials)]
+                if self.receipt_path(trial, run_id).is_file():
+                    del state['live'][run_id]
+                else:
+                    jobs[executor.submit(self.recover, host, trial, run_id)] = (run_id, trial, None)
+            write_json(state_path, state)
+            while jobs or self.may_admit():
+                for future in list(jobs):
+                    if not future.done():
+                        continue
+                    run_id, trial, lease = jobs.pop(future)
+                    try:
+                        result, error = future.result(), None
+                    except (OSError, RuntimeError, ValueError) as failure:
+                        result, error = None, f'{type(failure).__name__}: {failure}'
+                    finally:
+                        if lease is not None:
+                            lease.close()
+                    self.publish(host, trial, run_id, state['live'][run_id]['started_at'], result, error)
+                    del state['live'][run_id]
+                    write_json(state_path, state)
+                if self.may_admit():
+                    starting = (sum(is_starting(self.trial_path(trial, run_id))
+                                    for run_id, trial, _ in jobs.values()) if host == 'mac' else 0)
+                    try:
+                        claims = admit_workers(self.pool, len(trials), 0, host, local_starting=starting)
+                    except TimeoutError:
+                        claims = []
+                    for slot, lease in claims:
+                        index = state['next']
+                        trial = trials[index % len(trials)]
+                        run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ') + f'-standing-{host}'
+                        state['live'][run_id] = {'index': index, 'slot': slot, 'started_at': now()}
+                        state['next'] += 1
+                        write_json(state_path, state)
+                        jobs[executor.submit(self.native_trial, host, slot, lease, trial, run_id)] = (run_id, trial, lease)
+                        print(f'{host} admitted slot {slot} {run_id} {trial.label} {trial.name}/{trial.case[0]} '
+                              f'at {trial.rate} TPS', flush=True)
+                if jobs:
+                    wait(jobs, timeout=1, return_when=FIRST_COMPLETED)
+                elif self.may_admit():
+                    self.draining.wait(1)
+
+    def may_admit(self):
+        return (not self.draining.is_set() and (self.pool / 'paused').is_file()
+                and not (self.state_dir / 'stop-standing').exists())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--qa-home', type=Path, default=DEFAULT_QA_HOME)
+    parser.add_argument('--state-dir', type=Path, required=True)
+    parser.add_argument('--plan', type=Path, required=True)
+    args = parser.parse_args()
+    args.state_dir.mkdir(parents=True, exist_ok=True)
+    with (args.state_dir / 'standing.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        backlog = Backlog(args.qa_home, args.state_dir, args.plan)
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: backlog.draining.set())
+        print('Standing benchmark archives verified. Waiting for admission.', flush=True)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            for future in [executor.submit(backlog.run_host, host) for host in ('mac', 'windows')]:
+                future.result()
+
+
+if __name__ == '__main__':
+    main()
