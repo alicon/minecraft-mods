@@ -58,12 +58,12 @@ class GateTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
-            path = root / f'{candidate}.json'
+            path = root / 'bench' / 'gates' / f'{candidate}.json'
             with patch('bench.production_pin', return_value=base), \
                     patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
                     patch('bench.assisted_comparison', return_value=adapter), \
                     patch('bench.cached_gate_results', return_value=({'segments': {}}, [])) as cache, \
-                    patch('bench.run', side_effect=measure) as run, patch('bench.subprocess.run'):
+                    patch('bench.run', side_effect=measure) as run:
                 self.assertEqual(evaluate_gate(args, root, definitions, candidate, base, path), 0)
             self.assertEqual([(call.args[1], call.args[4]) for call in cache.call_args_list], scheduled)
             self.assertEqual([(call.args[0].revision, call.args[0].segments)
