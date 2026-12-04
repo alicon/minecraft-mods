@@ -13,7 +13,7 @@ import time
 from fixtures import prepare_restore, read_json, sha256, write_json
 from results import classify, record_native_proof, violation_counts
 from worker import ssh_base_cmd, wall_timeout_seconds
-from windows_ssh import powershell_stdin
+from windows_ssh import incomplete_powershell_payload, powershell_stdin
 
 
 SCRIPT = Path(__file__).with_name('windows-trial.ps1')
@@ -33,19 +33,18 @@ def benchmark_ssh_cmd():
     return command
 
 
-def run_ssh(command, *, timeout, **options):
+def run_ssh(command, *, timeout, powershell_loader=False, **options):
     deadline = time.monotonic() + timeout
     for delay in (1, 2, None):
         result = subprocess.run(command, timeout=max(0, deadline - time.monotonic()), **options)
-        error = result.stderr
+        error = result.stderr or ''
         if isinstance(error, bytes):
             error = error.decode('utf-8', errors='replace')
-        # A reset during key exchange happened before authentication or any
-        # command. An ambiguous disconnect later in the session is not safe
-        # to retry here, especially during scheduled-task registration.
+        # Retry only receipts that prove the command body never started.
         before_auth = (result.returncode == 255 and error.startswith('kex_exchange_identification:')
                        and ('Connection reset' in error or 'Connection closed' in error))
-        if not before_auth or delay is None or time.monotonic() + delay >= deadline:
+        loader_exit = powershell_loader and incomplete_powershell_payload(result.returncode, error)
+        if not (before_auth or loader_exit) or delay is None or time.monotonic() + delay >= deadline:
             return result
         time.sleep(delay)
 
@@ -55,7 +54,7 @@ def remote(script, timeout=40, stdout=None):
     command = [*benchmark_ssh_cmd(), 'powershell.exe', '-NoProfile', '-NonInteractive',
                '-EncodedCommand', encoded]
     result = run_ssh(command, input=payload, stdout=subprocess.PIPE if stdout is None else stdout,
-                     stderr=subprocess.PIPE, timeout=timeout)
+                     stderr=subprocess.PIPE, timeout=timeout, powershell_loader=True)
     if result.returncode:
         raise OSError(result.stderr.decode('utf-8', errors='replace').strip()
                       or f'Windows benchmark SSH exited with {result.returncode}')

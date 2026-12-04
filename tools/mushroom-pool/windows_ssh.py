@@ -4,6 +4,10 @@ import base64
 from pathlib import Path
 
 
+STDIN_TIMEOUT = 'MushroomQA SSH stdin timed out.'
+STDIN_INCOMPLETE = 'MushroomQA SSH stdin ended before the full payload.'
+
+
 LEGACY_LOADERS = (
     '$payload = [Convert]::FromBase64String([Console]::In.ReadToEnd())\n'
     '& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($payload)))',
@@ -12,6 +16,12 @@ LEGACY_LOADERS = (
     '$code = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine()));'
     '& ([ScriptBlock]::Create($code))',
 )
+
+
+def incomplete_powershell_payload(returncode, error):
+    """Recognize an exit from the loader, before it could execute the script."""
+    receipt = {124: STDIN_TIMEOUT, 65: STDIN_INCOMPLETE}.get(returncode)
+    return receipt is not None and error.strip() == receipt
 
 
 def shared_connection(command):
@@ -45,12 +55,12 @@ while ($received -lt $payload.Length) {{
     $read = $pipe.BeginRead($payload, $received, $payload.Length - $received, $null, $null)
     $remaining = {timeout_ms} - $elapsed.ElapsedMilliseconds
     if ($remaining -le 0 -or !$read.AsyncWaitHandle.WaitOne([int]$remaining)) {{
-        [Console]::Error.WriteLine('MushroomQA SSH stdin timed out.')
+        [Console]::Error.WriteLine('{STDIN_TIMEOUT}')
         exit 124
     }}
     $count = $pipe.EndRead($read)
     if ($count -le 0) {{
-        [Console]::Error.WriteLine('MushroomQA SSH stdin ended before the full payload.')
+        [Console]::Error.WriteLine('{STDIN_INCOMPLETE}')
         exit 65
     }}
     $received += $count
