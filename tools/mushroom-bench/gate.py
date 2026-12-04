@@ -13,6 +13,13 @@ from results import fisher_exact, read_log, summarize
 
 SIGNIFICANCE = 0.10
 APPLIED_TICK_RATE = re.compile(r'^\ufeff?\[[^\n]+\] Tick rate \| (\d+)$', re.MULTILINE)
+GATE_CONDITIONS = ('revision', 'snapshot_sha256', 'suite_sha256', 'bridge_sha256', 'hosts', 'tick_rate',
+                   'launcher_policy', 'chat_debug', 'hud_debug', 'baritone_sha256', 'live_view')
+DEFAULT_CONDITIONS = {'chat_debug': False, 'hud_debug': False, 'live_view': True}
+
+
+def gate_conditions(result):
+    return {key: result.get(key, DEFAULT_CONDITIONS.get(key)) for key in GATE_CONDITIONS}
 
 
 def post_gate_comment(issue, body):
@@ -52,8 +59,7 @@ def one_sided(a_count, a_total, b_count, b_total, alternative):
     return fisher_exact(a_count, a_total - a_count, b_count, b_total - b_count, alternative)
 
 
-def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', category_evidence=None):
-    """Apply the regression rule first, then evaluate the declared improvements."""
+def compare_cohort(base, candidate, segments, claims, change_kind, category_evidence, *, private=False):
     for key in ('suite_sha256', 'bridge_sha256', 'tick_rate', 'hosts'):
         if not base.get(key) or base[key] != candidate.get(key):
             raise ValueError(f'Benchmark evidence differs in {key}')
@@ -64,6 +70,8 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', cat
         raise ValueError('Benchmark evidence differs in chat_debug')
     if base.get('hud_debug', False) != candidate.get('hud_debug', False):
         raise ValueError('Benchmark evidence differs in hud_debug')
+    if base.get('live_view', True) != candidate.get('live_view', True):
+        raise ValueError('Benchmark evidence differs in live_view')
 
     rows = {}
     rosters = {}
@@ -88,7 +96,8 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', cat
         mismatches = {side: tick_rate_mismatches(runs, base['tick_rate'])
                       for side, runs in (('base', before), ('candidate', after))}
         if any(mismatches.values()):
-            row['tick_rate_mismatches'] = mismatches
+            row['tick_rate_mismatches'] = ({side: len(fixtures) for side, fixtures in mismatches.items()}
+                                          if private else mismatches)
         if ('tick_rate_mismatches' in row or a['invalid'] or b['invalid']
                 or a['pass_rate'] is None or b['pass_rate'] is None):
             invalid.append(name)
@@ -145,7 +154,67 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', cat
             'suite_sha256': base['suite_sha256'], 'bridge_sha256': base['bridge_sha256'], 'unmet_claims': missed}
 
 
-def gate_table(decision):
+def validate_held_out(visible, held_out, segments):
+    def fixture_ids(cohort):
+        seeds, archives, reports = set(), set(), set()
+        for result in cohort:
+            for name in segments:
+                for row in result['segments'][name]['runs']:
+                    if type(row['seed']) is not int:
+                        raise ValueError('A held-out comparison requires exact integer fixture seeds')
+                    seeds.add(row['seed'])
+                    if row['fixture_sha256']:
+                        archives.add(row['fixture_sha256'])
+                    if row.get('report'):
+                        reports.add(row['report'])
+        return seeds, archives, reports
+
+    for public, private in zip(visible, held_out):
+        for name in segments:
+            before = public.get('conditions_by_segment', {}).get(name, gate_conditions(public))
+            after = private.get('conditions_by_segment', {}).get(name, gate_conditions(private))
+            if not all(before.get(key) for key in ('revision', 'snapshot_sha256')):
+                raise ValueError(f'A held-out comparison requires exact revisions and snapshots for {name}')
+            for key in GATE_CONDITIONS:
+                if before.get(key) != after.get(key):
+                    raise ValueError(f'Visible and held-out evidence differs in {key} for {name}')
+    if any(public & private for public, private in zip(fixture_ids(visible), fixture_ids(held_out))):
+        raise ValueError('Held-out evidence may not reuse visible seeds, archives or native reports')
+
+
+def measured_gains(decision):
+    segments = {name for name, row in decision['segments'].items()
+                if row['improvement_p'] is not None and row['improvement_p'] < SIGNIFICANCE}
+    categories = decision['category_counts'].keys() - set(decision['unmet_claims'])
+    return segments | categories
+
+
+def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', category_evidence=None,
+                 held_out=None):
+    """Apply promotion rules to matched visible and, when supplied, held-out evidence."""
+    decision = compare_cohort(base, candidate, segments, claims, change_kind, category_evidence)
+    if held_out is None:
+        return decision
+    held_out_base, held_out_candidate = held_out
+    validate_held_out((base, candidate), (held_out_base, held_out_candidate), segments)
+    blind = compare_cohort(held_out_base, held_out_candidate, segments, claims, change_kind, category_evidence, private=True)
+    decision['held_out'] = blind
+    if decision['invalid_segments'] or blind['invalid_segments']:
+        decision['overfit_suspect'] = []
+        decision.update(verdict='REJECT', reason='Invalid visible or held-out benchmark segments require a new run')
+    else:
+        suspects = sorted(measured_gains(decision) - measured_gains(blind))
+        decision['overfit_suspect'] = suspects
+        if blind['regressions']:
+            decision.update(verdict='REJECT', reason='Measured regression on held-out fixtures')
+        elif suspects and not decision['regressions']:
+            decision.update(verdict='REJECT', reason='overfit-suspect: measurable gain on visible fixtures only')
+        elif blind['verdict'] != 'PASS':
+            decision.update(verdict='REJECT', reason='Held-out gate did not pass')
+    return decision
+
+
+def cohort_table(decision):
     def display(number):
         return '—' if number is None else f'{number:.4f}'
 
@@ -157,12 +226,23 @@ def gate_table(decision):
         rows.append(f'| {label} | ' + ' | '.join(values) + ' |')
     for name, segment in decision['segments'].items():
         if mismatches := segment.get('tick_rate_mismatches'):
+            a, b = (value if isinstance(value, int) else len(value)
+                    for value in (mismatches['base'], mismatches['candidate']))
             rows.append(f'\n{name} has missing or mismatched native tick-rate markers '
-                        f'in {len(mismatches["base"])} base and {len(mismatches["candidate"])} candidate trials.')
+                        f'in {a} base and {b} candidate trials.')
     for claim, p_value in decision['claims'].items():
         counts = decision.get('category_counts', {}).get(claim)
         counts_text = f'count {counts["base"]} → {counts["candidate"]}, ' if counts is not None else ''
         status = ' Improvement criteria unmet.' if claim in decision.get('unmet_claims', ()) else ''
         rows.append(f'\nClaim `{claim}` ({counts_text}one-sided p {display(p_value)}).{status}')
+    return rows
+
+
+def gate_table(decision):
+    rows = cohort_table(decision)
+    if 'held_out' in decision:
+        rows.extend(('', '### Held-out results', '', *cohort_table(decision['held_out'])))
+        if decision['overfit_suspect']:
+            rows.extend(('', 'overfit-suspect: ' + ', '.join(decision['overfit_suspect'])))
     rows.extend(('', f'**{decision["verdict"]}** · {decision["reason"]}'))
     return '\n'.join(rows)

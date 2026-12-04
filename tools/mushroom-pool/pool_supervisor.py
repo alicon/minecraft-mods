@@ -115,6 +115,23 @@ def require_benchmark_pass(qa_home, revision, *, host, base=None):
         raise RuntimeError(f"Benchmark gate did not grant PASS for {revision} on {host}: {path}")
     if base is not None and receipt["base"] != base:
         raise RuntimeError(f"Benchmark PASS for {revision} compared a different production pin: {path}")
+    roster = qa_home / "bench" / "held-out" / host / "roster.json"
+    if base is not None and (roster.parent.exists() or roster.parent.is_symlink()):
+        paths = receipt.get("changed_paths", [])
+        exempt = receipt.get("scope") == [] and (
+            (receipt.get("reason") == "no measurable effect"
+             and all(name.startswith("docs/") and name.endswith(".md") for name in paths))
+            or (receipt.get("reason") == "emergency infrastructure override" and receipt.get("override")))
+        if not exempt:
+            cohort = receipt.get("held_out", {})
+            identity = receipt.get("held_out_roster", {})
+            scope = receipt.get("scope") or []
+            if (roster.parent.is_symlink() or not roster.is_file() or roster.is_symlink()
+                    or roster.parent.stat().st_mode & 0o077 or roster.stat().st_mode & 0o077
+                    or not scope or cohort.get("verdict") != "PASS"
+                    or set(cohort.get("segments", ())) != set(scope) or receipt.get("overfit_suspect") != []
+                    or identity.get("sha256") != hashlib.sha256(roster.read_bytes()).hexdigest()):
+                raise RuntimeError(f"Benchmark PASS for {revision} lacks the current held-out comparison: {path}")
     return receipt
 
 

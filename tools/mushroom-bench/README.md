@@ -43,6 +43,35 @@ For a single-host run, `--resume-standing` reclassifies saved native logs
 from the standing backlog when their benchmark conditions match. The
 runner measures any fixtures with missing or unusable receipts.
 
+Use `bench.py report-holdout VISIBLE_BASE VISIBLE_CANDIDATE HELD_OUT_BASE
+HELD_OUT_CANDIDATE` to diagnose four completed receipts for the same
+segments. The pairs must use the same exact source and run conditions for
+each arm and distinct visible and held-out seeds, archives and native
+reports. The diagnostic prints separate aggregate scores and flags a
+visible-only gain as `overfit-suspect`. Promotion receipts come from the
+live gate. Keep the held-out fixtures and their raw receipts with the
+private runner.
+
+### Held-out promotion gate
+
+An operator can install a complete roster at `bench/held-out/mac/roster.json`
+under the QA home. Give the host directory mode `0700` and the roster file
+mode `0600`. Supply a positive `version`, the exact `host`, and a
+`segments` object with ten ordered starts for each frozen segment. A
+fresh or staged start contains its signed integer `seed`. An archived
+start also contains `sha256_of_tar`. Use the existing freeze format for
+those archives under `vVERSION/fixtures/SEGMENT`, including the ordered
+`fixtures.json`. Assemble and validate the complete lane privately before
+moving the host directory into place. An installed host directory with a
+missing roster blocks new benchmark promotions.
+
+With the roster installed, `bench.py gate` runs the visible and held-out
+cohorts on the same source, bridge and tick rate, with live view disabled in
+both. Held-out trial logs and receipts stay in the private host directory.
+The public gate receipt records aggregate scores and the roster digest.
+New promotions require the matching digest and a passing held-out result.
+The standing visible roster and test fixtures keep their existing cadence.
+
 ## Profile resource-poor starts
 
 Use the `java:resource-start` adapter for the desert or island variation
