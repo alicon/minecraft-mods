@@ -423,7 +423,10 @@ export async function castPortalOnDryBank(action, site, { companionUuid, report 
   await openCastPortalForm(action, site, form);
   if (companionUuid) {
     await route(parking);
-    assert.ok(await recallNearbySeatedCompanion(action, companionUuid), 'Could not recall Mushroom on the dry bank');
+    if (!await recallNearbySeatedCompanion(action, companionUuid)) {
+      throw await companionPrerequisiteError(companionUuid, 'Could not recall Mushroom on the dry bank',
+        ['M1-exists', 'M2-identity', 'M7-stay']);
+    }
   }
   await report('portal_pool_form_complete', { opening: at(0, 1), placed });
   return at(0, 1);

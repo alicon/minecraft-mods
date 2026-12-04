@@ -324,7 +324,11 @@ export async function prepareNetherPortal(action, craft, camp, {
     if (shelter) {
       assert.ok(await enterShelter(action, shelter), 'Portal scout could not reopen Mushroom’s shelter');
     }
-    assert.ok(await doRecall(), 'Portal scout could not verify that the original Mushroom left his stay');
+    if (!await doRecall()) {
+      throw await companionPrerequisiteError(companionUuid,
+        'Portal scout could not verify that the original Mushroom left his stay',
+        ['M1-exists', 'M2-identity', 'M7-stay']);
+    }
     parkedScout = null;
     terrainRegroups = 0;
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_returned',
@@ -338,9 +342,10 @@ export async function prepareNetherPortal(action, craft, camp, {
       const owner = await action('observe');
       const nearby = await action('get_entities', { type: DOG, radius: 24 });
       const dog = nearby?.entities.find(entity => entity.uuid === companionUuid && entity.health > 0);
-      if (!dog || dog.distance > 8 || Math.abs(dog.pos[1] - owner.position.y) > 3) {
-        assert.ok(await waitForForagingCompanion(action, owner, dog, 8, { arrivalHeight: 3 }),
-          'The original Mushroom could not follow the verified camp trail');
+      if ((!dog || dog.distance > 8 || Math.abs(dog.pos[1] - owner.position.y) > 3)
+          && !await waitForForagingCompanion(action, owner, dog, 8, { arrivalHeight: 3 })) {
+        throw await companionPrerequisiteError(companionUuid, 'The original Mushroom could not follow the verified camp trail',
+          ['M1-exists', 'M2-identity', 'M3-follow', 'M5-stuck']);
       }
     }
     escortedPortalTarget = foundTarget;
@@ -670,7 +675,10 @@ export async function prepareNetherPortal(action, craft, camp, {
           parkedScout = { breadcrumbs: [shelter?.entrance ?? here], turnsLeft: 32,
             shelter: shelter && { ...shelter, inside: here } };
           if (shelter && !await leaveShelter(action, shelter)) {
-            assert.ok(await doRecall(), 'Portal scout could neither leave camp nor recall Mushroom');
+            if (!await doRecall()) {
+              throw await companionPrerequisiteError(companionUuid, 'Portal scout could neither leave camp nor recall Mushroom',
+                ['M1-exists', 'M2-identity', 'M7-stay']);
+            }
             parkedScout = null;
           }
           console.log(JSON.stringify({ at: new Date().toISOString(), action: 'portal_scout_park_companion',

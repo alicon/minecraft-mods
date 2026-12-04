@@ -330,8 +330,10 @@ export async function earnBlazeRods(action, uuid, exit, wanted, readFortressScen
   // settle before aiming at a dog directly beside the player.
   const owner = await action('observe');
   await settleOnDryStep(action, feet(owner), setTimeout, true);
-  assert.ok(await recallNearbySeatedCompanion(action, uuid, { coveredStep: true }),
-    'Could not recall Mushroom without leaving the Nether shelter');
+  if (!await recallNearbySeatedCompanion(action, uuid, { coveredStep: true })) {
+    throw await companionPrerequisiteError(uuid, 'Could not recall Mushroom without leaving the Nether shelter',
+      ['M1-exists', 'M2-identity', 'M7-stay']);
+  }
   assert.ok(rods(await action('get_inventory')) >= wanted, 'Could not earn the required blaze rods');
   for (const waypoint of trail) await returnToShelter(action, waypoint, 1, uuid);
   return mat;
