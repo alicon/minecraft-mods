@@ -185,6 +185,10 @@ receipt identifies an archive stored separately. Use `freeze-replay
 Seed fixtures preserve the launch mode, native seed, stage and spawn radius,
 with hashes of the source log and saved level data.
 
+Use `freeze-replay --source-run RUN_ID` with either of those options to freeze
+an alternate from an exact recorded run in the same category. Pass the printed
+path to `replay --fixture PATH`. The category keeps its registered fixture.
+
 The replay uses the normal Java admission limits and writes under
 `knowledge/replays`. Once the pinned client verifies the restore, a matching
 terminal category is a reproduction. A wall-clock stop, an unverified
