@@ -13,6 +13,13 @@ import pool_supervisor as pool
 
 
 class PoolSupervisorTest(unittest.TestCase):
+    def test_mac_replay_budget_preserves_a_frontier_slot(self):
+        self.assertEqual(pool.mac_promotion_tiers(3, 0, 1, 1), ("frontier",))
+        self.assertEqual(pool.mac_promotion_tiers(3, 1, 1, 1), ())
+        self.assertEqual(pool.mac_promotion_tiers(0, 0, 0, 1), ())
+        self.assertEqual(pool.mac_promotion_tiers(0, 0, 2, 0), ("mid", "any"))
+        self.assertEqual(pool.mac_promotion_tiers(0, 0, 2, 1), ("frontier", "any"))
+
     def test_comparison_measures_only_uninterrupted_walk_gaps_and_counts_native_respawns(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory)

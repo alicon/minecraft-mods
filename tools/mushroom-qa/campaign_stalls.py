@@ -15,6 +15,10 @@ RUN = re.compile(r'expedition-survival\.[A-Za-z0-9-]+')
 EVENT = re.compile(r'^\[([^]]+)\] Fortress \| (.+)$')
 STALL = re.compile(r'Previous objective ([\w-]+): stalled\.')
 EXIT = re.compile(r'Local navigation: no verified exit after (\d+) verified steps\.')
+GOAL = re.compile(r'[a-z][a-z0-9-]{0,63}')
+NO_OUTCOME = {'no-progress', 'no-safe-task-boundary', 'route-target-unverified',
+              'unsuitable-at-boundary', 'evidence-unavailable', 'execution-failed'}
+VERIFIED_OUTCOME = {'made-progress', 'bed-packed', 'route-target-verified'}
 
 
 def read_packet(path):
@@ -229,6 +233,53 @@ def observe_campaigns(home, roots, now):
                 publish(marker, handoff)
 
 
+def observe_fleet_outcomes(home, pool_root, now):
+    """Escalate repeated failed goals even when the Java controller keeps moving."""
+    queue = home / 'strategy-research/campaign-stalls'
+    for root in pool_root.glob('mushroom-pool-*-client-*'):
+        for report in (root / 'build/playtest-reports').glob('expedition-survival.*'):
+            trace = report / 'expedition-review-decisions.jsonl'
+            try:
+                if (not RUN.fullmatch(report.name) or report.is_symlink()
+                        or trace.stat().st_mtime < now - WINDOW
+                        or 'stage=expedition' not in (report / 'campaign-launch').read_text().splitlines()):
+                    continue
+            except OSError:
+                continue
+            attempts = {}
+            for row in json_rows(trace, 48_000, now):
+                goal, attempt = row.get('goal'), row.get('id')
+                if (row.get('event') != 'outcome' or not isinstance(goal, str) or not GOAL.fullmatch(goal)
+                        or not isinstance(attempt, str) or not attempt):
+                    continue
+                if row.get('result') in VERIFIED_OUTCOME:
+                    attempts[goal] = {}
+                    for path in queue.glob(f'{report.name}--outcome-{goal}--*.json'):
+                        prior = read_packet(path)
+                        at = time_of(row['at'])
+                        if prior.get('status') == 'escalated' and not prior.get('resolved_at') and at > prior['opened_at']:
+                            publish(path, {**prior, 'resolved_at': at, 'verified': row['result']})
+                elif row.get('result') in NO_OUTCOME:
+                    attempts.setdefault(goal, {})[attempt] = row
+            for goal, unique in attempts.items():
+                if len(unique) < 2:
+                    continue
+                paths = list(queue.glob(f'{report.name}--outcome-{goal}--*.json'))
+                prior = max((read_packet(path) for path in paths), key=lambda row: row.get('opened_at', 0), default={})
+                if prior.get('status') == 'escalated' and not prior.get('resolved_at'):
+                    continue
+                recent = [row for row in unique.values() if time_of(row['at']) > prior.get('resolved_at', 0)]
+                if len(recent) < 2:
+                    continue
+                started = time_of(recent[0]['at'])
+                revision = re.search(r'^Revision ([0-9a-f]{40})\b', '\n'.join(tail(report / 'source-build.txt', 800)), re.M)
+                packet = {'run': report.name, 'opened_at': started, 'status': 'escalated',
+                          'reason': f'Repeated {goal} attempts ended without a verified objective outcome.',
+                          'source_revision': revision[1] if revision else None, 'failed_objective': goal,
+                          'attempts': [{key: row[key] for key in ('at', 'id', 'result')} for row in recent[-8:]]}
+                publish(queue / f'{report.name}--outcome-{goal}--{started}.json', packet)
+
+
 def stall_events(home, now):
     directory = home / 'strategy-research/campaign-stalls'
     for path in directory.glob('expedition-survival.*.json'):
@@ -237,15 +288,26 @@ def stall_events(home, now):
         packet = read_packet(path)
         run = packet.get('run', '')
         start = packet.get('opened_at')
-        if (not isinstance(run, str) or not RUN.fullmatch(run) or path.stem not in (run, f'{run}--{start}') or type(start) is not int
+        goal = packet.get('failed_objective')
+        outcome = isinstance(goal, str) and GOAL.fullmatch(goal) and path.stem == f'{run}--outcome-{goal}--{start}'
+        if (not isinstance(run, str) or not RUN.fullmatch(run) or (not outcome and path.stem not in (run, f'{run}--{start}')) or type(start) is not int
                 or not 0 < start <= now or packet.get('status') != 'escalated' or not isinstance(packet.get('reason'), str)):
             continue
-        yield {
+        scenario = f'{SCENARIO} · {run} · {start}' + (f' · {goal}' if outcome else '')
+        event = {
             'key': f'Mac · Java|{run}|recovery-escalation|{start}', 'platform': 'Mac · Java', 'run': run,
-            'at': start, 'scenario': f'{SCENARIO} · {run} · {start}', 'status': 'blocked', 'scope': 'campaign-recovery',
+            'at': start, 'scenario': scenario, 'status': 'blocked', 'scope': 'campaign-recovery',
             'kind': 'Harness transition', 'reason': packet['reason'], 'deadline': True,
-            'transition': 'repeated local recovery without verified progress',
+            'transition': 'repeated unverified objective outcome' if outcome else 'repeated local recovery without verified progress',
             'revision': packet.get('source_revision'), 'report': str(path.relative_to(home)),
-            'steps': [{'step': 'escalate campaign recovery', 'reason': packet['reason']}],
+            'steps': ([{'step': row['result'], 'at': row['at']} for row in packet['attempts']] if outcome
+                      else [{'step': 'escalate campaign recovery', 'reason': packet['reason']}]),
             'campaign_recovery': True,
         }
+        if outcome:
+            event['key'] += '|' + goal
+            event['objective_recovery'] = goal
+        yield event
+        if outcome and start < (resolved := packet.get('resolved_at', 0)) <= now:
+            yield dict(event, key=event['key'] + '|verified', at=resolved, status='passed', proof=True,
+                       proof_scope='campaign-recovery', reason=packet['verified'])

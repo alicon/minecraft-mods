@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import time
 from urllib.parse import urlsplit
-from campaign_stalls import observe_campaigns
+from campaign_stalls import observe_campaigns, observe_fleet_outcomes
 
 QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 CODEX = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
@@ -325,7 +325,9 @@ def main():
     directory = args.home / 'strategy-research'
     directory.mkdir(parents=True, exist_ok=True)
     roots = [args.home / 'mac-java-reports', *args.reports]
-    observe_campaigns(args.home, roots, int(time.time()))
+    now = int(time.time())
+    observe_campaigns(args.home, roots, now)
+    observe_fleet_outcomes(args.home, Path('/private/tmp'), now)
     work(directory, args.home / 'multiverse/audit.sqlite3', roots, manual=args.request)
 
 

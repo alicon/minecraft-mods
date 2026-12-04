@@ -1081,6 +1081,14 @@ def make_seed(tag):
     return val if val != 0 else 1
 
 
+def mac_promotion_tiers(replays, frontier, replay_target, frontier_target):
+    # Restored early-game runs can already occupy the replay budget. Let the
+    # next available Mac slot advance a verified frontier while those drain.
+    if frontier < min(replay_target, frontier_target):
+        return ("frontier", "any") if replays < replay_target else ("frontier",)
+    return ("mid", "any") if replays < replay_target else ()
+
+
 def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
                          *, shared_zones=(), feeding_snapshot=None, managed_feeding=False, side_quests=None,
                          fleet_snapshot=None, fleet_default=False):
@@ -2101,24 +2109,19 @@ def main():
                         ledger["mac_side_trip"] = {**worker, "token": trip["token"]}
                         ledger["mac_trip_turn_served"] = True
                         continue
-                want_ratchet = (mac_ratchet_live < mac_ratchet_target) and bool(mac_checkpoints)
                 promoted_cp = None
                 attempt_offset = 0
-                if want_ratchet:
-                    preferred_tier = "frontier" if mac_frontier_live < mac_frontier_target else "mid"
+                for tier in mac_promotion_tiers(mac_ratchet_live, mac_frontier_live,
+                                                mac_ratchet_target, mac_frontier_target):
                     promoted_cp, attempt_offset = select_frontier_checkpoint(
                         mac_checkpoints, ledger, max_promos, mac_rev,
-                        excluded_keys=excluded_promotions, tier=preferred_tier,
+                        excluded_keys=excluded_promotions, tier=tier,
                     )
-                    if not promoted_cp:
-                        promoted_cp, attempt_offset = select_frontier_checkpoint(
-                            mac_checkpoints, ledger, max_promos, mac_rev,
-                            excluded_keys=excluded_promotions, tier="any",
-                        )
                     if promoted_cp:
                         mac_ratchet_live += 1
                         if MILESTONE_RANKS.get(promoted_cp.get("milestone", ""), 0) >= FRONTIER_MIN_RANK:
                             mac_frontier_live += 1
+                        break
 
                 if promoted_cp:
                     promo_key = f"{promoted_cp['dog']}:{promoted_cp['milestone']}"

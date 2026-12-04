@@ -179,7 +179,13 @@ def assess(home, item, replay_result, *, activity=None, probe=None, prior=None):
         'and action set to retry_native or investigate. Choose retry_native only when a fresh ordinary '
         'run can prove the next transition. Never output shell commands. Evidence follows.\n' + packet
     )
-    if item['latest'].get('campaign_recovery'):
+    if item['latest'].get('objective_recovery'):
+        prompt += (
+            '\nDistinct attempts failed to produce the same verified objective outcome. '
+            'Choose investigate and require proof of that objective from a different tactic. '
+            'Movement, an accepted suggestion or a newly launched worker alone is insufficient.'
+        )
+    elif item['latest'].get('campaign_recovery'):
         prompt += (
             '\nThis escalation is about the harness, not the next movement in the watched world. '
             'Explain which transition or capability failed and specify a different software-level mechanism. '
