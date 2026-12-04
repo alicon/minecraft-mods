@@ -10,10 +10,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from bench import import_trials, mac_reattach_requests
-from fixtures import freeze_segment, prepare_restore, read_json, sha256, tar_digest, write_json
+from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, wilson95
 from windows_worker import collect_windows_trial, fetch_report, read_native_receipt, remote
-from worker import collect_mac_trial, launch_trial, wall_timeout_seconds
+from worker import admit_workers, collect_mac_trial, launch_trial, wall_timeout_seconds
 
 
 PASS = {
@@ -21,6 +21,31 @@ PASS = {
     'native_markers': ['Native milestone'],
     'log_markers': ['Benchmark native | Native milestone'],
 }
+
+
+class AdmissionTests(unittest.TestCase):
+    def test_windows_uses_available_memory_without_bypassing_commit_reserve(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            sample = {'free_gib': 7, 'available_gib': 11.5, 'commit_headroom_gib': 20}
+
+            def claim_count():
+                write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': {'windows': 4},
+                                                     'windows': sample})
+                claims = admit_workers(pool, 4, 0, 'windows')
+                for _, handle in claims:
+                    handle.close()
+                return len(claims)
+
+            self.assertEqual(claim_count(), 2)
+            sample['commit_headroom_gib'] = 4
+            with self.assertRaises(TimeoutError):
+                claim_count()
+            sample['commit_headroom_gib'] = 20
+            sample.pop('available_gib')
+            with self.assertRaises(TimeoutError):
+                claim_count()
 
 
 class ClassifierTests(unittest.TestCase):

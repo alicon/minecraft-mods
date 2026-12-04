@@ -20,7 +20,7 @@ from results import LAUNCH_PASS, classify, read_log, record_native_proof
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
-from pool_supervisor import benchmark_slots, mac_available_memory_gib, ssh_base_cmd  # noqa: E402
+from pool_supervisor import benchmark_slots, mac_available_memory_gib, ssh_base_cmd, windows_available_gib  # noqa: E402
 
 
 @contextmanager
@@ -62,13 +62,13 @@ def admit_workers(pool, wanted, timeout, host='mac'):
                     memory_slots = min(memory_slots, int(target) - state['mac']['active_count'] - booting)
             if acknowledged and host == 'windows':
                 current = state['windows']
-                free = current.get('free_gib', 0) - float(config.get('windows_min_free_gib', 6.5))
+                available = windows_available_gib(current) - float(config.get('windows_min_free_gib', 6.5))
                 commit = current.get('commit_headroom_gib', 0) - float(config.get('windows_min_commit_headroom_gib', 3.2))
                 # The fleet target is reduced by the reserved slots. Leave its
                 # current ordinary launches time to settle before admitting.
                 ordinary = current.get('active_count', 0) + current.get('starting_count', 0)
                 fleet_target = int(config.get('windows_target_active', 7))
-                memory_slots = max(0, min(int(min(free, commit) // 2.2), fleet_target - ordinary))
+                memory_slots = max(0, min(int(min(available, commit) // 2.2), fleet_target - ordinary))
             claimed = []
             occupied = 0
             for slot in range(reserved):
