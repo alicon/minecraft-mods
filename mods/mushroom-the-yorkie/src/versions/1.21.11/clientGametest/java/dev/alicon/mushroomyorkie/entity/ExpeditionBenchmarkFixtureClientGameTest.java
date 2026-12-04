@@ -79,7 +79,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			// Let the portal and its surrounding chunks settle before restoring normal block drops.
 			context.waitTicks(40);
 			manifest = server.computeOnServer(minecraft -> {
-				minecraft.getGameRules().set(GameRules.BLOCK_DROPS, true, minecraft);
+				minecraft.overworld().getGameRules().set(GameRules.BLOCK_DROPS, true, minecraft);
 				var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
 				var dog = (MushroomYorkieEntity) owner.level().getEntity(fixture.dogId());
 				if (owner.level().dimension() != start.dimension || owner.isCreative() || owner.isSpectator()
