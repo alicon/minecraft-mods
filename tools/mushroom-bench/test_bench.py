@@ -3,6 +3,7 @@ import base64
 from datetime import datetime, timedelta, timezone
 import io
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -14,6 +15,7 @@ from unittest.mock import Mock, patch
 
 from bench import import_trials, mac_reattach_requests, run as run_benchmark
 from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
+from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room, make_room_for_mac_trial
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
 from worker import admit_workers, close_trial, collect_mac_trial, launch_trial, wall_timeout_seconds
@@ -409,6 +411,92 @@ class FixtureTests(unittest.TestCase):
                 prepare_restore(fixture, report)
 
 class MacWorkerTests(unittest.TestCase):
+    def test_mac_disk_ceiling_blocks_admission_at_eighty_five_percent(self):
+        below = Namespace(f_blocks=100, f_bfree=16, f_bavail=16)
+        at_limit = Namespace(f_blocks=100, f_bfree=15, f_bavail=15)
+        with tempfile.TemporaryDirectory() as temp:
+            pool = Path(temp)
+            with patch('mac_retention.os.statvfs', return_value=below):
+                self.assertTrue(mac_trial_disk_has_room(pool))
+            with patch('mac_retention.os.statvfs', return_value=at_limit):
+                with self.assertRaisesRegex(TimeoutError, '85% disk usage'):
+                    admit_workers(pool, 1, 0)
+            self.assertFalse((pool / 'bench-mac-0.lock').exists())
+
+    def test_scored_mac_trial_removes_only_its_closed_fixture_copy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / 'trial'
+            copy = root / 'fixture-world'
+            failure = root / 'expedition-survival.test' / 'saved-world'
+            frozen = Path(temp) / 'frozen-fixture' / 'world'
+            for world in (copy, failure, frozen):
+                world.mkdir(parents=True)
+                (world / 'level.dat').write_text('world')
+            (copy / 'region').mkdir()
+            (copy / 'region' / 'r.0.0.mca').write_text('region')
+            (copy / 'region').chmod(0o555)
+            copy.chmod(0o555)
+            frozen.chmod(0o555)
+            write_json(root / 'restore.json', {'source': str(copy.resolve())})
+            write_json(root / 'launch.json', {'pid': 42})
+            result = {'host': 'mac', 'returncode': 1, 'fixture_sha256': 'a' * 64}
+            log = Path(temp) / 'retention.jsonl'
+            with patch('mac_retention.mac_launcher_alive', return_value=True):
+                discard_mac_fixture_copy(root, result, log)
+            self.assertTrue(copy.is_dir())
+            with patch('mac_retention.mac_launcher_alive', return_value=False):
+                discard_mac_fixture_copy(root, result, log)
+                discard_mac_fixture_copy(root, result, log)
+            self.assertFalse(copy.exists())
+            self.assertTrue((failure / 'level.dat').is_file())
+            self.assertTrue((frozen / 'level.dat').is_file())
+            self.assertTrue((root / 'restore.json').is_file())
+            copy.symlink_to(frozen, target_is_directory=True)
+            with patch('mac_retention.mac_launcher_alive', return_value=False):
+                discard_mac_fixture_copy(root, result, log)
+            self.assertTrue(copy.is_symlink())
+            self.assertTrue((frozen / 'level.dat').is_file())
+            self.assertEqual(frozen.stat().st_mode & 0o777, 0o555)
+            self.assertEqual(len(log.read_text().splitlines()), 1)
+
+    def test_mac_disk_pressure_prunes_oldest_scored_copy_and_preserves_failure_saves(self):
+        with tempfile.TemporaryDirectory() as temp:
+            qa = Path(temp).resolve()
+            revision = 'a' * 40
+            fixtures = []
+            for name, launched, scored in (('new', 200, True), ('old', 100, True), ('active', 90, False)):
+                trial = qa / 'bench' / 'runs' / revision / 'S4' / 'seed-1' / name
+                copy = trial / 'fixture-world'
+                copy.mkdir(parents=True)
+                (copy / 'level.dat').write_bytes(b'x' * 3)
+                report = trial / 'expedition-survival.test'
+                failure = report / 'saved-world'
+                failure.mkdir(parents=True)
+                (failure / 'level.dat').write_text('retained world')
+                write_json(trial / 'launch.json', {'pid': 42})
+                os.utime(trial / 'launch.json', (launched, launched))
+                write_json(trial / 'restore.json', {'source': str(copy)})
+                if scored:
+                    row = {'host': 'mac', 'returncode': 1, 'report': str(report), 'fixture_sha256': 'a' * 64}
+                    write_json(qa / 'bench' / 'results' / revision / f'{name}.json',
+                               {'segments': {'S4': {'runs': [row]}}})
+                fixtures.append((copy, failure))
+
+            def simulated_volume(_path):
+                used = 78 + sum(3 for copy, _ in fixtures if copy.is_dir())
+                return Namespace(f_blocks=100, f_bfree=100 - used, f_bavail=100 - used)
+
+            with patch('mac_retention.os.statvfs', side_effect=simulated_volume), \
+                    patch('mac_retention.mac_launcher_alive', return_value=False):
+                self.assertFalse(mac_trial_disk_has_room(qa))
+                self.assertTrue(make_room_for_mac_trial(qa))
+                self.assertEqual(100 - simulated_volume(qa).f_bavail, 84)
+            self.assertEqual([copy.exists() for copy, _ in fixtures], [True, False, True])
+            for _, failure in fixtures:
+                self.assertEqual((failure / 'level.dat').read_text(), 'retained world')
+            log = (qa / 'bench' / 'retention.jsonl').read_text().splitlines()
+            self.assertEqual([json.loads(line)['removed'] for line in log], [str(fixtures[1][0])])
+
     def test_wall_backstop_does_not_assume_request_equals_achieved_cadence(self):
         for startup_seconds in (600, 720):
             vanilla = wall_timeout_seconds(96_000, 20, startup_seconds)
