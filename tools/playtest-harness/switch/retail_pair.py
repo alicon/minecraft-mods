@@ -265,6 +265,7 @@ def verify_retail_pair(guest, check_pause):
     with host_lease(home), ExitStack() as stack:
         try:
             verify_guest_title(guest, config['guest_account'], check_pause)
+            stack.enter_context(host.transport())
             host.start()
             guest.report.update(world=host.title, fixture_sha256=host.digest, host_package=host.status['package'])
             host.open_world()

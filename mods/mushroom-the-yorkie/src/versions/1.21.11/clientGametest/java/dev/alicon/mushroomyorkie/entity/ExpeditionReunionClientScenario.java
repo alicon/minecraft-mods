@@ -34,6 +34,7 @@ final class ExpeditionReunionClientScenario {
 		try (var world = recovery.openCopy(builder)) {
 			world.getClientWorld().waitForChunksRender();
 			var server = world.getServer();
+			MushroomInvariantMonitor.install(server, recovery.owner(), recovery::dog, status.getParent());
 			server.runOnServer(minecraft -> {
 				var owner = minecraft.getPlayerList().getPlayer(recovery.owner());
 				if (owner == null || !owner.isAlive() || owner.isCreative() || owner.isSpectator()

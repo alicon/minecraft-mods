@@ -2,6 +2,7 @@
 
 import base64
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -12,6 +13,8 @@ import sys
 import tempfile
 import time
 import uuid
+
+from windows_ssh import powershell_stdin, shared_connection
 
 
 def resolve_ssh_target():
@@ -43,7 +46,67 @@ parser.add_argument('--seed', type=int)
 parser.add_argument('--upload-feeding', type=Path)
 parser.add_argument('--retail-control')
 parser.add_argument('--retail-staging', action='store_true')
+parser.add_argument('--retail-session', action='store_true')
+parser.add_argument('--retail-socket', type=Path)
 options = parser.parse_args()
+
+
+def session_channels(socket):
+    # A lost socket must not fall back to a fresh connection during a command.
+    return [*args[:-1], '-o', f'ControlPath={socket}', '-o', 'ControlMaster=no', '-o', 'ProxyCommand=/usr/bin/false']
+
+
+@contextmanager
+def open_retail_session(socket):
+    master = subprocess.Popen(
+        [*args[:-1], '-S', str(socket), '-o', 'ControlMaster=yes', '-o', 'ControlPersist=no',
+         '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=2', '-N', args[-1]],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 12
+        while not socket.is_socket():
+            if master.poll() is not None or time.monotonic() >= deadline:
+                raise TimeoutError('The authenticated Windows QA connection did not become ready.')
+            time.sleep(.1)
+        yield session_channels(socket)
+    finally:
+        if master.poll() is None:
+            master.terminate()
+            try:
+                master.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                master.kill()
+                master.wait()
+
+
+if options.retail_session:
+    if options.retail_socket or options.retail_control or options.retail_staging or options.upload_feeding or options.jev:
+        parser.error('--retail-session must run on its own.')
+    with tempfile.TemporaryDirectory(prefix='mushroom-win-qa-', dir='/tmp') as directory:
+        for attempt, delay in enumerate((3, 7, 0)):
+            socket = Path(directory) / f'ssh-{attempt}'
+            try:
+                with open_retail_session(socket):
+                    print(socket, flush=True)
+                    sys.stdin.buffer.read()
+                break
+            except TimeoutError:
+                if not delay:
+                    raise
+                time.sleep(delay)
+    sys.exit(0)
+
+
+@contextmanager
+def retail_channels(socket):
+    if options.retail_socket:
+        yield session_channels(options.retail_socket)
+    else:
+        with open_retail_session(socket) as connection:
+            yield connection
+
+
 if options.retail_staging:
     if options.jev or options.upload_feeding or options.retail_control:
         parser.error('--retail-staging must run on its own.')
@@ -64,49 +127,35 @@ Remove-Item -LiteralPath $File
         local = path / 'staging.ps1'
         local.write_bytes(payload)
         target = args[-1]
-        socket = path / 'ssh'
-        control = ['-o', f'ControlPath={socket}', '-o', 'ConnectTimeout=15',
-                   '-o', 'ControlMaster=auto', '-o', 'ControlPersist=15',
-                   '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=2']
-        connection = [args[0], *control, *args[1:-1]]
-        transfer = ['/usr/bin/sftp', *connection[1:], '-q', '-b', '-', target]
-
-        def remove_staged_script(relative_path):
-            if socket.is_socket():
-                try:
-                    subprocess.run(transfer, input=f'-rm "{relative_path}"\n', text=True,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
-                except (OSError, subprocess.SubprocessError):
-                    pass
-
-        try:
-            # A lost upload can be repeated under a fresh name. Once PowerShell
-            # is invoked, an ambiguous response must never repeat the launch.
-            for attempt in range(2):
-                relative_path = f'MushroomQA/retail-stage-{uuid.uuid4().hex}.ps1'
-                try:
-                    subprocess.run(transfer, input=f'put "{local}" "{relative_path}"\n',
-                                   text=True, stdout=subprocess.DEVNULL, check=True, timeout=42)
-                    break
-                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                    remove_staged_script(relative_path)
-                    if attempt:
+        # Retry connection setup or upload with a fresh socket and filename.
+        # Once PowerShell is invoked, an ambiguous response never repeats it.
+        for attempt in range(2):
+            socket = path / f'ssh-{attempt}'
+            relative_path = f'MushroomQA/retail-stage-{uuid.uuid4().hex}.ps1'
+            dispatch_started = False
+            try:
+                with retail_channels(socket) as connection:
+                    transfer = ['/usr/bin/sftp', *connection[1:], '-q', '-b', '-', target]
+                    try:
+                        subprocess.run(transfer, input=f'put "{local}" "{relative_path}"\n',
+                                       text=True, stdout=subprocess.DEVNULL, check=True, timeout=42)
+                        source = loader.replace('STAGED_SCRIPT_PATH', relative_path)
+                        encoded = base64.b64encode(source.encode('utf-16le')).decode()
+                        dispatch_started = True
+                        subprocess.run([*connection, target, 'powershell.exe', '-NoProfile', '-NonInteractive',
+                                        '-EncodedCommand', encoded], stdin=subprocess.DEVNULL, check=True, timeout=50)
+                    except (OSError, subprocess.SubprocessError):
+                        if not dispatch_started:
+                            try:
+                                subprocess.run(transfer, input=f'-rm "{relative_path}"\n', text=True,
+                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+                            except (OSError, subprocess.SubprocessError):
+                                pass
                         raise
-                    time.sleep(3)
-            source = loader.replace('STAGED_SCRIPT_PATH', relative_path)
-            encoded = base64.b64encode(source.encode('utf-16le')).decode()
-            try:
-                subprocess.run([*connection, target, 'powershell.exe', '-NoProfile', '-NonInteractive',
-                                '-EncodedCommand', encoded], stdin=subprocess.DEVNULL, check=True, timeout=50)
+                break
             except (OSError, subprocess.SubprocessError):
-                remove_staged_script(relative_path)
-                raise
-        finally:
-            try:
-                subprocess.run([*connection, '-O', 'exit', target], stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=3)
-            except (OSError, subprocess.SubprocessError):
-                pass
+                if attempt or dispatch_started:
+                    raise
     sys.exit(0)
 if options.retail_control:
     run_id = options.retail_control
@@ -133,7 +182,19 @@ $Line = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('REQUEST_JSO
             Start-Sleep -Milliseconds 40
         }
         if (!(Test-Path -LiteralPath $Response)) { throw 'The native Windows worker did not acknowledge the command.' }
-        $Receipt = Get-Content -Raw -LiteralPath $Response | ConvertFrom-Json
+        # The published receipt can be briefly locked by another Windows reader.
+        # Only retry its read, since the worker may have already applied the command.
+        for ($ReadAttempt = 0; ; $ReadAttempt++) {
+            try {
+                $ReceiptText = [IO.File]::ReadAllText($Response)
+                break
+            } catch {
+                $Code = $_.Exception.GetBaseException().HResult -band 0xffff
+                if ($ReadAttempt -ge 9 -or $Code -notin @(32, 33)) { throw }
+                Start-Sleep -Milliseconds 60
+            }
+        }
+        $Receipt = $ReceiptText | ConvertFrom-Json
         if ($Receipt.id -ne $Id) { throw 'The native receipt has another sequence.' }
         if ($Command.action -eq 'capture' -and $Receipt.status -eq 'ok') {
             $Frame = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $Directory "frame-$Id.jpg")))
@@ -148,20 +209,8 @@ $Line = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('REQUEST_JSO
     # Use separate SSH channels. Windows OpenSSH can stop relaying stdin after
     # the first response on a long-running PowerShell session.
     with tempfile.TemporaryDirectory(prefix='mushroom-retail-', dir='/tmp') as directory:
-        control = [*args[:-1], '-S', str(Path(directory) / 'ssh')]
         target = args[-1]
-        master = subprocess.Popen([*control, '-M', '-N', target], stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.DEVNULL)
-        try:
-            deadline = time.monotonic() + 7
-            while True:
-                check = subprocess.run([*control, '-O', 'check', target], stdin=subprocess.DEVNULL,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
-                if check.returncode == 0:
-                    break
-                if master.poll() is not None or time.monotonic() >= deadline:
-                    raise SystemExit('The Windows QA connection did not become ready.')
-                time.sleep(.1)
+        with retail_channels(Path(directory) / 'ssh') as control:
             for line in sys.stdin:
                 request = base64.b64encode(line.strip().encode()).decode()
                 source = script.replace('REQUEST_JSON', request)
@@ -176,14 +225,6 @@ $Line = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('REQUEST_JSO
                     raise SystemExit('The Windows QA command channel did not return a receipt.')
                 sys.stdout.buffer.write(result.stdout)
                 sys.stdout.buffer.flush()
-        finally:
-            if master.poll() is None:
-                master.terminate()
-                try:
-                    master.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    master.kill()
-                    master.wait()
     sys.exit(0)
 if options.upload_feeding:
     archive = options.upload_feeding.resolve()
@@ -207,11 +248,12 @@ if (Test-Path -LiteralPath $pending) {{ Remove-Item -LiteralPath $pending }}
 Write-Output '{match[1]}'
 '''
     encoded = base64.b64encode(upload_script.encode('utf-16le')).decode()
-    command = [*args, 'powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]
+    connection = shared_connection(args)
+    command = [*connection, 'powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]
     result = subprocess.run(command, capture_output=True, text=True, timeout=15)
     if result.returncode == 42:
         local = str(archive).replace('\\', '\\\\').replace('"', '\\"')
-        subprocess.run(['/usr/bin/sftp', '-q', '-b', '-', *args[1:]],
+        subprocess.run(['/usr/bin/sftp', '-q', '-b', '-', *connection[1:]],
                        input=f'-mkdir MushroomQA/native-canaries\nput "{local}" "{pending}"\n',
                        text=True, check=True, timeout=90, stdout=subprocess.DEVNULL)
         result = subprocess.run(command, capture_output=True, text=True, timeout=15)
@@ -232,26 +274,18 @@ if options.jev:
     if not secret:
         raise SystemExit('The configured Mushroom QA credential is empty.')
     script = (
-        "$env:OPENROUTER_API_KEY = [Console]::In.ReadToEnd().Trim()\n"
         "$p = Join-Path $env:USERPROFILE 'MushroomQA\\run-native-qa.ps1'\n"
         f"& ([ScriptBlock]::Create((Get-Content -Raw $p))) -Stage expedition -Policy jev -Port {options.port} -Seed '{options.seed}'\n"
     )
 else:
     script = sys.stdin.read()
 script = "$ProgressPreference = 'SilentlyContinue'\n" + script
-stdin = secret
-if not options.jev:
-    # Windows OpenSSH starts PowerShell through a command line with a fixed size.
-    stdin = base64.b64encode(script.encode('utf-8')).decode('ascii')
-    script = (
-        '$payload = [Convert]::FromBase64String([Console]::In.ReadToEnd())\n'
-        '& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($payload)))'
-    )
-encoded = base64.b64encode(script.encode('utf-16le')).decode()
-command = [*args, 'powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]
+encoded, stdin = powershell_stdin(script, secret=secret)
+connection = [*session_channels(options.retail_socket), args[-1]] if options.retail_socket else shared_connection(args)
+command = [*connection, 'powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]
 # Replace the wrapper so a caller timing out reaps SSH itself.
 with tempfile.TemporaryFile() as payload:
-    payload.write(stdin.encode('utf-8'))
+    payload.write(stdin)
     payload.seek(0)
     os.dup2(payload.fileno(), 0)
     os.execv(command[0], command)

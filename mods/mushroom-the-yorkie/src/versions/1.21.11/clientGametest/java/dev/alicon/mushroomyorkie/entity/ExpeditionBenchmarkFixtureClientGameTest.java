@@ -1,0 +1,277 @@
+package dev.alicon.mushroomyorkie.entity;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import dev.alicon.mushroomyorkie.item.ModItems;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+
+public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricClientGameTest {
+	@Override
+	public void runTest(ClientGameTestContext context) {
+		if (!Boolean.getBoolean("mushroom.expedition.benchmarkFixtures")) return;
+		var root = Path.of(Objects.requireNonNull(System.getenv("MUSHROOM_BENCH_FIXTURE_OUTPUT"))).toAbsolutePath().normalize();
+		var seeds = Arrays.stream(Objects.requireNonNull(System.getenv("MUSHROOM_BENCH_FIXTURE_SEEDS")).split(",", -1))
+				.map(String::strip).map(Long::parseLong).toList();
+		if (Set.copyOf(seeds).size() != seeds.size()) throw new IllegalArgumentException("Benchmark fixture seeds must be distinct");
+		boolean previous = context.computeOnClient(client -> client.options.pauseOnLostFocus);
+		context.runOnClient(client -> client.options.pauseOnLostFocus = false);
+		try {
+			for (long seed : seeds) {
+				for (var start : ExpeditionBenchmarkStart.values()) create(context, root, seed, start);
+			}
+		} catch (IOException failure) {
+			throw new UncheckedIOException(failure);
+		} finally {
+			context.runOnClient(client -> client.options.pauseOnLostFocus = previous);
+		}
+	}
+
+	private static void create(ClientGameTestContext context, Path root, long seed, ExpeditionBenchmarkStart start) throws IOException {
+		var folder = root.resolve(start == ExpeditionBenchmarkStart.NETHER_ENTRY ? "S4-blaze" : "S5-eyes");
+		var target = folder.resolve("seed-" + seed);
+		if (Files.exists(target)) throw new IOException("Fixture source already exists: " + target);
+		var builder = context.worldBuilder().setUseConsistentSettings(false).adjustSettings(settings -> {
+			settings.setName("Codex Expedition Survival");
+			settings.setSeed(Long.toString(seed));
+			settings.setDifficulty(Difficulty.NORMAL);
+			settings.setAllowCommands(false);
+			settings.getGameRules().set(GameRules.RESPAWN_RADIUS, 0, null);
+			settings.getGameRules().set(GameRules.BLOCK_DROPS, false, null);
+		});
+		TestWorldSave save;
+		JsonObject manifest;
+		try (var world = builder.create()) {
+			world.getClientWorld().waitForChunksRender();
+			save = world.getWorldSave();
+			var ownerId = context.computeOnClient(client -> client.player.getUUID());
+			var server = world.getServer();
+			var fixture = server.computeOnServer(minecraft -> stage(minecraft, ownerId, start));
+			context.waitFor(client -> client.level.dimension() == start.dimension
+					&& client.level.getEntity(fixture.runtimeId()) instanceof MushroomYorkieEntity);
+			// Let the portal and its surrounding chunks settle before restoring normal block drops.
+			context.waitTicks(40);
+			manifest = server.computeOnServer(minecraft -> {
+				minecraft.overworld().getGameRules().set(GameRules.BLOCK_DROPS, true, minecraft);
+				var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
+				var dog = (MushroomYorkieEntity) owner.level().getEntity(fixture.dogId());
+				if (owner.level().dimension() != start.dimension || owner.isCreative() || owner.isSpectator()
+						|| dog == null || !dog.isAlive() || !dog.belongsTo(owner)) {
+					throw new AssertionError("Expected the assisted owner and original dog at the starting site");
+				}
+				start.verify(owner, dog);
+				return manifest(seed, start, owner, dog, fixture);
+			});
+		}
+		var pending = Files.createTempDirectory(Files.createDirectories(folder), ".fixture-");
+		var closedWorld = pending.resolve("world");
+		var closedManifest = pending.resolve("restore.json");
+		ExpeditionSaveRecovery.copyWorld(save.getSaveDirectory(), closedWorld);
+		if (Files.mismatch(save.getSaveDirectory().resolve("level.dat"), closedWorld.resolve("level.dat")) != -1) {
+			throw new IOException("The closed benchmark fixture copy differs from the saved world");
+		}
+		manifest.addProperty("source", closedWorld.toString());
+		Files.writeString(closedManifest, manifest.toString());
+		var status = pending.resolve("status");
+		var recovery = ExpeditionSaveRecovery.read(closedManifest, status);
+		try (var reopened = recovery.openCopy(builder)) {
+			reopened.getClientWorld().waitForChunksRender();
+			UUID ownerId = context.computeOnClient(client -> client.player.getUUID());
+			recovery.verifyAndWriteCheckpoint(context, reopened, ownerId, status);
+		}
+		manifest.addProperty("source", target.resolve("world").toString());
+		Files.writeString(closedManifest, manifest.toString());
+		Files.move(pending, target, StandardCopyOption.ATOMIC_MOVE);
+		System.out.printf("Assisted benchmark fixture verified: start=%s seed=%s dog=%s%n", start.id, seed, recovery.dog());
+	}
+
+	private static Fixture stage(MinecraftServer server, UUID ownerId, ExpeditionBenchmarkStart start) {
+		var owner = Objects.requireNonNull(server.getPlayerList().getPlayer(ownerId));
+		var home = server.overworld();
+		if (!(home.getChunkSource().getGenerator() instanceof NoiseBasedChunkGenerator)
+				|| !server.getWorldData().worldGenOptions().generateStructures()) {
+			throw new AssertionError("Expected ordinary Survival terrain with generated structures");
+		}
+		var camp = findCamp(home, owner.blockPosition());
+		home.setDayTime(24_000);
+		prepareCamp(home, camp);
+		var level = home;
+		var landing = camp.south(2);
+		if (start == ExpeditionBenchmarkStart.NETHER_ENTRY) {
+			level = Objects.requireNonNull(server.getLevel(Level.NETHER));
+			var entrance = camp.north(3);
+			var linkedColumn = new BlockPos(Math.floorDiv(entrance.getX(), 8), 72, Math.floorDiv(entrance.getZ(), 8));
+			var exit = findNetherPad(level, linkedColumn);
+			ExpeditionPortalClientScenario.preparePortal(home, entrance, true);
+			ExpeditionPortalClientScenario.preparePortal(level, exit, true);
+			landing = exit.south(3);
+		}
+		owner.teleportTo(level, landing.getX() + 0.5, landing.getY(), landing.getZ() + 0.5, Set.of(), 0, 0, false);
+		equip(owner, start);
+		var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
+		dog.claimFor(owner);
+		dog.setMushroomOrderedToSit(false);
+		dog.setHarness(true);
+		dog.setItemSlot(EquipmentSlot.BODY, new ItemStack(ModItems.PADDED_VEST));
+		dog.setPos(landing.getX() + 1.5, landing.getY(), landing.getZ() + 0.5);
+		if (!level.addFreshEntity(dog)) throw new AssertionError("Could not spawn the original benchmark companion");
+		return new Fixture(camp, dog.getUUID(), dog.getId());
+	}
+
+	private static BlockPos findCamp(ServerLevel level, BlockPos spawn) {
+		for (var column : BlockPos.spiralAround(spawn, 48, Direction.EAST, Direction.SOUTH)) {
+			var camp = drySurface(level, column);
+			if (camp != null && connectsToTerrain(level, camp, camp.offset(-3, 0, 2), Direction.WEST)
+					&& connectsToTerrain(level, camp, camp.offset(4, 0, 2), Direction.EAST)) {
+				return camp;
+			}
+		}
+		throw new AssertionError("Expected dry generated terrain with two walkable exits from the benchmark camp");
+	}
+
+	private static boolean connectsToTerrain(ServerLevel level, BlockPos camp, BlockPos edge, Direction outward) {
+		int height = camp.getY();
+		for (int offset = 0; offset < 8; offset++) {
+			var feet = drySurface(level, edge.relative(outward, offset));
+			if (feet == null || Math.abs(feet.getY() - height) > 1) return false;
+			height = feet.getY();
+		}
+		return true;
+	}
+
+	private static BlockPos drySurface(ServerLevel level, BlockPos column) {
+		level.getChunk(column);
+		var feet = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, column);
+		return hasDryFooting(level, feet) ? feet : null;
+	}
+
+	private static BlockPos findNetherPad(ServerLevel level, BlockPos linkedColumn) {
+		// Keep the pad within the return portal's Overworld search radius.
+		for (int step = 0; step <= 64; step++) {
+			int delta = (step + 1) / 2 * (step % 2 == 0 ? -1 : 1);
+			for (var column : BlockPos.spiralAround(linkedColumn.above(delta), 12, Direction.EAST, Direction.SOUTH)) {
+				for (var direction : Direction.Plane.HORIZONTAL) {
+					int edge = direction.getAxis() == Direction.Axis.Z ? 5 : direction == Direction.EAST ? 4 : 3;
+					if (leadsIntoCave(level, column.relative(direction, edge), direction)) return column.immutable();
+				}
+			}
+		}
+		throw new AssertionError("Expected a clear route from the staged Nether portal to the generated cave");
+	}
+
+	private static boolean leadsIntoCave(ServerLevel level, BlockPos edge, Direction outward) {
+		var position = edge;
+		for (int step = 0; step < 8; step++) {
+			var next = position.relative(outward);
+			level.getChunk(next);
+			if (hasDryFooting(level, next)) position = next;
+			else if (hasDryFooting(level, next.below())) position = next.below();
+			else if (hasDryFooting(level, next.above())) position = next.above();
+			else return false;
+		}
+		return true;
+	}
+
+	private static boolean hasDryFooting(ServerLevel level, BlockPos feet) {
+		var floor = feet.below();
+		var ground = level.getBlockState(floor);
+		var feetState = level.getBlockState(feet);
+		return ground.isFaceSturdy(level, floor, Direction.UP) && ground.getFluidState().isEmpty() && !ground.is(Blocks.MAGMA_BLOCK)
+				&& feetState.getCollisionShape(level, feet).isEmpty() && !feetState.is(Blocks.FIRE) && !feetState.is(Blocks.SOUL_FIRE)
+				&& level.getBlockState(feet.above()).getCollisionShape(level, feet.above()).isEmpty()
+				&& level.getFluidState(feet).isEmpty() && level.getFluidState(feet.above()).isEmpty();
+	}
+
+	private static void prepareCamp(ServerLevel level, BlockPos center) {
+		for (var pos : BlockPos.betweenClosed(center.offset(-2, -1, 1), center.offset(3, -1, 5))) {
+			level.setBlockAndUpdate(pos, Blocks.COBBLESTONE.defaultBlockState());
+		}
+		for (var pos : BlockPos.betweenClosed(center.offset(-2, 0, 1), center.offset(3, 2, 5))) {
+			level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+		}
+		var bed = Blocks.RED_BED.defaultBlockState().setValue(BedBlock.FACING, Direction.SOUTH);
+		level.setBlockAndUpdate(center.south(4), bed.setValue(BedBlock.PART, BedPart.FOOT));
+		level.setBlockAndUpdate(center.south(5), bed.setValue(BedBlock.PART, BedPart.HEAD));
+		level.setBlockAndUpdate(center.south(4).east(), Blocks.CRAFTING_TABLE.defaultBlockState());
+	}
+
+	private static void equip(ServerPlayer owner, ExpeditionBenchmarkStart start) {
+		var inventory = owner.getInventory();
+		for (var item : List.of(new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.WOODEN_PICKAXE),
+				new ItemStack(Items.SHIELD), new ItemStack(Items.IRON_SWORD), new ItemStack(Items.WATER_BUCKET),
+				new ItemStack(Items.BOW), new ItemStack(Items.ARROW, 64), new ItemStack(Items.COBBLESTONE, 64),
+				new ItemStack(Items.COOKED_BEEF, 24), new ItemStack(ModItems.FIELD_GUIDE), new ItemStack(ModItems.CAMP_MAT))) {
+			inventory.add(item);
+		}
+		if (start == ExpeditionBenchmarkStart.POST_BLAZE) {
+			inventory.add(new ItemStack(Items.BLAZE_POWDER, ExpeditionSurvivalVictory.STRONGHOLD_EYES));
+			inventory.add(new ItemStack(Items.ENDER_PEARL, 16));
+			inventory.add(new ItemStack(Items.ENDER_PEARL, ExpeditionSurvivalVictory.STRONGHOLD_EYES - 16));
+			inventory.add(new ItemStack(Items.WATER_BUCKET));
+			inventory.add(new ItemStack(Items.ARROW, 32));
+		}
+	}
+
+	private static JsonObject manifest(long seed, ExpeditionBenchmarkStart start, ServerPlayer owner,
+			MushroomYorkieEntity dog, Fixture fixture) {
+		var camp = new JsonObject();
+		camp.add("bed", coordinates(fixture.camp().south(4)));
+		camp.add("table", coordinates(fixture.camp().south(4).east()));
+		var campaign = new JsonObject();
+		campaign.addProperty("stage", start.stage);
+		campaign.addProperty("phase", start.phase);
+		campaign.addProperty("owner", owner.getGameProfile().name());
+		campaign.addProperty("dog", dog.getUUID().toString());
+		campaign.addProperty("gameTime", owner.level().getGameTime());
+		campaign.add("camp", camp);
+		var manifest = new JsonObject();
+		manifest.addProperty("seed", Long.toString(seed));
+		manifest.addProperty("origin", "assisted");
+		manifest.addProperty("benchmark_start", start.id);
+		manifest.addProperty("owner", owner.getUUID().toString());
+		manifest.addProperty("dog", dog.getUUID().toString());
+		manifest.add("dogPosition", coordinates(dog.blockPosition()));
+		manifest.add("campaign", campaign);
+		manifest.add("inventory", ExpeditionCampaignCheckpoint.inventory(owner));
+		return manifest;
+	}
+
+	private static JsonArray coordinates(BlockPos position) {
+		var result = new JsonArray();
+		result.add(position.getX());
+		result.add(position.getY());
+		result.add(position.getZ());
+		return result;
+	}
+
+	private record Fixture(BlockPos camp, UUID dogId, int runtimeId) {
+	}
+}

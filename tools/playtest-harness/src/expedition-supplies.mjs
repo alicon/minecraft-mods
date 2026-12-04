@@ -1,3 +1,4 @@
+import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
@@ -405,8 +406,14 @@ try {
     await awaitNativeProof('status', 'ready', 'The blocking skeleton fixture did not become ready');
   }
   const start = await action('observe');
+  const restoreRequested = !resume && process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST;
+  const netherEntryRestore = restoreRequested && stage === 'nether-powder' && start?.dimension === NETHER
+    ? JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8')) : null;
+  const restoredNetherEntry = netherEntryRestore?.benchmark_start === 'nether-entry'
+    && netherEntryRestore.campaign?.stage === stage && netherEntryRestore.campaign?.phase === 'nether'
+    && netherEntryRestore.campaign?.owner === start.name;
   const startDimension = ['end-crystal', 'generated-end-crystals', 'end-return'].includes(stage) ? 'minecraft:the_end' : OVERWORLD;
-  assert.ok(start?.inWorld && !start.dead && (start.dimension === startDimension
+  assert.ok(start?.inWorld && !start.dead && (start.dimension === startDimension || restoredNetherEntry
     || (resume && ['nether', 'nether-powder', 'stronghold', 'expedition'].includes(stage) && start.dimension === NETHER)
     || (resume && stage === 'expedition' && start.dimension === END)),
   'The controller was not in its expected starting dimension');
@@ -613,8 +620,10 @@ try {
       const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 128 });
       const beyondTracking = archive && Math.hypot(start.position.x - archive.shelter[0],
         start.position.z - archive.shelter[2]) > 48;
-      assert.ok(beyondTracking || dogs?.entities.some(dog => dog.uuid === companion && dog.health > 0),
-        'The original End companion is missing');
+      if (!beyondTracking && !dogs?.entities.some(dog => dog.uuid === companion && dog.health > 0)) {
+        throw await companionPrerequisiteError(companion,
+          'Could not verify the original End companion within bridge tracking range', ['M1-exists', 'M2-identity', 'M4-dimension']);
+      }
       await reportStatus('ready');
     } else {
       if (archive) assert.ok(blockPosition(archive.camp) && blockPosition(archive.shelter), 'The original End camp is missing');

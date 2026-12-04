@@ -38,6 +38,7 @@ final class ExpeditionEndReturnClientScenario {
 					&& !client.level.getEntities(client.player, client.player.getBoundingBox().inflate(128),
 							entity -> entity instanceof EnderDragon).isEmpty(), 300);
 			var server = world.getServer();
+			MushroomInvariantMonitor.install(server, ownerId, () -> dogId, status.getParent());
 			var start = server.computeOnServer(minecraft -> {
 				var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
 				var end = Objects.requireNonNull(minecraft.getLevel(Level.END));

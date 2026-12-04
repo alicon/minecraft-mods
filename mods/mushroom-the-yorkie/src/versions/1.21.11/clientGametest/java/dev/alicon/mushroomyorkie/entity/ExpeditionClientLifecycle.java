@@ -9,6 +9,7 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldBuilder;
+import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.world.Difficulty;
 
@@ -17,6 +18,18 @@ final class ExpeditionClientLifecycle {
 	}
 
 	private static final long CONTROLLER_SILENT_MILLIS = 600_000L;
+
+	static void configureClient(ClientGameTestContext context, Path report) {
+		int framerate = Integer.parseInt(System.getenv().getOrDefault("MUSHROOM_EXPEDITION_CLIENT_FPS", "30"));
+		context.runOnClient(client -> {
+			// The test's integrated server tick follows the client frame loop.
+			client.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
+			client.options.framerateLimit().set(framerate);
+			if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_HUD_DEBUG"))) {
+				ExpeditionDebugHud.install(report);
+			}
+		});
+	}
 
 	static boolean controllerTimedOut(Path status) throws IOException {
 		long lastActivity = Files.getLastModifiedTime(status).toMillis();
