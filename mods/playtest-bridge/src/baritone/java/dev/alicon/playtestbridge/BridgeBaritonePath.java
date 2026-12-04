@@ -47,7 +47,7 @@ public final class BridgeBaritonePath implements Runnable {
 		client.execute(() -> {
 			if (future.isCancelled()) return;
 			try {
-				if (client.getSingleplayerServer() != server || client.player == null || client.level == null) {
+				if (!inPrivateWorld(server) || client.player == null || client.level == null) {
 					throw new IllegalStateException("the disposable client world changed");
 				}
 				if (resultServer != server || resultLevel != client.level) {
@@ -122,11 +122,15 @@ public final class BridgeBaritonePath implements Runnable {
 	}
 
 	private void tick() {
+		if (resultServer != null && (!inPrivateWorld(resultServer) || client.level != resultLevel)) {
+			finish("failed", "world_changed");
+			resultServer = null;
+			resultLevel = null;
+		}
 		Job job = active;
 		if (job == null) return;
-		if (client.getSingleplayerServer() != resultServer || client.level != resultLevel
-				|| client.player != job.player() || job.player().isDeadOrDying()) {
-			finish("failed", "world_or_player_changed");
+		if (client.player != job.player() || job.player().isDeadOrDying()) {
+			finish("failed", "player_changed");
 			return;
 		}
 		try {
@@ -146,6 +150,11 @@ public final class BridgeBaritonePath implements Runnable {
 			PlaytestBridge.LOGGER.warn("Expedition path command failed", failure);
 			finish("failed", "pathfinder_error");
 		}
+	}
+
+	private boolean inPrivateWorld(MinecraftServer server) {
+		var integrated = client.getSingleplayerServer();
+		return integrated != null && integrated == server && !integrated.isPublished();
 	}
 
 	private void finish(String terminalState, String terminalReason) {
@@ -201,7 +210,7 @@ public final class BridgeBaritonePath implements Runnable {
 			config.chatDebug.value = false;
 			config.smoothLook.value = true;
 			config.smoothLookTicks.value = 6;
-			config.logger.value = message -> {};
+			config.logger.value = message -> PlaytestBridge.LOGGER.info("Expedition pathfinder: {}", message.getString());
 			return prior;
 		}
 

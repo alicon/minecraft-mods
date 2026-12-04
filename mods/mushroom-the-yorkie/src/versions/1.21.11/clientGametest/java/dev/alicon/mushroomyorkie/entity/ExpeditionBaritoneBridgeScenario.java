@@ -14,6 +14,7 @@ import java.util.concurrent.CompletionException;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -53,12 +54,14 @@ final class ExpeditionBaritoneBridgeScenario {
 		if (!arrived.getAsJsonObject("pos").equals(jsonPosition(goal))) {
 			throw new AssertionError("Bridge reported arrival outside the requested block: " + arrived);
 		}
+		System.out.println("Expedition Baritone walked to " + goal + " in " + arrived.get("ticks") + " ticks");
 
 		var ownerId = context.computeOnClient(client -> client.player.getUUID());
+		BlockPos ore = goal.east(3);
 		world.getServer().runOnServer(server -> {
 			var owner = server.getPlayerList().getPlayer(ownerId);
 			owner.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
-			owner.level().setBlockAndUpdate(goal.east(3), Blocks.DIAMOND_ORE.defaultBlockState());
+			owner.level().setBlockAndUpdate(ore, Blocks.DIAMOND_ORE.defaultBlockState());
 		});
 		context.waitTicks(5);
 		var mine = payload();
@@ -68,7 +71,17 @@ final class ExpeditionBaritoneBridgeScenario {
 		mine.addProperty("count", 1);
 		mine.addProperty("maxTicks", 300);
 		requireState(post("/mine", mine, 200), "pathing", "accepted");
-		requireState(awaitTerminal(320), "arrived", "goal_reached");
+		JsonObject miningResult = awaitTerminal(320);
+		if (!"arrived".equals(miningResult.get("state").getAsString())) {
+			String quarry = world.getServer().computeOnServer(server -> {
+				var owner = server.getPlayerList().getPlayer(ownerId);
+				var drops = owner.level().getEntitiesOfClass(ItemEntity.class, owner.getBoundingBox().inflate(8));
+				return owner.level().getBlockState(ore) + ", nearby drops "
+						+ drops.stream().map(ItemEntity::getItem).toList() + ", held " + owner.getMainHandItem();
+			});
+			throw new AssertionError("Native quarry at " + ore + " ended with " + miningResult + "; " + quarry);
+		}
+		requireState(miningResult, "arrived", "goal_reached");
 		if (!context.computeOnClient(client -> client.player.getInventory().getNonEquipmentItems().stream()
 				.anyMatch(stack -> stack.is(Items.DIAMOND)))) {
 			throw new AssertionError("The quarry did not yield a diamond to the native inventory");

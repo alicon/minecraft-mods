@@ -161,7 +161,8 @@ final class PlaytestBridgeServer {
 				JsonObject snapshot = runOnServerThread(() -> BridgeClientRequests.captureInputState(this::state));
 				sendJson(exchange, 200, BridgeClientRequests.input(this.server, snapshot, body));
 			} else if ("POST".equals(method) && BridgePathRequest.handles(path)) {
-				sendJson(exchange, 200, BridgeClientRequests.path(this.server, runOnServerThread(this::state), path, readBody(exchange)));
+				JsonObject scope = runOnServerThread(() -> BridgeClientRequests.pathScope(this.server));
+				sendJson(exchange, 200, BridgeClientRequests.path(this.server, scope, path, readBody(exchange)));
 			} else {
 				sendError(exchange, 404, "Unknown bridge endpoint");
 			}

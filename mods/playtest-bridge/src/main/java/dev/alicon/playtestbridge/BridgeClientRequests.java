@@ -6,6 +6,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.storage.LevelResource;
 
 /** Client requests stay separate from world mutations and validate before dispatch. */
 final class BridgeClientRequests {
@@ -42,6 +43,14 @@ final class BridgeClientRequests {
 			future.cancel(false);
 			throw failure;
 		}
+	}
+
+	static JsonObject pathScope(MinecraftServer server) {
+		var scope = new JsonObject();
+		scope.addProperty("singleplayer", server.isSingleplayer());
+		scope.addProperty("playerCount", server.getPlayerCount());
+		BridgeWorldMetadata.addTo(scope, server.overworld().getSeed(), server.getWorldPath(LevelResource.ROOT));
+		return scope;
 	}
 
 	static JsonObject input(MinecraftServer server, JsonObject state, JsonObject body) throws Exception {
