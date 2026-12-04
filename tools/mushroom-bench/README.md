@@ -154,6 +154,13 @@ reason. Terminal failures that have lost their diagnostics have a blank
 category and contribute only to the unclassified failure total. Reports
 with no terminal evidence, retired runs and active Windows rows are skipped.
 
+Use `kb.py ingest-creative SCENARIO REPORT_DIRECTORY` to attach a completed
+Mac Java report to its creative catalog case. The command verifies the
+recorded stage and exact source receipt. It reuses the original native run
+if it is already in the knowledge store. `kb.py creative-findings` groups
+the tagged outcomes by failure kind and preserves their bot, harness and mod
+classifications.
+
 Use `brief` before starting dragon or harness work. Category rates use the
 scored trials in the most recent imported benchmark attempt. The brief also
 shows architecture suspects, open and shelved hypotheses, and recent gate
