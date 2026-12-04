@@ -44,7 +44,7 @@ def read_log(report, name):
     return path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
 
 
-def violation_events(report):
+def violation_events(report, *, subject=None):
     events = []
     for line in read_log(report, 'mushroom-violations.jsonl').splitlines():
         try:
@@ -52,13 +52,14 @@ def violation_events(report):
         except json.JSONDecodeError:
             continue
         if (isinstance(event, dict) and isinstance(event.get('id'), str)
-                and isinstance(event.get('detail'), str)):
+                and isinstance(event.get('detail'), str)
+                and (subject is None or event.get('subject', 'mushroom') == subject)):
             events.append(event)
     return events
 
 
-def violation_counts(report):
-    return dict(Counter(event['id'] for event in violation_events(report)))
+def violation_counts(report, *, subject='mushroom'):
+    return dict(Counter(event['id'] for event in violation_events(report, subject=subject)))
 
 
 def violation_category(event):
@@ -96,7 +97,7 @@ def classify(report, criteria, returncode, timed_out=False, *, include_passive=T
         for marker in criteria['log_markers']
     ):
         return 'pass', None
-    events = violation_events(report) if include_passive else []
+    events = violation_events(report, subject='mushroom') if include_passive else []
     monitor = read_log(report, 'mushroom-invariant-violation').strip()
     if events:
         return 'fail-mushroom', violation_category(events[-1])
@@ -180,8 +181,10 @@ def summarize(runs, unavailable=None):
     trials = len(runs) - counts['fail-harness']
     invalid = bool(runs and 5 * counts['fail-harness'] > len(runs))
     invariant_counts = Counter()
+    player_counts = Counter()
     for run in runs:
         invariant_counts.update(run.get('mushroom_violations', {}))
+        player_counts.update(run.get('player_violations', {}))
     summary = {
         'k': len(runs),
         **{key: counts[key] for key in OUTCOMES},
@@ -189,6 +192,8 @@ def summarize(runs, unavailable=None):
         'wilson95': wilson95(counts['pass'], trials),
         'mushroom_violations': sum(invariant_counts.values()),
         'mushroom_violations_by_id': dict(invariant_counts),
+        'player_violations': sum(player_counts.values()),
+        'player_violations_by_id': dict(player_counts),
         'failure_categories': dict(Counter(run['category'] for run in runs if run['category'])),
         'runs': runs,
         'invalid': invalid,

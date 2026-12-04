@@ -378,6 +378,7 @@ def mac_trial_result(report, segment, case, returncode, timed_out):
         'origin': segment['start']['origin'],
         'host': 'mac',
         'mushroom_violations': violation_counts(report),
+        'player_violations': violation_counts(report, subject='player'),
         'outcome': outcome,
         'category': category,
         'report': str(report),

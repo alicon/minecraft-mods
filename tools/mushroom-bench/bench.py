@@ -83,7 +83,8 @@ def reclassify_trial(path, trial, case, revision, definition, *, verify_source=F
                 raise ValueError(f'Prior attempt paired a different Windows readiness receipt with {report}')
     outcome, category = classify(report, definition['pass'], trial['returncode'], timed_out)
     return {**trial, 'outcome': outcome, 'category': category, 'host': trial.get('host', 'mac'),
-            'mushroom_violations': violation_counts(report), 'timed_out': timed_out,
+            'mushroom_violations': violation_counts(report), 'player_violations': violation_counts(report, subject='player'),
+            'timed_out': timed_out,
             'imported_from': str(path), 'reclassified': True}
 
 
@@ -590,7 +591,7 @@ def gate_category_evidence(definitions, include_passive, name, trial):
     if terminal:
         yield terminal
     if include_passive:
-        yield from (violation_category(event) for event in violation_events(report))
+        yield from (violation_category(event) for event in violation_events(report, subject='mushroom'))
 
 
 def run_gate(args, qa_home, definitions):
