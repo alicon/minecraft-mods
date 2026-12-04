@@ -10,7 +10,7 @@ import { askCampaignAdviser } from './expedition-coach.mjs';
 import { replayPilotHomes } from './expedition-pilot-homes.mjs';
 import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
 import { quarryLandingIsClear } from './expedition-navigation.mjs';
-import { canRecoverDaylightFood, expeditionPlayerFoodCount, openNearbyExpeditionTable, retreatFromNearbyMob } from './expedition-home.mjs';
+import { canRecoverDaylightFood, expeditionPlayerFoodCount, hunt, openNearbyExpeditionTable, retreatFromNearbyMob } from './expedition-home.mjs';
 
 import { createSurvivalSupervisor, executeSurvivalEgress } from './expedition-supervisor-handoff.mjs';
 
@@ -53,6 +53,42 @@ if (process.env.MUSHROOM_PILOT_CASE === 'avatar') {
 }
 
 assert.equal(process.env.MUSHROOM_EXPEDITION_SURVIVAL_PILOT, '1', 'Use the disposable pilot fixture');
+
+if (process.env.MUSHROOM_PILOT_CASE === 'combat-aim') {
+  await input('stop');
+  await input('set_reflexes', { autoEat: false });
+  const arena = await stage('aim-sheep');
+  const probe = await input('look', { yaw: 160, pitch: 15 });
+  assert.ok(probe?.turnSamples?.length > 1, 'The native bridge must record every sampled turn');
+  const start = await input('observe');
+  const { entities } = await input('get_entities', { type: 'minecraft:sheep', radius: 6 });
+  assert.equal(entities.length, 1, 'The matched arena must contain one sheep');
+  const [sheep] = entities;
+  const looks = [];
+  const sheepPositions = [sheep.pos];
+  let attacks = 0;
+  const track = async (name, args) => {
+    const result = await input(name, args);
+    if (name === 'look' && args?.entityId === sheep.id && result?.turnSamples) looks.push(result.turnSamples);
+    if (name === 'get_entities' && args?.type === sheep.type) {
+      const visible = result?.entities?.find(entity => entity.id === sheep.id);
+      if (visible) sheepPositions.push(visible.pos);
+    }
+    if (name === 'attack_entity' && args?.entityId === sheep.id) attacks++;
+    return result;
+  };
+  const matches = item => /^(?:minecraft:[a-z_]+_wool|minecraft:mutton)$/.test(item ?? '');
+  const huntCompleted = await hunt(track, sheep, matches, async () => true);
+  const finish = await input('observe');
+  const items = (await input('get_inventory')).slots.filter(item => matches(item.id));
+  await writeFile(join(report, 'combat-aim-native.json'), JSON.stringify({
+    turn_easing: process.env.MUSHROOM_EXPEDITION_TURN_EASING === '1',
+    arena, referenceTurn: probe.turnSamples, sheepPositions, targetTurns: looks, attacks,
+    huntCompleted, items, startTick: start.gameTime, finishTick: finish.gameTime,
+  }) + '\n');
+  assert.ok(huntCompleted && attacks && looks.length, 'The native controller must complete the sheep hunt');
+  process.exit(0);
+}
 
 if (process.env.MUSHROOM_PILOT_CASE === 'house') {
   const restored = JSON.parse(await readFile(join(report, 'restored-checkpoint.json'), 'utf8'));

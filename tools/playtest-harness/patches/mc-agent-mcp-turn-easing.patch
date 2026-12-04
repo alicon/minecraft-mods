@@ -1,0 +1,36 @@
+diff --git a/src/client/java/com/mcagent/mcp/client/control/TurnTask.java b/src/client/java/com/mcagent/mcp/client/control/TurnTask.java
+index 6172aba..99ea0e5 100644
+--- a/src/client/java/com/mcagent/mcp/client/control/TurnTask.java
++++ b/src/client/java/com/mcagent/mcp/client/control/TurnTask.java
+@@ -3,0 +4 @@ import com.google.gson.JsonObject;
++import com.google.gson.JsonArray;
+@@ -9 +10 @@ import java.util.concurrent.CompletableFuture;
+-/** Completes a turn in 1–6 client ticks, using the shortest yaw arc. */
++/** Turns along the shortest yaw arc with a bounded change per client tick. */
+@@ -10,0 +12,3 @@ final class TurnTask {
++	private static final float MAX_DEGREES_PER_TICK = 30;
++	private static final boolean EASE = "1".equals(System.getenv("MUSHROOM_EXPEDITION_TURN_EASING"));
++	private static final boolean TRACE = "1".equals(System.getenv("MUSHROOM_EXPEDITION_AIM_TRACE"));
+@@ -16,0 +21 @@ final class TurnTask {
++	private final JsonArray samples = TRACE ? new JsonArray() : null;
+@@ -24 +29,5 @@ final class TurnTask {
+-		duration = Math.max(1, (int) Math.ceil(Math.max(Math.abs(yawDelta), Math.abs(pitchDelta)) / 30));
++		float angle = Math.max(Math.abs(yawDelta), Math.abs(pitchDelta));
++		// Smoothstep's peak speed is 1.5 times its average. Leave small corrections responsive.
++		float speed = EASE ? MAX_DEGREES_PER_TICK / 1.5F : MAX_DEGREES_PER_TICK;
++		duration = Math.max(EASE && angle >= 12 ? 3 : 1, (int) Math.ceil(angle / speed));
++		if (samples != null) sample(player);
+@@ -28,0 +38 @@ final class TurnTask {
++		if (EASE) progress = progress * progress * (3 - 2 * progress);
+@@ -31,0 +42 @@ final class TurnTask {
++		if (samples != null) sample(player);
+@@ -35,0 +47 @@ final class TurnTask {
++		if (samples != null) view.add("turnSamples", samples);
+@@ -38,0 +51,7 @@ final class TurnTask {
++
++	private void sample(LocalPlayer player) {
++		var sample = new JsonArray();
++		sample.add(player.getYRot());
++		sample.add(player.getXRot());
++		samples.add(sample);
++	}
