@@ -1,3 +1,4 @@
+import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { portalScoutGoals } from './expedition-coach.mjs';
@@ -1027,7 +1028,7 @@ async function waitFor(action, predicate, description) {
     if (player?.inWorld && await predicate(player)) return player;
     await setTimeout(250);
   }
-  throw new Error(description);
+  throw typeof description === 'function' ? await description() : new Error(description);
 }
 
 export async function withCompanion(action, dimension, uuid) {
@@ -1035,7 +1036,8 @@ export async function withCompanion(action, dimension, uuid) {
     if (player.dimension !== dimension) return false;
     const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 24 });
     return dogs?.entities.some(dog => dog.uuid === uuid && dog.health > 0);
-  }, `The player and original living Mushroom did not arrive together in ${dimension}`);
+  }, () => companionPrerequisiteError(uuid, 'The player and original living Mushroom did not arrive together in '
+    + dimension, ['M1-exists', 'M2-identity', 'M3-follow', 'M4-dimension']));
 }
 
 async function walk(action, pos) {

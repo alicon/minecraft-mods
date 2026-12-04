@@ -1,3 +1,4 @@
+import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -72,13 +73,18 @@ export function hasPortalCastingSupplies({ slots }) {
 export async function verifyCastingCampStay(action, uuid, [x, y, z]) {
   const view = await action('get_entities', { type: DOG, radius: 32 });
   const dog = view?.entities?.find(entity => entity.uuid === uuid);
-  assert.ok(dog?.sitting === true && dog.sleeping === false
-    && Math.floor(dog.pos[1]) === Math.floor(y) && Math.hypot(dog.pos[0] - x, dog.pos[2] - z) <= 1.5,
-    'The original Mushroom left his safe casting stay');
-  assert.ok(dog.health >= 9, 'The original Mushroom needs care before casting can continue');
+  if (dog?.sitting !== true || dog.sleeping !== false
+      || Math.floor(dog.pos[1]) !== Math.floor(y) || !(Math.hypot(dog.pos[0] - x, dog.pos[2] - z) <= 1.5)) {
+    throw await companionPrerequisiteError(uuid, 'The original Mushroom left his safe casting stay', ['M1-exists', 'M7-stay']);
+  }
+  if (!(dog.health >= 9)) {
+    throw await companionPrerequisiteError(uuid, 'The original Mushroom needs care before casting can continue', ['M6-care']);
+  }
   const floor = dog.pos.map(Math.floor);
   floor[1]--;
-  assert.ok(hasDrySupport(await observeBlock(action, floor)), 'Mushroom lost dry footing beside the casting bank');
+  if (!hasDrySupport(await observeBlock(action, floor))) {
+    throw await companionPrerequisiteError(uuid, 'Mushroom lost dry footing beside the casting bank', ['M5-stuck']);
+  }
   return dog;
 }
 

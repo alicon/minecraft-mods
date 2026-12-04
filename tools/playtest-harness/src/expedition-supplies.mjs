@@ -1,3 +1,4 @@
+import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
@@ -155,27 +156,6 @@ const interruptibleWork = new Set(['go_to', 'move', 'break_block', 'interact_blo
 const lastReport = new Map();
 
 class ExpeditionCompanionDeath extends Error {}
-
-async function describeMissingCompanion(uuid) {
-  const events = await readFile(join(dirname(statusFile), 'mushroom-violations.jsonl'), 'utf8').catch(error => {
-    if (error.code !== 'ENOENT') throw error;
-    return '';
-  });
-  for (const line of events.trimEnd().split('\n').reverse()) {
-    if (!line) continue;
-    let violation;
-    try {
-      violation = JSON.parse(line);
-    } catch {
-      // A monitor appending its next event may share this read.
-      continue;
-    }
-    if (violation.dog_uuid === uuid && ['M1-exists', 'M2-identity', 'M4-dimension'].includes(violation.id)) {
-      return new Error(`Companion prerequisite blocked by ${violation.id}. See mushroom-violations.jsonl at tick ${violation.tick}`);
-    }
-  }
-  return new Error('Could not verify the original End companion within bridge tracking range');
-}
 
 async function narrate(kind, message, interval = 0) {
   const now = performance.now();
@@ -635,7 +615,8 @@ try {
       const beyondTracking = archive && Math.hypot(start.position.x - archive.shelter[0],
         start.position.z - archive.shelter[2]) > 48;
       if (!beyondTracking && !dogs?.entities.some(dog => dog.uuid === companion && dog.health > 0)) {
-        throw await describeMissingCompanion(companion);
+        throw await companionPrerequisiteError(companion,
+          'Could not verify the original End companion within bridge tracking range', ['M1-exists', 'M2-identity', 'M4-dimension']);
       }
       await reportStatus('ready');
     } else {
