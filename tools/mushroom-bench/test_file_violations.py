@@ -6,6 +6,8 @@ from file_violations import LABEL, observations, reconcile
 
 
 class FakeGithub:
+    repository = 'alicon/minecraft-mods'
+
     def __init__(self):
         self.records = []
         self.writes = []
@@ -14,18 +16,20 @@ class FakeGithub:
         pass
 
     def issues(self):
-        return self.records.copy()
+        return []
 
-    def request(self, method, path, body):
-        self.writes.append((method, path, body))
+    def request(self, method, path, body=None):
+        if method != 'GET':
+            self.writes.append((method, path, body))
         if method == 'POST':
             issue = {**body, 'number': 123}
             self.records.append(issue)
             return issue
         number = int(path.rsplit('/', 1)[-1])
         issue = next(row for row in self.records if row['number'] == number)
-        issue.update(body)
-        return issue
+        if body is not None:
+            issue.update(body)
+        return issue.copy()
 
 
 class ViolationFilingTests(unittest.TestCase):
@@ -40,14 +44,15 @@ class ViolationFilingTests(unittest.TestCase):
             (report / 'mushroom-violations.jsonl').write_text(event + event)
             items = list(observations(report, 'seed-1', 'a' * 40))
             github = FakeGithub()
-            self.assertEqual(reconcile(github, items), [('created', 123)])
-            self.assertEqual(reconcile(github, items), [('unchanged', 123)])
+            receipts = report / 'receipts.json'
+            self.assertEqual(reconcile(github, items, receipts), [('created', 123)])
+            self.assertEqual(reconcile(github, items, receipts), [('unchanged', 123)])
             self.assertEqual(len(github.writes), 1)
             self.assertEqual(github.records[0]['labels'], [LABEL])
 
             other_run = list(observations(report, 'seed-2', 'a' * 40))
-            self.assertEqual(reconcile(github, other_run), [('updated', 123)])
-            self.assertEqual(reconcile(github, other_run), [('unchanged', 123)])
+            self.assertEqual(reconcile(github, other_run, receipts), [('updated', 123)])
+            self.assertEqual(reconcile(github, other_run, receipts), [('unchanged', 123)])
             self.assertEqual(len(github.records), 1)
             self.assertEqual(len(github.writes), 2)
 
@@ -58,3 +63,29 @@ class ViolationFilingTests(unittest.TestCase):
             (report / 'mushroom-violations.jsonl').write_text(
                 '{"id":"M3-follow","detail":"Far","snapshot":"."}\n')
             self.assertEqual(list(observations(report, 'seed-1', 'a' * 40)), [])
+
+    def test_uncertain_creation_waits_for_the_remote_issue(self):
+        class DelayedGithub(FakeGithub):
+            visible = False
+
+            def issues(self):
+                return self.records.copy() if self.visible else []
+
+            def request(self, method, path, body=None):
+                issue = super().request(method, path, body)
+                if method == 'POST':
+                    raise TimeoutError('Lost the response after creating the issue')
+                return issue
+
+        with tempfile.TemporaryDirectory() as location:
+            receipt = Path(location) / 'receipts.json'
+            github = DelayedGithub()
+            item = {'marker': '<!-- invariant -->', 'title': 'M3 follow',
+                    'evidence_marker': '<!-- evidence -->', 'evidence': 'Verified reproduction'}
+            with self.assertRaises(TimeoutError):
+                reconcile(github, [item], receipt)
+            with self.assertRaisesRegex(ValueError, 'earlier filing'):
+                reconcile(github, [item], receipt)
+            github.visible = True
+            self.assertEqual(reconcile(github, [item], receipt), [('unchanged', 123)])
+            self.assertEqual(len(github.writes), 1)

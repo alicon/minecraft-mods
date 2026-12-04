@@ -14,11 +14,13 @@ import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from fixtures import read_json, write_json
 from results import normalize_category, violation_events
 
 
 LABEL = 'mushroom-bug'
 DEFAULT_LOCK = Path.home() / 'Library/Application Support/MushroomQA/mushroom-violation-filing.lock'
+RECEIPTS = DEFAULT_LOCK.with_suffix('.json')
 
 
 class Github:
@@ -37,7 +39,8 @@ class Github:
     def issues(self):
         for page in range(1, 101):
             batch = self.request('GET', f'/issues?state=all&labels={LABEL}&per_page=100&page={page}')
-            yield from (issue for issue in batch if 'pull_request' not in issue)
+            yield from (issue for issue in batch
+                        if 'pull_request' not in issue and issue.get('state_reason') != 'duplicate')
             if len(batch) < 100:
                 return
         raise ValueError('Search exceeded the labeled issue page limit')
@@ -106,14 +109,23 @@ def observations(report, fixture, revision):
         }
 
 
-def reconcile(github, items):
+def reconcile(github, items, receipt_path):
     if not items:
         return []
     github.ensure_label()
     existing = list(github.issues())
+    filing_state = read_json(receipt_path) if receipt_path.exists() else {}
+    filed = filing_state.setdefault(github.repository, {})
     receipts = []
     for item in items:
-        issue = next((issue for issue in existing if item['marker'] in (issue.get('body') or '')), None)
+        marker = item['marker']
+        number = filed.get(marker)
+        if number is not None:
+            issue = github.request('GET', f'/issues/{number}')
+            if marker not in (issue.get('body') or '') or issue.get('state_reason') == 'duplicate':
+                raise ValueError(f'Filing receipt #{number} no longer identifies {item["title"]}')
+        else:
+            issue = next((issue for issue in existing if marker in (issue.get('body') or '')), None)
         if issue is None:
             title_matches = [issue for issue in existing if issue['title'] == item['title']]
             if len(title_matches) > 1:
@@ -121,9 +133,22 @@ def reconcile(github, items):
             issue = title_matches[0] if title_matches else None
         evidence = item['evidence_marker'] + '\n' + item['evidence']
         if issue is None:
-            receipt = github.request('POST', '/issues', {
-                'title': item['title'], 'body': item['marker'] + '\n\n' + evidence, 'labels': [LABEL],
-            })
+            if marker in filed:
+                raise ValueError(f'GitHub has yet to confirm the earlier filing of {item["title"]}')
+            # The label-filtered list can lag immediately after GitHub accepts a write.
+            filed[marker] = None
+            write_json(receipt_path, filing_state)
+            try:
+                receipt = github.request('POST', '/issues', {
+                    'title': item['title'], 'body': marker + '\n\n' + evidence, 'labels': [LABEL],
+                })
+            except HTTPError as error:
+                if 400 <= error.code < 500 and error.code != 408:
+                    del filed[marker]
+                    write_json(receipt_path, filing_state)
+                raise
+            filed[marker] = receipt['number']
+            write_json(receipt_path, filing_state)
             existing.append(receipt)
             receipts.append(('created', receipt['number']))
         elif item['evidence_marker'] not in (issue.get('body') or ''):
@@ -135,6 +160,9 @@ def reconcile(github, items):
             receipts.append(('updated', issue['number']))
         else:
             receipts.append(('unchanged', issue['number']))
+        if issue is not None and filed.get(marker) != issue['number']:
+            filed[marker] = issue['number']
+            write_json(receipt_path, filing_state)
     return receipts
 
 
@@ -159,7 +187,7 @@ def main():
         if not token:
             raise ValueError('Set GH_TOKEN or GITHUB_TOKEN to file issues')
         with filing_lock(DEFAULT_LOCK):
-            for action, number in reconcile(Github(args.repo, token), items):
+            for action, number in reconcile(Github(args.repo, token), items, RECEIPTS):
                 print(f'{action} #{number}')
     except (OSError, ValueError) as error:
         print(f'Mushroom filing: {error}', file=sys.stderr)
