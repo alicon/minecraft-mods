@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
+import socket
 import tempfile
+from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
@@ -8,6 +10,7 @@ from bench import import_trials
 from fixtures import prepare_restore, read_json, sha256, tar_digest, write_json
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, wilson95
 from windows_worker import collect_windows_trial, read_native_receipt
+from worker import launch_trial
 
 
 PASS = {
@@ -117,6 +120,28 @@ class FixtureTests(unittest.TestCase):
             (world / 'level.dat').write_bytes(b'edited')
             with self.assertRaisesRegex(ValueError, 'digest'):
                 prepare_restore(fixture, report)
+
+class MacWorkerTests(unittest.TestCase):
+    def test_an_occupied_previous_bridge_port_does_not_block_the_next_trial(self):
+        with tempfile.TemporaryDirectory() as temp, socket.socket() as previous_bridge:
+            previous_bridge.bind(('127.0.0.1', 0))
+            previous_bridge.listen()
+            previous_port = previous_bridge.getsockname()[1]
+            # Before the fix, this synthetic slot would select the occupied port.
+            slot = previous_port - 28500
+            root = Path(temp)
+            segment = {'pass': PASS, 'stage': 'adoption', 'max_ticks': 10, 'start': {'origin': 'natural'}}
+            with (root / 'lease').open('a') as lease, patch('worker.subprocess.Popen') as spawn:
+                spawn.return_value.pid = 1234
+                spawn.return_value.wait.return_value = 0
+                launch_trial(root, root / 'bridge.jar', 'a' * 40, root, root / 'trial', segment,
+                             ('seed-1', 1, None), slot, lease, 20, Event())
+            spawn.assert_called_once()
+            port = int(spawn.call_args.kwargs['env']['MUSHROOM_EXPEDITION_BRIDGE_PORT'])
+            self.assertGreater(port, 1023)
+            self.assertNotEqual(port, previous_port)
+            self.assertEqual(read_json(root / 'trial' / 'launch.json')['port'], port)
+
 
 class AttemptImportTests(unittest.TestCase):
     def test_reclassifies_terminal_results_and_drops_cancelled_or_unready_trials(self):

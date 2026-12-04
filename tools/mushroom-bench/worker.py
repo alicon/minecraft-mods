@@ -182,14 +182,16 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
     fixture_id, seed, fixture = case
     root.mkdir(parents=True, exist_ok=False)
     criteria = segment['pass']
-    port = 28500 + slot
     returncode = None
     timed_out = False
     report = root
     try:
-        with socket.socket() as probe:
-            probe.bind(('127.0.0.1', port))
         restore = prepare_restore(fixture, root) if fixture else None
+        # The capacity lease owns a worker slot. Give each client a fresh port
+        # so a previous bridge's TCP connections can finish closing independently.
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
         env = environment(runtime, revision, root, segment, seed, port, restore, tick_rate)
         # Native stage windows bound game ticks. The wall-clock backstop
         # leaves space for the first Gradle build and client startup.
