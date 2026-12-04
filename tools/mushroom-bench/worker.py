@@ -244,5 +244,6 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         'category': category,
         'report': str(report),
         'returncode': returncode,
+        'timed_out': timed_out,
         'fixture_sha256': read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None,
     }
