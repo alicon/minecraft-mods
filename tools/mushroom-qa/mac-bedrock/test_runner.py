@@ -210,6 +210,27 @@ class RunnerTest(unittest.TestCase):
                 session.ui("key", "w")
         send.assert_not_called()
 
+    def test_alternating_blockers_cannot_reset_the_same_checkpoint_budget(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            runner.write_json(home / "config.json", {
+                "worlds": folder, "profile_directory": folder, "fixture": "unused",
+                "fixture_sha256": "fixture", "client": "Retail test client",
+            })
+            witnesses = iter(["visible-window", "dispatch", "visible-window"])
+            def stall(session):
+                session.progress = next(witnesses)
+                raise runner.Blocked("No next witness")
+            with patch("runner.executable", return_value="true"), \
+                    patch("runner.time.time") as clock, \
+                    patch.object(runner.Session, "exercise", autospec=True, side_effect=stall), \
+                    patch.object(runner.Session, "recovery_witness", return_value=False):
+                for now in (1000, 2000, 3000, 4000):
+                    clock.return_value = now
+                    runner.tick(home)
+            self.assertEqual(len(list((home / "evidence").iterdir())), 3)
+            self.assertEqual(runner.read_json(home / "rotation.json")["retry_guard"]["attempts"], 2)
+
     def test_recovery_probes_for_readiness_without_touching_any_open_world(self):
         with TemporaryDirectory() as folder:
             home = Path(folder)

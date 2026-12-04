@@ -532,6 +532,7 @@ def tick(home):
                 ready = False
             if ready:
                 previous.pop("retry_guard", None)
+                previous.pop("failed_checkpoints", None)
                 previous.update(failures=0, retry_at=0)
                 guard = {}
             else:
@@ -613,15 +614,21 @@ def tick(home):
     retry = time.time() + (min(600, 25 * 2 ** min(failures, 5)) if failures else (15 if managed else 120))
     assignment = session.assignment
     retry_guard = {}
+    failed_checkpoints = {}
     if status == "blocked":
         # A new scenario or random seed cannot repair an unavailable client.
         context = None if failure_witness in STARTUP_WITNESSES else (
             assignment.adapter if assignment else "local-preflight")
-        attempts = guard.get("attempts", 0) if (
+        same_previous = (
             guard.get("witness") == failure_witness and guard.get("context") == context
-            and guard.get("client") == identity) else 0
+            and guard.get("client") == identity)
+        failed_checkpoints = previous.get("failed_checkpoints") or {}
+        key = json.dumps([identity, context, failure_witness], separators=(",", ":"))
+        attempts = failed_checkpoints.pop(key, guard.get("attempts", 0) if same_previous else 0) + 1
+        failed_checkpoints[key] = attempts
+        failed_checkpoints = dict(list(failed_checkpoints.items())[-32:])
         retry_guard = {"witness": failure_witness, "context": context, "client": identity,
-                       "attempts": attempts + 1, "probe_at": retry}
+                       "attempts": attempts, "probe_at": retry}
         if retry_guard["attempts"] >= RETRY_LIMIT:
             retry_guard["opened_at"] = int(now)
             detail["retry_guard"] = retry_guard
@@ -634,7 +641,7 @@ def tick(home):
                   route="local Worlds", **(assignment.metadata if assignment else {}), **detail)
     write_json(session.out / "mac-bedrock-result.json", result)
     write_json(rotation, dict(failures=failures, retry_at=retry, result=result, preflight=preflight,
-                              retry_guard=retry_guard))
+                              retry_guard=retry_guard, failed_checkpoints=failed_checkpoints))
     session.publish(status, reason, retry_at=retry, **({"retry_guard": retry_guard}
                     if retry_guard.get("attempts", 0) >= RETRY_LIMIT else {}))
     # Keep recent screenshots and failures without growing the test evidence indefinitely.
