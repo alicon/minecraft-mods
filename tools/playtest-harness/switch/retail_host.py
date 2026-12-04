@@ -378,7 +378,23 @@ while ([DateTime]::UtcNow -lt $Until) {{
         def title_menu(screen):
             return all(contains(screen, label) for label in ('Play', 'Settings', 'Marketplace')) and self.signed_in(screen)
 
-        _, targets = self.wait(title_menu, 'the registered Xbox profile at the title')
+        clear_since = None
+
+        def ready_title(screen):
+            nonlocal clear_since
+            # The title can already show Play while a startup overlay takes input.
+            startup_overlay = any(contains(screen, label) for label in (
+                'GeForce Experience', 'in-game overlay', 'Press Alt+Z',
+            ))
+            if not title_menu(screen) or startup_overlay:
+                clear_since = None
+                return False
+            now = time.monotonic()
+            if clear_since is None:
+                clear_since = now
+            return now - clear_since >= 1.5
+
+        _, targets = self.wait(ready_title, 'the registered Xbox profile at the title')
         for _ in range(8):
             if self.focused(targets, {'play', 'flay'}):
                 self.key('enter')

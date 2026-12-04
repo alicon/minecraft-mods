@@ -17,6 +17,31 @@ from retail_pair import REQUIRED_WITNESSES, RetailConnectionFailed, join_with_re
 
 
 class RetailPairTests(unittest.TestCase):
+    def test_windows_waits_for_the_signed_in_title_to_settle_before_activating_play(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name)
+        host = RetailHost(directory, directory, {'host_account': 'QAAccount'}, Mock())
+        title = 'Play\nSettings\nMarketplace\nQAAccount'
+        focus = [{'text': 'Play'}]
+
+        def wait(predicate, label):
+            if label == 'the registered Xbox profile at the title':
+                self.assertFalse(predicate(title + '\nGeForce Experience in-game overlay'))
+                self.assertFalse(predicate(title))
+                self.assertFalse(predicate(title + '\nPress Alt+Z'))
+                self.assertFalse(predicate(title))
+                self.assertTrue(predicate(title))
+            return title, focus
+
+        host.wait = wait
+        host.focused = Mock(return_value=True)
+        host.focused_world = Mock(return_value=True)
+        host.key = Mock()
+        with patch('retail_host.time.monotonic', side_effect=[1, 2, 4]):
+            host.open_world()
+        self.assertEqual(host.key.call_args_list, [call('enter'), call('enter')])
+
     def test_windows_stages_the_fixture_over_sftp_before_checking_readiness(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
