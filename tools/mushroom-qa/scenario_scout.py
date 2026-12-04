@@ -142,13 +142,14 @@ def creative_cycle(home, now):
     if existing.get('catalog_version') == version and existing.get('cycle') == cycle:
         return existing
     case = cases[cycle % len(cases)]
+    lane = case['lanes'][CREATIVE_PLATFORM]
     plan = submit_idea(home, {
         'id': f'creative-v{version}-{cycle}', 'title': case['title'],
         'goal': case['player_goal'], 'capability': case['creative']['capability'],
         'assertion': ' '.join(case['checks']), 'reference': 'https://github.com/alicon/minecraft-mods/issues/217',
     }, 'scenario-scout', now)
     selection = {'catalog_version': version, 'cycle': cycle, 'scenario': case['id'],
-                 'platform': CREATIVE_PLATFORM, 'adapter': case['lanes'][CREATIVE_PLATFORM]['adapter'],
+                 'platform': CREATIVE_PLATFORM, 'adapter': lane['adapter'], 'variation': lane['variants'][0],
                  'failure_kind': case['creative']['failure_kind'], 'proposal': plan['id']}
     write_json(path, selection)
     return selection

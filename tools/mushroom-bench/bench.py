@@ -25,6 +25,7 @@ from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_jso
 from gate import compare_gate, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room
 from regression_guards import regression_guards
+from resource_starts import STAGES as RESOURCE_STAGES, configured_cases, read_roster, score_report
 from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, summarize,
                      violation_category, violation_counts, violation_events)
 from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
@@ -92,7 +93,7 @@ def reclassify_trial(path, trial, case, revision, definition, *, verify_source=F
 def import_trials(paths, expected, roster, definitions):
     """Resume only settled cases with the same source, bridge, rate and fixture."""
     collected = {}
-    key_fields = ('revision', 'tick_rate', 'bridge_sha256', 'suite_sha256', 'snapshot_sha256')
+    key_fields = ('revision', 'tick_rate', 'bridge_sha256', 'suite_sha256', 'snapshot_sha256', 'resource_roster')
     for path in paths:
         previous = read_json(path)
         if (any(previous.get(key) != expected.get(key) for key in key_fields)
@@ -237,9 +238,26 @@ def run(args, qa_home, definitions, *, replay_case=None):
         raise ValueError(f'Unknown segments: {", ".join(sorted(unknown))}')
     hud_debug = getattr(args, 'hud_debug', False)
     resume_standing = getattr(args, 'resume_standing', False)
+    bench = qa_home / 'bench'
+    resource_path = getattr(args, 'resource_roster', None)
+    resource_selection = getattr(args, 'resource_case', None)
+    if resource_selection and resource_path is None:
+        raise ValueError('--resource-case requires --resource-roster')
+    resource = read_roster(resource_path, definitions, resource_selection) if resource_path else None
+    if resource and (args.baseline or replay_case is not None or args.host != 'mac' or args.tick_rate != 20
+                     or resume_standing or args.reattach or getattr(args, 'reattach_mac', ())
+                     or (args.segments and set(args.segments) - set(RESOURCE_STAGES))):
+        raise ValueError('Resource rosters use isolated Mac S0/S1 runs at 20 TPS')
+    private = bool(resource and resource['cohort'] == 'held-out')
+    if private and hud_debug:
+        raise ValueError('Keep the live HUD off in held-out runs')
+    names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
     selected = {name: {**item, 'environment': {**item.get('environment', {}),
                                                'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0'}}
-                for name, item in definitions.items() if args.segments is None or name in args.segments}
+                for name, item in definitions.items() if name in names_to_run}
+    if private:
+        for segment in selected.values():
+            segment['environment']['MUSHROOM_EXPEDITION_LIVE_VIEW'] = '0'
     if args.baseline and (args.segments is not None or args.k != K or args.tick_rate != 20
                           or hud_debug or resume_standing):
         raise ValueError('A production baseline requires fresh trials of the full fixed suite at 20 TPS with the HUD off')
@@ -251,7 +269,6 @@ def run(args, qa_home, definitions, *, replay_case=None):
     if hud_debug and not git('ls-tree', '-r', '--name-only', revision, '--', HUD_SOURCE):
         raise ValueError('The pinned revision has no expedition HUD support')
     status = git('status', '--short', '--untracked-files=all')
-    bench = qa_home / 'bench'
     pool = qa_home / 'dads-beast'
     fixtures = bench / 'fixtures'
     runtime = qa_home / 'mac-runtime'
@@ -259,6 +276,12 @@ def run(args, qa_home, definitions, *, replay_case=None):
     if replay and (args.baseline or len(selected) != 1):
         raise ValueError('A category replay needs exactly one start outside the frozen suite')
     evidence = qa_home / 'knowledge/replays' if replay else bench
+    if resource:
+        evidence = bench / 'resource-starts' / f'v{resource["version"]}' / resource['cohort']
+        if private:
+            evidence.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if evidence.stat().st_mode & 0o077:
+                raise ValueError('Keep the held-out evidence directory readable only by its operator')
     if args.baseline:
         config = read_json(pool / 'pool-config.json')
         mac_pin = config.get('fleet_campaign_rollout', {}).get('mac', {})
@@ -266,8 +289,14 @@ def run(args, qa_home, definitions, *, replay_case=None):
         pin = pin or read_json(pool / 'pool-state.json')['mac']['latest_revision']
         if git('rev-parse', '--verify', pin + '^{commit}') != revision:
             raise ValueError(f'{revision} is not the Mac production pin {pin}')
-    roster = {name: [replay_case] if replay else cases(fixtures, segment, args.k)
-              for name, segment in selected.items()}
+    if resource:
+        if resource['profiles'].keys() & configured_cases(fixtures, definitions):
+            raise ValueError('A resource start reuses a frozen archive seed')
+        resource_cases = [(f'seed-{seed}', seed, None) for seed in list(resource['profiles'])[:args.k]]
+        roster = {name: resource_cases for name in selected}
+    else:
+        roster = {name: [replay_case] if replay else cases(fixtures, segment, args.k)
+                  for name, segment in selected.items()}
     archive, digest = snapshot(revision, bench / 'snapshots')
     jars = sorted(runtime.glob('mc-agent-mcp-*.jar'), key=lambda p: p.stat().st_mtime_ns)
     if not jars:
@@ -293,7 +322,13 @@ def run(args, qa_home, definitions, *, replay_case=None):
     }
     if replay:
         output['scope'] = 'category-replay'
+    if resource:
+        output['scope'] = 'resource-start'
+        output['resource_roster'] = {key: resource[key] for key in ('version', 'cohort', 'sha256', 'selection')}
     collected = import_trials(args.resume, output, roster, definitions)
+    if resource:
+        for item in collected.values():
+            item['resource_escape'] = score_report(item['report'], resource['profiles'][item['seed']], item['outcome'])
     reattach = reattach_requests(args.reattach, bench, output, roster, definitions, collected)
     if reattach and 'windows' not in output['hosts']:
         raise ValueError('Windows reattachment requires a Windows or mixed run')
@@ -407,7 +442,12 @@ def run(args, qa_home, definitions, *, replay_case=None):
                 omitted.append(item)
             else:
                 collected[(name, item['fixture'])] = item
-            print(f'{name} {item["fixture"]} {item["outcome"]} {item["report"]}', flush=True)
+            if resource:
+                item['resource_escape'] = score_report(item['report'], resource['profiles'][item['seed']], item['outcome'])
+            if private:
+                print(f'{name} {item["resource_escape"]["profile"]} {item["resource_escape"]["outcome"]}', flush=True)
+            else:
+                print(f'{name} {item["fixture"]} {item["outcome"]} {item["report"]}', flush=True)
             checkpoint()
             discard_mac_fixture_copy(root, item, bench / 'retention.jsonl')
 
@@ -485,7 +525,7 @@ def run(args, qa_home, definitions, *, replay_case=None):
     if stop.is_set() or len(collected) != planned:
         raise RuntimeError(f'Benchmark interrupted, partial results are in {attempt}')
     checkpoint(finished=True)
-    if replay:
+    if replay or resource:
         return output
     canonical = results / f'{revision}.json'
     # The full result stays the revision's default after a segment rerun.
@@ -763,6 +803,8 @@ def parse_args():
                          help='reuse matching native trial receipts from the standing backlog')
     execute.add_argument('--reattach', action='append', default=[], type=Path, metavar='WINDOWS_LAUNCH_JSON')
     execute.add_argument('--reattach-mac', action='append', default=[], type=Path, metavar='MAC_LAUNCH_JSON')
+    execute.add_argument('--resource-roster', type=Path, help='use a versioned private or creative fresh-start roster')
+    execute.add_argument('--resource-case', help='run the named profile from a creative roster')
     report = cmds.add_parser('report')
     report.add_argument('before')
     report.add_argument('after')
