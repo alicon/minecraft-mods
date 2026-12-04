@@ -64,49 +64,54 @@ Remove-Item -LiteralPath $File
         local = path / 'staging.ps1'
         local.write_bytes(payload)
         target = args[-1]
-        socket = path / 'ssh'
-        control = ['-o', f'ControlPath={socket}', '-o', 'ConnectTimeout=15',
-                   '-o', 'ControlMaster=auto', '-o', 'ControlPersist=15',
-                   '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=2']
-        connection = [args[0], *control, *args[1:-1]]
-        transfer = ['/usr/bin/sftp', *connection[1:], '-q', '-b', '-', target]
-
-        def remove_staged_script(relative_path):
-            if socket.is_socket():
+        # Retry connection setup or upload with a fresh socket and filename.
+        # Once PowerShell is invoked, an ambiguous response never repeats it.
+        for attempt in range(2):
+            socket = path / f'ssh-{attempt}'
+            relative_path = f'MushroomQA/retail-stage-{uuid.uuid4().hex}.ps1'
+            control = ['-o', f'ControlPath={socket}', '-o', 'ConnectTimeout=15',
+                       '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=2']
+            base = [args[0], *control, *args[1:-1]]
+            # A client with a lost socket must fail instead of reconnecting
+            # independently between the verified upload and execution.
+            connection = [*base, '-o', 'ControlMaster=no', '-o', 'ProxyCommand=/usr/bin/false']
+            transfer = ['/usr/bin/sftp', *connection[1:], '-q', '-b', '-', target]
+            master = subprocess.Popen([*base, '-o', 'ControlMaster=yes', '-o', 'ControlPersist=no',
+                                       '-N', target], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+            staged = False
+            try:
                 try:
-                    subprocess.run(transfer, input=f'-rm "{relative_path}"\n', text=True,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
-                except (OSError, subprocess.SubprocessError):
-                    pass
-
-        try:
-            # A lost upload can be repeated under a fresh name. Once PowerShell
-            # is invoked, an ambiguous response must never repeat the launch.
-            for attempt in range(2):
-                relative_path = f'MushroomQA/retail-stage-{uuid.uuid4().hex}.ps1'
-                try:
+                    deadline = time.monotonic() + 20
+                    while not socket.is_socket():
+                        if master.poll() is not None or time.monotonic() >= deadline:
+                            raise TimeoutError('The authenticated Windows staging connection did not become ready.')
+                        time.sleep(.1)
                     subprocess.run(transfer, input=f'put "{local}" "{relative_path}"\n',
                                    text=True, stdout=subprocess.DEVNULL, check=True, timeout=42)
-                    break
-                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                    remove_staged_script(relative_path)
+                except (TimeoutError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
                     if attempt:
                         raise
-                    time.sleep(3)
-            source = loader.replace('STAGED_SCRIPT_PATH', relative_path)
-            encoded = base64.b64encode(source.encode('utf-16le')).decode()
-            try:
+                    continue
+                source = loader.replace('STAGED_SCRIPT_PATH', relative_path)
+                encoded = base64.b64encode(source.encode('utf-16le')).decode()
                 subprocess.run([*connection, target, 'powershell.exe', '-NoProfile', '-NonInteractive',
                                 '-EncodedCommand', encoded], stdin=subprocess.DEVNULL, check=True, timeout=50)
-            except (OSError, subprocess.SubprocessError):
-                remove_staged_script(relative_path)
-                raise
-        finally:
-            try:
-                subprocess.run([*connection, '-O', 'exit', target], stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=3)
-            except (OSError, subprocess.SubprocessError):
-                pass
+                staged = True
+                break
+            finally:
+                if not staged and socket.is_socket() and master.poll() is None:
+                    try:
+                        subprocess.run(transfer, input=f'-rm "{relative_path}"\n', text=True,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+                    except (OSError, subprocess.SubprocessError):
+                        pass
+                if master.poll() is None:
+                    master.terminate()
+                    try:
+                        master.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        master.kill()
+                        master.wait()
     sys.exit(0)
 if options.retail_control:
     run_id = options.retail_control

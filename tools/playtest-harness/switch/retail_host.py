@@ -180,7 +180,7 @@ $Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfi
 $Settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 20)
 Register-ScheduledTask -TaskName $Task -Action $Action -Principal $Principal -Settings $Settings | Out-Null
 Start-ScheduledTask -TaskName $Task
-""", timeout=165, via_sftp=True)
+""", timeout=195, via_sftp=True)
         if staging == 'host-occupied':
             raise Blocked('Another retail game opened before the Windows fixture could be staged.')
         if staging == 'volume-full':
