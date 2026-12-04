@@ -26,3 +26,11 @@ class ObserverTriggerTests(unittest.TestCase):
         self.assertEqual(self.triggers.violation(event), ('P5-loop',))
         self.assertEqual(self.triggers.violation(event), ())
         self.assertEqual(self.triggers.violation(event | {'tick': 1202}), ('P5-loop',))
+
+    def test_wall_clock_keeps_observing_when_a_controller_stops_emitting_samples(self):
+        self.assertEqual(self.triggers.periodic(self.start + timedelta(minutes=20)), ())
+        self.assertEqual(self.triggers.sample(self.start, 100, 20), ())
+        at = self.start + timedelta(minutes=20)
+        self.assertEqual(self.triggers.periodic(at), ('periodic',))
+        self.assertEqual(self.triggers.sample(at, 101, 19), ())
+        self.assertEqual(self.triggers.periodic(at + timedelta(minutes=20)), ('periodic',))

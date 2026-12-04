@@ -38,10 +38,13 @@ class ObserverTriggers:
         while self.health_peaks and self.health_peaks[-1][1] <= health:
             self.health_peaks.pop()
         self.health_peaks.append((tick, health))
-        if at >= self.next_periodic:
-            reasons.append('periodic')
-            self.next_periodic = at + OBSERVATION_PERIOD
-        return tuple(reasons)
+        return (*reasons, *self.periodic(at))
+
+    def periodic(self, at):
+        if self.last_tick < 0 or at < self.next_periodic:
+            return ()
+        self.next_periodic = at + OBSERVATION_PERIOD
+        return ('periodic',)
 
     def violation(self, event):
         kind, tick = event.get('id'), event.get('tick')
