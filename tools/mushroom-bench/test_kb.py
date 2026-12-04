@@ -111,10 +111,40 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(ingest(self.database, benchmark_runs(manifest))['bench']['inserted'], 1)
         self.assertEqual(ingest(self.database, benchmark_runs(manifest))['bench']['duplicates'], 1)
         result['run_id'] = 'two'
+        result['segments']['S6-end-entry']['runs'][0]['report'] = 'report/two'
         manifest.write_text(json.dumps(result))
         self.assertEqual(ingest(self.database, benchmark_runs(manifest))['bench']['inserted'], 1)
         self.assertIn('| Timed out | 2 |', categories(self.database, 'bench', 15))
+        result.update(run_id='three', finished_at='2026-12-04T20:00:00Z')
+        manifest.write_text(json.dumps(result))
+        self.assertEqual(ingest(self.database, benchmark_runs(manifest))['bench']['inserted'], 1)
+        self.assertIn('| Timed out | 2 |', categories(self.database, 'bench', 15))
+        result.update(run_id='four', finished_at='2026-12-04T21:00:00Z')
+        result['segments']['S6-end-entry']['runs'][0]['outcome'] = 'pass'
+        manifest.write_text(json.dumps(result))
+        self.assertEqual(ingest(self.database, benchmark_runs(manifest))['bench']['inserted'], 1)
+        self.assertIn('| Timed out | 1 |', categories(self.database, 'bench', 15))
         self.assertNotIn('Timed out', categories(self.database, 'historical', 15))
+
+    def test_directory_ingest_skips_partial_and_replay_receipts_and_filters_hosts(self):
+        results = self.root / 'results'
+        revision = 'a' * 40
+        directory = results / revision
+        directory.mkdir(parents=True)
+        runs = [{'fixture': f'seed-{seed}', 'host': host, 'outcome': 'fail-bot',
+                 'category': 'Could not progress', 'report': f'/report/{host}'}
+                for seed, host in enumerate(('mac', 'windows'))]
+        result = {'run_id': 'base-attempt', 'revision': revision, 'finished_at': self.at, 'tick_rate': 20,
+                  'segments': {'S0-adopt': {'runs': runs}}}
+        for name, fields in [('done', {}), ('partial', {'finished_at': None}),
+                             ('replay', {'scope': 'category-replay'})]:
+            (directory / f'{name}.json').write_text(json.dumps({**result, **fields}))
+        argv = ['kb.py', '--database', str(self.database), 'ingest-bench', str(results), '--host', 'mac']
+        with patch('sys.argv', argv), patch('kb.category_replay'), redirect_stdout(StringIO()) as output:
+            self.assertEqual(main(), 0)
+        self.assertEqual(json.loads(output.getvalue())['bench']['inserted'], 1)
+        with sqlite3.connect(self.database) as db:
+            self.assertEqual(db.execute('SELECT report FROM run').fetchall(), [('/report/mac',)])
 
     def test_can_freeze_and_run_an_alternate_with_the_registered_fixture_intact(self):
         category = 'Error: Could not finish the stage'
@@ -183,6 +213,8 @@ class KnowledgeTests(unittest.TestCase):
                 ('bench:a:latest:S1:one', 'bench', 'a', self.at, 'Current category'),
                 ('bench:a:latest:S1:two', 'bench', 'a', self.at, None),
                 ('bench:a:latest-other:S1:one', 'bench', 'a', '2026-12-03T10:00:00Z', 'Old category'),
+                ('bench:a:20261204T200000Z-standing-mac:S1:one', 'bench', 'a',
+                 '2026-12-04T20:00:00Z', 'Old category'),
             ])
         summary = brief(self.database)
         self.assertIn('Latest benchmark `latest`', summary)
