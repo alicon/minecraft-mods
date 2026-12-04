@@ -31,6 +31,7 @@ import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 
 public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricClientGameTest {
@@ -119,7 +120,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 				|| !server.getWorldData().worldGenOptions().generateStructures()) {
 			throw new AssertionError("Expected ordinary Survival terrain with generated structures");
 		}
-		var camp = owner.blockPosition().above(6);
+		var camp = findCamp(home, owner.blockPosition());
 		home.setDayTime(24_000);
 		prepareCamp(home, camp);
 		var level = home;
@@ -142,6 +143,38 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		dog.setPos(landing.getX() + 1.5, landing.getY(), landing.getZ() + 0.5);
 		if (!level.addFreshEntity(dog)) throw new AssertionError("Could not spawn the original benchmark companion");
 		return new Fixture(camp, dog.getUUID(), dog.getId());
+	}
+
+	private static BlockPos findCamp(ServerLevel level, BlockPos spawn) {
+		for (var column : BlockPos.spiralAround(spawn, 48, Direction.EAST, Direction.SOUTH)) {
+			var camp = drySurface(level, column);
+			if (camp != null && connectsToTerrain(level, camp, camp.offset(-3, 0, 2), Direction.WEST)
+					&& connectsToTerrain(level, camp, camp.offset(4, 0, 2), Direction.EAST)) {
+				return camp;
+			}
+		}
+		throw new AssertionError("Expected dry generated terrain with two walkable exits from the benchmark camp");
+	}
+
+	private static boolean connectsToTerrain(ServerLevel level, BlockPos camp, BlockPos edge, Direction outward) {
+		int height = camp.getY();
+		for (int offset = 0; offset < 8; offset++) {
+			var feet = drySurface(level, edge.relative(outward, offset));
+			if (feet == null || Math.abs(feet.getY() - height) > 1) return false;
+			height = feet.getY();
+		}
+		return true;
+	}
+
+	private static BlockPos drySurface(ServerLevel level, BlockPos column) {
+		level.getChunk(column);
+		var feet = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, column);
+		var floor = feet.below();
+		var ground = level.getBlockState(floor);
+		return ground.isFaceSturdy(level, floor, Direction.UP) && ground.getFluidState().isEmpty()
+				&& level.getBlockState(feet).getCollisionShape(level, feet).isEmpty()
+				&& level.getBlockState(feet.above()).getCollisionShape(level, feet.above()).isEmpty()
+				&& level.getFluidState(feet).isEmpty() && level.getFluidState(feet.above()).isEmpty() ? feet : null;
 	}
 
 	private static void prepareCamp(ServerLevel level, BlockPos center) {

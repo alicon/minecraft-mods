@@ -170,6 +170,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 			checkpoint.addProperty("dog", dog.toString());
 		} else if (campaign != null) {
 			checkpoint.add("campaign", campaign);
+			if (benchmarkStart != null) checkpoint.addProperty("benchmark_start", benchmarkStart.id);
 		} else if (provision != null) {
 			checkpoint.add("provision", provision);
 			if (camp != null) checkpoint.add("camp", camp);
