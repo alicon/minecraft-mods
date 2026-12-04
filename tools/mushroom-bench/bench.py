@@ -2,13 +2,16 @@
 """Run and compare the fixed Mushroom Survival segment benchmark."""
 
 import argparse
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import fcntl
+from functools import partial
 import hashlib
 import json
 from itertools import zip_longest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from queue import Empty, Queue
 import re
 import signal
@@ -17,20 +20,70 @@ import sys
 import tempfile
 from threading import Event, Lock
 
+from fixture_adapters import assisted_comparison
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
-from results import WALL_TIMEOUT, classify, compare, headline, summarize, violation_counts
-from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, snapshot, unpack
+from gate import compare_gate, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
+from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, summarize,
+                     violation_category, violation_counts, violation_events)
+from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
+from pool_supervisor import benchmark_host_receipts, recorded_java_pin
 from windows_worker import collect_windows_trial, launch_windows_trial
 
 
 DEFAULT_QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 DEFINITIONS = Path(__file__).resolve().with_name('segments.json')
-HUD_SOURCE = ('mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/'
-              'dev/alicon/mushroomyorkie/entity/ExpeditionDebugHud.java')
+CLIENT_GAME_TEST = ('mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/'
+                    'dev/alicon/mushroomyorkie/entity')
+HUD_SOURCE = f'{CLIENT_GAME_TEST}/ExpeditionDebugHud.java'
+PASSIVE_MONITOR_SOURCES = tuple(f'{CLIENT_GAME_TEST}/{file}.java' for file in (
+    'MushroomInvariantMonitor', 'ExpeditionSurvivalClientGameTest',
+    'ExpeditionReunionClientScenario', 'ExpeditionEndReturnClientScenario',
+))
 
 
 def git(*args):
     return subprocess.check_output(['git', *args], cwd=REPO, text=True).strip()
+
+
+def reclassify_trial(path, trial, case, revision, definition, *, verify_source=False):
+    fixture_id, seed, fixture = case
+    timed_out = trial.get('timed_out')
+    if timed_out is None:
+        # Older results saved the classification but no wall-clock flag.
+        timed_out = trial['outcome'] == 'timeout' and (
+            trial.get('returncode') is None or trial.get('category') == WALL_TIMEOUT)
+    if trial.get('returncode') is None and not timed_out:
+        # A canceled or interrupted process produced no final outcome.
+        return None
+    receipt = None
+    if trial.get('host') == 'windows':
+        receipt_path = trial.get('ready_receipt')
+        if not receipt_path:
+            return None
+        receipt = read_json(Path(receipt_path))
+        if (receipt.get('status') != 'ready' or receipt.get('seed') != str(seed)
+                or receipt.get('fixture') != fixture_id or receipt.get('revision') != revision
+                or receipt.get('stage') != definition['stage']
+                or receipt.get('fixture_sha256') != trial.get('fixture_sha256')):
+            raise ValueError(f'Invalid Windows readiness receipt: {receipt_path}')
+    digest = read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None
+    if trial['seed'] != seed or trial.get('fixture_sha256') != digest:
+        raise ValueError(f'Prior attempt has a different start for {fixture_id}: {path}')
+    report = Path(trial['report'])
+    if not report.is_dir():
+        raise ValueError(f'Prior attempt is missing its report: {report}')
+    if verify_source:
+        if read_log(report, 'source-build.txt').strip().split(',', 1)[0] != f'Revision {revision}':
+            raise ValueError(f'Prior attempt did not verify native source {revision}: {report}')
+        if receipt is not None:
+            expected_dog = read_json(fixture / 'restore.json').get('dog') if fixture else None
+            if (PureWindowsPath(receipt.get('report', '')).name != report.name
+                    or receipt.get('dog') != expected_dog):
+                raise ValueError(f'Prior attempt paired a different Windows readiness receipt with {report}')
+    outcome, category = classify(report, definition['pass'], trial['returncode'], timed_out)
+    return {**trial, 'outcome': outcome, 'category': category, 'host': trial.get('host', 'mac'),
+            'mushroom_violations': violation_counts(report), 'timed_out': timed_out,
+            'imported_from': str(path), 'reclassified': True}
 
 
 def import_trials(paths, expected, roster, definitions):
@@ -40,7 +93,8 @@ def import_trials(paths, expected, roster, definitions):
     for path in paths:
         previous = read_json(path)
         if (any(previous.get(key) != expected.get(key) for key in key_fields)
-                or previous.get('hud_debug', False) != expected.get('hud_debug', False)):
+                or any(previous.get(key, False) != expected.get(key, False)
+                       for key in ('chat_debug', 'hud_debug'))):
             raise ValueError(f'Prior attempt does not match this revision, runtime and suite: {path}')
         for name, segment in previous['segments'].items():
             by_fixture = {case[0]: case for case in roster.get(name, ())}
@@ -48,39 +102,64 @@ def import_trials(paths, expected, roster, definitions):
                 match = by_fixture.get(trial['fixture'])
                 if match is None:
                     continue
-                fixture_id, seed, fixture = match
-                timed_out = trial.get('timed_out')
-                if timed_out is None:
-                    # Older results saved the classification but no wall-clock flag.
-                    timed_out = trial['outcome'] == 'timeout' and (
-                        trial.get('returncode') is None or trial.get('category') == WALL_TIMEOUT)
-                if trial.get('returncode') is None and not timed_out:
-                    # A canceled or interrupted process produced no final outcome.
+                item = reclassify_trial(path, trial, match, expected['revision'], definitions[name])
+                if item is None:
                     continue
-                if trial.get('host') == 'windows':
-                    receipt_path = trial.get('ready_receipt')
-                    if not receipt_path:
-                        continue
-                    receipt = read_json(Path(receipt_path))
-                    if (receipt.get('status') != 'ready' or receipt.get('seed') != str(seed)
-                            or receipt.get('fixture') != fixture_id or receipt.get('revision') != expected['revision']
-                            or receipt.get('stage') != definitions[name]['stage']
-                            or receipt.get('fixture_sha256') != trial.get('fixture_sha256')):
-                        raise ValueError(f'Invalid Windows readiness receipt: {receipt_path}')
-                digest = read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None
-                if trial['seed'] != seed or trial.get('fixture_sha256') != digest:
-                    raise ValueError(f'Prior attempt has a different start for {name}/{fixture_id}')
-                report = Path(trial['report'])
-                if not report.is_dir():
-                    raise ValueError(f'Prior attempt is missing its report: {report}')
-                outcome, category = classify(report, definitions[name]['pass'], trial['returncode'], timed_out)
+                fixture_id = trial['fixture']
                 key = name, fixture_id
-                item = {**trial, 'outcome': outcome, 'category': category, 'host': trial.get('host', 'mac'),
-                        'mushroom_violations': violation_counts(report), 'timed_out': timed_out,
-                        'imported_from': str(path), 'reclassified': True}
                 if key in collected and collected[key]['report'] != trial['report']:
                     raise ValueError(f'Both prior attempts counted {name}/{fixture_id}')
                 collected[key] = item
+    return collected
+
+
+def import_standing_trials(bench, expected, roster, definitions, already):
+    """Reuse native logs from the most recent settled standing trial per fixture."""
+    host, = expected['hosts']
+    revision = expected['revision']
+    fields = ('revision', 'tick_rate', 'bridge_sha256', 'suite_sha256', 'snapshot_sha256', 'hosts', 'launcher_policy')
+    wanted = {(name, fixture): seed for name, starts in roster.items() for fixture, seed, _ in starts}
+    seen = set(already)
+    collected = {}
+    for path in sorted((bench / 'results' / revision).glob(f'*-standing-{host}.json'), reverse=True):
+        try:
+            receipt = read_json(path)
+            if (not receipt.get('standing_backlog') or not receipt.get('finished_at')
+                    or receipt.get('run_id') != path.stem
+                    or any(receipt.get(key, False) != expected.get(key, False)
+                           for key in ('chat_debug', 'hud_debug'))
+                    or any(receipt.get(key) != expected[key] for key in fields)):
+                continue
+            sections = receipt['segments']
+            if len(sections) != 1:
+                continue
+            name, section = next(iter(sections.items()))
+            trial, = section['runs']
+            key = name, trial['fixture']
+            if key not in wanted or key in seen or trial.get('host') != host:
+                continue
+            # A newer incomplete native run needs remeasurement. Do not fall back
+            # to an earlier outcome for the same fixture.
+            seen.add(key)
+            root = bench / 'runs' / revision / name / trial['fixture'] / path.stem
+            report = Path(trial['report']).resolve()
+            if not report.is_relative_to(root.resolve()):
+                continue
+            launch = read_json(root / 'launch.json')
+            source = (report / 'source-build.txt').read_text(encoding='utf-8').strip().split(',', 1)[0]
+            if (source != f'Revision {revision}' or launch.get('revision') != revision
+                    or launch.get('stage') != definitions[name]['stage']
+                    or str(launch.get('seed')) != str(wanted[key])):
+                continue
+            if host == 'windows' and (Path(trial['ready_receipt']).resolve() != (root / 'windows-ready.json').resolve()
+                                      or any(launch.get(field) != expected[field] for field in
+                                             ('tick_rate', 'snapshot_sha256', 'bridge_sha256'))):
+                continue
+            verified = import_trials([path], expected, roster, definitions)
+            if not tick_rate_mismatches(verified.values(), expected['tick_rate']):
+                collected.update(verified)
+        except (KeyError, OSError, TypeError, ValueError):
+            continue
     return collected
 
 
@@ -154,11 +233,15 @@ def run(args, qa_home, definitions, *, replay_case=None):
     if unknown:
         raise ValueError(f'Unknown segments: {", ".join(sorted(unknown))}')
     hud_debug = getattr(args, 'hud_debug', False)
+    resume_standing = getattr(args, 'resume_standing', False)
     selected = {name: {**item, 'environment': {**item.get('environment', {}),
                                                'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0'}}
                 for name, item in definitions.items() if args.segments is None or name in args.segments}
-    if args.baseline and (args.segments is not None or args.k != K or args.tick_rate != 20 or hud_debug):
-        raise ValueError('A production baseline requires the full fixed suite at 20 TPS with the HUD off')
+    if args.baseline and (args.segments is not None or args.k != K or args.tick_rate != 20
+                          or hud_debug or resume_standing):
+        raise ValueError('A production baseline requires fresh trials of the full fixed suite at 20 TPS with the HUD off')
+    if resume_standing and args.host == 'mixed':
+        raise ValueError('Standing receipts require one benchmark host')
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
         raise ValueError('--revision must identify an immutable commit by SHA')
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
@@ -194,6 +277,7 @@ def run(args, qa_home, definitions, *, replay_case=None):
         'revision': revision,
         'run_id': run_id,
         'tick_rate': args.tick_rate,
+        'chat_debug': False,
         'hud_debug': hud_debug,
         'started_at': now(),
         'finished_at': None,
@@ -215,6 +299,11 @@ def run(args, qa_home, definitions, *, replay_case=None):
         raise ValueError('Mac reattachment requires a Mac or mixed run')
     if reattach.keys() & mac_reattach.keys():
         raise ValueError('A Mac and Windows reattachment claim the same fixture')
+    if resume_standing:
+        standing = import_standing_trials(bench, output, roster, definitions,
+                                          collected.keys() | reattach.keys() | mac_reattach.keys())
+        collected.update(standing)
+        output['standing_trials_imported'] = len(standing)
     pending = []
     pending_lock = Lock()
     completed = Queue()
@@ -230,6 +319,11 @@ def run(args, qa_home, definitions, *, replay_case=None):
                 requires_mac = args.host == 'mixed' and name == 'S6-end-entry'
                 pending.append((name, case, run_id, requires_mac))
 
+    stop = Event()
+    gate_queue = (queue_gate_trials(pool, args.host, args.slot_wait, stop)
+                  if pending and getattr(args, 'gate_priority', False) else nullcontext())
+    gate_request = None
+
     def checkpoint(finished=False):
         if finished:
             output['finished_at'] = now()
@@ -243,8 +337,6 @@ def run(args, qa_home, definitions, *, replay_case=None):
         if omitted:
             output['unmeasured_starts'] = omitted
         write_json(attempt, output)
-
-    stop = Event()
 
     def work(host, slot, handle):
         with tempfile.TemporaryDirectory(prefix='mushroom-bench-', dir='/private/tmp') as scratch:
@@ -262,6 +354,9 @@ def run(args, qa_home, definitions, *, replay_case=None):
                     if index is None:
                         return
                     name, case, trial_id, _ = pending.pop(index)
+                    if not pending and gate_request is not None:
+                        # The last waiting trial owns a slot. Standing work can fill any other slots.
+                        gate_request.close()
                 case_root = evidence / 'runs' / revision / name / case[0] / trial_id
                 if host == 'windows':
                     result = launch_windows_trial(archive, digest, jar, output['bridge_sha256'],
@@ -319,7 +414,7 @@ def run(args, qa_home, definitions, *, replay_case=None):
         mac_recovery_jobs = set()
         admission_started = datetime.now(timezone.utc)
         try:
-            with ThreadPoolExecutor() as executor:
+            with gate_queue as gate_request, ThreadPoolExecutor() as executor:
                 try:
                     if reattach:
                         with pool_lock(pool):
@@ -394,6 +489,7 @@ def run(args, qa_home, definitions, *, replay_case=None):
     if args.baseline:
         write_json(results / f'baseline-{revision}.json', output)
     print(json.dumps(output['headline']), flush=True)
+    return output
 
 
 def result_path(results, value):
@@ -404,6 +500,231 @@ def result_path(results, value):
         revision = git('rev-parse', '--verify', sha + '^{commit}')
         return results / f'{prefix}{revision}.json'
     raise ValueError(f'Provide a revision SHA or result file: {value}')
+
+
+def production_pin(qa_home, host):
+    config = read_json(qa_home / 'dads-beast/pool-config.json')
+    selected = recorded_java_pin(qa_home, config, host)
+    return git('rev-parse', '--verify', selected + '^{commit}')
+
+
+def cached_gate_results(qa_home, revision, args, definitions, selected):
+    root = qa_home / 'bench/results'
+    paths = [root / f'{revision}.json', *sorted((root / revision).glob('*.json'), reverse=True)]
+    bridge = max((qa_home / 'mac-runtime').glob('mc-agent-mcp-*.jar'),
+                 key=lambda p: p.stat().st_mtime_ns, default=None)
+    sections, attempts = {}, []
+    combined = {'segments': sections}
+    if bridge is None:
+        return combined, attempts
+    identity = {'revision': revision, 'tick_rate': args.tick_rate, 'hosts': [args.host],
+                'suite_sha256': sha256(DEFINITIONS), 'bridge_sha256': sha256(bridge)}
+    rosters = {}
+    for path in paths:
+        if not path.is_file():
+            continue
+        result = read_json(path)
+        if (not result.get('finished_at') or any(result.get(key) != value for key, value in identity.items())
+                or result.get('chat_debug', False) or result.get('hud_debug', False)):
+            continue
+        accepted = False
+        for name in selected:
+            section = result['segments'].get(name)
+            if name in sections or not section or section.get('invalid'):
+                continue
+            runs = section.get('runs', [])
+            if any(trial.get('host') != args.host for trial in runs):
+                continue
+            if name not in rosters:
+                fixture_cases = cases(qa_home / 'bench/fixtures', definitions[name], K)
+                fingerprint = sorted((key, seed, definitions[name]['start']['origin'],
+                                      read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None)
+                                     for key, seed, fixture in fixture_cases)
+                rosters[name] = {case[0]: case for case in fixture_cases}, fingerprint
+            by_fixture, fingerprint = rosters[name]
+            if not fingerprint or trial_roster(runs) != fingerprint:
+                continue
+            try:
+                verified = []
+                for trial in runs:
+                    report = trial.get('report')
+                    if trial['outcome'] == 'fail-harness' and (
+                            not report or not asserted_native_deadline(read_log(Path(report), 'game.log'))):
+                        verified.append(trial)
+                    else:
+                        verified.append(reclassify_trial(path, trial, by_fixture[trial['fixture']],
+                                                         revision, definitions[name], verify_source=True))
+            except (KeyError, OSError, TypeError, ValueError):
+                continue
+            if any(trial is None for trial in verified) or tick_rate_mismatches(verified, args.tick_rate):
+                continue
+            corrected = summarize(verified)
+            if corrected['invalid']:
+                continue
+            sections[name] = corrected
+            accepted = True
+        if accepted:
+            combined = {**result, 'segments': sections}
+            attempts.append(result['run_id'])
+        if len(sections) == len(selected):
+            break
+    return combined, attempts
+
+
+def comparable_passive_monitor(base, candidate):
+    """A passive category can be compared only under the same native monitor."""
+    base_sources, candidate_sources = (
+        git('ls-tree', revision, '--', *PASSIVE_MONITOR_SOURCES) for revision in (base, candidate))
+    return (any(line.endswith('\t' + PASSIVE_MONITOR_SOURCES[0]) for line in base_sources.splitlines())
+            and base_sources == candidate_sources)
+
+
+def gate_category_evidence(definitions, include_passive, name, trial):
+    report = Path(trial['report'])
+    _, terminal = classify(report, definitions[name]['pass'], trial['returncode'],
+                           trial.get('timed_out', False), include_passive=False)
+    if terminal:
+        yield terminal
+    if include_passive:
+        yield from (violation_category(event) for event in violation_events(report))
+
+
+def run_gate(args, qa_home, definitions):
+    if not all(re.fullmatch(r'[a-fA-F0-9]{7,40}', ref) for ref in (args.candidate, args.base)):
+        raise ValueError('Gate revisions must identify immutable commits by SHA')
+    candidate, base = (git('rev-parse', '--verify', ref + '^{commit}') for ref in (args.candidate, args.base))
+    path = qa_home / 'bench/gates' / f'{candidate}.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix('.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError(f'A benchmark comparison is already running for {candidate}') from error
+        return evaluate_gate(args, qa_home, definitions, candidate, base, path)
+
+
+def evaluate_gate(args, qa_home, definitions, candidate, base, path):
+    for claim in args.claims:
+        if claim not in definitions and not (claim.startswith('category:') and claim[9:].strip()):
+            raise ValueError(f'Unknown benchmark claim: {claim!r}. Use --claim for category keys containing commas.')
+    if base != production_pin(qa_home, args.host):
+        raise ValueError('The gate base differs from the current Java production pin')
+    changed = git('diff', '--no-renames', '--name-only', base, candidate, '--').splitlines()
+    if args.issue is not None and args.issue <= 0:
+        raise ValueError('--issue must identify a positive GitHub issue number')
+    if args.override is not None and (not args.override.strip() or args.change_kind != 'infrastructure'
+                                      or args.claims or any(p.startswith('mods/') for p in changed)):
+        raise ValueError('An override requires a reason and an infrastructure fix without mod changes or claims')
+    selected = list(definitions)
+    if args.override is not None or (
+            not args.claims and all(path.startswith('docs/') and path.endswith('.md') for path in changed)):
+        selected = []
+    # Leave an interrupted or inconclusive evaluation on the rejecting side.
+    metadata = {'version': 1, 'candidate': candidate, 'base': base, 'host': args.host,
+                'tick_rate': args.tick_rate, 'at': now(), 'scope': selected,
+                'changed_paths': changed, 'change_kind': args.change_kind}
+    try:
+        host_receipts = benchmark_host_receipts(path, candidate)
+    except FileNotFoundError:
+        host_receipts = {}
+
+    def publish(receipt):
+        host_receipts[args.host] = receipt
+        write_json(path, {'version': 2, 'candidate': candidate, 'hosts': host_receipts})
+
+    publish({**metadata, 'verdict': 'REJECT', 'reason': 'Benchmark evaluation in progress'})
+    attempts = {base: [], candidate: []}
+    adapter = assisted_comparison(REPO, args.host, base, candidate, selected, definitions)
+    runtimes = {}
+    if adapter:
+        metadata['fixture_adapter'] = adapter
+        for side, revision in (('base', base), ('candidate', candidate)):
+            runtimes[revision] = adapter['runtime_revisions'][side]
+
+    def runtime_groups(revision, names):
+        groups = defaultdict(list)
+        for name in names:
+            runtime = runtimes[revision] if adapter and name in adapter['segments'] else revision
+            groups[runtime].append(name)
+        return groups
+
+    def measure(revision, names, *, resume_standing=True):
+        combined = {'segments': {}}
+        for runtime, scope in runtime_groups(revision, names).items():
+            scopes = None if scope == list(definitions) else scope
+            result = run(argparse.Namespace(revision=runtime, segments=scopes, k=K, tick_rate=args.tick_rate,
+                                           baseline=False, host=args.host, slot_wait=args.slot_wait, resume=[],
+                                           reattach=[], reattach_mac=[], resume_standing=resume_standing,
+                                           gate_priority=True), qa_home, definitions)
+            attempts[revision].append(result['run_id'])
+            combined = {**result, 'segments': {**combined['segments'], **result['segments']}}
+        return combined
+
+    if args.override is not None:
+        reason = args.override.strip()
+        audit = post_gate_comment(191, f'**Java benchmark emergency override**\n\n'
+                                  f'Candidate `{candidate}` against `{base}` on {args.host}.\n\n{reason}')
+        metadata['override'] = {**audit, 'reason': reason}
+        decision = {'verdict': 'PASS', 'reason': 'emergency infrastructure override',
+                    'segments': {}, 'claims': {}}
+    elif not selected:
+        decision = {'verdict': 'PASS', 'reason': 'no measurable effect', 'segments': {}, 'claims': {}}
+    else:
+        category_evidence = None
+        if any(claim.startswith('category:') for claim in args.claims):
+            include_passive = comparable_passive_monitor(base, candidate)
+            metadata['passive_categories_comparable'] = include_passive
+            category_evidence = partial(gate_category_evidence, definitions, include_passive)
+
+        results = []
+        for revision in (base, candidate):
+            combined = {'segments': {}}
+            for runtime, scope in runtime_groups(revision, selected).items():
+                cached, run_ids = cached_gate_results(qa_home, runtime, args, definitions, scope)
+                attempts[revision].extend(run_ids)
+                if cached['segments']:
+                    combined = {**cached, 'segments': {**combined['segments'], **cached['segments']}}
+            results.append(combined)
+        matched = [name for name in selected if all(name in result['segments'] for result in results)]
+        early = compare_gate(*results, matched) if matched else None
+        if early and early['regressions']:
+            # A measured regression is enough to reject. Only a complete
+            # comparison can grant permission to promote.
+            decision = early
+        else:
+            for index, (revision, result) in enumerate(zip((base, candidate), results)):
+                missing = [name for name in selected if name not in result['segments']]
+                if missing:
+                    fresh = measure(revision, missing)
+                    results[index] = {**fresh, 'segments': {**result['segments'], **fresh['segments']}}
+            decision = compare_gate(*results, selected, args.claims, change_kind=args.change_kind,
+                                    category_evidence=category_evidence)
+            if decision['invalid_segments']:
+                for revision, result, side in zip((base, candidate), results, ('base', 'candidate')):
+                    invalid = [name for name in decision['invalid_segments']
+                               if result['segments'][name]['invalid']
+                               or decision['segments'][name].get('tick_rate_mismatches', {}).get(side)]
+                    if invalid:
+                        retried = measure(revision, invalid, resume_standing=False)
+                        result['segments'].update(retried['segments'])
+                decision = compare_gate(*results, selected, args.claims, change_kind=args.change_kind,
+                                        category_evidence=category_evidence)
+    if base != production_pin(qa_home, args.host):
+        raise ValueError('The Java production pin changed during the evaluation')
+    table = gate_table(decision)
+    if metadata.get('passive_categories_comparable') is False:
+        table += '\nPassive categories require matching native monitors. Terminal failure counts are comparable.'
+    print(table)
+    if args.issue is not None and not (args.issue == 191 and args.override is not None):
+        metadata['issue_comment'] = post_gate_comment(
+            args.issue, f'Benchmark `{candidate}` against `{base}` on {args.host} at {args.tick_rate} TPS.\n\n{table}')
+    receipt = {**metadata, **decision, 'measured_scope': list(decision['segments']), 'attempts': attempts}
+    if decision['verdict'] == 'PASS':
+        subprocess.run([sys.executable, str(Path(__file__).with_name('kb.py')), '--qa-home', str(qa_home),
+                        'record-gate-permission', '--gate-file', str(path)],
+                       input=json.dumps(receipt), text=True, check=True, timeout=18)
+    publish(receipt)
+    return int(decision['verdict'] != 'PASS')
 
 
 def parse_args():
@@ -421,6 +742,8 @@ def parse_args():
     execute.add_argument('--hud-debug', action='store_true')
     execute.add_argument('--host', choices=('mac', 'windows', 'mixed'), default='mac')
     execute.add_argument('--resume', action='append', default=[], type=Path, metavar='ATTEMPT_JSON')
+    execute.add_argument('--resume-standing', action='store_true',
+                         help='reuse matching native trial receipts from the standing backlog')
     execute.add_argument('--reattach', action='append', default=[], type=Path, metavar='WINDOWS_LAUNCH_JSON')
     execute.add_argument('--reattach-mac', action='append', default=[], type=Path, metavar='MAC_LAUNCH_JSON')
     report = cmds.add_parser('report')
@@ -430,6 +753,19 @@ def parse_args():
     freeze.add_argument('segment')
     freeze.add_argument('manifests', type=Path, nargs='+')
     freeze.add_argument('--provenance', type=Path)
+    gate = cmds.add_parser('gate')
+    gate.add_argument('--candidate', required=True)
+    gate.add_argument('--base', required=True)
+    gate.add_argument('--claims', type=lambda value: value.split(','), action='extend', default=[],
+                      help='comma-separated claims without embedded commas')
+    gate.add_argument('--claim', dest='claims', action='append',
+                      help='one exact claim, including any commas in a category key (repeatable)')
+    gate.add_argument('--change-kind', choices=('fix', 'refactor', 'infrastructure'), default='fix')
+    gate.add_argument('--issue', type=int, help='post the verdict to the owning GitHub issue')
+    gate.add_argument('--override', help='reason for an emergency infrastructure repair, posted to #191')
+    gate.add_argument('--host', choices=('mac', 'windows'), default='mac')
+    gate.add_argument('--tick-rate', type=int, choices=range(1, 1001), default=20, metavar='TPS')
+    gate.add_argument('--slot-wait', type=int, default=3600, metavar='SECONDS')
     return parser.parse_args()
 
 
@@ -445,6 +781,8 @@ def main():
             before, after = (read_json(result_path(bench / 'results', value))
                              for value in (args.before, args.after))
             print(compare(before, after))
+        elif args.command == 'gate':
+            return run_gate(args, qa_home, definitions)
         else:
             provenance = read_json(args.provenance) if args.provenance else None
             print(freeze_segment(bench / 'fixtures', definitions[args.segment], args.manifests, provenance))

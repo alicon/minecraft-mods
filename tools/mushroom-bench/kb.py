@@ -1,11 +1,13 @@
-"""Store and query the Mushroom QA failure backfill."""
+"""Store Mushroom QA failure history and benchmark decisions."""
 
 import argparse
 from collections import Counter
 from contextlib import closing, contextmanager
 import fcntl
 import json
+import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import time
@@ -18,6 +20,7 @@ from results import OUTCOMES, normalize_category
 
 DEFAULT_QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 KNOWLEDGE_DATABASE = Path('knowledge/knowledge.sqlite3')
+REVISION = re.compile(r'[a-f0-9]{40}\Z')
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS run (
@@ -61,6 +64,26 @@ def writer(database, timeout=5):
             connection.executescript(SCHEMA)
             with connection:
                 yield connection
+
+
+def record_gate_permission(qa_home, path, receipt):
+    qa_home = qa_home.resolve()
+    candidate = receipt.get('candidate', '')
+    base = receipt.get('base', '')
+    host = receipt.get('host')
+    if (receipt.get('version') != 1 or receipt.get('verdict') != 'PASS'
+            or not REVISION.fullmatch(candidate) or not REVISION.fullmatch(base)
+            or host not in ('mac', 'windows')):
+        raise ValueError('The authorization must be a passing Java benchmark decision for exact revisions')
+    if path.resolve() != qa_home / 'bench' / 'gates' / f'{candidate}.json':
+        raise ValueError('The gate file path must match the candidate revision')
+
+    decision = f'Benchmark gate granted {candidate} permission against {base} on {host}'
+    why = f'{receipt["reason"]}. Gate file {path}.'
+    with writer(qa_home / KNOWLEDGE_DATABASE, timeout=10) as db:
+        db.execute('''INSERT INTO decision (at, decision, why)
+            SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM decision WHERE decision = ?)''',
+                   (receipt['at'], decision, why, decision))
 
 
 def benchmark_runs(path):
@@ -284,11 +307,18 @@ def main():
             command.add_argument('--' + field.replace('_', '-'), choices=choices)
     hypo_list = hypo.add_parser('list')
     hypo_list.add_argument('--status', choices=HYPOTHESIS_STATES)
+    permission = commands.add_parser('record-gate-permission')
+    permission.add_argument('--gate-file', type=Path, required=True)
     args = parser.parse_args()
     qa_home = args.qa_home.resolve()
     database = args.database or qa_home / KNOWLEDGE_DATABASE
     try:
-        if args.command == 'categories':
+        if args.command == 'record-gate-permission':
+            if args.database is not None:
+                parser.error('Use --qa-home to select the gate and knowledge paths together.')
+            os.umask(0o077)
+            record_gate_permission(qa_home, args.gate_file, json.load(sys.stdin))
+        elif args.command == 'categories':
             if args.limit < 1:
                 raise ValueError('--limit must be positive')
             print(categories(database, args.source, args.limit))
@@ -327,7 +357,7 @@ def main():
                 except (OSError, sqlite3.Error, ValueError) as error:
                     print(f'Could not freeze replay for {category}: {error}', file=sys.stderr)
             print(json.dumps(counts, indent=2, sort_keys=True))
-    except (KeyError, OSError, RuntimeError, sqlite3.Error, ValueError) as error:
+    except (KeyError, OSError, RuntimeError, TypeError, sqlite3.Error, ValueError) as error:
         print(f'Knowledge database: {error}', file=sys.stderr)
         return 1
     return 0

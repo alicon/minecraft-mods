@@ -115,6 +115,7 @@ class Backlog:
                       'report': str(self.trial_path(trial, run_id)), 'returncode': None, 'timed_out': False}
         write_json(self.receipt_path(trial, run_id), {
             'revision': trial.revision, 'run_id': run_id, 'tick_rate': trial.rate,
+            'chat_debug': False, 'hud_debug': False,
             'started_at': began, 'finished_at': now(), 'launcher_policy': 'rules',
             'snapshot_sha256': self.archives[trial.revision][1], 'bridge_sha256': self.bridge_digest,
             'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,
@@ -164,7 +165,8 @@ class Backlog:
                     starting = (sum(is_starting(self.trial_path(trial, run_id))
                                     for run_id, trial, _ in jobs.values()) if host == 'mac' else 0)
                     try:
-                        claims = admit_workers(self.pool, len(trials), 0, host, local_starting=starting)
+                        claims = admit_workers(self.pool, len(trials), 0, host, local_starting=starting,
+                                               defer_to_gate=True)
                     except TimeoutError:
                         claims = []
                     for slot, lease in claims:

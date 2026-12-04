@@ -60,6 +60,14 @@ def violation_counts(report):
     return dict(Counter(event['id'] for event in violation_events(report)))
 
 
+def violation_category(event):
+    return f'{event["id"]}: {normalize_category(event["detail"])}'
+
+
+def asserted_native_deadline(game):
+    return next((reason for reason in NATIVE_DEADLINES if f'java.lang.AssertionError: {reason}' in game), None)
+
+
 def record_native_proof(report, criteria, returncode):
     """Copy exact native evidence from historical or current pinned launchers."""
     playtest = read_log(report, 'playtest.log')
@@ -76,7 +84,7 @@ def record_native_proof(report, criteria, returncode):
                     stream.write(verified + '\n')
 
 
-def classify(report, criteria, returncode, timed_out=False):
+def classify(report, criteria, returncode, timed_out=False, *, include_passive=True):
     status = read_log(report, 'status').strip()
     playtest = read_log(report, 'playtest.log')
     controller = read_log(report, 'controller.log')
@@ -87,11 +95,10 @@ def classify(report, criteria, returncode, timed_out=False):
         for marker in criteria['log_markers']
     ):
         return 'pass', None
-    events = violation_events(report)
+    events = violation_events(report) if include_passive else []
     monitor = read_log(report, 'mushroom-invariant-violation').strip()
     if events:
-        last = events[-1]
-        return 'fail-mushroom', f'{last["id"]}: {normalize_category(last["detail"])}'
+        return 'fail-mushroom', violation_category(events[-1])
     if monitor:
         outcome, error = 'fail-mushroom', monitor
     elif timed_out:
@@ -102,18 +109,27 @@ def classify(report, criteria, returncode, timed_out=False):
         bot_errors = [line.strip() for line in controller.splitlines() if BOT_ERROR.match(line.strip())]
         native_errors = [line.strip() for line in game.splitlines() if NATIVE_ERROR.search(line)]
         reported_errors = [line.split(' | ', 1)[-1] for line in playtest.splitlines() if ' | Run stopped. ' in line]
+        terminal_errors = bot_errors or reported_errors
         matched = list(chain(bot_errors, reported_errors, native_errors))
         transport_error = next((line for line in reversed(matched) if TRANSPORT.search(line)), None)
+        starting_dimension = next((line for line in bot_errors
+                                   if line.endswith('The controller was not in its expected starting dimension')), None)
         dog_error = next((line for line in reversed(native_errors) if MUSHROOM_INVARIANT.search(line)), None)
+        deadline = asserted_native_deadline(game)
         if dog_error:
             outcome, error = 'fail-mushroom', dog_error
         elif returncode and returncode > 0 and any(line.endswith(NATIVE_OWNER_DEATH) for line in native_errors):
             # Minecraft can close the bridge after the server has already verified the death.
             outcome, error = 'fail-bot', OWNER_DEATH_CATEGORY
+        elif deadline and returncode and returncode > 0 and all(TRANSPORT.search(line) for line in terminal_errors):
+            # The native timer can close the client before the bridge returns its current action.
+            outcome, error = 'timeout', deadline
         elif transport_error:
             outcome, error = 'fail-harness', transport_error
-        elif status in ('ready', 'resuming', 'held', 'failed') and (reported_errors or bot_errors):
-            outcome, error = 'fail-bot', (bot_errors or reported_errors)[-1]
+        elif starting_dimension:
+            outcome, error = 'fail-harness', starting_dimension
+        elif status in ('ready', 'resuming', 'held', 'failed') and terminal_errors:
+            outcome, error = 'fail-bot', terminal_errors[-1]
         elif status == 'ready' and any(message in game for message in NATIVE_DEADLINES):
             outcome, error = 'timeout', next(message for message in NATIVE_DEADLINES if message in game)
         elif status == 'finished' and returncode and native_errors:
@@ -138,17 +154,24 @@ def wilson95(passes, trials):
             1.0 if passes == trials else middle + radius]
 
 
-def fisher_exact(a_pass, a_fail, b_pass, b_fail):
-    """Two-sided Fisher exact p-value, comparing tables of equal margins."""
+def fisher_exact(a_pass, a_fail, b_pass, b_fail, alternative='two-sided'):
+    """Compare fixed margins, with one-sided alternatives describing B relative to A."""
+    if alternative not in ('two-sided', 'less', 'greater'):
+        raise ValueError(f'Unknown Fisher alternative: {alternative}')
     first = a_pass + a_fail
     second = b_pass + b_fail
     successes = a_pass + b_pass
     if not first or not second:
         return None
     observed_weight = comb(first, a_pass) * comb(second, b_pass)
-    weights = (comb(first, x) * comb(second, successes - x)
-               for x in range(max(0, successes - second), min(first, successes) + 1))
-    return sum(weight for weight in weights if weight <= observed_weight) / comb(first + second, successes)
+    low, high = max(0, successes - second), min(first, successes)
+    if alternative == 'less':
+        low = a_pass
+    elif alternative == 'greater':
+        high = a_pass
+    weights = (comb(first, x) * comb(second, successes - x) for x in range(low, high + 1))
+    included = (weight for weight in weights if alternative != 'two-sided' or weight <= observed_weight)
+    return sum(included) / comb(first + second, successes)
 
 
 def summarize(runs, unavailable=None):
