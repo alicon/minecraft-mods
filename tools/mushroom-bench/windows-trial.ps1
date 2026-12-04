@@ -6,6 +6,7 @@ $bench = Join-Path $qa 'bench'
 $request = Get-Content -Raw -LiteralPath (Join-Path $Job 'request.json') | ConvertFrom-Json
 $reportRoot = Join-Path $Job 'reports'
 $source = Join-Path $bench ('work\slot-{0}-{1}' -f $request.slot, $request.revision)
+$launcherPath = 'scripts\run-mushroom-java-survival.ps1'
 $archive = Join-Path $bench ('incoming\' + $request.archive)
 $bridge = Join-Path $bench ('incoming\' + $request.bridge)
 $client = $null
@@ -18,16 +19,29 @@ try {
         throw 'Windows worker archive or bridge failed SHA-256 verification'
     }
     $sourceReceipt = Join-Path $source 'benchmark-snapshot-sha256'
-    if (!(Test-Path -LiteralPath $sourceReceipt)) {
-        $pending = $source + '.' + [Guid]::NewGuid().ToString('N') + '.pending'
+    if ((Test-Path -LiteralPath $sourceReceipt) -and
+        (Get-Content -Raw -LiteralPath $sourceReceipt) -ne $request.snapshot_sha256) {
+        throw 'The disposable Windows source is from a different snapshot'
+    }
+    if (!(Test-Path -LiteralPath $sourceReceipt -PathType Leaf) -or
+        !(Test-Path -LiteralPath (Join-Path $source $launcherPath) -PathType Leaf) -or
+        !(Test-Path -LiteralPath (Join-Path $source 'gradlew.bat') -PathType Leaf)) {
+        $workRoot = Split-Path -Parent $source
+        $pending = Join-Path $workRoot ('.source-' + [Guid]::NewGuid().ToString('N') + '.pending')
         New-Item -ItemType Directory -Path $pending -Force | Out-Null
         & tar.exe -xf $archive -C $pending
         if ($LASTEXITCODE -ne 0) { throw 'Could not unpack the Windows source snapshot' }
+        if (!(Test-Path -LiteralPath (Join-Path $pending $launcherPath) -PathType Leaf) -or
+            !(Test-Path -LiteralPath (Join-Path $pending 'gradlew.bat') -PathType Leaf)) {
+            throw 'The Windows source snapshot is missing the native launcher or Gradle wrapper'
+        }
         [IO.File]::WriteAllText((Join-Path $pending 'benchmark-snapshot-sha256'), $request.snapshot_sha256)
-        Move-Item -LiteralPath $pending -Destination $source
-    }
-    if ((Get-Content -Raw -LiteralPath $sourceReceipt) -ne $request.snapshot_sha256) {
-        throw 'The disposable Windows source is from a different snapshot'
+        if (Test-Path -LiteralPath $source) {
+            $stamp = [DateTime]::UtcNow.ToString("yyyyMMddTHHmmssfffffff'Z'")
+            [IO.Directory]::Move($source, "$source.before-193-$stamp")
+        }
+        # Rename within the same parent to publish the whole extracted tree at once.
+        [IO.Directory]::Move($pending, $source)
     }
     if (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $request.port -State Listen -ErrorAction SilentlyContinue) {
         throw 'The reserved Windows benchmark bridge port is already listening'
@@ -87,7 +101,7 @@ try {
     foreach ($entry in $request.environment.PSObject.Properties) {
         [Environment]::SetEnvironmentVariable($entry.Name, [string]$entry.Value, 'Process')
     }
-    $launcher = Join-Path $source 'scripts\run-mushroom-java-survival.ps1'
+    $launcher = Join-Path $source $launcherPath
     $nativeArgs = @{
         WorkingDirectory=$source; NoNewWindow=$true; PassThru=$true;
         ArgumentList=@('-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File',
