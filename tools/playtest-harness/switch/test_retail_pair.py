@@ -11,7 +11,8 @@ from zipfile import ZipFile
 from local_smoke import WorldActivationStalled
 from realm_smoke import Blocked
 from retail_fixture import LAST_PLAYED, LEVEL_NAME, copy_fixture
-from retail_host import HostScreenTimeout, HostTransportUnavailable, RetailHost, check_storage, matches_retail_world
+from retail_host import (HostScreenTimeout, HostTransportUnavailable, RetailHost, check_storage,
+                         matches_retail_world, windows_desktop_blocker)
 from retail_lead import LeadView, center_on_target, execute_handoff, lead_view, mouse_correction, use_lead, walk_guest
 from retail_pair import REQUIRED_WITNESSES, RetailConnectionFailed, join_with_recovery, marker, matching_row, open_guest_listing, verified_receipts
 
@@ -73,6 +74,16 @@ class RetailPairTests(unittest.TestCase):
             self.assertEqual(run.call_count, 2)
             sleep.assert_called_once_with(12)
             self.assertIn(reset.stderr.strip(), (directory / 'windows-transport.log').read_text())
+
+    def test_scheduler_retries_desktop_ssh_probe_but_respects_the_remote_status(self):
+        reset = subprocess.CalledProcessError(255, 'ssh')
+        busy = subprocess.CompletedProcess('ssh', 0, 'occupied\n', '')
+        with patch('retail_host.subprocess.run', side_effect=[reset, busy]) as run, \
+                patch('retail_host.time.sleep') as sleep:
+            self.assertEqual(windows_desktop_blocker(Path('/unused')),
+                             'Minecraft is already open outside the Windows retail QA worker.')
+        self.assertEqual(run.call_count, 2)
+        sleep.assert_called_once_with(2)
 
     def test_windows_timeout_retries_idle_probe_but_never_repeats_a_mutation(self):
         with tempfile.TemporaryDirectory() as temporary:

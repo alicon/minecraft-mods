@@ -89,11 +89,17 @@ if ($Sessions -match '^\s*>?\S+\s+(?:console|rdp-tcp#\d+)\s+\d+\s+Active(?:\s|$)
     'inactive'
 }
 """
-    try:
-        probe = subprocess.run([sys.executable, str(helper)], input=script, check=True,
-                               capture_output=True, text=True, timeout=12)
-    except (OSError, subprocess.SubprocessError):
-        return 'The Windows QA desktop could not be verified over SSH.'
+    for delay in (2, 5, None):
+        try:
+            probe = subprocess.run([sys.executable, str(helper)], input=script, check=True,
+                                   capture_output=True, text=True, timeout=12)
+            break
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if delay is None:
+                return 'The Windows QA desktop could not be verified over SSH.'
+            time.sleep(delay)
+        except OSError:
+            return 'The Windows QA desktop could not be verified over SSH.'
     state = probe.stdout.strip()
     if state == 'active':
         return None
