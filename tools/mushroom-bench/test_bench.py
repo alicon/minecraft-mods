@@ -1,4 +1,5 @@
 import base64
+from datetime import datetime, timedelta, timezone
 import io
 import json
 from pathlib import Path
@@ -25,6 +26,45 @@ PASS = {
 
 
 class AdmissionTests(unittest.TestCase):
+    def setUp(self):
+        probe = patch('worker.live_windows_bench_sample', return_value=None)
+        self.probe = probe.start()
+        self.addCleanup(probe.stop)
+
+    def test_windows_refills_after_a_stale_fleet_sample(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            older = datetime.now(timezone.utc) - timedelta(seconds=110)
+            write_json(pool / 'pool-state.json', {
+                'at_utc': older.isoformat(), 'bench_slots': {'windows': 4},
+                'windows': {'available_gib': 7, 'commit_headroom_gib': 20,
+                            'bench_active_slots': [0, 1, 2], 'bench_starting_slots': []},
+            })
+            with self.assertRaises(TimeoutError):
+                admit_workers(pool, 4, 0, 'windows')
+            self.probe.return_value = {'available_gib': 11.4, 'commit_headroom_gib': 20,
+                                       'bench_active_slots': [1], 'bench_starting_slots': [],
+                                       'bench_listening_slots': [1]}
+            claims = admit_workers(pool, 4, 0, 'windows')
+            for _, handle in claims:
+                self.addCleanup(handle.close)
+            self.assertEqual([slot for slot, _ in claims], [0, 2])
+
+    def test_windows_blocks_live_ports_and_holds_budget_for_an_unseen_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': {'windows': 4},
+                                                 'windows': {}})
+            self.probe.return_value = {'available_gib': 11.4, 'commit_headroom_gib': 20,
+                                       'bench_active_slots': [1], 'bench_starting_slots': [2],
+                                       'bench_listening_slots': [0, 1]}
+            claims = admit_workers(pool, 4, 0, 'windows')
+            for _, handle in claims:
+                self.addCleanup(handle.close)
+            self.assertEqual([slot for slot, _ in claims], [3])
+
     def test_windows_uses_available_memory_without_bypassing_commit_reserve(self):
         with tempfile.TemporaryDirectory() as directory:
             pool = Path(directory)
