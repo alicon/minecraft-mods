@@ -21,6 +21,7 @@ from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_jso
 from gate import compare_gate, gate_table, post_gate_comment, trial_roster
 from results import WALL_TIMEOUT, classify, compare, headline, summarize, violation_counts
 from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, snapshot, unpack
+from pool_supervisor import recorded_java_pin
 from windows_worker import collect_windows_trial, launch_windows_trial
 
 
@@ -385,14 +386,7 @@ def result_path(results, value):
 
 def production_pin(qa_home, host):
     config = read_json(qa_home / 'dads-beast/pool-config.json')
-    lane = config.get('fleet_campaign_rollout', {}).get(host) or {}
-    selected = lane.get('exact_revision') or lane.get('revision')
-    if not selected:
-        receipt = qa_home / 'releases' / f'production-{host}-java.json'
-        if receipt.is_file():
-            selected = read_json(receipt).get('revision')
-    if not selected or not re.fullmatch(r'[a-f0-9]{7,40}', selected):
-        raise ValueError(f'Could not identify the current {host} Java production pin')
+    selected = recorded_java_pin(qa_home, config, host)
     return git('rev-parse', '--verify', selected + '^{commit}')
 
 

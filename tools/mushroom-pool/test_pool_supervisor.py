@@ -18,24 +18,33 @@ class BenchmarkGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             revision = 'a' * 40
+            current = 'b' * 40
             prefix = revision[:8]
+            config = {'fleet_campaign_rollout': {'mac': {'exact_revision': current},
+                                                 'windows': {'revision': current}}}
             archive = home / f'expedition-{prefix}.zip'
             with zipfile.ZipFile(archive, 'w') as snapshot:
                 snapshot.comment = revision.encode('ascii')
             with patch.object(pool, 'QA_HOME', home), patch.object(pool, 'MAC_RUNTIME', home):
-                self.assertIn(f'No benchmark PASS for {revision}', pool.campaign_gate_error('mac', prefix))
-                self.assertIn(f'No benchmark PASS for {revision}', pool.campaign_gate_error('windows', revision))
+                self.assertIn(f'No benchmark PASS for {revision}', pool.campaign_gate_error('mac', prefix, config))
+                self.assertIn(f'No benchmark PASS for {revision}', pool.campaign_gate_error('windows', revision, config))
                 gate = home / 'bench' / 'gates' / f'{revision}.json'
                 gate.parent.mkdir(parents=True)
-                receipt = {'version': 1, 'verdict': 'PASS', 'base': 'b' * 40, 'candidate': revision}
+                receipt = {'version': 1, 'verdict': 'PASS', 'base': current, 'candidate': revision}
                 gate.write_text(json.dumps(receipt))
-                self.assertIsNone(pool.campaign_gate_error('mac', prefix))
-                self.assertIsNone(pool.campaign_gate_error('windows', revision))
-                with self.assertRaisesRegex(RuntimeError, 'different production pin'):
-                    pool.require_benchmark_pass(home, revision, base='c' * 40)
+                self.assertIsNone(pool.campaign_gate_error('mac', prefix, config))
+                self.assertIsNone(pool.campaign_gate_error('windows', revision, config))
+                config['fleet_campaign_rollout']['mac']['exact_revision'] = 'c' * 40
+                config['fleet_campaign_rollout']['windows']['revision'] = 'c' * 40
+                self.assertIn('different production pin', pool.campaign_gate_error('mac', prefix, config))
+                self.assertIn('different production pin', pool.campaign_gate_error('windows', revision, config))
+                self.assertIn('Could not identify the current windows Java production pin',
+                              pool.campaign_gate_error('windows', revision, {}))
+                config['fleet_campaign_rollout']['mac']['exact_revision'] = revision
+                self.assertIsNone(pool.campaign_gate_error('mac', prefix, config))
                 receipt['candidate'] = 'a' * 39 + 'b'
                 gate.write_text(json.dumps(receipt))
-                self.assertIn('did not grant PASS', pool.campaign_gate_error('mac', prefix))
+                self.assertIn('did not grant PASS', pool.campaign_gate_error('mac', prefix, config))
 
 
 class PoolSupervisorTest(unittest.TestCase):

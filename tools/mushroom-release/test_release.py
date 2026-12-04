@@ -73,6 +73,20 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(release.load(config)['fleet_campaign_rollout']['mac'], previous)
         self.assertFalse(self.production.exists())
 
+    def test_mac_promotion_refuses_an_old_gate_after_the_active_pin_changes(self):
+        revision = 'a' * 40
+        config = release.pool_config(self.home)
+        previous = {'enabled': True, 'revision': 'c' * 8, 'exact_revision': 'c' * 40}
+        release.save(config, {'fleet_campaign_rollout': {'mac': previous}})
+        release.save(self.home / 'bench' / 'gates' / f'{revision}.json', {
+            'version': 1, 'verdict': 'PASS', 'base': 'b' * 40, 'candidate': revision,
+        })
+        with self.assertRaisesRegex(RuntimeError, 'different production pin'):
+            release.promote_mac_java({'revision': revision, 'before_pin': previous},
+                                     self.work, self.home, self.production, self.work)
+        self.assertEqual(release.load(config)['fleet_campaign_rollout']['mac'], previous)
+        self.assertFalse(self.production.exists())
+
 
 if __name__ == '__main__':
     unittest.main()

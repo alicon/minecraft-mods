@@ -67,6 +67,22 @@ def windows_available_gib(observation):
     return observation.get("available_gib", observation.get("free_gib", 0))
 
 
+def recorded_java_pin(qa_home, config, host):
+    rollout = config.get("fleet_campaign_rollout")
+    lane = rollout.get(host) if isinstance(rollout, dict) else None
+    pin = (lane.get("exact_revision") or lane.get("revision")) if isinstance(lane, dict) else None
+    if not pin:
+        path = qa_home / "releases" / f"production-{host}-java.json"
+        try:
+            receipt = json.loads(path.read_text(encoding="utf-8"))
+            pin = receipt.get("revision") if isinstance(receipt, dict) else None
+        except FileNotFoundError:
+            pass
+    if not isinstance(pin, str) or not re.fullmatch(r"[a-f0-9]{7,40}", pin):
+        raise ValueError(f"Could not identify the current {host} Java production pin")
+    return pin
+
+
 def require_benchmark_pass(qa_home, revision, *, base=None):
     if not re.fullmatch(r"[a-f0-9]{40}", revision or ""):
         raise RuntimeError("Benchmark promotion requires the candidate's full commit SHA.")
@@ -86,17 +102,27 @@ def require_benchmark_pass(qa_home, revision, *, base=None):
     return receipt
 
 
-def campaign_gate_error(host, revision):
+def campaign_commit(host, revision):
+    if host == "mac" and re.fullmatch(r"[a-f0-9]{7,12}", revision):
+        with zipfile.ZipFile(MAC_RUNTIME / f"expedition-{revision}.zip") as source:
+            exact = source.comment.decode("ascii")
+        if not re.fullmatch(r"[a-f0-9]{40}", exact) or not exact.startswith(revision):
+            raise RuntimeError(f"Mac archive does not identify the selected revision {revision}.")
+        return exact
+    if not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise RuntimeError(f"The {host} campaign revision must identify an exact commit.")
+    return revision
+
+
+def campaign_gate_error(host, revision, config):
     if not revision:
         return None
     try:
-        full = revision
-        if host == "mac" and re.fullmatch(r"[a-f0-9]{7,12}", revision):
-            with zipfile.ZipFile(MAC_RUNTIME / f"expedition-{revision}.zip") as source:
-                full = source.comment.decode("ascii")
-            if not full.startswith(revision):
-                raise RuntimeError(f"Mac archive does not identify the selected revision {revision}.")
-        require_benchmark_pass(QA_HOME, full)
+        full = campaign_commit(host, revision)
+        current = campaign_commit(host, recorded_java_pin(QA_HOME, config, host))
+        # The active pin keeps its original promotion receipt. A new revision
+        # needs a comparison against the current pin before it can take over.
+        require_benchmark_pass(QA_HOME, full, base=current if full != current else None)
     except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as error:
         return str(error)
     return None
@@ -2036,7 +2062,7 @@ def main():
         gate_errors = {}
         if not dispatch_paused:
             for host, revision in (("mac", mac_rev), ("windows", win_rev)):
-                error = campaign_gate_error(host, revision)
+                error = campaign_gate_error(host, revision, cfg)
                 if error:
                     gate_errors[host] = error
         managed = managed_feeding_request() if not dispatch_paused else None

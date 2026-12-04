@@ -23,7 +23,7 @@ import zipfile
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
-from pool_supervisor import require_benchmark_pass
+from pool_supervisor import recorded_java_pin, require_benchmark_pass
 
 QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 SOURCE = Path('tools/mushroom-multiverse')
@@ -223,11 +223,8 @@ def promote_mac_java(candidate, work, qa_home, production_path, report):
         previous = lanes.get('mac')
         if previous != candidate['before_pin']:
             raise RuntimeError('The Mac Java pin changed since staging. Restage against the current configuration.')
-        base = candidate.get('based_on')
-        if previous and previous.get('revision'):
-            base = previous.get('exact_revision') or git(
-                'rev-parse', '--verify', previous['revision'] + '^{commit}', text=True,
-            ).strip()
+        current = recorded_java_pin(qa_home, state, 'mac')
+        base = current if len(current) == 40 else git('rev-parse', '--verify', current + '^{commit}', text=True).strip()
         gate_receipt = require_benchmark_pass(qa_home, candidate['revision'], base=base)
         archive = work / candidate['artifact']
         if sha(archive) != candidate['sha256']:
