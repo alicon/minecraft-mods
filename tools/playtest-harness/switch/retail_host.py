@@ -20,6 +20,21 @@ from PIL import Image
 from realm_smoke import Blocked, contains, has_quit, near, plain
 from retail_fixture import copy_fixture
 
+WINDOWS_QA_LEASE_WAIT = 'Waiting for the previous Windows retail QA worker to release its lease.'
+WINDOWS_CLIENT_STATE = r"""
+$ClientState = 'idle'
+if (Get-Process Minecraft.Windows -ErrorAction SilentlyContinue) { $ClientState = 'occupied' }
+$Lock = Join-Path $env:USERPROFILE 'MushroomQA\retail-bedrock\host.lock'
+if (Test-Path -LiteralPath $Lock) {
+    try {
+        $Lease = [IO.File]::Open($Lock, 'Open', 'Read', 'None')
+        $Lease.Dispose()
+    } catch [IO.IOException] {
+        $ClientState = 'qa-worker-active'
+    }
+}
+"""
+
 
 def encode(value):
     return base64.b64encode(value).decode('ascii')
@@ -61,7 +76,8 @@ def check_storage(screen):
 def windows_desktop_blocker(home):
     """Check the interactive session for the registered Windows QA user without launching a client."""
     helper = home / 'dads-beast' / 'windows-qa-ssh.py'
-    script = r"""
+    script = WINDOWS_CLIENT_STATE + r"""
+if ($ClientState -ne 'idle') { $ClientState; return }
 $Sessions = @(quser.exe $env:USERNAME 2>$null)
 if ($Sessions -match '^\s*>?\S+\s+(?:console|rdp-tcp#\d+)\s+\d+\s+Active(?:\s|$)') {
     'active'
@@ -74,9 +90,14 @@ if ($Sessions -match '^\s*>?\S+\s+(?:console|rdp-tcp#\d+)\s+\d+\s+Active(?:\s|$)
                                capture_output=True, text=True, timeout=12)
     except (OSError, subprocess.SubprocessError):
         return 'The Windows QA desktop could not be verified over SSH.'
-    if probe.stdout.strip() != 'active':
-        return 'Dad’s Beast needs an active Windows desktop for the retail Bedrock test.'
-    return None
+    state = probe.stdout.strip()
+    if state == 'active':
+        return None
+    if state == 'qa-worker-active':
+        return WINDOWS_QA_LEASE_WAIT
+    if state == 'occupied':
+        return 'Minecraft is already open outside the Windows retail QA worker.'
+    return 'Dad’s Beast needs an active Windows desktop for the retail Bedrock test.'
 
 
 class RetailHost:
@@ -131,18 +152,7 @@ $Task = "MushroomQA-$Run"
 
     def wait_for_idle(self):
         deadline = time.monotonic() + 135
-        idle_probe = r"""
-if (!(Get-Process Minecraft.Windows -ErrorAction SilentlyContinue)) { 'idle'; return }
-$Lock = Join-Path (Split-Path $Directory) 'host.lock'
-if (!(Test-Path -LiteralPath $Lock)) { 'occupied'; return }
-try {
-    $Lease = [IO.File]::Open($Lock, 'Open', 'ReadWrite', 'None')
-    $Lease.Dispose()
-    'occupied'
-} catch [IO.IOException] {
-    'qa-worker-active'
-}
-"""
+        idle_probe = WINDOWS_CLIENT_STATE + '\n$ClientState\n'
         transport_error = None
         while time.monotonic() < deadline:
             self.check_pause()

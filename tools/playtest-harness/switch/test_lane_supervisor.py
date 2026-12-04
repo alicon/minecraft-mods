@@ -24,6 +24,7 @@ from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave
 from lane_supervisor import advance, scenario_digest, scheduled_tick, select_scenario, tick
 from local_smoke import LocalSmoke, focused_world_crop, realms_screen
 from realm_smoke import Blocked, ScreenTimeout, Smoke, classify_screen, inventory_open, screen_reader
+from retail_host import WINDOWS_QA_LEASE_WAIT
 
 
 LOCAL = {"id": "local"}
@@ -104,9 +105,16 @@ class SwitchSupervisor(unittest.TestCase):
                 run.reset_mock()
                 tick(dict(config, scenarios=[retail]), runtime)
                 recovered = mission.inspect_job(home, job['request_id'])
+            with patch('lane_supervisor.windows_desktop_blocker', return_value=WINDOWS_QA_LEASE_WAIT), \
+                    patch('lane_supervisor.rig_lock', side_effect=nullcontext), \
+                    patch('lane_supervisor.run_case', return_value=result) as held_run:
+                tick(config, runtime)
+                waiting = json.loads((runtime / 'status.json').read_text())
         run.assert_not_called()
         self.assertEqual(recovered['state'], 'queued')
         self.assertEqual([attempt['state'] for attempt in recovered['attempts']], ['interrupted'])
+        held_run.assert_not_called()
+        self.assertEqual(waiting['status'], 'deferred')
 
     def test_reviewed_fixture_revision_has_a_fresh_cooldown(self):
         case = {'id': 'retail-lead-rejoin', 'kind': 'retail-pair', 'retail_pair': {'invert_host_look_y': False}}

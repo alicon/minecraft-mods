@@ -20,7 +20,7 @@ from lane_recovery import RigBlocked
 import lane_trial
 from lane_scenarios import LaneSmoke, assert_idle, verify_local
 from realm_smoke import Blocked, preflight, screen_reader
-from retail_host import windows_desktop_blocker
+from retail_host import WINDOWS_QA_LEASE_WAIT, windows_desktop_blocker
 from retail_pair import SCENARIO as RETAIL_PAIR, verified_receipts as retail_receipts, verify_retail_pair
 from switch_rig import Capture, Controller, rig_lock
 
@@ -86,7 +86,8 @@ def select_scenario(scenarios, state, now, *, unavailable=()):
         return eligible[0]
     # When network cases are backing off, keep exercising the physical rig
     # with the already qualified local copy. Respect a failed copy's cooldown.
-    return verified_local_case(scenarios, outcomes)
+    local = verified_local_case(scenarios, outcomes)
+    return local if local and local[1]["id"] not in unavailable else None
 
 
 def verified_local_case(scenarios, outcomes):
@@ -325,10 +326,15 @@ def tick(config, runtime):
     if retail and (scenario_ready(retail, outcomes.get(RETAIL_PAIR, {}), now)
                    or (config.get("mission_jobs") and outcomes.get(RETAIL_PAIR, {}).get("status") == "passed")):
         desktop_blocker = windows_desktop_blocker(runtime.parent)
-    unavailable = (RETAIL_PAIR,) if desktop_blocker else ()
-    comparison = lane_trial.pending(runtime)
+    waiting_for_windows_lease = desktop_blocker == WINDOWS_QA_LEASE_WAIT
+    if waiting_for_windows_lease:
+        # The previous worker may still have the Switch in its disposable world.
+        unavailable = tuple(case["id"] for case in config["scenarios"])
+    else:
+        unavailable = (RETAIL_PAIR,) if desktop_blocker else ()
+    comparison = None if waiting_for_windows_lease else lane_trial.pending(runtime)
     selected = select_scenario(config["scenarios"], state, now, unavailable=unavailable)
-    local = verified_local_case(config["scenarios"], outcomes)
+    local = None if waiting_for_windows_lease else verified_local_case(config["scenarios"], outcomes)
     if comparison:
         request = comparison[1]
         case_id = lane_trial.scenario_id(request["recipe"], request["stage"])
