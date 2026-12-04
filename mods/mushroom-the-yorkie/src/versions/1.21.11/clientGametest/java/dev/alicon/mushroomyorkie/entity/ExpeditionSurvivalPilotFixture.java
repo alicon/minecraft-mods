@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
@@ -11,6 +12,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.animal.sheep.Sheep;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -55,6 +57,7 @@ final class ExpeditionSurvivalPilotFixture {
 			case "food", "threat" -> 0;
 			case "hut" -> 12;
 			case "blocked-exit" -> 24;
+			case "aim-sheep" -> 24;
 			case "oak-house" -> 40;
 			case "spruce-house" -> 62;
 			default -> throw new AssertionError("Unknown Survival pilot fixture stage");
@@ -86,6 +89,21 @@ final class ExpeditionSurvivalPilotFixture {
 			}
 			if (stage.endsWith("-house")) {
 				ExpeditionPilotHomeFixture.prepare(owner, at, stage.equals("spruce-house"));
+				return;
+			}
+			if (stage.equals("aim-sheep")) {
+				platform(level, at);
+				for (var block : BlockPos.betweenClosed(at.offset(-4, 0, -4), at.offset(4, 1, 4))) {
+					if (Math.abs(block.getX() - at.getX()) == 4 || Math.abs(block.getZ() - at.getZ()) == 4) {
+						level.setBlockAndUpdate(block, Blocks.BEDROCK.defaultBlockState());
+					}
+				}
+				level.getEntitiesOfClass(Sheep.class, new AABB(at).inflate(6)).forEach(Sheep::discard);
+				var sheep = Objects.requireNonNull(EntityType.SHEEP.create(level, EntitySpawnReason.TRIGGERED));
+				sheep.setPos(at.getX() + 3.25, at.getY(), at.getZ() + 0.5);
+				level.addFreshEntity(sheep);
+				owner.getInventory().add(new ItemStack(Items.WOODEN_SWORD));
+				owner.teleportTo(level, at.getX() + 0.5, at.getY(), at.getZ() + 0.5, Set.of(), 0, 0, false);
 				return;
 			}
 			platform(level, at);

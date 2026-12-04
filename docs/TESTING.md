@@ -713,6 +713,15 @@ command. A read-only call reports the trigger and whether the player reached
 cover. A `stop` cancels the guard. Run the assisted client with
 `MUSHROOM_EXPEDITION_SPECTATE=1` to service live screenshot requests every tick.
 
+For a paired combat check, apply `mc-agent-mcp-turn-easing.patch` after the
+combat-response patch and rebuild once. Use the same JAR and archived start
+for both assisted runs. Set `MUSHROOM_PILOT_CASE=combat-aim` and
+`MUSHROOM_EXPEDITION_AIM_TRACE=1` on both. Set
+`MUSHROOM_EXPEDITION_TURN_EASING=1` on the candidate and `0` on the control.
+The replay measures the same reference turn, then hunts a moving sheep with
+ordinary Survival input. `combat-aim-native.json` records the turn samples,
+attacks and hunt outcome.
+
 The Java Survival launchers show Rules decisions, adviser summaries,
 and watchdog outcomes in Minecraft chat by default for disposable campaigns.
 Press T to review the campaign ID and recent messages. The relay reads the

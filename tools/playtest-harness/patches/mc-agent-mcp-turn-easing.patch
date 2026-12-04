@@ -1,0 +1,65 @@
+diff --git a/src/client/java/com/mcagent/mcp/client/control/TurnTask.java b/src/client/java/com/mcagent/mcp/client/control/TurnTask.java
+index 6172aba..99ea0e5 100644
+--- a/src/client/java/com/mcagent/mcp/client/control/TurnTask.java
++++ b/src/client/java/com/mcagent/mcp/client/control/TurnTask.java
+@@ -1,19 +1,24 @@
+ package com.mcagent.mcp.client.control;
+ 
+ import com.google.gson.JsonObject;
++import com.google.gson.JsonArray;
+ import net.minecraft.client.player.LocalPlayer;
+ import net.minecraft.util.Mth;
+ 
+ import java.util.concurrent.CompletableFuture;
+ 
+-/** Completes a turn in 1–6 client ticks, using the shortest yaw arc. */
++/** Turns along the shortest yaw arc with a bounded change per client tick. */
+ final class TurnTask {
++	private static final float MAX_DEGREES_PER_TICK = 30;
++	private static final boolean EASE = "1".equals(System.getenv("MUSHROOM_EXPEDITION_TURN_EASING"));
++	private static final boolean TRACE = "1".equals(System.getenv("MUSHROOM_EXPEDITION_AIM_TRACE"));
+ 	final CompletableFuture<JsonObject> done = new CompletableFuture<>();
+ 	private final float yaw;
+ 	private final float pitch;
+ 	private final float yawDelta;
+ 	private final float pitchDelta;
+ 	private final int duration;
++	private final JsonArray samples = TRACE ? new JsonArray() : null;
+ 	private int elapsed;
+ 
+ 	TurnTask(LocalPlayer player, float targetYaw, float targetPitch) {
+@@ -21,19 +26,33 @@ final class TurnTask {
+ 		pitch = player.getXRot();
+ 		yawDelta = Mth.wrapDegrees(targetYaw - yaw);
+ 		pitchDelta = targetPitch - pitch;
+-		duration = Math.max(1, (int) Math.ceil(Math.max(Math.abs(yawDelta), Math.abs(pitchDelta)) / 30));
++		float angle = Math.max(Math.abs(yawDelta), Math.abs(pitchDelta));
++		// Smoothstep's peak speed is 1.5 times its average. Leave small corrections responsive.
++		float speed = EASE ? MAX_DEGREES_PER_TICK / 1.5F : MAX_DEGREES_PER_TICK;
++		duration = Math.max(EASE && angle >= 12 ? 3 : 1, (int) Math.ceil(angle / speed));
++		if (samples != null) sample(player);
+ 	}
+ 
+ 	boolean tick(LocalPlayer player) {
+ 		float progress = (float) ++elapsed / duration;
++		if (EASE) progress = progress * progress * (3 - 2 * progress);
+ 		player.setYRot(yaw + yawDelta * progress);
+ 		player.setYHeadRot(player.getYRot());
+ 		player.setXRot(pitch + pitchDelta * progress);
++		if (samples != null) sample(player);
+ 		if (elapsed < duration) return false;
+ 		JsonObject view = new JsonObject();
+ 		view.addProperty("yaw", player.getYRot());
+ 		view.addProperty("pitch", player.getXRot());
++		if (samples != null) view.add("turnSamples", samples);
+ 		done.complete(view);
+ 		return true;
+ 	}
++
++	private void sample(LocalPlayer player) {
++		var sample = new JsonArray();
++		sample.add(player.getYRot());
++		sample.add(player.getXRot());
++		samples.add(sample);
++	}
+ }
