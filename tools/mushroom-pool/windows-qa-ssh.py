@@ -2,6 +2,7 @@
 
 import base64
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -43,7 +44,67 @@ parser.add_argument('--seed', type=int)
 parser.add_argument('--upload-feeding', type=Path)
 parser.add_argument('--retail-control')
 parser.add_argument('--retail-staging', action='store_true')
+parser.add_argument('--retail-session', action='store_true')
+parser.add_argument('--retail-socket', type=Path)
 options = parser.parse_args()
+
+
+def session_channels(socket):
+    # A lost socket must not fall back to a fresh connection during a command.
+    return [*args[:-1], '-o', f'ControlPath={socket}', '-o', 'ControlMaster=no', '-o', 'ProxyCommand=/usr/bin/false']
+
+
+@contextmanager
+def open_retail_session(socket):
+    master = subprocess.Popen(
+        [*args[:-1], '-S', str(socket), '-o', 'ControlMaster=yes', '-o', 'ControlPersist=no',
+         '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=2', '-N', args[-1]],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 12
+        while not socket.is_socket():
+            if master.poll() is not None or time.monotonic() >= deadline:
+                raise TimeoutError('The authenticated Windows QA connection did not become ready.')
+            time.sleep(.1)
+        yield session_channels(socket)
+    finally:
+        if master.poll() is None:
+            master.terminate()
+            try:
+                master.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                master.kill()
+                master.wait()
+
+
+if options.retail_session:
+    if options.retail_socket or options.retail_control or options.retail_staging or options.upload_feeding or options.jev:
+        parser.error('--retail-session must run on its own.')
+    with tempfile.TemporaryDirectory(prefix='mushroom-win-qa-', dir='/tmp') as directory:
+        for attempt, delay in enumerate((3, 7, 0)):
+            socket = Path(directory) / f'ssh-{attempt}'
+            try:
+                with open_retail_session(socket):
+                    print(socket, flush=True)
+                    sys.stdin.buffer.read()
+                break
+            except TimeoutError:
+                if not delay:
+                    raise
+                time.sleep(delay)
+    sys.exit(0)
+
+
+@contextmanager
+def retail_channels(socket):
+    if options.retail_socket:
+        yield session_channels(options.retail_socket)
+    else:
+        with open_retail_session(socket) as connection:
+            yield connection
+
+
 if options.retail_staging:
     if options.jev or options.upload_feeding or options.retail_control:
         parser.error('--retail-staging must run on its own.')
@@ -69,49 +130,30 @@ Remove-Item -LiteralPath $File
         for attempt in range(2):
             socket = path / f'ssh-{attempt}'
             relative_path = f'MushroomQA/retail-stage-{uuid.uuid4().hex}.ps1'
-            control = ['-o', f'ControlPath={socket}', '-o', 'ConnectTimeout=15',
-                       '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=2']
-            base = [args[0], *control, *args[1:-1]]
-            # A client with a lost socket must fail instead of reconnecting
-            # independently between the verified upload and execution.
-            connection = [*base, '-o', 'ControlMaster=no', '-o', 'ProxyCommand=/usr/bin/false']
-            transfer = ['/usr/bin/sftp', *connection[1:], '-q', '-b', '-', target]
-            master = subprocess.Popen([*base, '-o', 'ControlMaster=yes', '-o', 'ControlPersist=no',
-                                       '-N', target], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-            staged = False
+            dispatch_started = False
             try:
-                try:
-                    deadline = time.monotonic() + 20
-                    while not socket.is_socket():
-                        if master.poll() is not None or time.monotonic() >= deadline:
-                            raise TimeoutError('The authenticated Windows staging connection did not become ready.')
-                        time.sleep(.1)
-                    subprocess.run(transfer, input=f'put "{local}" "{relative_path}"\n',
-                                   text=True, stdout=subprocess.DEVNULL, check=True, timeout=42)
-                except (TimeoutError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                    if attempt:
-                        raise
-                    continue
-                source = loader.replace('STAGED_SCRIPT_PATH', relative_path)
-                encoded = base64.b64encode(source.encode('utf-16le')).decode()
-                subprocess.run([*connection, target, 'powershell.exe', '-NoProfile', '-NonInteractive',
-                                '-EncodedCommand', encoded], stdin=subprocess.DEVNULL, check=True, timeout=50)
-                staged = True
-                break
-            finally:
-                if not staged and socket.is_socket() and master.poll() is None:
+                with retail_channels(socket) as connection:
+                    transfer = ['/usr/bin/sftp', *connection[1:], '-q', '-b', '-', target]
                     try:
-                        subprocess.run(transfer, input=f'-rm "{relative_path}"\n', text=True,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+                        subprocess.run(transfer, input=f'put "{local}" "{relative_path}"\n',
+                                       text=True, stdout=subprocess.DEVNULL, check=True, timeout=42)
+                        source = loader.replace('STAGED_SCRIPT_PATH', relative_path)
+                        encoded = base64.b64encode(source.encode('utf-16le')).decode()
+                        dispatch_started = True
+                        subprocess.run([*connection, target, 'powershell.exe', '-NoProfile', '-NonInteractive',
+                                        '-EncodedCommand', encoded], stdin=subprocess.DEVNULL, check=True, timeout=50)
                     except (OSError, subprocess.SubprocessError):
-                        pass
-                if master.poll() is None:
-                    master.terminate()
-                    try:
-                        master.wait(timeout=2)
-                    except subprocess.TimeoutExpired:
-                        master.kill()
-                        master.wait()
+                        if not dispatch_started:
+                            try:
+                                subprocess.run(transfer, input=f'-rm "{relative_path}"\n', text=True,
+                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+                            except (OSError, subprocess.SubprocessError):
+                                pass
+                        raise
+                break
+            except (OSError, subprocess.SubprocessError):
+                if attempt or dispatch_started:
+                    raise
     sys.exit(0)
 if options.retail_control:
     run_id = options.retail_control
@@ -165,20 +207,8 @@ $Line = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('REQUEST_JSO
     # Use separate SSH channels. Windows OpenSSH can stop relaying stdin after
     # the first response on a long-running PowerShell session.
     with tempfile.TemporaryDirectory(prefix='mushroom-retail-', dir='/tmp') as directory:
-        control = [*args[:-1], '-S', str(Path(directory) / 'ssh')]
         target = args[-1]
-        master = subprocess.Popen([*control, '-M', '-N', target], stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.DEVNULL)
-        try:
-            deadline = time.monotonic() + 7
-            while True:
-                check = subprocess.run([*control, '-O', 'check', target], stdin=subprocess.DEVNULL,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
-                if check.returncode == 0:
-                    break
-                if master.poll() is not None or time.monotonic() >= deadline:
-                    raise SystemExit('The Windows QA connection did not become ready.')
-                time.sleep(.1)
+        with retail_channels(Path(directory) / 'ssh') as control:
             for line in sys.stdin:
                 request = base64.b64encode(line.strip().encode()).decode()
                 source = script.replace('REQUEST_JSON', request)
@@ -193,14 +223,6 @@ $Line = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('REQUEST_JSO
                     raise SystemExit('The Windows QA command channel did not return a receipt.')
                 sys.stdout.buffer.write(result.stdout)
                 sys.stdout.buffer.flush()
-        finally:
-            if master.poll() is None:
-                master.terminate()
-                try:
-                    master.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    master.kill()
-                    master.wait()
     sys.exit(0)
 if options.upload_feeding:
     archive = options.upload_feeding.resolve()
@@ -265,7 +287,8 @@ if not options.jev:
         '& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($payload)))'
     )
 encoded = base64.b64encode(script.encode('utf-16le')).decode()
-command = [*args, 'powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]
+connection = [*session_channels(options.retail_socket), args[-1]] if options.retail_socket else args
+command = [*connection, 'powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]
 # Replace the wrapper so a caller timing out reaps SSH itself.
 with tempfile.TemporaryFile() as payload:
     payload.write(stdin.encode('utf-8'))

@@ -118,11 +118,41 @@ class RetailHost:
         self.status = {}
         self.screens = directory / 'windows'
         self.screens.mkdir(exist_ok=True)
+        self.ssh_socket = None
         self.control_stream = None
         self.unconfirmed_stream_command = False
 
-    def remote(self, script, timeout=30, *, via_sftp=False):
+    def ssh_helper(self):
         helper = self.home / 'dads-beast' / 'windows-qa-ssh.py'
+        command = [sys.executable, str(helper)]
+        if self.ssh_socket:
+            command.extend(('--retail-socket', self.ssh_socket))
+        return command
+
+    @contextmanager
+    def transport(self):
+        with (self.directory / 'windows-transport.log').open('ab') as log:
+            process = subprocess.Popen([*self.ssh_helper(), '--retail-session'],
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
+            try:
+                if not select.select([process.stdout], [], [], 50)[0]:
+                    raise HostTransportUnavailable('Timed out authenticating to the Windows QA device.')
+                socket_path = process.stdout.readline().decode().strip()
+                if not socket_path or not Path(socket_path).is_socket():
+                    raise HostTransportUnavailable('The Windows QA connection did not become ready.')
+                self.ssh_socket = socket_path
+                yield
+            finally:
+                self.ssh_socket = None
+                process.stdin.close()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.terminate()
+                    process.wait()
+                process.stdout.close()
+
+    def remote(self, script, timeout=30, *, via_sftp=False):
         header = rf"""
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -131,7 +161,7 @@ $Directory = Join-Path $env:USERPROFILE "MushroomQA\retail-bedrock\$Run"
 $Task = "MushroomQA-$Run"
 """
         try:
-            command = [sys.executable, str(helper)]
+            command = self.ssh_helper()
             if via_sftp:
                 command.append('--retail-staging')
             result = subprocess.run(command, input=header + script,
@@ -264,10 +294,9 @@ if (Test-Path -LiteralPath $State) { Get-Content -Raw -LiteralPath $State }
 
     @contextmanager
     def low_latency_control(self):
-        helper = self.home / 'dads-beast' / 'windows-qa-ssh.py'
         with (self.directory / 'windows-control-stream.log').open('ab') as log:
             self.control_stream = subprocess.Popen(
-                [sys.executable, str(helper), '--retail-control', self.run],
+                [*self.ssh_helper(), '--retail-control', self.run],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, bufsize=0,
             )
             try:
