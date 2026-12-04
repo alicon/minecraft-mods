@@ -276,6 +276,21 @@ class PoolSupervisorTest(unittest.TestCase):
                 self.assertEqual([entry.args[0] for entry in spawn.call_args_list], ["20feb65", "20feb65"])
                 self.assertTrue(all("side_quests" not in entry.kwargs for entry in spawn.call_args_list))
 
+    def test_benchmark_side_quest_drain_preserves_the_current_run(self):
+        lanes = [{"port": 29159, "playing": True, "progress": {"elapsed_seconds": 90}},
+                 {"port": 29160, "playing": True, "progress": {"elapsed_seconds": 60}}]
+        with patch.object(pool.subprocess, "run") as remote:
+            pool.drain_windows_side_quest_for_benchmark(lanes, 2)
+            remote.assert_not_called()
+            pool.drain_windows_side_quest_for_benchmark(lanes, 1)
+            script = remote.call_args.kwargs["input"]
+            self.assertIn("MushroomQA-Pool-29159", script)
+            self.assertIn("stop-side-quests", script)
+            self.assertNotIn("Stop-ScheduledTask", script)
+            remote.reset_mock()
+            pool.drain_windows_side_quest_for_benchmark([{**lanes[0], "draining": True}, lanes[1]], 1)
+            remote.assert_not_called()
+
     def test_side_quest_rollout_waits_for_each_replacement_to_pass(self):
         plan = {"revision": "a" * 40, "slots": 2}
         older = [{"port": port, "progress": {"revision": "b" * 40, "passed": 12}}

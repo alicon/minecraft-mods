@@ -54,6 +54,13 @@ MILESTONE_RANKS = {
 FRONTIER_MIN_RANK = MILESTONE_RANKS["iron-pickaxe"]
 TERRAIN_STALL_LIMIT = 6
 
+def benchmark_slots(cfg, host):
+    value = (cfg.get("bench_slots") or {}).get(host, 0)
+    if type(value) is not int or value < 0:
+        raise ValueError(f"bench_slots.{host} must be a nonnegative integer")
+    return value
+
+
 def load_config():
     defaults = {
         "enabled": True,
@@ -389,6 +396,9 @@ def inspect_and_reap_mac(cfg):
     external_active = sum(root.parent != pool_root or not re.fullmatch(
         r"mushroom-pool-[0-9a-f]{7,40}-client-\d+", root.name) for root in live_java_roots)
 
+    # Each benchmark worker has its own source directory per slot.
+    bench_active = sum(root.name.startswith("mushroom-bench-") for root in live_java_roots)
+
     # Scan Mac checkpoints
     cp_manifests = list((MAC_RUNTIME / "seed-checkpoints").glob("campaign-checkpoint-*/restore.json"))
     cp_manifests.extend(MAC_POOL_ROOT.glob("mushroom-pool-*-client-*/build/playtest-reports/expedition-survival.*/campaign-checkpoint-*/restore.json"))
@@ -443,6 +453,7 @@ def inspect_and_reap_mac(cfg):
         "latest_revision": latest_rev,
         "active_count": active + external_active,
         "external_active_count": external_active,
+        "bench_active_count": bench_active,
         "starting_count": starting,
         "held_count": held,
         "pool_held_count": pool_held,
@@ -496,6 +507,13 @@ foreach ($task in (Get-ScheduledTask -TaskName 'MushroomQA-Pool-*' -ErrorAction 
     }}
 }}
 $liveScheduledPorts = @($scheduledPorts)
+$benchActive = 0
+$benchStarting = 0
+foreach ($task in (Get-ScheduledTask -TaskName 'MushroomQA-Bench-*' -ErrorAction SilentlyContinue)) {{
+    if ($task.State -notin @('Running', 'Queued') -or $task.TaskName -notmatch '^MushroomQA-Bench-(?<slot>[0-9]+)$') {{ continue }}
+    if ($listeners.Contains(28130 + [int]$Matches.slot)) {{ $benchActive += 1 }}
+    else {{ $benchStarting += 1 }}
+}}
 
 $retired = @()
 $completedPromotions = @()
@@ -754,6 +772,8 @@ foreach ($p in $usedPorts) {{ if ($p -ge $maxPort -and $p -lt 29500) {{ $maxPort
     next_port = $maxPort
     retired = $retired
     live_scheduled_ports = $liveScheduledPorts
+    bench_active_count = $benchActive
+    bench_starting_count = $benchStarting
     yieldable_campaigns = @($yieldableCampaigns | Sort-Object rank, worker)
     side_quest_yieldable = @($sideQuestYieldable | Sort-Object rank, worker)
     side_quests = @($sideQuests | Sort-Object port)
@@ -1657,6 +1677,34 @@ if ($progress.revision -and $progress.revision -ne '{plan["revision"]}') {{
         return
 
 
+def drain_windows_side_quest_for_benchmark(workers, side_target):
+    draining = sum(bool(worker.get("draining")) for worker in workers)
+    if len(workers) - draining <= side_target or draining:
+        return
+    candidates = [worker for worker in workers if worker.get("playing") and worker.get("progress")]
+    if not candidates:
+        return
+    # The worker owns its save and report. Request the same graceful stop
+    # used by side quest revision rotation, without stopping its active trial.
+    worker = max(candidates, key=lambda item: item["progress"].get("elapsed_seconds") or 0)
+    port = int(worker["port"])
+    script = rf"""
+$ErrorActionPreference = 'Stop'
+$qa = Join-Path $env:USERPROFILE 'MushroomQA'
+$task = Get-ScheduledTask -TaskName 'MushroomQA-Pool-{port}' -ErrorAction SilentlyContinue
+$job = Join-Path $qa 'pool-jobs\MushroomQA-Pool-{port}'
+if ($task.State -ne 'Running' -or
+    !(Select-String -LiteralPath (Join-Path $job 'worker.ps1') -SimpleMatch 'mode=side-quest' -Quiet)) {{ exit 0 }}
+$marker = Join-Path $job 'stop-side-quests'
+if (!(Test-Path -LiteralPath $marker)) {{
+    [IO.File]::WriteAllText($marker, 'Finish the current disposable quest to release the reserved benchmark slot.')
+}}
+"""
+    with suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(["/usr/bin/python3", str(BEAST_DIR / "windows-qa-ssh.py")], input=script, text=True,
+                       capture_output=True, check=True, timeout=20)
+
+
 def reserve_windows_side_quest_vacancy(plan, ledger, win, excess):
     pending = ledger.setdefault("windows_side_quest_yield", {})
     live_ports = win.get("live_scheduled_ports") or []
@@ -1919,12 +1967,14 @@ def main():
         # 1. Windows worker pool ramp & frontier ratcheting
         win_target = int(cfg.get("windows_target_active", 7))
         win_ratchet_target = int(cfg.get("ratchet_slots", 5))
+        win_bench_reserved = benchmark_slots(cfg, "windows")
         win_max_starting = int(cfg.get("windows_max_starting", 2))
         win_max_per_tick = int(cfg.get("windows_max_launches_per_tick", 2))
         win_min_free = float(cfg.get("windows_min_free_gib", 6.5))
         win_min_commit = float(cfg.get("windows_min_commit_headroom_gib", 3.2))
 
         side_plan = windows_side_quest_plan(cfg, win_target)
+        win_target = max(0, win_target - win_bench_reserved)
         win_in_flight = win.get("active_count", 0) + win.get("starting_count", 0)
         if side_plan:
             win_in_flight += win.get("pool_held_count", 0)
@@ -1944,14 +1994,24 @@ def main():
         side_warmups = sum(not run["playing"] and bool((run.get("progress") or {}).get("passed"))
                            for run in side_quests)
         win_admission_starting = win.get("starting_count", 0) - side_warmups
-        side_target = side_plan["slots"] if side_plan else 0
+        windows_bench_idle = max(0, win_bench_reserved - win.get("bench_active_count", 0))
+        windows_memory_slots = int(min(win.get("free_gib", 0) - win_min_free,
+                                       win.get("commit_headroom_gib", 0) - win_min_commit) // 2.2)
+        side_target = min(win_target, side_plan["slots"]) if side_plan else 0
+        if windows_bench_idle > windows_memory_slots and windows_bench_idle:
+            # Free one slot at a time and preserve an ordinary lane when
+            # benchmark demand and ordinary Windows work share scarce memory.
+            side_target = min(side_target, max(1 if win_target else 0, side_live - 1))
         main_live = win_in_flight - side_live
         main_target = win_target - side_target
         # Keep a fresh independent expedition when there are multiple campaign slots.
         if main_target > 1:
             win_ratchet_target = min(win_ratchet_target, main_target - 1)
         if side_plan and not dispatch_paused and "inspection_error" not in win:
-            advance_windows_side_quest_rotation(side_plan, side_quests)
+            if win_bench_reserved and side_live > side_target:
+                drain_windows_side_quest_for_benchmark(side_quests, side_target)
+            else:
+                advance_windows_side_quest_rotation(side_plan, side_quests)
             reserve_windows_side_quest_vacancy(side_plan, ledger, win, main_live - main_target)
         if managed and win_in_flight >= win_target:
             reservation = reserve_windows_feeding_slot(managed, ledger, win.get("yieldable_campaigns") or [])
@@ -1967,8 +2027,7 @@ def main():
             and win_in_flight < win_target
         ):
             slots = min(win_max_per_tick, win_target - win_in_flight, win_max_starting - win_admission_starting)
-            mem_slots = max(0, int(min(win["free_gib"] - win_min_free,
-                                       win["commit_headroom_gib"] - win_min_commit) // 2.2))
+            mem_slots = max(0, windows_memory_slots - windows_bench_idle)
             slots = min(slots, mem_slots)
             next_port = int(win["next_port"])
             if slots and not (BEAST_DIR / 'paused').exists():
@@ -2066,9 +2125,14 @@ def main():
         if not dispatch_paused and mac_rev and mac["memory_pressure"] <= 1:
             # A starting JVM has not yet claimed its full memory allowance.
             mac_memory_slots = max(0, int((mac["avail_gib"] - mac_min_avail) // 2.5) - mac_starting)
-        slots = min(mac_max_per_tick, mac_max_starting - mac_starting, mac_memory_slots)
+        # An active benchmark JVM is already reflected in observed memory
+        # and in-flight workers. Reserve additional capacity for unstarted slots.
+        mac_bench_reserved = benchmark_slots(cfg, "mac")
+        mac_bench_idle = max(0, mac_bench_reserved - mac.get("bench_active_count", 0))
+        slots = min(mac_max_per_tick, mac_max_starting - mac_starting,
+                    max(0, mac_memory_slots - mac_bench_idle))
         if mac_target is not None:
-            slots = min(slots, mac_target - mac_in_flight)
+            slots = min(slots, mac_target - mac_in_flight - mac_bench_idle)
         mac_trip_revision = None
         try:
             mac_side_trips.reconcile(MAC_RUNTIME, MAC_POOL_ROOT, ledger)
@@ -2162,6 +2226,7 @@ def main():
             "checkpoint_pool_size": len(win_checkpoints) + len(mac_checkpoints),
             "frontier_checkpoint": top_ms,
             "launched": launched,
+            "bench_slots": {"mac": mac_bench_reserved, "windows": win_bench_reserved},
             "mac_side_trip": ledger.get("mac_side_trip"),
             "last_mac_side_trip": ledger.get("last_mac_side_trip"),
         }

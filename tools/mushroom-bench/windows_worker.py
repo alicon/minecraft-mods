@@ -1,0 +1,301 @@
+"""Dispatch benchmark trials through the Dad's Beast QA Windows account."""
+
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+import time
+
+from fixtures import prepare_restore, read_json, sha256, write_json
+from results import classify, record_native_proof
+from worker import ssh_base_cmd, wall_timeout_seconds
+
+
+SCRIPT = Path(__file__).with_name('windows-trial.ps1')
+BOOTSTRAP = base64.b64encode(
+    ("$code = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine()));"
+     "& ([ScriptBlock]::Create($code))").encode('utf-16le'),
+).decode('ascii')
+PS = r"""
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$bench = Join-Path $env:USERPROFILE 'MushroomQA\bench'
+"""
+
+
+def benchmark_ssh_cmd():
+    command = ssh_base_cmd()
+    socket = os.environ.get('MUSHROOM_BENCH_SSH_CONTROL_PATH')
+    if socket:
+        command[-1:-1] = ['-o', f'ControlPath={socket}', '-o', 'ControlMaster=no']
+    return command
+
+
+def run_ssh(command, *, timeout, **options):
+    deadline = time.monotonic() + timeout
+    for delay in (1, 2, None):
+        result = subprocess.run(command, timeout=max(0, deadline - time.monotonic()), **options)
+        error = result.stderr
+        if isinstance(error, bytes):
+            error = error.decode('utf-8', errors='replace')
+        # A reset during key exchange happened before authentication or any
+        # command. An ambiguous disconnect later in the session is not safe
+        # to retry here, especially during scheduled-task registration.
+        before_auth = (result.returncode == 255 and error.startswith('kex_exchange_identification:')
+                       and ('Connection reset' in error or 'Connection closed' in error))
+        if not before_auth or delay is None or time.monotonic() + delay >= deadline:
+            return result
+        time.sleep(delay)
+
+
+def remote(script, timeout=40, stdout=None):
+    command = [*benchmark_ssh_cmd(), 'powershell.exe', '-NoProfile', '-NonInteractive',
+               '-EncodedCommand', BOOTSTRAP]
+    payload = base64.b64encode((PS + script).encode('utf-8')) + b'\n'
+    result = run_ssh(command, input=payload, stdout=subprocess.PIPE if stdout is None else stdout,
+                     stderr=subprocess.PIPE, timeout=timeout)
+    if result.returncode:
+        raise OSError(result.stderr.decode('utf-8', errors='replace').strip()
+                      or f'Windows benchmark SSH exited with {result.returncode}')
+    return result.stdout.decode('utf-8-sig', errors='replace').strip() if result.stdout is not None else None
+
+
+def ps_string(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def stage_file(path, label, digest):
+    name = f'{label}-{digest}{path.suffix}'
+    path_string = ps_string(name)
+    present = remote(f"""
+$incoming = Join-Path $bench 'incoming'
+New-Item -ItemType Directory -Path $incoming -Force | Out-Null
+$target = Join-Path $incoming {path_string}
+if (Test-Path -LiteralPath $target) {{
+    if ((Get-FileHash -LiteralPath $target).Hash -ne '{digest}') {{ throw 'Invalid cached upload' }}
+    'cached'
+}}
+""")
+    if present != 'cached':
+        pending = name + f'.{time.time_ns()}.pending'
+        command = ['/usr/bin/sftp', '-q', '-b', '-', *benchmark_ssh_cmd()[1:]]
+        quoted = str(path).replace('\\', '\\\\').replace('"', '\\"')
+        batch = f'put "{quoted}" "MushroomQA/bench/incoming/{pending}"\n'
+        result = run_ssh(command, input=batch, text=True, capture_output=True, timeout=180)
+        if result.returncode:
+            raise OSError(result.stderr.strip() or 'Windows benchmark upload failed')
+        remote(f"""
+$incoming = Join-Path $bench 'incoming'
+$source = Join-Path $incoming {ps_string(pending)}
+$target = Join-Path $incoming {path_string}
+if ((Get-FileHash -LiteralPath $source).Hash -ne '{digest}') {{ throw 'Invalid Windows upload' }}
+if (Test-Path -LiteralPath $target) {{
+    if ((Get-FileHash -LiteralPath $target).Hash -ne '{digest}') {{ throw 'Invalid cached upload' }}
+    Remove-Item -LiteralPath $source
+}} else {{
+    try {{ [IO.File]::Move($source, $target) }}
+    catch [IO.IOException] {{
+        if (!(Test-Path -LiteralPath $target) -or
+            (Get-FileHash -LiteralPath $target).Hash -ne '{digest}') {{ throw }}
+        Remove-Item -LiteralPath $source
+    }}
+}}
+""")
+    return name
+
+
+def submit(job_id, slot, request):
+    request64 = base64.b64encode(json.dumps(request).encode('utf-8')).decode('ascii')
+    script64 = base64.b64encode(SCRIPT.read_bytes()).decode('ascii')
+    remote(f"""
+$job = Join-Path $bench 'jobs\\{job_id}'
+$taskName = 'MushroomQA-Bench-{slot}'
+$task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+if ($task -and $task.State -in @('Running', 'Queued')) {{ throw 'The Windows benchmark slot already has a live task' }}
+New-Item -ItemType Directory -Path $job -ErrorAction Stop | Out-Null
+[IO.File]::WriteAllBytes((Join-Path $job 'request.json'), [Convert]::FromBase64String('{request64}'))
+$script = Join-Path $job 'windows-trial.ps1'
+[IO.File]::WriteAllBytes($script, [Convert]::FromBase64String('{script64}'))
+$arguments = '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "' + $script + '" -Job "' + $job + '"'
+$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Argument $arguments -WorkingDirectory $job
+$principal = New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\\$env:USERNAME" -LogonType S4U -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 12) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+Start-ScheduledTask -TaskName $taskName
+[IO.File]::WriteAllText((Join-Path $job 'submitted'), [string]$PID)
+""")
+
+
+def inspect(job_id, slot):
+    value = remote(f"""
+$job = Join-Path $bench 'jobs\\{job_id}'
+$exitPath = Join-Path $job 'exit.json'
+$readyPath = Join-Path $job 'ready.json'
+$task = Get-ScheduledTask -TaskName 'MushroomQA-Bench-{slot}' -ErrorAction SilentlyContinue
+$result = if ([IO.File]::Exists($exitPath)) {{ [IO.File]::ReadAllText($exitPath) }}
+$ready = if ([IO.File]::Exists($readyPath)) {{ [IO.File]::ReadAllText($readyPath) }}
+[pscustomobject]@{{result=$result; ready=$ready; task=[string]$task.State;
+    submitted=(Test-Path -LiteralPath (Join-Path $job "submitted"))}} | ConvertTo-Json -Compress
+""")
+    return json.loads(value.splitlines()[-1])
+
+
+def fetch_report(job_id, root):
+    command = f"""
+$job = Join-Path $bench 'jobs\\{job_id}'
+& tar.exe -cf - --exclude=session.lock --exclude=fixture-world -C $job .
+exit $LASTEXITCODE
+"""
+    # The job is terminal. Reading its report again cannot repeat the trial.
+    for final_attempt in (False, True):
+        with tempfile.TemporaryFile() as payload:
+            try:
+                remote(command, timeout=180, stdout=payload)
+            except (OSError, subprocess.TimeoutExpired):
+                if final_attempt:
+                    raise
+                continue
+            payload.seek(0)
+            with tarfile.open(fileobj=payload) as archive:
+                for member in archive.getmembers():
+                    path = Path(member.name)
+                    if path.is_absolute() or '..' in path.parts or '\\' in member.name or not (member.isfile() or member.isdir()):
+                        raise ValueError(f'Invalid Windows report member {member.name}')
+                archive.extractall(root)
+            return
+
+
+def launch_windows_trial(archive, digest, jar, bridge_digest, revision, root, segment,
+                         case, slot, tick_rate, stop):
+    fixture_id, seed, fixture = case
+    root.mkdir(parents=True, exist_ok=False)
+    job_id = hashlib.sha256(str(root).encode()).hexdigest()[:24]
+    dog = None
+    fixture_digest = None
+    request = {
+        'revision': revision, 'stage': segment['stage'], 'fixture': fixture_id,
+        'seed': str(seed), 'slot': slot, 'port': 28130 + slot, 'tick_rate': tick_rate,
+        'environment': segment.get('environment', {}), 'snapshot_sha256': digest,
+        'bridge_sha256': bridge_digest,
+        'wall_timeout_seconds': wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=720),
+    }
+    try:
+        request['archive'] = stage_file(archive, 'source', digest)
+        request['bridge'] = stage_file(jar, 'bridge', bridge_digest)
+        if fixture:
+            with tempfile.TemporaryDirectory(prefix='bench-fixture-', dir=root) as scratch:
+                scratch = Path(scratch)
+                manifest = read_json(prepare_restore(fixture, scratch))
+                dog = manifest['dog']
+                fixture_digest = read_json(fixture / 'fixture.json')['sha256_of_tar']
+                manifest['source'] = 'fixture-world'
+                write_json(scratch / 'restore.json', manifest)
+                tar_path = scratch / 'fixture.tar'
+                with tarfile.open(tar_path, 'w') as tar:
+                    tar.add(scratch / 'restore.json', 'restore.json')
+                    tar.add(scratch / 'fixture-world', 'fixture-world')
+                request['fixture_archive_sha256'] = sha256(tar_path)
+                request['fixture_archive'] = stage_file(tar_path, 'fixture', request['fixture_archive_sha256'])
+        request.update(dog=dog, fixture_sha256=fixture_digest)
+        request['windows_job'] = job_id
+        write_json(root / 'launch.json', request)
+        try:
+            submit(job_id, slot, request)
+        except (OSError, subprocess.TimeoutExpired):
+            # A response can expire after Windows accepted the exact job.
+            observed = inspect(job_id, slot)
+            if not observed['ready'] and not observed['result'] and not observed.get('submitted'):
+                raise
+        return collect_windows_trial(root, segment, case, request, stop)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
+        write_setup_error(root, error)
+        return trial_result(root, root, segment, case, fixture_digest, None, False, False)
+
+
+def read_native_receipt(value):
+    if not isinstance(value, str):
+        raise ValueError('The Windows task returned an invalid receipt')
+    data = json.loads(value)
+    if not isinstance(data, dict):
+        raise ValueError('The Windows task returned an invalid receipt')
+    return data
+
+
+def collect_windows_trial(root, segment, case, request, stop):
+    """Collect a known task without relaunching its disposable native client."""
+    job_id = request['windows_job']
+    slot = request['slot']
+    fixture_id = case[0]
+    fixture_digest = request.get('fixture_sha256')
+    report = root
+    ready = False
+    returncode = None
+    timed_out = False
+    try:
+        deadline = time.monotonic() + request['wall_timeout_seconds'] + 180
+        start_limit = time.monotonic() + 45
+        observed = None
+        inactive_without_receipt = False
+        while time.monotonic() < deadline and not stop.is_set():
+            try:
+                observed = inspect(job_id, slot)
+            except (OSError, subprocess.TimeoutExpired):
+                stop.wait(5)
+                continue
+            if observed['ready'] and not ready:
+                receipt = read_native_receipt(observed['ready'])
+                keys = ('revision', 'stage', 'seed', 'fixture', 'dog', 'fixture_sha256')
+                if any(receipt.get(key) != request.get(key) for key in keys):
+                    raise ValueError('Windows native readiness receipt has a different fixture or revision')
+                write_json(root / 'windows-ready.json', receipt)
+                print(f'Windows ready {segment["id"]} {fixture_id} {root / "windows-ready.json"}', flush=True)
+                ready = True
+            if observed['result']:
+                break
+            inactive = observed['task'] not in ('Running', 'Queued') and time.monotonic() >= start_limit
+            if inactive and inactive_without_receipt:
+                raise ValueError('Windows benchmark task stopped without an exit receipt')
+            inactive_without_receipt = inactive
+            stop.wait(4)
+        if not observed or not observed['result']:
+            remote(f"New-Item -ItemType File -Force (Join-Path $bench 'jobs\\{job_id}\\stop') | Out-Null")
+            ready = ready and not stop.is_set()
+            raise ValueError('The Windows benchmark task did not return a verified terminal receipt')
+        result = read_native_receipt(observed['result'])
+        returncode = result['returncode']
+        timed_out = result['timed_out']
+        fetch_report(job_id, root)
+        reports = sorted((root / 'reports').glob('expedition-survival.*'))
+        if reports:
+            report = reports[0]
+        if not ready:
+            if root != report and (root / 'benchmark-setup-error').is_file():
+                detail = (root / 'benchmark-setup-error').read_text(encoding='utf-8', errors='replace')
+                raise ValueError(detail)
+            raise ValueError('Windows client never confirmed readiness on the expected fixture')
+        record_native_proof(report, segment['pass'], returncode)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
+        write_setup_error(report, error)
+    return trial_result(root, report, segment, case, fixture_digest, returncode, timed_out, ready)
+
+
+def write_setup_error(report, error):
+    detail_path = report / 'benchmark-setup-error'
+    if not detail_path.exists():
+        detail_path.write_text(f'{type(error).__name__}: {error}\n', encoding='utf-8')
+
+
+def trial_result(root, report, segment, case, fixture_digest, returncode, timed_out, ready):
+    timed_out = timed_out and ready
+    outcome, category = classify(report, segment['pass'], returncode, timed_out)
+    return {
+        'fixture': case[0], 'seed': case[1], 'origin': segment['start']['origin'], 'host': 'windows',
+        'outcome': outcome, 'category': category, 'report': str(report), 'returncode': returncode,
+        'timed_out': timed_out,
+        'fixture_sha256': fixture_digest, 'ready_receipt': str(root / 'windows-ready.json') if ready else None,
+    }
