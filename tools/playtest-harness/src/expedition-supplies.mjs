@@ -1026,8 +1026,8 @@ async function playExpedition(start, stage, continued, takeover) {
   };
   policy.reportScouting = message => narrate('Scouting', message, 20_000);
   if (live) policy.waitForCoaching = waitForCoaching;
-  const restored = netherEntryRestore ?? (restoreRequested
-    ? JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8')) : null);
+  const restored = !resume && process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST
+    ? JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8')) : null;
   let checkpoint;
   const saveFilledBucket = async () => {
     if (!campaignSaves || checkpoint.hasWaterBucket) return;
