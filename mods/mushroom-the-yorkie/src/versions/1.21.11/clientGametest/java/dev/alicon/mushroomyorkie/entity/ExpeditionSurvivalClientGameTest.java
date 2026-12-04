@@ -134,6 +134,14 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			}
 			return;
 		}
+		if ("portal-cast".equals(stage) && "1".equals(System.getenv("MUSHROOM_EXPEDITION_CAST_ROUND_TRIP"))) {
+			try {
+				ExpeditionPortalCastingClientScenario.runRoundTrip(context, builder, status, originalDog);
+			} catch (IOException failure) {
+				throw new UncheckedIOException(failure);
+			}
+			return;
+		}
 		try (var world = ExpeditionSaveRecovery.openWorld(builder, recovery)) {
 			world.getClientWorld().waitForChunksRender();
 			save = world.getWorldSave();
