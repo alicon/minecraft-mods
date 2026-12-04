@@ -54,6 +54,20 @@ manifest paths to the source report and the report that proves the natural
 origin. Each trial rechecks the fixture digest and redirects the manifest
 to its own copy under the report root.
 
+Generate the assisted Nether-entry and post-blaze starts in a disposable Java
+client. Provide ten distinct world seeds in a comma-separated `SEED_LIST`
+and an absolute scratch output directory in `FIXTURE_OUTPUT`.
+
+```sh
+MUSHROOM_BENCH_FIXTURE_SEEDS="$SEED_LIST" MUSHROOM_BENCH_FIXTURE_OUTPUT="$FIXTURE_OUTPUT" \
+  ./gradlew :mushroom-the-yorkie:runClientGameTest -Ptarget_minecraft_version=1.21.11 \
+  -Pclient_game_tests -Pyorkie_benchmark_fixtures
+```
+
+Each seed produces an S4 and S5 source with a closed world and a native-reopen
+receipt. Pass the ten `restore.json` files for one segment to `bench.py freeze`
+in seed order. Both segments record `origin: assisted`.
+
 The End-entry, crystal and dragon stages construct staged Survival worlds
 from the pinned seed in native GameTest. Their results are assisted
 segment evidence. S7 measures all ten generated crystals. S8 starts the
