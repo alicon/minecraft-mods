@@ -120,12 +120,16 @@ class GateTests(unittest.TestCase):
             save(1, '001')
             latest = save(1, '002')
             save(1, '003', tick_rate=40)
+            with_hud = save(1, '006', hud_debug=True)
+            save(1, '007', chat_debug=True)
             save(2, '004')
             save(2, '005', complete=False)
             imported = import_standing_trials(bench, expected, roster, definitions, set())
             self.assertEqual(list(imported), [(name, 'seed-1')])
             self.assertEqual(imported[name, 'seed-1']['imported_from'], str(latest))
             self.assertEqual(imported[name, 'seed-1']['outcome'], 'pass')
+            imported = import_standing_trials(bench, {**expected, 'hud_debug': True}, roster, definitions, set())
+            self.assertEqual(imported[name, 'seed-1']['imported_from'], str(with_hud))
 
     def test_clean_cached_results_cannot_authorize_unmeasured_segments(self):
         base, candidate = 'a' * 40, 'b' * 40

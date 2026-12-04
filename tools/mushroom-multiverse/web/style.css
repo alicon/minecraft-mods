@@ -506,4 +506,5 @@ dialog::backdrop { background:#060806c9; }
 }
 .live-game-screen img {display: block; width: 100%; height: 100%; object-fit: contain;}
 .live-game-screen p {color: #d3c1aa; text-align: center; padding: 1rem;}
+.live-game-debug {padding-inline-start: 1.25rem; margin-block: .75rem 0; overflow-wrap: anywhere;}
 .live-frame-status {margin-top: .7rem;}

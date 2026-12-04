@@ -165,6 +165,8 @@ def environment(runtime, revision, root, segment, seed, port, restore, tick_rate
         # Avoid the live repair inbox and keep the benchmark's runs private.
         'MUSHROOM_EXPEDITION_RECOVERY_INBOX': str(root / 'recovery-inbox'),
         'MUSHROOM_EXPEDITION_CHAT_DEBUG': '0',
+        'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
+        'MUSHROOM_EXPEDITION_LIVE_VIEW': '1',
     }
     env.update(segment.get('environment', {}))
     if restore is not None:
@@ -222,6 +224,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
             write_json(root / 'launch.json', {
                 'pid': process.pid, 'revision': revision, 'slot': slot, 'port': port, 'seed': seed,
                 'stage': segment['stage'], 'wall_timeout_seconds': wall_timeout,
+                'hud_debug': env.get('MUSHROOM_EXPEDITION_HUD_DEBUG') == '1',
             })
             try:
                 deadline = time.monotonic() + wall_timeout
