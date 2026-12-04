@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import fcntl
 import os
 from pathlib import Path
+import re
 import signal
 import socket
 import subprocess
@@ -14,7 +15,7 @@ import time
 import zipfile
 
 from fixtures import prepare_restore, read_json, sha256, write_json
-from results import classify, record_native_proof, violation_counts
+from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -186,7 +187,7 @@ def wall_timeout_seconds(max_ticks, requested_rate, startup_seconds):
 
 
 def launch_trial(runtime, jar, revision, source, root, segment, case, slot, handle, tick_rate, stop):
-    fixture_id, seed, fixture = case
+    _, seed, fixture = case
     root.mkdir(parents=True, exist_ok=False)
     criteria = segment['pass']
     returncode = None
@@ -234,7 +235,12 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         record_native_proof(report, criteria, returncode)
     except (OSError, ValueError, KeyError) as error:
         (report / 'benchmark-setup-error').write_text(f'{type(error).__name__}: {error}\n', encoding='utf-8')
-    outcome, category = classify(report, criteria, returncode, timed_out)
+    return mac_trial_result(report, segment, case, returncode, timed_out)
+
+
+def mac_trial_result(report, segment, case, returncode, timed_out):
+    fixture_id, seed, fixture = case
+    outcome, category = classify(report, segment['pass'], returncode, timed_out)
     return {
         'fixture': fixture_id,
         'seed': seed,
@@ -248,3 +254,42 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         'timed_out': timed_out,
         'fixture_sha256': read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None,
     }
+
+
+def mac_launcher_alive(pid):
+    probe = subprocess.run(['/bin/ps', '-p', str(pid), '-o', 'pgid=', '-o', 'stat=', '-o', 'command='],
+                           capture_output=True, text=True, check=False)
+    if probe.returncode:
+        return False
+    fields = probe.stdout.strip().split(maxsplit=2)
+    return (len(fields) == 3 and fields[0] == str(pid) and not fields[1].startswith('Z')
+            and 'scripts/run-mushroom-java-survival.sh' in fields[2])
+
+
+def collect_mac_trial(root, request, segment, case, stop):
+    """Use the original launcher’s terminal marker after it closes its own save."""
+    deadline = (root / 'launch.json').stat().st_mtime + request['wall_timeout_seconds'] + 300
+    while mac_launcher_alive(request['pid']):
+        if stop.is_set():
+            return None
+        if time.time() >= deadline:
+            raise TimeoutError(f'The original Mac launcher still owns {root}')
+        stop.wait(2)
+    if stop.is_set():
+        return None
+    reports = list(root.glob('expedition-survival.*'))
+    if len(reports) != 1:
+        return None
+    report = reports[0]
+    if (read_log(report, 'source-build.txt').strip() != f'Revision {request["revision"]}'
+            or f'stage={request["stage"]}' not in read_log(report, 'campaign-launch').splitlines()
+            or f'Expedition Survival ready: seed={request["seed"]} world=' not in read_log(report, 'game.log')):
+        raise ValueError(f'The original Mac report did not confirm the requested start: {report}')
+    for line in reversed(read_log(report, 'playtest.log').splitlines()):
+        if line.endswith(LAUNCH_PASS):
+            record_native_proof(report, segment['pass'], 0)
+            return mac_trial_result(report, segment, case, 0, False)
+        failed = re.search(r'Verification \| The native game test exited with code (\d+)\. See game\.log\.$', line)
+        if failed:
+            return mac_trial_result(report, segment, case, int(failed[1]), False)
+    return None

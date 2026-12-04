@@ -19,7 +19,7 @@ from threading import Event, Lock
 
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
 from results import WALL_TIMEOUT, classify, compare, headline, summarize, violation_counts
-from worker import REPO, admit_workers, launch_trial, pool_lock, snapshot, unpack
+from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, snapshot, unpack
 from windows_worker import collect_windows_trial, launch_windows_trial
 
 
@@ -108,6 +108,39 @@ def reattach_requests(paths, bench, output, roster, definitions, collected):
     return requests
 
 
+def mac_reattach_requests(paths, bench, output, roster, definitions, collected, resumed):
+    bench = bench.resolve()
+    revision = output['revision']
+    resumed = {path.resolve() for path in resumed}
+    source = bench / 'runs' / revision
+    results = bench / 'results' / revision
+    requests = {}
+    for path in paths:
+        path = path.resolve()
+        if not path.is_relative_to(source) or len(path.relative_to(source).parts) != 4 or path.name != 'launch.json':
+            raise ValueError(f'Use a Mac launch receipt under this revision: {path}')
+        name, fixture_id, attempt, _ = path.relative_to(source).parts
+        if results / f"{attempt.removesuffix('-mac-recovery')}.json" not in resumed:
+            raise ValueError(f'Mac launch receipt must belong to a resumed attempt: {path}')
+        request = read_json(path)
+        case = next((entry for entry in roster.get(name, ()) if entry[0] == fixture_id), None)
+        identity = name, fixture_id
+        if (case is None or identity in collected or identity in requests or 'windows_job' in request
+                or request.get('revision') != revision or request.get('seed') != case[1]
+                or request.get('stage') != definitions[name]['stage'] or type(request.get('pid')) is not int
+                or request['pid'] < 2 or output['tick_rate'] != 20):
+            raise ValueError(f'Incompatible Mac launch receipt: {path}')
+        if case[2]:
+            restore = read_json(path.parent / 'restore.json')
+            original = read_json(case[2] / 'restore.json')
+            restore.pop('source', None)
+            original.pop('source', None)
+            if restore != original:
+                raise ValueError(f'Archived Mac start differs from the frozen fixture: {path}')
+        requests[identity] = (path.parent, request, case)
+    return requests
+
+
 def run(args, qa_home, definitions):
     if args.slot_wait <= 0:
         raise ValueError('--slot-wait must be positive')
@@ -159,6 +192,11 @@ def run(args, qa_home, definitions):
     reattach = reattach_requests(args.reattach, bench, output, roster, definitions, collected)
     if reattach and 'windows' not in output['hosts']:
         raise ValueError('Windows reattachment requires a Windows or mixed run')
+    mac_reattach = mac_reattach_requests(args.reattach_mac, bench, output, roster, definitions, collected, args.resume)
+    if mac_reattach and 'mac' not in output['hosts']:
+        raise ValueError('Mac reattachment requires a Mac or mixed run')
+    if reattach.keys() & mac_reattach.keys():
+        raise ValueError('A Mac and Windows reattachment claim the same fixture')
     pending = []
     pending_lock = Lock()
     completed = Queue()
@@ -167,7 +205,10 @@ def run(args, qa_home, definitions):
     names = sorted(roster, key=lambda name: selected[name]['max_ticks'])
     for wave in zip_longest(*(roster[name] for name in names)):
         for name, case in zip(names, wave):
-            if case is not None and (name, case[0]) not in collected and (name, case[0]) not in reattach:
+            if case is None:
+                continue
+            identity = (name, case[0])
+            if identity not in collected and identity not in reattach and identity not in mac_reattach:
                 requires_mac = args.host == 'mixed' and name == 'S6-end-entry'
                 pending.append((name, case, run_id, requires_mac))
 
@@ -225,6 +266,15 @@ def run(args, qa_home, definitions):
         item = collect_windows_trial(root, selected[name], case, request, stop)
         finish_case('windows', name, case, run_id, item)
 
+    def recover_mac(name, root, request, case):
+        item = collect_mac_trial(root, request, selected[name], case, stop)
+        if item is not None:
+            finish_case('mac', name, case, run_id, item)
+        elif not stop.is_set():
+            print(f'Retry Mac fixture {name}/{case[0]} after missing its native exit marker: {root}', flush=True)
+            with pending_lock:
+                pending.insert(0, (name, case, run_id, True))
+
     def drain():
         while True:
             try:
@@ -244,6 +294,7 @@ def run(args, qa_home, definitions):
     if len(collected) < planned:
         prior = signal.signal(signal.SIGTERM, lambda *_: stop.set())
         jobs = {}
+        mac_recovery_jobs = set()
         admission_started = datetime.now(timezone.utc)
         try:
             with ThreadPoolExecutor() as executor:
@@ -262,6 +313,8 @@ def run(args, qa_home, definitions):
                                 except BaseException:
                                     handle.close()
                                     raise
+                    for (name, _), (root, request, case) in mac_reattach.items():
+                        mac_recovery_jobs.add(executor.submit(recover_mac, name, root, request, case))
                     while len(collected) < planned and not stop.is_set():
                         drain()
                         for job in tuple(jobs):
@@ -269,9 +322,16 @@ def run(args, qa_home, definitions):
                                 handle = jobs.pop(job)
                                 handle.close()
                                 job.result()
+                        for recovery in tuple(mac_recovery_jobs):
+                            if recovery.done():
+                                mac_recovery_jobs.remove(recovery)
+                                recovery.result()
+                                admission_started = datetime.now(timezone.utc)
                         if len(collected) == planned:
                             break
                         for host in output['hosts']:
+                            if host == 'mac' and mac_recovery_jobs:
+                                continue
                             with pending_lock:
                                 waiting = sum(host == 'mac' or not item[3] for item in pending)
                             if not waiting:
@@ -283,7 +343,7 @@ def run(args, qa_home, definitions):
                             for slot, handle in claims:
                                 jobs[executor.submit(work, host, slot, handle)] = handle
                                 admission_started = datetime.now(timezone.utc)
-                        if not jobs and (datetime.now(timezone.utc) - admission_started).total_seconds() > args.slot_wait:
+                        if not (jobs or mac_recovery_jobs) and (datetime.now(timezone.utc) - admission_started).total_seconds() > args.slot_wait:
                             raise TimeoutError('No reserved benchmark slot could admit the outstanding trials')
                         stop.wait(2)
                 except BaseException:
@@ -336,6 +396,7 @@ def parse_args():
     execute.add_argument('--host', choices=('mac', 'windows', 'mixed'), default='mac')
     execute.add_argument('--resume', action='append', default=[], type=Path, metavar='ATTEMPT_JSON')
     execute.add_argument('--reattach', action='append', default=[], type=Path, metavar='WINDOWS_LAUNCH_JSON')
+    execute.add_argument('--reattach-mac', action='append', default=[], type=Path, metavar='MAC_LAUNCH_JSON')
     report = cmds.add_parser('report')
     report.add_argument('before')
     report.add_argument('after')
