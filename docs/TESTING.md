@@ -195,6 +195,19 @@ using the bucket if the dog leaves camp or takes damage. Reclaim the water
 and clear both approaches before lighting. Recall Mushroom before entering
 the portal. Record this test separately from the staged-frame crossing.
 
+### Java dragon QA
+
+The dragon lane runs Java benchmarks on Mac and Windows. Benchmarks and
+structural experiments claim the reserved slots first. Remaining capacity
+runs fresh Rules campaigns from the explicit production pins, preserving
+their reports for failure discovery. The release gate owns pin changes.
+
+The fast loop records evidence automatically. Sol picks the next structural
+bet or eligible failure category from the knowledge brief and verifies it
+through the gate. The plateau detector starts the convergence review.
+Astra handles fleet and operations triage. Switch, Bedrock and Multiverse
+continue through their own supervisors, capacity and issue owners.
+
 ### Mushroom fresh-world Survival adoption
 
 Build [mc-agent-mcp at 3cf75f3](https://github.com/ArchitektSpeer/mc-agent-mcp/tree/3cf75f33ee93b7e999f16dc320ef09f85c2f0de2)
@@ -299,6 +312,140 @@ indicate which actions the controller actually exercised.
 · [Shovel](https://www.minecraft.net/en-us/article/taking-inventory-shovel)
 · [Exploring with a shield and supplies](https://www.minecraft.net/en-us/article/exploring-minecraft)
 · [Ender Dragon](https://www.minecraft.net/en-us/article/ender-dragon)
+
+#### Layered campaign comparison
+
+Use `MUSHROOM_EXPEDITION_POLICY=hybrid` on a Mac expedition with
+`MUSHROOM_EXPEDITION_CHECKPOINTS=1`. Rules owns native input and safety.
+Jev can choose short tactics. At portal departure or after repeated
+detours and night waits, Terra can read the first-person frame, current
+inventory, original companion status and recent trace to select a new
+objective. Luna is the provider fallback. Advice runs asynchronously,
+is bounded to three requests per report, and is checked against fresh
+native observations before it affects gameplay.
+
+The coach can prioritize a field bed, food, lava or ruined portals.
+Changing the immediate objective can affect the open world. Engine changes
+go through the existing Sol candidate, regression and native verification
+workflow on a copied save. Two unsuccessful field-bed detours preserve a
+handoff with concrete outcomes. The live run log shows the decision, and
+`campaign-coach-decisions.jsonl` records provider, image receipt, model
+usage, latency and the observed outcome.
+
+For a matched pool comparison, put the candidate ZIP and an independently
+verified filled-bucket checkpoint in
+`MushroomQA/mac-runtime/campaign-comparisons/<revision>/`. Set
+`mac_campaign_comparison` in the pool config with the candidate short
+`revision` and the `checkpoint` directory name. The scheduler uses normal
+Mac admission and gives Hybrid, Rules and Jev independent copies of the
+same world, one comparison attempt at a time. The regular campaign
+build selection stays independent. Use the traces to compare nights spent
+waiting, time to a verified portal and same-dog return, companion care,
+and model usage. The run report names the exact starting save and policy.
+Read both active and completed trials with
+`python3 tools/mushroom-pool/campaign_comparison.py`.
+
+The fleet pilot uses policy `fleet-hybrid`. Rules keep input ownership at
+Survival task boundaries. The pilot can verify food acquired or hunger
+restored. The player can bank spare supplies at camp while carrying a
+working tool and food. At a reachable workbench, the driver can make a
+chest from carried planks when the camp needs storage. It records
+acceptance and outcome under the same decision ID in
+`expedition-review-decisions.jsonl`. During the portal search, a route
+suggestion counts as accepted when the search priority changes. The route
+outcome requires an observed usable frame or casting site. A missed
+feeding triggers a regroup with the original dog in the current world.
+At a safe job boundary, the fleet adviser can choose a reunion or feeding.
+The driver uses the checkpoint's dog UUID and observes whether that living
+dog came within reach or accepted a meal. Another nearby dog earns no credit.
+Regrouping requires the matching bed, an observed shelter or reachable
+workbench, and the original dog within reach. The food adviser can act
+between safe wool-scouting steps before the player earns a bed.
+During an early expedition night watch, the adviser can request a torch
+if the player is in a closed shelter with usable supplies. Rules place
+the torch and read back the world block before recording success.
+
+Create `fleet-rules-only` in the report directory to resume Rules at the
+next task boundary in the same world. Pending advice expires and Rules
+restore their route priority. Remove the marker to resume live advice.
+
+The Mac scheduler accepts a list of comparison cases. Each case shares a
+candidate `revision` and a `policies` list of `fleet-hybrid` and `rules`.
+Use a known `checkpoint` on a restored case and a signed integer `seed`
+on a fresh case. To run a matched control alongside an ongoing campaign,
+set `allow_overlap` on the case. The first client must be ready and the
+control still goes through the normal capacity checks. The comparison reader
+reports whether the native start matched, the median and 95th percentile
+for observation and between-walk delays, and the recorded task handoffs.
+The gap measurement uses consecutive successful walks separated only by
+observations and aiming. Native respawn messages and controller
+reattachments are counted separately.
+A separate recovery canary can set `resume_recovery` on a copy of the
+closed world saved during a respawn. Its manifest includes the recorded
+death site and actual remaining inventory. The original save and matched
+comparison cases stay available.
+
+For a Windows fleet canary, set `windows_fleet_canary` to the full
+`revision`, archive `sha256`, and `seed`. Stage the checksummed archive in
+the worker's `native-canaries` directory. The supervisor admits one
+disposable client through the normal Windows capacity checks. Local Rules
+continue while the Mac adviser reads the expiring task request through the
+existing QA SSH connection. It returns an allowed task to the same report
+and controller owner. Windows does not need the Mac provider credentials. To
+test advice later in a campaign, include the saved `checkpoint` name and
+original `dog` UUID. The scheduler verifies the seed, dog and retained
+portal kit before launching a separate copy.
+
+After a lane passes its native comparison, record the qualified build in
+`fleet_campaign_rollout` in the pool config. Set the lane's `enabled` flag
+and `revision` to the exact Mac archive revision or the full Windows
+revision. Windows also needs the verified archive `sha256` and the
+advice broker. The default applies to new regular Survival campaigns on
+that build. Publishing another archive leaves the rollout pinned to its
+selected build. Disable the lane to select Rules for new campaigns.
+See the [Hybrid QA rollout matrix](HYBRID_QA_ROLLOUT.md) for qualified
+clients, input paths and the current follow-up gates.
+Explicit comparison runs and staged fixtures retain their own policies.
+
+
+A disposable Bedrock Survival server can record the same food outcome from
+the Switch Survival probe. Pass two distinct `--account` values to
+`scripts/prepare-switch-survival.py` to admit two independently controlled
+retail clients to one test world. With one account the server admits one
+player. The probe reports hunger, inventory, threats and companion
+ownership for each player. Use the controller lease's player ID and the
+task's before and after ticks when reading the BDS log with
+`expedition-bedrock-observation.mjs`. The reader declines stale samples and
+checks inventory for the player assigned to the task. Only disposable QA
+worlds install this read-only probe.
+
+The exported lead fixture uses the same read-only observer. For a new
+control check independent of any lead or companion progress, export a
+fresh world with `--export-expedition-client-controls`. On the retail
+host, enable the content log before opening the disposable fixture and
+collect its log for this run. Sampling starts after both registered
+players reach the staged Survival area.
+
+For a paired control check, capture an input window for each retail
+client. Move one player at a time while the other stands still. Keep the
+native captures or input receipts with the server log. Pass
+`expedition-bedrock-observation.mjs SERVER_LOG --paired INPUT_WINDOWS_JSON`
+an array of two records with `playerId`, `inputPath`, `startTick` and
+`endTick`. Include `task: "gather-food"` for a turn that must also verify a
+food gain. The verifier requires distinct input paths, disjoint turns and
+fresh observations of both players throughout each turn. It checks the
+idle player's furthest movement, including motion that ends back at the
+starting position. Include `expectedInputMode` such as `Gamepad` or
+`KeyboardAndMouse` to check the native mode reported for that turn. Record
+both client builds with the result.
+
+In a dedicated server, allow-list the two QA accounts and give both the
+member role in Survival. The controls fixture gives each player a separate
+food pickup and stages an immobilized husk across the deck. Use
+`task: "gather-food"` and `expectedThreat: "minecraft:husk"` on both turns
+to require a food gain on the moving client and a visible hostile sample
+from each client.
+
 
 Write `coach.txt` inside the printed report directory to send one short gameplay
 instruction to the next Jev decision. The note is read again for every call
@@ -547,7 +694,131 @@ git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patc
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-smooth-camera.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-dragon-combat.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-companion-sleep.patch"
+git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-combat-response.patch"
 ```
+
+The combat-response patch advances camera turns on the client tick. An assisted
+driver can arm `cover_retreat` with `pos` and `exposureTicks` before a short
+peek. Use a dry, same-height waypoint that the player can walk to and that
+breaks the enemy's line of sight. An incoming blaze fireball, a drop in health,
+fire, or exposure expiry hands movement to the client before the next driver
+command. A read-only call reports the trigger and whether the player reached
+cover. A `stop` cancels the guard. Run the assisted client with
+`MUSHROOM_EXPEDITION_SPECTATE=1` to service live screenshot requests every tick.
+
+The Java Survival launchers show Rules decisions, adviser summaries,
+and watchdog outcomes in Minecraft chat by default for disposable campaigns.
+Press T to review the campaign ID and recent messages. The relay reads the
+same run reports as the harness and sends a short update at most every six
+seconds. Set `MUSHROOM_EXPEDITION_CHAT_DEBUG=0` for a quiet run.
+
+An assisted campaign with an independent watchdog can read
+`campaign-priority.txt` in its report directory. The watchdog reads edits
+while the game is running and uses the priority when it ranks the tasks the
+driver supports.
+
+To test the retreat against an incoming projectile, run the assisted stage with
+a disposable archived save manifest and set these alongside the usual runner
+variables:
+
+```shell
+export MUSHROOM_EXPEDITION_CONTROL_PROBE=1
+export MUSHROOM_EXPEDITION_ASSISTED_DRIVER="$PWD/tools/playtest-harness/src/expedition-control-probe.mjs"
+```
+
+The opt-in fixture builds a small test area around the restored player and
+launches one native blaze fireball. The driver arms cover and then only observes.
+The test requires the client to start retreating on the projectile, reach
+cover without damage, and finish wide camera turns within the timing budget.
+Read the turn durations and tick-by-tick retreat samples in the report's
+`controls-probe-result.json`.
+
+For an uninterrupted assisted campaign, set
+`MUSHROOM_EXPEDITION_ASSISTED_CONTINUOUS=1`. The runner keeps the same client
+and world open if the driver exits and starts a driver that observes the
+current state, with capped backoff after repeated exits. Survival deaths use
+Minecraft's Respawn screen and the same save. They do not close the client or
+rewind the world. Creating `assisted-stop-request` in the report directory
+requests a normal Save & Quit. The finite duration remains available for
+one-shot fixtures.
+
+An assisted restore manifest can set `continuation.companion_optional` to
+`true` when the campaign can continue after loss or separation. This retains
+the world, owner, and saved inventory verification. Continuous restores allow
+increased item wear during startup while requiring the same items, counts,
+slots, and other components. Fixtures that require the original living
+companion use the default expectation.
+
+To exercise continuous play on a disposable archive containing the original
+companion, use the assisted stage with these settings:
+
+```shell
+export MUSHROOM_EXPEDITION_ASSISTED_CONTINUOUS=1
+export MUSHROOM_EXPEDITION_CONTINUITY_PROBE=1
+export MUSHROOM_EXPEDITION_ASSISTED_DRIVER="$PWD/tools/playtest-harness/src/expedition-continuity-probe.mjs"
+```
+
+The probe restarts the driver in place, triggers native deaths for the owner
+and dog, and verifies that the respawned owner accepts input. It writes
+`continuity-probe-verified.json` and requests a clean stop of the probe copy.
+
+#### Mushroom Survival pilot replay
+
+Run the pilot in the official Java client from an archived disposable Overworld
+with the original Mushroom. Copy the closed archive under
+`MUSHROOM_EXPEDITION_REPORT_ROOT` and point its restore manifest at that copy.
+Use the regular loopback Survival bridge and assisted launcher:
+
+```shell
+export MUSHROOM_EXPEDITION_STAGE=assisted
+export MUSHROOM_EXPEDITION_SURVIVAL_PILOT=1
+export MUSHROOM_EXPEDITION_SPECTATE=1
+export MUSHROOM_EXPEDITION_ASSISTED_SECONDS=600
+export MUSHROOM_EXPEDITION_ASSISTED_DRIVER="$PWD/tools/playtest-harness/src/expedition-survival-pilot.mjs"
+sh scripts/run-mushroom-java-survival.sh "$BRIDGE_JAR"
+```
+
+The fixture stages the missing footing, obstructed exit, food, and threat in the
+copied save. Recovery uses native Survival input. Check
+`daylight-food-native.json`, `daylight-threat-native.json`,
+`survival-takeover-native.json`, and the individual `survival-takeovers/*.json`
+receipts. A verified egress includes an observed landing. The replay also
+requires an oak door crossed in both directions and a new pickaxe crafted
+after Rules takes back control. A cancellation uses the matching
+`<incident-id>.cancel` file in the same `survival-takeovers` directory.
+A handoff with no supported safe route records the missing operation and
+opens a harness repair with a disposable replay.
+
+Set `MUSHROOM_PILOT_CASE=house` to exercise the two site-specific builds.
+The avatar mines or harvests the materials, smelts sand, crafts the torch and
+planks, and verifies the floor, glazing, light, bed, workbench, and exit.
+The receipts identify the material gaps and retain each chosen view. The
+native screenshots are `progress-screenshots/86-oak-home.png` and
+`progress-screenshots/86-spruce-home.png`. To replay a single build, set
+`MUSHROOM_PILOT_HOME_SITE` to `oak` or `spruce`.
+
+Set `MUSHROOM_PILOT_CASE=avatar` to generate a line in the managed debug
+relay. On reopen, the archived `avatar-personality.json` supplies the previous
+character and line. Check `avatar-native-probe.json` and the render thread's
+`[CHAT]` lines in `game.log`. `[Avatar]`, `[Design]`, `[Rules]`,
+`[Adviser]`, and `[Watchdog]` identify separate event sources.
+Set `MUSHROOM_EXPEDITION_AVATAR_CHAT=0` to disable avatar dialogue for the lane.
+
+A Windows mailbox reply has an ID shared with the request. Read
+`expedition-review-decisions.jsonl` for the runner's selected, accepted,
+attempted, and outcome events. Delivery can end at an unavailable task when
+the native state changes before acceptance. The Windows mailbox regression
+exercises both this case and an accepted food job with verified state
+improvement. On the Windows native launcher, `MUSHROOM_PILOT_CASE=windows-food`
+runs the daytime food case through the same mailbox.
+
+The independent `watchExpedition(report, home)` review watches the same run's
+observations across dimensions. It gives the existing vision adviser the
+player's vitals, inventory, home landmarks, recent movement outcomes and a
+native frame. Poor health, a new death, or repeated movement stalls can prompt
+a review. The adviser recommends an objective while the driver continues
+to play. Drivers may read it with `readExpeditionAdvice`, which discards
+expired or mismatched decisions before the driver carries out the objective.
 
 With the dragon patch, a targeted entity query reports the dragon's current
 perch state and part positions. A melee action on a part requires that the
@@ -992,7 +1263,10 @@ same living dog.
 Set `MUSHROOM_EXPEDITION_STAGE=camp-return` to replay the last walk to camp.
 The native fixture holds Mushroom behind the player until the player goes
 back for him. The server verifies the initial separation beside the bed,
-the player's return to Mushroom, and both back at the bed with the same dog.
+the player's return to Mushroom, and both back at the bed with the same dog. The
+controller checks for a reachable workbench and stocks the chest through
+native inventory controls. The server verifies a spare pickaxe and meal
+in the chest and the player's remaining pickaxe and two meals.
 If Mushroom lags on a return trip, the controller takes shorter walks until
 he is close again.
 

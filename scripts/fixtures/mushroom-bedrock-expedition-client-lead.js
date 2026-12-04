@@ -1,4 +1,5 @@
 import { BlockVolume, GameMode, ItemStack, PlayerPermissionLevel, system, world } from "@minecraft/server";
+import { startSurvivalObserver } from "./survival-observer.js";
 
 const DOG = "mushroom_yorkie:mushroom_yorkie";
 const KNOT = "minecraft:leash_knot";
@@ -10,6 +11,12 @@ const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const readState = () => JSON.parse(world.getDynamicProperty(STATE) ?? "{}");
 const writeState = state => world.setDynamicProperty(STATE, JSON.stringify(state));
 const health = dog => dog.getComponent("minecraft:health")?.currentValue ?? 0;
+
+startSurvivalObserver({ when: players => {
+  if (players.length !== 2) return false;
+  const { phase, owner, guest } = readState();
+  return Boolean(phase && players.some(player => player.id === owner) && players.some(player => player.id === guest));
+} });
 
 function inputMode(player) {
   try {

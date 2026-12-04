@@ -18,6 +18,7 @@ from supervisor import QA_HOME, read_json, write_json
 from qa_team import (CARBON_MODEL, GUIDANCE_EFFORT, GUIDANCE_MODEL, IMPLEMENTATION_EFFORT,
                      IMPLEMENTATION_MODEL, PROFILES, provider_profile)
 COOLDOWN = 900
+CAMPAIGN_TIMEOUT_RETRY = 45
 CODEX_APP = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
 
 
@@ -39,6 +40,8 @@ def commands(config, sandbox):
         'carbon': ([agy, '--model', config.get('carbon_model', CARBON_MODEL), '--sandbox',
                    '--mode', 'plan', '--output-format', 'text', '--print'], None, True),
         'codex': codex_command('codex'),
+        'codex-terra': codex_command('codex-terra', 'gpt-6.1-terra', 'low'),
+        'codex-luna': codex_command('codex-luna', 'gpt-6-luna', 'low'),
         'codex-guidance': codex_command('codex-guidance', config.get('guidance_model', GUIDANCE_MODEL), GUIDANCE_EFFORT),
         'codex-implementation': codex_command('codex-implementation', config.get('implementation_model', IMPLEMENTATION_MODEL), IMPLEMENTATION_EFFORT),
     }
@@ -126,6 +129,11 @@ def run_provider(argv, output, takes_argument, prompt, workdir, timeout, *, on_e
         return None, 'unavailable'
 
 
+def retry_delay(profile, failure):
+    # A timed-out game advisory request can be retried at the next native job.
+    return CAMPAIGN_TIMEOUT_RETRY if profile == 'campaign-vision' and failure == 'timeout' else COOLDOWN
+
+
 def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=None):
     home.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=home) as temporary:
@@ -140,13 +148,17 @@ def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=
                     fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     continue
-                if time.time() < read_json(state_path).get(name, {}).get('retry_at', 0):
+                previous = read_json(state_path).get(name, {})
+                retry_at = previous.get('retry_at', 0)
+                if 'checked_at' in previous:
+                    retry_at = min(retry_at, previous['checked_at'] + retry_delay(kind, previous.get('status')))
+                if time.time() < retry_at:
                     continue
                 argv, output, takes_argument = available[name]
                 runtime = {}
-                if images and name == 'codex-guidance' and argv[-1] == '-':
+                if images and name in {'codex-guidance', 'codex-terra', 'codex-luna'} and argv[-1] == '-':
                     argv = [*argv[:-1], *(part for path in images for part in ('--image', str(path))), '-']
-                if on_event and name == 'codex-guidance' and argv[1:2] == ['exec']:
+                if on_event and name in {'codex-guidance', 'codex-terra', 'codex-luna'} and argv[1:2] == ['exec']:
                     argv = [*argv[:2], '--json', *argv[2:]]
                     answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout,
                                                  on_event=on_event)
@@ -161,7 +173,7 @@ def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=
                 with (home / 'providers.lock').open('a') as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX)
                     state = read_json(state_path)
-                    state[name] = ({'status': error, 'checked_at': now, 'retry_at': now + COOLDOWN} if error else
+                    state[name] = ({'status': error, 'checked_at': now, 'retry_at': now + retry_delay(kind, error)} if error else
                                    {'status': 'available', 'checked_at': now, 'last_profile': kind})
                     if not error and runtime:
                         state[name]['runtime'] = runtime
@@ -176,13 +188,28 @@ def main():
     parser.add_argument('kind', choices=PROFILES)
     parser.add_argument('--qa-home', type=Path, default=QA_HOME)
     parser.add_argument('--heading', action='append', default=[])
+    parser.add_argument('--image', type=Path, action='append', default=[])
+    parser.add_argument('--timeout', type=int, default=125)
+    parser.add_argument('--json', action='store_true')
     args = parser.parse_args()
+    usage = {}
+
+    def record_usage(event):
+        if event.get('type') == 'turn.completed':
+            for key, value in (event.get('usage') or {}).items():
+                if key in {'input_tokens', 'cached_input_tokens', 'output_tokens'} and type(value) is int:
+                    usage[key] = usage.get(key, 0) + value
+
     try:
-        provider, answer = advise(args.qa_home / 'meta-supervisor', args.kind, sys.stdin.read(), args.heading)
+        provider, answer = advise(args.qa_home / 'meta-supervisor', args.kind, sys.stdin.read(), args.heading,
+                                  timeout=args.timeout, images=args.image, on_event=record_usage if args.json else None)
     except RuntimeError as error:
         parser.exit(1, str(error) + '\n')
-    print(f'Provider: {provider}', file=sys.stderr)
-    print(answer)
+    if args.json:
+        print(json.dumps({'provider': provider, 'answer': answer, 'usage': usage}))
+    else:
+        print(f'Provider: {provider}', file=sys.stderr)
+        print(answer)
 
 
 if __name__ == '__main__':

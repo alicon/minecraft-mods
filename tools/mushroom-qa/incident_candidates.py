@@ -159,6 +159,16 @@ def produce_candidate(home, item, receipt, implement, log):
     if native.get('recipe') == 'java-feeding-v1' and item['platform'] in ('Mac · Java', 'Windows · Java'):
         revision = native.get('revision', '')
         ref = "refs/qa/installed-application"
+    if item.get('latest', {}).get('campaign_coach') is True:
+        revision = item['latest'].get('revision', '')
+        ref = "refs/qa/campaign-comparison"
+        if REVISION.fullmatch(revision) and (sources / "repo.git").is_dir():
+            try:
+                pinned = git(sources / "repo.git", "rev-parse", "--verify", ref, text=True).stdout.strip()
+            except subprocess.CalledProcessError:
+                pinned = None
+            if pinned != revision:
+                return {"state": "candidate unavailable", "reason": "The campaign comparison revision is not staged"}
     if not REVISION.fullmatch(revision) or not ref or not (sources / "repo.git").is_dir():
         return {"state": "candidate unavailable", "reason": "Pinned repository source is unavailable"}
     with tempfile.TemporaryDirectory(prefix="mushroom-incident-worktree-") as directory:

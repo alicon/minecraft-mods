@@ -36,7 +36,8 @@ test('the official Bedrock lead fixture cannot certify an operator guest', async
     let load;
     let tick;
     let players = [owner, guest];
-    vm.runInNewContext(source.replace(/^import .*;$/m, ''), {
+    vm.runInNewContext(source.replace(/^import .*;$/gm, ''), {
+      startSurvivalObserver: () => {},
       GameMode: { Survival: 'Survival' },
       PlayerPermissionLevel: { Member: member, Operator: operator },
       console: { warn: line => messages.push(line) },

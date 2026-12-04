@@ -50,6 +50,11 @@ final class ExpeditionClientLifecycle {
 
 	static void runAssisted(ClientGameTestContext context, TestWorldBuilder builder,
 			ExpeditionSaveRecovery recovery, Path status) throws IOException {
+		boolean spectate = "1".equals(System.getenv("MUSHROOM_EXPEDITION_SPECTATE"));
+		boolean controlsProbe = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CONTROL_PROBE"));
+		boolean continuityProbe = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CONTINUITY_PROBE"));
+		boolean survivalPilot = "1".equals(System.getenv("MUSHROOM_EXPEDITION_SURVIVAL_PILOT"));
+		int pollTicks = spectate || controlsProbe || continuityProbe || survivalPilot ? 1 : 10;
 		Path save;
 		try (var world = ExpeditionSaveRecovery.openWorld(builder, recovery)) {
 			save = world.getWorldSave().getSaveDirectory();
@@ -64,8 +69,11 @@ final class ExpeditionClientLifecycle {
 				}
 			});
 			recovery.verifyAndWriteCheckpoint(context, world, ownerId, status);
+			var pilot = survivalPilot ? ExpeditionSurvivalPilotFixture.prepare(server, ownerId, status.getParent()) : null;
+			var probe = controlsProbe ? ExpeditionControlsClientProbe.prepare(server, ownerId, status.getParent()) : null;
+			Files.writeString(status.resolveSibling("assisted-client.pid"), Long.toString(ProcessHandle.current().pid()));
 			Files.writeString(status, "ready", StandardOpenOption.CREATE_NEW);
-			for (int elapsed = 0; ; elapsed += 10) {
+			for (int elapsed = 0; ; elapsed += pollTicks) {
 				String state = Files.readString(status);
 				if ("finished".equals(state) || "failed".equals(state)) break;
 				long heartbeat;
@@ -85,13 +93,20 @@ final class ExpeditionClientLifecycle {
 				if (context.computeOnClient(client -> client.screen instanceof DeathScreen)) {
 					respawnOwner(context, server, ownerId, status, elapsed);
 				}
-				context.waitTicks(10);
+				if (probe != null) probe.tick(server, ownerId);
+				if (pilot != null) pilot.tick(server, ownerId);
+				if (continuityProbe) {
+					ExpeditionContinuityProbe.tick(server, ownerId, recovery.dog(), status.getParent());
+				}
+				if (spectate) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
+				context.waitTicks(pollTicks);
 			}
 			context.takeScreenshot("expedition-survival-assisted-outcome");
 		}
 		// Complete the handoff even if the launcher process died while the client was open.
 		Path pending = status.resolveSibling("saved-world.pending");
 		ExpeditionSaveRecovery.copyWorld(save, pending);
+		ExpeditionSaveRecovery.copyAvatar(status.getParent(), pending);
 		if (Files.mismatch(save.resolve("level.dat"), pending.resolve("level.dat")) != -1) {
 			throw new IOException("The closed assisted archive did not verify");
 		}

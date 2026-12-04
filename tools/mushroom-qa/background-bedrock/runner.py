@@ -20,6 +20,10 @@ CASES = (
 )
 LABEL = "Windows · Bedrock server"
 SECONDS = 45
+MIXED = "mixed"
+MIXED_PLAY_SECONDS = 150
+MIXED_TITLE = "Survival companion expedition circuit"
+MIXED_CASES = {"survival-feed", "owner-walk", "guest-walk", "fetch", "sleep-flight"}
 
 
 def read_json(path):
@@ -37,9 +41,13 @@ def verified_play(log, case, seed):
     build = next((json.loads(line.removeprefix("MUSHROOM_PLAY_BUILD ")) for line in log.splitlines()
                   if line.startswith("MUSHROOM_PLAY_BUILD ")), {})
     elapsed = re.search(r"^MUSHROOM_PLAY_OBSERVED_SECONDS (\d+(?:\.\d+)?)$", log, re.M)
-    return (build.get("case") == case and build.get("seed") == seed
-            and elapsed is not None and float(elapsed[1]) >= SECONDS
-            and bool(re.search(r"MUSHROOM_PLAY_RESULT .*[\"']case[\"']\s*:\s*[\"']" + re.escape(case) + r"[\"']", log))
+    results = set(re.findall(r'MUSHROOM_PLAY_RESULT .*"case"\s*:\s*"([^"]+)"', log))
+    minimum = MIXED_PLAY_SECONDS if case == MIXED else SECONDS
+    logged_case = None if case == MIXED else case
+    goals = MIXED_CASES if case == MIXED else {case}
+    return (build.get("case") == logged_case and build.get("seed") == seed
+            and elapsed is not None and float(elapsed[1]) >= minimum
+            and goals.issubset(results)
             and "MUSHROOM_PLAY_PASS " in log and "Quit correctly" in log)
 
 
@@ -101,7 +109,7 @@ def pending_scenario(home, bundle):
             continue
         case = adapter.removeprefix("background-bedrock:")
         seed = selection.get("seed")
-        if case not in dict(CASES) or type(seed) is not int or not 0 <= seed < 1_000_000_000:
+        if case not in {*dict(CASES), MIXED} or type(seed) is not int or not 0 <= seed < 1_000_000_000:
             continue
         path = requests / (key + ".json")
         request = read_json(path)
@@ -134,9 +142,11 @@ def tick(home):
         publish("cooldown", rotation["reason"], retry_at=rotation["retry_at"])
         return
     index = rotation.get("next", 0)
-    case, title = CASES[index % len(CASES)]
     seed = (119 + index) % 1_000_000_000
     bundle = read_json(home / "config.json")["bundle_sha256"]
+    passes = rotation.get("passes", {}) if rotation.get("bundle_sha256") == bundle else {}
+    cases = [item for item in CASES if passes.get(item[0], 0) < 5]
+    case, title = (cases[index % len(cases)] if cases and index % 3 != 2 else (MIXED, MIXED_TITLE))
     request_path, request = pending_incident(home, bundle)
     reference = {"incident_id": request_path.stem} if request_path else {}
     if request_path is None:
@@ -145,7 +155,7 @@ def tick(home):
             reference = {"assignment_id": request_path.stem, "scenario_id": request["scenario_id"]}
     if request_path:
         case, seed = request["case"], request["seed"]
-        title = dict(CASES)[case]
+        title = MIXED_TITLE if case == MIXED else dict(CASES)[case]
     run = datetime.now(timezone.utc).strftime("bedrock-server-%Y%m%dT%H%M%S%fZ")
     directory = home / "evidence" / run
     directory.mkdir(parents=True)
@@ -158,7 +168,8 @@ def tick(home):
         code = run_remote(home, bundle, case, seed, log)
         output = log.read_text(errors="replace")
         passed = not code and verified_play(output, case, seed)
-        reason = (f"{title} passed with {SECONDS}+ seconds of simulated play and clean shutdown."
+        minimum = MIXED_PLAY_SECONDS if case == MIXED else SECONDS
+        reason = (f"{title} passed with {minimum}+ seconds of simulated play and clean shutdown."
                   if passed else f"{title} did not verify a complete server run. See {run}/server.log.")
         status = "passed" if passed else "blocked"
         failure = re.search(r"MUSHROOM_TEST_FAIL (.+)$", output, re.M)
@@ -181,7 +192,10 @@ def tick(home):
     write_json(directory / "result.json", result)
     if request_path:
         write_json(request_path, dict(request, run=run, finished=True))
+    if status == "passed" and case != MIXED:
+        passes[case] = passes.get(case, 0) + 1
     write_json(rotation_path, {"next":index + int(request_path is None), "reason":reason,
+                               "bundle_sha256": bundle, "passes": passes,
                                "retry_at":time.time() + 60 if status == "blocked" else 0})
 
 

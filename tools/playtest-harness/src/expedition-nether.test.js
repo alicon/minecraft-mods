@@ -354,6 +354,271 @@ test('the natural casting retry looks for a lava pool before distant ruined fram
     { preferNaturalCasting: true }), error => error === noticedLava);
 });
 
+test('campaign advice can redirect the portal scout from lava to ruined frames', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const ruinsSurvey = new Error('Reached the first ruins survey');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 5000,
+    gameTime: 1000, dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 0.5 } };
+  const advice = { id: 'test', goal: 'search-ruins' };
+  let changed = false;
+  const portalCoach = {
+    shouldConsider: () => true,
+    consider: async observation => {
+      assert.equal(observation.currentObjective, 'Find a surface lava pool in daylight');
+      return advice;
+    },
+    accepted: async selected => {
+      assert.equal(selected, advice);
+      changed = true;
+    },
+    outcome: async () => assert.fail('A changed priority is not evidence of a portal site'),
+  };
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:water_bucket', count: 1 },
+      { id: 'minecraft:flint_and_steel', count: 1 },
+      { id: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250, damage: 0 },
+      { id: 'minecraft:cooked_mutton', count: 2 },
+      { id: 'minecraft:white_bed', count: 1 },
+    ] };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', pos: [1, 64, 0], distance: 1, health: 16 }] };
+    if (name === 'get_blocks') return { cells: [] };
+    if (name === 'scan_blocks') {
+      assert.ok(changed);
+      assert.ok(args.blocks.includes('minecraft:obsidian'));
+      throw ruinsSurvey;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(prepareNetherPortal(action, () => assert.fail('Already carrying ignition'), { bed: [40, 64, 0] },
+    { preferNaturalCasting: true, companionUuid: 'original', portalCoach }), error => error === ruinsSurvey);
+});
+
+test('portal advice earns credit only after surveying a usable ruin for the new route', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 20, timeOfDay: 5000, gameTime: 1000,
+    dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 4.5 } };
+  const advice = { id: 'ruin', goal: 'search-ruins' };
+  const site = portalCells('x').map(cell => ({ ...cell, y: cell.y + 64 }));
+  const events = [];
+  let surveyed = false;
+  const portalCoach = {
+    shouldConsider: () => true,
+    consider: async (obs, offered) => {
+      assert.equal(obs.scope, 'portal-scout');
+      assert.ok(offered['search-ruins']);
+      return advice;
+    },
+    accepted: async () => events.push(['accepted', surveyed]),
+    outcome: async (choice, result, evidence) => events.push([choice.id, result, evidence.site, surveyed]),
+  };
+  const route = await prepareNetherPortal(async name => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:flint_and_steel', count: 1 }] };
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', pos: [1, 64, 4], distance: 1, health: 16 }] };
+    if (name === 'get_blocks') {
+      surveyed = true;
+      return { cells: site };
+    }
+    assert.fail(name);
+  }, () => assert.fail('Already carrying ignition'), undefined, { companionUuid: 'original', portalCoach });
+  assert.deepEqual(events, [['accepted', false], ['ruin', 'route-target-verified', route.frame.landing, true]]);
+});
+
+test('a scout waiting out the night can request and act on fresh advice', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 18, timeOfDay: 14_500,
+    gameTime: 1000, dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 4.5 }, threats: [] };
+  const site = portalCells('x').map(cell => ({ ...cell, y: cell.y + 64 }));
+  const events = [];
+  const portalCoach = {
+    shouldConsider: () => true,
+    consider: async observation => {
+      if (observation.review === 'portal scout departure') {
+        events.push('bed-selected');
+        return { id: 'bed-before-night', goal: 'prepare-bed' };
+      }
+      assert.equal(observation.daylightWaits, 1);
+      assert.equal(observation.clock, 14_500);
+      events.push('requested');
+      return { id: 'change-route', goal: 'search-ruins' };
+    },
+    accepted: async () => { events.push('accepted'); },
+    outcome: async (_choice, result) => { events.push(result); },
+  };
+  let waits = 0;
+  const action = async name => {
+    if (name === 'observe') {
+      if (events.includes('bed-selected') && ++waits === 1) player.gameTime += 1_250;
+      return { ...player };
+    }
+    if (name === 'get_entities') return { entities: [{ uuid: 'original', pos: [1, 64, 4], distance: 1, health: 16 }] };
+    if (name === 'get_inventory') return { slots: [
+      { id: 'minecraft:flint_and_steel', count: 1 }, { id: 'minecraft:beef', count: 4 },
+    ] };
+    if (name === 'get_blocks') return { cells: events.includes('accepted') ? site : [] };
+    if (name === 'scan_blocks') return { matches: [] };
+    assert.fail(name);
+  };
+  action.reportStationary = () => assert.fail('The scout went idle without asking for a fresh plan');
+  const route = await prepareNetherPortal(action, () => assert.fail('Already carrying ignition'), undefined, {
+    companionUuid: 'original', portalCoach, preferNaturalCasting: true,
+  });
+  assert.deepEqual(events, ['bed-selected', 'no-safe-task-boundary', 'requested', 'accepted', 'route-target-verified']);
+  assert.equal(route.lighter, 'minecraft:flint_and_steel');
+});
+
+test('an exhausted portal route changes the search in the same Survival session', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const player = { inWorld: true, onGround: true, health: 20, food: 18, timeOfDay: 5000,
+    gameTime: 1000, dimension: OVERWORLD, position: { x: 10.5, y: 64, z: 20.5 }, threats: [] };
+  let surveys = 0;
+  let replans = 0;
+  const cells = portalCells('x').map(({ x, y, z, b }) => ({ x: x + 10, y: y + 64, z: z + 18, b }));
+  const action = async name => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: [{ id: 'minecraft:flint_and_steel', count: 1 }] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') {
+      surveys++;
+      return { cells: replans ? cells : [] };
+    }
+    if (name === 'scan_blocks') return { matches: [] };
+    assert.fail(name);
+  };
+  const portal = await prepareNetherPortal(action, () => assert.fail('Already carrying ignition'), undefined, {
+    preferNaturalCasting: true,
+    onScoutReplan: async ({ from, strategy }) => {
+      assert.ok(surveys >= 240);
+      assert.deepEqual(from, [10, 64, 20]);
+      assert.equal(strategy, 'search-ruins');
+      replans++;
+    },
+  });
+  assert.equal(replans, 1);
+  assert.deepEqual(portal.frame.opening, [10, 64, 18]);
+  assert.equal(portal.lighter, 'minecraft:flint_and_steel');
+});
+
+const portalFoodCases = [[17, 2, 2], [6, 2, 2], [14, 8, 0]];
+for (const [hunger, dropDistance, initialPortions] of portalFoodCases) test(`a food detour works at ${hunger} hunger and ${dropDistance} blocks`, async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const detourComplete = new Error('Measured an earned portion');
+  const player = { inWorld: true, onGround: true, health: 20, food: hunger, timeOfDay: 5000,
+    gameTime: 1000, dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 0.5 } };
+  const advice = { id: 'test', goal: 'gather-food' };
+  let portions = initialPortions;
+  let collected = 0;
+  const portalCoach = {
+    shouldConsider: () => true,
+    consider: async () => advice,
+    outcome: async (selected, result, evidence) => {
+      assert.equal(selected.id, advice.id);
+      assert.equal(result, hunger <= 14 ? 'hunger-restored' : 'food-restocked');
+      assert.equal(portions, hunger <= 14 ? 2 : 3);
+      assert.deepEqual([evidence.before, evidence.after], [initialPortions, portions]);
+      assert.equal(evidence.food, hunger <= 14 ? hunger + 3 : hunger);
+      throw detourComplete;
+    },
+  };
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots: portions ? [{ id: 'minecraft:beef', count: portions, slot: 0 }] : [] };
+    if (name === 'get_entities') return { entities: args.type
+      ? [{ uuid: 'original', pos: [1, 64, 0], distance: 1, health: 11 }]
+      : [{ id: 7 + collected, item: { id: 'minecraft:beef' }, pos: [dropDistance, 64, 0], distance: dropDistance }] };
+    if (name === 'get_blocks') return { cells: [] };
+    if (name === 'go_to') {
+      assert.equal(args.entityId, 7 + collected);
+      collected++;
+      portions++;
+      return { arrived: true };
+    }
+    if (name === 'look') return true;
+    if (name === 'select_slot') return { mainHand: { id: 'minecraft:beef' } };
+    if (name === 'use_item') {
+      portions--;
+      player.food = hunger + 3;
+      return { completed: true, food: player.food };
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(prepareNetherPortal(action, () => assert.fail('No crafting needed'), { bed: [40, 64, 0] },
+    { preferNaturalCasting: true, companionUuid: 'original', portalCoach }), error => error === detourComplete);
+});
+
+test('a restored portal scout packs a bed and recovers its workbench away from camp', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const startedLavaSearch = new Error('Reached the lava scout with a bed');
+  const table = 'minecraft:crafting_table';
+  const bed = 'minecraft:white_bed';
+  const spot = [2, 64, 0];
+  const slots = [
+    { id: 'minecraft:water_bucket', count: 1 },
+    { id: 'minecraft:flint_and_steel', count: 1 },
+    { id: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250, damage: 0 },
+    { id: table, count: 1, slot: 3 },
+    { id: 'minecraft:white_wool', count: 3 },
+    { id: 'minecraft:oak_planks', count: 3 },
+    { id: 'minecraft:cooked_mutton', count: 2 },
+  ];
+  let placed = false;
+  let open = false;
+  let crafts = 0;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': return { inWorld: true, onGround: true, health: 20, food: 18,
+        timeOfDay: 5000, gameTime: 1000, dimension: OVERWORLD, position: { x: 0.5, y: 64, z: 0.5 },
+        crosshair: placed ? { pos: spot, block: table } : undefined };
+      case 'get_inventory': return { slots };
+      case 'get_entities': return { entities: [{ uuid: 'original', pos: [1, 64, 0], distance: 1, health: 16 }] };
+      case 'get_blocks': return { cells: [{ x: 2, y: 63, z: 0, b: 'minecraft:stone' },
+        ...(placed ? [{ x: 2, y: 64, z: 0, b: table }] : [])] };
+      case 'select_slot':
+        assert.equal(args.slot, 3);
+        return { mainHand: { id: table } };
+      case 'place_block':
+        assert.deepEqual(args.pos, spot);
+        slots.splice(slots.findIndex(stack => stack.id === table), 1);
+        placed = true;
+        return { placed: true, blockAtPos: table };
+      case 'look': return {};
+      case 'interact_block':
+        assert.deepEqual(args.pos, spot);
+        assert.ok(placed);
+        open = true;
+        return { screenOpened: 'CraftingScreen' };
+      case 'stop':
+        assert.ok(args.closeScreen);
+        open = false;
+        return {};
+      case 'break_block':
+        assert.deepEqual(args.pos, spot);
+        assert.ok(!open);
+        placed = false;
+        slots.push({ id: table, count: 1, slot: 3 });
+        return { broken: true };
+      case 'scan_blocks':
+        assert.deepEqual(args.blocks, ['minecraft:lava']);
+        assert.ok(slots.some(stack => stack.id === bed), 'The scout left without a field bed');
+        assert.ok(slots.some(stack => stack.id === table), 'The portable workbench was left behind');
+        assert.equal(crafts, 1);
+        throw startedLavaSearch;
+      default: assert.fail(name);
+    }
+  };
+  const craft = async (item, count) => {
+    assert.equal(item, bed);
+    assert.equal(count, 1);
+    assert.ok(open);
+    crafts++;
+    slots.push({ id: bed, count });
+  };
+  await assert.rejects(prepareNetherPortal(action, craft, { bed: [40, 64, 0] },
+    { preferNaturalCasting: true, companionUuid: 'original' }), error => error === startedLavaSearch);
+});
+
 test('a night start without a bed looks for cover before spending the daylight scout budget', async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const checkingCover = new Error('Surveying cover for the night');
@@ -399,6 +664,21 @@ test('a wounded portal scout looks for a dugout before running under nighttime a
   };
   await assert.rejects(prepareNetherPortal(action, () => assert.fail('Crafting while exposed'), undefined),
     error => error === plannedCover);
+});
+
+test('a critically wounded portal scout checks a retreat from an immediate threat', async () => {
+  const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
+  const assessedThreat = new Error('Reached the retreat threat survey');
+  const owner = { inWorld: true, onGround: true, health: 2.7, food: 17, dimension: OVERWORLD,
+    timeOfDay: 9000, gameTime: 76240, position: { x: -123.7, y: 65, z: -261.4 },
+    threats: [{ id: 12, type: 'minecraft:skeleton', distance: 1 }] };
+  const action = async name => {
+    if (name === 'observe') return owner;
+    assert.equal(name, 'get_entities');
+    throw assessedThreat;
+  };
+  await assert.rejects(prepareNetherPortal(action, () => assert.fail('Crafting while exposed'), undefined),
+    error => error === assessedThreat);
 });
 
 test('a ruin scout repairs and lights the opening using only recovered chest supplies', async () => {
@@ -622,7 +902,7 @@ test('a well-fed portal scout packs a meal for Mushroom before leaving dry groun
   assert.ok(packed);
 });
 
-test('an injured Mushroom gets food from the trail before portal scouting resumes', async () => {
+test('portal scouting regroups and feeds the original injured dog after an unconfirmed feeding', async () => {
   const { prepareNetherPortal, OVERWORLD } = await import('./expedition-nether.mjs');
   const player = { inWorld: true, onGround: true, health: 20, dimension: OVERWORLD,
     position: { x: 0.5, y: 0, z: 4.5 }, threats: [] };
@@ -633,6 +913,8 @@ test('an injured Mushroom gets food from the trail before portal scouting resume
   let carryingFood = false;
   let aimed = false;
   let autoEat = true;
+  let feedAttempts = 0;
+  let regrouped = false;
   const action = async (name, args) => {
     switch (name) {
       case 'observe': return { ...player, crosshair: aimed ? { id: dog.id } : undefined };
@@ -655,10 +937,17 @@ test('an injured Mushroom gets food from the trail before portal scouting resume
         assert.equal(args.entityId, dog.id);
         assert.ok(carryingFood);
         carryingFood = false;
+        if (++feedAttempts === 1) return { success: false };
+        assert.ok(regrouped);
         dog.health = 12;
         return { success: true };
       case 'get_blocks':
-        assert.equal(dog.health, 12);
+        if (dog.health === 8) {
+          assert.equal(feedAttempts, 1);
+          assert.deepEqual(args.size, [23, 15, 23]);
+          regrouped = true;
+          return null;
+        }
         return { cells: portalCells('x') };
       default: assert.fail(name);
     }
@@ -667,6 +956,8 @@ test('an injured Mushroom gets food from the trail before portal scouting resume
     undefined, { companionUuid: dog.uuid });
   assert.equal(result.lighter, lighter.id);
   assert.equal(autoEat, true);
+  assert.equal(feedAttempts, 2);
+  assert.equal(dog.health, 12);
 });
 
 test('portal scouting takes a different leg after doubling back for Mushroom', async () => {
@@ -833,6 +1124,7 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
     let recoveredFromOvershoot = false;
     let crossedHome = false;
     let settledAtHome = false;
+    const arrivalScans = new Map();
     const action = async (name, args) => {
       switch (name) {
         case 'observe':
@@ -844,7 +1136,15 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
           recoveredFromOvershoot = true;
           position = settled;
           return { completed: true };
-        case 'get_blocks': return { cells: [...portalCells('x'), ...interior] };
+        case 'get_blocks': {
+          if ((dimension === NETHER || crossedHome) && Number(args.size?.[0]) === 19) {
+            const count = arrivalScans.get(dimension) ?? 0;
+            arrivalScans.set(dimension, count + 1);
+            // The dimension and original dog can appear before destination chunks.
+            if (!count) return { cells: [], stats: { unloadedChunks: 0, nonAir: 0 } };
+          }
+          return { cells: [...portalCells('x'), ...interior] };
+        }
         case 'set_reflexes': return { ...Object.assign(reflexes, args) };
         case 'go_to':
           if (String(args.pos) === String(opening)) {
@@ -872,6 +1172,8 @@ test('Nether travel quiets automatic attacks before either crossing', async () =
     if (interrupted) await assert.rejects(trip, error => error === retreat);
     else await trip;
     assert.equal(dimension, interrupted ? NETHER : OVERWORLD);
+    assert.equal(arrivalScans.get(NETHER), 2);
+    if (!interrupted) assert.equal(arrivalScans.get(OVERWORLD), 2);
     assert.equal(settledAtHome, !interrupted, 'Leave the portal before the caller crafts with the earned rod');
     assert.deepEqual(reflexes, { autoDefend: !interrupted, chargeRanged: !interrupted });
   }

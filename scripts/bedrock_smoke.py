@@ -101,11 +101,13 @@ def install_companion_addons(addon_paths, server_dir, world):
         install_addon(addon_path, server_dir, companion)
 
 
-def install_probe(server_dir, world, source):
+def install_probe(server_dir, world, source, *, support_scripts=()):
     pack_dir = server_dir / "behavior_packs" / FIXTURE_FOLDER
     scripts = pack_dir / "scripts"
     scripts.mkdir(parents=True)
     shutil.copyfile(source, scripts / "probe.js")
+    for script in support_scripts:
+        shutil.copyfile(script, scripts / script.name)
     manifest = {
         "format_version": 2,
         "header": {

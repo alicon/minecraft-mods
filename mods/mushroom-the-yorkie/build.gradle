@@ -110,15 +110,26 @@ if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie
 			}
 		}
 		def port = providers.environmentVariable('MUSHROOM_EXPEDITION_BRIDGE_PORT').getOrNull()
-		if (port != null) {
-			if (!port.isInteger() || port.toInteger() < 1024 || port.toInteger() > 65535) {
+		def restore = providers.environmentVariable('MUSHROOM_EXPEDITION_RESTORE_MANIFEST').getOrNull()
+		if (port != null || restore) {
+			if (port != null && (!port.isInteger() || port.toInteger() < 1024 || port.toInteger() > 65535)) {
 				throw new GradleException('MUSHROOM_EXPEDITION_BRIDGE_PORT must be an integer between 1024 and 65535')
 			}
 			def bridgeConfig = project.file('build/run/clientGameTest/config/mcagent.json').toPath()
+			def status = providers.environmentVariable('MUSHROOM_EXPEDITION_STATUS').getOrNull()
 			doFirst {
+				def config = [bindAddress: '127.0.0.1', allowCommands: false]
+				if (port != null) config.port = port.toInteger()
+				if (restore && status) {
+					// Gameplay input starts after the archived player, companion and inventory are verified.
+					def reflexes = ['autoDefend', 'evadeCreepers', 'chargeRanged', 'autoEat', 'autoArmor', 'escapeFluids']
+					config.reflexes = reflexes.collectEntries { name -> [(name): false] }
+					def handoff = Path.of(status).resolveSibling('restored-reflexes.json')
+					Files.writeString(handoff, JsonOutput.toJson(reflexes.collectEntries { name -> [(name): true] }))
+				}
 				// Loom clears this disposable run directory before launching the client.
 				Files.createDirectories(bridgeConfig.parent)
-				Files.writeString(bridgeConfig, JsonOutput.toJson([port: port.toInteger(), bindAddress: '127.0.0.1', allowCommands: false]))
+				Files.writeString(bridgeConfig, JsonOutput.toJson(config))
 			}
 		}
 	}

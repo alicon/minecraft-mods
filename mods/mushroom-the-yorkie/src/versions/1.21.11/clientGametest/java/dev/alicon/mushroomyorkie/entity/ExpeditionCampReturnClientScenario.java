@@ -10,8 +10,11 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.phys.Vec3;
@@ -36,6 +39,11 @@ final class ExpeditionCampReturnClientScenario {
 			level.setBlockAndUpdate(bed.west(), state.setValue(BedBlock.PART, BedPart.HEAD));
 			level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
 			level.setDayTime(2_000);
+			level.setBlockAndUpdate(bed.east(2).north(2), Blocks.CRAFTING_TABLE.defaultBlockState());
+			level.setBlockAndUpdate(bed.east(2).south(2), Blocks.CHEST.defaultBlockState());
+			owner.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+			owner.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
+			owner.getInventory().add(new ItemStack(Items.COOKED_BEEF, 3));
 			var start = bed.east(10);
 			var playerPos = Vec3.atBottomCenterOf(start);
 			owner.teleportTo(playerPos.x, playerPos.y, playerPos.z);
@@ -77,8 +85,18 @@ final class ExpeditionCampReturnClientScenario {
 					if (!arrivedAlone || !returnedForDog || !progress.togetherAtCamp()) {
 						throw new AssertionError("Expected the player to arrive alone, go back for Mushroom, and return together");
 					}
+					if (!server.computeOnServer(minecraft -> {
+						var owner = minecraft.getPlayerList().getPlayer(ownerId);
+						var chest = minecraft.overworld().getBlockEntity(bed.east(2).south(2));
+						return chest instanceof ChestBlockEntity cache && cache.countItem(Items.STONE_PICKAXE) == 1
+								&& cache.countItem(Items.COOKED_BEEF) == 1
+								&& owner.getInventory().countItem(Items.IRON_PICKAXE) == 1
+								&& owner.getInventory().countItem(Items.COOKED_BEEF) == 2;
+					})) {
+						throw new AssertionError("The server did not verify spare gear and food in the camp chest");
+					}
 					context.takeScreenshot("expedition-survival-camp-return");
-					System.out.printf("Expedition native camp return passed: original dog=%s owner=%s%n", fixture.dog(), ownerId);
+					System.out.printf("Expedition native camp return and reserve passed: original dog=%s owner=%s%n", fixture.dog(), ownerId);
 					return;
 				}
 				if ("failed".equals(result)) break;

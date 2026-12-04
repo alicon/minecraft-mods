@@ -3,6 +3,7 @@ import io
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, call, patch
@@ -42,6 +43,13 @@ class RetailPairTests(unittest.TestCase):
         with patch('retail_host.time.monotonic', side_effect=[1, 2, 4]):
             host.open_world()
         self.assertEqual(host.key.call_args_list, [call('enter'), call('enter')])
+
+    def test_windows_helper_accepts_the_fixture_staging_option(self):
+        helper = Path(__file__).resolve().parents[2] / 'mushroom-pool/windows-qa-ssh.py'
+        result = subprocess.run([sys.executable, str(helper), '--retail-staging', '--jev'],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('--retail-staging must run on its own.', result.stderr)
 
     def test_windows_stages_the_fixture_over_sftp_before_checking_readiness(self):
         with tempfile.TemporaryDirectory() as temporary:

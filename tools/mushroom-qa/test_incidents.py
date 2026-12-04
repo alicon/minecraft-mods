@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import incident_worker
 from incident_candidates import CHECK_FILE, git, replay_check, stage_sources
-from incidents import incident_summary, update_incidents
+from incidents import campaign_coach_events, incident_summary, update_incidents
 from supervisor import write_json
 
 NOW = 1_800_000_000
@@ -30,6 +30,43 @@ def outcome(platform, run, at, *, proof=False, scope='scenario', scenario='Dispo
 
 
 class IncidentsTest(unittest.TestCase):
+    def test_guard_survives_restart_and_escalates_once_without_native_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            guard = {'witness': 'visible-window', 'context': None, 'attempts': 2, 'opened_at': NOW}
+            lane = {'state': 'blocked', 'previous_state': 'starting', 'run': 'mac-bedrock-proof',
+                    'reason': 'Waiting for a verified menu', 'retry_guard': guard}
+            lanes = {MAC: lane}
+            agenda = update_incidents(home, {}, lanes, NOW, reports=[], java={})
+            agenda = update_incidents(home, json.loads(json.dumps(agenda)), lanes, NOW + 601, reports=[], java={})
+            item, = agenda['incidents'].values()
+            self.assertEqual(item['latest']['retry_guard'], guard)
+            self.assertEqual(item['attempts'], 1)
+            with patch.object(incident_worker, 'start_job') as start:
+                self.assertIn('new readiness evidence', incident_worker.native_recovery(item, {'lanes': lanes}, NOW))
+                start.assert_not_called()
+
+    def test_campaign_coach_handoff_requires_two_distinct_native_outcomes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            report = home / 'mac-java-reports/expedition-survival.Hybrid'
+            report.mkdir(parents=True)
+            (report / 'source-build.txt').write_text('Revision ' + 'a' * 40 + '\n')
+            write_json(report / 'campaign-coach-handoff.json', {'at': stamp(NOW), 'goal': 'prepare-bed'})
+            log = report / 'campaign-coach-decisions.jsonl'
+            miss = {'event': 'outcome', 'goal': 'prepare-bed', 'result': 'bed-unavailable'}
+            rows = [{**miss, 'id': '00000001'}, {**miss, 'id': '00000001'}]
+            log.write_text('\n'.join(map(json.dumps, rows)))
+            self.assertEqual(list(campaign_coach_events(home, NOW)), [])
+            rows[1]['id'] = '00000002'
+            log.write_text('\n'.join(map(json.dumps, rows)))
+            found, = campaign_coach_events(home, NOW)
+            self.assertEqual(found['revision'], 'a' * 40)
+            self.assertEqual(len(found['steps']), 2)
+            agenda = update_incidents(home, {}, {}, NOW, reports=[found], java={})
+            item, = agenda['incidents'].values()
+            self.assertTrue(item['latest']['campaign_coach'])
+
     def test_feeding_review_includes_the_native_gate_and_retains_the_previous_verdict(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
@@ -89,7 +126,7 @@ class IncidentsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             lane = {WINDOWS: {'state': 'at_capacity'}}
-            busy = {f'{WINDOWS}|r': {'state': 'stationary', 'reason': 'In place', 'seen': NOW,
+            busy = {f'{WINDOWS}|r': {'state': 'no_progress', 'reason': 'In place', 'seen': NOW,
                                     'run': 'r', 'platform': WINDOWS}}
             state = update_incidents(home, {}, lane, NOW, reports=[], java=busy)
             self.assertFalse(state['incidents'])
@@ -98,6 +135,57 @@ class IncidentsTest(unittest.TestCase):
             busy[f'{WINDOWS}|r'].update(state='active', seen=NOW + 621)
             state = update_incidents(home, state, lane, NOW + 622, reports=[], java=busy)
             self.assertTrue(all(item['state'] == 'resolved' for item in state['incidents'].values()))
+
+    def test_fresh_qualified_shelter_wait_does_not_open_stall_incidents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            lane = {WINDOWS: {'state': 'at_capacity'}}
+            key = f'{WINDOWS}|r'
+            busy = {key: {'state': 'stationary', 'reason': 'Sheltering until it is safe to leave',
+                          'seen': NOW, 'run': 'r', 'platform': WINDOWS}}
+            state = update_incidents(home, {}, lane, NOW, reports=[], java=busy)
+            busy[key]['seen'] = NOW + 601
+            state = update_incidents(home, state, lane, NOW + 601, reports=[], java=busy)
+            self.assertFalse(state['incidents'])
+            busy[key].update(state='no_progress', seen=NOW + 602)
+            state = update_incidents(home, state, lane, NOW + 602, reports=[], java=busy)
+            busy[key]['seen'] = NOW + 1203
+            state = update_incidents(home, state, lane, NOW + 1203, reports=[], java=busy)
+            self.assertEqual({item['scope'] for item in state['incidents'].values()}, {'run', 'lane'})
+
+    def test_product_assertion_is_queued_and_requires_same_seed_to_clear(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            failure = {**outcome(MAC, 'broken', NOW - 1), 'seed': '44',
+                       'check': 'original-dog-heals', 'kind': 'Product assertion', 'status': 'failed'}
+            state = update_incidents(home, {}, {}, NOW, reports=[failure], java={})
+            item = next(iter(state['incidents'].values()))
+            self.assertEqual(item['state'], 'open')
+            unrelated = {**outcome(MAC, 'other-seed', NOW + 1, proof=True),
+                         'seed': '45', 'check': 'original-dog-heals'}
+            state = update_incidents(home, state, {}, NOW + 2, reports=[unrelated], java={})
+            self.assertEqual(next(iter(state['incidents'].values()))['state'], 'open')
+            matched = {**unrelated, 'key': 'same-seed', 'run': 'same-seed', 'seed': '44', 'at': NOW + 3}
+            state = update_incidents(home, state, {}, NOW + 4, reports=[matched], java={})
+            self.assertEqual(next(iter(state['incidents'].values()))['state'], 'resolved')
+
+    def test_finished_java_worker_preserves_short_lived_controller_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            rows = []
+            for n in range(2):
+                run = f'expedition-survival.win-20261202-12324{n}-abcdef12'
+                rows.append({'run': run, 'status': 'failed', 'revision': '1f510134',
+                             'controller': f'[{stamp(NOW - 50)}] Run | Started. Stage scouted-trail, policy rules.',
+                             'latest': [f'[{stamp(NOW - 4 + n)}] Result | Run stopped. Mushroom did not take the stay cue']})
+            snapshot = home / 'hourly-review/windows-checkpoint.json'
+            snapshot.parent.mkdir()
+            write_json(snapshot, {'observed_at_utc': stamp(NOW), 'runs': rows})
+            state = update_incidents(home, {}, {}, NOW, java={})
+            item = next(iter(state['incidents'].values()))
+            self.assertEqual((item['platform'], item['scenario'], item['kind'], item['attempts']),
+                             (WINDOWS, 'scouted-trail', 'Harness transition', 2))
+            self.assertEqual(item['latest']['reason'], 'Mushroom did not take the stay cue')
 
     def test_starting_heartbeat_does_not_reset_first_deadline(self):
         with tempfile.TemporaryDirectory() as tmp:

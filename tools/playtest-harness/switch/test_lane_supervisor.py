@@ -820,7 +820,8 @@ class SwitchSupervisor(unittest.TestCase):
             directory.mkdir()
             runner = Mock(directory=directory, report={})
             with patch("lane_lan.lan", side_effect=disposable), patch(
-                    "lane_lan.join_companion_world", side_effect=[StalledLanJoin("Loading"), "hud"]):
+                    "lane_lan.join_companion_world", side_effect=[StalledLanJoin("Loading"), "hud"]), patch(
+                    "lane_lan.assert_idle") as idle:
                 with joined_lan(runner, Mock()) as (log, hud):
                     replacement = runner.report["lan_join_replacement"]
                     self.assertRegex(replacement, r"^supervised-companion-feed-\d{8}T\d{12}Z-s5416$")
@@ -828,6 +829,7 @@ class SwitchSupervisor(unittest.TestCase):
                     self.assertEqual(hud, "hud")
                     self.assertEqual(log.read_text(), f"server {replacement}")
                     self.assertEqual((directory / "first-join-bds.log").read_text(), f"server {original}")
+                    idle.assert_called_once_with(runner, stopped_lan_join=True)
                 self.assertEqual(events[-1], ("stop", replacement))
 
     @patch("lane_lan.join_companion_world")

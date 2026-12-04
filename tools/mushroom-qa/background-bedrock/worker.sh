@@ -5,7 +5,8 @@ case_name=$1
 seed=$2
 bundle_hash=$3
 case "$case_name" in
-    owner-walk|guest-walk|survival-feed|fetch) ;;
+    owner-walk|guest-walk|survival-feed|fetch) play_args=(--play-seconds 45 --play-case "$case_name") ;;
+    mixed) play_args=(--play-seconds 150) ;;
     *) exit 64 ;;
 esac
 [[ "$seed" =~ ^[0-9]{1,9}$ && "$bundle_hash" =~ ^[a-f0-9]{64}$ ]]
@@ -19,4 +20,4 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 python3 -m zipfile -e "$bundle" "$scratch"
 timeout --kill-after=15s 270s python3 -u "$scratch/scripts/smoke-mushroom-bedrock.py" \
-    "$server" "$scratch/mushroom.mcaddon" --play-seconds 45 --play-seed "$seed" --play-case "$case_name"
+    "$server" "$scratch/mushroom.mcaddon" --play-seed "$seed" "${play_args[@]}"

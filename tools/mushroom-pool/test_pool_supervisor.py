@@ -8,10 +8,245 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+import campaign_comparison
 import pool_supervisor as pool
 
 
 class PoolSupervisorTest(unittest.TestCase):
+    def test_mac_replay_budget_preserves_a_frontier_slot(self):
+        self.assertEqual(pool.mac_promotion_tiers(3, 0, 1, 1), ("frontier",))
+        self.assertEqual(pool.mac_promotion_tiers(3, 1, 1, 1), ())
+        self.assertEqual(pool.mac_promotion_tiers(0, 0, 0, 1), ())
+        self.assertEqual(pool.mac_promotion_tiers(0, 0, 2, 0), ("mid", "any"))
+        self.assertEqual(pool.mac_promotion_tiers(0, 0, 2, 1), ("frontier", "any"))
+
+    def test_comparison_measures_only_uninterrupted_walk_gaps_and_counts_native_respawns(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory)
+            def walk(seconds, x):
+                return {"action": "go_to", "at": f"2026-12-02T19:30:{seconds:02d}Z", "elapsedMs": 500,
+                        "args": {"pos": [x, 65, 0]},
+                        "observation": {"arrived": True, "position": [x, 65, 0]}}
+            events = [
+                walk(1, 2),
+                {"action": "get_blocks", "observation": {}},
+                walk(2, 4),
+                {"action": "stationary_activity", "activity": "shelter", "gameTime": 100},
+                walk(12, 6),
+                {"action": "controller_resume_started"},
+                walk(20, 6),
+            ]
+            (report / "actions.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
+            (report / "game.log").write_text("Expedition Survival ready: seed=-3 world=world\n"
+                                             "Expedition Survival owner respawned in the same save\n")
+            request = {"event": "requested", "id": "coach-1", "trigger": "scout stalled"}
+            (report / "expedition-review-decisions.jsonl").write_text(json.dumps(request) + "\n")
+            evidence = campaign_comparison.run_evidence(report, "rules", {}, "-3")
+            self.assertEqual(evidence["walk_target_attempts"], 4)
+            self.assertEqual(evidence["repeated_walk_targets"], 1)
+            self.assertEqual(evidence["coach_requests"], [request])
+            self.assertTrue(evidence["same_start"])
+            self.assertEqual(evidence["walk_gap_sample_count"], 1)
+            self.assertEqual(evidence["walk_gap_ms_median"], 500)
+            self.assertEqual(evidence["walk_gap_ms_p95"], 500)
+            self.assertEqual(evidence["native_same_save_respawns"], 1)
+            self.assertEqual(evidence["controller_reattachments"], 1)
+
+    def test_campaign_comparison_runs_each_policy_once_on_the_same_archive_and_save(self):
+        revision = "abcdef12"
+        checkpoint_name = "campaign-checkpoint-1234-56"
+        request = {"revision": revision, "checkpoint": checkpoint_name}
+        ledger = {}
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            root = runtime / "campaign-comparisons" / revision
+            source = root / checkpoint_name
+            (source / "world").mkdir(parents=True)
+            (source / "world/level.dat").touch()
+            (source / "restore.json").write_text(json.dumps({"seed": -3, "campaign": {
+                "stage": "expedition", "phase": "iron", "earnedIronPickaxe": True, "hasWaterBucket": True}}))
+            archive = root / f"expedition-{revision}.zip"
+            archive.touch()
+            with patch.object(pool, "MAC_RUNTIME", runtime), patch.object(pool, "save_ledger"), \
+                    patch.object(pool, "mac_runner_is_live", return_value=False), \
+                    patch.object(pool, "is_local_port_listening", return_value=False) as listening, \
+                    patch.object(pool, "spawn_mac_client", return_value={}) as spawn:
+                self.assertIsNotNone(pool.launch_campaign_comparison(request, ledger, 29510))
+                listening.return_value = True
+                self.assertIsNone(pool.launch_campaign_comparison(request, ledger, 29511))
+                listening.return_value = False
+                self.assertIsNotNone(pool.launch_campaign_comparison(request, ledger, 29511))
+                self.assertIsNotNone(pool.launch_campaign_comparison(request, ledger, 29512))
+                self.assertIsNone(pool.launch_campaign_comparison(request, ledger, 29513))
+                self.assertEqual([call.args[1] for call in spawn.call_args_list], ["hybrid", "rules", "jev"])
+                for call in spawn.call_args_list:
+                    self.assertEqual(call.kwargs["comparison_archive"], archive)
+                    self.assertEqual(call.kwargs["promoted_cp"]["dir"], str(source))
+
+    def test_recovery_comparison_can_resume_a_real_save_after_gear_loss(self):
+        revision = "abcdef12"
+        name = "campaign-checkpoint-1235-56"
+        request = {"revision": revision, "checkpoint": name, "policies": ["fleet-hybrid"]}
+        ledger = {}
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            root = runtime / "campaign-comparisons" / revision
+            source = root / name
+            (source / "world").mkdir(parents=True)
+            (source / "world/level.dat").touch()
+            (root / f"expedition-{revision}.zip").touch()
+            manifest = {"seed": -3, "campaign": {"stage": "expedition", "phase": "iron",
+                                                  "recoveryDestination": [8, 72, 10]}}
+            (source / "restore.json").write_text(json.dumps(manifest))
+            with patch.object(pool, "MAC_RUNTIME", runtime), patch.object(pool, "save_ledger"), \
+                    patch.object(pool, "spawn_mac_client", return_value={}) as spawn:
+                self.assertIsNone(pool.launch_campaign_comparison(request, ledger, 29515))
+                result = pool.launch_campaign_comparison({**request, "resume_recovery": True}, ledger, 29515)
+                self.assertEqual(result["milestone"], "iron")
+                self.assertEqual(spawn.call_args.kwargs["promoted_cp"]["recoveryDestination"], [8, 72, 10])
+                self.assertEqual(spawn.call_args.kwargs["promoted_cp"]["dir"], str(source))
+
+    def test_fleet_pair_preserves_fresh_seed_and_leaves_other_cases_independent(self):
+        revision = "abcdef12"
+        seed = "-1234"
+        request = {"revision": revision, "seed": seed, "policies": ["fleet-hybrid", "rules"]}
+        ledger = {}
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            root = runtime / "campaign-comparisons" / revision
+            root.mkdir(parents=True)
+            archive = root / f"expedition-{revision}.zip"
+            archive.touch()
+            with patch.multiple(pool, MAC_RUNTIME=runtime, MAC_POOL_ROOT=runtime), \
+                    patch.object(pool, "save_ledger"), patch.object(pool, "mac_runner_is_live", return_value=False), \
+                    patch.object(pool, "is_local_port_listening", return_value=False) as listening, \
+                    patch.object(pool, "spawn_mac_client", return_value={}) as spawn:
+                self.assertEqual(pool.launch_campaign_comparison([{}, request], ledger, 29510)["milestone"], "starter")
+                listening.return_value = True
+                self.assertIsNone(pool.launch_campaign_comparison(request, ledger, 29511))
+                paired = {**request, "allow_overlap": True}
+                self.assertIsNone(pool.launch_campaign_comparison(paired, ledger, 29511))
+                ready = runtime / f"mushroom-pool-{revision}-client-29510/build/playtest-reports/expedition-survival.one/status"
+                ready.parent.mkdir(parents=True)
+                ready.write_text("ready")
+                self.assertIsNotNone(pool.launch_campaign_comparison(paired, ledger, 29511))
+                self.assertIsNone(pool.launch_campaign_comparison(paired, ledger, 29513))
+                listening.return_value = False
+                self.assertIsNone(pool.launch_campaign_comparison(request, ledger, 29513))
+                self.assertEqual([call.args[1] for call in spawn.call_args_list], ["fleet-hybrid", "rules"])
+                for call in spawn.call_args_list:
+                    self.assertEqual(call.args[3], seed)
+                    self.assertIsNone(call.kwargs["promoted_cp"])
+                    self.assertEqual(call.kwargs["comparison_archive"], archive)
+
+    def test_fleet_default_is_per_lane_and_keeps_its_pinned_archives(self):
+        mac_revision, windows_revision = "abcdef12", "b" * 40
+        mac_rollout = {"enabled": True, "revision": mac_revision}
+        windows_rollout = {"enabled": True, "revision": windows_revision, "sha256": "c" * 64}
+        settings = {"fleet_campaign_rollout": {"mac": mac_rollout, "windows": windows_rollout}}
+        with tempfile.TemporaryDirectory() as directory:
+            broker = Path(directory) / "advise.mjs"
+            with patch.object(pool, "fleet_broker_path", return_value=broker), \
+                    patch.object(pool, "MAC_RUNTIME", Path(directory)):
+                self.assertEqual(pool.fleet_campaign_defaults(settings, mac_revision, windows_revision[:8]),
+                                 ({"revision": mac_revision}, {}))
+                broker.touch()
+                mac, windows = pool.fleet_campaign_defaults(settings, mac_revision, windows_revision[:8])
+                self.assertEqual(mac, {"revision": mac_revision})
+                self.assertEqual(windows, {"revision": windows_revision, "sha256": "c" * 64})
+                self.assertEqual(pool.fleet_campaign_defaults(settings, "fedcba98", "a" * 8), ({}, windows))
+                (Path(directory) / f"expedition-{mac_revision}.zip").touch()
+                self.assertEqual(pool.fleet_campaign_defaults(settings, "fedcba98", "a" * 8), (mac, windows))
+                windows_rollout["enabled"] = False
+                self.assertEqual(pool.fleet_campaign_defaults(settings, mac_revision, windows_revision[:8]), (mac, {}))
+        with patch.object(pool, "spawn_mac_client") as spawn_mac, patch.object(pool, "spawn_windows_client") as spawn_win:
+            pool.spawn_pool_campaign("mac", mac_revision, 29500, "-1", mac)
+            pool.spawn_pool_campaign("windows", windows_revision[:8], 29200, "-1", windows)
+            pool.spawn_pool_campaign("windows", windows_revision[:8], 29201, "-2")
+            spawn_mac.assert_called_once_with(mac_revision, "fleet-hybrid", 29500, "-1")
+            spawn_win.assert_any_call(windows_revision, "fleet-hybrid", 29200, "-1",
+                                      fleet_snapshot="c" * 64, fleet_default=True)
+            spawn_win.assert_any_call(windows_revision[:8], "rules", 29201, "-2")
+
+    def test_windows_fleet_canary_dispatches_a_pinned_snapshot_once(self):
+        ledger = {}
+        request = {"revision": "a" * 40, "sha256": "b" * 64, "seed": "-123"}
+        with tempfile.TemporaryDirectory() as directory:
+            broker = Path(directory) / "advise-windows-campaign.mjs"
+            broker.touch()
+            with patch.object(pool, "fleet_broker_path", return_value=broker), patch.object(pool, "save_ledger"), \
+                    patch.object(pool, "spawn_windows_client", return_value={"policy": "fleet-hybrid"}) as spawn:
+                self.assertIsNone(pool.launch_windows_fleet_canary({**request, "sha256": "bad"}, ledger, 29250))
+                self.assertIsNotNone(pool.launch_windows_fleet_canary(request, ledger, 29250))
+                self.assertIsNone(pool.launch_windows_fleet_canary(request, ledger, 29251))
+                spawn.assert_called_once_with(request["revision"], "fleet-hybrid", 29250, "-123",
+                                              fleet_snapshot=request["sha256"])
+
+    def test_windows_fleet_canary_uses_only_the_named_restore_with_its_original_dog_and_bucket(self):
+        ledger = {}
+        request = {"revision": "a" * 40, "sha256": "b" * 64, "seed": "-123",
+                   "checkpoint": "campaign-checkpoint-1234-29220", "dog": "original"}
+        checkpoint = {"name": request["checkpoint"], "seed": "-123", "dog": "original", "phase": "iron",
+                      "dir": r"C:\qa\checkpoint", "earnedIronPickaxe": True, "hasWaterBucket": True,
+                      "retainedBucketKit": True}
+        with tempfile.TemporaryDirectory() as directory:
+            broker = Path(directory) / "adviser.mjs"
+            broker.touch()
+            with patch.object(pool, "fleet_broker_path", return_value=broker), patch.object(pool, "save_ledger"), \
+                    patch.object(pool, "spawn_windows_client", return_value={}) as spawn:
+                self.assertIsNone(pool.launch_windows_fleet_canary(request, ledger, 29250,
+                                                                  [{**checkpoint, "dog": "another"}]))
+                self.assertIsNone(pool.launch_windows_fleet_canary(request, ledger, 29250,
+                                                                  [{**checkpoint, "retainedBucketKit": False}]))
+                self.assertIsNotNone(pool.launch_windows_fleet_canary(request, ledger, 29250, [checkpoint]))
+                self.assertIsNone(pool.launch_windows_fleet_canary(request, ledger, 29251, [checkpoint]))
+                spawn.assert_called_once_with(request["revision"], "fleet-hybrid", 29250, "-123",
+                                              fleet_snapshot=request["sha256"],
+                                              promoted_cp={**checkpoint, "milestone": "filled-bucket"})
+
+    def test_failed_mac_archive_extract_releases_launch_slot_and_preserves_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "expedition-abcdef12.zip"
+            archive.touch()
+            (root / "mc-agent-mcp-test.jar").touch()
+            with patch.multiple(pool, MAC_RUNTIME=root, MAC_POOL_ROOT=root, LOG_DIR=root), \
+                    patch.object(pool.subprocess, "run", side_effect=subprocess.TimeoutExpired("unzip", 25)):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    pool.spawn_mac_client("abcdef12", "fleet-hybrid", 29520, 5, comparison_archive=archive)
+            self.assertFalse((root / "mushroom-pool-abcdef12-client-29520.pending").exists())
+            self.assertTrue(archive.is_file())
+            self.assertEqual(len(list(root.glob("failed-unpack-mushroom-pool-abcdef12-client-29520-*"))), 1)
+
+    def test_comparison_retries_before_advancing_after_a_setup_only_exit(self):
+        revision, save = "abcdef12", "campaign-checkpoint-1234-56"
+        key = f"{revision}:{save}"
+        ledger = {"mac_campaign_comparisons": {key: {"hybrid": 29515}}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive_root = root / "campaign-comparisons" / revision
+            source = archive_root / save
+            (source / "world").mkdir(parents=True)
+            (source / "world/level.dat").touch()
+            (source / "restore.json").write_text(json.dumps({
+                "seed": 11, "campaign": {"stage": "expedition", "phase": "iron",
+                "earnedIronPickaxe": True, "hasWaterBucket": True}}))
+            (archive_root / f"expedition-{revision}.zip").touch()
+            reports = root / f"mushroom-pool-{revision}-client-29515" / "build/playtest-reports"
+            failed = reports / "expedition-survival.Failed"
+            failed.mkdir(parents=True)
+            (failed / "playtest.log").write_text("Verification | The native game test exited with code 1.")
+            with patch.multiple(pool, MAC_RUNTIME=root, MAC_POOL_ROOT=root), patch.object(pool, "save_ledger"), \
+                    patch.object(pool, "mac_runner_is_live", return_value=False), \
+                    patch.object(pool, "is_local_port_listening", return_value=False), \
+                    patch.object(pool, "spawn_mac_client", return_value={}) as spawn:
+                request = {"revision": revision, "checkpoint": save}
+                pool.launch_campaign_comparison(request, ledger, 29516)
+                self.assertEqual(spawn.call_args.args[1:3], ("hybrid", 29515))
+                (reports / "expedition-survival.Retry").mkdir()
+                pool.launch_campaign_comparison(request, ledger, 29516)
+                self.assertEqual(spawn.call_args.args[1:3], ("rules", 29516))
+
     def test_windows_vacancies_fill_the_side_quest_quota_before_campaigns(self):
         revision, digest = "a" * 40, "b" * 64
         plan = {"revision": revision, "sha256": digest, "slots": 4, "seed": 14723,
@@ -40,6 +275,21 @@ class PoolSupervisorTest(unittest.TestCase):
                 pool.main()
                 self.assertEqual([entry.args[0] for entry in spawn.call_args_list], ["20feb65", "20feb65"])
                 self.assertTrue(all("side_quests" not in entry.kwargs for entry in spawn.call_args_list))
+
+    def test_benchmark_side_quest_drain_preserves_the_current_run(self):
+        lanes = [{"port": 29159, "playing": True, "progress": {"elapsed_seconds": 90}},
+                 {"port": 29160, "playing": True, "progress": {"elapsed_seconds": 60}}]
+        with patch.object(pool.subprocess, "run") as remote:
+            pool.drain_windows_side_quest_for_benchmark(lanes, 2)
+            remote.assert_not_called()
+            pool.drain_windows_side_quest_for_benchmark(lanes, 1)
+            script = remote.call_args.kwargs["input"]
+            self.assertIn("MushroomQA-Pool-29159", script)
+            self.assertIn("stop-side-quests", script)
+            self.assertNotIn("Stop-ScheduledTask", script)
+            remote.reset_mock()
+            pool.drain_windows_side_quest_for_benchmark([{**lanes[0], "draining": True}, lanes[1]], 1)
+            remote.assert_not_called()
 
     def test_side_quest_rollout_waits_for_each_replacement_to_pass(self):
         plan = {"revision": "a" * 40, "slots": 2}
@@ -631,6 +881,47 @@ class PoolSupervisorTest(unittest.TestCase):
         self.assertEqual(chosen1["dir"], "lead-bucket")
         self.assertEqual(chosen2["dir"], "lead-bucket")
         self.assertEqual((offset1, offset2), (0, 1))
+
+    def test_stalled_terrain_retires_across_hosts_builds_and_dog_ids(self):
+        bucket = {"dog": "replacement", "seed": "55", "phase": "iron",
+                  "earnedIronPickaxe": True, "hasWaterBucket": True, "dir": "bucket", "mtime": 10}
+        other = {**bucket, "dog": "other", "seed": "56", "dir": "other", "mtime": 1}
+        rows = [{"worker_id": f"windows-{i}", "dog": "original", "seed": "55",
+                 "milestone": "filled-bucket", "finished": True, "advanced": False,
+                 "gameplay_stalled": True} for i in range(5)]
+        ledger = {}
+        pool.harvest_windows_rewind_memory(ledger, rows)
+        pool.harvest_windows_rewind_memory(ledger, rows)
+        pool.harvest_windows_rewind_memory(ledger, [
+            {**rows[0], "worker_id": "startup-crash", "gameplay_stalled": False},
+            {**rows[0], "worker_id": "progress", "advanced": True},
+        ])
+        self.assertIsNotNone(pool.select_frontier_checkpoint([bucket], ledger, 3, "build-a")[0])
+        pool.harvest_windows_rewind_memory(ledger, [{**rows[0], "worker_id": "windows-last"}])
+        for tier in ("frontier", "any"):
+            self.assertEqual(pool.select_frontier_checkpoint([bucket], ledger, 3, "build-b", tier=tier), (None, 0))
+        earlier = {**bucket, "hasWaterBucket": False}
+        self.assertEqual(pool.select_frontier_checkpoint([earlier], ledger, 3, "build-b"), (None, 0))
+        choice, _ = pool.select_frontier_checkpoint([bucket, other], ledger, 3, "build-b")
+        self.assertEqual(choice["dir"], "other")
+        advanced = {**bucket, "phase": "portal-site"}
+        self.assertEqual(pool.select_frontier_checkpoint([advanced], ledger, 3, "build-b")[0]["milestone"],
+                         "portal-site")
+
+    def test_completed_milestone_without_its_saved_kit_is_not_resumed_as_ready(self):
+        stale = {"dog": "dog", "seed": "55", "phase": "iron", "earnedIronPickaxe": True,
+                 "hasWaterBucket": True, "retainedBucketKit": False, "dir": "stale", "mtime": 10}
+        usable = {**stale, "retainedBucketKit": True, "dir": "usable", "mtime": 1}
+        self.assertEqual(pool.milestone_for_campaign(stale), "filled-bucket")
+        self.assertEqual(pool.select_frontier_checkpoint([stale], {}, 3, "rev"), (None, 0))
+        self.assertEqual(pool.select_frontier_checkpoint([stale, usable], {}, 3, "rev")[0]["dir"], "usable")
+
+    def test_restore_tactic_index_does_not_reset_on_build_change(self):
+        bucket = {"dog": "original", "seed": "55", "phase": "iron", "earnedIronPickaxe": True,
+                  "hasWaterBucket": True, "dir": "bucket", "mtime": 10}
+        ledger = {}
+        self.assertEqual(pool.select_frontier_checkpoint([bucket], ledger, 3, "build-a")[1], 0)
+        self.assertEqual(pool.select_frontier_checkpoint([bucket], ledger, 3, "build-b")[1], 1)
 
     def test_frontier_sync_candidates_include_unseen_lineages_at_equal_top_rank(self):
         mac = [{"name": "cp-a", "dog": "dog-a", "phase": "iron", "earnedIronPickaxe": True,

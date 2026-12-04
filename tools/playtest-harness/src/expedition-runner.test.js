@@ -254,7 +254,7 @@ test('the Windows launcher preserves child exit codes and the closed failed worl
   skip: process.platform !== 'win32',
   timeout: 20_000,
 }, async () => {
-  const root = await mkdtemp(join(tmpdir(), 'expedition-windows-launcher-'));
+  const root = await mkdtemp(join(tmpdir(), 'expedition windows launcher '));
   try {
     const scripts = join(root, 'scripts');
     const launcher = join(scripts, 'run-mushroom-java-survival.ps1');
@@ -278,8 +278,22 @@ test('the Windows launcher preserves child exit codes and the closed failed worl
       '  process.exitCode = 9;',
       '}, 50);',
     ].join('\n'));
-    await writeFile(join(harness, 'expedition-supplies.mjs'), [
+    await writeFile(join(harness, 'expedition-chat-debug.mjs'), [
       "import { writeFile } from 'node:fs/promises';",
+      "import { join } from 'node:path';",
+      "if (process.argv.length !== 3) process.exit(5);",
+      "await writeFile(join(process.argv[2], 'debug-started'), 'ok');",
+    ].join('\n'));
+    await writeFile(join(harness, 'expedition-supplies.mjs'), [
+      "import { access, writeFile } from 'node:fs/promises';",
+      "import { dirname, join } from 'node:path';",
+      "import { setTimeout } from 'node:timers/promises';",
+      "const debug = join(dirname(process.env.MUSHROOM_EXPEDITION_STATUS), 'debug-started');",
+      "for (let attempt = 0; attempt < 40; attempt++) {",
+      "  if (await access(debug).then(() => true, () => false)) break;",
+      "  await setTimeout(50);",
+      "}",
+      "await access(debug);",
       "await writeFile(process.env.MUSHROOM_EXPEDITION_STATUS, 'failed');",
       'process.exitCode = 7;',
     ].join('\n'));
@@ -287,12 +301,15 @@ test('the Windows launcher preserves child exit codes and the closed failed worl
     await assert.rejects(run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned',
       '-File', launcher, '-BridgeJar', join(root, 'bridge.jar')], {
       cwd: root,
-      env: { ...process.env, MUSHROOM_EXPEDITION_NODE: process.execPath, MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
+      env: { ...process.env, MUSHROOM_EXPEDITION_NODE: process.execPath, MUSHROOM_EXPEDITION_CHECKPOINTS: '0',
+        MUSHROOM_EXPEDITION_CHAT_DEBUG: '' },
     }), error => {
       assert.equal(error.code, 9, error.stderr);
       report = error.stdout.trim().replace(/^Report: /, '');
       return true;
     });
+    assert.equal(await readFile(join(report, 'debug-started'), 'utf8'), 'ok');
+    assert.match(await readFile(join(report, 'campaign-launch'), 'utf8'), /^mode=fresh\r?$/m);
     assert.equal((await readFile(join(report, 'controller-exit-code'), 'utf8')).trim(), '7');
     assert.equal(await readFile(join(report, 'saved-world/level.dat'), 'utf8'), 'failed world');
   } finally {
@@ -615,13 +632,84 @@ test('field recovery changes an exhausted tactic and preserves the same world cl
   assert.deepEqual(next.fieldRecovery.lastSight, [8.4, 62, 11.2]);
   assert.deepEqual(next.fieldRecovery.failedZones, [[-13, 63, 42], [33, 63, -42]]);
   assert.equal(retoolOverworldCheckpoint(new Error('Sheep search ended before earning three matching wool blocks'),
-    next, player).fieldRecovery.attempts, 3);
+    next, player), null);
   assert.equal(retoolOverworldCheckpoint(new ExpeditionOwnerDeath('Died'), checkpoint, player), null);
   assert.equal(retoolOverworldCheckpoint(new Error('The launcher no longer owns this expedition'), checkpoint, player), null);
   assert.equal(retoolOverworldCheckpoint(new ExpeditionStall('Could not reach Mushroom'),
     { ...checkpoint, portalCasting: { prepared: { layer: 2 } } }, player), null);
   assert.equal(retoolOverworldCheckpoint(new ExpeditionStall('A Nether route failed'), checkpoint,
     { ...player, dimension: 'minecraft:the_nether' }), null);
+});
+
+test('a stalled advanced campaign retains its earned checkpoint and original companion', async () => {
+  const { ExpeditionStall, retoolOverworldCheckpoint } = await import('./expedition-checkpoint.mjs');
+  const checkpoint = { owner: 'Survival', stage: 'expedition', phase: 'iron', firstIronHome: true,
+    camp: { bed: [7, 64, 10] }, dog: 'original' };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', gameTime: 2_000,
+    position: { x: -12.2, y: 63, z: 42.9 } };
+  for (const earned of [{}, { earnedIronPickaxe: true }, { hasWaterBucket: true }, { phase: 'portal-site' }]) {
+    assert.equal(retoolOverworldCheckpoint(new ExpeditionStall('Could not reach Mushroom'),
+      { ...checkpoint, ...earned }, player), null);
+  }
+});
+
+test('a blocked return for dropped portal gear starts a field recovery in the same world', async () => {
+  const { ExpeditionLoadoutRecoveryBlocked, retoolOverworldCheckpoint } = await import('./expedition-checkpoint.mjs');
+  const checkpoint = { owner: 'Survival', stage: 'expedition', phase: 'iron', hasWaterBucket: true,
+    camp: { bed: [7, 64, 10] }, dog: 'original', recoveryDestination: [21, 63, 42],
+    fieldRecovery: { attempts: 1, lastSight: [14.2, 62, 44.3] } };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', gameTime: 2_000,
+    position: { x: -12.2, y: 63, z: 42.9 } };
+  const blocked = new ExpeditionLoadoutRecoveryBlocked('The route to the dropped gear ran out of safe steps');
+  const next = retoolOverworldCheckpoint(blocked, checkpoint, player);
+  assert.equal(next.phase, 'starter');
+  assert.equal(next.owner, checkpoint.owner);
+  assert.equal(next.dog, checkpoint.dog);
+  assert.equal(next.gameTime, player.gameTime);
+  assert.equal(next.recoveryDestination, undefined);
+  assert.deepEqual(next.fieldRecovery.abandonedLoadout, checkpoint.recoveryDestination);
+  assert.deepEqual(next.fieldRecovery.lastSight, checkpoint.fieldRecovery.lastSight);
+  assert.equal(next.fieldRecovery.attempts, 2);
+  assert.equal(retoolOverworldCheckpoint(blocked, { ...checkpoint, recoveryDestination: undefined }, player), null);
+  assert.equal(retoolOverworldCheckpoint(blocked, checkpoint, { ...player, dead: true }), null);
+});
+
+test('an adaptive side trip keeps its earned camp and dog when the first iron area is exhausted', async () => {
+  const { retoolOverworldCheckpoint } = await import('./expedition-checkpoint.mjs');
+  const checkpoint = { owner: 'Survival', bridgeFingerprint: 'bridge', stage: 'iron', phase: 'iron',
+    camp: { bed: [253, 93, 275], table: [255, 93, 275] }, dog: 'original', fedDog: true,
+    quarry: [[243, 90, 290]], quarryLanding: [242, 89, 290], reenterQuarry: true,
+    exhaustedQuarries: [{ entrance: [243, 90, 290] }] };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', gameTime: 24_500,
+    position: { x: 240.5, y: 90, z: 291.5 } };
+  const failure = new Error('Could not earn enough reachable iron ore for the expedition kit');
+  const next = retoolOverworldCheckpoint(failure, checkpoint, player);
+  assert.equal(next.phase, 'iron');
+  assert.deepEqual(next.camp, checkpoint.camp);
+  assert.equal(next.dog, checkpoint.dog);
+  assert.equal(next.fedDog, true);
+  assert.equal(next.quarry, undefined);
+  assert.equal(next.reenterQuarry, undefined);
+  assert.deepEqual(next.exhaustedQuarries, checkpoint.exhaustedQuarries);
+  assert.deepEqual(next.fieldRecovery.failedZones, [[240, 90, 291]]);
+  assert.equal(retoolOverworldCheckpoint(failure, { ...checkpoint, stage: 'expedition' }, player).phase, 'starter');
+});
+
+test('an adaptive side trip brings its ore and original dog home when the quarry has no furnace footing', async () => {
+  const { ExpeditionStall, retoolOverworldCheckpoint } = await import('./expedition-checkpoint.mjs');
+  const productiveQuarry = { stairs: [[-210, 77, 86], [-218, 69, 86]], landing: [-228, 48, 87] };
+  const checkpoint = { owner: 'Survival', bridgeFingerprint: 'bridge', stage: 'nether', phase: 'iron',
+    camp: { bed: [-185, 72, 80], table: [-183, 72, 80] }, dog: 'original', fedDog: true, firstIronHome: true,
+    productiveQuarry };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', gameTime: 36_200,
+    position: { x: -232.5, y: 43, z: 86.5 } };
+  const error = new ExpeditionStall('Could not reach dry footing with room for the iron furnace');
+  const next = retoolOverworldCheckpoint(error, checkpoint, player);
+  assert.equal(next.phase, 'iron');
+  assert.equal(next.fieldRecovery.smeltAtCamp, true);
+  assert.deepEqual(next.camp, checkpoint.camp);
+  assert.deepEqual(next.productiveQuarry, productiveQuarry);
+  assert.equal(next.dog, checkpoint.dog);
 });
 
 test('a new search keeps the last observed position of the original dog only', async () => {
@@ -632,4 +720,28 @@ test('a new search keeps the last observed position of the original dog only', a
   const trace = [observation('original', [1, 62, 5]), observation('original', [2, 62, 6]),
     observation('other', [7, 62, 8]), observation('original', [3, 62, 7], 0)].join('\n')+'\n';
   assert.deepEqual(lastCompanionSighting(trace, 'original'), [2, 62, 6]);
+});
+
+test('a ledge reached while fleeing a quarry threat can reconnect to a different dry surface', async () => {
+  const { leaveQuarry } = await import('./expedition-home.mjs');
+  const route = Array.from({ length: 7 }, (_, i) => ({ x: 7 + i, y: 61 + Math.min(i, 4), z: 0, b: 'minecraft:stone' }));
+  let feet = [7, 62, 0];
+  const walked = [];
+  let released = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, inWater: false, dead: false, health: 19,
+      threats: [], position: { x: feet[0] + 0.5, y: feet[1], z: 0.5 } };
+    if (name === 'get_blocks') return { cells: args.size[0] >= 35 ? route : [route[0]], stats: { unloadedChunks: 0 } };
+    if (name === 'go_to') {
+      if (args.pos[0] < 7) return { arrived: false, reason: 'interrupted: fleeing a creeper' };
+      walked.push(args.pos);
+      feet = args.pos;
+      return { arrived: true, position: [feet[0] + 0.5, feet[1], 0.5] };
+    }
+    return {};
+  };
+  await leaveQuarry(action, [[0, 66, 0], [0, 65, 1]], { releaseQuarryCompanion: async () => { released++; } });
+  assert.equal(feet[1], 66);
+  assert.ok(walked[0][0] > 7);
+  assert.equal(released, 1);
 });

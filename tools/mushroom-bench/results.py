@@ -1,0 +1,181 @@
+"""Classify native reports and calculate the benchmark's statistics."""
+
+from collections import Counter
+from itertools import chain
+from math import comb, sqrt
+import re
+
+
+OUTCOMES = ('pass', 'fail-bot', 'fail-mushroom', 'fail-harness', 'timeout')
+LAUNCH_PASS = 'Verification | The native game test passed.'
+WALL_TIMEOUT = 'Benchmark exceeded its wall-clock deadline'
+BOT_ERROR = re.compile(
+    r'^(?:AssertionError|Error|Expedition\w+Error|ExpeditionOwnerDeath)(?: \[\w+\])?:\s*\S',
+)
+NATIVE_ERROR = re.compile(r'(?:java\.lang\.(?:AssertionError|IllegalStateException)|Caused by:|^Error:)')
+TRANSPORT = re.compile(
+    r'ECONNREFUSED|ECONNRESET|ETIMEDOUT|EADDRINUSE|ENOTFOUND|socket hang up|'
+    r'fetch failed|bridge .*unavailable|could not connect|connect.*refused',
+    re.IGNORECASE,
+)
+NATIVE_DEADLINES = (
+    'The Survival controller did not finish the selected stage within its window',
+    'The controller did not complete and cross the native End portal',
+    'The controller did not clear the generated End crystals',
+    'The controller did not finish the native End crystal replay',
+)
+NATIVE_OWNER_DEATH = 'java.lang.AssertionError: The Survival player is dead'
+OWNER_DEATH_CATEGORY = 'ExpeditionOwnerDeath [Error]: The Survival player died and needs to recover before continuing'
+MUSHROOM_INVARIANT = re.compile(
+    r'(?:Expected the original living dog after reopening|'
+    r"The dog at the end was not the dog first adopted|"
+    r"The original dog's harness and vest did not reload)",
+)
+
+
+def normalize_category(error):
+    return re.sub(r'\d+', 'N', ' '.join(error.split()))
+
+
+def read_log(report, name):
+    path = report / name
+    return path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
+
+
+def record_native_proof(report, criteria, returncode):
+    """Copy exact native evidence from historical or current pinned launchers."""
+    playtest = read_log(report, 'playtest.log')
+    if returncode != 0 or LAUNCH_PASS not in playtest:
+        return
+    game = read_log(report, 'game.log').splitlines()
+    with (report / 'playtest.log').open('a', encoding='utf-8') as stream:
+        for proof in criteria['native_markers']:
+            # Gradle routes verifier output into game.log, separate from bot narration.
+            line = next((line for line in reversed(game) if proof in line), None)
+            if line is not None:
+                verified = 'Benchmark native | ' + line[line.index(proof):].strip()
+                if verified not in playtest.splitlines():
+                    stream.write(verified + '\n')
+
+
+def classify(report, criteria, returncode, timed_out=False):
+    status = read_log(report, 'status').strip()
+    playtest = read_log(report, 'playtest.log')
+    controller = read_log(report, 'controller.log')
+    game = read_log(report, 'game.log')
+    staged_error = read_log(report, 'benchmark-setup-error').strip()
+    monitor = read_log(report, 'mushroom-invariant-violation').strip()
+    if monitor:
+        outcome, error = 'fail-mushroom', monitor
+    elif timed_out:
+        outcome, error = 'timeout', WALL_TIMEOUT
+    elif returncode == 0 and status == criteria['status'] and all(
+        any(line.startswith(marker) for line in playtest.splitlines())
+        for marker in criteria['log_markers']
+    ):
+        return 'pass', None
+    elif staged_error:
+        outcome, error = 'fail-harness', staged_error
+    else:
+        bot_errors = [line.strip() for line in controller.splitlines() if BOT_ERROR.match(line.strip())]
+        native_errors = [line.strip() for line in game.splitlines() if NATIVE_ERROR.search(line)]
+        reported_errors = [line.split(' | ', 1)[-1] for line in playtest.splitlines() if ' | Run stopped. ' in line]
+        matched = list(chain(bot_errors, reported_errors, native_errors))
+        transport_error = next((line for line in reversed(matched) if TRANSPORT.search(line)), None)
+        dog_error = next((line for line in reversed(native_errors) if MUSHROOM_INVARIANT.search(line)), None)
+        if dog_error:
+            outcome, error = 'fail-mushroom', dog_error
+        elif returncode and returncode > 0 and any(line.endswith(NATIVE_OWNER_DEATH) for line in native_errors):
+            # Minecraft can close the bridge after the server has already verified the death.
+            outcome, error = 'fail-bot', OWNER_DEATH_CATEGORY
+        elif transport_error:
+            outcome, error = 'fail-harness', transport_error
+        elif status in ('ready', 'resuming', 'held', 'failed') and (reported_errors or bot_errors):
+            outcome, error = 'fail-bot', (bot_errors or reported_errors)[-1]
+        elif status == 'ready' and any(message in game for message in NATIVE_DEADLINES):
+            outcome, error = 'timeout', next(message for message in NATIVE_DEADLINES if message in game)
+        elif status == 'finished' and returncode and native_errors:
+            outcome, error = 'fail-bot', native_errors[-1]
+        else:
+            outcome = 'fail-harness'
+            error = (native_errors or bot_errors or [
+                f'Missing native milestone verification (status={status or "absent"}, exit={returncode})'
+            ])[-1]
+    return outcome, normalize_category(error.splitlines()[-1])
+
+
+def wilson95(passes, trials):
+    if not trials:
+        return None
+    z = 1.959963984540054
+    proportion = passes / trials
+    divisor = 1 + z * z / trials
+    middle = (proportion + z * z / (2 * trials)) / divisor
+    radius = z * sqrt(proportion * (1 - proportion) / trials + z * z / (4 * trials * trials)) / divisor
+    return [0.0 if passes == 0 else middle - radius,
+            1.0 if passes == trials else middle + radius]
+
+
+def fisher_exact(a_pass, a_fail, b_pass, b_fail):
+    """Two-sided Fisher exact p-value, comparing tables of equal margins."""
+    first = a_pass + a_fail
+    second = b_pass + b_fail
+    successes = a_pass + b_pass
+    if not first or not second:
+        return None
+    observed_weight = comb(first, a_pass) * comb(second, b_pass)
+    weights = (comb(first, x) * comb(second, successes - x)
+               for x in range(max(0, successes - second), min(first, successes) + 1))
+    return sum(weight for weight in weights if weight <= observed_weight) / comb(first + second, successes)
+
+
+def summarize(runs, unavailable=None):
+    counts = Counter(run['outcome'] for run in runs)
+    trials = len(runs) - counts['fail-harness']
+    invalid = bool(runs and 5 * counts['fail-harness'] > len(runs))
+    summary = {
+        'k': len(runs),
+        **{key: counts[key] for key in OUTCOMES},
+        'pass_rate': counts['pass'] / trials if trials else None,
+        'wilson95': wilson95(counts['pass'], trials),
+        'failure_categories': dict(Counter(run['category'] for run in runs if run['category'])),
+        'runs': runs,
+        'invalid': invalid,
+    }
+    if unavailable:
+        summary['unavailable'] = unavailable
+    return summary
+
+
+def headline(segments):
+    product = 1
+    for segment in segments:
+        rate = segment['pass_rate']
+        if rate is None or segment['invalid']:
+            return None
+        product *= rate
+    return product
+
+
+def compare(before, after):
+    def fmt(value):
+        return f'{value:.4f}' if value is not None else '—'
+
+    lines = [
+        '| Segment | A rate | B rate | Difference | Fisher p |',
+        '| --- | ---: | ---: | ---: | ---: |',
+    ]
+    for name in dict.fromkeys((*before['segments'], *after['segments'])):
+        a, b = (result['segments'].get(name, {}) for result in (before, after))
+        a_rate, b_rate = a.get('pass_rate'), b.get('pass_rate')
+        valid = all(rate is not None and not row.get('invalid') for rate, row in ((a_rate, a), (b_rate, b)))
+        diff = b_rate - a_rate if valid else None
+        exact = (fisher_exact(a['pass'], a['k'] - a['fail-harness'] - a['pass'],
+                              b['pass'], b['k'] - b['fail-harness'] - b['pass']) if valid else None)
+        a_display = 'invalid' if a.get('invalid') else fmt(a_rate)
+        b_display = 'invalid' if b.get('invalid') else fmt(b_rate)
+        lines.append(f'| {name} | {a_display} | {b_display} | {fmt(diff)} | {fmt(exact)} |')
+    a_head, b_head = (row['headline']['product_of_pass_rates'] for row in (before, after))
+    diff = b_head - a_head if a_head is not None and b_head is not None else None
+    lines.extend(('', f'Headline A {fmt(a_head)}, B {fmt(b_head)}, difference {fmt(diff)}'))
+    return '\n'.join(lines)

@@ -137,6 +137,28 @@ class ProviderTest(unittest.TestCase):
             self.assertEqual(supervisor.read_json(Path(tmp) / 'providers.json')['carbon']['status'], 'capacity')
             self.assertIn('Repeat the fixture', answer)
 
+    def test_campaign_adviser_retries_transient_timeouts_without_reopening_capacity_failures(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
+            root = Path(tmp)
+            state = root / 'providers.json'
+            supervisor.write_json(state, {
+                'codex-terra': {'status': 'timeout', 'checked_at': NOW - 50, 'retry_at': NOW + 850},
+                'codex-luna': {'status': 'capacity', 'checked_at': NOW - 50, 'retry_at': NOW + 850},
+            })
+            run.side_effect = [(None, 'timeout'), ('Continue to the safe ledge', None)]
+            with patch.object(providers.time, 'time', return_value=NOW):
+                with self.assertRaises(RuntimeError):
+                    providers.advise(root, 'campaign-vision', 'test')
+            run.assert_called_once()
+            self.assertIn('gpt-6.1-terra', run.call_args.args[0])
+            self.assertEqual(supervisor.read_json(state)['codex-terra']['retry_at'], NOW + 45)
+            with patch.object(providers.time, 'time', return_value=NOW + 20):
+                with self.assertRaises(RuntimeError):
+                    providers.advise(root, 'campaign-vision', 'test')
+            run.assert_called_once()
+            with patch.object(providers.time, 'time', return_value=NOW + 46):
+                self.assertEqual(providers.advise(root, 'campaign-vision', 'test')[0], 'codex-terra')
+
     def test_research_prefers_codex_and_empty_reply_does_not_count(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(providers, 'run_provider') as run:
             run.side_effect = [('', None), ('A safer scenario', None)]

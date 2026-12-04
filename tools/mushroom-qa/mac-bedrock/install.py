@@ -135,7 +135,7 @@ def install():
     install_input(source / "input.c", home, args.zig)
     install_ocr(home)
     install_app(source / "Window.swift", home)
-    for name in ("runner.py", "ocr.py"):
+    for name in ("runner.py", "ocr.py", "retail_scenarios.py"):
         shutil.copyfile(source / name, home / name)
     agents = Path.home() / "Library/LaunchAgents"
     plist = agents / (LABEL + ".plist")

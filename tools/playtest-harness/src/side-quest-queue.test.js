@@ -56,7 +56,9 @@ test('measured Survival play scales scope across workers without counting failed
   assert.equal(starter.target_seconds, TARGET_SOLVE_SECONDS);
   assert.ok(starter.timeout_minutes > 60);
   finishQuest(queue, starter.token, 'failed');
-  assert.equal(attempt().stage, 'iron');
+  const nextStarter = attempt();
+  assert.equal(nextStarter.stage, 'iron');
+  finishQuest(queue, nextStarter.token, 'failed');
   const resolve = (quest, outcome, active_seconds) =>
     finishQuest(queue, quest.token, outcome, { elapsed_seconds: active_seconds + 90, active_seconds });
   let probe = attempt();
@@ -87,4 +89,43 @@ test('round-trip calibration stays at the closer scope when adjacent scopes stra
   assert.equal(solve(2400), 'iron');
   assert.equal(solve(2400), 'iron');
   assert.equal(claimQuest(queue, options, 0).stage, 'iron');
+});
+
+test('a pair of available workers keeps one longer probe and varies its natural starting terrain', async () => {
+  const { emptyQueue, claimQuest, finishQuest } = await import('./side-quest-queue.mjs');
+  const queue = emptyQueue();
+  const options = { revision: 'natural-site', stages: [], seeds: [], adaptive: true };
+  const claim = () => claimQuest(queue, options, 0);
+  let quest = claim();
+  finishQuest(queue, quest.token, 'failed', { active_seconds: 90, elapsed_seconds: 90 });
+  quest = claim();
+  finishQuest(queue, quest.token, 'failed', { active_seconds: 180, elapsed_seconds: 180 });
+  const roster = [claim(), claim(), claim()];
+  assert.deepEqual(roster.map(q => q.stage), ['stone', 'nether', 'stone']);
+  assert.equal(roster[1].origin, 'village');
+  assert.deepEqual(new Set(roster.map(q => q.origin)), new Set(['village', 'wilderness']));
+});
+
+test('earned native camps seed distinct deeper trips with separate solve timing', async () => {
+  const { emptyQueue, claimQuest, finishQuest } = await import('./side-quest-queue.mjs');
+  const queue = emptyQueue();
+  const camps = [{ id: 'camp-a', seed: '-1234' }, { id: 'camp-b', seed: '5678' }];
+  const claim = () => claimQuest(queue, { revision: 'camp-trips', stages: [], seeds: [], adaptive: true, camps }, 0);
+  const firstCamp = claim();
+  const fresh = claim();
+  const secondCamp = claim();
+  const otherFresh = claim();
+  assert.equal(fresh.stage, 'iron');
+  assert.notEqual(otherFresh.origin, 'earned-camp');
+  assert.equal(firstCamp.stage, 'nether');
+  assert.equal(firstCamp.origin, 'earned-camp');
+  assert.equal(firstCamp.source_run, camps[0].id);
+  assert.equal(firstCamp.seed, camps[0].seed);
+  assert.equal(secondCamp.source_run, camps[1].id);
+  assert.equal(secondCamp.seed, camps[1].seed);
+  finishQuest(queue, firstCamp.token, 'passed', { active_seconds: 3400, elapsed_seconds: 3900 });
+  finishQuest(queue, secondCamp.token, 'passed', { active_seconds: 3500, elapsed_seconds: 4000 });
+  assert.equal(claim().avg_solve_seconds, null);
+  assert.equal(claim().source_run, undefined);
+  assert.equal(queue.campTuning.samples[2].length, 2);
 });

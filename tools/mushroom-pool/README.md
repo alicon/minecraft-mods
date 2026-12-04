@@ -112,7 +112,7 @@ gameplay failures reduce it. Startup failures do not change the estimate.
 Curated regression quests retain their separate five-pass limit.
 
 The per-run `side-quest-timing.json` records time in the world and estimated
-active play based on game input. Long gaps without game input, client build,
+active play based on game input. Repeated shuttles between the same two blocks, long gaps without game input, client build,
 world load, and post-run verification do not count toward the active target.
 The worker receipt records both clocks and Multiverse shows live active time,
 the rolling solve average and target. The average uses verified passes at

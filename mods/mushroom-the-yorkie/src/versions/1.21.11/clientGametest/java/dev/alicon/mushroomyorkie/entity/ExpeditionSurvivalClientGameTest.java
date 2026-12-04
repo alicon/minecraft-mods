@@ -35,6 +35,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 	private static final int NETHER_POWDER_WINDOW_TICKS = 120_000;
 	private static final int STRONGHOLD_WINDOW_TICKS = 240_000;
 	private static final int COMPLETE_WINDOW_TICKS = 300_000;
+	private static final int SIDE_TRIP_MINIMUM_TICKS = 120_000;
 	private static final int PORTAL_POWDER = 12;
 
 	@Override
@@ -70,7 +71,8 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		boolean reunion = "reunion".equals(stage);
 		boolean visitsNether = "nether".equals(stage) || powderTrip || strongholdTrip || full;
 		var recovery = ExpeditionSaveRecovery.fromManifest(status, stage);
-		int windowTicks = switch (stage) {
+		boolean adaptiveTrip = "1".equals(System.getenv("MUSHROOM_EXPEDITION_SIDE_TRIP"));
+		int standardWindow = switch (stage) {
 			case "adoption" -> ADOPTION_WINDOW_TICKS;
 			case "stone" -> STONE_WINDOW_TICKS;
 			case "iron" -> IRON_WINDOW_TICKS;
@@ -82,6 +84,8 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "quarry-care", "quarry-wake", "camp-return", "scouted-trail", "end-return", "reunion", "handoff-safety", "assisted" -> 0;
 			default -> throw new AssertionError("Unknown expedition stage " + stage);
 		};
+		// Allow hour-scale Survival work at the earlier scopes while keeping their native success checks.
+		int windowTicks = adaptiveTrip && standardWindow > 0 ? Math.max(standardWindow, SIDE_TRIP_MINIMUM_TICKS) : standardWindow;
 		TestWorldSave save;
 		UUID ownerId;
 		var originalDog = new AtomicReference<UUID>();
@@ -260,6 +264,10 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 					ExpeditionIronClientScenario.runCareReturn(context, server, ownerId, status);
 					return;
 				}
+				if (adaptiveTrip && recovery == null && "village".equals(System.getenv("MUSHROOM_EXPEDITION_SIDE_TRIP_ORIGIN"))) {
+					ExpeditionSideTripStart.nearVillage(context, server, ownerId, status);
+					world.getClientWorld().waitForChunksRender();
+				}
 				Files.writeString(status, "ready", StandardOpenOption.CREATE_NEW);
 				boolean passed = false;
 				boolean verifiedEndVictory = false;
@@ -280,8 +288,9 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						}
 					}
 					String result = Files.readString(status);
-					if ("ready".equals(result) && ExpeditionClientLifecycle.controllerTimedOut(status)) {
-						String reason = "The controller stopped reporting for ten minutes while the native client was ready.";
+					if (("ready".equals(result) || "resuming".equals(result))
+							&& ExpeditionClientLifecycle.controllerTimedOut(status)) {
+						String reason = "The controller stopped reporting for ten minutes while the campaign was active.";
 						Files.writeString(status.resolveSibling("controller-timeout"), reason);
 						Files.writeString(status, "failed");
 						throw new AssertionError(reason);

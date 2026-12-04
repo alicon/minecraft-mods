@@ -45,7 +45,9 @@ if [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ]; then
   fi
   export MUSHROOM_EXPEDITION_CHECKPOINTS=0
 fi
-if [ -z "${MUSHROOM_EXPEDITION_RECOVER_OWNER:-}" ] && [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" = 1 ] \
+if [ -z "${MUSHROOM_EXPEDITION_RECOVER_OWNER:-}" ] && [ "${MUSHROOM_EXPEDITION_SIDE_TRIP:-0}" = 1 ]; then
+  export MUSHROOM_EXPEDITION_RECOVER_OWNER=1
+elif [ -z "${MUSHROOM_EXPEDITION_RECOVER_OWNER:-}" ] && [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" = 1 ] \
   && [ "$MUSHROOM_EXPEDITION_STAGE" = expedition ] \
   && [ -z "${MUSHROOM_EXPEDITION_RECOVERY_DRILL:-${MUSHROOM_EXPEDITION_CHECKPOINT_DRILL:-}}" ]; then
   export MUSHROOM_EXPEDITION_RECOVER_OWNER=1
@@ -60,6 +62,10 @@ fi
 mkdir -p build/playtest-reports
 expedition_reports=$(pwd -P)/build/playtest-reports
 expedition_qa_home="$HOME/Library/Application Support/MushroomQA"
+if [ "$(uname -s)" = Darwin ] && [ -d "$expedition_qa_home/meta-supervisor" ] \
+  && [ "${MUSHROOM_EXPEDITION_SURVIVAL_PILOT:-0}" != 1 ]; then
+  export MUSHROOM_EXPEDITION_RECOVERY_INBOX="${MUSHROOM_EXPEDITION_RECOVERY_INBOX:-$expedition_qa_home/meta-supervisor/survival-repairs}"
+fi
 if [ -n "${MUSHROOM_EXPEDITION_REPORT_ROOT:-}" ]; then
   case "$MUSHROOM_EXPEDITION_REPORT_ROOT" in
     /*) expedition_reports="$MUSHROOM_EXPEDITION_REPORT_ROOT" ;;
@@ -67,6 +73,10 @@ if [ -n "${MUSHROOM_EXPEDITION_REPORT_ROOT:-}" ]; then
   esac
   mkdir -p "$expedition_reports"
   expedition_report=$(mktemp -d "$expedition_reports/expedition-survival.XXXXXX")
+  if [ "$expedition_reports" != "$(pwd -P)/build/playtest-reports" ]; then
+    pwd -P > "$expedition_report/source-root"
+    ln -s "$expedition_report" "$(pwd -P)/build/playtest-reports/${expedition_report##*/}"
+  fi
 elif [ "$(uname -s)" = Darwin ] && [ "${MUSHROOM_EXPEDITION_CHECKPOINTS:-0}" != 1 ] &&
   [ -d "$expedition_qa_home/multiverse" ]; then
   # A background sampler may be unable to traverse a checkout in Documents.
@@ -115,6 +125,7 @@ export MUSHROOM_EXPEDITION_STATUS="$expedition_report/status"
 export MUSHROOM_EXPEDITION_SEED="${MUSHROOM_EXPEDITION_SEED:-1}"
 export MUSHROOM_EXPEDITION_SPAWN_RADIUS="${MUSHROOM_EXPEDITION_SPAWN_RADIUS:-0}"
 if [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ]; then
+  expedition_mode=assisted
   printf 'mode=assisted\nstage=assisted\n' > "$expedition_report/campaign-launch"
 else
   expedition_mode=fresh
@@ -140,7 +151,13 @@ while [ ! -f "$MUSHROOM_EXPEDITION_STATUS" ] && kill -0 "$expedition_client" 2>/
   sleep 1
 done
 expedition_controller=0
+expedition_chat=
 if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
+  if [ "$expedition_mode" != staged ] && [ "${MUSHROOM_EXPEDITION_CHAT_DEBUG:-1}" = 1 ]; then
+    "$expedition_node" tools/playtest-harness/src/expedition-chat-debug.mjs "$expedition_report" \
+      > "$expedition_report/chat-debug.log" 2>&1 &
+    expedition_chat=$!
+  fi
   if [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ] || [ "${MUSHROOM_EXPEDITION_LIVE:-0}" = 1 ] \
     || [ "${MUSHROOM_EXPEDITION_RECOVER_OWNER:-0}" = 1 ]; then
     MUSHROOM_EXPEDITION_CONTROLLER_OWNER="$expedition_owner" \
@@ -159,6 +176,10 @@ if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
 fi
 expedition_result=0
 wait "$expedition_client" || expedition_result=$?
+if [ -n "$expedition_chat" ]; then
+  kill "$expedition_chat" 2>/dev/null || true
+  wait "$expedition_chat" 2>/dev/null || true
+fi
 trap - INT TERM
 
 expedition_screens=mods/mushroom-the-yorkie/build/run/clientGameTest/screenshots

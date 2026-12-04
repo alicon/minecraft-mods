@@ -2,9 +2,24 @@ import { spawnSync } from 'node:child_process';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
+import { campaignCoach, writeCampaignCoachHandoff } from './expedition-coach.mjs';
 
 export async function expeditionPolicy(mode, coachingFile, narrate) {
-  if (mode === 'rules') return {};
+  if (mode === 'rules' || mode === 'fleet-hybrid') return {};
+  if (mode === 'hybrid') {
+    const report = dirname(coachingFile);
+    const coach = await campaignCoach(report, narrate);
+    const tactics = await expeditionPolicy('jev', coachingFile, narrate).catch(async error => {
+      if (!error.message.startsWith('Set OPENROUTER_API_KEY')) throw error;
+      await narrate('Decision', 'Jev is unavailable. Rules will choose tactics and the campaign coach can still change the goal.');
+      return {};
+    });
+    return {
+      ...tactics,
+      portalCoach: coach,
+      coachHandoff: evidence => writeCampaignCoachHandoff(report, evidence),
+    };
+  }
   if (mode !== 'jev') throw new Error(`Unknown expedition policy ${mode}`);
   const key = process.env.OPENROUTER_API_KEY || spawnSync('/usr/bin/security', [
     'find-generic-password', '-a', userInfo().username, '-s', 'mushroom-qa-openrouter', '-w',

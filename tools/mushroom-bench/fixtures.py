@@ -1,0 +1,187 @@
+"""Freeze closed Java saves and prepare independent restores."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import tarfile
+import tempfile
+from datetime import datetime, timezone
+
+
+K = 10
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as file:
+        pending = Path(file.name)
+        try:
+            json.dump(data, file, indent=2)
+            file.write('\n')
+            file.flush()
+            os.replace(pending, path)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def world_entries(world):
+    if not (world / 'level.dat').is_file() or not any((world / 'region').glob('*.mca')):
+        raise ValueError(f'Missing level.dat or region files in {world}')
+    for entry in sorted(world.rglob('*')):
+        mode = entry.lstat().st_mode
+        if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+            raise ValueError(f'Unexpected file type in world: {entry}')
+        if entry.name != 'session.lock':
+            yield entry
+
+
+def tar_digest(world):
+    class DigestWriter:
+        def __init__(self):
+            self.digest = hashlib.sha256()
+
+        def write(self, data):
+            self.digest.update(data)
+
+    writer = DigestWriter()
+    with tarfile.open(fileobj=writer, mode='w|', format=tarfile.PAX_FORMAT) as archive:
+        for path in world_entries(world):
+            info = tarfile.TarInfo(path.relative_to(world).as_posix())
+            if path.is_dir():
+                info.type = tarfile.DIRTYPE
+                archive.addfile(info)
+            else:
+                info.size = path.stat().st_size
+                with path.open('rb') as file:
+                    archive.addfile(info, file)
+    return writer.digest.hexdigest()
+
+
+def freeze_segment(root, segment, sources, provenance=None):
+    start = segment['start']
+    if start['kind'] != 'archive' or len(sources) != K:
+        raise ValueError(f'Freezing requires exactly {K} archived sources for {segment["id"]}')
+    target = root / segment['id']
+    if target.exists():
+        raise FileExistsError(f'Frozen segment already exists: {target}')
+    manifests = [(path, read_json(path)) for path in sources]
+    if len({int(data['seed']) for _, data in manifests}) != K:
+        raise ValueError('Sources must have distinct world seeds')
+    root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root, prefix='.freeze-') as temp:
+        pending = Path(temp) / segment['id']
+        fixture_ids = []
+        for source, data in manifests:
+            world = source.parent / 'world'
+            if world.is_symlink() or not data.get('campaign') or data.get('continuation'):
+                raise ValueError(f'Expected a closed campaign archive at {source}')
+            if data.get('origin', 'natural') != start['origin']:
+                raise ValueError(f'The source origin differs from the suite definition: {source}')
+            phase = data['campaign']['phase']
+            ids = {slot['id'] for slot in data['inventory']['slots'] if slot}
+            if segment['id'] == 'S2-iron':
+                valid = phase == 'iron' and {
+                    'minecraft:stone_pickaxe', 'minecraft:furnace',
+                } <= ids and 'minecraft:iron_pickaxe' not in ids
+            elif segment['id'] == 'S3-portal':
+                valid = phase == 'iron' and {
+                    'minecraft:iron_pickaxe', 'minecraft:water_bucket', 'minecraft:shield',
+                } <= ids
+            else:
+                valid = data['campaign']['stage'] == segment['stage']
+            if not valid:
+                raise ValueError(f'Unexpected inventory or campaign phase in {source}')
+            fixture_id = f'seed-{int(data["seed"])}'
+            fixture_ids.append(fixture_id)
+            fixture = pending / fixture_id
+            copied = fixture / 'world'
+            original_digest = tar_digest(world)
+            shutil.copytree(world, copied, ignore=shutil.ignore_patterns('session.lock'))
+            digest = tar_digest(copied)
+            if digest != original_digest:
+                raise ValueError(f'Source changed during freeze: {source}')
+            # The checkpoint records the original save phase. Retarget only
+            # the stage selector, which both the Java and JS restores check.
+            data['campaign']['stage'] = segment['stage']
+            data['source'] = 'world'
+            write_json(fixture / 'restore.json', data)
+            evidence = (provenance or {}).get(str(source.resolve()), {})
+            write_json(fixture / 'fixture.json', {
+                'seed': int(data['seed']),
+                'origin': start['origin'],
+                'source_report': evidence.get('source_report', str(source.resolve().parent.parent)),
+                'origin_report': evidence.get('origin_report'),
+                'source_manifest': str(source.resolve()),
+                'sha256_of_tar': digest,
+                'restore_sha256': sha256(fixture / 'restore.json'),
+                'created_at': now(),
+            })
+        write_json(pending / 'fixtures.json', fixture_ids)
+        pending.rename(target)
+    for path in [*target.rglob('*'), target]:
+        path.chmod(0o555 if path.is_dir() else 0o444)
+    return target
+
+
+def cases(root, segment, k):
+    start = segment['start']
+    kind = start['kind']
+    if kind == 'unavailable':
+        return []
+    if kind in ('fresh', 'staged'):
+        seeds = start['seeds']
+        if len(set(seeds)) != K or len(seeds) != K:
+            raise ValueError(f'{segment["id"]} needs exactly {K} distinct seeds')
+        return [(f'seed-{seed}', seed, None) for seed in seeds[:k]]
+    if kind != 'archive':
+        raise ValueError(f'Unknown start kind: {kind}')
+    index = root / start['fixture']
+    names = read_json(index)
+    if len(set(names)) != K or len(names) != K:
+        raise ValueError(f'{index} needs exactly {K} distinct fixture IDs')
+    fixtures = []
+    for name in names[:k]:
+        if Path(name).name != name or not name.startswith('seed-'):
+            raise ValueError(f'Invalid fixture ID {name}')
+        fixture = index.parent / name
+        data = read_json(fixture / 'fixture.json')
+        if data['origin'] != start['origin'] or name != f'seed-{data["seed"]}':
+            raise ValueError(f'Frozen fixture identity disagrees with the suite: {fixture}')
+        fixtures.append((name, data['seed'], fixture))
+    return fixtures
+
+
+def prepare_restore(fixture, report_root):
+    data = read_json(fixture / 'fixture.json')
+    world = fixture / 'world'
+    manifest = fixture / 'restore.json'
+    if tar_digest(world) != data['sha256_of_tar'] or sha256(manifest) != data['restore_sha256']:
+        raise ValueError(f'Frozen fixture failed its digest check: {fixture}')
+    source = report_root / 'fixture-world'
+    shutil.copytree(world, source, copy_function=shutil.copyfile)
+    if tar_digest(source) != data['sha256_of_tar']:
+        raise ValueError(f'Scratch fixture failed its digest check: {source}')
+    restore = read_json(manifest)
+    restore['source'] = str(source.resolve())
+    path = report_root / 'restore.json'
+    write_json(path, restore)
+    return path

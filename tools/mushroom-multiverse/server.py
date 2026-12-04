@@ -17,18 +17,22 @@ from access_origin import Access
 from audit import QA_HOME, ROOT, SOURCE, bug_counts, connect, decode, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
 from control import ControlError, enqueue, status as control_status
 from incident_queue import incident_queue
+from live_views import LiveCapture, RUN as LIVE_RUN, list_views
 from qa_reports import agent_credit, report_bug, report_fix
+from release_status import release_status
 from scenarios import assign_scenario, scenario_assignments, scenario_catalog
 from timeline_data import PLATFORMS, SAMPLE_TTL, timeline_window
 
 WEB = SOURCE/"web"
 TOKEN = ROOT/"lan-token"
 STATIC = {"": "index.html","app.js":"app.js","style.css":"style.css","swimlanes.js":"swimlanes.js",
-          "incident-queue.js":"incident-queue.js",
+          "incident-queue.js":"incident-queue.js", "live-views.js":"live-views.js",
           "favicon.png":"favicon.png",
           "media/treat-truce.jpg":"media/treat-truce.jpg",
           "media/last-walk-home.jpg":"media/last-walk-home.jpg",
           "media/tiny-barrel-roll.jpg":"media/tiny-barrel-roll.jpg"}
+
+LIVE_CAPTURE = LiveCapture()
 
 def overview(db):
     meta = dict(db.execute("SELECT key,value FROM metadata").fetchall())
@@ -166,6 +170,21 @@ class AuditHTTP(BaseHTTPRequestHandler):
         if not route.startswith("api/"):
             self.json({"error":"Route unavailable"},404)
             return
+        if route == "api/live-views":
+            self.json({"views": [view.summary() for view in list_views(QA_HOME)]})
+            return
+        if route.startswith("api/live-views/"):
+            run = route.removeprefix("api/live-views/").removesuffix("/frame")
+            view = next((view for view in list_views(QA_HOME) if view.run == run), None) if LIVE_RUN.fullmatch(run) else None
+            if not route.endswith("/frame") or view is None:
+                self.json({"error": "Live run unavailable."}, 404)
+                return
+            if pixels := LIVE_CAPTURE.frame(view):
+                self.response(200, "image/png", len(pixels))
+                self.wfile.write(pixels)
+            else:
+                self.json({"error": "Awaiting a fresh game frame."}, 503)
+            return
         if route == "api/control":
             self.json(control_status(QA_HOME, can_manage=self.server.cloudflare is not None))
             return
@@ -190,7 +209,8 @@ class AuditHTTP(BaseHTTPRequestHandler):
             except ControlError as error:
                 self.json({"error":str(error)}, error.code)
             else:
-                self.json(dict(result, can_manage=self.server.cloudflare is not None))
+                self.json(dict(result, can_manage=self.server.cloudflare is not None,
+                               **({'release_queue': release_status(QA_HOME)} if not job_id else {})))
             return
         if route == 'api/qa/scenario-browser':
             self.json(dict(qa_team.scenario_browser(QA_HOME, scenario_catalog()), can_manage=self.server.cloudflare is not None))

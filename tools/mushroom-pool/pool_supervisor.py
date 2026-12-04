@@ -16,6 +16,8 @@ import struct
 import subprocess
 import time
 
+import mac_side_trips
+
 QA_HOME = Path.home() / "Library/Application Support/MushroomQA"
 BEAST_DIR = QA_HOME / "dads-beast"
 MULTIVERSE_DIR = QA_HOME / "multiverse"
@@ -35,6 +37,7 @@ MILESTONE_RANKS = {
     "iron-home": 25,
     "iron-pickaxe": 28,
     "filled-bucket": 30,
+    "portal-casting": 32,
     "portal-site": 35,
     "nether": 40,
     "nether-returned": 50,
@@ -49,6 +52,14 @@ MILESTONE_RANKS = {
 
 
 FRONTIER_MIN_RANK = MILESTONE_RANKS["iron-pickaxe"]
+TERRAIN_STALL_LIMIT = 6
+
+def benchmark_slots(cfg, host):
+    value = (cfg.get("bench_slots") or {}).get(host, 0)
+    if type(value) is not int or value < 0:
+        raise ValueError(f"bench_slots.{host} must be a nonnegative integer")
+    return value
+
 
 def load_config():
     defaults = {
@@ -89,6 +100,8 @@ def save_ledger(ledger):
 
 def milestone_for_campaign(c):
     phase = str(c.get("phase") or "")
+    if c.get("portalCasting") and phase == "iron":
+        return "portal-casting"
     if phase == "iron" and c.get("hasWaterBucket") and c.get("earnedIronPickaxe"):
         return "filled-bucket"
     if phase == "iron" and c.get("earnedIronPickaxe") is True:
@@ -104,6 +117,7 @@ def checkpoint_milestone(manifest):
                 if isinstance(slot, dict)}
     return milestone_for_campaign({
         "phase": campaign.get("phase"),
+        "portalCasting": campaign.get("portalCasting"),
         "firstIronHome": bool(campaign.get("firstIronHome")),
         "earnedIronPickaxe": bool(campaign.get("earnedIronPickaxe")) or "minecraft:iron_pickaxe" in item_ids,
         "hasWaterBucket": bool(campaign.get("hasWaterBucket")) or "minecraft:water_bucket" in item_ids,
@@ -382,6 +396,9 @@ def inspect_and_reap_mac(cfg):
     external_active = sum(root.parent != pool_root or not re.fullmatch(
         r"mushroom-pool-[0-9a-f]{7,40}-client-\d+", root.name) for root in live_java_roots)
 
+    # Each benchmark worker has its own source directory per slot.
+    bench_active = sum(root.name.startswith("mushroom-bench-") for root in live_java_roots)
+
     # Scan Mac checkpoints
     cp_manifests = list((MAC_RUNTIME / "seed-checkpoints").glob("campaign-checkpoint-*/restore.json"))
     cp_manifests.extend(MAC_POOL_ROOT.glob("mushroom-pool-*-client-*/build/playtest-reports/expedition-survival.*/campaign-checkpoint-*/restore.json"))
@@ -404,9 +421,13 @@ def inspect_and_reap_mac(cfg):
                     "seed": str(j["seed"]),
                     "dog": str(j["dog"]),
                     "phase": str(c.get("phase") or ""),
+                    "portalCasting": bool(c.get("portalCasting")),
                     "firstIronHome": bool(c.get("firstIronHome")),
                     "earnedIronPickaxe": bool(c.get("earnedIronPickaxe")) or "minecraft:iron_pickaxe" in item_ids,
                     "hasWaterBucket": bool(c.get("hasWaterBucket")) or "minecraft:water_bucket" in item_ids,
+                    "retainedBucketKit": bool({"minecraft:water_bucket", "minecraft:bucket"} & item_ids)
+                    and bool({"minecraft:stone_pickaxe", "minecraft:iron_pickaxe", "minecraft:diamond_pickaxe",
+                              "minecraft:netherite_pickaxe"} & item_ids),
                     "gameTime": int(c.get("gameTime") or 0),
                     "mtime": int(cp.stat().st_mtime),
                 })
@@ -432,6 +453,7 @@ def inspect_and_reap_mac(cfg):
         "latest_revision": latest_rev,
         "active_count": active + external_active,
         "external_active_count": external_active,
+        "bench_active_count": bench_active,
         "starting_count": starting,
         "held_count": held,
         "pool_held_count": pool_held,
@@ -485,6 +507,13 @@ foreach ($task in (Get-ScheduledTask -TaskName 'MushroomQA-Pool-*' -ErrorAction 
     }}
 }}
 $liveScheduledPorts = @($scheduledPorts)
+$benchActive = 0
+$benchStarting = 0
+foreach ($task in (Get-ScheduledTask -TaskName 'MushroomQA-Bench-*' -ErrorAction SilentlyContinue)) {{
+    if ($task.State -notin @('Running', 'Queued') -or $task.TaskName -notmatch '^MushroomQA-Bench-(?<slot>[0-9]+)$') {{ continue }}
+    if ($listeners.Contains(28130 + [int]$Matches.slot)) {{ $benchActive += 1 }}
+    else {{ $benchStarting += 1 }}
+}}
 
 $retired = @()
 $completedPromotions = @()
@@ -505,7 +534,9 @@ function Get-CampRank($restorePath) {{
         $c = $j.campaign
         $ids = @($j.inventory.slots | ForEach-Object {{ $_.id }})
         $ms = [string]$c.phase
-        if ($ms -eq 'iron') {{
+        if ($ms -eq 'iron' -and $c.portalCasting) {{
+            $ms = 'portal-casting'
+        }} elseif ($ms -eq 'iron') {{
             if ([bool]$c.earnedIronPickaxe -or ($ids -contains 'minecraft:iron_pickaxe')) {{
                 $ms = if ([bool]$c.hasWaterBucket -or ($ids -contains 'minecraft:water_bucket')) {{ 'filled-bucket' }} else {{ 'iron-pickaxe' }}
             }} elseif ([bool]$c.firstIronHome) {{
@@ -513,7 +544,7 @@ function Get-CampRank($restorePath) {{
             }}
         }}
         $dog = if ($j.dog) {{ $j.dog }} else {{ $c.dog }}
-        return @{{ ms=$ms; rank=[int]$milestoneRanks.$ms; dog=[string]$dog }}
+        return @{{ ms=$ms; rank=[int]$milestoneRanks.$ms; dog=[string]$dog; seed=[string]$j.seed }}
     }} catch {{
         return @{{ ms=''; rank=0; dog='' }}
     }}
@@ -626,6 +657,9 @@ foreach ($item in Get-ChildItem $qa -Directory -Filter 'expedition-*-client-*') 
                 finished_at = $report.LastWriteTimeUtc
                 worker_id = $item.Name
                 dog = $promoInfo.dog
+                seed = $promoInfo.seed
+                gameplay_stalled = ((Test-Path (Join-Path $report.FullName 'restored-checkpoint.json')) -and
+                    (Test-Path (Join-Path $report.FullName 'gameplay-stall')))
                 milestone = $promoInfo.ms
                 failed_zones = $zones
                 advanced = $adv
@@ -699,9 +733,13 @@ foreach ($cp in $cpPaths) {{
                 seed = [string]$j.seed
                 dog = [string]$j.dog
                 phase = [string]$c.phase
+                portalCasting = [bool]$c.portalCasting
                 firstIronHome = [bool]$c.firstIronHome
                 earnedIronPickaxe = ([bool]$c.earnedIronPickaxe -or $itemIds -contains 'minecraft:iron_pickaxe')
                 hasWaterBucket = ([bool]$c.hasWaterBucket -or $itemIds -contains 'minecraft:water_bucket')
+                retainedBucketKit = ($itemIds -contains 'minecraft:water_bucket' -or $itemIds -contains 'minecraft:bucket') -and
+                    ($itemIds -contains 'minecraft:stone_pickaxe' -or $itemIds -contains 'minecraft:iron_pickaxe' -or
+                     $itemIds -contains 'minecraft:diamond_pickaxe' -or $itemIds -contains 'minecraft:netherite_pickaxe')
                 gameTime = [long]$c.gameTime
                 mtime = [int][double]::Parse((Get-Date $cp.LastWriteTimeUtc -UFormat %s))
             }}
@@ -734,6 +772,8 @@ foreach ($p in $usedPorts) {{ if ($p -ge $maxPort -and $p -lt 29500) {{ $maxPort
     next_port = $maxPort
     retired = $retired
     live_scheduled_ports = $liveScheduledPorts
+    bench_active_count = $benchActive
+    bench_starting_count = $benchStarting
     yieldable_campaigns = @($yieldableCampaigns | Sort-Object rank, worker)
     side_quest_yieldable = @($sideQuestYieldable | Sort-Object rank, worker)
     side_quests = @($sideQuests | Sort-Object port)
@@ -908,6 +948,18 @@ def shared_failed_zones(ledger, promo_key):
     return list(entry.get("failedZones") or [])
 
 
+def terrain_key(seed, milestone):
+    return f"{seed}:{milestone}" if re.fullmatch(r"-?\d+", str(seed)) else None
+
+
+def record_terrain_stall(ledger, seed, milestone, worker_id):
+    key = terrain_key(seed, milestone)
+    if key and worker_id:
+        workers = ledger.setdefault("terrain_stalls", {}).setdefault(key, [])
+        if worker_id not in workers and len(workers) < TERRAIN_STALL_LIMIT:
+            workers.append(worker_id)
+
+
 def harvest_mac_rewind_memory(ledger, latest_rev=""):
     for client in MAC_POOL_ROOT.glob("mushroom-pool-*-client-*"):
         m = re.match(r"^mushroom-pool-([0-9a-f]{7,40})-client-(\d+)$", client.name)
@@ -937,6 +989,11 @@ def harvest_mac_rewind_memory(ledger, latest_rev=""):
                             advanced = True
                             break
                     finished = not mac_runner_is_live(client)
+                    if finished and not advanced and any(
+                        path.with_name("restored-checkpoint.json").is_file()
+                        for path in (client / "build/playtest-reports").glob("expedition-survival.*/gameplay-stall")
+                    ):
+                        record_terrain_stall(ledger, man.get("seed"), ms, client.name)
                     if zones or (finished and not advanced):
                         record_checkpoint_memory(
                             ledger, f"{dog}:{ms}",
@@ -955,6 +1012,8 @@ def harvest_windows_rewind_memory(ledger, completed_promotions):
         zones = row.get("failed_zones") or []
         finished = bool(row.get("finished"))
         advanced = bool(row.get("advanced"))
+        if finished and not advanced and ms and row.get("gameplay_stalled"):
+            record_terrain_stall(ledger, row.get("seed"), ms, row.get("worker_id"))
         if dog and ms and (zones or (finished and not advanced)):
             record_checkpoint_memory(
                 ledger, f"{dog}:{ms}",
@@ -968,13 +1027,21 @@ def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
                                excluded_keys=(), tier="any", demote_after=4):
     promotions = ledger.setdefault("promotions_by_revision", {}).setdefault(revision, {})
     memory = ledger.get("checkpoint_memory") or {}
+    terrain_stalls = ledger.get("terrain_stalls") or {}
+    retired = {}
+    for key, workers in terrain_stalls.items():
+        if len(workers) >= TERRAIN_STALL_LIMIT:
+            seed, _, milestone = key.partition(":")
+            retired[seed] = max(retired.get(seed, 0), MILESTONE_RANKS.get(milestone, 0))
+    dispatched = ledger.setdefault("terrain_dispatches", {})
     scored = []
     best_by_dog_ms = {}
     max_rank_by_dog = {}
     for cp in checkpoints:
         ms = milestone_for_campaign(cp)
         rank = MILESTONE_RANKS.get(ms, 0)
-        if rank <= 0:
+        # A milestone can remain recorded after this save lost its bucket or pick.
+        if rank <= 0 or (ms == "filled-bucket" and cp.get("retainedBucketKit") is False):
             continue
         max_rank_by_dog[cp["dog"]] = max(max_rank_by_dog.get(cp["dog"], 0), rank)
         key = (cp["dog"], ms)
@@ -987,7 +1054,7 @@ def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
     eligible_max_rank_by_dog = {}
     for cp in best_by_dog_ms.values():
         promo_key = f"{cp['dog']}:{cp['milestone']}"
-        if promo_key in excluded_keys:
+        if promo_key in excluded_keys or cp["rank"] <= retired.get(str(cp.get("seed")), 0):
             continue
         count = int(promotions.get(promo_key, 0))
         replay_limit = min(max_promos, 2) if cp["milestone"] in {"iron-home", "filled-bucket"} else max_promos
@@ -1001,7 +1068,8 @@ def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
         if tier == "mid" and not (10 <= rank < FRONTIER_MIN_RANK):
             continue
         promo_key = f"{cp['dog']}:{cp['milestone']}"
-        if promo_key in excluded_keys:
+        key = terrain_key(cp.get("seed"), cp["milestone"])
+        if promo_key in excluded_keys or rank <= retired.get(str(cp.get("seed")), 0):
             continue
         count = int(promotions.get(promo_key, 0))
         replay_limit = min(max_promos, 2) if cp["milestone"] in {"iron-home", "filled-bucket"} else max_promos
@@ -1013,15 +1081,18 @@ def select_frontier_checkpoint(checkpoints, ledger, max_promos, revision, *,
         if max_rank_by_dog.get(cp["dog"], 0) > rank:
             stalled = 0
         effective_rank = max(1, rank - (12 * (stalled // demote_after) if demote_after > 0 else 0))
-        score = (effective_rank, -count, cp["mtime"])
-        scored.append((score, promo_key, count, cp))
+        offset = max(count, dispatched.get(key, 0))
+        score = (effective_rank, -offset, cp["mtime"])
+        scored.append((score, promo_key, count, key, offset, cp))
 
     if not scored:
         return None, 0
     scored.sort(key=lambda item: item[0], reverse=True)
-    _, promo_key, count, chosen = scored[0]
+    _, promo_key, count, key, offset, chosen = scored[0]
     promotions[promo_key] = count + 1
-    return chosen, count
+    if key:
+        dispatched[key] = offset + 1
+    return chosen, offset
 
 
 def make_seed(tag):
@@ -1030,8 +1101,17 @@ def make_seed(tag):
     return val if val != 0 else 1
 
 
+def mac_promotion_tiers(replays, frontier, replay_target, frontier_target):
+    # Restored early-game runs can already occupy the replay budget. Let the
+    # next available Mac slot advance a verified frontier while those drain.
+    if frontier < min(replay_target, frontier_target):
+        return ("frontier", "any") if replays < replay_target else ("frontier",)
+    return ("mid", "any") if replays < replay_target else ()
+
+
 def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
-                         *, shared_zones=(), feeding_snapshot=None, managed_feeding=False, side_quests=None):
+                         *, shared_zones=(), feeding_snapshot=None, managed_feeding=False, side_quests=None,
+                         fleet_snapshot=None, fleet_default=False):
     LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     mode_tag = f"ratchet-{promoted_cp['milestone']}" if promoted_cp else "fresh"
     archive = f"expedition-{revision}.zip"
@@ -1053,6 +1133,17 @@ def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt
         ]
     if side_quests:
         mode_tag = "side-quest"
+    if fleet_snapshot:
+        if not fleet_default:
+            mode_tag = "fleet-canary"
+        archive = f"native-canaries\\expedition-{revision}-{fleet_snapshot}.zip"
+        launcher = "$p = Join-Path $work 'tools\\mushroom-pool\\run-native-qa.ps1'"
+        snapshot_checks = [
+            f"if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '{fleet_snapshot}') {{",
+            "    throw 'Windows fleet snapshot failed verification'",
+            "}",
+            "if (Test-Path -LiteralPath $work) { throw 'The fleet trial requires a new disposable checkout' }",
+        ]
     log_path = LOG_DIR / f"win-{port}-{policy}-{mode_tag}-{revision}.log"
 
     prep_lines = [
@@ -1082,7 +1173,7 @@ def spawn_windows_client(revision, policy, port, seed, promoted_cp=None, attempt
         src_dir_escaped = promoted_cp["dir"].replace("'", "''")
         cp_name_escaped = promoted_cp["name"].replace("'", "''")
         seed_val = promoted_cp["seed"]
-        rewind_start = int(attempt_offset) * 2
+        rewind_start = int(attempt_offset) * 3
         prep_lines.extend([
             f"$srcCp = '{src_dir_escaped}'",
             f"$dstCp = Join-Path $work 'build\\playtest-reports\\promoted-seed\\{cp_name_escaped}'",
@@ -1172,6 +1263,13 @@ Write-Output "$taskName submitted. Windows log is in $job\\worker.log"
         )
     with proc.stdin:
         proc.stdin.write(base64.b64encode(registration.encode("utf-8")) + b"\n")
+    if fleet_snapshot:
+        broker_log = LOG_DIR / f"win-{port}-fleet-adviser-{revision}.log"
+        with broker_log.open("ab") as out:
+            subprocess.Popen([
+                str(MAC_RUNTIME / "bin/node"), str(fleet_broker_path()),
+                f"expedition-{revision}-client-{port}", "--wait-for-run",
+            ], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
     return {
         "host": "windows",
         "port": port,
@@ -1183,11 +1281,44 @@ Write-Output "$taskName submitted. Windows log is in $job\\worker.log"
         "source_checkpoint": promoted_cp["dir"] if promoted_cp else None,
         "log": str(log_path),
         "task": task,
-        **({"snapshot_sha256": feeding_snapshot} if feeding_snapshot else {}),
+        **({"snapshot_sha256": feeding_snapshot or fleet_snapshot} if feeding_snapshot or fleet_snapshot else {}),
     }
 
 
-def launch_priority_checkpoint(request, latest_revision, checkpoints, ledger, port, *, host):
+def fleet_campaign_defaults(settings, mac_revision, windows_revision):
+    rollout = settings.get("fleet_campaign_rollout")
+    if not isinstance(rollout, dict):
+        return {}, {}
+    mac = rollout.get("mac")
+    mac_pin = mac.get("revision") if isinstance(mac, dict) else None
+    mac_enabled = (isinstance(mac, dict) and mac.get("enabled") is True
+                   and isinstance(mac_pin, str) and re.fullmatch(r"[a-f0-9]{7,12}", mac_pin)
+                   and (mac_pin == mac_revision or (MAC_RUNTIME / f"expedition-{mac_pin}.zip").is_file()))
+    windows = rollout.get("windows")
+    revision = windows.get("revision") if isinstance(windows, dict) else None
+    digest = windows.get("sha256") if isinstance(windows, dict) else None
+    windows_enabled = (
+        isinstance(windows, dict) and windows.get("enabled") is True
+        and isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{40}", revision)
+        and isinstance(windows_revision, str) and re.fullmatch(r"[a-f0-9]{7,40}", windows_revision)
+        and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest) and fleet_broker_path().is_file()
+    )
+    return ({"revision": mac_pin} if mac_enabled else {},
+            {"revision": revision, "sha256": digest} if windows_enabled else {})
+
+
+def spawn_pool_campaign(host, revision, port, seed, rollout=None, **options):
+    if host == "mac":
+        if rollout:
+            return spawn_mac_client(rollout["revision"], "fleet-hybrid", port, seed, **options)
+        return spawn_mac_client(revision, "rules", port, seed, **options)
+    if rollout:
+        return spawn_windows_client(rollout["revision"], "fleet-hybrid", port, seed,
+                                    fleet_snapshot=rollout["sha256"], fleet_default=True, **options)
+    return spawn_windows_client(revision, "rules", port, seed, **options)
+
+
+def launch_priority_checkpoint(request, latest_revision, checkpoints, ledger, port, *, host, rollout=None):
     if not request or request["revision"] != latest_revision:
         return None
     name = request["name"]
@@ -1199,14 +1330,146 @@ def launch_priority_checkpoint(request, latest_revision, checkpoints, ledger, po
     if key in dispatched:
         return None
     selected = {**checkpoint, "milestone": milestone_for_campaign(checkpoint)}
-    spawn = spawn_windows_client if host == "windows" else spawn_mac_client
-    launch = spawn(latest_revision, "rules", port, selected["seed"], promoted_cp=selected)
+    launch = spawn_pool_campaign(host, latest_revision, port, selected["seed"], rollout, promoted_cp=selected)
     dispatched[key] = port
     save_ledger(ledger)
     return {**launch, "milestone": selected["milestone"]}
 
 
-def launch_priority_windows_seed(request, latest_revision, ledger, port):
+def launch_campaign_comparison(request, ledger, port):
+    if isinstance(request, list):
+        for case in request:
+            if not isinstance(case, dict):
+                continue
+            launch = launch_campaign_comparison(case, ledger, port)
+            if launch:
+                return launch
+        return None
+    if not isinstance(request, dict):
+        return None
+    revision, name = request.get("revision"), request.get("checkpoint")
+    policies = request.get("policies", ["hybrid", "rules", "jev"])
+    if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{7,12}", revision):
+        return None
+    if not isinstance(policies, list) or not policies or any(
+            policy not in ("fleet-hybrid", "hybrid", "rules", "jev") for policy in policies):
+        return None
+    root = MAC_RUNTIME / "campaign-comparisons" / revision
+    archive = root / f"expedition-{revision}.zip"
+    if not archive.is_file():
+        return None
+    selected = None
+    if name is None:
+        seed = str(request.get("seed", ""))
+        start = f"fresh-{seed}"
+    else:
+        if not isinstance(name, str) or not re.fullmatch(r"campaign-checkpoint-\d+-\d+", name):
+            return None
+        source = root / name
+        if not (source / "world/level.dat").is_file():
+            return None
+        try:
+            checkpoint = json.loads((source / "restore.json").read_text(encoding="utf-8"))
+            campaign = checkpoint["campaign"]
+            milestone = checkpoint_milestone(checkpoint)
+            recovery_position = campaign.get("recoveryDestination")
+            archived_recovery = (
+                request.get("resume_recovery") is True and isinstance(recovery_position, list)
+                and len(recovery_position) == 3 and all(type(axis) is int for axis in recovery_position)
+            )
+            if (campaign.get("stage") != "expedition" or not milestone
+                    or (milestone != "filled-bucket" and not archived_recovery)):
+                return None
+        except (OSError, TypeError, ValueError, KeyError, AttributeError):
+            return None
+        seed = str(checkpoint.get("seed", ""))
+        selected = {**campaign, "seed": seed, "dir": str(source), "name": name, "milestone": milestone}
+        start = name
+    if not re.fullmatch(r"-?[0-9]{1,19}", seed) or not -(2**63) <= int(seed) < 2**63:
+        return None
+    key = f"{revision}:{start}"
+    launched = ledger.setdefault("mac_campaign_comparisons", {}).setdefault(key, {})
+    for prior in launched.values():
+        path = MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{prior}"
+        listening = is_local_port_listening(prior)
+        if not listening and not mac_runner_is_live(path):
+            continue
+        if request.get("allow_overlap") is True and listening:
+            reports = (path / "build/playtest-reports").glob("expedition-survival.*/status")
+            with suppress(OSError):
+                latest = max(reports, key=lambda marker: marker.stat().st_mtime_ns, default=None)
+                if latest and latest.read_text(encoding="utf-8").strip() == "ready":
+                    continue
+        return None
+    policy = None
+    for mode in policies:
+        prior = launched.get(mode)
+        if prior is None:
+            policy = mode
+            break
+        work = MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{prior}"
+        reports = list((work / "build/playtest-reports").glob("expedition-survival.*"))
+        if len(reports) != 1 or (reports[0] / "restored-checkpoint.json").is_file():
+            continue
+        log = reports[0] / "playtest.log"
+        actions = reports[0] / "actions.jsonl"
+        if actions.is_file() and actions.stat().st_size > 0:
+            continue
+        with suppress(OSError):
+            if "The native game test exited with code" in log.read_text(encoding="utf-8"):
+                # Reuse the warmed, closed worker once after a setup-only failure.
+                policy, port = mode, prior
+                break
+    if policy is None:
+        return None
+    try:
+        run = spawn_mac_client(revision, policy, port, seed, promoted_cp=selected, comparison_archive=archive)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Mac comparison {key} could not start {policy}: {error}", flush=True)
+        return None
+    launched[policy] = port
+    save_ledger(ledger)
+    return {**run, "milestone": selected["milestone"] if selected else "starter", "comparison": key}
+
+
+def fleet_broker_path():
+    return Path(__file__).parent / "fleet-adviser/tools/mushroom-pool/advise-windows-campaign.mjs" if (
+        Path(__file__).parent / "fleet-adviser").is_dir() else Path(__file__).with_name("advise-windows-campaign.mjs")
+
+
+def launch_windows_fleet_canary(request, ledger, port, checkpoints=()):
+    if not isinstance(request, dict):
+        return None
+    revision, digest, seed = request.get("revision"), request.get("sha256"), str(request.get("seed", ""))
+    if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{40}", revision):
+        return None
+    if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+        return None
+    if not re.fullmatch(r"-?[0-9]{1,19}", seed) or not -(2**63) <= int(seed) < 2**63:
+        return None
+    checkpoint = request.get("checkpoint")
+    promoted = None
+    if checkpoint is not None:
+        if not isinstance(checkpoint, str) or not re.fullmatch(r"campaign-checkpoint-\d+-\d+", checkpoint):
+            return None
+        candidates = [cp for cp in checkpoints if cp.get("name") == checkpoint and str(cp.get("seed")) == seed
+                      and cp.get("dog") == request.get("dog") and cp.get("retainedBucketKit") is True
+                      and milestone_for_campaign(cp) == "filled-bucket"]
+        if not candidates:
+            return None
+        promoted = {**max(candidates, key=lambda cp: cp.get("mtime", 0)), "milestone": "filled-bucket"}
+    dispatched = ledger.setdefault("windows_fleet_canaries", {})
+    key = f"{revision}:{digest}:{seed}" + (f":{checkpoint}" if checkpoint else "")
+    if key in dispatched or not fleet_broker_path().is_file():
+        return None
+    options = {"promoted_cp": promoted} if promoted else {}
+    result = spawn_windows_client(revision, "fleet-hybrid", port, seed, fleet_snapshot=digest, **options)
+    dispatched[key] = port
+    save_ledger(ledger)
+    return result
+
+
+def launch_priority_windows_seed(request, latest_revision, ledger, port, rollout=None):
     if not isinstance(request, dict) or request.get("revision") != latest_revision:
         return None
     seed_text = str(request.get("seed", ""))
@@ -1217,7 +1480,7 @@ def launch_priority_windows_seed(request, latest_revision, ledger, port):
     dispatched = ledger.setdefault("priority_windows_seeds", {})
     if key in dispatched:
         return None
-    launch = spawn_windows_client(latest_revision, "rules", port, seed)
+    launch = spawn_pool_campaign("windows", latest_revision, port, seed, rollout)
     dispatched[key] = port
     save_ledger(ledger)
     return launch
@@ -1414,6 +1677,34 @@ if ($progress.revision -and $progress.revision -ne '{plan["revision"]}') {{
         return
 
 
+def drain_windows_side_quest_for_benchmark(workers, side_target):
+    draining = sum(bool(worker.get("draining")) for worker in workers)
+    if len(workers) - draining <= side_target or draining:
+        return
+    candidates = [worker for worker in workers if worker.get("playing") and worker.get("progress")]
+    if not candidates:
+        return
+    # The worker owns its save and report. Request the same graceful stop
+    # used by side quest revision rotation, without stopping its active trial.
+    worker = max(candidates, key=lambda item: item["progress"].get("elapsed_seconds") or 0)
+    port = int(worker["port"])
+    script = rf"""
+$ErrorActionPreference = 'Stop'
+$qa = Join-Path $env:USERPROFILE 'MushroomQA'
+$task = Get-ScheduledTask -TaskName 'MushroomQA-Pool-{port}' -ErrorAction SilentlyContinue
+$job = Join-Path $qa 'pool-jobs\MushroomQA-Pool-{port}'
+if ($task.State -ne 'Running' -or
+    !(Select-String -LiteralPath (Join-Path $job 'worker.ps1') -SimpleMatch 'mode=side-quest' -Quiet)) {{ exit 0 }}
+$marker = Join-Path $job 'stop-side-quests'
+if (!(Test-Path -LiteralPath $marker)) {{
+    [IO.File]::WriteAllText($marker, 'Finish the current disposable quest to release the reserved benchmark slot.')
+}}
+"""
+    with suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(["/usr/bin/python3", str(BEAST_DIR / "windows-qa-ssh.py")], input=script, text=True,
+                       capture_output=True, check=True, timeout=20)
+
+
 def reserve_windows_side_quest_vacancy(plan, ledger, win, excess):
     pending = ledger.setdefault("windows_side_quest_yield", {})
     live_ports = win.get("live_scheduled_ports") or []
@@ -1474,13 +1765,16 @@ def reserve_windows_feeding_slot(request, ledger, candidates):
 
 
 def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_offset=0,
-                     *, shared_zones=()):
+                     *, shared_zones=(), comparison_archive=None, side_trip=None):
     LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     mode_tag = f"ratchet-{promoted_cp['milestone']}" if promoted_cp else "fresh"
+    if side_trip:
+        mode_tag = "side-quest"
     log_path = LOG_DIR / f"mac-{port}-{policy}-{mode_tag}-{revision}.log"
 
     work = (MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{port}").resolve()
-    zip_path = MAC_RUNTIME / f"expedition-{revision}.zip"
+    archive_prefix = "side-trip-expedition" if side_trip else "expedition"
+    zip_path = comparison_archive or MAC_RUNTIME / f"{archive_prefix}-{revision}.zip"
     jar_candidates = sorted(MAC_RUNTIME.glob("mc-agent-mcp-*.jar"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not jar_candidates:
         raise FileNotFoundError(f"Missing mc-agent-mcp jar in {MAC_RUNTIME}")
@@ -1490,7 +1784,15 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
         pending = MAC_POOL_ROOT / f"mushroom-pool-{revision}-client-{port}.pending"
         shutil.rmtree(pending, ignore_errors=True)
         pending.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["/usr/bin/unzip", "-q", str(zip_path), "-d", str(pending)], check=True, timeout=25)
+        try:
+            subprocess.run(["/usr/bin/unzip", "-q", str(zip_path), "-d", str(pending)], check=True, timeout=25)
+        except (OSError, subprocess.SubprocessError):
+            # The subprocess has ended. Preserve its partial output outside
+            # the pool's active checkout names so it releases the slot now.
+            failed = pending.with_name(f"failed-unpack-{pending.stem}-{time.time_ns()}")
+            with suppress(OSError):
+                pending.rename(failed)
+            raise
         for rel in ("gradlew", "scripts/run-mushroom-java-survival.sh"):
             target = pending / rel
             if target.is_file():
@@ -1518,6 +1820,13 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
         "MUSHROOM_EXPEDITION_RATCHET_FALLBACK": "1",
     }
 
+    if comparison_archive:
+        env.update(MUSHROOM_EXPEDITION_REPORT_ROOT=str(QA_HOME / "mac-java-reports"),
+                   MUSHROOM_EXPEDITION_CLIENT_FPS="45",
+                   MUSHROOM_EXPEDITION_MAX_RESTORES="1",
+                   MUSHROOM_EXPEDITION_RATCHET_FALLBACK="0")
+        (work / "stop-after-attempt").write_text("One exact campaign comparison attempt\n", encoding="utf-8")
+
     background_jar = MAC_RUNTIME / "mushroom-background.jar"
     if background_jar.is_file():
         env["JAVA_TOOL_OPTIONS"] = ('--add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED '
@@ -1525,7 +1834,9 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
 
     if promoted_cp:
         src_cp = Path(promoted_cp["dir"]).resolve()
-        dst_cp = (work / "build/playtest-reports/promoted-seed" / promoted_cp["name"])
+        report_root = (QA_HOME / "mac-java-reports" / f"comparison-{revision}-{port}"
+                       if comparison_archive else work / "build/playtest-reports/promoted-seed")
+        dst_cp = report_root / promoted_cp["name"]
         shutil.rmtree(dst_cp, ignore_errors=True)
         dst_cp.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(src_cp, dst_cp, ignore=shutil.ignore_patterns("session.lock"))
@@ -1543,7 +1854,7 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
                 old_mem = json.loads(mem_path.read_text(encoding="utf-8"))
                 if isinstance(old_mem.get("failedZones"), list):
                     failed_zones = dedupe_zones(failed_zones, old_mem["failedZones"])
-        rewind_start = int(attempt_offset) * 2
+        rewind_start = int(attempt_offset) * 3
         mem_path.write_text(
             json.dumps({"attempts": rewind_start, "failedZones": failed_zones}, separators=(",", ":")),
             encoding="utf-8",
@@ -1556,6 +1867,11 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
         seed_val = str(seed)
 
     env["MUSHROOM_EXPEDITION_SEED"] = seed_val
+    if side_trip:
+        env.update(MUSHROOM_EXPEDITION_STAGE=side_trip["stage"],
+                   MUSHROOM_EXPEDITION_CHECKPOINTS="0", MUSHROOM_EXPEDITION_TIMING="1",
+                   MUSHROOM_EXPEDITION_SIDE_TRIP="1", MUSHROOM_EXPEDITION_SIDE_TRIP_ORIGIN=side_trip["origin"],
+                   MUSHROOM_EXPEDITION_CLIENT_STARTUP_LOCK=str(MAC_RUNTIME / "side-trip-startup.lock"))
 
     with log_path.open("ab") as out:
         proc = subprocess.Popen(
@@ -1577,6 +1893,7 @@ def spawn_mac_client(revision, policy, port, seed, promoted_cp=None, attempt_off
         "attempt_offset": attempt_offset if promoted_cp else 0,
         "seed": seed_val,
         "revision": revision,
+        **({"scenario": side_trip} if side_trip else {}),
         "source_checkpoint": promoted_cp["dir"] if promoted_cp else None,
         "log": str(log_path),
     }
@@ -1650,12 +1967,14 @@ def main():
         # 1. Windows worker pool ramp & frontier ratcheting
         win_target = int(cfg.get("windows_target_active", 7))
         win_ratchet_target = int(cfg.get("ratchet_slots", 5))
+        win_bench_reserved = benchmark_slots(cfg, "windows")
         win_max_starting = int(cfg.get("windows_max_starting", 2))
         win_max_per_tick = int(cfg.get("windows_max_launches_per_tick", 2))
         win_min_free = float(cfg.get("windows_min_free_gib", 6.5))
         win_min_commit = float(cfg.get("windows_min_commit_headroom_gib", 3.2))
 
         side_plan = windows_side_quest_plan(cfg, win_target)
+        win_target = max(0, win_target - win_bench_reserved)
         win_in_flight = win.get("active_count", 0) + win.get("starting_count", 0)
         if side_plan:
             win_in_flight += win.get("pool_held_count", 0)
@@ -1663,6 +1982,10 @@ def main():
         win_frontier_live = int(win.get("frontier_live", 0))
         win_frontier_target = int(cfg.get("frontier_slots", max(1, win_ratchet_target - 2)))
         win_rev = win.get("latest_revision") or ""
+        mac_rev = mac.get("latest_revision") or ""
+        mac_fleet, windows_fleet = fleet_campaign_defaults(cfg, mac_rev, win_rev)
+        mac_rev = mac_fleet.get("revision", mac_rev)
+        win_rev = windows_fleet.get("revision", win_rev)
         managed = managed_feeding_request() if not dispatch_paused else None
         side_quests = win.get("side_quests") or []
         side_live = len(side_quests)
@@ -1671,11 +1994,24 @@ def main():
         side_warmups = sum(not run["playing"] and bool((run.get("progress") or {}).get("passed"))
                            for run in side_quests)
         win_admission_starting = win.get("starting_count", 0) - side_warmups
-        side_target = side_plan["slots"] if side_plan else 0
+        windows_bench_idle = max(0, win_bench_reserved - win.get("bench_active_count", 0))
+        windows_memory_slots = int(min(win.get("free_gib", 0) - win_min_free,
+                                       win.get("commit_headroom_gib", 0) - win_min_commit) // 2.2)
+        side_target = min(win_target, side_plan["slots"]) if side_plan else 0
+        if windows_bench_idle > windows_memory_slots and windows_bench_idle:
+            # Free one slot at a time and preserve an ordinary lane when
+            # benchmark demand and ordinary Windows work share scarce memory.
+            side_target = min(side_target, max(1 if win_target else 0, side_live - 1))
         main_live = win_in_flight - side_live
         main_target = win_target - side_target
+        # Keep a fresh independent expedition when there are multiple campaign slots.
+        if main_target > 1:
+            win_ratchet_target = min(win_ratchet_target, main_target - 1)
         if side_plan and not dispatch_paused and "inspection_error" not in win:
-            advance_windows_side_quest_rotation(side_plan, side_quests)
+            if win_bench_reserved and side_live > side_target:
+                drain_windows_side_quest_for_benchmark(side_quests, side_target)
+            else:
+                advance_windows_side_quest_rotation(side_plan, side_quests)
             reserve_windows_side_quest_vacancy(side_plan, ledger, win, main_live - main_target)
         if managed and win_in_flight >= win_target:
             reservation = reserve_windows_feeding_slot(managed, ledger, win.get("yieldable_campaigns") or [])
@@ -1691,8 +2027,7 @@ def main():
             and win_in_flight < win_target
         ):
             slots = min(win_max_per_tick, win_target - win_in_flight, win_max_starting - win_admission_starting)
-            mem_slots = max(0, int(min(win["free_gib"] - win_min_free,
-                                       win["commit_headroom_gib"] - win_min_commit) // 2.2))
+            mem_slots = max(0, windows_memory_slots - windows_bench_idle)
             slots = min(slots, mem_slots)
             next_port = int(win["next_port"])
             if slots and not (BEAST_DIR / 'paused').exists():
@@ -1714,9 +2049,14 @@ def main():
                         feeding_snapshot=digest, managed_feeding=True, side_quests=side_plan,
                     ))
                 slots = min(slots, len(launched) + max(0, main_target - main_live))
+            if len(launched) < slots:
+                fleet = launch_windows_fleet_canary(cfg.get("windows_fleet_canary"), ledger,
+                                                     next_port + len(launched), win_checkpoints)
+                if fleet:
+                    launched.append(fleet)
             priority = launch_priority_checkpoint(
                 cfg.get("windows_priority_checkpoint_once"), win_rev, win_checkpoints, ledger,
-                next_port + len(launched), host="windows",
+                next_port + len(launched), host="windows", rollout=windows_fleet,
             ) if len(launched) < slots else None
             if priority:
                 launched.append(priority)
@@ -1726,7 +2066,7 @@ def main():
 
             if len(launched) < slots:
                 selected_seed = launch_priority_windows_seed(
-                    cfg.get("windows_priority_seed_once"), win_rev, ledger, next_port + len(launched),
+                    cfg.get("windows_priority_seed_once"), win_rev, ledger, next_port + len(launched), windows_fleet,
                 )
                 if selected_seed:
                     launched.append(selected_seed)
@@ -1755,8 +2095,8 @@ def main():
                 if promoted_cp:
                     promo_key = f"{promoted_cp['dog']}:{promoted_cp['milestone']}"
                     launched.append(
-                        spawn_windows_client(
-                            win_rev, "rules", port, promoted_cp["seed"],
+                        spawn_pool_campaign(
+                            "windows", win_rev, port, promoted_cp["seed"], windows_fleet,
                             promoted_cp=promoted_cp, attempt_offset=attempt_offset,
                             shared_zones=shared_failed_zones(ledger, promo_key),
                         )
@@ -1764,7 +2104,7 @@ def main():
                 else:
                     ledger["fresh_counter"] = int(ledger.get("fresh_counter", 0)) + 1
                     seed = make_seed(f"win-{win_rev}-{port}-{time.time_ns()}")
-                    launched.append(spawn_windows_client(win_rev, "rules", port, seed))
+                    launched.append(spawn_pool_campaign("windows", win_rev, port, seed, windows_fleet))
 
         # 2. Mac worker pool ramp & frontier ratcheting
         mac_target = cfg.get("mac_target_active", 2)
@@ -1781,21 +2121,34 @@ def main():
         mac_ratchet_live = int(mac.get("ratchet_live", 0))
         mac_frontier_live = int(mac.get("frontier_live", 0))
         mac_frontier_target = int(cfg.get("mac_frontier_slots", max(1, mac_ratchet_target - 1)))
-        mac_rev = mac.get("latest_revision") or ""
-
         mac_memory_slots = 0
         if not dispatch_paused and mac_rev and mac["memory_pressure"] <= 1:
             # A starting JVM has not yet claimed its full memory allowance.
             mac_memory_slots = max(0, int((mac["avail_gib"] - mac_min_avail) // 2.5) - mac_starting)
-        slots = min(mac_max_per_tick, mac_max_starting - mac_starting, mac_memory_slots)
+        # An active benchmark JVM is already reflected in observed memory
+        # and in-flight workers. Reserve additional capacity for unstarted slots.
+        mac_bench_reserved = benchmark_slots(cfg, "mac")
+        mac_bench_idle = max(0, mac_bench_reserved - mac.get("bench_active_count", 0))
+        slots = min(mac_max_per_tick, mac_max_starting - mac_starting,
+                    max(0, mac_memory_slots - mac_bench_idle))
         if mac_target is not None:
-            slots = min(slots, mac_target - mac_in_flight)
+            slots = min(slots, mac_target - mac_in_flight - mac_bench_idle)
+        mac_trip_revision = None
+        try:
+            mac_side_trips.reconcile(MAC_RUNTIME, MAC_POOL_ROOT, ledger)
+            if slots > 0:
+                mac_trip_revision = mac_side_trips.plan(cfg, MAC_RUNTIME)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"Mac side quest queue unavailable: {error}", flush=True)
         if slots > 0:
             next_port = int(mac["next_port"])
 
-            priority = launch_priority_checkpoint(
-                cfg.get("mac_priority_checkpoint_once"), mac_rev, mac_checkpoints, ledger, next_port, host="mac",
-            )
+            priority = launch_campaign_comparison(cfg.get("mac_campaign_comparison"), ledger, next_port)
+            if not priority:
+                priority = launch_priority_checkpoint(
+                    cfg.get("mac_priority_checkpoint_once"), mac_rev, mac_checkpoints, ledger, next_port,
+                    host="mac", rollout=mac_fleet,
+                )
             if priority:
                 launched.append(priority)
                 mac_ratchet_live += 1
@@ -1804,30 +2157,41 @@ def main():
 
             for idx in range(int(bool(priority)), slots):
                 port = next_port + idx
-                want_ratchet = (mac_ratchet_live < mac_ratchet_target) and bool(mac_checkpoints)
+                if mac_trip_revision and not ledger.get("mac_side_trip") and not ledger.get("mac_trip_turn_served"):
+                    trip = None
+                    try:
+                        trip = mac_side_trips.claim(MAC_RUNTIME, mac_trip_revision)
+                        worker = spawn_mac_client(mac_trip_revision, "rules", port, trip["seed"], side_trip=trip)
+                    except (OSError, ValueError, subprocess.SubprocessError) as error:
+                        if trip:
+                            with suppress(OSError, ValueError, subprocess.SubprocessError):
+                                mac_side_trips.transact(MAC_RUNTIME, mac_trip_revision, "finish", trip["token"], "unknown", 0, 0)
+                        print(f"Mac side quest could not start: {error}", flush=True)
+                        mac_trip_revision = None
+                    else:
+                        launched.append(worker)
+                        ledger["mac_side_trip"] = {**worker, "token": trip["token"]}
+                        ledger["mac_trip_turn_served"] = True
+                        continue
                 promoted_cp = None
                 attempt_offset = 0
-                if want_ratchet:
-                    preferred_tier = "frontier" if mac_frontier_live < mac_frontier_target else "mid"
+                for tier in mac_promotion_tiers(mac_ratchet_live, mac_frontier_live,
+                                                mac_ratchet_target, mac_frontier_target):
                     promoted_cp, attempt_offset = select_frontier_checkpoint(
                         mac_checkpoints, ledger, max_promos, mac_rev,
-                        excluded_keys=excluded_promotions, tier=preferred_tier,
+                        excluded_keys=excluded_promotions, tier=tier,
                     )
-                    if not promoted_cp:
-                        promoted_cp, attempt_offset = select_frontier_checkpoint(
-                            mac_checkpoints, ledger, max_promos, mac_rev,
-                            excluded_keys=excluded_promotions, tier="any",
-                        )
                     if promoted_cp:
                         mac_ratchet_live += 1
                         if MILESTONE_RANKS.get(promoted_cp.get("milestone", ""), 0) >= FRONTIER_MIN_RANK:
                             mac_frontier_live += 1
+                        break
 
                 if promoted_cp:
                     promo_key = f"{promoted_cp['dog']}:{promoted_cp['milestone']}"
                     launched.append(
-                        spawn_mac_client(
-                            mac_rev, "rules", port, promoted_cp["seed"],
+                        spawn_pool_campaign(
+                            "mac", mac_rev, port, promoted_cp["seed"], mac_fleet,
                             promoted_cp=promoted_cp, attempt_offset=attempt_offset,
                             shared_zones=shared_failed_zones(ledger, promo_key),
                         )
@@ -1835,7 +2199,9 @@ def main():
                 else:
                     ledger["fresh_counter"] = int(ledger.get("fresh_counter", 0)) + 1
                     seed = make_seed(f"mac-{mac_rev}-{port}-{time.time_ns()}")
-                    launched.append(spawn_mac_client(mac_rev, "rules", port, seed))
+                    launched.append(spawn_pool_campaign("mac", mac_rev, port, seed, mac_fleet))
+                if mac_trip_revision:
+                    ledger["mac_trip_turn_served"] = False
 
         save_ledger(ledger)
         if "inspection_error" not in win:
@@ -1850,12 +2216,19 @@ def main():
         summary = {
             "at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "dispatch_paused": dispatch_paused,
+            "campaign_default": {"mac": "fleet-hybrid" if mac_fleet else "rules",
+                                 "windows": "fleet-hybrid" if windows_fleet else "rules"},
             "mac": {k: v for k, v in mac.items() if k != "checkpoints"},
             "windows": {k: v for k, v in win.items() if k not in {"checkpoints", "completed_promotions"}},
             "synced_frontiers": synced,
+            "retired_terrain_count": sum(len(workers) >= TERRAIN_STALL_LIMIT
+                                         for workers in (ledger.get("terrain_stalls") or {}).values()),
             "checkpoint_pool_size": len(win_checkpoints) + len(mac_checkpoints),
             "frontier_checkpoint": top_ms,
             "launched": launched,
+            "bench_slots": {"mac": mac_bench_reserved, "windows": win_bench_reserved},
+            "mac_side_trip": ledger.get("mac_side_trip"),
+            "last_mac_side_trip": ledger.get("last_mac_side_trip"),
         }
         if side_plan:
             mac_managed = mac_in_flight - mac.get("external_active_count", 0)

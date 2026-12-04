@@ -119,7 +119,7 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(executable.call_count, 1)
             status = json.loads((home / "status.json").read_text())
             self.assertEqual(status["status"], "blocked")
-            self.assertIn("Accessibility", status["reason"])
+            self.assertIn("Screen & System Audio Recording", status["reason"])
 
     def test_world_alias_requires_unique_fixture_prefix_on_disk(self):
         with TemporaryDirectory() as folder:
@@ -152,10 +152,12 @@ class RunnerTest(unittest.TestCase):
             home = Path(folder)
             session = runner.Session(home, {"worlds": folder, "profile_directory": folder})
             session.out = home
-            with patch.object(session, "ui") as capture, patch("runner.executable", return_value="[]") as ocr:
+            with patch("runner.executable") as capture, patch("runner.LineWorker") as ocr:
+                ocr.return_value.request.return_value = b"[]"
                 self.assertEqual(session.frame(), [])
-                capture.assert_called_once_with("capture", home / "latest.jpg")
-                self.assertEqual(ocr.call_args.kwargs["timeout"], 8)
+                capture.assert_called_once_with(session.bin, "capture", str(session.pid), str(home / "latest.jpg"),
+                                                timeout=15)
+                ocr.return_value.request.assert_called_once_with(json.dumps(str(home / "latest.jpg")), timeout=20)
 
     def test_dispatch_is_independent_of_desktop_input(self):
         with TemporaryDirectory() as tmp:
@@ -171,6 +173,34 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual([args.args[-1] for args in executable.call_args_list], ["permissions"])
             self.assertEqual(runner.read_json(home / "status.json")["status"], "passed")
 
+    def test_two_stalls_at_same_witness_hold_until_verified_recovery(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            runner.write_json(home / "config.json", {
+                "worlds": tmp, "profile_directory": tmp, "fixture": str(home / "unused"),
+                "fixture_sha256": "fixture", "client": "Retail test client",
+            })
+            def failed_attempt(session):
+                session.progress = "visible-window"
+                raise runner.Blocked("timeout" if exercise.call_count == 1 else "different wording")
+
+            with patch("runner.executable", return_value="true"), \
+                    patch.object(runner.Session, "exercise", autospec=True, side_effect=failed_attempt) as exercise, \
+                    patch.object(runner.Session, "recovery_witness", create=True, return_value=False) as recover, \
+                    patch("runner.time.time", side_effect=[1000, 1000, 2000, 2000, 3000, 4000, 4000]):
+                runner.tick(home)
+                runner.tick(home)
+                runner.tick(home)
+                self.assertEqual(exercise.call_count, 2)
+                self.assertEqual(len(list((home / "evidence").iterdir())), 2)
+                self.assertEqual(runner.read_json(home / "rotation.json")["retry_guard"]["witness"], "visible-window")
+                recover.return_value = True
+                exercise.side_effect = None
+                exercise.return_value = {}
+                runner.tick(home)
+                self.assertEqual(exercise.call_count, 3)
+                self.assertEqual(runner.read_json(home / "status.json")["status"], "passed")
+
     def test_background_input_yields_when_a_different_save_is_open(self):
         session = runner.Session(Path("/example"), {"worlds": "/example", "profile_directory": "/example"})
         session.pid = 1234
@@ -179,6 +209,42 @@ class RunnerTest(unittest.TestCase):
             with self.assertRaisesRegex(runner.Blocked, "different world"):
                 session.ui("key", "w")
         send.assert_not_called()
+
+    def test_alternating_blockers_cannot_reset_the_same_checkpoint_budget(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            runner.write_json(home / "config.json", {
+                "worlds": folder, "profile_directory": folder, "fixture": "unused",
+                "fixture_sha256": "fixture", "client": "Retail test client",
+            })
+            witnesses = iter(["visible-window", "dispatch", "visible-window"])
+            def stall(session):
+                session.progress = next(witnesses)
+                raise runner.Blocked("No next witness")
+            with patch("runner.executable", return_value="true"), \
+                    patch("runner.time.time") as clock, \
+                    patch.object(runner.Session, "exercise", autospec=True, side_effect=stall), \
+                    patch.object(runner.Session, "recovery_witness", return_value=False):
+                for now in (1000, 2000, 3000, 4000):
+                    clock.return_value = now
+                    runner.tick(home)
+            self.assertEqual(len(list((home / "evidence").iterdir())), 3)
+            self.assertEqual(runner.read_json(home / "rotation.json")["retry_guard"]["attempts"], 2)
+
+    def test_recovery_probes_for_readiness_without_touching_any_open_world(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            session = runner.Session(home, {"worlds": folder, "profile_directory": folder, "client": "Retail"})
+            guard = {"witness": "visible-window", "client": [10, "original launch", "Retail"]}
+            with patch("runner.client_pid", return_value=10), patch("runner.executable", return_value="original launch"), \
+                    patch.object(session, "attached", side_effect=[{home / "other-world"}, set(), set()]), \
+                    patch.object(session, "frame", side_effect=[[], [{"text": "Play"}]]) as capture, \
+                    patch.object(session, "start_keys") as keys:
+                self.assertFalse(session.recovery_witness(guard))
+                capture.assert_not_called()
+                self.assertFalse(session.recovery_witness(guard))
+                self.assertTrue(session.recovery_witness(guard))
+                keys.assert_not_called()
 
     def test_operator_world_wait_does_not_back_off_future_attempts(self):
         with TemporaryDirectory() as tmp:
@@ -200,7 +266,7 @@ class RunnerTest(unittest.TestCase):
                                         "fixture": str(archive)})
         with patch.object(session, "connect"), patch.object(session, "attached", return_value=set()), \
                 patch.object(session, "frame", side_effect=[[], [{"text": "Play"}]]) as capture, \
-                patch("runner.time.sleep"), patch("runner.reset_world") as reset, \
+                patch("runner.time.sleep"), patch("runner.stage_world") as reset, \
                 patch.object(session, "enter", side_effect=runner.Blocked("end of setup check")):
             with self.assertRaisesRegex(runner.Blocked, "end of setup check"):
                 session.exercise()
@@ -209,21 +275,24 @@ class RunnerTest(unittest.TestCase):
 
     def test_wait_for_menu_yields_if_another_world_opens(self):
         home = Path("/example")
-        session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home)})
+        session = runner.Session(home, {"worlds": str(home), "profile_directory": str(home),
+                                        "fixture": str(home / "fixture.mcworld")})
         with patch.object(session, "connect"), \
                 patch.object(session, "attached", side_effect=[set(), {home / "personal"}]), \
                 patch.object(session, "frame", return_value=[]), patch("runner.time.sleep"), \
-                patch("runner.reset_world") as reset, patch.object(session, "ui") as input_event:
+                patch("runner.reset_world") as reset, patch("runner.stage_world") as stage, \
+                patch.object(session, "ui") as input_event:
             with self.assertRaises(runner.OtherWorldOpen):
                 session.exercise()
         reset.assert_not_called()
+        stage.assert_not_called()
         input_event.assert_not_called()
 
     def test_unchanged_or_mismatched_position_cannot_pass(self):
         fixture = {"worlds": "/example", "profile_directory": "/example", "fixture": "/example/fixture.mcworld"}
         for reopened, failure in (((1, 2, 3), "did not change"), ((9, 2, 3), "differed"),
                                   ((5, 2, 3), None)):
-            with self.subTest(reopened=reopened), patch("runner.reset_world"), patch("runner.time.sleep"), \
+            with self.subTest(reopened=reopened), patch("runner.stage_world"), patch("runner.time.sleep"), \
                     patch.object(runner.Session, "connect"), patch.object(runner.Session, "frame", return_value=[
                         {"text": "Worlds (1)", "x": 0.1, "y": 0.2}]), \
                     patch.object(runner.Session, "attached", return_value=set()), \
