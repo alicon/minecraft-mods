@@ -516,12 +516,13 @@ foreach ($task in (Get-ScheduledTask -TaskName 'MushroomQA-Pool-*' -ErrorAction 
     }}
 }}
 $liveScheduledPorts = @($scheduledPorts)
-$benchActive = 0
-$benchStarting = 0
+$benchActiveSlots = @()
+$benchStartingSlots = @()
 foreach ($task in (Get-ScheduledTask -TaskName 'MushroomQA-Bench-*' -ErrorAction SilentlyContinue)) {{
     if ($task.State -notin @('Running', 'Queued') -or $task.TaskName -notmatch '^MushroomQA-Bench-(?<slot>[0-9]+)$') {{ continue }}
-    if ($listeners.Contains(28130 + [int]$Matches.slot)) {{ $benchActive += 1 }}
-    else {{ $benchStarting += 1 }}
+    $slot = [int]$Matches.slot
+    if ($listeners.Contains(28130 + $slot)) {{ $benchActiveSlots += $slot }}
+    else {{ $benchStartingSlots += $slot }}
 }}
 
 $retired = @()
@@ -783,8 +784,10 @@ foreach ($p in $usedPorts) {{ if ($p -ge $maxPort -and $p -lt 29500) {{ $maxPort
     next_port = $maxPort
     retired = $retired
     live_scheduled_ports = $liveScheduledPorts
-    bench_active_count = $benchActive
-    bench_starting_count = $benchStarting
+    bench_active_count = $benchActiveSlots.Count
+    bench_starting_count = $benchStartingSlots.Count
+    bench_active_slots = $benchActiveSlots
+    bench_starting_slots = $benchStartingSlots
     reaped_ssh_loaders = $reapedSshLoaders
     yieldable_campaigns = @($yieldableCampaigns | Sort-Object rank, worker)
     side_quest_yieldable = @($sideQuestYieldable | Sort-Object rank, worker)
