@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { ExpeditionStall } from './expedition-checkpoint.mjs';
+import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import {
   careReturnNeedsCover, companionWaterAtFeet, cutScoutingFoothold, dogMealCount, eatExpeditionMeal, ensurePlanks, feedAdoptedDog, forageExpeditionMeal, hold, regroupExpeditionCompanion,
   joinCompanionOnForagingFooting, retreatFromNearbyMob, spareExpeditionMeal, stepOut, waitForDaylightRecovery, waitForForagingCompanion,
@@ -527,7 +528,8 @@ async function walkBackToCamp(action, bed, trail, { uuid, report, regroupTrail, 
     await setTimeout(250);
   }
   if (optionalDestination) return null;
-  throw new Error('The original Mushroom did not arrive beside the expedition bed');
+  throw await companionPrerequisiteError(uuid, 'The original Mushroom did not arrive beside the expedition bed',
+    ['M1-exists', 'M3-follow', 'M4-dimension', 'M5-stuck']);
 }
 
 function safeTimberScout(player) {

@@ -1,3 +1,4 @@
+import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { bowAim, clearBowArc, movingBowAim } from './expedition-ballistics.mjs';
@@ -190,7 +191,10 @@ async function scoutNetherFortress(action, uuid, exit, readFortressScent) {
     const scentLead = dog?.distance >= 3 && dog.distance <= 14
       && Math.abs(dog.pos[1] - here[1]) <= 3 && dog.health > 9 && !dog.sitting && await readFortressScent();
     if (!dog || dog.distance > 6 && !scentLead) {
-      if (++regroupChecks >= 18) throw new Error('The original Mushroom could not regroup on the fortress approach');
+      if (++regroupChecks >= 18) {
+        throw await companionPrerequisiteError(uuid, 'The original Mushroom could not regroup on the fortress approach',
+          ['M1-exists', 'M3-follow', 'M5-stuck']);
+      }
       if (lastDogPosition && regroupChecks % 6 === 0) await returnToShelter(action, lastDogPosition, 3);
       await setTimeout(300);
       continue;
@@ -233,7 +237,8 @@ async function parkCompanion(action, uuid, opening, shelter) {
     }
     await setTimeout(250);
   }
-  throw new Error('Mushroom did not reach dry ground away from the Nether portal');
+  throw await companionPrerequisiteError(uuid, 'Mushroom did not reach dry ground away from the Nether portal',
+    ['M1-exists', 'M4-dimension', 'M5-stuck']);
 }
 
 async function clearOfPiglins(action, target) {
@@ -249,7 +254,10 @@ export async function careForFortressCompanion(action, uuid, shelter) {
 
   await returnToShelter(action, shelter);
   const dog = await findCompanion(12);
-  assert.ok(dog, 'Could not confirm the original living Mushroom at the fortress shelter');
+  if (!dog) {
+    throw await companionPrerequisiteError(uuid, 'Could not confirm the original living Mushroom at the fortress shelter',
+      ['M1-exists', 'M2-identity', 'M3-follow', 'M7-stay']);
+  }
   if (dog.health < CARE_HEALTH) {
     assert.ok(dogMealCount(await action('get_inventory')), 'Returned to the fortress shelter with no meal to feed Mushroom');
     assert.ok(await feedAdoptedDog(action, uuid, shelter, 12, { inPlace: true }),
@@ -322,8 +330,10 @@ export async function earnBlazeRods(action, uuid, exit, wanted, readFortressScen
   // settle before aiming at a dog directly beside the player.
   const owner = await action('observe');
   await settleOnDryStep(action, feet(owner), setTimeout, true);
-  assert.ok(await recallNearbySeatedCompanion(action, uuid, { coveredStep: true }),
-    'Could not recall Mushroom without leaving the Nether shelter');
+  if (!await recallNearbySeatedCompanion(action, uuid, { coveredStep: true })) {
+    throw await companionPrerequisiteError(uuid, 'Could not recall Mushroom without leaving the Nether shelter',
+      ['M1-exists', 'M2-identity', 'M7-stay']);
+  }
   assert.ok(rods(await action('get_inventory')) >= wanted, 'Could not earn the required blaze rods');
   for (const waypoint of trail) await returnToShelter(action, waypoint, 1, uuid);
   return mat;

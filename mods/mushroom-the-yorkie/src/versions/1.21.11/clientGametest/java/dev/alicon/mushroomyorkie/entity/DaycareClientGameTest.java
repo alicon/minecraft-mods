@@ -45,6 +45,7 @@ public final class DaycareClientGameTest implements FabricClientGameTest {
 	@Override
 	public void runTest(ClientGameTestContext context) {
 		if (Boolean.getBoolean("mushroom.expedition.clientTest") || Boolean.getBoolean("mushroom.expedition.survivalTest")
+				|| Boolean.getBoolean("mushroom.expedition.invariantTest")
 				|| Boolean.getBoolean("mushroom.expedition.benchmarkFixtures")) {
 			return;
 		}

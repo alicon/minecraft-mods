@@ -1,3 +1,4 @@
+import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { durableExpeditionSword, hold, retreatFromNearbyMob, stepOut, visible } from './expedition-home.mjs';
@@ -167,11 +168,16 @@ export async function earnEnderPearls(action, uuid, wanted, report = async () =>
   await useEmptyHandOnCompanion(action, uuid);
   const dogs = await action('get_entities', { type: DOG, radius: 12 });
   const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
-  assert.ok(dog?.distance <= 4, 'The original Mushroom did not reach camp before the pearl hunt');
+  if (!(dog?.distance <= 4)) {
+    throw await companionPrerequisiteError(uuid, 'The original Mushroom did not reach camp before the pearl hunt',
+      ['M1-exists', 'M3-follow', 'M4-dimension']);
+  }
   const settled = dog.pos;
   const [x, y, z] = settled.map(Math.floor);
   const dogRoof = await action('get_blocks', { center: [x, y + 2, z], size: [1, 1, 1], format: 'json' });
-  assert.ok(dogRoof?.cells.some(cell => ROOF.test(cell.b)), 'Mushroom is outside the covered part of camp');
+  if (!dogRoof?.cells.some(cell => ROOF.test(cell.b))) {
+    throw await companionPrerequisiteError(uuid, 'Mushroom is outside the covered part of camp', ['M5-stuck', 'M7-stay']);
+  }
   await report('camp', { dog: uuid, position: settled });
   const reflexes = await action('set_reflexes');
   await action('set_reflexes', { autoDefend: false, chargeRanged: false });
@@ -191,8 +197,10 @@ export async function earnEnderPearls(action, uuid, wanted, report = async () =>
       if (await retreatFromNearbyMob(action, otherThreats, visited, rejected)) continue;
       const view = await action('get_entities', { radius: 24, max: 96 });
       const currentDog = view?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
-      assert.ok(currentDog && distance(currentDog.pos, settled) <= 3,
-        'The original Mushroom left cover during the pearl hunt');
+      if (!(currentDog && distance(currentDog.pos, settled) <= 3)) {
+        throw await companionPrerequisiteError(uuid, 'The original Mushroom left cover during the pearl hunt',
+          ['M1-exists', 'M5-stuck', 'M7-stay']);
+      }
       const enemies = view.entities.filter(entity => entity.type === ENDERMAN);
       const drop = view.entities.find(entity => entity.item?.id === PEARL && entity.distance <= 10
         && !view.entities.some(threat => threat.hostile && distance(threat.pos, entity.pos) < 7));
