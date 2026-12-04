@@ -1,9 +1,11 @@
-import { open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { open, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 const running = new Set(['ready', 'held', 'resuming']);
+const starting = new Set(['defense-config', 'starting']);
+const benchmarkReport = /^expedition-survival\.(?:[A-Za-z0-9]{6,32}|win-[0-9]{8}-[0-9]{6}-[a-f0-9]{8})$/;
 const dropped = new Set(['rules-only', 'expired', 'unsuitable-at-boundary', 'no-safe-task-boundary']);
 const playerActions = new Set(['go_to', 'move', 'interact_block', 'break_block', 'use_item', 'attack', 'craft']);
 const dogType = 'mushroom_yorkie:mushroom_yorkie';
@@ -23,7 +25,8 @@ async function tail(path, limit) {
     const start = Math.max(0, size - limit);
     const bytes = Buffer.alloc(size - start);
     const { bytesRead } = await file.read(bytes, 0, bytes.length, start);
-    return bytes.toString('utf8', 0, bytesRead).split('\n').slice(start > 0 ? 1 : 0, -1);
+    return bytes.toString('utf8', 0, bytesRead).replace(/^\uFEFF/, '').split(/\r?\n/)
+      .slice(start > 0 ? 1 : 0, -1);
   } finally {
     await file.close();
   }
@@ -71,15 +74,15 @@ export function project(log, actions, reviews, previous = {}) {
   return { objective, acted, discarded, dog, companion, lines };
 }
 
-async function publish(report) {
+async function publish(report, deadline = Infinity) {
   let current = {};
   let last = '';
   const output = join(report, 'debug-view.json');
   const pending = join(report, `debug-view-${process.pid}.tmp`);
   try {
-    while (true) {
+    while (Date.now() < deadline) {
       const status = (await readFile(join(report, 'status'), 'utf8')).trim();
-      if (status && !running.has(status) && !['defense-config', 'starting'].includes(status)) break;
+      if (status && !running.has(status) && !starting.has(status)) break;
       const [log, actions, reviews] = await Promise.all([
         tail(join(report, 'playtest.log'), 32_768),
         tail(join(report, 'actions.jsonl'), 65_536),
@@ -96,13 +99,35 @@ async function publish(report) {
           if (!['EACCES', 'EPERM', 'EBUSY'].includes(error.code)) throw error;
         }
       }
-      await setTimeout(6000);
+      await setTimeout(Math.min(6000, Math.max(0, deadline - Date.now())));
     }
   } finally {
     await unlink(pending).catch(error => { if (error.code !== 'ENOENT') throw error; });
   }
 }
 
+async function publishBenchmark(root, seconds) {
+  const deadline = Date.now() + seconds * 1000;
+  while (Date.now() < deadline) {
+    const entries = await readdir(root, { withFileTypes: true });
+    const found = entries.find(entry => entry.isDirectory() && benchmarkReport.test(entry.name));
+    if (found) {
+      const report = join(root, found.name);
+      const status = (await readFile(join(report, 'status'), 'utf8').catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        return '';
+      })).trim();
+      if (running.has(status)) return publish(report, deadline);
+      if (status && !starting.has(status)) return;
+    }
+    await setTimeout(1000);
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await publish(process.argv[2]);
+  if (process.argv[2] === '--benchmark-root') {
+    await publishBenchmark(process.argv[3], Number(process.argv[4]));
+  } else {
+    await publish(process.argv[2]);
+  }
 }

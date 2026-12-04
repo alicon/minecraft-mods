@@ -1,6 +1,6 @@
 """Build verified revision snapshots and launch disposable Mac clients."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 import fcntl
 import os
@@ -19,6 +19,7 @@ from results import LAUNCH_PASS, classify, read_log, record_native_proof, violat
 
 
 REPO = Path(__file__).resolve().parents[2]
+DEBUG_VIEW = Path('tools/playtest-harness/src/expedition-debug-view.mjs')
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
 from pool_supervisor import benchmark_slots, mac_available_memory_gib, ssh_base_cmd, windows_available_gib  # noqa: E402
 
@@ -197,6 +198,30 @@ def wall_timeout_seconds(max_ticks, requested_rate, startup_seconds):
     return startup_seconds + max_ticks / min(requested_rate, 20) * 2
 
 
+@contextmanager
+def legacy_debug_view(runtime, source, root, timeout):
+    """Project logs outside snapshots that predate the native launcher hook."""
+    viewer = None
+    if not (source / DEBUG_VIEW).is_file():
+        with suppress(OSError), (root / 'debug-view-launcher.log').open('w', encoding='utf-8') as log:
+            viewer = subprocess.Popen(
+                [str(runtime / 'bin/node'), str(REPO / DEBUG_VIEW), '--benchmark-root', str(root), str(timeout)],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+            )
+    try:
+        yield
+    finally:
+        if viewer is not None and viewer.poll() is None:
+            with suppress(ProcessLookupError):
+                viewer.terminate()
+            try:
+                viewer.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                with suppress(ProcessLookupError):
+                    viewer.kill()
+                viewer.wait()
+
+
 def launch_trial(runtime, jar, revision, source, root, segment, case, slot, handle, tick_rate, stop):
     _, seed, fixture = case
     root.mkdir(parents=True, exist_ok=False)
@@ -215,7 +240,8 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         # Native stage windows bound game ticks. The wall-clock backstop
         # leaves space for the first Gradle build and client startup.
         wall_timeout = wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=600)
-        with (root / 'launcher.log').open('w', encoding='utf-8') as log:
+        with (root / 'launcher.log').open('w', encoding='utf-8') as log, legacy_debug_view(
+                runtime, source, root, wall_timeout):
             process = subprocess.Popen(
                 ['/bin/sh', 'scripts/run-mushroom-java-survival.sh', str(jar)], cwd=source,
                 env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
