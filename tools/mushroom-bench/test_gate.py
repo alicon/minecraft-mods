@@ -33,6 +33,44 @@ class GateTests(unittest.TestCase):
     def evaluate(self, base, candidate, claims=(), **kwargs):
         return compare_gate(base, candidate, ('S4-blaze',), claims, **kwargs)
 
+    def test_legacy_adapter_is_used_only_for_assisted_starts_on_both_arms(self):
+        base, candidate, adapted_base, adapted_candidate = (char * 40 for char in 'abcd')
+        natural, assisted = 'S3-portal', 'S4-blaze'
+        definitions = {natural: {'start': {'origin': 'natural'}},
+                       assisted: {'start': {'origin': 'assisted'}}}
+        args = Namespace(claims=[], host='windows', tick_rate=20, issue=None, override=None,
+                         change_kind='refactor', slot_wait=5)
+        adapter = {'origin': 'assisted', 'segments': [assisted], 'approved_adapter_sha': adapted_base,
+                   'diff_sha256': 'e' * 64,
+                   'runtime_revisions': {'base': adapted_base, 'candidate': adapted_candidate}}
+        scheduled = [(base, [natural]), (adapted_base, [assisted]),
+                     (candidate, [natural]), (adapted_candidate, [assisted])]
+
+        def measure(options, *_):
+            result = attempt(10, host='windows')
+            segment, = options.segments
+            trials = result['segments'][assisted]['runs']
+            for trial in trials:
+                trial['origin'] = definitions[segment]['start']['origin']
+            result['segments'] = {segment: summarize(trials)}
+            return {**result, 'run_id': options.revision}
+
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            path = root / f'{candidate}.json'
+            with patch('bench.production_pin', return_value=base), \
+                    patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
+                    patch('bench.assisted_comparison', return_value=adapter), \
+                    patch('bench.cached_gate_results', return_value=({'segments': {}}, [])) as cache, \
+                    patch('bench.run', side_effect=measure) as run, patch('bench.subprocess.run'):
+                self.assertEqual(evaluate_gate(args, root, definitions, candidate, base, path), 0)
+            self.assertEqual([(call.args[1], call.args[4]) for call in cache.call_args_list], scheduled)
+            self.assertEqual([(call.args[0].revision, call.args[0].segments)
+                              for call in run.call_args_list], scheduled)
+            receipt = read_json(path)['hosts']['windows']
+            self.assertEqual((receipt['base'], receipt['candidate']), (base, candidate))
+            self.assertEqual(receipt['fixture_adapter'], adapter)
+
     def test_one_sided_tail_follows_the_candidate_direction(self):
         lower = fisher_exact(9, 1, 4, 6, 'less')
         self.assertLess(lower, 0.10)

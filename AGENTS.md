@@ -92,9 +92,13 @@ Astra strategy as guidance for this work.
   patch a category marked `architecture-suspect`. It goes to the
   convergence review (#198).
 - Changes reach the fleet's production pin only through a `PASS` gate file
-  (#194). Until #194 lands, don't promote new bot-behavior revisions for
-  dragon progression; fixes to broken infrastructure are still allowed.
-  One successful run is not evidence that a change helped.
+  (#194). The temporary restriction on bot-behavior promotions is superseded
+  once #194 is live. One successful run is not evidence that a change helped.
+- A `PASS` gate file from #194 for the candidate's exact SHA authorizes
+  harness and bot changes of any size, including structural changes. Declare
+  structural claims with `bench.py gate --claims` and record the gate file in
+  the #197 decision record. Changes to `AGENTS.md`, the Astra prompt and launch
+  agents still require the user's approval.
 - Post checkpoints on the child issue you're working on, not on #158.
 - **Claude relays carry the user's authority for #191.** A message queued into
   your thread by Claude Code (`codex queue`), labeled as relayed by Claude,
