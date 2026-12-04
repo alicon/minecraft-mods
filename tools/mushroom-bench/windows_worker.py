@@ -11,7 +11,7 @@ import time
 
 from fixtures import prepare_restore, read_json, sha256, write_json
 from results import classify, record_native_proof
-from worker import ssh_base_cmd
+from worker import ssh_base_cmd, wall_timeout_seconds
 
 
 SCRIPT = Path(__file__).with_name('windows-trial.ps1')
@@ -147,7 +147,8 @@ def launch_windows_trial(archive, digest, jar, bridge_digest, revision, root, se
         'revision': revision, 'stage': segment['stage'], 'fixture': fixture_id,
         'seed': str(seed), 'slot': slot, 'port': 28130 + slot, 'tick_rate': tick_rate,
         'environment': segment.get('environment', {}), 'snapshot_sha256': digest,
-        'bridge_sha256': bridge_digest, 'wall_timeout_seconds': 720 + segment['max_ticks'] / tick_rate * 2,
+        'bridge_sha256': bridge_digest,
+        'wall_timeout_seconds': wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=720),
     }
     try:
         request['archive'] = stage_file(archive, 'source', digest)

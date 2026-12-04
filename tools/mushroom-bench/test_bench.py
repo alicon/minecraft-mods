@@ -10,7 +10,7 @@ from bench import import_trials
 from fixtures import prepare_restore, read_json, sha256, tar_digest, write_json
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, wilson95
 from windows_worker import collect_windows_trial, read_native_receipt
-from worker import launch_trial
+from worker import launch_trial, wall_timeout_seconds
 
 
 PASS = {
@@ -122,6 +122,14 @@ class FixtureTests(unittest.TestCase):
                 prepare_restore(fixture, report)
 
 class MacWorkerTests(unittest.TestCase):
+    def test_wall_backstop_does_not_assume_request_equals_achieved_cadence(self):
+        for startup_seconds in (600, 720):
+            vanilla = wall_timeout_seconds(96_000, 20, startup_seconds)
+            self.assertEqual(vanilla, startup_seconds + 9600)
+            self.assertEqual(wall_timeout_seconds(96_000, 40, startup_seconds), vanilla)
+            self.assertEqual(wall_timeout_seconds(96_000, 60, startup_seconds), vanilla)
+            self.assertGreater(wall_timeout_seconds(96_000, 10, startup_seconds), vanilla)
+
     def test_an_occupied_previous_bridge_port_does_not_block_the_next_trial(self):
         with tempfile.TemporaryDirectory() as temp, socket.socket() as previous_bridge:
             previous_bridge.bind(('127.0.0.1', 0))

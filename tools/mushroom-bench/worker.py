@@ -178,6 +178,13 @@ def stop_group(process):
             continue
 
 
+def wall_timeout_seconds(max_ticks, requested_rate, startup_seconds):
+    # A faster requested rate can still advance at vanilla cadence when the
+    # client and integrated server synchronize. Keep the same backstop for
+    # those trials so phase deadlines do not bias a fidelity comparison.
+    return startup_seconds + max_ticks / min(requested_rate, 20) * 2
+
+
 def launch_trial(runtime, jar, revision, source, root, segment, case, slot, handle, tick_rate, stop):
     fixture_id, seed, fixture = case
     root.mkdir(parents=True, exist_ok=False)
@@ -195,7 +202,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         env = environment(runtime, revision, root, segment, seed, port, restore, tick_rate)
         # Native stage windows bound game ticks. The wall-clock backstop
         # leaves space for the first Gradle build and client startup.
-        wall_timeout = 600 + segment['max_ticks'] / tick_rate * 2
+        wall_timeout = wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=600)
         with (root / 'launcher.log').open('w', encoding='utf-8') as log:
             process = subprocess.Popen(
                 ['/bin/sh', 'scripts/run-mushroom-java-survival.sh', str(jar)], cwd=source,
