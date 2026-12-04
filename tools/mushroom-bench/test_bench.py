@@ -51,6 +51,14 @@ class ClassifierTests(unittest.TestCase):
         self.write(status='failed', controller_log='Error: socket hang up, port 28500\n')
         self.assertEqual(classify(self.report, PASS, 1), ('fail-harness', 'Error: socket hang up, port N'))
 
+    def test_native_player_death_takes_precedence_over_bridge_shutdown(self):
+        self.write(status='failed',
+                   playtest_log='[time] Result | Run stopped. fetch failed\n',
+                   controller_log='[cause]: Error: connect ECONNREFUSED 127.0.0.1:60752\n',
+                   game_log='Caused by: java.lang.AssertionError: The Survival player is dead\n')
+        self.assertEqual(classify(self.report, PASS, 1),
+                         ('fail-bot', 'ExpeditionOwnerDeath [Error]: The Survival player died and needs to recover before continuing'))
+
     def test_pre_ready_assertion_is_infrastructure(self):
         self.write(game_log='java.lang.AssertionError: Expected the campaign phase\n')
         self.assertEqual(classify(self.report, PASS, 1)[0], 'fail-harness')

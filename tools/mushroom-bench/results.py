@@ -24,6 +24,8 @@ NATIVE_DEADLINES = (
     'The controller did not clear the generated End crystals',
     'The controller did not finish the native End crystal replay',
 )
+NATIVE_OWNER_DEATH = 'java.lang.AssertionError: The Survival player is dead'
+OWNER_DEATH_CATEGORY = 'ExpeditionOwnerDeath [Error]: The Survival player died and needs to recover before continuing'
 MUSHROOM_INVARIANT = re.compile(
     r'(?:Expected the original living dog after reopening|'
     r"The dog at the end was not the dog first adopted|"
@@ -83,6 +85,9 @@ def classify(report, criteria, returncode, timed_out=False):
         dog_error = next((line for line in reversed(native_errors) if MUSHROOM_INVARIANT.search(line)), None)
         if dog_error:
             outcome, error = 'fail-mushroom', dog_error
+        elif returncode and returncode > 0 and any(line.endswith(NATIVE_OWNER_DEATH) for line in native_errors):
+            # Minecraft can close the bridge after the server has already verified the death.
+            outcome, error = 'fail-bot', OWNER_DEATH_CATEGORY
         elif transport_error:
             outcome, error = 'fail-harness', transport_error
         elif status in ('ready', 'resuming', 'held', 'failed') and (reported_errors or bot_errors):
