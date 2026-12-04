@@ -114,6 +114,43 @@ class GateTests(unittest.TestCase):
             self.assertEqual(result['segments'], {})
             self.assertEqual(receipts, [])
 
+    def test_cached_segment_reclassifies_the_native_report_and_requires_matching_readiness(self):
+        revision, name = 'a' * 40, 'S1-stone'
+        definitions = {name: {'start': {'origin': 'natural'}, 'stage': 'stone',
+                              'pass': {'status': 'finished', 'log_markers': ['Native win']}}}
+        args = Namespace(host='windows', tick_rate=20)
+        with tempfile.TemporaryDirectory() as tmp, patch('bench.cases', return_value=[('seed-1', 1, None)]):
+            root = Path(tmp)
+            bridge = root / 'mac-runtime/mc-agent-mcp-proof.jar'
+            bridge.parent.mkdir()
+            bridge.write_bytes(b'bridge')
+            report = root / 'expedition-survival.win-20261204-021707-b9cc4f65'
+            report.mkdir()
+            (report / 'source-build.txt').write_text(f'Revision {revision}\n')
+            (report / 'status').write_text('failed\n')
+            (report / 'controller.log').write_text('Error: Stone ran out\n')
+            ready_path = root / 'windows-ready.json'
+            ready = {'status': 'ready', 'seed': '1', 'fixture': 'seed-1', 'revision': revision, 'stage': 'iron',
+                     'fixture_sha256': None, 'report': f'C:\\reports\\{report.name}'}
+            trial = {'host': 'windows', 'origin': 'natural', 'seed': 1, 'fixture': 'seed-1',
+                     'fixture_sha256': None, 'outcome': 'pass', 'category': None, 'returncode': 1, 'report': str(report),
+                     'ready_receipt': str(ready_path)}
+            write_json(root / 'bench/results' / f'{revision}.json',
+                       {'revision': revision, 'run_id': 'cached', 'finished_at': 'done', 'tick_rate': 20,
+                        'hosts': ['windows'], 'suite_sha256': sha256(DEFINITIONS), 'bridge_sha256': sha256(bridge),
+                        'segments': {name: summarize([trial])}})
+            write_json(ready_path, ready)
+            result, receipts = cached_gate_results(root, revision, args, definitions, [name])
+            self.assertEqual((result['segments'], receipts), ({}, []))
+            write_json(ready_path, {**ready, 'stage': 'stone', 'report': 'C:\\reports\\wrong-run'})
+            result, receipts = cached_gate_results(root, revision, args, definitions, [name])
+            self.assertEqual((result['segments'], receipts), ({}, []))
+            write_json(ready_path, {**ready, 'stage': 'stone'})
+            result, receipts = cached_gate_results(root, revision, args, definitions, [name])
+            self.assertEqual(receipts, ['cached'])
+            self.assertEqual(result['segments'][name]['runs'][0]['outcome'], 'fail-bot')
+            self.assertEqual(result['segments'][name]['pass'], 0)
+
     def test_standing_resume_reuses_latest_exact_native_log_and_remeasures_missing(self):
         revision, name = 'a' * 40, 'S2-iron'
         expected = {'revision': revision, 'tick_rate': 20, 'bridge_sha256': 'b' * 64, 'suite_sha256': 'c' * 64,

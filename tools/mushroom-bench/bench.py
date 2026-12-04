@@ -8,7 +8,7 @@ import fcntl
 import hashlib
 import json
 from itertools import zip_longest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from queue import Empty, Queue
 import re
 import signal
@@ -19,7 +19,7 @@ from threading import Event, Lock
 
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
 from gate import compare_gate, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
-from results import WALL_TIMEOUT, classify, compare, headline, summarize, violation_counts
+from results import WALL_TIMEOUT, classify, compare, headline, read_log, summarize, violation_counts
 from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, snapshot, unpack
 from pool_supervisor import benchmark_host_receipts, recorded_java_pin
 from windows_worker import collect_windows_trial, launch_windows_trial
@@ -33,6 +33,47 @@ HUD_SOURCE = ('mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java
 
 def git(*args):
     return subprocess.check_output(['git', *args], cwd=REPO, text=True).strip()
+
+
+def reclassify_trial(path, trial, case, revision, definition, *, verify_source=False):
+    fixture_id, seed, fixture = case
+    timed_out = trial.get('timed_out')
+    if timed_out is None:
+        # Older results saved the classification but no wall-clock flag.
+        timed_out = trial['outcome'] == 'timeout' and (
+            trial.get('returncode') is None or trial.get('category') == WALL_TIMEOUT)
+    if trial.get('returncode') is None and not timed_out:
+        # A canceled or interrupted process produced no final outcome.
+        return None
+    receipt = None
+    if trial.get('host') == 'windows':
+        receipt_path = trial.get('ready_receipt')
+        if not receipt_path:
+            return None
+        receipt = read_json(Path(receipt_path))
+        if (receipt.get('status') != 'ready' or receipt.get('seed') != str(seed)
+                or receipt.get('fixture') != fixture_id or receipt.get('revision') != revision
+                or receipt.get('stage') != definition['stage']
+                or receipt.get('fixture_sha256') != trial.get('fixture_sha256')):
+            raise ValueError(f'Invalid Windows readiness receipt: {receipt_path}')
+    digest = read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None
+    if trial['seed'] != seed or trial.get('fixture_sha256') != digest:
+        raise ValueError(f'Prior attempt has a different start for {fixture_id}: {path}')
+    report = Path(trial['report'])
+    if not report.is_dir():
+        raise ValueError(f'Prior attempt is missing its report: {report}')
+    if verify_source:
+        if read_log(report, 'source-build.txt').strip().split(',', 1)[0] != f'Revision {revision}':
+            raise ValueError(f'Prior attempt did not verify native source {revision}: {report}')
+        if receipt is not None:
+            expected_dog = read_json(fixture / 'restore.json').get('dog') if fixture else None
+            if (PureWindowsPath(receipt.get('report', '')).name != report.name
+                    or receipt.get('dog') != expected_dog):
+                raise ValueError(f'Prior attempt paired a different Windows readiness receipt with {report}')
+    outcome, category = classify(report, definition['pass'], trial['returncode'], timed_out)
+    return {**trial, 'outcome': outcome, 'category': category, 'host': trial.get('host', 'mac'),
+            'mushroom_violations': violation_counts(report), 'timed_out': timed_out,
+            'imported_from': str(path), 'reclassified': True}
 
 
 def import_trials(paths, expected, roster, definitions):
@@ -51,36 +92,11 @@ def import_trials(paths, expected, roster, definitions):
                 match = by_fixture.get(trial['fixture'])
                 if match is None:
                     continue
-                fixture_id, seed, fixture = match
-                timed_out = trial.get('timed_out')
-                if timed_out is None:
-                    # Older results saved the classification but no wall-clock flag.
-                    timed_out = trial['outcome'] == 'timeout' and (
-                        trial.get('returncode') is None or trial.get('category') == WALL_TIMEOUT)
-                if trial.get('returncode') is None and not timed_out:
-                    # A canceled or interrupted process produced no final outcome.
+                item = reclassify_trial(path, trial, match, expected['revision'], definitions[name])
+                if item is None:
                     continue
-                if trial.get('host') == 'windows':
-                    receipt_path = trial.get('ready_receipt')
-                    if not receipt_path:
-                        continue
-                    receipt = read_json(Path(receipt_path))
-                    if (receipt.get('status') != 'ready' or receipt.get('seed') != str(seed)
-                            or receipt.get('fixture') != fixture_id or receipt.get('revision') != expected['revision']
-                            or receipt.get('stage') != definitions[name]['stage']
-                            or receipt.get('fixture_sha256') != trial.get('fixture_sha256')):
-                        raise ValueError(f'Invalid Windows readiness receipt: {receipt_path}')
-                digest = read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None
-                if trial['seed'] != seed or trial.get('fixture_sha256') != digest:
-                    raise ValueError(f'Prior attempt has a different start for {name}/{fixture_id}')
-                report = Path(trial['report'])
-                if not report.is_dir():
-                    raise ValueError(f'Prior attempt is missing its report: {report}')
-                outcome, category = classify(report, definitions[name]['pass'], trial['returncode'], timed_out)
+                fixture_id = trial['fixture']
                 key = name, fixture_id
-                item = {**trial, 'outcome': outcome, 'category': category, 'host': trial.get('host', 'mac'),
-                        'mushroom_violations': violation_counts(report), 'timed_out': timed_out,
-                        'imported_from': str(path), 'reclassified': True}
                 if key in collected and collected[key]['report'] != trial['report']:
                     raise ValueError(f'Both prior attempts counted {name}/{fixture_id}')
                 collected[key] = item
@@ -473,7 +489,7 @@ def cached_gate_results(qa_home, revision, args, definitions, selected):
         return combined, attempts
     identity = {'revision': revision, 'tick_rate': args.tick_rate, 'hosts': [args.host],
                 'suite_sha256': sha256(DEFINITIONS), 'bridge_sha256': sha256(bridge)}
-    expected = {}
+    rosters = {}
     for path in paths:
         if not path.is_file():
             continue
@@ -487,16 +503,32 @@ def cached_gate_results(qa_home, revision, args, definitions, selected):
             if name in sections or not section or section.get('invalid'):
                 continue
             runs = section.get('runs', [])
-            if any(trial.get('host') != args.host for trial in runs) or tick_rate_mismatches(runs, args.tick_rate):
+            if any(trial.get('host') != args.host for trial in runs):
                 continue
-            if name not in expected:
+            if name not in rosters:
                 fixture_cases = cases(qa_home / 'bench/fixtures', definitions[name], K)
-                expected[name] = sorted((key, seed, definitions[name]['start']['origin'],
-                                         read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None)
-                                        for key, seed, fixture in fixture_cases)
-            if expected[name] and trial_roster(runs) == expected[name]:
-                sections[name] = section
-                accepted = True
+                fingerprint = sorted((key, seed, definitions[name]['start']['origin'],
+                                      read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None)
+                                     for key, seed, fixture in fixture_cases)
+                rosters[name] = {case[0]: case for case in fixture_cases}, fingerprint
+            by_fixture, fingerprint = rosters[name]
+            if not fingerprint or trial_roster(runs) != fingerprint:
+                continue
+            try:
+                verified = [
+                    trial if trial['outcome'] == 'fail-harness' else reclassify_trial(
+                        path, trial, by_fixture[trial['fixture']], revision, definitions[name], verify_source=True)
+                    for trial in runs
+                ]
+            except (KeyError, OSError, TypeError, ValueError):
+                continue
+            if any(trial is None for trial in verified) or tick_rate_mismatches(verified, args.tick_rate):
+                continue
+            corrected = summarize(verified)
+            if corrected['invalid']:
+                continue
+            sections[name] = corrected
+            accepted = True
         if accepted:
             combined = {**result, 'segments': sections}
             attempts.append(result['run_id'])
