@@ -1,0 +1,218 @@
+"""Build verified revision snapshots and launch disposable Mac clients."""
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import fcntl
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+
+from fixtures import prepare_restore, read_json, sha256, write_json
+from results import classify, record_native_proof
+
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
+from pool_supervisor import benchmark_slots, mac_available_memory_gib  # noqa: E402
+
+
+@contextmanager
+def pool_lock(pool, timeout=60):
+    deadline = time.monotonic() + timeout
+    with (pool / 'pool-supervisor.lock').open('a') as handle:
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('The pool supervisor lock stayed busy')
+                time.sleep(0.5)
+        yield
+
+
+def admit_workers(pool, wanted, timeout):
+    deadline = time.monotonic() + timeout
+    while True:
+        with pool_lock(pool, max(0, min(timeout, deadline - time.monotonic()))):
+            config = read_json(pool / 'pool-config.json')
+            reserved = benchmark_slots(config, 'mac')
+            if not reserved:
+                raise ValueError('The pool has no configured Mac benchmark slots')
+            state = read_json(pool / 'pool-state.json')
+            observed = datetime.fromisoformat(state['at_utc'])
+            fresh = (datetime.now(timezone.utc) - observed).total_seconds() <= 180
+            acknowledged = fresh and state.get('bench_slots', {}).get('mac') == reserved
+            memory_slots = 0
+            if acknowledged:
+                available, pressure = mac_available_memory_gib()
+                headroom = available - float(config.get('mac_min_avail_gib', 5.5))
+                booting = state['mac'].get('starting_count', 0)
+                if pressure <= 1:
+                    memory_slots = max(0, int(headroom // 2.5) - booting)
+                target = config.get('mac_target_active')
+                if target is not None:
+                    memory_slots = min(memory_slots, int(target) - state['mac']['active_count'] - booting)
+            claimed = []
+            for slot in range(reserved):
+                if len(claimed) >= min(wanted, memory_slots):
+                    break
+                handle = (pool / f'bench-mac-{slot}.lock').open('a')
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    claimed.append((slot, handle))
+                except BlockingIOError:
+                    handle.close()
+            if claimed:
+                return claimed
+        if time.monotonic() >= deadline:
+            raise TimeoutError('No reserved Mac benchmark slot became available with sufficient memory')
+        time.sleep(min(2.0, max(0, deadline - time.monotonic())))
+
+
+def snapshot(revision, target):
+    # Use the same immutable git-archive builder as the worker pool.
+    builder = REPO / 'tools/mushroom-pool/build-worker-snapshot.sh'
+    target.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target, prefix='.build-') as scratch:
+        built = Path(subprocess.check_output(
+            ['/bin/sh', str(builder), revision, scratch], cwd=REPO, text=True,
+        ).strip())
+        digest = sha256(built)
+        archive = target / f'{revision}-{digest}.zip'
+        if not archive.exists():
+            try:
+                os.link(built, archive)
+            except FileExistsError:
+                pass
+        if sha256(archive) != digest:
+            raise ValueError(f'Worker archive SHA-256 mismatch: {archive}')
+        return archive, digest
+
+
+def unpack(archive, digest, source, revision):
+    if sha256(archive) != digest:
+        raise ValueError(f'Worker archive SHA-256 mismatch: {archive}')
+    with zipfile.ZipFile(archive) as repo:
+        # Git-created ZIPs contain only files from the selected commit.
+        for name in repo.namelist():
+            path = Path(name)
+            if path.is_absolute() or '..' in path.parts:
+                raise ValueError(f'Unsafe archive member: {name}')
+        repo.extractall(source)
+    wrapper = source / 'gradlew'
+    wrapper.chmod(0o755)
+    launcher = source / 'scripts/run-mushroom-java-survival.sh'
+    if f"expedition_archive_revision='{revision}'" not in launcher.read_text(encoding='utf-8'):
+        raise ValueError(f'Worker launcher has no archive receipt for {revision}')
+
+
+def environment(runtime, revision, root, segment, seed, port, restore, tick_rate):
+    java = runtime / 'jdk21/Contents/Home'
+    env = {
+        'HOME': str(Path.home()),
+        'USER': Path.home().name,
+        'JAVA_HOME': str(java),
+        'GRADLE_USER_HOME': str(runtime / 'gradle'),
+        'GRADLE_OPTS': '-Dorg.gradle.daemon=false',
+        'PATH': f'{java / "bin"}:{runtime / "bin"}:/usr/bin:/bin:/usr/sbin:/sbin',
+        'MUSHROOM_EXPEDITION_NODE': str(runtime / 'bin/node'),
+        'MUSHROOM_EXPEDITION_REPORT_ROOT': str(root),
+        'MUSHROOM_EXPEDITION_REVISION': revision,
+        'MUSHROOM_EXPEDITION_STAGE': segment['stage'],
+        'MUSHROOM_EXPEDITION_SEED': str(seed),
+        'MUSHROOM_EXPEDITION_SPAWN_RADIUS': '0',
+        'MUSHROOM_EXPEDITION_BRIDGE_PORT': str(port),
+        'MUSHROOM_EXPEDITION_CLIENT_FPS': '120',
+        'MUSHROOM_EXPEDITION_POLICY': 'rules',
+        'MUSHROOM_EXPEDITION_TICK_RATE': str(tick_rate),
+        # Avoid the live repair inbox and keep the benchmark's runs private.
+        'MUSHROOM_EXPEDITION_RECOVERY_INBOX': str(root / 'recovery-inbox'),
+        'MUSHROOM_EXPEDITION_CHAT_DEBUG': '0',
+    }
+    env.update(segment.get('environment', {}))
+    if restore is not None:
+        env.update(MUSHROOM_EXPEDITION_RESTORE_MANIFEST=str(restore),
+                   MUSHROOM_EXPEDITION_CHECKPOINTS='1', MUSHROOM_EXPEDITION_CHECKPOINT_CHILD='1')
+    return env
+
+
+def stop_group(process):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(process.pid, sig)
+        except ProcessLookupError:
+            break
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            continue
+        if sig == signal.SIGTERM:
+            # The launcher can exit before Gradle or its JVM does.
+            continue
+
+
+def launch_trial(runtime, jar, revision, source, root, segment, case, slot, handle, tick_rate, stop):
+    fixture_id, seed, fixture = case
+    root.mkdir(parents=True, exist_ok=False)
+    criteria = segment['pass']
+    port = 28500 + slot
+    returncode = None
+    timed_out = False
+    report = root
+    try:
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', port))
+        restore = prepare_restore(fixture, root) if fixture else None
+        env = environment(runtime, revision, root, segment, seed, port, restore, tick_rate)
+        # Native stage windows bound game ticks. The wall-clock backstop
+        # leaves space for the first Gradle build and client startup.
+        wall_timeout = 600 + segment['max_ticks'] / tick_rate * 2
+        with (root / 'launcher.log').open('w', encoding='utf-8') as log:
+            process = subprocess.Popen(
+                ['/bin/sh', 'scripts/run-mushroom-java-survival.sh', str(jar)], cwd=source,
+                env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                start_new_session=True, pass_fds=(handle.fileno(),),
+            )
+            write_json(root / 'launch.json', {
+                'pid': process.pid, 'revision': revision, 'slot': slot, 'port': port, 'seed': seed,
+                'stage': segment['stage'], 'wall_timeout_seconds': wall_timeout,
+            })
+            try:
+                deadline = time.monotonic() + wall_timeout
+                while not stop.is_set() and time.monotonic() < deadline:
+                    try:
+                        returncode = process.wait(timeout=1)
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
+                if returncode is None:
+                    timed_out = not stop.is_set()
+                    stop_group(process)
+            except BaseException:
+                stop_group(process)
+                raise
+        report = next(root.glob('expedition-survival.*'), root)
+        if report == root and returncode:
+            detail = (root / 'launcher.log').read_text(encoding='utf-8', errors='replace').strip()
+            raise ValueError(detail or 'The native launcher exited before creating a report')
+        record_native_proof(report, criteria, returncode)
+    except (OSError, ValueError, KeyError) as error:
+        (report / 'benchmark-setup-error').write_text(f'{type(error).__name__}: {error}\n', encoding='utf-8')
+    outcome, category = classify(report, criteria, returncode, timed_out)
+    return {
+        'fixture': fixture_id,
+        'seed': seed,
+        'origin': segment['start']['origin'],
+        'outcome': outcome,
+        'category': category,
+        'report': str(report),
+        'returncode': returncode,
+        'fixture_sha256': read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None,
+    }

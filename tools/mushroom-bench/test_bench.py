@@ -1,0 +1,111 @@
+from pathlib import Path
+import tempfile
+import unittest
+
+from fixtures import prepare_restore, read_json, sha256, tar_digest, write_json
+from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, wilson95
+
+
+PASS = {
+    'status': 'finished',
+    'native_markers': ['Native milestone'],
+    'log_markers': ['Benchmark native | Native milestone'],
+}
+
+
+class ClassifierTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.report = Path(self.temp.name)
+
+    def write(self, **files):
+        for name, data in files.items():
+            (self.report / name.replace('_', '.')).write_text(data, encoding='utf-8')
+
+    def test_success_requires_native_proof_and_clean_exit(self):
+        self.write(status='finished', playtest_log='[time] Verification | The native game test passed.\n')
+        self.assertEqual(classify(self.report, PASS, 0)[0], 'fail-harness')
+        self.write(game_log='[stdout]: Native milestone dog=abc\n')
+        record_native_proof(self.report, PASS, 0)
+        record_native_proof(self.report, PASS, 0)
+        self.assertEqual(classify(self.report, PASS, 0), ('pass', None))
+        self.assertEqual((self.report / 'playtest.log').read_text().count('Benchmark native'), 1)
+        self.assertEqual(classify(self.report, PASS, 1)[0], 'fail-harness')
+
+    def test_bot_error_category_uses_last_error_without_dynamics(self):
+        self.write(status='failed', controller_log='Error: test 4\nError: Block at -42, 64, 193\n    at bot.js:10\n')
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-bot', 'Error: Block at -N, N, N'))
+
+    def test_transport_error_even_after_native_ready(self):
+        self.write(status='failed', controller_log='Error: socket hang up, port 28500\n')
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-harness', 'Error: socket hang up, port N'))
+
+    def test_pre_ready_assertion_is_infrastructure(self):
+        self.write(game_log='java.lang.AssertionError: Expected the campaign phase\n')
+        self.assertEqual(classify(self.report, PASS, 1)[0], 'fail-harness')
+
+    def test_companion_identity_disagreement_is_mushroom_failure(self):
+        self.write(status='finished',
+                   game_log='java.lang.AssertionError: Expected the original living dog after reopening\n')
+        self.assertEqual(classify(self.report, PASS, 1)[0], 'fail-mushroom')
+
+    def test_native_and_wall_clock_deadlines(self):
+        self.write(status='ready', game_log='The Survival controller did not finish the selected stage within its window')
+        self.assertEqual(classify(self.report, PASS, 1)[0], 'timeout')
+        self.assertEqual(classify(self.report, PASS, None, timed_out=True)[0], 'timeout')
+
+
+class StatisticsTests(unittest.TestCase):
+    def test_known_wilson_and_fisher_values(self):
+        low, high = wilson95(3, 9)
+        self.assertAlmostEqual(low, 0.1205838183869109)
+        self.assertAlmostEqual(high, 0.6457978644196039)
+        self.assertEqual(wilson95(0, 10)[0], 0)
+        self.assertEqual(wilson95(10, 10)[1], 1)
+        self.assertIsNone(wilson95(0, 0))
+        self.assertAlmostEqual(fisher_exact(1, 9, 8, 2), 0.005477494641581329)
+        self.assertEqual(fisher_exact(0, 10, 0, 10), 1)
+        self.assertIsNone(fisher_exact(0, 0, 0, 10))
+
+    def test_harness_excluded_from_rate_but_can_invalidate(self):
+        runs = ([{'outcome': 'pass', 'category': None}]
+                + [{'outcome': 'timeout', 'category': 'deadline'}] * 3
+                + [{'outcome': 'fail-harness', 'category': 'transport'}])
+        summary = summarize(runs)
+        self.assertEqual(summary['pass_rate'], 0.25)
+        self.assertFalse(summary['invalid'])
+        self.assertEqual(summary['failure_categories'], {'deadline': 3, 'transport': 1})
+        self.assertEqual(headline([summary]), 0.25)
+        invalid = summarize(runs + runs[-1:])
+        self.assertTrue(invalid['invalid'])
+        self.assertIsNone(headline([invalid]))
+
+    def test_comparison_reports_invalid_and_unavailable(self):
+        a = {'segments': {'S0': summarize([], 'No start')}, 'headline': {'product_of_pass_rates': None}}
+        b = {'segments': {'S0': summarize([{'outcome': 'fail-harness', 'category': 'error'}])},
+             'headline': {'product_of_pass_rates': None}}
+        self.assertIn('| S0 | — | invalid | — | — |', compare(a, b))
+
+
+class FixtureTests(unittest.TestCase):
+    def test_scratch_copy_checked_without_modifying_frozen_fixture(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            fixture = base / 'fixture'
+            world = fixture / 'world'
+            (world / 'region').mkdir(parents=True)
+            (world / 'region' / 'r.0.0.mca').write_bytes(b'region')
+            (world / 'level.dat').write_bytes(b'level')
+            restore = fixture / 'restore.json'
+            write_json(restore, {'source': 'world'})
+            write_json(fixture / 'fixture.json', {'sha256_of_tar': tar_digest(world),
+                                                  'restore_sha256': sha256(restore)})
+            report = base / 'run'
+            report.mkdir()
+            self.assertEqual(read_json(prepare_restore(fixture, report))['source'],
+                             str((report / 'fixture-world').resolve()))
+            self.assertEqual(read_json(restore)['source'], 'world')
+            (world / 'level.dat').write_bytes(b'edited')
+            with self.assertRaisesRegex(ValueError, 'digest'):
+                prepare_restore(fixture, report)

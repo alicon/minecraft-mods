@@ -54,6 +54,13 @@ MILESTONE_RANKS = {
 FRONTIER_MIN_RANK = MILESTONE_RANKS["iron-pickaxe"]
 TERRAIN_STALL_LIMIT = 6
 
+def benchmark_slots(cfg, host):
+    value = (cfg.get("bench_slots") or {}).get(host, 0)
+    if type(value) is not int or value < 0:
+        raise ValueError(f"bench_slots.{host} must be a nonnegative integer")
+    return value
+
+
 def load_config():
     defaults = {
         "enabled": True,
@@ -389,6 +396,9 @@ def inspect_and_reap_mac(cfg):
     external_active = sum(root.parent != pool_root or not re.fullmatch(
         r"mushroom-pool-[0-9a-f]{7,40}-client-\d+", root.name) for root in live_java_roots)
 
+    # Each benchmark worker has its own source directory per slot.
+    bench_active = sum(root.name.startswith("mushroom-bench-") for root in live_java_roots)
+
     # Scan Mac checkpoints
     cp_manifests = list((MAC_RUNTIME / "seed-checkpoints").glob("campaign-checkpoint-*/restore.json"))
     cp_manifests.extend(MAC_POOL_ROOT.glob("mushroom-pool-*-client-*/build/playtest-reports/expedition-survival.*/campaign-checkpoint-*/restore.json"))
@@ -443,6 +453,7 @@ def inspect_and_reap_mac(cfg):
         "latest_revision": latest_rev,
         "active_count": active + external_active,
         "external_active_count": external_active,
+        "bench_active_count": bench_active,
         "starting_count": starting,
         "held_count": held,
         "pool_held_count": pool_held,
@@ -1919,6 +1930,7 @@ def main():
         # 1. Windows worker pool ramp & frontier ratcheting
         win_target = int(cfg.get("windows_target_active", 7))
         win_ratchet_target = int(cfg.get("ratchet_slots", 5))
+        win_target = max(0, win_target - benchmark_slots(cfg, "windows"))
         win_max_starting = int(cfg.get("windows_max_starting", 2))
         win_max_per_tick = int(cfg.get("windows_max_launches_per_tick", 2))
         win_min_free = float(cfg.get("windows_min_free_gib", 6.5))
@@ -2066,9 +2078,14 @@ def main():
         if not dispatch_paused and mac_rev and mac["memory_pressure"] <= 1:
             # A starting JVM has not yet claimed its full memory allowance.
             mac_memory_slots = max(0, int((mac["avail_gib"] - mac_min_avail) // 2.5) - mac_starting)
-        slots = min(mac_max_per_tick, mac_max_starting - mac_starting, mac_memory_slots)
+        # An active benchmark JVM is already reflected in observed memory
+        # and in-flight workers. Reserve additional capacity for unstarted slots.
+        mac_bench_reserved = benchmark_slots(cfg, "mac")
+        mac_bench_idle = max(0, mac_bench_reserved - mac.get("bench_active_count", 0))
+        slots = min(mac_max_per_tick, mac_max_starting - mac_starting,
+                    max(0, mac_memory_slots - mac_bench_idle))
         if mac_target is not None:
-            slots = min(slots, mac_target - mac_in_flight)
+            slots = min(slots, mac_target - mac_in_flight - mac_bench_idle)
         mac_trip_revision = None
         try:
             mac_side_trips.reconcile(MAC_RUNTIME, MAC_POOL_ROOT, ledger)
@@ -2162,6 +2179,7 @@ def main():
             "checkpoint_pool_size": len(win_checkpoints) + len(mac_checkpoints),
             "frontier_checkpoint": top_ms,
             "launched": launched,
+            "bench_slots": {"mac": mac_bench_reserved, "windows": benchmark_slots(cfg, "windows")},
             "mac_side_trip": ledger.get("mac_side_trip"),
             "last_mac_side_trip": ledger.get("last_mac_side_trip"),
         }
