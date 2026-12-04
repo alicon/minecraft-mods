@@ -22,6 +22,9 @@ from urllib.request import urlopen
 import zipfile
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
+from pool_supervisor import require_benchmark_pass
+
 QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 SOURCE = Path('tools/mushroom-multiverse')
 WEB_SERVICES = ('multiverse-web', 'multiverse-origin', 'multiverse-telemetry')
@@ -213,10 +216,6 @@ def check_native_java(candidate, report):
 
 
 def promote_mac_java(candidate, work, qa_home, production_path, report):
-    archive = work / candidate['artifact']
-    if sha(archive) != candidate['sha256']:
-        raise RuntimeError('The native package changed after staging.')
-    evidence = check_native_java(candidate, report)
     config = pool_config(qa_home)
     with lock(config.with_name('pool-supervisor.lock')):
         state = load(config)
@@ -224,20 +223,30 @@ def promote_mac_java(candidate, work, qa_home, production_path, report):
         previous = lanes.get('mac')
         if previous != candidate['before_pin']:
             raise RuntimeError('The Mac Java pin changed since staging. Restage against the current configuration.')
+        base = candidate.get('based_on')
+        if previous and previous.get('revision'):
+            base = previous.get('exact_revision') or git(
+                'rev-parse', '--verify', previous['revision'] + '^{commit}', text=True,
+            ).strip()
+        gate_receipt = require_benchmark_pass(qa_home, candidate['revision'], base=base)
+        archive = work / candidate['artifact']
+        if sha(archive) != candidate['sha256']:
+            raise RuntimeError('The native package changed after staging.')
+        evidence = check_native_java(candidate, report)
         live_archive = qa_home / 'mac-runtime' / archive.name
         if live_archive.exists() and sha(live_archive) != candidate['sha256']:
             raise RuntimeError('A different archive already uses the candidate name.')
         if not live_archive.exists():
             atomic(live_archive, archive.read_bytes())
         pin = {'enabled': previous.get('enabled', True) if previous else True,
-               'revision': candidate['revision'][:8]}
+               'revision': candidate['revision'][:8], 'exact_revision': candidate['revision']}
         lanes['mac'] = pin
         save(work / 'mac-pin-before.json', previous)
         save(config, state)
         try:
             save(production_path, {'revision': candidate['revision'], 'at': timestamp(),
                                    'candidate': candidate['id'], 'previous_pin': previous,
-                                   'pin': pin, 'native': evidence})
+                                   'pin': pin, 'native': evidence, 'benchmark_gate': gate_receipt})
         except BaseException:
             if previous is None:
                 lanes.pop('mac')

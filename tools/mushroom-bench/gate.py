@@ -1,11 +1,27 @@
 """Evaluate comparable native benchmark runs for promotion."""
 
 from collections import Counter
+import json
+import os
+from urllib.request import Request, urlopen
 
 from results import fisher_exact, summarize
 
 
 SIGNIFICANCE = 0.10
+
+
+def post_gate_comment(issue, body):
+    token = os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
+    if not token:
+        raise ValueError('Set GH_TOKEN or GITHUB_TOKEN to post benchmark decisions')
+    request = Request(f'https://api.github.com/repos/alicon/minecraft-mods/issues/{issue}/comments',
+                      data=json.dumps({'body': body}).encode('utf-8'),
+                      headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json',
+                               'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'})
+    with urlopen(request, timeout=20) as response:
+        comment = json.load(response)
+    return {'author': comment['user']['login'], 'url': comment['html_url']}
 
 
 def trial_roster(runs):
@@ -27,6 +43,8 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix'):
             raise ValueError(f'Benchmark evidence differs in {key}')
     if base.get('chat_debug', False) != candidate.get('chat_debug', False):
         raise ValueError('Benchmark evidence differs in chat_debug')
+    if base.get('hud_debug', False) != candidate.get('hud_debug', False):
+        raise ValueError('Benchmark evidence differs in hud_debug')
 
     rows = {}
     invalid = []
@@ -81,3 +99,18 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix'):
         verdict, reason = 'PASS', 'Declared improvement measured'
     return {'verdict': verdict, 'reason': reason, 'segments': rows, 'invalid_segments': invalid,
             'regressions': regressions, 'claims': measured, 'unmet_claims': missed}
+
+
+def gate_table(decision):
+    def display(number):
+        return '—' if number is None else f'{number:.4f}'
+
+    rows = ['| Segment | Base rate | Candidate rate | Regression p | Improvement p |',
+            '| --- | ---: | ---: | ---: | ---: |']
+    for name, segment in decision['segments'].items():
+        values = (display(segment[key]) for key in ('base_rate', 'candidate_rate', 'regression_p', 'improvement_p'))
+        rows.append(f'| {name} | ' + ' | '.join(values) + ' |')
+    for claim, p_value in decision['claims'].items():
+        rows.append(f'\nClaim `{claim}` has one-sided p {display(p_value)}.')
+    rows.extend(('', f'**{decision["verdict"]}** · {decision["reason"]}'))
+    return '\n'.join(rows)

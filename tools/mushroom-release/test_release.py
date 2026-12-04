@@ -62,6 +62,17 @@ class ReleaseTests(unittest.TestCase):
             stream.write('[time] Action | Crafted 1 × wooden pickaxe.\n')
         self.assertEqual(release.check_native_java(self.candidate, self.work)['run'], 'stage')
 
+    def test_mac_promotion_refuses_an_ungated_candidate_before_installing_anything(self):
+        revision = 'a' * 40
+        config = release.pool_config(self.home)
+        previous = {'enabled': True, 'revision': 'b' * 8, 'exact_revision': 'b' * 40}
+        release.save(config, {'fleet_campaign_rollout': {'mac': previous}})
+        with self.assertRaisesRegex(RuntimeError, f'No benchmark PASS for {revision}'):
+            release.promote_mac_java({'revision': revision, 'before_pin': previous},
+                                     self.work, self.home, self.production, self.work)
+        self.assertEqual(release.load(config)['fleet_campaign_rollout']['mac'], previous)
+        self.assertFalse(self.production.exists())
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -15,6 +15,7 @@ import socket
 import struct
 import subprocess
 import time
+import zipfile
 
 import mac_side_trips
 from windows_ssh import legacy_reaper_script, powershell_stdin, shared_connection
@@ -60,6 +61,41 @@ def benchmark_slots(cfg, host):
     if type(value) is not int or value < 0:
         raise ValueError(f"bench_slots.{host} must be a nonnegative integer")
     return value
+
+
+def require_benchmark_pass(qa_home, revision, *, base=None):
+    if not re.fullmatch(r"[a-f0-9]{40}", revision or ""):
+        raise RuntimeError("Benchmark promotion requires the candidate's full commit SHA.")
+    path = qa_home / "bench" / "gates" / f"{revision}.json"
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise RuntimeError(f"No benchmark PASS for {revision}: {path}") from None
+    except (OSError, ValueError) as error:
+        raise RuntimeError(f"Could not read the benchmark gate for {revision}: {path}") from error
+    if (not isinstance(receipt, dict) or receipt.get("version") != 1
+            or receipt.get("candidate") != revision or receipt.get("verdict") != "PASS"
+            or not re.fullmatch(r"[a-f0-9]{40}", str(receipt.get("base", "")))):
+        raise RuntimeError(f"Benchmark gate did not grant PASS for {revision}: {path}")
+    if base is not None and receipt["base"] != base:
+        raise RuntimeError(f"Benchmark PASS for {revision} compared a different production pin: {path}")
+    return receipt
+
+
+def campaign_gate_error(host, revision):
+    if not revision:
+        return None
+    try:
+        full = revision
+        if host == "mac" and re.fullmatch(r"[a-f0-9]{7,12}", revision):
+            with zipfile.ZipFile(MAC_RUNTIME / f"expedition-{revision}.zip") as source:
+                full = source.comment.decode("ascii")
+            if not full.startswith(revision):
+                raise RuntimeError(f"Mac archive does not identify the selected revision {revision}.")
+        require_benchmark_pass(QA_HOME, full)
+    except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as error:
+        return str(error)
+    return None
 
 
 def load_config():
@@ -1990,6 +2026,12 @@ def main():
         mac_fleet, windows_fleet = fleet_campaign_defaults(cfg, mac_rev, win_rev)
         mac_rev = mac_fleet.get("revision", mac_rev)
         win_rev = windows_fleet.get("revision", win_rev)
+        gate_errors = {}
+        if not dispatch_paused:
+            for host, revision in (("mac", mac_rev), ("windows", win_rev)):
+                error = campaign_gate_error(host, revision)
+                if error:
+                    gate_errors[host] = error
         managed = managed_feeding_request() if not dispatch_paused else None
         side_quests = win.get("side_quests") or []
         side_live = len(side_quests)
@@ -2058,6 +2100,8 @@ def main():
                                                      next_port + len(launched), win_checkpoints)
                 if fleet:
                     launched.append(fleet)
+            if "windows" in gate_errors:
+                slots = len(launched)
             priority = launch_priority_checkpoint(
                 cfg.get("windows_priority_checkpoint_once"), win_rev, win_checkpoints, ledger,
                 next_port + len(launched), host="windows", rollout=windows_fleet,
@@ -2148,7 +2192,7 @@ def main():
             next_port = int(mac["next_port"])
 
             priority = launch_campaign_comparison(cfg.get("mac_campaign_comparison"), ledger, next_port)
-            if not priority:
+            if not priority and "mac" not in gate_errors:
                 priority = launch_priority_checkpoint(
                     cfg.get("mac_priority_checkpoint_once"), mac_rev, mac_checkpoints, ledger, next_port,
                     host="mac", rollout=mac_fleet,
@@ -2177,6 +2221,8 @@ def main():
                         ledger["mac_side_trip"] = {**worker, "token": trip["token"]}
                         ledger["mac_trip_turn_served"] = True
                         continue
+                if "mac" in gate_errors:
+                    break
                 promoted_cp = None
                 attempt_offset = 0
                 for tier in mac_promotion_tiers(mac_ratchet_live, mac_frontier_live,
@@ -2220,6 +2266,7 @@ def main():
         summary = {
             "at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "dispatch_paused": dispatch_paused,
+            "campaign_gate_errors": gate_errors,
             "campaign_default": {"mac": "fleet-hybrid" if mac_fleet else "rules",
                                  "windows": "fleet-hybrid" if windows_fleet else "rules"},
             "mac": {k: v for k, v in mac.items() if k != "checkpoints"},

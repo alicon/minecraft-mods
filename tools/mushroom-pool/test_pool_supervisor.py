@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -12,7 +13,38 @@ import campaign_comparison
 import pool_supervisor as pool
 
 
+class BenchmarkGateTests(unittest.TestCase):
+    def test_campaign_requires_a_pass_for_the_exact_worker_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            revision = 'a' * 40
+            prefix = revision[:8]
+            archive = home / f'expedition-{prefix}.zip'
+            with zipfile.ZipFile(archive, 'w') as snapshot:
+                snapshot.comment = revision.encode('ascii')
+            with patch.object(pool, 'QA_HOME', home), patch.object(pool, 'MAC_RUNTIME', home):
+                self.assertIn(f'No benchmark PASS for {revision}', pool.campaign_gate_error('mac', prefix))
+                self.assertIn(f'No benchmark PASS for {revision}', pool.campaign_gate_error('windows', revision))
+                gate = home / 'bench' / 'gates' / f'{revision}.json'
+                gate.parent.mkdir(parents=True)
+                receipt = {'version': 1, 'verdict': 'PASS', 'base': 'b' * 40, 'candidate': revision}
+                gate.write_text(json.dumps(receipt))
+                self.assertIsNone(pool.campaign_gate_error('mac', prefix))
+                self.assertIsNone(pool.campaign_gate_error('windows', revision))
+                with self.assertRaisesRegex(RuntimeError, 'different production pin'):
+                    pool.require_benchmark_pass(home, revision, base='c' * 40)
+                receipt['candidate'] = 'a' * 39 + 'b'
+                gate.write_text(json.dumps(receipt))
+                self.assertIn('did not grant PASS', pool.campaign_gate_error('mac', prefix))
+
+
 class PoolSupervisorTest(unittest.TestCase):
+    def setUp(self):
+        # The capacity and routing cases exercise revisions already admitted by the gate.
+        admitted = patch.object(pool, "campaign_gate_error", return_value=None)
+        admitted.start()
+        self.addCleanup(admitted.stop)
+
     def test_mac_replay_budget_preserves_a_frontier_slot(self):
         self.assertEqual(pool.mac_promotion_tiers(3, 0, 1, 1), ("frontier",))
         self.assertEqual(pool.mac_promotion_tiers(3, 1, 1, 1), ())

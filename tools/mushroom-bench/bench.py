@@ -18,6 +18,7 @@ import tempfile
 from threading import Event, Lock
 
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
+from gate import compare_gate, gate_table, post_gate_comment, trial_roster
 from results import WALL_TIMEOUT, classify, compare, headline, summarize
 from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, snapshot, unpack
 from windows_worker import collect_windows_trial, launch_windows_trial
@@ -368,6 +369,7 @@ def run(args, qa_home, definitions):
     if args.baseline:
         write_json(results / f'baseline-{revision}.json', output)
     print(json.dumps(output['headline']), flush=True)
+    return output
 
 
 def result_path(results, value):
@@ -378,6 +380,119 @@ def result_path(results, value):
         revision = git('rev-parse', '--verify', sha + '^{commit}')
         return results / f'{prefix}{revision}.json'
     raise ValueError(f'Provide a revision SHA or result file: {value}')
+
+
+def production_pin(qa_home, host):
+    config = read_json(qa_home / 'dads-beast/pool-config.json')
+    lane = config.get('fleet_campaign_rollout', {}).get(host) or {}
+    selected = lane.get('exact_revision') or lane.get('revision')
+    if not selected:
+        receipt = qa_home / 'releases' / f'production-{host}-java.json'
+        if receipt.is_file():
+            selected = read_json(receipt).get('revision')
+    if not selected or not re.fullmatch(r'[a-f0-9]{7,40}', selected):
+        raise ValueError(f'Could not identify the current {host} Java production pin')
+    return git('rev-parse', '--verify', selected + '^{commit}')
+
+
+def cached_gate_result(qa_home, revision, args, definitions, selected):
+    path = qa_home / 'bench/results' / f'{revision}.json'
+    if not path.is_file():
+        return None
+    result = read_json(path)
+    bridge = max((qa_home / 'mac-runtime').glob('mc-agent-mcp-*.jar'),
+                 key=lambda p: p.stat().st_mtime_ns, default=None)
+    if (result.get('revision') != revision or not result.get('finished_at')
+            or result.get('tick_rate') != args.tick_rate or result.get('hosts') != [args.host]
+            or result.get('suite_sha256') != sha256(DEFINITIONS)
+            or bridge is None or result.get('bridge_sha256') != sha256(bridge)
+            or result.get('chat_debug', False) or result.get('hud_debug', False)):
+        return None
+    for name in selected:
+        fixture_cases = cases(qa_home / 'bench/fixtures', definitions[name], K)
+        expected = sorted((key, seed, definitions[name]['start']['origin'],
+                           read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None)
+                          for key, seed, fixture in fixture_cases)
+        section = result.get('segments', {}).get(name, {})
+        if section.get('invalid') or not expected or trial_roster(section.get('runs', [])) != expected:
+            return None
+    return result
+
+
+def run_gate(args, qa_home, definitions):
+    if not all(re.fullmatch(r'[a-fA-F0-9]{7,40}', ref) for ref in (args.candidate, args.base)):
+        raise ValueError('Gate revisions must identify immutable commits by SHA')
+    candidate, base = (git('rev-parse', '--verify', ref + '^{commit}') for ref in (args.candidate, args.base))
+    path = qa_home / 'bench/gates' / f'{candidate}.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix('.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError(f'A benchmark comparison is already running for {candidate}') from error
+        return evaluate_gate(args, qa_home, definitions, candidate, base, path)
+
+
+def evaluate_gate(args, qa_home, definitions, candidate, base, path):
+    if base != production_pin(qa_home, args.host):
+        raise ValueError('The gate base differs from the current Java production pin')
+    changed = git('diff', '--no-renames', '--name-only', base, candidate, '--').splitlines()
+    if args.issue is not None and args.issue <= 0:
+        raise ValueError('--issue must identify a positive GitHub issue number')
+    if args.override is not None and (not args.override.strip() or args.change_kind != 'infrastructure'
+                                      or args.claims or any(p.startswith('mods/') for p in changed)):
+        raise ValueError('An override requires a reason and an infrastructure fix without mod changes or claims')
+    selected = list(definitions)
+    if args.override is not None or (
+            not args.claims and all(path.startswith('docs/') and path.endswith('.md') for path in changed)):
+        selected = []
+    # Leave an interrupted or inconclusive evaluation on the rejecting side.
+    metadata = {'version': 1, 'candidate': candidate, 'base': base, 'host': args.host,
+                'tick_rate': args.tick_rate, 'at': now(), 'scope': selected,
+                'changed_paths': changed, 'change_kind': args.change_kind}
+    write_json(path, {**metadata, 'verdict': 'REJECT', 'reason': 'Benchmark evaluation in progress'})
+    attempts = {base: [], candidate: []}
+
+    def measure(revision, names):
+        result = run(argparse.Namespace(revision=revision, segments=names, k=K, tick_rate=args.tick_rate,
+                                       baseline=False, host=args.host, slot_wait=args.slot_wait, resume=[],
+                                       reattach=[], reattach_mac=[]), qa_home, definitions)
+        attempts[revision].append(result['run_id'])
+        return result
+
+    if args.override is not None:
+        reason = args.override.strip()
+        audit = post_gate_comment(191, f'**Java benchmark emergency override**\n\n'
+                                  f'Candidate `{candidate}` against `{base}` on {args.host}.\n\n{reason}')
+        metadata['override'] = {**audit, 'reason': reason}
+        decision = {'verdict': 'PASS', 'reason': 'emergency infrastructure override',
+                    'segments': {}, 'claims': {}}
+    elif not selected:
+        decision = {'verdict': 'PASS', 'reason': 'no measurable effect', 'segments': {}, 'claims': {}}
+    else:
+        results = []
+        for revision in (base, candidate):
+            cached = cached_gate_result(qa_home, revision, args, definitions, selected)
+            if cached:
+                attempts[revision].append(cached['run_id'])
+            results.append(cached or measure(revision, None))
+        decision = compare_gate(*results, selected, args.claims, change_kind=args.change_kind)
+        if decision['invalid_segments']:
+            for revision, result in zip((base, candidate), results):
+                invalid = [name for name in decision['invalid_segments'] if result['segments'][name]['invalid']]
+                if invalid:
+                    retried = measure(revision, invalid)
+                    result['segments'].update(retried['segments'])
+            decision = compare_gate(*results, selected, args.claims, change_kind=args.change_kind)
+    if base != production_pin(qa_home, args.host):
+        raise ValueError('The Java production pin changed during the evaluation')
+    table = gate_table(decision)
+    print(table)
+    if args.issue is not None and not (args.issue == 191 and args.override is not None):
+        metadata['issue_comment'] = post_gate_comment(
+            args.issue, f'Benchmark `{candidate}` against `{base}` on {args.host} at {args.tick_rate} TPS.\n\n{table}')
+    write_json(path, {**metadata, **decision, 'attempts': attempts})
+    return int(decision['verdict'] != 'PASS')
 
 
 def parse_args():
@@ -403,6 +518,16 @@ def parse_args():
     freeze.add_argument('segment')
     freeze.add_argument('manifests', type=Path, nargs='+')
     freeze.add_argument('--provenance', type=Path)
+    gate = cmds.add_parser('gate')
+    gate.add_argument('--candidate', required=True)
+    gate.add_argument('--base', required=True)
+    gate.add_argument('--claims', type=lambda value: value.split(','), default=[])
+    gate.add_argument('--change-kind', choices=('fix', 'refactor', 'infrastructure'), default='fix')
+    gate.add_argument('--issue', type=int, help='post the verdict to the owning GitHub issue')
+    gate.add_argument('--override', help='reason for an emergency infrastructure repair, posted to #191')
+    gate.add_argument('--host', choices=('mac', 'windows'), default='mac')
+    gate.add_argument('--tick-rate', type=int, choices=range(1, 1001), default=20, metavar='TPS')
+    gate.add_argument('--slot-wait', type=int, default=3600, metavar='SECONDS')
     return parser.parse_args()
 
 
@@ -418,6 +543,8 @@ def main():
             before, after = (read_json(result_path(bench / 'results', value))
                              for value in (args.before, args.after))
             print(compare(before, after))
+        elif args.command == 'gate':
+            return run_gate(args, qa_home, definitions)
         else:
             provenance = read_json(args.provenance) if args.provenance else None
             print(freeze_segment(bench / 'fixtures', definitions[args.segment], args.manifests, provenance))
