@@ -143,6 +143,12 @@ python3 tools/mushroom-bench/kb.py categories --source historical --limit 15
 python3 tools/mushroom-bench/kb.py ingest-bench /path/to/completed-result.json
 ```
 
+To catch up from a local benchmark results directory, pass the directory to
+`ingest-bench` and select a host with `--host mac` or `--host windows`.
+The import skips active attempts and category replays. Category totals count
+each native report once, while every attempt retains its full set of trials.
+Single-trial standing receipts contribute to category history.
+
 `kb.py` writes to `knowledge/knowledge.sqlite3` under the QA root. Use
 `--database` before the command to inspect or populate a separate database.
 Imports are idempotent by platform and native run ID, or by benchmark

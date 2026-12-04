@@ -96,27 +96,35 @@ def record_gate_permission(qa_home, path, receipt):
     return record_gate_result(qa_home, path, receipt)
 
 
-def benchmark_runs(path):
-    result = json.loads(path.read_text(encoding='utf-8'))
-    if result.get('scope') == 'category-replay':
-        raise ValueError('A category replay is evidence outside the frozen benchmark')
-    revision = result['revision']
-    attempt = result['run_id']
-    finished = result['finished_at']
-    if not finished:
-        raise ValueError(f'Benchmark attempt is incomplete: {path}')
-    for segment, summary in result['segments'].items():
-        for row in summary['runs']:
-            fixture = row['fixture']
-            outcome = row['outcome']
-            if outcome not in OUTCOMES:
-                raise ValueError(f'Unknown benchmark outcome: {outcome}')
-            example = row.get('category') if outcome != 'pass' else None
-            yield 'bench', Run(
-                f'bench:{revision}:{attempt}:{segment}:{fixture}', revision, segment, fixture,
-                'bench', outcome, normalize_category(example) if example else None,
-                row['report'], result['tick_rate'], row.get('finished_at') or finished, example,
-            )
+def benchmark_runs(path, *, host=None):
+    bulk = path.is_dir()
+    for receipt in sorted(path.glob('*/*.json')) if bulk else (path,):
+        result = json.loads(receipt.read_text(encoding='utf-8'))
+        if result.get('scope') == 'category-replay':
+            if bulk:
+                continue
+            raise ValueError('A category replay is evidence outside the frozen benchmark')
+        finished = result['finished_at']
+        if not finished:
+            if bulk:
+                continue
+            raise ValueError(f'Benchmark attempt is incomplete: {receipt}')
+        revision = result['revision']
+        attempt = result['run_id']
+        for segment, summary in result['segments'].items():
+            for row in summary['runs']:
+                if host is not None and row.get('host') != host:
+                    continue
+                fixture = row['fixture']
+                outcome = row['outcome']
+                if outcome not in OUTCOMES:
+                    raise ValueError(f'Unknown benchmark outcome: {outcome}')
+                example = row.get('category') if outcome != 'pass' else None
+                yield 'bench', Run(
+                    f'bench:{revision}:{attempt}:{segment}:{fixture}', revision, segment, fixture,
+                    'bench', outcome, normalize_category(example) if example else None,
+                    row['report'], result['tick_rate'], row.get('finished_at') or finished, example,
+                )
 
 
 def insert_run(db, run):
@@ -210,11 +218,18 @@ def categories(database, source, limit):
     placeholders = ','.join('?' for _ in selected)
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         counts = db.execute(f"""
+            WITH scored AS (
+                SELECT category, outcome, row_number() OVER (
+                    PARTITION BY source, CASE WHEN source = 'bench' THEN coalesce(nullif(report, ''), id) ELSE id END
+                    ORDER BY julianday(finished_at) DESC, finished_at DESC, id DESC
+                ) AS newest
+                FROM run WHERE source IN ({placeholders})
+            )
             SELECT category, COUNT(*),
                    SUM(outcome = 'fail-bot'), SUM(outcome = 'fail-harness'),
                    SUM(outcome = 'fail-mushroom'), SUM(outcome = 'timeout'),
                    SUM(outcome = 'fail-unclassified')
-            FROM run WHERE source IN ({placeholders}) AND category IS NOT NULL
+            FROM scored WHERE newest = 1 AND category IS NOT NULL
             GROUP BY category ORDER BY COUNT(*) DESC, category LIMIT ?
             """, (*selected, limit)).fetchall()
     lines = ['| Category | Runs | Bot | Harness | Mushroom | Timeout | Unclassified |',
@@ -276,6 +291,8 @@ def brief(database):
 
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         latest = db.execute('''SELECT id, revision FROM run WHERE source = 'bench'
+            AND id NOT GLOB 'bench:*:*-standing-mac:*'
+            AND id NOT GLOB 'bench:*:*-standing-windows:*'
             ORDER BY julianday(finished_at) DESC, finished_at DESC, id DESC LIMIT 1''').fetchone()
         failures = []
         if latest:
@@ -315,8 +332,9 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     reports = commands.add_parser('ingest-reports', help='ingest Mac reports and a Windows snapshot')
     reports.add_argument('paths', type=Path, nargs='+')
-    benchmark = commands.add_parser('ingest-bench', help='ingest a completed benchmark result')
-    benchmark.add_argument('path', type=Path)
+    benchmark = commands.add_parser('ingest-bench', help='ingest completed benchmark results')
+    benchmark.add_argument('path', type=Path, help='a result file or the benchmark results directory')
+    benchmark.add_argument('--host', choices=('mac', 'windows'), help='import receipts for one host')
     benchmark.add_argument('--refresh-classification', action='store_true',
                            help='replace scores for the same already-ingested native reports')
     query = commands.add_parser('categories', help='print failure counts in Markdown')
@@ -401,7 +419,9 @@ def main():
             if args.command == 'ingest-reports':
                 records = [record for path in args.paths for record in historical_reports(path)]
             else:
-                records = list(benchmark_runs(args.path))
+                if args.path.is_dir() and args.refresh_classification:
+                    parser.error('Refresh classification using the exact result file.')
+                records = list(benchmark_runs(args.path, host=args.host))
             counts = ingest(database, records, refresh=getattr(args, 'refresh_classification', False))
             for category in sorted({run.category for _, run in records if run is not None and run.category}):
                 try:
