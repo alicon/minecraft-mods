@@ -5,7 +5,9 @@ import baritone.api.IBaritone;
 import baritone.api.Settings;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.utils.BlockOptionalMetaLookup;
+import baritone.api.utils.input.Input;
 import com.google.gson.JsonObject;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -181,6 +183,8 @@ public final class BridgeBaritonePath implements Runnable {
 		response.addProperty("state", state);
 		response.addProperty("reason", reason);
 		response.addProperty("ticks", ticks);
+		var input = BaritoneAPI.getProvider().getPrimaryBaritone().getInputOverrideHandler();
+		response.addProperty("inputsHeld", Arrays.stream(Input.values()).anyMatch(input::isInputForcedDown));
 		var position = new JsonObject();
 		if (client.player != null) {
 			BlockPos block = client.player.blockPosition();

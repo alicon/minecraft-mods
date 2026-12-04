@@ -102,6 +102,9 @@ final class ExpeditionBaritoneBridgeScenario {
 		if (!state.equals(response.get("state").getAsString()) || !reason.equals(response.get("reason").getAsString())) {
 			throw new AssertionError("Expected " + state + "/" + reason + " but got " + response);
 		}
+		if (!"pathing".equals(state) && response.get("inputsHeld").getAsBoolean()) {
+			throw new AssertionError("Terminal path result still held inputs: " + response);
+		}
 	}
 
 	private JsonObject call(String path) {

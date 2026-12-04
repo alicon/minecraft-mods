@@ -24,6 +24,7 @@ public final class ExpeditionBaritoneClientGameTest implements FabricClientGameT
 		var builder = context.worldBuilder().adjustSettings(settings -> {
 			settings.setName(ExpeditionBaritoneBridgeScenario.SAVE_NAME);
 			settings.getGameRules().set(GameRules.BLOCK_DROPS, true, null);
+			settings.getGameRules().set(GameRules.RESPAWN_RADIUS, 0, null);
 		});
 		try (var world = builder.create()) {
 			world.getClientWorld().waitForChunksRender();
