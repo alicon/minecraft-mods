@@ -40,6 +40,10 @@ CREATE TABLE IF NOT EXISTS hypothesis (
     id INTEGER PRIMARY KEY, claim TEXT, experiment TEXT, result TEXT, status TEXT,
     shelved_reason TEXT, evidence TEXT, owner TEXT, opened_at TEXT, closed_at TEXT
 );
+CREATE TABLE IF NOT EXISTS structural_bet (
+    hypothesis_id INTEGER PRIMARY KEY REFERENCES hypothesis(id), issue INTEGER NOT NULL UNIQUE,
+    success TEXT NOT NULL, refuted TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS run_category ON run(category);
 """ + fix_attempts.SCHEMA
 
@@ -264,14 +268,41 @@ def hypotheses(database, status):
             WHERE (? IS NULL OR status = ?) ORDER BY id''', (status, status))]
 
 
-def brief(database):
+def record_structural_bet(database, bet, issue, link):
+    with writer(database) as db:
+        current = db.execute('SELECT h.id, h.claim FROM structural_bet b JOIN hypothesis h ON h.id = b.hypothesis_id'
+                             ' WHERE b.issue = ?', (issue,)).fetchone()
+        if current:
+            if current[1] != bet['hypothesis']:
+                raise ValueError(f'Issue #{issue} already tracks another structural hypothesis')
+            return current[0]
+        claim = bet['hypothesis']
+        known = db.execute('SELECT id, status FROM hypothesis WHERE claim = ? ORDER BY id LIMIT 1', (claim,)).fetchone()
+        experiment = f'{bet["experiment"]}\nExpected change: {bet["expected_change"]}'
+        if known:
+            hypothesis_id, status = known
+            if status == 'shelved':
+                db.execute('''UPDATE hypothesis SET status = 'open', shelved_reason = NULL, closed_at = NULL
+                    WHERE id = ?''', (hypothesis_id,))
+            db.execute('UPDATE hypothesis SET experiment = ?, evidence = ?, owner = ? WHERE id = ?',
+                       (experiment, link, 'Sol', hypothesis_id))
+        else:
+            hypothesis_id = db.execute('''INSERT INTO hypothesis (claim, experiment, status, evidence, owner, opened_at)
+                VALUES (?, ?, 'open', ?, 'Sol', ?)''', (claim, experiment, link, now())).lastrowid
+        db.execute('INSERT INTO structural_bet VALUES (?, ?, ?, ?)',
+                   (hypothesis_id, issue, bet['success'], bet['refuted']))
+        return hypothesis_id
+
+
+def brief(database, *, full=False):
     def line(value):
         return ' '.join((value or '').split())
 
     def section(title, entries):
         entries = list(entries)
-        return [f'## {title}', *(f'- {entry}' for entry in entries[:10]),
-                *([f'- {len(entries) - 10} more.'] if len(entries) > 10 else []),
+        visible = entries if full else entries[:10]
+        return [f'## {title}', *(f'- {entry}' for entry in visible),
+                *([f'- {len(entries) - len(visible)} more.'] if len(entries) > len(visible) else []),
                 *(['- None recorded.'] if not entries else []), '']
 
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
@@ -285,13 +316,28 @@ def brief(database):
                 WHERE source = 'bench' AND substr(id, 1, ?) = ?''', (len(cohort), cohort)).fetchone()[0]
             failures = db.execute('''SELECT run.category, count(*) FROM run JOIN category ON category.key = run.category
                 WHERE run.source = 'bench' AND substr(run.id, 1, ?) = ? AND category.status = 'open'
-                GROUP BY run.category ORDER BY count(*) DESC, run.category LIMIT 10''', (len(cohort), cohort)).fetchall()
+                GROUP BY run.category ORDER BY count(*) DESC, run.category LIMIT ?''',
+                                  (len(cohort), cohort, -1 if full else 10)).fetchall()
         suspects = db.execute('''SELECT key FROM category WHERE status = 'architecture-suspect'
             ORDER BY fix_attempts DESC, key''').fetchall()
         has_decisions = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'decision'").fetchone()
-        decisions = db.execute('SELECT decision FROM decision ORDER BY id DESC LIMIT 5').fetchall() if has_decisions else []
-    active = [row for row in hypotheses(database, None) if row['status'] in ('open', 'shelved')]
+        decisions = db.execute('SELECT decision, why FROM decision ORDER BY id DESC LIMIT ?',
+                               (-1 if full else 5,)).fetchall() if has_decisions else []
+        has_bets = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'structural_bet'").fetchone()
+        bets = db.execute('''SELECT h.id, b.issue, h.claim, h.owner, h.experiment, b.success, b.refuted
+            FROM structural_bet b JOIN hypothesis h ON h.id = b.hypothesis_id WHERE h.status = 'open'
+            ORDER BY h.id''').fetchall() if has_bets else []
+    all_hypotheses = hypotheses(database, None)
+    active = [row for row in all_hypotheses if row['status'] in ('open', 'shelved')]
     lines = ['# Mushroom QA knowledge brief', '']
+    if bets:
+        entries = []
+        for _, issue, claim, owner, experiment, success, refuted in bets:
+            summary = f'Issue #{issue} · {line(claim)} ({line(owner)})'
+            if full:
+                summary += f'\n  - Experiment. {line(experiment)}\n  - Success. {line(success)}\n  - Refutation. {line(refuted)}'
+            entries.append(summary)
+        lines.extend(section('Structural bets to run first', entries))
     if latest:
         attempt = cohort_id.split(':', 2)[2]
         lines.extend([f'Latest benchmark `{attempt}` at `{latest[1][:12]}`. {total} scored trials.', ''])
@@ -300,10 +346,18 @@ def brief(database):
     lines.extend(section('Open categories in the latest benchmark',
                          (f'{line(key)} ({count}/{total}, {count / total:.0%})' for key, count in failures)))
     lines.extend(section('Architecture suspects', (line(key) for (key,) in suspects)))
-    lines.extend(section('Open hypotheses', (f'#{row["id"]} {line(row["claim"])}' for row in active if row['status'] == 'open')))
+    bet_ids = {bet[0] for bet in bets}
+    lines.extend(section('Open hypotheses', (f'#{row["id"]} {line(row["claim"])}'
+                                             for row in active if row['status'] == 'open' and row['id'] not in bet_ids)))
     lines.extend(section('Shelved hypotheses', (f'#{row["id"]} {line(row["claim"])} ({line(row["shelved_reason"])})'
                                                 for row in active if row['status'] == 'shelved')))
-    lines.extend(section('Recent decisions', (line(decision) for (decision,) in decisions)))
+    if full:
+        lines.extend(section('Hypothesis experiment history', (
+            f'#{row["id"]} {line(row["claim"])} [{row["status"]}]. '
+            + ' '.join(line(row[key]) for key in ('experiment', 'result', 'shelved_reason', 'evidence') if row[key])
+            for row in all_hypotheses)))
+    lines.extend(section('Recent decisions', (line(decision) + (f' ({line(why)})' if full and why else '')
+                                               for decision, why in decisions)))
     return '\n'.join(lines).rstrip()
 
 
@@ -322,7 +376,8 @@ def main():
     query = commands.add_parser('categories', help='print failure counts in Markdown')
     query.add_argument('--source', choices=('historical', 'bench', 'all'), default='historical')
     query.add_argument('--limit', type=int, default=15)
-    commands.add_parser('brief', help='summarize the latest benchmark and active knowledge')
+    brief_cmd = commands.add_parser('brief', help='summarize the latest benchmark and active knowledge')
+    brief_cmd.add_argument('--full', action='store_true', help='include full hypothesis and decision histories')
     freeze = commands.add_parser('freeze-replay', help='freeze the first usable recorded archive for a category')
     freeze.add_argument('category')
     freeze.add_argument('--source-run', help='freeze an alternate from this exact recorded run ID')
@@ -374,7 +429,7 @@ def main():
                 raise ValueError('--limit must be positive')
             print(categories(database, args.source, args.limit))
         elif args.command == 'brief':
-            print(brief(database))
+            print(brief(database, full=args.full))
         elif args.command in ('freeze-replay', 'replay'):
             fixture = getattr(args, 'fixture', None) or category_replay(
                 database, args.category, checkpoint_path=getattr(args, 'checkpoint', None),

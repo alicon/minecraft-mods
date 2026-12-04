@@ -223,3 +223,19 @@ the knowledge store and puts one pending request in
 `knowledge/convergence-request.json`. The reviewer acknowledges its exact
 request ID after posting the memo and records the evidence link. The next
 weekly deadline is seven days after that acknowledgment.
+
+Run an independent review on an existing request with
+`python3 tools/mushroom-bench/converge.py --source EXACT_MAC_PRODUCTION_SHA`.
+`--check` runs the detector first and uses the current Mac production SHA if
+it finds a pending request. The reviewer receives the taste document, the full
+knowledge brief, exact gate history, grouped failure rates, fix attempts and
+Git churn. Its two fresh read-only Codex sessions first diagnose capabilities,
+then inspect all prior hypotheses and propose experiments. The optional
+`knowledge/convergence-config.json` sets `timeout_seconds` (at least 2700),
+`codex`, `model` and `history_start`.
+
+Review artifacts stay under `knowledge/convergence/<request-id>/`. Add
+`--publish` to file the memo and up to three structural bets. Use repeated
+`--bet NUMBER` options to select proposals on the first publication. A retry
+uses the saved selection and checks GitHub receipts before repeating writes.
+Published experiments appear before failure categories in `kb.py brief`.
