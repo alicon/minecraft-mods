@@ -6,10 +6,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from bench import DEFINITIONS, cached_gate_results, evaluate_gate, import_standing_trials, parse_args
+from bench import (DEFINITIONS, cached_gate_results, evaluate_gate, gate_category_evidence,
+                   import_standing_trials, parse_args)
 from fixtures import read_json, sha256, write_json
 from gate import compare_gate, gate_table
-from results import fisher_exact, summarize
+from results import OWNER_DEATH_CATEGORY, classify, fisher_exact, summarize
 
 
 def attempt(passes, *, harness_failures=0, category='route', tick_rate=20, host='mac'):
@@ -44,6 +45,73 @@ class GateTests(unittest.TestCase):
         result = self.evaluate(attempt(2), attempt(2, category='other'), ('category:route',))
         self.assertEqual(result['verdict'], 'PASS')
         self.assertLess(result['claims']['category:route'], 0.10)
+
+    def test_passive_stay_event_cannot_hide_an_unchanged_owner_death(self):
+        claim = f'category:{OWNER_DEATH_CATEGORY}'
+        criteria = {'status': 'finished', 'log_markers': ['Benchmark native | Exit']}
+        definitions = {'S8-dragon': {'pass': criteria}}
+        candidate, base = 'a' * 40, 'b' * 40
+        args = Namespace(claims=[claim], host='mac', tick_rate=20, issue=None,
+                         override=None, change_kind='fix')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def native_attempt(side, with_events):
+                result = attempt(0)
+                runs = result['segments']['S4-blaze']['runs']
+                for index, trial in enumerate(runs):
+                    report = root / f'{side}-{index}'
+                    report.mkdir()
+                    (report / 'status').write_text('failed')
+                    (report / 'game.log').write_text(
+                        'Caused by: java.lang.AssertionError: The Survival player is dead\n')
+                    if index < with_events:
+                        (report / 'mushroom-violations.jsonl').write_text(
+                            '{"id":"M7-stay","detail":"Moved away from the stay position"}\n')
+                    outcome, category = classify(report, criteria, 1)
+                    trial.update(outcome=outcome, category=category, report=str(report), returncode=1)
+                result['segments'] = {'S8-dragon': summarize(runs)}
+                return result, []
+
+            before, after = native_attempt('base', 0), native_attempt('candidate', 6)
+            path = root / f'{candidate}.json'
+            with patch('bench.production_pin', return_value=base), \
+                    patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
+                    patch('bench.cached_gate_results', side_effect=[before, after]), \
+                    patch('bench.subprocess.run') as grant, redirect_stdout(io.StringIO()):
+                self.assertEqual(evaluate_gate(args, root, definitions, candidate, base, path), 1)
+                grant.assert_not_called()
+            receipt = read_json(path)['hosts']['mac']
+            self.assertEqual(receipt['category_counts'][claim], {'base': 10, 'candidate': 10})
+            self.assertEqual(receipt['unmet_claims'], [claim])
+
+    def test_passive_category_uses_each_eligible_run_with_a_comparable_monitor(self):
+        claim = 'category:M7-stay: Moved away from the stay position'
+        criteria = {'status': 'finished', 'log_markers': []}
+        definitions = {'S4-blaze': {'pass': criteria}}
+        event = '{"id":"M7-stay","detail":"Moved away from the stay position"}\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clean = root / 'clean'
+            observed = root / 'observed'
+            for report in (clean, observed):
+                report.mkdir()
+                (report / 'status').write_text('finished')
+            (observed / 'mushroom-violations.jsonl').write_text(event * 2)
+            base, candidate = attempt(10), attempt(10)
+            for result, marked in ((base, 6), (candidate, 0)):
+                for index, trial in enumerate(result['segments']['S4-blaze']['runs']):
+                    trial.update(report=str(observed if index < marked else clean), returncode=0)
+
+            for comparable, expected_count, verdict in ((True, 6, 'PASS'), (False, 0, 'REJECT')):
+                with self.subTest(comparable=comparable):
+                    def evidence(name, trial):
+                        return gate_category_evidence(definitions, comparable, name, trial)
+
+                    result = self.evaluate(base, candidate, (claim,), category_evidence=evidence)
+                    self.assertEqual(result['category_counts'][claim], {'base': expected_count, 'candidate': 0})
+                    self.assertEqual(result['verdict'], verdict)
 
     def test_exact_category_claim_keeps_commas_and_combines_with_segment_claims(self):
         category = 'category:Error: Could not gather wool, leather, string and black dye for Mushroom’s expedition gear'

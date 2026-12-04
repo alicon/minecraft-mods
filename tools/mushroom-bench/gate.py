@@ -51,7 +51,7 @@ def one_sided(a_count, a_total, b_count, b_total, alternative):
     return fisher_exact(a_count, a_total - a_count, b_count, b_total - b_count, alternative)
 
 
-def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix'):
+def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', category_evidence=None):
     """Apply the regression rule first, then evaluate the declared improvements."""
     for key in ('suite_sha256', 'bridge_sha256', 'tick_rate', 'hosts'):
         if not base.get(key) or base[key] != candidate.get(key):
@@ -69,6 +69,7 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix'):
     regressions = []
     categories = (Counter(), Counter())
     totals = [0, 0]
+    measures_categories = any(claim.startswith('category:') for claim in claims)
     for name in segments:
         before = base['segments'][name]['runs']
         after = candidate['segments'][name]['runs']
@@ -96,9 +97,12 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix'):
         )
         if row['regression_p'] < SIGNIFICANCE:
             regressions.append(name)
-        for side, runs in enumerate((a_runs, b_runs)):
-            totals[side] += len(runs)
-            categories[side].update(item['category'] for item in runs if item.get('category'))
+        if measures_categories:
+            for side, runs in enumerate((a_runs, b_runs)):
+                totals[side] += len(runs)
+                for trial in runs:
+                    keys = category_evidence(name, trial) if category_evidence else (trial.get('category'),)
+                    categories[side].update(set(filter(None, keys)))
 
     measured = {}
     category_counts = {}

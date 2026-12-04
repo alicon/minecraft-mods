@@ -60,6 +60,10 @@ def violation_counts(report):
     return dict(Counter(event['id'] for event in violation_events(report)))
 
 
+def violation_category(event):
+    return f'{event["id"]}: {normalize_category(event["detail"])}'
+
+
 def record_native_proof(report, criteria, returncode):
     """Copy exact native evidence from historical or current pinned launchers."""
     playtest = read_log(report, 'playtest.log')
@@ -76,7 +80,7 @@ def record_native_proof(report, criteria, returncode):
                     stream.write(verified + '\n')
 
 
-def classify(report, criteria, returncode, timed_out=False):
+def classify(report, criteria, returncode, timed_out=False, *, include_passive=True):
     status = read_log(report, 'status').strip()
     playtest = read_log(report, 'playtest.log')
     controller = read_log(report, 'controller.log')
@@ -87,11 +91,10 @@ def classify(report, criteria, returncode, timed_out=False):
         for marker in criteria['log_markers']
     ):
         return 'pass', None
-    events = violation_events(report)
+    events = violation_events(report) if include_passive else []
     monitor = read_log(report, 'mushroom-invariant-violation').strip()
     if events:
-        last = events[-1]
-        return 'fail-mushroom', f'{last["id"]}: {normalize_category(last["detail"])}'
+        return 'fail-mushroom', violation_category(events[-1])
     if monitor:
         outcome, error = 'fail-mushroom', monitor
     elif timed_out:

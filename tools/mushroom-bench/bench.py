@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import fcntl
+from functools import partial
 import hashlib
 import json
 from itertools import zip_longest
@@ -20,7 +21,8 @@ from threading import Event, Lock
 
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
 from gate import compare_gate, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
-from results import WALL_TIMEOUT, classify, compare, headline, read_log, summarize, violation_counts
+from results import (WALL_TIMEOUT, classify, compare, headline, read_log, summarize,
+                     violation_category, violation_counts, violation_events)
 from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
 from pool_supervisor import benchmark_host_receipts, recorded_java_pin
 from windows_worker import collect_windows_trial, launch_windows_trial
@@ -28,8 +30,13 @@ from windows_worker import collect_windows_trial, launch_windows_trial
 
 DEFAULT_QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 DEFINITIONS = Path(__file__).resolve().with_name('segments.json')
-HUD_SOURCE = ('mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/'
-              'dev/alicon/mushroomyorkie/entity/ExpeditionDebugHud.java')
+CLIENT_GAME_TEST = ('mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/'
+                    'dev/alicon/mushroomyorkie/entity')
+HUD_SOURCE = f'{CLIENT_GAME_TEST}/ExpeditionDebugHud.java'
+PASSIVE_MONITOR_SOURCES = tuple(f'{CLIENT_GAME_TEST}/{file}.java' for file in (
+    'MushroomInvariantMonitor', 'ExpeditionSurvivalClientGameTest',
+    'ExpeditionReunionClientScenario', 'ExpeditionEndReturnClientScenario',
+))
 
 
 def git(*args):
@@ -544,6 +551,24 @@ def cached_gate_results(qa_home, revision, args, definitions, selected):
     return combined, attempts
 
 
+def comparable_passive_monitor(base, candidate):
+    """A passive category can be compared only under the same native monitor."""
+    base_sources, candidate_sources = (
+        git('ls-tree', revision, '--', *PASSIVE_MONITOR_SOURCES) for revision in (base, candidate))
+    return (any(line.endswith('\t' + PASSIVE_MONITOR_SOURCES[0]) for line in base_sources.splitlines())
+            and base_sources == candidate_sources)
+
+
+def gate_category_evidence(definitions, include_passive, name, trial):
+    report = Path(trial['report'])
+    _, terminal = classify(report, definitions[name]['pass'], trial['returncode'],
+                           trial.get('timed_out', False), include_passive=False)
+    if terminal:
+        yield terminal
+    if include_passive:
+        yield from (violation_category(event) for event in violation_events(report))
+
+
 def run_gate(args, qa_home, definitions):
     if not all(re.fullmatch(r'[a-fA-F0-9]{7,40}', ref) for ref in (args.candidate, args.base)):
         raise ValueError('Gate revisions must identify immutable commits by SHA')
@@ -608,6 +633,12 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     elif not selected:
         decision = {'verdict': 'PASS', 'reason': 'no measurable effect', 'segments': {}, 'claims': {}}
     else:
+        category_evidence = None
+        if any(claim.startswith('category:') for claim in args.claims):
+            include_passive = comparable_passive_monitor(base, candidate)
+            metadata['passive_categories_comparable'] = include_passive
+            category_evidence = partial(gate_category_evidence, definitions, include_passive)
+
         results = []
         for revision in (base, candidate):
             cached, run_ids = cached_gate_results(qa_home, revision, args, definitions, selected)
@@ -625,7 +656,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
                 if missing:
                     fresh = measure(revision, None if missing == list(definitions) else missing)
                     results[index] = {**fresh, 'segments': {**result['segments'], **fresh['segments']}}
-            decision = compare_gate(*results, selected, args.claims, change_kind=args.change_kind)
+            decision = compare_gate(*results, selected, args.claims, change_kind=args.change_kind,
+                                    category_evidence=category_evidence)
             if decision['invalid_segments']:
                 for revision, result, side in zip((base, candidate), results, ('base', 'candidate')):
                     invalid = [name for name in decision['invalid_segments']
@@ -634,10 +666,13 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
                     if invalid:
                         retried = measure(revision, invalid, resume_standing=False)
                         result['segments'].update(retried['segments'])
-                decision = compare_gate(*results, selected, args.claims, change_kind=args.change_kind)
+                decision = compare_gate(*results, selected, args.claims, change_kind=args.change_kind,
+                                        category_evidence=category_evidence)
     if base != production_pin(qa_home, args.host):
         raise ValueError('The Java production pin changed during the evaluation')
     table = gate_table(decision)
+    if metadata.get('passive_categories_comparable') is False:
+        table += '\nPassive categories require matching native monitors. Terminal failure counts are comparable.'
     print(table)
     if args.issue is not None and not (args.issue == 191 and args.override is not None):
         metadata['issue_comment'] = post_gate_comment(
