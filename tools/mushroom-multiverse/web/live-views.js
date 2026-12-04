@@ -78,6 +78,7 @@ export function createLiveViews({el, api}) {
     try {
       const response = await api("live-views");
       if (closed) return;
+      const previous = views.find(view => view.id === selected);
       views = response.views;
       const signature = JSON.stringify(views.map(({id, title}) => ({id, title})));
       if (signature !== listVersion) {
@@ -90,6 +91,8 @@ export function createLiveViews({el, api}) {
         if (id !== selected || !id) select(id);
       }
       showDebug();
+      const current = views.find(view => view.id === selected);
+      if (current?.id === previous?.id && previous?.frame_available === false && current.frame_available) draw();
     } catch {
       if (!closed && !selected) setStatus("The live run list is unavailable. Retrying…");
     } finally {
