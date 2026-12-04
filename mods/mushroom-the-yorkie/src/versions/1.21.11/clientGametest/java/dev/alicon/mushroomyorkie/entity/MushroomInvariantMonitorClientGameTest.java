@@ -42,6 +42,7 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 				server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).claimFor(minecraft.getPlayerList().getPlayer(ownerId)));
 				checkPhysicalAndCare(context, server, report, dogId, ownerId);
 				checkFollowAndPortal(context, server, report, dogId, ownerId);
+				checkShelterRetreat(context, server, report, dogId, ownerId);
 				checkStayAndExistence(context, server, report, dogId, ownerId);
 				long before = server.computeOnServer(minecraft -> minecraft.overworld().getGameTime());
 				context.waitTicks(20);
@@ -141,12 +142,41 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 			var owner = minecraft.getPlayerList().getPlayer(ownerId);
 			owner.teleportTo(minecraft.overworld(), NEAR.getX() + 0.5, NEAR.getY(), NEAR.getZ() + 0.5, Set.of(), 0, 0, false);
 			owner.setNoGravity(false);
-			dog(minecraft.overworld(), dogId).setMushroomOrderedToSit(true);
 		});
+	}
+
+	private static void checkShelterRetreat(ClientGameTestContext context, TestServerContext server, Path report,
+			UUID dogId, UUID ownerId) throws IOException {
+		server.runOnServer(minecraft -> {
+			var dog = dog(minecraft.overworld(), dogId);
+			dog.setMushroomOrderedToSit(false);
+			dog.expeditionCamp.setHolding(true);
+			move(dog, DOG);
+		});
+		returnAfterCompanionMoves(context, server, dogId, ownerId);
+		if (Files.readString(report.resolve("mushroom-violations.jsonl")).contains("M7-stay")) {
+			throw new AssertionError("An automatic shelter retreat was treated as an owner's stay order");
+		}
+		server.runOnServer(minecraft -> {
+			var dog = dog(minecraft.overworld(), dogId);
+			dog.expeditionCamp.setHolding(false);
+			move(dog, DOG);
+		});
+		context.waitTicks(25);
 	}
 
 	private static void checkStayAndExistence(ClientGameTestContext context, TestServerContext server, Path report,
 			UUID dogId, UUID ownerId) throws IOException {
+		server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).setMushroomOrderedToSit(true));
+		returnAfterCompanionMoves(context, server, dogId, ownerId);
+		assertObserved(report, "M7-stay");
+		server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).discard());
+		context.waitTicks(150);
+		assertObserved(report, "M1-exists");
+	}
+
+	private static void returnAfterCompanionMoves(ClientGameTestContext context, TestServerContext server,
+			UUID dogId, UUID ownerId) {
 		context.waitTicks(25);
 		server.runOnServer(minecraft -> move(minecraft.getPlayerList().getPlayer(ownerId), AWAY));
 		context.waitTicks(25);
@@ -155,10 +185,6 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 			move(minecraft.getPlayerList().getPlayer(ownerId), NEAR);
 		});
 		context.waitTicks(25);
-		assertObserved(report, "M7-stay");
-		server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).discard());
-		context.waitTicks(150);
-		assertObserved(report, "M1-exists");
 	}
 
 	private static MushroomYorkieEntity dog(ServerLevel level, UUID id) {
