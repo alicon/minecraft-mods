@@ -4,6 +4,7 @@ import argparse
 from collections import Counter
 from contextlib import closing, contextmanager
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -165,20 +166,26 @@ def ingest(database, records, *, refresh=False):
     return counts
 
 
-def category_replay(database, category, *, checkpoint_path=None, use_seed=False):
-    with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=rw', uri=True)) as db:
+def category_replay(database, category, *, checkpoint_path=None, use_seed=False, source_run=None):
+    with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         record = db.execute('SELECT replay_fixture FROM category WHERE key = ?', (category,)).fetchone()
         if record is None:
             raise ValueError(f'Unknown failure category: {category}')
-        if record[0]:
+        if record[0] and source_run is None:
             fixture = Path(record[0])
             if not fixture.is_dir():
                 raise ValueError(f'The recorded replay fixture is missing: {fixture}')
             return fixture
-        sources = db.execute('''SELECT id, report FROM run WHERE category = ?
-            ORDER BY julianday(finished_at), finished_at, id''', (category,)).fetchall()
-    fixture = freeze_replay(database.resolve().parent / 'replay-fixtures', category, sources,
-                            checkpoint_path=checkpoint_path, use_seed=use_seed)
+        sources = db.execute('''SELECT id, report FROM run WHERE category = ? AND (? IS NULL OR id = ?)
+            ORDER BY julianday(finished_at), finished_at, id''', (category, source_run, source_run)).fetchall()
+    root = database.resolve().parent / 'replay-fixtures'
+    if source_run is not None:
+        if not sources:
+            raise ValueError(f'The requested run is not recorded for this category: {source_run}')
+        identity = json.dumps([source_run, use_seed, str(checkpoint_path.resolve()) if checkpoint_path else None])
+        root = root / 'alternates' / hashlib.sha256(identity.encode()).hexdigest()
+        return freeze_replay(root, category, sources, checkpoint_path=checkpoint_path, use_seed=use_seed)
+    fixture = freeze_replay(root, category, sources, checkpoint_path=checkpoint_path, use_seed=use_seed)
     if fixture is not None:
         with writer(database) as db:
             db.execute('UPDATE category SET replay_fixture = ? WHERE key = ? AND replay_fixture IS NULL',
@@ -309,11 +316,13 @@ def main():
     commands.add_parser('brief', help='summarize the latest benchmark and active knowledge')
     freeze = commands.add_parser('freeze-replay', help='freeze the first usable recorded archive for a category')
     freeze.add_argument('category')
+    freeze.add_argument('--source-run', help='freeze an alternate from this exact recorded run ID')
     source = freeze.add_mutually_exclusive_group()
     source.add_argument('--checkpoint', type=Path, help='external checkpoint with an exact native reopen receipt')
     source.add_argument('--seed-start', action='store_true', help='recreate a recorded fresh or staged start')
     replay = commands.add_parser('replay', help='try to reproduce a category through native Java')
     replay.add_argument('category')
+    replay.add_argument('--fixture', type=Path, help='use the path of an alternate frozen replay fixture')
     replay.add_argument('--revision', required=True)
     replay.add_argument('--host', choices=('mac', 'windows'), default='mac')
     replay.add_argument('--max-ticks', type=int, default=6000, help='size the replay wall-clock budget')
@@ -347,8 +356,9 @@ def main():
         elif args.command == 'brief':
             print(brief(database))
         elif args.command in ('freeze-replay', 'replay'):
-            fixture = category_replay(database, args.category, checkpoint_path=getattr(args, 'checkpoint', None),
-                                      use_seed=getattr(args, 'seed_start', False))
+            fixture = getattr(args, 'fixture', None) or category_replay(
+                database, args.category, checkpoint_path=getattr(args, 'checkpoint', None),
+                use_seed=getattr(args, 'seed_start', False), source_run=getattr(args, 'source_run', None))
             if fixture is None:
                 raise ValueError(f'No usable archived restore manifest for {args.category}')
             if args.command == 'freeze-replay':

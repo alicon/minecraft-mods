@@ -1,12 +1,15 @@
+from contextlib import redirect_stdout
 import fcntl
+from io import StringIO
 import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from history import historical_reports, mac_report, windows_report
-from kb import benchmark_runs, brief, categories, hypotheses, ingest, set_hypothesis, writer
+from kb import benchmark_runs, brief, categories, category_replay, hypotheses, ingest, main, set_hypothesis, writer
 
 
 class KnowledgeTests(unittest.TestCase):
@@ -111,6 +114,31 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(ingest(self.database, benchmark_runs(manifest))['bench']['inserted'], 1)
         self.assertIn('| Timed out | 2 |', categories(self.database, 'bench', 15))
         self.assertNotIn('Timed out', categories(self.database, 'historical', 15))
+
+    def test_can_freeze_and_run_an_alternate_with_the_registered_fixture_intact(self):
+        category = 'Error: Could not finish the stage'
+        original = self.root / 'registered'
+        original.mkdir()
+        report = self.report('Alternate')
+        with writer(self.database) as db:
+            db.execute('INSERT INTO category (key, replay_fixture) VALUES (?, ?)', (category, str(original)))
+            db.execute('INSERT INTO run (id, category, report) VALUES (?, ?, ?)',
+                       ('mac:alternate', category, str(report)))
+        with patch('replay.seed_start', return_value={'seed': 42, 'start': 'fresh-seed'}):
+            alternate = category_replay(self.database, category, use_seed=True, source_run='mac:alternate')
+        self.assertTrue(alternate.is_relative_to(self.root.resolve() / 'replay-fixtures' / 'alternates'))
+        self.assertEqual(json.loads((alternate / 'fixture.json').read_text())['source_run'], 'mac:alternate')
+        self.assertEqual(category_replay(self.database, category), original)
+        with self.assertRaisesRegex(ValueError, 'not recorded for this category'):
+            category_replay(self.database, category, source_run='mac:other')
+
+        revision = 'a' * 40
+        argv = ['kb.py', '--qa-home', str(self.root), 'replay', category, '--revision', revision,
+                '--fixture', str(alternate)]
+        with patch('sys.argv', argv), patch('kb.run_replay', return_value={'reproduced': True}) as replay, \
+                redirect_stdout(StringIO()):
+            self.assertEqual(main(), 0)
+        replay.assert_called_once_with(alternate, category, self.root.resolve(), revision, 'mac', 6000, 900)
 
     def test_writer_lock_is_bounded_and_released(self):
         with self.database.with_suffix('.lock').open('a') as held:
