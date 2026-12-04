@@ -649,7 +649,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             attempts[revision].extend(run_ids)
             results.append(cached)
         matched = [name for name in selected if all(name in result['segments'] for result in results)]
-        early = compare_gate(*results, matched) if matched else None
+        early = compare_gate(*results, matched) if matched and category_evidence is None else None
         if early and early['regressions']:
             # A measured regression is enough to reject. Only a complete
             # comparison can grant permission to promote.
@@ -682,11 +682,18 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         metadata['issue_comment'] = post_gate_comment(
             args.issue, f'Benchmark `{candidate}` against `{base}` on {args.host} at {args.tick_rate} TPS.\n\n{table}')
     receipt = {**metadata, **decision, 'measured_scope': list(decision['segments']), 'attempts': attempts}
-    if decision['verdict'] == 'PASS':
-        subprocess.run([sys.executable, str(Path(__file__).with_name('kb.py')), '--qa-home', str(qa_home),
-                        'record-gate-permission', '--gate-file', str(path)],
-                       input=json.dumps(receipt), text=True, check=True, timeout=18)
+    knowledge = [sys.executable, str(Path(__file__).with_name('kb.py')), '--qa-home', str(qa_home)]
+    suspect = False
+    if decision['verdict'] == 'PASS' or decision.get('category_counts'):
+        recorded = subprocess.run([*knowledge, 'record-gate-result', '--gate-file', str(path)],
+                                  input=json.dumps(receipt), text=True, check=True, stdout=subprocess.PIPE, timeout=18)
+        suspect = json.loads(recorded.stdout)['architecture_suspect']
     publish(receipt)
+    if suspect:
+        try:
+            subprocess.run([*knowledge, 'sync-architecture'], check=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            print('Architecture issue filing is pending. Retry with kb.py sync-architecture.', file=sys.stderr)
     return int(decision['verdict'] != 'PASS')
 
 

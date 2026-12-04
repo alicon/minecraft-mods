@@ -156,3 +156,13 @@ python3 tools/mushroom-bench/kb.py hypo list --status open
 
 Adding the same claim returns the existing hypothesis. Use `update` to record
 new evidence or change its status. A shelved hypothesis needs a reason.
+
+The gate records the rate and significance for each declared category when
+the comparison has valid results for its full scope. It records measured
+claims on rejected candidates as well. Retries of the same evidence keep one
+row, and the alarm counts candidate revisions so Mac and Windows results for
+one change count as one patch. Two ineffective changes, or three changes
+without lowering the latest rate below half the first comparable baseline,
+mark the category `architecture-suspect`. The rate comparison uses the same
+host, tick rate, suite and bridge. The gate files the history for #198. A deferred
+filing can be retried with `kb.py sync-architecture` and a GitHub token.
