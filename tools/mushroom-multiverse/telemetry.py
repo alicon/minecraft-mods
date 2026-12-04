@@ -326,6 +326,22 @@ def mac_java_commands():
     return details.stdout.splitlines()
 
 
+def private_mac_benchmark(root, report):
+    marker = ".mushroom-private-benchmark"
+    if (root / marker).is_file():
+        return True
+    if report is None:
+        return False
+    path = report.resolve()
+    if (path.parent / marker).is_file():
+        return True
+    bench = (QA_HOME / "bench").resolve()
+    if path.is_relative_to(bench / "held-out"):
+        return True
+    resource = bench / "resource-starts"
+    return path.is_relative_to(resource) and "held-out" in path.relative_to(resource).parts
+
+
 def mac_clients(sampled):
     commands = mac_java_commands()
     roots = defaultdict(set)
@@ -337,8 +353,12 @@ def mac_clients(sampled):
             if root.is_absolute():
                 roots[root].add(line.split()[0][0])
     results = assisted_java_client(commands, sampled)
+    private = 0
     for root, states in roots.items():
         report = latest_mac_report(root)
+        if private_mac_benchmark(root, report):
+            private += 1
+            continue
         if report is None:
             state = "held" if states == {"T"} else "starting"
             results[root.name] = (sampled, state, "Java client detected · awaiting its Survival report")
@@ -365,6 +385,8 @@ def mac_clients(sampled):
             with suppress(OSError):
                 capture = requested_mac_capture(report, sampled, began, state, recent_log)
         results[report.name] = (began, state, reason, quest, capture)
+    for index in range(1, private + 1):
+        results[f"private-benchmark-{index}"] = (sampled, "active", "Private benchmark capacity")
     return results, True
 
 def windows_clients(sampled):
