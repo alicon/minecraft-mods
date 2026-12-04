@@ -1,0 +1,319 @@
+import AppKit
+import SwiftUI
+
+struct Condition: Decodable, Sendable {
+    let platform: String?
+    let statusLabel: String
+    let tone: String
+    let problem: String
+    let nextAction: String
+}
+
+struct Runner: Decodable, Sendable {
+    let name: String
+    let lanes: [Condition]
+    let health: Condition?
+}
+
+struct WebState: Decodable, Sendable {
+    let statusLabel: String
+    let tone: String
+    let atLogin: Bool?
+    let detail: String
+    let running: Bool
+    let available: Bool
+}
+
+struct QALoopState: Decodable, Sendable {
+    let available: Bool
+    let enabled: Bool
+    let statusLabel: String
+}
+
+struct Fleet: Decodable, Sendable {
+    let web: WebState
+    let qa: QALoopState?
+    let runners: [Runner]
+    let runnerError: String?
+}
+
+struct MenuFailure: LocalizedError {
+    let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
+}
+
+@MainActor
+final class MushroomMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject {
+    private let item = NSStatusBar.system.statusItem(withLength: 31)
+    private let menu = NSMenu()
+    private let dog = Bundle.main.url(forResource: "Mushroom", withExtension: "png").flatMap(NSImage.init(contentsOf:))
+    private let script = Bundle.main.url(forResource: "menu", withExtension: "py")
+    @Published private(set) var snapshot: Fleet?
+    @Published private(set) var problem: String?
+    @Published private(set) var working = false
+    @Published var showMenuBarIcon = true {
+        didSet {
+            UserDefaults.standard.set(showMenuBarIcon, forKey: "showMenuBarIcon")
+            item.isVisible = showMenuBarIcon
+            render()
+        }
+    }
+    private var timer: Timer?
+    private var settingsWindow: NSWindow?
+    private var loggedStatus: String?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UserDefaults.standard.register(defaults: ["showMenuBarIcon": true])
+        showMenuBarIcon = UserDefaults.standard.bool(forKey: "showMenuBarIcon")
+        menu.autoenablesItems = false
+        item.menu = menu
+        let mainMenu = NSMenu()
+        let app = NSMenuItem()
+        let commands = NSMenu()
+        let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+        settings.target = self
+        commands.addItem(settings)
+        commands.addItem(.separator())
+        commands.addItem(withTitle: "Quit Mushroom QA", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.submenu = commands
+        mainMenu.addItem(app)
+        NSApp.mainMenu = mainMenu
+        render()
+        update("qa-open")
+        timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.update("snapshot") }
+        }
+        if !CommandLine.arguments.contains("--background") { showSettings() }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showSettings()
+        return false
+    }
+
+    @objc private func showSettings() {
+        if settingsWindow == nil {
+            let content = NSHostingController(rootView: MushroomSettings(model: self))
+            let window = NSWindow(contentViewController: content)
+            window.title = "Mushroom QA Settings"
+            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.center()
+            settingsWindow = window
+        }
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+    }
+
+    private func color(_ tone: String) -> NSColor {
+        switch tone {
+        case "healthy": return .systemGreen
+        case "waiting": return .systemOrange
+        case "attention": return .systemRed
+        default: return .systemGray
+        }
+    }
+
+    private func icon(_ tone: String) -> NSImage {
+        let dot = color(tone)
+        let size = NSSize(width: 25, height: 18)
+        let picture = NSImage(size: size, flipped: false) { [dog] _ in
+            dog?.draw(in: NSRect(x: 0, y: 0, width: 18, height: 18))
+            dot.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 19, y: 6, width: 6, height: 6)).fill()
+            return true
+        }
+        picture.isTemplate = false
+        return picture
+    }
+
+    @discardableResult
+    private func row(_ title: String, command: String? = nil, enabled: Bool = true, hint: String? = nil) -> NSMenuItem {
+        let entry = NSMenuItem(title: title, action: command == nil ? nil : #selector(performCommand(_:)), keyEquivalent: "")
+        entry.target = self
+        entry.representedObject = command
+        entry.isEnabled = command != nil && enabled
+        entry.toolTip = hint
+        menu.addItem(entry)
+        return entry
+    }
+
+    private func render() {
+        menu.removeAllItems()
+        let web = snapshot?.web
+        let checks = snapshot?.runners.flatMap { $0.lanes + [$0.health].compactMap { $0 } } ?? []
+        let tones = checks.map(\.tone) + [web?.tone ?? "idle"]
+        let overall = problem == nil && snapshot?.runnerError == nil ?
+            (["attention", "waiting", "idle", "healthy"].first { tones.contains($0) } ?? "idle") : "attention"
+        let webLabel = web?.statusLabel ?? "Checking status"
+        let qa = snapshot?.qa
+        let faults = checks.filter { $0.tone == "attention" }.count
+        item.button?.image = icon(overall)
+        let summary = "Mushroom QA · Multiverse \(webLabel.lowercased()) · \(faults) need attention"
+        item.button?.toolTip = summary
+        item.button?.setAccessibilityLabel(summary)
+        let line = "\(summary) · Menu item visible: \(item.isVisible)"
+        if loggedStatus != line {
+            loggedStatus = line
+            FileHandle.standardOutput.write(Data((line + "\n").utf8))
+        }
+
+        row("Multiverse · \(webLabel)", hint: web?.detail)
+        row("Open Multiverse", command: "open")
+        row("Open Runner Control", command: "control")
+        row(web?.running == true ? "Stop Multiverse" : "Start Multiverse",
+            command: web?.running == true ? "stop" : "start", enabled: !working && web?.available == true)
+        let login = row("Start Multiverse at Login", command: web?.atLogin == true ? "login-off" : "login-on",
+                        enabled: !working && web?.available == true)
+        login.state = web?.atLogin.map { $0 ? .on : .off } ?? .mixed
+        if let problem { row(problem) }
+        menu.addItem(.separator())
+        row("QA loop · \(qa?.statusLabel ?? "Checking status")")
+        row(qa?.enabled == true ? "Pause QA Loop" : "Start QA Loop",
+            command: qa?.enabled == true ? "qa-stop" : "qa-start", enabled: !working && qa?.available == true)
+        row("QA runners")
+        if let error = snapshot?.runnerError { row(error) }
+        for runner in snapshot?.runners ?? [] {
+            for check in runner.lanes + [runner.health].compactMap({ $0 }) {
+                let entry = row("  \(check.platform ?? runner.name) · \(check.statusLabel)",
+                                hint: "\(check.problem) \(check.nextAction)")
+                let tone = color(check.tone)
+                entry.image = NSImage(size: NSSize(width: 10, height: 10), flipped: false) { _ in
+                    tone.setFill()
+                    NSBezierPath(ovalIn: NSRect(x: 2, y: 2, width: 6, height: 6)).fill()
+                    return true
+                }
+            }
+        }
+        menu.addItem(.separator())
+        row("Refresh Status", command: "snapshot", enabled: !working)
+        row("Settings…", command: "settings")
+    }
+
+    @objc private func performCommand(_ sender: NSMenuItem) {
+        guard let command = sender.representedObject as? String else { return }
+        run(command)
+    }
+
+    func run(_ command: String) {
+        switch command {
+        case "open", "control":
+            let suffix = command == "control" ? "/#control" : "/"
+            if let url = URL(string: "https://mushroommultiverse.com" + suffix) {
+                NSWorkspace.shared.open(url)
+            }
+        case "settings": showSettings()
+        default: update(command)
+        }
+    }
+
+    private func update(_ command: String) {
+        guard !working else { return }
+        guard let script else {
+            problem = "The Mushroom QA helper is unavailable."
+            render()
+            return
+        }
+        working = true
+        Task {
+            let response = await Task.detached {
+                do {
+                    if command != "snapshot" { _ = try Self.run(command, script: script) }
+                    let data = try Self.run("snapshot", script: script)
+                    let decoder = JSONDecoder()
+                    decoder.keyDecodingStrategy = .convertFromSnakeCase
+                    return Result<Fleet, Error>.success(try decoder.decode(Fleet.self, from: data))
+                } catch { return Result<Fleet, Error>.failure(error) }
+            }.value
+            working = false
+            switch response {
+            case .success(let data):
+                snapshot = data
+                problem = nil
+            case .failure(let error):
+                problem = (error.localizedDescription.split(separator: "\n").last.map(String.init) ?? "Status unavailable").prefix(120).description
+            }
+            render()
+        }
+    }
+
+    nonisolated private static func run(_ command: String, script: URL) throws -> Data {
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-B", script.path, command]
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        if process.terminationStatus != 0 {
+            throw MenuFailure(String(decoding: data, as: UTF8.self))
+        }
+        return data
+    }
+}
+
+struct MushroomSettings: View {
+    @ObservedObject var model: MushroomMenu
+
+    var body: some View {
+        Form {
+            Section("Appearance") {
+                Toggle("Show menu bar icon", isOn: $model.showMenuBarIcon)
+                Text("Reopen Mushroom QA from Applications to change this anytime.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Multiverse") {
+                let web = model.snapshot?.web
+                LabeledContent("Web app", value: web?.statusLabel ?? (model.problem == nil ? "Checking…" : "Unavailable"))
+                Toggle("Start Multiverse at login", isOn: Binding(
+                    get: { web?.atLogin == true },
+                    set: { model.run($0 ? "login-on" : "login-off") }
+                ))
+                .disabled(model.working || web?.available != true)
+                if let problem = model.problem {
+                    Text(problem).font(.caption).foregroundStyle(.secondary)
+                } else if let detail = web?.detail, !detail.isEmpty {
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button("Open Runner Control") { model.run("control") }
+                    Spacer()
+                    Button(web?.running == true ? "Stop Multiverse" : "Start Multiverse") {
+                        model.run(web?.running == true ? "stop" : "start")
+                    }
+                    .disabled(model.working || web?.available != true)
+                }
+            }
+            Section("QA Loop") {
+                let qa = model.snapshot?.qa
+                LabeledContent("Unattended testing", value: qa?.statusLabel ?? "Checking…")
+                Button(qa?.enabled == true ? "Pause QA Loop" : "Start QA Loop") {
+                    model.run(qa?.enabled == true ? "qa-stop" : "qa-start")
+                }
+                .disabled(model.working || qa?.available != true)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 460, height: 410)
+    }
+}
+
+@main
+struct MenuBarApp {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        let menu = MushroomMenu()
+        app.setActivationPolicy(.accessory)
+        app.delegate = menu
+        app.run()
+    }
+}

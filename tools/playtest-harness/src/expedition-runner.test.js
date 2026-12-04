@@ -1,0 +1,747 @@
+const assert = require('node:assert/strict');
+const { execFile } = require('node:child_process');
+const { cp, mkdir, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { basename, dirname, join, resolve } = require('node:path');
+const test = require('node:test');
+const { promisify } = require('node:util');
+
+const run = promisify(execFile);
+
+test('the first iron return and Overworld Nether departure each receive a checkpoint', async () => {
+  const { campaignMilestone, campaignSaveDue, milestoneRank } = await import('./expedition-checkpoint.mjs');
+  const interval = 15 * 60_000;
+  const iron = campaignMilestone({ phase: 'iron' });
+  const ironHome = campaignMilestone({ phase: 'iron', firstIronHome: true });
+  const ironPickaxe = campaignMilestone({ phase: 'iron', firstIronHome: true, earnedIronPickaxe: true });
+  const filledBucket = campaignMilestone({
+    phase: 'iron', firstIronHome: true, earnedIronPickaxe: true, hasWaterBucket: true,
+  });
+  const portalSite = campaignMilestone({ phase: 'portal-site' });
+  const nether = campaignMilestone({ phase: 'nether', firstIronHome: true });
+  assert.equal(iron, 'iron');
+  assert.equal(ironHome, 'iron-home');
+  assert.equal(ironPickaxe, 'iron-pickaxe');
+  assert.equal(filledBucket, 'filled-bucket');
+  assert.equal(portalSite, 'portal-site');
+  assert.ok(milestoneRank(filledBucket) > milestoneRank(ironPickaxe));
+  assert.ok(milestoneRank(portalSite) > milestoneRank(filledBucket));
+  assert.ok(milestoneRank(nether) > milestoneRank(portalSite));
+  assert.equal(nether, 'nether');
+  assert.equal(campaignSaveDue(ironHome, iron, 1, interval, 'ready'), true);
+  assert.equal(campaignSaveDue(ironHome, ironHome, interval, interval, 'ready'), true);
+  assert.equal(campaignSaveDue(ironPickaxe, ironHome, 1, interval, 'ready'), true);
+  assert.equal(campaignSaveDue(filledBucket, ironPickaxe, 1, interval, 'ready'), true);
+  assert.equal(campaignSaveDue(portalSite, filledBucket, 1, interval, 'ready'), true);
+  assert.equal(campaignSaveDue(nether, portalSite, 1, interval, 'ready'), true);
+  assert.equal(campaignSaveDue(nether, ironHome, 1, interval, 'ready'), true);
+  assert.equal(campaignSaveDue(nether, nether, interval, interval, 'ready'), false);
+  assert.equal(campaignSaveDue(campaignMilestone({ phase: 'end-dragon' }), nether, interval, interval, 'ready'), false);
+});
+
+test('an overdue checkpoint waits for the native ready state during gear recovery', async () => {
+  const { campaignSaveDue } = await import('./expedition-checkpoint.mjs');
+  const interval = 15 * 60_000;
+  assert.equal(campaignSaveDue('iron', 'stone', interval, interval, 'resuming'), false);
+  assert.equal(campaignSaveDue('iron', 'stone', interval, interval, 'held'), false);
+  assert.equal(campaignSaveDue('iron', 'stone', interval, interval, 'ready'), true);
+});
+
+test('a launcher extracted from a Git archive records the exact source revision', {
+  skip: process.platform === 'win32',
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-source-'));
+  try {
+    const checkout = join(root, 'checkout');
+    const extracted = join(root, 'extracted');
+    await mkdir(join(checkout, 'scripts'), { recursive: true });
+    await mkdir(extracted);
+    const launcher = 'scripts/run-mushroom-java-survival.sh';
+    await cp(resolve(__dirname, '../../../', launcher), join(checkout, launcher));
+    await cp(resolve(__dirname, '../../../.gitattributes'), join(checkout, '.gitattributes'));
+    await writeFile(join(checkout, 'gradlew'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    await run('git', ['init', '-q'], { cwd: checkout });
+    await run('git', ['add', '.'], { cwd: checkout });
+    await run('git', ['-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', '-c', 'commit.gpgSign=false',
+      'commit', '-qm', 'Fixture'], { cwd: checkout });
+    const { stdout: revision } = await run('git', ['rev-parse', 'HEAD'], { cwd: checkout });
+    const archive = join(root, 'source.tar');
+    await run('git', ['archive', '-o', archive, 'HEAD'], { cwd: checkout });
+    await run('tar', ['-xf', archive], { cwd: extracted });
+    const bridge = join(root, 'bridge.jar');
+    await writeFile(bridge, '');
+    const failure = await run('sh', [launcher, bridge], {
+      cwd: extracted,
+      env: { ...process.env, MUSHROOM_EXPEDITION_NODE: process.execPath, MUSHROOM_EXPEDITION_CHECKPOINTS: '0' },
+    }).catch(error => error);
+    assert.equal(failure.code, 1);
+    assert.equal(await readFile(join(failure.stdout.trim(), 'source-build.txt'), 'utf8'), `Revision ${revision}`);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('an old launcher does not fail the world after a controller takes over', {
+  skip: process.platform === 'win32',
+  timeout: 15_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-owner-'));
+  try {
+    const scripts = join(root, 'scripts');
+    const launcher = join(scripts, 'run-mushroom-java-survival.sh');
+    await mkdir(scripts);
+    await cp(resolve(__dirname, '../../../scripts/run-mushroom-java-survival.sh'), launcher);
+    const bridge = join(root, 'bridge.jar');
+    await writeFile(bridge, '');
+    await writeFile(join(root, 'gradlew'), [
+      '#!/bin/sh',
+      'printf ready > "$MUSHROOM_EXPEDITION_STATUS"',
+      'attempt=0',
+      'while [ "$attempt" -lt 100 ]; do',
+      '  case "$(cat "$MUSHROOM_EXPEDITION_STATUS")" in',
+      '    finished) exit 0 ;;',
+      '    failed) exit 1 ;;',
+      '  esac',
+      '  sleep 0.1',
+      '  attempt=$((attempt + 1))',
+      'done',
+      'exit 1',
+    ].join('\n'), { mode: 0o755 });
+    const oldController = join(root, 'controller');
+    await writeFile(oldController, [
+      '#!/bin/sh',
+      'printf "{}" > "$(dirname "$MUSHROOM_EXPEDITION_STATUS")/controller-checkpoint.json"',
+      'printf held > "$MUSHROOM_EXPEDITION_STATUS"',
+      '(',
+      '  sleep 0.2',
+      '  printf replacement > "$(dirname "$MUSHROOM_EXPEDITION_STATUS")/controller-owner"',
+      '  printf ready > "$MUSHROOM_EXPEDITION_STATUS"',
+      '  sleep 6',
+      '  if [ "$(cat "$MUSHROOM_EXPEDITION_STATUS")" = ready ]; then',
+      '    printf finished > "$MUSHROOM_EXPEDITION_STATUS"',
+      '  fi',
+      ') </dev/null >/dev/null 2>&1 &',
+      'exit 1',
+    ].join('\n'), { mode: 0o755 });
+    const { stdout } = await run('sh', [launcher, bridge], {
+      cwd: root,
+      timeout: 12_000,
+      env: {
+        ...process.env,
+        MUSHROOM_EXPEDITION_NODE: oldController,
+        MUSHROOM_EXPEDITION_LIVE: '1',
+        MUSHROOM_EXPEDITION_STAGE: 'iron',
+      },
+    });
+    const report = stdout.trim().split('\n')[0];
+    assert.equal(await readFile(join(report, 'controller-owner'), 'utf8'), 'replacement');
+    assert.equal(await readFile(join(report, 'status'), 'utf8'), 'finished');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('campaign recovery archives a loss and falls back to the older save after repeated losses', {
+  skip: process.platform === 'win32',
+  timeout: 10_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-recovery-'));
+  try {
+    await mkdir(join(root, 'scripts'));
+    await writeFile(join(root, 'scripts/run-mushroom-java-survival.sh'), [
+      '#!/bin/sh',
+      'set -eu',
+      'count=0',
+      'if [ -f count ]; then read -r count < count; fi',
+      'count=$((count + 1))',
+      'printf "%s\\n" "$count" > count',
+      'report="$PWD/build/playtest-reports/expedition-survival.$count"',
+      'mkdir -p "$report/saved-world"',
+      'printf "%s\\n" "$report"',
+      'touch "$report/saved-world/level.dat"',
+      'printf "%s\\n" "${MUSHROOM_EXPEDITION_RESTORE_MANIFEST:-fresh}" >> selected',
+      'if [ "$count" -eq 1 ]; then',
+      '  for point in campaign-checkpoint-10-2 campaign-checkpoint-20-2; do',
+      '    mkdir -p "$report/$point/world"',
+      '    touch "$report/$point/world/level.dat" "$report/$point/restore.json"',
+      '  done',
+      'else',
+      '  test -z "${MUSHROOM_EXPEDITION_CHECKPOINT_DRILL:-}"',
+      '  touch "$report/restored-checkpoint.json"',
+      'fi',
+      'if [ "$count" -eq 4 ]; then exit 0; fi',
+      'printf "Mushroom was slain by Zombie" > "$report/companion-loss"',
+      'exit 1',
+    ].join('\n'));
+    const { stdout } = await run(process.execPath, [resolve(__dirname, 'expedition-recovery.mjs'), 'bridge.jar'], {
+      cwd: root,
+      env: { ...process.env, MUSHROOM_EXPEDITION_RESTORE_MANIFEST: '', MUSHROOM_EXPEDITION_CHECKPOINT_DRILL: '1' },
+    });
+    const selected = (await readFile(join(root, 'selected'), 'utf8')).trim().split('\n');
+    assert.deepEqual(selected.map(path => path.split('/').at(-2) ?? path), [
+      'fresh', 'campaign-checkpoint-20-2', 'campaign-checkpoint-20-2', 'campaign-checkpoint-10-2',
+    ]);
+    assert.match(stdout, /Archived .*Companion loss/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('campaign recovery retains the newest milestone on owner death or a gameplay stall', {
+  timeout: 30_000,
+}, async t => {
+  for (const failure of ['owner-death', 'gameplay-stall', 'unclassified', 'missing-archive']) {
+    await t.test(failure, async () => {
+      const root = await mkdtemp(join(tmpdir(), 'expedition-rewind-'));
+      try {
+        const initial = join(root, 'build/playtest-reports/expedition-survival.initial/campaign-checkpoint-10-2');
+        await mkdir(join(initial, 'world'), { recursive: true });
+        await writeFile(join(initial, 'restore.json'), '{}');
+        await writeFile(join(initial, 'world/level.dat'), '');
+        await mkdir(join(root, 'scripts'));
+        await writeFile(join(root, 'scripts/run-mushroom-java-survival.sh'),
+          '#!/bin/sh\nexec "$MUSHROOM_EXPEDITION_NODE" fixture.cjs\n');
+        await writeFile(join(root, 'scripts/run-mushroom-java-survival.ps1'),
+          "param([string] $BridgeJar)\n& $env:MUSHROOM_EXPEDITION_NODE fixture.cjs\nexit $LASTEXITCODE\n");
+        await writeFile(join(root, 'fixture.cjs'), [
+          "const { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');",
+          "const { join, resolve } = require('node:path');",
+          "const count = existsSync('count') ? Number(readFileSync('count', 'utf8')) + 1 : 1;",
+          "const failure = process.env.RECOVERY_TEST_FAILURE;",
+          "const report = resolve('build', 'playtest-reports', 'expedition-survival.' + count);",
+          "writeFileSync('count', String(count));",
+          "mkdirSync(join(report, 'saved-world'), { recursive: true });",
+          "console.log('Report: ' + report);",
+          "const selected = process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST || 'fresh';",
+          "const reason = process.env.MUSHROOM_EXPEDITION_RECOVERY_REASON || 'initial';",
+          "appendFileSync('selected', selected + '|' + reason + '\\n');",
+          "writeFileSync(join(report, 'restored-checkpoint.json'), '');",
+          "if (failure !== 'missing-archive') writeFileSync(join(report, 'saved-world', 'level.dat'), '');",
+          "if (count === 1 && failure === 'gameplay-stall') {",
+          "  const latest = join(report, 'campaign-checkpoint-20-2');",
+          "  mkdirSync(join(latest, 'world'), { recursive: true });",
+          "  writeFileSync(join(latest, 'world', 'level.dat'), '');",
+          "  writeFileSync(join(latest, 'restore.json'), '{}');",
+          "}",
+          "if (failure !== 'unclassified') {",
+          "  const marker = failure === 'missing-archive' ? 'owner-death' : failure;",
+          "  writeFileSync(join(report, marker), marker);",
+          "}",
+          "process.exitCode = 1;",
+        ].join('\n'));
+        await assert.rejects(run(process.execPath, [resolve(__dirname, 'expedition-recovery.mjs'), 'bridge.jar'], {
+          cwd: root,
+          env: { ...process.env, MUSHROOM_EXPEDITION_NODE: process.execPath,
+            MUSHROOM_EXPEDITION_RESTORE_MANIFEST: join(initial, 'restore.json'),
+            RECOVERY_TEST_FAILURE: failure },
+        }), { code: 1 });
+        const selected = (await readFile(join(root, 'selected'), 'utf8')).trim().split('\n').map(line => {
+          const [path, reason] = line.split('|');
+          return [basename(dirname(path)), reason];
+        });
+        const latest = failure === 'gameplay-stall' ? 'campaign-checkpoint-20-2' : 'campaign-checkpoint-10-2';
+        const expected = [['campaign-checkpoint-10-2', 'initial']];
+        if (['owner-death', 'gameplay-stall'].includes(failure)) expected.push([latest, failure], [latest, failure]);
+        assert.deepEqual(selected, expected);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+test('the Windows launcher preserves child exit codes and the closed failed world', {
+  skip: process.platform !== 'win32',
+  timeout: 20_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition windows launcher '));
+  try {
+    const scripts = join(root, 'scripts');
+    const launcher = join(scripts, 'run-mushroom-java-survival.ps1');
+    const harness = join(root, 'tools/playtest-harness/src');
+    const save = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/saves/Codex Expedition Survival');
+    await Promise.all([scripts, harness, save].map(path => mkdir(path, { recursive: true })));
+    await cp(resolve(__dirname, '../../../scripts/run-mushroom-java-survival.ps1'), launcher);
+    await writeFile(join(save, 'level.dat'), 'failed world');
+    await writeFile(join(root, 'bridge.jar'), '');
+    await writeFile(join(root, 'gradlew.bat'),
+      '@echo off\r\n"%MUSHROOM_EXPEDITION_NODE%" fake-client.cjs\r\nexit /b %ERRORLEVEL%\r\n');
+    await writeFile(join(root, 'fake-client.cjs'), [
+      "const { readFileSync, writeFileSync } = require('node:fs');",
+      'const status = process.env.MUSHROOM_EXPEDITION_STATUS;',
+      "writeFileSync(status, 'ready');",
+      'const deadline = Date.now() + 10_000;',
+      'const timer = setInterval(() => {',
+      "  if (Date.now() >= deadline) process.exit(8);",
+      "  if (readFileSync(status, 'utf8') !== 'failed') return;",
+      '  clearInterval(timer);',
+      '  process.exitCode = 9;',
+      '}, 50);',
+    ].join('\n'));
+    await writeFile(join(harness, 'expedition-chat-debug.mjs'), [
+      "import { writeFile } from 'node:fs/promises';",
+      "import { join } from 'node:path';",
+      "if (process.argv.length !== 3) process.exit(5);",
+      "await writeFile(join(process.argv[2], 'debug-started'), 'ok');",
+    ].join('\n'));
+    await writeFile(join(harness, 'expedition-supplies.mjs'), [
+      "import { access, writeFile } from 'node:fs/promises';",
+      "import { dirname, join } from 'node:path';",
+      "import { setTimeout } from 'node:timers/promises';",
+      "const debug = join(dirname(process.env.MUSHROOM_EXPEDITION_STATUS), 'debug-started');",
+      "for (let attempt = 0; attempt < 40; attempt++) {",
+      "  if (await access(debug).then(() => true, () => false)) break;",
+      "  await setTimeout(50);",
+      "}",
+      "await access(debug);",
+      "await writeFile(process.env.MUSHROOM_EXPEDITION_STATUS, 'failed');",
+      'process.exitCode = 7;',
+    ].join('\n'));
+    let report;
+    await assert.rejects(run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned',
+      '-File', launcher, '-BridgeJar', join(root, 'bridge.jar')], {
+      cwd: root,
+      env: { ...process.env, MUSHROOM_EXPEDITION_NODE: process.execPath, MUSHROOM_EXPEDITION_CHECKPOINTS: '0',
+        MUSHROOM_EXPEDITION_CHAT_DEBUG: '' },
+    }), error => {
+      assert.equal(error.code, 9, error.stderr);
+      report = error.stdout.trim().replace(/^Report: /, '');
+      return true;
+    });
+    assert.equal(await readFile(join(report, 'debug-started'), 'utf8'), 'ok');
+    assert.match(await readFile(join(report, 'campaign-launch'), 'utf8'), /^mode=fresh\r?$/m);
+    assert.equal((await readFile(join(report, 'controller-exit-code'), 'utf8')).trim(), '7');
+    assert.equal(await readFile(join(report, 'saved-world/level.dat'), 'utf8'), 'failed world');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('the expedition-only respawn controller waits for native rejoin and keeps the same report', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-live-respawn-'));
+  try {
+    const harness = join(root, 'tools/playtest-harness/src');
+    const status = join(root, 'status');
+    await mkdir(harness, { recursive: true });
+    await writeFile(status, 'ready');
+    await writeFile(join(root, 'controller-owner'), 'original-owner');
+    await writeFile(join(root, 'controller-checkpoint.json'), 'persisted progress');
+    await writeFile(join(root, 'last-owner-death'), 'an earlier death');
+    await writeFile(join(harness, 'expedition-supplies.mjs'), [
+      "import { readFile, writeFile } from 'node:fs/promises';",
+      "const status = process.env.MUSHROOM_EXPEDITION_STATUS;",
+      "if (process.env.MUSHROOM_EXPEDITION_RESUME === '1') {",
+      "  console.log('resumed ' + await readFile('controller-checkpoint.json', 'utf8'));",
+      "  console.error('second controller stderr');",
+      "  await writeFile(status, 'finished');",
+      "} else {",
+      "  console.log('survival before respawn');",
+      "  console.error('first controller stderr');",
+      "  await writeFile(status, 'held');",
+      "  await writeFile('last-owner-death', 'new native respawn in the same world');",
+      "  process.exitCode = 7;",
+      "}",
+    ].join('\n'));
+    const launcher = resolve(__dirname, 'expedition-live-controller.mjs');
+    const env = { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+      MUSHROOM_EXPEDITION_CONTROLLER_OWNER: 'original-owner', MUSHROOM_EXPEDITION_LIVE: '0',
+      MUSHROOM_EXPEDITION_RECOVER_OWNER: '1' };
+    await run(process.execPath, [launcher], { cwd: root, env, timeout: 6_000 });
+    const originalTrace = 'survival before respawn\nresumed persisted progress\n';
+    assert.equal(await readFile(join(root, 'actions.jsonl'), 'utf8'), originalTrace);
+    assert.equal(await readFile(join(root, 'controller.log'), 'utf8'), 'first controller stderr\nsecond controller stderr\n');
+    assert.equal(await readFile(status, 'utf8'), 'finished');
+
+    await writeFile(join(harness, 'expedition-supplies.mjs'), [
+      "import { writeFile } from 'node:fs/promises';",
+      "await writeFile(process.env.MUSHROOM_EXPEDITION_STATUS, 'held');",
+      "await writeFile('controller-owner', 'new-owner');",
+      "await writeFile('last-owner-death', 'later native respawn');",
+      "process.exitCode = 9;",
+    ].join('\n'));
+    await assert.rejects(run(process.execPath, [launcher], { cwd: root, env, timeout: 6_000 }), { code: 9 });
+    assert.equal(await readFile(join(root, 'actions.jsonl'), 'utf8'), originalTrace);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a restored full expedition requests native respawn without interactive hold mode', {
+  skip: process.platform === 'win32',
+  timeout: 15_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-prioritize-respawn-'));
+  try {
+    const scripts = join(root, 'scripts');
+    const launcher = join(scripts, 'run-mushroom-java-survival.sh');
+    await mkdir(scripts);
+    await cp(resolve(__dirname, '../../../scripts/run-mushroom-java-survival.sh'), launcher);
+    const bridge = join(root, 'bridge.jar');
+    await writeFile(bridge, '');
+    await writeFile(join(root, 'gradlew'), [
+      '#!/bin/sh',
+      'test "$MUSHROOM_EXPEDITION_RECOVER_OWNER" = 1 || exit 6',
+      'printf ready > "$MUSHROOM_EXPEDITION_STATUS"',
+      'for check in 1 2 3 4 5; do',
+      '  if [ "$(cat "$MUSHROOM_EXPEDITION_STATUS")" = finished ]; then exit 0; fi',
+      '  sleep 1',
+      'done',
+      'exit 7',
+    ].join('\n'), { mode: 0o755 });
+    const fakeNode = join(root, 'controller');
+    await writeFile(fakeNode, [
+      '#!/bin/sh',
+      'test "$1" = tools/playtest-harness/src/expedition-live-controller.mjs || exit 8',
+      'test "$MUSHROOM_EXPEDITION_RECOVER_OWNER" = 1 || exit 9',
+      'test "$MUSHROOM_EXPEDITION_LIVE" = 0 || exit 10',
+      'printf finished > "$MUSHROOM_EXPEDITION_STATUS"',
+    ].join('\n'), { mode: 0o755 });
+    const { stdout } = await run('sh', [launcher, bridge], {
+      cwd: root,
+      env: { ...process.env, MUSHROOM_EXPEDITION_NODE: fakeNode, MUSHROOM_EXPEDITION_STAGE: 'expedition',
+        MUSHROOM_EXPEDITION_CHECKPOINTS: '1', MUSHROOM_EXPEDITION_CHECKPOINT_CHILD: '1',
+        MUSHROOM_EXPEDITION_RESTORE_MANIFEST: join(root, 'restore.json'), MUSHROOM_EXPEDITION_LIVE: '0',
+        MUSHROOM_EXPEDITION_RECOVER_OWNER: '', MUSHROOM_EXPEDITION_RECOVERY_DRILL: '',
+        MUSHROOM_EXPEDITION_CHECKPOINT_DRILL: '' },
+    });
+    const report = stdout.trim().split('\n')[0];
+    assert.match(await readFile(join(report, 'campaign-launch'), 'utf8'), /^mode=restore$/m);
+    assert.equal(await readFile(join(report, 'status'), 'utf8'), 'finished');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a native death marker takes precedence over the disconnected controller', async () => {
+  const { ExpeditionOwnerDeath, isRewindableFailure, readExpeditionDeath } = await import('./expedition-checkpoint.mjs');
+  const messages = new Map([
+    ['owner-death', 'Player0 was slain by Enderman\n'],
+  ]);
+  const read = async marker => messages.get(marker);
+  assert.deepEqual(await readExpeditionDeath(read), {
+    reason: 'owner-death', message: 'Player death: Player0 was slain by Enderman',
+  });
+  messages.set('companion-loss', 'Mushroom was slain by Zombie');
+  assert.deepEqual(await readExpeditionDeath(read), {
+    reason: 'companion-loss', message: 'Companion loss: Mushroom was slain by Zombie',
+  });
+  messages.clear();
+  messages.set('owner-death', '  ');
+  assert.equal(await readExpeditionDeath(read), undefined);
+  assert.equal(isRewindableFailure(new ExpeditionOwnerDeath('Waiting for native Respawn'), {
+    inWorld: true, hasProgress: true,
+  }), false);
+});
+
+test('full End-ratchet milestones rank monotonically and classify gameplay failures as rewindable', async () => {
+  const { campaignMilestone, campaignSaveDue, isRewindableFailure, milestoneRank } = await import('./expedition-checkpoint.mjs');
+  const interval = 15 * 60_000;
+  const ladder = [
+    { phase: 'stone' },
+    { phase: 'iron' },
+    { phase: 'iron', firstIronHome: true },
+    { phase: 'iron', firstIronHome: true, earnedIronPickaxe: true },
+    { phase: 'nether' },
+    { phase: 'nether-returned' },
+    { phase: 'gather-eyes' },
+    { phase: 'arm-for-end' },
+    { phase: 'follow-eyes' },
+    { phase: 'descend-stronghold' },
+    { phase: 'cross-end' },
+    { phase: 'end-surface' },
+    { phase: 'end-crystals' },
+  ];
+  let previousRank = 0;
+  let previousMilestone = 'stone';
+  for (const state of ladder) {
+    const m = campaignMilestone(state);
+    assert.ok(m, `Expected milestone for ${JSON.stringify(state)}`);
+    const rank = milestoneRank(state);
+    assert.ok(rank > previousRank, `Expected ${m} (${rank}) > ${previousRank}`);
+    if (m !== previousMilestone) {
+      assert.equal(campaignSaveDue(m, previousMilestone, 1, interval, 'ready'), true);
+    }
+    previousRank = rank;
+    previousMilestone = m;
+  }
+  assert.equal(campaignMilestone({ phase: 'end-dragon' }), undefined);
+  assert.equal(isRewindableFailure(new Error('Could not collect a reachable log for more planks'), { inWorld: true, hasProgress: true }), true);
+  assert.equal(isRewindableFailure(new Error('Expected an empty expedition inventory'), { inWorld: true, hasProgress: true }), false);
+  assert.equal(isRewindableFailure(new Error('Some startup failure'), { inWorld: false, hasProgress: true }), false);
+});
+
+test('exploration backoff rotates open-scouting headings across attempts and repels failed zones', async () => {
+  const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
+  const floor = [];
+  for (let x = -12; x <= 12; x++) {
+    for (let z = -12; z <= 12; z++) {
+      floor.push({ x, y: 63, z, b: 'minecraft:grass_block' });
+    }
+  }
+  try {
+    const headings = new Set();
+    for (let attempt = 0; attempt < 4; attempt++) {
+      configureExploration({ seed: '42', attempt, failedZones: [] });
+      const wp = dryWaypoint(floor, [0, 64, 0], [], undefined, 'surface');
+      assert.ok(wp);
+      headings.add(`${Math.sign(wp[0])},${Math.sign(wp[2])}`);
+    }
+    assert.ok(headings.size >= 3, `Expected diversified compass quadrants across attempts, got ${[...headings]}`);
+
+    configureExploration({ seed: '42', attempt: 0, failedZones: [] });
+    const unrepelled = dryWaypoint(floor, [0, 64, 0], [], undefined, 'surface');
+    configureExploration({ seed: '42', attempt: 0, failedZones: [unrepelled] });
+    const repelled = dryWaypoint(floor, [0, 64, 0], [], undefined, 'surface');
+    assert.notDeepEqual(repelled, unrepelled, 'Expected failedZone penalty to steer away from prior failure');
+  } finally {
+    configureExploration(null);
+  }
+});
+
+test('campaign recovery persists failed zones and increments rewind attempt across retries', {
+  timeout: 15_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-ratchet-mem-'));
+  try {
+    const initial = join(root, 'build/playtest-reports/expedition-survival.seed/campaign-checkpoint-10-2');
+    await mkdir(join(initial, 'world'), { recursive: true });
+    await writeFile(join(initial, 'restore.json'), '{}');
+    await writeFile(join(initial, 'world/level.dat'), '');
+    await mkdir(join(root, 'scripts'));
+    await writeFile(join(root, 'scripts/run-mushroom-java-survival.sh'),
+      '#!/bin/sh\nexec "$MUSHROOM_EXPEDITION_NODE" fixture.cjs\n');
+    await writeFile(join(root, 'scripts/run-mushroom-java-survival.ps1'),
+      "param([string] $BridgeJar)\n& $env:MUSHROOM_EXPEDITION_NODE fixture.cjs\nexit $LASTEXITCODE\n");
+    await writeFile(join(root, 'fixture.cjs'), [
+      "const { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');",
+      "const { join, resolve } = require('node:path');",
+      "const count = existsSync('count') ? Number(readFileSync('count', 'utf8')) + 1 : 1;",
+      "writeFileSync('count', String(count));",
+      "const report = resolve('build', 'playtest-reports', 'expedition-survival.' + count);",
+      "mkdirSync(join(report, 'saved-world'), { recursive: true });",
+      "console.log('Report: ' + report);",
+      "appendFileSync('attempts', (process.env.MUSHROOM_EXPEDITION_REWIND_ATTEMPT || '0') + '\\n');",
+      "writeFileSync(join(report, 'restored-checkpoint.json'), '{}');",
+      "writeFileSync(join(report, 'saved-world', 'level.dat'), '');",
+      "writeFileSync(join(report, 'playtest.log'), `[2026-11-30T00:00:00Z] Status | At ${count * 10}, 64, -20. Health 12/20, food 14/20.\\n`);",
+      "if (count === 3) process.exit(0);",
+      "writeFileSync(join(report, 'gameplay-stall'), 'Could not stock provisions');",
+      "process.exitCode = 1;",
+    ].join('\n'));
+    await run(process.execPath, [resolve(__dirname, 'expedition-recovery.mjs'), 'bridge.jar'], {
+      cwd: root,
+      env: {
+        ...process.env,
+        MUSHROOM_EXPEDITION_NODE: process.execPath,
+        MUSHROOM_EXPEDITION_RESTORE_MANIFEST: join(initial, 'restore.json'),
+        MUSHROOM_EXPEDITION_RATCHET_RETRIES: '4',
+      },
+    });
+    const attempts = (await readFile(join(root, 'attempts'), 'utf8')).trim().split('\n');
+    assert.deepEqual(attempts, ['0', '1', '2']);
+    const mem = JSON.parse(await readFile(join(initial, 'rewind-memory.json'), 'utf8'));
+    assert.equal(mem.attempts, 2);
+    assert.deepEqual(mem.failedZones, [[10, 64, -20], [20, 64, -20]]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('leaveQuarry releases a companion stationed at the surface quarry entrance upon surfacing', async () => {
+  const { leaveQuarry } = await import('./expedition-home.mjs');
+  let pos = [0, 62, 0];
+  let released = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      return { inWorld: true, onGround: true, inWater: false, dead: false, health: 20,
+        position: { x: pos[0] + 0.5, y: pos[1], z: pos[2] + 0.5 } };
+    }
+    if (name === 'go_to') {
+      pos = args.pos;
+      return { arrived: true, position: [pos[0] + 0.5, pos[1], pos[2] + 0.5] };
+    }
+    if (name === 'get_blocks') {
+      return { cells: [
+        { x: 0, y: 61, z: 0, b: 'minecraft:stone' },
+        { x: 0, y: 62, z: 1, b: 'minecraft:stone' },
+        { x: 0, y: 63, z: 2, b: 'minecraft:stone' },
+      ], stats: { unloadedChunks: 0 } };
+    }
+    return {};
+  };
+  await leaveQuarry(action, [[0, 64, 2], [0, 63, 1]], {
+    releaseQuarryCompanion: async () => { released++; },
+  });
+  assert.equal(released, 1);
+  assert.deepEqual(pos, [0, 64, 2]);
+});
+
+test('exactTargets camp routes steer around recorded failedZones on retries instead of repeating the stall', async () => {
+  const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
+  const floor = [];
+  for (let x = 0; x <= 8; x++) {
+    floor.push({ x, y: 63, z: 0, b: 'minecraft:grass_block' });
+  }
+  for (let x = 0; x <= 8; x++) {
+    floor.push({ x, y: 63, z: 2, b: 'minecraft:grass_block' });
+  }
+  floor.push({ x: 0, y: 63, z: 1, b: 'minecraft:grass_block' });
+  floor.push({ x: 8, y: 63, z: 1, b: 'minecraft:grass_block' });
+  try {
+    configureExploration({ seed: '99', attempt: 0, failedZones: [] });
+    const direct = dryWaypoint(floor, [0, 64, 0], [], undefined, 'surface', new Set(), undefined, [[8, 64, 0]]);
+    assert.deepEqual(direct, [8, 64, 0]);
+    configureExploration({ seed: '99', attempt: 1, failedZones: [[4, 64, 0]] });
+    const detoured = dryWaypoint(floor, [0, 64, 0], [], undefined, 'surface', new Set(), undefined, [[8, 64, 0]]);
+    assert.deepEqual(detoured, [0, 64, 2], 'Expected exactTargets retry to detour around the stalled corridor');
+  } finally {
+    configureExploration(null);
+  }
+});
+
+test('exactTargets retries can rejoin the direct corridor beyond a failed crossing', async () => {
+  const { configureExploration, dryWaypoint } = await import('./expedition-navigation.mjs');
+  const floor = [];
+  for (let x = 0; x <= 9; x++) floor.push({ x, y: 63, z: 0, b: 'minecraft:grass_block' });
+  for (let x = 0; x <= 6; x++) floor.push({ x, y: 63, z: 2, b: 'minecraft:grass_block' });
+  for (const x of [0, 6]) floor.push({ x, y: 63, z: 1, b: 'minecraft:grass_block' });
+  try {
+    configureExploration({ seed: '99', attempt: 1, failedZones: [[3, 64, 0]] });
+    assert.deepEqual(dryWaypoint(floor, [0, 64, 0], [], undefined, 'surface', new Set(), undefined, [[9, 64, 0]]), [0, 64, 2]);
+  } finally {
+    configureExploration(null);
+  }
+});
+
+test('field recovery changes an exhausted tactic and preserves the same world clues across retries', async () => {
+  const { ExpeditionOwnerDeath, ExpeditionStall, retoolOverworldCheckpoint } = await import('./expedition-checkpoint.mjs');
+  const checkpoint = { owner: 'Survival', bridgeFingerprint: 'bridge', stage: 'expedition',
+    phase: 'iron', camp: { bed: [7, 64, 10] }, dog: 'original', quarry: [[8, 62, 11]] };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', gameTime: 2_000,
+    position: { x: -12.2, y: 63, z: 42.9 } };
+  const first = retoolOverworldCheckpoint(new ExpeditionStall('Could not reach Mushroom'), checkpoint, player, [8.4, 62, 11.2]);
+  assert.equal(first.phase, 'starter');
+  assert.equal(first.owner, checkpoint.owner);
+  assert.equal(first.dog, checkpoint.dog);
+  assert.equal(first.quarry, undefined);
+  assert.deepEqual(first.fieldRecovery.previousCamp, checkpoint.camp.bed);
+  assert.deepEqual(first.fieldRecovery.failedZones, [[-13, 63, 42]]);
+  const next = retoolOverworldCheckpoint(new Error('Could not collect a reachable log for more planks'),
+    first, { ...player, position: { x: 33, y: 63, z: -42 } });
+  assert.equal(next.fieldRecovery.attempts, 2);
+  assert.deepEqual(next.fieldRecovery.lastSight, [8.4, 62, 11.2]);
+  assert.deepEqual(next.fieldRecovery.failedZones, [[-13, 63, 42], [33, 63, -42]]);
+  assert.equal(retoolOverworldCheckpoint(new Error('Sheep search ended before earning three matching wool blocks'),
+    next, player), null);
+  assert.equal(retoolOverworldCheckpoint(new ExpeditionOwnerDeath('Died'), checkpoint, player), null);
+  assert.equal(retoolOverworldCheckpoint(new Error('The launcher no longer owns this expedition'), checkpoint, player), null);
+  assert.equal(retoolOverworldCheckpoint(new ExpeditionStall('Could not reach Mushroom'),
+    { ...checkpoint, portalCasting: { prepared: { layer: 2 } } }, player), null);
+  assert.equal(retoolOverworldCheckpoint(new ExpeditionStall('A Nether route failed'), checkpoint,
+    { ...player, dimension: 'minecraft:the_nether' }), null);
+});
+
+test('a stalled advanced campaign retains its earned checkpoint and original companion', async () => {
+  const { ExpeditionStall, retoolOverworldCheckpoint } = await import('./expedition-checkpoint.mjs');
+  const checkpoint = { owner: 'Survival', stage: 'expedition', phase: 'iron', firstIronHome: true,
+    camp: { bed: [7, 64, 10] }, dog: 'original' };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', gameTime: 2_000,
+    position: { x: -12.2, y: 63, z: 42.9 } };
+  for (const earned of [{}, { earnedIronPickaxe: true }, { hasWaterBucket: true }, { phase: 'portal-site' }]) {
+    assert.equal(retoolOverworldCheckpoint(new ExpeditionStall('Could not reach Mushroom'),
+      { ...checkpoint, ...earned }, player), null);
+  }
+});
+
+test('a blocked return for dropped portal gear starts a field recovery in the same world', async () => {
+  const { ExpeditionLoadoutRecoveryBlocked, retoolOverworldCheckpoint } = await import('./expedition-checkpoint.mjs');
+  const checkpoint = { owner: 'Survival', stage: 'expedition', phase: 'iron', hasWaterBucket: true,
+    camp: { bed: [7, 64, 10] }, dog: 'original', recoveryDestination: [21, 63, 42],
+    fieldRecovery: { attempts: 1, lastSight: [14.2, 62, 44.3] } };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', gameTime: 2_000,
+    position: { x: -12.2, y: 63, z: 42.9 } };
+  const blocked = new ExpeditionLoadoutRecoveryBlocked('The route to the dropped gear ran out of safe steps');
+  const next = retoolOverworldCheckpoint(blocked, checkpoint, player);
+  assert.equal(next.phase, 'starter');
+  assert.equal(next.owner, checkpoint.owner);
+  assert.equal(next.dog, checkpoint.dog);
+  assert.equal(next.gameTime, player.gameTime);
+  assert.equal(next.recoveryDestination, undefined);
+  assert.deepEqual(next.fieldRecovery.abandonedLoadout, checkpoint.recoveryDestination);
+  assert.deepEqual(next.fieldRecovery.lastSight, checkpoint.fieldRecovery.lastSight);
+  assert.equal(next.fieldRecovery.attempts, 2);
+  assert.equal(retoolOverworldCheckpoint(blocked, { ...checkpoint, recoveryDestination: undefined }, player), null);
+  assert.equal(retoolOverworldCheckpoint(blocked, checkpoint, { ...player, dead: true }), null);
+});
+
+test('an adaptive side trip keeps its earned camp and dog when the first iron area is exhausted', async () => {
+  const { retoolOverworldCheckpoint } = await import('./expedition-checkpoint.mjs');
+  const checkpoint = { owner: 'Survival', bridgeFingerprint: 'bridge', stage: 'iron', phase: 'iron',
+    camp: { bed: [253, 93, 275], table: [255, 93, 275] }, dog: 'original', fedDog: true,
+    quarry: [[243, 90, 290]], quarryLanding: [242, 89, 290], reenterQuarry: true,
+    exhaustedQuarries: [{ entrance: [243, 90, 290] }] };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', gameTime: 24_500,
+    position: { x: 240.5, y: 90, z: 291.5 } };
+  const failure = new Error('Could not earn enough reachable iron ore for the expedition kit');
+  const next = retoolOverworldCheckpoint(failure, checkpoint, player);
+  assert.equal(next.phase, 'iron');
+  assert.deepEqual(next.camp, checkpoint.camp);
+  assert.equal(next.dog, checkpoint.dog);
+  assert.equal(next.fedDog, true);
+  assert.equal(next.quarry, undefined);
+  assert.equal(next.reenterQuarry, undefined);
+  assert.deepEqual(next.exhaustedQuarries, checkpoint.exhaustedQuarries);
+  assert.deepEqual(next.fieldRecovery.failedZones, [[240, 90, 291]]);
+  assert.equal(retoolOverworldCheckpoint(failure, { ...checkpoint, stage: 'expedition' }, player).phase, 'starter');
+});
+
+test('an adaptive side trip brings its ore and original dog home when the quarry has no furnace footing', async () => {
+  const { ExpeditionStall, retoolOverworldCheckpoint } = await import('./expedition-checkpoint.mjs');
+  const productiveQuarry = { stairs: [[-210, 77, 86], [-218, 69, 86]], landing: [-228, 48, 87] };
+  const checkpoint = { owner: 'Survival', bridgeFingerprint: 'bridge', stage: 'nether', phase: 'iron',
+    camp: { bed: [-185, 72, 80], table: [-183, 72, 80] }, dog: 'original', fedDog: true, firstIronHome: true,
+    productiveQuarry };
+  const player = { inWorld: true, dimension: 'minecraft:overworld', gameTime: 36_200,
+    position: { x: -232.5, y: 43, z: 86.5 } };
+  const error = new ExpeditionStall('Could not reach dry footing with room for the iron furnace');
+  const next = retoolOverworldCheckpoint(error, checkpoint, player);
+  assert.equal(next.phase, 'iron');
+  assert.equal(next.fieldRecovery.smeltAtCamp, true);
+  assert.deepEqual(next.camp, checkpoint.camp);
+  assert.deepEqual(next.productiveQuarry, productiveQuarry);
+  assert.equal(next.dog, checkpoint.dog);
+});
+
+test('a new search keeps the last observed position of the original dog only', async () => {
+  const { lastCompanionSighting } = await import('./expedition-eye-route.mjs');
+  const observation = (uuid, pos, health = 10) => JSON.stringify({
+    action: 'get_entities', observation: { entities: [{ uuid, pos, health }] },
+  });
+  const trace = [observation('original', [1, 62, 5]), observation('original', [2, 62, 6]),
+    observation('other', [7, 62, 8]), observation('original', [3, 62, 7], 0)].join('\n')+'\n';
+  assert.deepEqual(lastCompanionSighting(trace, 'original'), [2, 62, 6]);
+});
+
+test('a ledge reached while fleeing a quarry threat can reconnect to a different dry surface', async () => {
+  const { leaveQuarry } = await import('./expedition-home.mjs');
+  const route = Array.from({ length: 7 }, (_, i) => ({ x: 7 + i, y: 61 + Math.min(i, 4), z: 0, b: 'minecraft:stone' }));
+  let feet = [7, 62, 0];
+  const walked = [];
+  let released = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return { inWorld: true, onGround: true, inWater: false, dead: false, health: 19,
+      threats: [], position: { x: feet[0] + 0.5, y: feet[1], z: 0.5 } };
+    if (name === 'get_blocks') return { cells: args.size[0] >= 35 ? route : [route[0]], stats: { unloadedChunks: 0 } };
+    if (name === 'go_to') {
+      if (args.pos[0] < 7) return { arrived: false, reason: 'interrupted: fleeing a creeper' };
+      walked.push(args.pos);
+      feet = args.pos;
+      return { arrived: true, position: [feet[0] + 0.5, feet[1], 0.5] };
+    }
+    return {};
+  };
+  await leaveQuarry(action, [[0, 66, 0], [0, 65, 1]], { releaseQuarryCompanion: async () => { released++; } });
+  assert.equal(feet[1], 66);
+  assert.ok(walked[0][0] > 7);
+  assert.equal(released, 1);
+});

@@ -1,0 +1,32 @@
+# Mushroom Multiverse releases
+
+The Mac owns live releases. Agents develop and reproduce bugs in separate Git worktrees. Each issue has one integrating thread and each production target has one promotion at a time. Add the issue and the candidate commit to the queue when the change is ready to stage. Reproduce or review in a separate checkout if another thread owns the issue.
+
+## Submit and stage
+
+Use a clean commit on a pushed branch. Include the relevant GitHub issue, exact revision, native evidence and the next unresolved gate in the branch handoff. Put new changes on a new commit. The same commit may go through the web and Java queues independently.
+
+    release=tools/mushroom-release/release.py
+    python3 "$release" submit web <commit> --owner "<thread or agent>" --issue "#<issue>"
+    python3 "$release" stage-next
+    python3 "$release" status
+
+The queue lives in the shared MushroomQA Application Support directory. The Multiverse **QA jobs** page shows live revisions and pending candidates. Staging is serialized. Submissions can arrive while a candidate is staging. Failed candidates retain their staging log and can be restaged after a transient failure. Use `hold <candidate> --reason "<observed blocker>"` to show the blocker in QA jobs. Use `cancel <candidate>` to retire a candidate superseded by a new commit.
+
+## Promote
+
+The web gate runs the backend tests and serves the candidate against a disposable copy of the live audit database. Promotion checks the live source fingerprints again, installs the tested files, restarts the web, origin and telemetry services, and compares the live HTTP responses with the candidate. The site data, Access configuration and captures remain in the state directory. A failed post-deploy check restores the previous files. If an interruption leaves a pending transaction, run `recover-web` before the next promotion. The release receipt and rollback files stay beside the candidate.
+
+    python3 "$release" promote-web <candidate>
+
+For Mac Java, stage the same source commit under `mac-java`. Extract the staged archive into a disposable workspace, launch the official Java client with `MUSHROOM_EXPEDITION_POLICY=fleet-hybrid` and a free loopback bridge port, and retain the native report. Promotion checks the clean revision, world load and observed Survival progress, then updates the pool pin under its existing lock. Existing worlds drain naturally. Watch the next managed worker for the new revision, native actions, adviser outcome and game chat. A candidate changes the default for future workers. Current workers keep their running build until they finish or save and rejoin.
+
+    python3 "$release" promote-mac-java <candidate> --native-report <report-directory>
+
+For Windows Java, stage under `windows-java`. Use the checksum-named archive and the existing native-canary uploader. Before replacing the Windows pin, require the same checksum on the worker and a disposable native run that accepts a mailbox task and records its world outcome. The installed worker inspector must be healthy. Coordinate pin changes with the release owner and the pool lock. Windows production promotion still uses the native operator workflow.
+
+For Bedrock and Switch, use the retail rig lock and report the client, account role, input route, join path and native outcome. Use the documented scripted fallback while independent Hybrid actions remain unqualified. Compare both editions on disposable saves before promoting a gameplay change. Track iPhone builds by source revision and simulator or physical-device receipt.
+
+Keep release notes in the owning issue. A Windows connection error, a reused observation or a launched client without in-world proof stays pending in the queue. Keep build evidence outside the worktree, and save the current campaign checkpoint before an intentional lane restart.
+
+[GitHub Actions concurrency](https://docs.github.com/en/actions/concepts/workflows-and-actions/concurrency) · [Google SRE canarying releases](https://sre.google/workbook/canarying-releases/)

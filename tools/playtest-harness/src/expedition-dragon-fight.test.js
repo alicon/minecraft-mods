@@ -1,0 +1,609 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+
+test('the native exit fountain is identified by its bedrock column and rim', async () => {
+  const { findEndFountain } = await import('./expedition-dragon-fight.mjs');
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 63, z]));
+  assert.deepEqual(findEndFountain([[45, 89, 0], [0, 65, 0], ...rim, [0, 63, 0], [0, 64, 0]]), [0, 63, 0]);
+  assert.equal(findEndFountain([[45, 89, 0], ...rim]), null);
+});
+
+test('a perched dragon strike uses the native head on the crosshair at full cooldown', async () => {
+  const { strikePerchedDragon } = await import('./expedition-dragon-fight.mjs');
+  const sword = 'minecraft:diamond_sword';
+  const player = { position: { x: 0.5, y: 65, z: 0.5 }, mainHand: { id: sword }, attackStrength: 1 };
+  const dragon = { perched: true, parts: [{ id: 342, name: 'head', inReach: true, center: [0.5, 66.62, 3.5] }] };
+  const strikes = [];
+  let crosshair = { type: 'entity', id: 343 };
+  let cooldown = 1;
+  const action = async (name, args) => {
+    if (name === 'look') {
+      assert.ok(Number.isFinite(args.yaw) && Number.isFinite(args.pitch));
+      return args;
+    }
+    if (name === 'observe') return { ...player, onGround: true, crosshair, attackStrength: cooldown };
+    if (name === 'attack_entity') {
+      strikes.push(args.entityId);
+      return { attackStrength: 1 };
+    }
+    assert.fail(name);
+  };
+  assert.equal(await strikePerchedDragon(action, player, { ...dragon, perched: false }, sword), null);
+  assert.equal(await strikePerchedDragon(action, player, dragon, sword), null);
+  crosshair = { type: 'entity', id: 342 };
+  cooldown = 0.4;
+  assert.equal(await strikePerchedDragon(action, player, dragon, sword), null);
+  cooldown = 1;
+  assert.equal((await strikePerchedDragon(action, player, dragon, sword)).attackStrength, 1);
+  assert.deepEqual(strikes, [342]);
+});
+
+test('a visible edge can expose the head when the neck blocks a center strike', async () => {
+  const { strikePerchedDragon } = await import('./expedition-dragon-fight.mjs');
+  const sword = 'minecraft:diamond_sword';
+  const player = { position: { x: 5.54, y: 61, z: 8.2 }, mainHand: { id: sword }, attackStrength: 1 };
+  const dragon = { perched: true, parts: [{ id: 326, name: 'head', inReach: true, center: [3.59, 63.61, 5.65] }] };
+  let looks = 0;
+  const action = async (name, args) => {
+    if (name === 'look') return ++looks;
+    if (name === 'observe') return { ...player, onGround: true, crosshair: { type: 'entity', id: looks > 1 ? 326 : 327 } };
+    if (name === 'attack_entity') {
+      assert.equal(args.entityId, 326);
+      return { attackStrength: 1 };
+    }
+    assert.fail(name);
+  };
+  assert.ok(await strikePerchedDragon(action, player, dragon, sword));
+  assert.equal(looks, 2);
+});
+
+test('a still-visible breath cloud blocks a walk back in from safe ground', async () => {
+  const { breathBlocksWalk } = await import('./expedition-dragon-fight.mjs');
+  const player = { position: { x: -13.67, y: 61, z: -0.48 } };
+  const cloud = { pos: [-7.17, 61, 4.42] };
+  assert.equal(breathBlocksWalk(player, [-7, 61, -1], [cloud]), true);
+  assert.equal(breathBlocksWalk(player, [-14, 61, -8], [cloud]), false);
+  assert.equal(breathBlocksWalk(player, [-7, 61, -1], [{ pos: [-7.17, 82, 4.42] }]), false);
+});
+
+test('native breath size leaves room for an approach outside the growing cloud', async () => {
+  const { breathBlocksWalk } = await import('./expedition-dragon-fight.mjs');
+  const { dragonBreathThreat } = await import('./expedition-end-crystals.mjs');
+  const player = { position: { x: -7, y: 61, z: -3 } };
+  const cloud = { id: 1007, distance: 5, pos: [-7, 61, 2], radius: 2.5 };
+  const clear = async (name, args) => {
+    assert.equal(name, 'get_entities');
+    assert.equal(args.type, 'minecraft:dragon_fireball');
+    return { entities: [] };
+  };
+  assert.equal(await dragonBreathThreat(clear, [cloud], player.position), null);
+  assert.equal(breathBlocksWalk(player, [-3, 61, -3], [cloud]), false);
+  assert.equal(breathBlocksWalk(player, [-7, 61, 0], [cloud]), true);
+  assert.deepEqual(await dragonBreathThreat(clear, [cloud], { x: -7, y: 61, z: 0 }), [cloud]);
+});
+
+test('a recent breath cloud keeps the pilot from immediately returning to the same perch approach', async () => {
+  const { breathBlocksWalk, fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 20,
+    pitch: 50, position: { x: -18.63, y: 61, z: 2.48 } };
+  const cloud = { id: 1686, distance: 9.42, pos: [-9.21, 61, 2.48] };
+  const sword = { id: 'minecraft:iron_sword', slot: 0 };
+  const dragon = { uuid: 'original', health: 170.5, perched: true,
+    parts: [{ name: 'head', center: [-7.8, 62.4, 2.2], inReach: false }] };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const ground = Array.from({ length: 24 }, (_, x) => Array.from({ length: 25 }, (_, z) =>
+    ({ x: x - 30, y: 60, z: z - 12, b: 'minecraft:end_stone' }))).flat();
+  const resumed = new Error('Returned after the breath cleared');
+  const sightings = [100, 100, 112, 220];
+  let tick;
+  const walk = [];
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      tick = sightings.shift();
+      assert.ok(tick, 'The pilot should resume its approach after the cooldown');
+      return { ...player, gameTime: tick };
+    }
+    if (name === 'get_inventory') return { slots: [sword] };
+    if (name === 'select_slot') return { mainHand: sword };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+      positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
+    if (name === 'get_entities') return { entities: ({
+      'minecraft:ender_dragon': [dragon],
+      'minecraft:area_effect_cloud': tick === 100 ? [cloud] : [],
+    })[args.type] ?? [] };
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'go_to') {
+      walk.push({ tick, blocked: breathBlocksWalk(player, args.pos, [cloud]) });
+      if (tick === 220) throw resumed;
+      return { arrived: false, position: Object.values(player.position) };
+    }
+    assert.fail(`Unexpected action ${name}`);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { shootWhileFlying: true }), error => error === resumed);
+  assert.ok(walk.every(step => step.tick >= 220 || !step.blocked), 'Reentered the recent breath cloud too early');
+  assert.deepEqual(walk.at(-1), { tick: 220, blocked: true });
+});
+
+test('a bow shot leads a moving dragon through the remaining draw and arrow flight', async () => {
+  const { bowAim, movingBowAim } = await import('./expedition-ballistics.mjs');
+  const player = { position: { x: 0, y: 60, z: 0 } };
+  const previous = { pos: [0, 70, 30], tick: 96 };
+  const current = { pos: [4, 70, 30], tick: 100 };
+  const stationary = bowAim(player, current.pos);
+  const prompt = movingBowAim(player, previous, current, 2);
+  const delayed = movingBowAim(player, previous, current, 10);
+  assert.ok(prompt.aim.yaw < stationary.yaw);
+  assert.ok(delayed.aim.yaw < prompt.aim.yaw);
+  assert.ok(delayed.flightTicks > prompt.flightTicks);
+  assert.equal(movingBowAim(player, previous, { ...current, tick: 112 }, 2), null);
+});
+
+test('flying dragon aim leads the exposed head and falls back to the body when turned away', async () => {
+  const { leadDragonShot } = await import('./expedition-dragon-fight.mjs');
+  const player = { position: { x: 0, y: 60, z: 0 } };
+  const frame = (tick, x, headZ) => ({ tick, dragon: { parts: [
+    { name: 'head', center: [x, 68, headZ] },
+    { name: 'body', center: [x, 69, 28] },
+  ] } });
+  const head = leadDragonShot(player, frame(100, -2, 21), frame(104, 0, 21), 5);
+  const body = leadDragonShot(player, frame(100, -2, 35), frame(104, 0, 35), 5);
+  assert.equal(head.part, 'head');
+  assert.equal(body.part, 'body');
+  assert.ok(head.flightTicks < body.flightTicks);
+  assert.equal(leadDragonShot(player, frame(90, -2, 21), frame(104, 0, 21), 5), null);
+});
+
+test('a low incoming dragon sweep calls for a sidestep toward the island', async () => {
+  const { dragonSweepDodge } = await import('./expedition-dragon-fight.mjs');
+  const player = { position: { x: -18.5, y: 59, z: 31.63 } };
+  const fountain = [0, 59, 0];
+  const frame = (tick, center, perched = false) => ({ tick,
+    dragon: { uuid: 'original', perched, parts: [{ name: 'head', id: 27, center }] } });
+  const prev = frame(17_958, [-1.12, 64.05, 16.94]);
+  const danger = frame(17_979, [-10.71, 63.64, 26.02]);
+  const dodge = dragonSweepDodge(player, prev, danger, fountain);
+  assert.ok(dodge.ticks < 18);
+  assert.ok(Math.hypot(dodge.target[0], dodge.target[2]) < Math.hypot(-18.5, 31.63));
+  assert.equal(dragonSweepDodge(player, prev, frame(17_979, [-10.71, 63.64, 26.02], true), fountain), null);
+  assert.equal(dragonSweepDodge(player, danger, frame(17_991, [-2, 63, 19]), fountain), null);
+  assert.equal(dragonSweepDodge(player, frame(17_958, [-1.12, 78.05, 16.94]),
+    frame(17_979, [-10.71, 77.64, 26.02]), fountain), null);
+});
+
+test('an interrupted bow draw leaves the last arrow available for a later pass', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const bow = { id: 'minecraft:bow', slot: 1 };
+  const slots = [{ id: 'minecraft:iron_sword', slot: 0 }, bow, { id: 'minecraft:arrow', count: 1, slot: 9 }];
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true,
+    mainHand: bow, health: 20, food: 20, pitch: 50, position: { x: 13.5, y: 61, z: 0.5 } };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const retried = new Error('Drew the bow on the next reachable pass');
+  let clockReads = 0;
+  let draws = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      assert.ok(++clockReads <= 6, 'The pilot stopped using a bow while it still had an arrow');
+      return { ...player, gameTime: clockReads * 80 };
+    }
+    if (name === 'get_inventory') return { slots };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+      positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
+    if (name === 'get_entities') {
+      return { entities: args.type === 'minecraft:ender_dragon' ? [
+        { uuid: 'dragon', perched: false, health: 200, distance: 20,
+          parts: [{ id: 56, name: 'head', center: [33, 66, 0] }] },
+      ] : [] };
+    }
+    if (name === 'look') return args;
+    if (name === 'use_item') {
+      assert.equal(args.ticks, 32);
+      if (++draws === 1) return { completed: false };
+      throw retried;
+    }
+    assert.fail(name);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { shootWhileFlying: true }), error => error === retried);
+});
+
+test('the pilot steps out from the fountain before drawing on the airborne dragon', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const bow = { id: 'minecraft:bow', slot: 1 };
+  const slots = [{ id: 'minecraft:diamond_sword', slot: 0 }, bow, { id: 'minecraft:arrow', count: 10, slot: 9 }];
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true,
+    mainHand: bow, health: 20, food: 20, pitch: 50, gameTime: 200, position: { x: 1.683, y: 61, z: -2.652 } };
+  const dragon = { uuid: 'original', health: 114.75, perched: false, distance: 21,
+    parts: [{ id: 56, name: 'head', center: [1.7, 78, -15] }] };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const ground = Array.from({ length: 19 }, (_, x) => Array.from({ length: 24 }, (_, z) =>
+    ({ x: x - 6, y: 60, z: z - 16, b: 'minecraft:end_stone' }))).flat();
+  const retreated = new Error('Walked to the outside of the fountain');
+  const action = async (name, args) => {
+    if (name === 'observe') return player;
+    if (name === 'get_inventory') return { slots };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+      positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
+    if (name === 'get_entities') return { entities: args.type === 'minecraft:ender_dragon' ? [dragon] : [] };
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'look') return args;
+    if (name === 'go_to') {
+      assert.ok(Math.hypot(args.pos[0], args.pos[2]) > Math.hypot(player.position.x - 0.5, player.position.z - 0.5),
+        'The exit should lead outward from the fountain');
+      throw retreated;
+    }
+    assert.fail(`Unexpected ${name} while still beside the fountain`);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { shootWhileFlying: true }), error => error === retreated);
+});
+
+test('a real Enderman hit interrupts the duel for a water refuge', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const sword = { id: 'minecraft:diamond_sword', slot: 0 };
+  const bucket = { id: 'minecraft:water_bucket', slot: 4 };
+  const position = { x: -15.25, y: 61, z: -8.11 };
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true,
+    position, health: 20, food: 20, gameTime: 18_798 };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const protectedByWater = new Error('Water was confirmed before moving or attacking');
+  let observations = 0;
+  let poured = false;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      if (observations++ === 0) return player;
+      return { ...player, health: 15.3, inWater: poured,
+        events: ['took 1.9 damage from minecraft:enderman #1100, health 15.3/20'],
+        threats: [{ id: 1100, type: 'minecraft:enderman', distance: 1.6 }] };
+    }
+    if (name === 'get_inventory') return { slots: [sword, bucket] };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+      positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'select_slot') { assert.equal(args.slot, bucket.slot); return { mainHand: bucket }; }
+    if (name === 'look') { assert.equal(args.pitch, 90); return {}; }
+    if (name === 'use_item') { poured = true; return { success: true }; }
+    assert.fail(name);
+  };
+  await assert.rejects(fightEndDragon(action, (kind, evidence) => {
+    if (kind === 'enderman_refuge') {
+      assert.ok(poured);
+      assert.equal(evidence.attacker, 1100);
+      throw protectedByWater;
+    }
+  }), error => error === protectedByWater);
+});
+
+test('a player with the head already in reach uses a clear perch while arrows remain', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const sword = { id: 'minecraft:diamond_sword', slot: 0 };
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 16.7, food: 20,
+    gameTime: 200, position: { x: -6.5, y: 61, z: 2.5 }, attackStrength: 1, mainHand: sword,
+    crosshair: { type: 'entity', id: 42 } };
+  const dragon = { uuid: 'original', health: 200, perched: true,
+    parts: [{ name: 'head', id: 42, center: [-5.49, 64.28, 2.2], inReach: true }] };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const struck = new Error('Native head strike reported');
+  let observations = 0;
+  let healthAfterAttack = dragon.health;
+  const action = async (name, args) => {
+    if (name === 'observe') {
+      assert.ok(observations++ < 3, 'Waited through a clear perch with the head in reach');
+      return player;
+    }
+    if (name === 'get_inventory') return { slots: [sword, { id: 'minecraft:bow', slot: 1 },
+      { id: 'minecraft:arrow', slot: 2, count: 40 }] };
+    if (name === 'scan_blocks') return { matches: [{ name: 'minecraft:bedrock',
+      positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] };
+    if (name === 'get_entities') return { entities: args.type === 'minecraft:ender_dragon'
+      ? [{ ...dragon, health: healthAfterAttack }] : [] };
+    if (name === 'look') return {};
+    if (name === 'attack_entity') {
+      assert.equal(args.entityId, 42);
+      healthAfterAttack -= 5;
+      return { attackStrength: 1 };
+    }
+    assert.fail(`Unexpected action ${name} before using the clear perch`);
+  };
+  await assert.rejects(fightEndDragon(action, (kind, evidence) => {
+    if (kind === 'strike') {
+      assert.equal(evidence.before, 200);
+      assert.equal(evidence.after, 195);
+      throw struck;
+    }
+  }, {}, { shootWhileFlying: true }), error => error === struck);
+});
+
+test('a dragon launch keeps checking until a water landing is in reach', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const state = { inWorld: true, dimension: 'minecraft:the_end', onGround: true,
+    health: 20, food: 20, position: { x: 7.2, y: 61, z: 16.5 } };
+  const bucket = { id: 'minecraft:water_bucket', slot: 4 };
+  const sword = { id: 'minecraft:diamond_sword', slot: 1 };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  let observations = 0;
+  let poured = false;
+  const events = [];
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe': {
+        observations++;
+        if (observations === 1) return state;
+        if (observations < 60) return { ...state, onGround: false,
+          position: { ...state.position, y: observations < 10 ? 154 : 100 } };
+        if (observations === 60) return { ...state, onGround: false,
+          crosshair: { type: 'block', block: 'minecraft:end_stone', face: 'up' } };
+        return { ...state, inWater: poured, health: poured ? 20 : 0 };
+      }
+      case 'look': assert.equal(args.pitch, 90); return {};
+      case 'get_inventory': return { slots: [sword, bucket] };
+      case 'select_slot': assert.equal(args.slot, bucket.slot); return { mainHand: bucket };
+      case 'use_item': assert.equal(observations, 60); poured = true; return { success: true };
+      case 'get_entities': return { entities: [] };
+      case 'scan_blocks':
+        return { matches: args.blocks[0] === 'bedrock'
+          ? [{ name: 'minecraft:bedrock', positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }]
+          : [{ name: 'minecraft:end_portal', positions: [[0, 59, 1]] }] };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await fightEndDragon(action, (event, detail) => events.push({ event, ...detail }), { dragon: 'original', hits: 1 });
+  assert.ok(poured);
+  assert.deepEqual(events.map(event => event.event), ['fountain', 'fall_recovery', 'victory']);
+  assert.equal(events[1].landed, true);
+});
+
+test('the reserve bucket stays available when carried food uses the working hotbar slot', async () => {
+  const { keepLandingBucketOnHotbar } = await import('./expedition-dragon-fight.mjs');
+  const bucket = { id: 'minecraft:water_bucket', slot: 10 };
+  const stock = { selectedSlot: 4, slots: [...Array.from({ length: 9 }, (_, slot) =>
+    ({ id: slot === 3 ? 'minecraft:bucket' : 'minecraft:end_stone', slot })), bucket] };
+  const actions = [];
+  const action = async (name, args) => {
+    if (name === 'select_slot') {
+      actions.push(args.slot);
+      stock.selectedSlot = args.slot;
+      return { mainHand: { id: actions.length === 2 ? bucket.id : 'minecraft:end_stone' } };
+    }
+    if (name === 'get_inventory') return { ...stock };
+    if (name === 'get_container') return { slots: [{ section: 'player', invSlot: 10, slot: 10 }] };
+    if (name === 'click_slot') {
+      assert.deepEqual(args, { slot: 10, action: 'swap', hotbar: 3 });
+      return {};
+    }
+    assert.fail(name);
+  };
+  await keepLandingBucketOnHotbar(action, { ...stock });
+  assert.deepEqual(actions, [3, 3, 4]);
+});
+
+test('End water search prioritizes reachable sources and skips rejected positions', async () => {
+  const { chooseEndWater } = await import('./expedition-dragon-fight.mjs');
+  const player = { position: { x: -14.5, y: 62, z: 0.5 } };
+  const fountain = [0, 59, 0];
+  const nearby = [-16, 62, 0];
+  const elevated = [-16, 67, 0];
+  const insideRim = [-9, 62, 0];
+  const farther = [-28, 63, 0];
+  const scan = { waterSourcesOnly: true, matches: [{ name: 'minecraft:water', positions: [farther, elevated, insideRim, nearby] }] };
+  assert.deepEqual(chooseEndWater(scan, player, fountain, new Set()), nearby);
+  assert.deepEqual(chooseEndWater(scan, player, fountain, new Set([String(nearby)])), farther);
+  assert.deepEqual(chooseEndWater({ ...scan, waterSourcesOnly: undefined }, player, fountain, new Set()), farther);
+});
+
+test('an empty bucket can use clear water already in reach beside the fountain', async () => {
+  const { chooseEndWater } = await import('./expedition-dragon-fight.mjs');
+  const player = { position: { x: -1.4, y: 61, z: 5.5 } };
+  const fountain = [0, 59, 0];
+  const close = [-1, 61, 6];
+  const distant = [5, 60, 5];
+  const scan = { waterSourcesOnly: true, matches: [{ name: 'minecraft:water', positions: [distant, close] }] };
+  const options = { allowReachableInner: true, clouds: [] };
+  assert.deepEqual(chooseEndWater(scan, player, fountain, new Set(), options), close);
+  assert.equal(chooseEndWater(scan, player, fountain, new Set()), undefined);
+  assert.equal(chooseEndWater(scan, player, fountain, new Set(), { ...options, clouds: [{ pos: [-1.5, 61, 13] }] }),
+    undefined);
+});
+
+test('a clear inner source can rearm a stranded player while the dragon is at range', async () => {
+  const { chooseEndWater } = await import('./expedition-dragon-fight.mjs');
+  const player = { position: { x: -19.5, y: 61, z: -12.606 } };
+  const fountain = [0, 59, 0];
+  const source = [-8, 61, -3];
+  const scan = { waterSourcesOnly: true, matches: [{ name: 'minecraft:water', positions: [source] }] };
+  assert.equal(chooseEndWater(scan, player, fountain, new Set(), { allowReachableInner: true }), undefined);
+  assert.deepEqual(chooseEndWater(scan, player, fountain, new Set(), { allowClearInnerApproach: true }), source);
+  assert.equal(chooseEndWater(scan, player, fountain, new Set(), { allowClearInnerApproach: true,
+    clouds: [{ pos: [-14, 61, -8], radius: 4 }] }), undefined);
+  const outer = [7, 61, 17];
+  scan.matches[0].positions.push(outer);
+  assert.deepEqual(chooseEndWater(scan, player, fountain, new Set(), { allowClearInnerApproach: true }), outer);
+});
+
+test('an unarmed pilot backs out of a clear perch to rearm after spending the last bucket', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const sword = { id: 'minecraft:iron_sword', slot: 0 };
+  const stance = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 20,
+    gameTime: 400, position: { x: -7.5, y: 61, z: 2.5 }, mainHand: sword, attackStrength: 1,
+    crosshair: { id: 42 } };
+  const dragon = { uuid: 'original', health: 200, perched: true,
+    parts: [{ name: 'head', id: 42, center: [-5.49, 63.6, 2.2], inReach: true }] };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const rearming = new Error('Retreated away from the fountain');
+  const ground = Array.from({ length: 30 }, (_, i) => Array.from({ length: 21 }, (_, j) =>
+    ({ x: i - 32, y: 60, z: j - 7, b: 'minecraft:end_stone' }))).flat();
+  const action = async (name, args) => {
+    if (name === 'observe') return stance;
+    if (name === 'get_inventory') return { slots: [sword, { id: 'minecraft:bucket', slot: 1, count: 2 }] };
+    if (name === 'scan_blocks') return { waterSourcesOnly: true, matches: args.blocks[0] === 'bedrock'
+      ? [{ name: 'minecraft:bedrock', positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }] : [] };
+    if (name === 'get_entities') return { entities: args.type === 'minecraft:ender_dragon' ? [dragon] : [] };
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'look') return {};
+    if (name === 'go_to') {
+      assert.ok(args.pos[0] < -7, 'The route should increase distance from the fountain');
+      throw rearming;
+    }
+    if (name === 'attack_entity') assert.fail('Took a melee opening with no full landing bucket');
+    assert.fail(name);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { nativeWaterLanding: true, shootWhileFlying: true }),
+    error => error === rearming);
+});
+
+test('a neutral Enderman beside the water route does not send the player back to the fountain', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const sword = { id: 'minecraft:diamond_sword', slot: 0 };
+  const player = { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 20,
+    gameTime: 300, position: { x: -12.44, y: 61, z: 10.5 }, threats: [], mainHand: sword };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  const ground = Array.from({ length: 34 }, (_, i) => Array.from({ length: 21 }, (_, z) =>
+    ({ x: i - 36, y: 60, z, b: 'minecraft:end_stone' }))).flat();
+  const continued = new Error('Continued toward the water past the neutral Enderman');
+  let walks = 0;
+  const action = async (name, args) => {
+    if (name === 'observe') return walks ? { ...player, gameTime: 337, position: { x: -20.07, y: 61, z: 10.5 },
+      threats: [{ id: 36, type: 'minecraft:enderman', distance: 1.7, health: 34 }] } : player;
+    if (name === 'get_inventory') return { slots: [sword, { id: 'minecraft:bucket', slot: 1 }] };
+    if (name === 'get_entities') return { entities: [] };
+    if (name === 'get_blocks') return { cells: ground };
+    if (name === 'scan_blocks') return { matches: args.blocks[0] === 'bedrock'
+      ? [{ name: 'minecraft:bedrock', positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }]
+      : [{ name: 'minecraft:water', positions: [[-28, 61, 10]] }], waterSourcesOnly: true };
+    if (name === 'go_to') {
+      if (!walks++) {
+        assert.ok(args.pos[0] < -12);
+        return { arrived: true, position: args.pos };
+      }
+      assert.ok(args.pos[0] < -20, `Turned back toward the fountain at ${args.pos}`);
+      throw continued;
+    }
+    assert.fail(`Unexpected action ${name}`);
+  };
+  await assert.rejects(fightEndDragon(action, () => {}, {}, { shootWhileFlying: true, nativeWaterLanding: true }),
+    error => error === continued);
+});
+
+test('leaving an Enderman refuge keeps the full bucket out of the working slot', async () => {
+  const { refillEndBucket } = await import('./expedition-dragon-fight.mjs');
+  const full = { id: 'minecraft:water_bucket', slot: 1 };
+  const empty = { id: 'minecraft:bucket', slot: 9 };
+  const inventory = { selectedSlot: full.slot, slots: [full, empty] };
+  const actions = [];
+  assert.equal(await refillEndBucket(async (name, args) => { actions.push([name, args]); }, inventory), false);
+  assert.deepEqual(actions, [['select_slot', { slot: 2 }]]);
+});
+
+test('a blocked perch approach lets the player stage on a safe flank', async () => {
+  const { breathBlocksWalk, perchApproach } = await import('./expedition-dragon-fight.mjs');
+  const player = { position: { x: 22.557, y: 58, z: -7.5 } };
+  const head = { center: [1.68, 63.39, -5.13] };
+  const fountain = [0, 59, 0];
+  const clouds = [{ pos: [2.06, 60, -0.52] }];
+  assert.deepEqual(perchApproach(player, head, fountain, []), { target: [1, 61, -7], waiting: false });
+  const flank = perchApproach(player, head, fountain, clouds);
+  assert.ok(flank.waiting && flank.target);
+  assert.equal(breathBlocksWalk(player, flank.target, clouds), false);
+  const [x, y, z] = flank.target;
+  const staged = { position: { x: x + 0.5, y, z: z + 0.5 } };
+  assert.deepEqual(perchApproach(staged, head, fountain, clouds), { target: null, waiting: true });
+});
+
+test('a water landing scoops its spent bucket back up even when a reserve bucket remains', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const sword = { id: 'minecraft:diamond_sword', slot: 0 };
+  const empty = { id: 'minecraft:bucket', slot: 2 };
+  const reserve = { id: 'minecraft:water_bucket', slot: 5 };
+  let slots = [sword, { id: 'minecraft:water_bucket', slot: 2 }, reserve];
+  let selectedSlot = 0;
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  let step = 0;
+  let scooped = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        step++;
+        if (step === 1) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, health: 20, food: 20, gameTime: 100, position: { x: 14.5, y: 61, z: 0.5 } };
+        if (step === 2) {
+          slots = [sword, empty, reserve];
+          return { inWorld: true, dimension: 'minecraft:the_end', onGround: false, inWater: false, health: 20, food: 20, gameTime: 110, position: { x: 14.5, y: 74, z: 0.5 } };
+        }
+        return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: !scooped, health: 20, food: 20, gameTime: 130 + step, position: { x: 14.5, y: 61, z: 0.5 } };
+      case 'get_inventory': return { selectedSlot, slots };
+      case 'select_slot': selectedSlot = args.slot; return { mainHand: slots.find(s => s.slot === args.slot) };
+      case 'look': return {};
+      case 'use_item':
+        assert.equal(selectedSlot, empty.slot);
+        scooped = true;
+        slots = [sword, { id: 'minecraft:water_bucket', slot: 2 }, reserve];
+        return { success: true };
+      case 'get_entities': return { entities: [] };
+      case 'scan_blocks':
+        return { matches: args.blocks[0] === 'bedrock'
+          ? [{ name: 'minecraft:bedrock', positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }]
+          : [{ name: 'minecraft:end_portal', positions: [[0, 59, 1]] }] };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await fightEndDragon(action, () => {}, { dragon: 'original', hits: 1 }, { nativeWaterLanding: true });
+  assert.equal(scooped, true, 'Expected the spent MLG bucket to reclaim the landing water immediately');
+  assert.notEqual(selectedSlot, 2, 'Keep full buckets out of the working slot after scooping');
+});
+
+test('leaving an Enderman refuge reclaims the water despite a reserve bucket and a neutral Enderman nearby', async () => {
+  const { fightEndDragon } = await import('./expedition-dragon-fight.mjs');
+  const sword = { id: 'minecraft:diamond_sword', slot: 0 };
+  const rim = [-1, 0, 1].flatMap(x => [-1, 0, 1].filter(z => x || z).map(z => [x, 59, z]));
+  let selectedSlot = 0;
+  let slots = [sword, { id: 'minecraft:water_bucket', slot: 1 }, { id: 'minecraft:water_bucket', slot: 4 }];
+  let inWater = false;
+  let step = 0;
+  let reclaimed = false;
+  const action = async (name, args) => {
+    switch (name) {
+      case 'observe':
+        step++;
+        if (step === 1) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: false, health: 20, food: 20, gameTime: 100, position: { x: 8.5, y: 61, z: 0.5 }, threats: [] };
+        if (step === 2) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: false, health: 17, food: 20, gameTime: 105, position: { x: 8.5, y: 61, z: 0.5 }, events: ['damage from minecraft:enderman #77'], threats: [{ id: 77, type: 'minecraft:enderman', distance: 2 }] };
+        if (step === 3) return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater: true, health: 20, food: 20, gameTime: 106, position: { x: 8.5, y: 61, z: 0.5 }, threats: [] };
+        return { inWorld: true, dimension: 'minecraft:the_end', onGround: true, inWater, health: 20, food: 20, gameTime: 300 + step, position: { x: 8.5, y: 61, z: 0.5 }, threats: [{ id: 99, type: 'minecraft:enderman', distance: 4 }] };
+      case 'get_inventory': return { selectedSlot, slots };
+      case 'select_slot': selectedSlot = args.slot; return { mainHand: slots.find(s => s.slot === args.slot) };
+      case 'look': return {};
+      case 'use_item':
+        if (!inWater) {
+          inWater = true;
+          slots = [sword, { id: 'minecraft:bucket', slot: 1 }, { id: 'minecraft:water_bucket', slot: 4 }];
+        } else {
+          reclaimed = true;
+          inWater = false;
+          slots = [sword, { id: 'minecraft:water_bucket', slot: 1 }, { id: 'minecraft:water_bucket', slot: 4 }];
+        }
+        return { success: true };
+      case 'get_entities':
+        return { entities: args.type === 'minecraft:ender_dragon' && step < 5
+          ? [{ uuid: 'original', health: 10, perched: false, distance: 35, parts: [{ name: 'head', id: 1, center: [0, 75, 0] }] }] : [] };
+      case 'scan_blocks':
+        return { matches: args.blocks[0] === 'bedrock'
+          ? [{ name: 'minecraft:bedrock', positions: [[0, 59, 0], [0, 60, 0], [0, 61, 0], ...rim] }]
+          : step >= 5 ? [{ name: 'minecraft:end_portal', positions: [[0, 59, 1]] }] : [] };
+      default: assert.fail(`Unexpected action: ${name}`);
+    }
+  };
+  await fightEndDragon(action, () => {}, { dragon: 'original', hits: 1 }, { nativeWaterLanding: true });
+  assert.equal(reclaimed, true, 'Expected refuge water to be scooped back up after refugeUntil');
+});
+
+test('planEndWaterWell selects a contained 2x2 End stone basin outside the fountain swoop zone', async () => {
+  const { planEndWaterWell } = await import('./expedition-dragon-fight.mjs');
+  const cells = [];
+  for (let x = 18; x <= 26; x++) {
+    for (let z = -4; z <= 4; z++) {
+      cells.push({ x, y: 59, z, b: 'minecraft:end_stone' });
+      cells.push({ x, y: 60, z, b: 'minecraft:end_stone' });
+    }
+  }
+  const area = { origin: [18, 58, -4], size: [9, 6, 9], cells, stats: { unloadedChunks: 0 } };
+  const plan = planEndWaterWell(area, [22, 61, 0], [0, 59, 0]);
+  assert.ok(plan);
+  assert.equal(plan.basin.length, 4);
+  assert.equal(plan.diagonals.length, 2);
+  assert.ok(plan.basin.every(([x, y, z]) => y === 60 && Math.hypot(x, z) >= 20));
+});

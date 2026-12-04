@@ -4,6 +4,7 @@ import dev.alicon.mushroomyorkie.MushroomStructureScentConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 final class StructureScentMovement {
@@ -32,7 +33,11 @@ final class StructureScentMovement {
 		Vec3 center = owner.position();
 		double angle = ++this.circleStep * (Math.PI / 3.0D);
 		Vec3 target = center.add(Math.cos(angle) * 2.0D, 0.0D, Math.sin(angle) * 2.0D);
-		this.yorkie.getNavigation().moveTo(target.x, target.y, target.z, 0.9D);
+		if (owner.level() instanceof ServerLevel level && Level.NETHER.equals(level.dimension())) {
+			this.moveToGround(level, target, 0.9D);
+		} else {
+			this.yorkie.getNavigation().moveTo(target.x, target.y, target.z, 0.9D);
+		}
 		this.nextMoveTick = MOVE_RETRY_TICKS;
 	}
 
@@ -50,8 +55,11 @@ final class StructureScentMovement {
 		}
 
 		Vec3 lead = StructureScentPolicy.leadPoint(owner.position(), scent.pos(), config.leadAheadBlocks());
-		BlockPos ground = StructureScentTerrain.groundPos(level, this.yorkie, lead);
-		boolean moving = this.yorkie.getNavigation().moveTo(ground.getX() + 0.5D, ground.getY(), ground.getZ() + 0.5D, 1.2D);
+		boolean moving = this.moveToGround(level, lead, 1.2D);
+		if (!moving && Level.NETHER.equals(level.dimension())) {
+			Vec3 nearbyLead = StructureScentPolicy.leadPoint(owner.position(), scent.pos(), 3);
+			moving = this.moveToGround(level, nearbyLead, 1.2D);
+		}
 		this.nextMoveTick = MOVE_RETRY_TICKS;
 		return !moving;
 	}
@@ -71,8 +79,10 @@ final class StructureScentMovement {
 		}
 
 		Vec3 target = StructureScentPolicy.circleBackPoint(owner.position(), scent.pos(), config.circleBackDistanceBlocks());
-		BlockPos ground = StructureScentTerrain.groundPos(level, this.yorkie, target);
-		this.yorkie.getNavigation().moveTo(ground.getX() + 0.5D, ground.getY(), ground.getZ() + 0.5D, 1.3D);
+		if (Level.NETHER.equals(level.dimension())) {
+			target = owner.position();
+		}
+		this.moveToGround(level, target, 1.3D);
 		this.nextMoveTick = 16;
 		if (circleBackTicks <= 0 || this.yorkie.distanceToSqr(owner) <= square(config.circleBackDistanceBlocks() + 2.0D)) {
 			this.nextMoveTick = 0;
@@ -82,7 +92,17 @@ final class StructureScentMovement {
 	}
 
 	private boolean readyToMove() {
-		return this.nextMoveTick-- <= 0 || this.yorkie.getNavigation().isDone();
+		return this.nextMoveTick-- <= 0
+				|| !Level.NETHER.equals(this.yorkie.level().dimension()) && this.yorkie.getNavigation().isDone();
+	}
+
+	private boolean moveToGround(ServerLevel level, Vec3 target, double speed) {
+		if (Level.NETHER.equals(level.dimension())) {
+			var path = StructureScentTerrain.netherPath(level, this.yorkie, target);
+			return path != null && this.yorkie.getNavigation().moveTo(path, speed);
+		}
+		BlockPos ground = StructureScentTerrain.groundPos(level, this.yorkie, target);
+		return this.yorkie.getNavigation().moveTo(ground.getX() + 0.5D, ground.getY(), ground.getZ() + 0.5D, speed);
 	}
 
 	private void barkOnInterval(MushroomStructureScentConfig config) {

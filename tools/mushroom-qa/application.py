@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Own the unattended Minecraft QA loop under one durable application service."""
+
+import argparse
+from datetime import datetime, timezone
+import fcntl
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+
+from supervisor import QA_HOME, write_json
+from mission import MISSION, expire
+from approvals import execute_approved_budgets
+from control import APPLICATION_PAUSE, APPLICATION_PAUSE_OWNER, application_control, mark_pause, marker_is, registry
+
+LABEL = 'com.alicon.mushroom-qa-supervisor'
+PHASES = {
+    'coordinator': 'supervisor.py',
+    'agent': 'incident_worker.py',
+    'bedrock_canary': 'bedrock_canary.py',
+    'native_replay': 'native_replay.py',
+    'switch_comparison': 'lane_trial.py',
+    'windows_feeding': 'windows_feeding.py',
+    'java_daycare': 'java_daycare.py',
+    'scenario_scout': 'scenario_scout.py',
+}
+INTERVAL = 30
+
+
+def boot_session():
+    try:
+        return subprocess.check_output(['/usr/sbin/sysctl', '-n', 'kern.bootsessionuuid'],
+                                       stderr=subprocess.DEVNULL, text=True, timeout=2).strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def sync_pause_markers(home):
+    """Reconcile the application's durable switch while preserving local holds."""
+    paused = (home / APPLICATION_PAUSE).exists()
+    for _, _, marker, _, _ in registry(home).values():
+        if marker is None:
+            continue
+        path = home / marker
+        if paused:
+            mark_pause(path, APPLICATION_PAUSE_OWNER)
+        elif marker_is(path, APPLICATION_PAUSE_OWNER):
+            path.unlink(missing_ok=True)
+    return paused
+
+
+def set_enabled(home, enabled):
+    with application_control(home):
+        path = home / APPLICATION_PAUSE
+        if enabled:
+            path.unlink(missing_ok=True)
+        else:
+            mark_pause(path, APPLICATION_PAUSE_OWNER)
+        sync_pause_markers(home)
+
+
+class Application:
+    def __init__(self, home, *, spawn=subprocess.Popen):
+        self.home = home
+        self.meta = home / 'meta-supervisor'
+        self.spawn = spawn
+        self.children = {}
+        self.due = dict.fromkeys(PHASES, 0)
+        self.exits = {}
+        self.started = self.timestamp(time.time())
+        self.boot_session = boot_session()
+        self.stopping = False
+
+    @staticmethod
+    def timestamp(now):
+        return datetime.fromtimestamp(now, timezone.utc).isoformat(timespec='seconds')
+
+    def tick(self, now):
+        for phase, child in list(self.children.items()):
+            exit_code = child.poll()
+            if exit_code is not None:
+                self.exits[phase] = {'code': exit_code, 'at': self.timestamp(now)}
+                del self.children[phase]
+
+        with application_control(self.home):
+            paused = sync_pause_markers(self.home)
+            if not self.stopping and now >= self.due['coordinator']:
+                expire(self.home, now)
+                if not paused:
+                    try:
+                        execute_approved_budgets(self.home, now)
+                    except (OSError, sqlite3.Error) as error:
+                        print(f'Permission queue unavailable: {type(error).__name__}', file=sys.stderr)
+            if not self.stopping:
+                for phase, module in PHASES.items():
+                    if phase in self.children or now < self.due[phase]:
+                        continue
+                    if phase != 'coordinator' and (paused or self.exits.get('coordinator', {}).get('code') != 0):
+                        continue
+                    if phase not in ('coordinator', 'agent') and not (self.meta / module).is_file():
+                        continue
+                    self.due[phase] = now + (300 if phase == 'scenario_scout' else INTERVAL)
+                    try:
+                        self.children[phase] = self.spawn(
+                            [sys.executable, '-B', str(self.meta / module), '--qa-home', str(self.home)],
+                            cwd=self.meta, stdin=subprocess.DEVNULL,
+                        )
+                    except OSError:
+                        self.exits[phase] = {'code': 127, 'at': self.timestamp(now)}
+        write_json(self.meta / 'application-status.json', {
+            'pid': os.getpid(),
+            'started_at': self.started,
+            'boot_session': self.boot_session,
+            'observed_at': self.timestamp(now),
+            'mission': MISSION,
+            'state': 'draining' if self.stopping else 'paused' if paused else 'running',
+            'workers': {phase: child.pid for phase, child in self.children.items()},
+            'last_exit': self.exits,
+        })
+
+    def request_stop(self, *_):
+        self.stopping = True
+
+
+def run(home):
+    meta = home / 'meta-supervisor'
+    meta.mkdir(parents=True, exist_ok=True)
+    with (meta / 'application.lock').open('a') as lease:
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        application = Application(home)
+        for event in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(event, application.request_stop)
+        while not application.stopping or application.children:
+            application.tick(time.time())
+            time.sleep(2)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--qa-home', type=Path, default=QA_HOME)
+    parser.add_argument('action', choices=('run', 'enable', 'disable'), default='run', nargs='?')
+    args = parser.parse_args()
+    if args.action == 'run':
+        run(args.qa_home)
+    else:
+        set_enabled(args.qa_home, args.action == 'enable')
+
+
+if __name__ == '__main__':
+    main()

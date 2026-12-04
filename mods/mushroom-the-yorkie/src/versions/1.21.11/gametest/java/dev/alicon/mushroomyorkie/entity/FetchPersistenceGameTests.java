@@ -1,10 +1,17 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import java.util.Objects;
+import java.util.Set;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
-import net.minecraft.gametest.framework.GameTestHelper;
 
 /** Native serialization adapters for the shared carried-toy lifecycle regressions. */
 public final class FetchPersistenceGameTests {
@@ -34,50 +41,50 @@ public final class FetchPersistenceGameTests {
 	}
 
 	/** Return a consumed possession even if the owner becomes creative. */
-	@GameTest
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena")
 	public void realToySurvivesOwnerBecomingCreative(GameTestHelper helper) {
 		FetchModeChangeScenarios.realToySurvivesOwnerBecomingCreative(helper, yorkie -> roundTrip(helper, yorkie));
 	}
 
 	/** Do not return an extra free throw copy when its owner becomes survival. */
-	@GameTest
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena")
 	public void creativeCopyDoesNotDuplicateAfterSurvivalSwitch(GameTestHelper helper) {
 		FetchModeChangeScenarios.creativeCopyDoesNotDuplicateAfterSurvivalSwitch(helper, yorkie -> roundTrip(helper, yorkie));
 	}
 
 	/** Do not turn an interrupted free throw into a second physical toy. */
-	@GameTest
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena")
 	public void creativeCopyDoesNotDuplicateOnInterruption(GameTestHelper helper) {
 		FetchModeChangeScenarios.creativeCopyDoesNotDuplicateOnInterruption(helper, yorkie -> roundTrip(helper, yorkie));
 	}
 
 	/** Do not drop an extra free throw copy on death. */
-	@GameTest
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena")
 	public void creativeCopyDoesNotDuplicateOnDeath(GameTestHelper helper) {
 		FetchModeChangeScenarios.creativeCopyDoesNotDuplicateOnDeath(helper, yorkie -> roundTrip(helper, yorkie),
 				yorkie -> helper.hurt(yorkie, helper.getLevel().damageSources().generic(), 100.0F));
 	}
 
 	/** A physical survival rethrow must return the inventory item it consumed. */
-	@GameTest
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena")
 	public void survivalRethrowReturnsAnInheritedCopy(GameTestHelper helper) {
 		FetchModeChangeScenarios.survivalRethrowReturnsAnInheritedCopy(helper, yorkie -> roundTrip(helper, yorkie));
 	}
 
 	/** A free throw is never a second collectible inventory item, including after mode changes. */
-	@GameTest
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena")
 	public void creativeCopyCannotBeCollectedAsInventory(GameTestHelper helper) {
 		FetchModeChangeScenarios.creativeCopyCannotBeCollectedAsInventory(helper);
 	}
 
 	/** Keep overflow across interruption and reload, then return it when creative inventory has room. */
-	@GameTest
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena")
 	public void realToySurvivesFullCreativeInventory(GameTestHelper helper) {
 		FetchModeChangeScenarios.realToySurvivesFullCreativeInventory(helper, yorkie -> roundTrip(helper, yorkie));
 	}
 
 	/** Keep overflow across interruption and reload, then return it when creative inventory has room. */
-	@GameTest
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena")
 	public void realToySurvivesPartialCreativeInventory(GameTestHelper helper) {
 		FetchModeChangeScenarios.realToySurvivesPartialCreativeInventory(helper, yorkie -> roundTrip(helper, yorkie));
 	}
@@ -92,6 +99,149 @@ public final class FetchPersistenceGameTests {
 	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena")
 	public void airborneReturnSurvivesFlyingReload(GameTestHelper helper) {
 		FetchFlightScenarios.airborneReturnSurvivesReload(helper, yorkie -> roundTrip(helper, yorkie), false);
+	}
+
+	/** Reopen damaged and worn-out expedition armor with the original dog and owner. */
+	@GameTest(maxTicks = 20)
+	public void expeditionVestSurvivesReload(GameTestHelper helper) {
+		ExpeditionVestScenarios.armor(helper, dog -> roundTrip(helper, dog),
+				(dog, damage) -> helper.hurt(dog, damage, 4.0F));
+	}
+
+	/** A dog can take cover, persist the owner's camp, and wait for recall if the mat disappears. */
+	@GameTest(maxTicks = 180)
+	public void expeditionCampSurvivesReload(GameTestHelper helper) {
+		ExpeditionCampScenarios.retreatAndRecall(helper, dog -> roundTrip(helper, dog));
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 300)
+	public void expeditionPracticesMatAndGivesEarlyCue(GameTestHelper helper) {
+		ExpeditionCampCueScenario.run(helper);
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 260)
+	public void expeditionRetreatsFromHostileWithoutMat(GameTestHelper helper) {
+		ExpeditionCampScenarios.retreatsFromHostileWithoutMat(helper, (dog, damage) -> helper.hurt(dog, damage, 3.0F));
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 180)
+	public void expeditionRetreatsOutOfWaterAfterArrow(GameTestHelper helper) {
+		ExpeditionCampScenarios.retreatsOutOfWaterAfterArrow(helper, (dog, damage) -> helper.hurt(dog, damage, 8.0F));
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 150)
+	public void expeditionTakesCloserDryShelfAfterArrow(GameTestHelper helper) {
+		ExpeditionBankRetreatScenario.leavesWaterForCloserDryShelf(helper, (dog, damage) -> helper.hurt(dog, damage, 8.0F));
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 160)
+	public void expeditionWoundedDogRetreatsBeforeDamage(GameTestHelper helper) {
+		ExpeditionWoundedCampScenario.run(helper);
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 80)
+	public void expeditionDogRetreatsBeforeCreeperBlast(GameTestHelper helper) {
+		ExpeditionCampScenarios.retreatsBeforeCreeperBlast(helper);
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 120)
+	public void expeditionRetreatsFromVisibleCreeperOnLowerSlope(GameTestHelper helper) {
+		ExpeditionCreeperSlopeScenario.run(helper);
+	}
+
+	@GameTest
+	public void expeditionDogStaysWithOwnerPastDistantNetherMob(GameTestHelper helper) {
+		var owner = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		var server = helper.getLevel().getServer();
+		var nether = Objects.requireNonNull(server.getLevel(Level.NETHER));
+		var start = new BlockPos(18, 90, 18);
+		for (var tile : BlockPos.betweenClosed(start.offset(-1, -1, -1), start.offset(12, 3, 1))) {
+			nether.setBlockAndUpdate(tile, tile.getY() < start.getY() ? Blocks.NETHERRACK.defaultBlockState() : Blocks.AIR.defaultBlockState());
+		}
+		owner.teleportTo(nether, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, Set.of(), 0, 0, false);
+		var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(nether, EntitySpawnReason.TRIGGERED));
+		var piglin = Objects.requireNonNull(EntityType.PIGLIN.create(nether, EntitySpawnReason.TRIGGERED));
+		var blaze = Objects.requireNonNull(EntityType.BLAZE.create(nether, EntitySpawnReason.TRIGGERED));
+		try {
+			dog.setPos(owner.getX() + 1, owner.getY(), owner.getZ());
+			dog.claimFor(owner);
+			piglin.setPos(owner.getX() + 10, owner.getY(), owner.getZ());
+			var goal = new HesitantHostileMobGoal(dog);
+			helper.assertTrue(!goal.isThreat(piglin), "Mushroom considered pursuing a distant Nether mob away from his owner");
+			blaze.setPos(owner.getX() + 3, owner.getY(), owner.getZ());
+			helper.assertTrue(!goal.isThreat(blaze), "Mushroom considered charging a nearby mob that was not attacking");
+			blaze.setTarget(owner);
+			helper.assertTrue(goal.isThreat(blaze), "A visible Nether mob attacking nearby should still trigger defense");
+			owner.setPos(owner.getX() - 5, owner.getY(), owner.getZ());
+			helper.assertTrue(!goal.isThreat(blaze), "Mushroom kept pursuing the mob after the owner withdrew");
+		} finally {
+			server.getPlayerList().remove(owner);
+		}
+		helper.succeed();
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 150)
+	public void expeditionLeavesDistantArcherWhenOwnerWithdraws(GameTestHelper helper) {
+		ExpeditionArcherScenario.returnsToOwnerWhenTheyWithdraw(helper);
+	}
+
+	/** A following dog pauses when both sides of a narrow bridge drop away. */
+	@GameTest(maxTicks = 180)
+	public void expeditionCrossesAfterWideningBridge(GameTestHelper helper) {
+		ExpeditionCampScenarios.narrowCrossing(helper);
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 260)
+	public void expeditionFollowsCliffBend(GameTestHelper helper) {
+		ExpeditionFootingScenarios.followsCliffBend(helper);
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 250)
+	public void expeditionRejoinsFromQuarryShelf(GameTestHelper helper) {
+		ExpeditionFootingScenarios.rejoinsFromQuarryShelf(helper);
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 180)
+	public void expeditionBrakesAtCliffBend(GameTestHelper helper) {
+		ExpeditionFootingScenarios.cliffMomentumStopsOnFooting(helper);
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 180)
+	public void expeditionChecksLandingBelowOverhang(GameTestHelper helper) {
+		ExpeditionFootingScenarios.airborneStrideBelowOverhang(helper);
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 120)
+	public void expeditionChecksSnowCollisionAtDrop(GameTestHelper helper) {
+		ExpeditionFootingScenarios.snowShelfDoesNotCatchAFall(helper);
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 120)
+	public void expeditionInjuredDogAvoidsLowerSideShelf(GameTestHelper helper) {
+		ExpeditionFootingScenarios.injuredDogAvoidsLowerSideShelf(helper);
+	}
+
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 180)
+	public void expeditionLeavesArmadilloToFollowOwner(GameTestHelper helper) {
+		ExpeditionCampScenarios.leavesArmadilloToFollowOwner(helper);
+	}
+
+	/** Leave hot footing even before the owner has a camp mat. */
+	@GameTest(maxTicks = 120)
+	public void expeditionStepsOffMagmaWithoutMat(GameTestHelper helper) {
+		ExpeditionCampScenarios.stepOffMagmaWithoutMat(helper, Blocks.LEAF_LITTER);
+	}
+
+	/** Warning at an unsafe crossing preserves a guest's lead and the dog's owner. */
+	@GameTest(maxTicks = 100)
+	public void expeditionWarnsWhileGuestHoldsLead(GameTestHelper helper) {
+		ExpeditionCampScenarios.borrowedLeadCrossing(helper);
+	}
+
+	/** A complete Leave it lesson earns distinct paws on one dog and leaves borrowed leads intact. */
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 450)
+	public void expeditionLeaveItTraining(GameTestHelper helper) {
+		LeaveItTrainingScenarios.train(helper, dog -> roundTrip(helper, dog));
 	}
 
 	private static MushroomYorkieEntity roundTrip(GameTestHelper helper, MushroomYorkieEntity yorkie) {

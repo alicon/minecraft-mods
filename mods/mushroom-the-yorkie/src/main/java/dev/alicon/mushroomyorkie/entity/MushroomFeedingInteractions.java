@@ -9,9 +9,29 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.entity.EntityTypeTest;
+import net.minecraft.world.level.gameevent.GameEvent;
 
-final class MushroomFeedingInteractions {
+/** Applies Mushroom's taming and food interactions. */
+public final class MushroomFeedingInteractions {
 	private MushroomFeedingInteractions() {
+	}
+
+	/** Handles permitted food before vanilla can release the current player's lead. */
+	public static InteractionResult feedWhileHoldingLead(MushroomYorkieEntity yorkie, Player player, InteractionHand hand) {
+		ItemStack stack = player.getItemInHand(hand);
+		if (!yorkie.isAlive() || !yorkie.isTame() || player.isSpectator()
+				|| yorkie.getLeashHolder() != player) {
+			return InteractionResult.PASS;
+		}
+
+		var result = handle(yorkie, player, hand, stack);
+		if (result == null) {
+			return InteractionResult.PASS;
+		}
+		if (!yorkie.level().isClientSide()) {
+			yorkie.gameEvent(GameEvent.ENTITY_INTERACT, player);
+		}
+		return result;
 	}
 
 	static InteractionResult handle(MushroomYorkieEntity yorkie, Player player, InteractionHand hand, ItemStack stack) {
@@ -22,8 +42,12 @@ final class MushroomFeedingInteractions {
 				}
 
 				feedTreat(yorkie, player, hand, stack);
-				MushroomFoodStatus.show(player, yorkie);
-				MushroomBehaviorDebugger.debug(yorkie, "fed_treat", "fed treat: needs refreshed and peaceful barking muted", true);
+				boolean trainingReward = yorkie.level() instanceof ServerLevel level
+						&& yorkie.leaveItTraining.reward(level, yorkie, player);
+				if (!trainingReward) {
+					MushroomFoodStatus.show(player, yorkie);
+				}
+				MushroomBehaviorDebugger.debug(yorkie, "fed_treat", "fed treat: needs refreshed", true);
 			}
 
 			return InteractionResult.SUCCESS;
@@ -54,6 +78,7 @@ final class MushroomFeedingInteractions {
 		}
 
 		yorkie.claimFor(player);
+		MushroomFieldGuide.giveOnAdoption(player);
 		yorkie.level().broadcastEntityEvent(yorkie, (byte) 7);
 		player.displayClientMessage(Component.translatable("message.mushroom_yorkie.tamed"), true);
 		MushroomBehaviorDebugger.debug(yorkie, "tamed", "tamed: claimed by " + player.getName().getString(), true);
@@ -63,7 +88,8 @@ final class MushroomFeedingInteractions {
 	private static void feedTreat(MushroomYorkieEntity yorkie, Player player, InteractionHand hand, ItemStack stack) {
 		yorkie.useInteractionItem(player, hand, stack);
 		yorkie.needs.feedTreat();
-		if (yorkie.level() instanceof ServerLevel level) {
+		// A training reward must leave squirrels available for another practice or free play.
+		if (yorkie.level() instanceof ServerLevel level && !yorkie.leaveItTraining.suppressesBarking()) {
 			yorkie.mutePeacefulMobBarking(level);
 		}
 		yorkie.heal(3.0F);

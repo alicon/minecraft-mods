@@ -6,6 +6,12 @@ import net.minecraft.world.entity.EntityType;
 
 /** Version-specific registration for water passenger rest controls. */
 public final class VehicleWaterRestGameTests {
+	/** A submerged Mushroom can leave falling water on a safe nearby ledge. */
+	@GameTest(structure = "mushroom_yorkie_gametest:cliff_arena", maxTicks = 300)
+	public void waterfallSwimmerReachesLedge(GameTestHelper helper) {
+		WaterfallEscapeScenario.leaveFallingWater(helper);
+	}
+
 	/** A breathing idle input stays exempt even beyond the twenty-tick stall gate. */
 	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 200)
 	public void pinnedBreathingIdleDoesNotEscape(GameTestHelper helper) {
@@ -45,6 +51,24 @@ public final class VehicleWaterRestGameTests {
 	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 450)
 	public void clearBankSwimmerEscapes(GameTestHelper helper) {
 		BoatBankEscapeScenarios.escapeBank(helper, null);
+	}
+
+	/** The original dog follows a Survival owner up dry steps from open water. */
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 450)
+	public void openWaterSwimmerReachesHighBank(GameTestHelper helper) {
+		HighBankSwimmingScenario.reachOwnerOnBank(helper);
+	}
+
+	/** An offset swimmer can use the narrow pier to return to a dry Survival owner. */
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 450)
+	public void openWaterSwimmerReachesPier(GameTestHelper helper) {
+		HighBankSwimmingScenario.reachOwnerByPier(helper);
+	}
+
+	/** The original Mushroom swims across open water to a dry Survival owner without teleporting. */
+	@GameTest(structure = "mushroom_yorkie_gametest:fetch_arena", maxTicks = 450)
+	public void wideWaterSwimmerReachesFlatBank(GameTestHelper helper) {
+		HighBankSwimmingScenario.reachOwnerAcrossOpenWater(helper);
 	}
 
 	/** Dry floating boat passengers retain their explicit sit order. */

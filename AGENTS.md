@@ -30,6 +30,15 @@ handoffs. Search for a matching open issue before creating one. Maintain one
 owning issue for the current task; link separate reproducible gameplay bugs.
 Do not use company Jira for this personal project.
 
+## Mushroom Multiverse releases
+
+Identify the owning issue and integrating thread before changing a shared lane.
+Develop in an isolated worktree and submit a clean, pushed revision through
+[the Multiverse release queue](docs/MULTIVERSE_RELEASES.md). Stage and promote
+that revision through the Mac release coordinator. Record the candidate and
+native receipts on the issue so parallel threads can continue from the same
+source and current production pin.
+
 Checkpoint at meaningful milestones, before a handoff or ending a work session,
 and **before context compaction whenever advance notice permits**. Compaction
 may happen without an opportunity to act, so do not rely on that timing alone.
@@ -54,6 +63,80 @@ In pull request descriptions, avoid closing keywords next to unresolved issue
 references, including negated phrases such as "does not resolve #123". GitHub
 still treats those as closing links. Check the PR's closing-issue references
 before merging and verify the intended issue states afterward.
+
+## Check the QA objective during long runs
+
+Use the `forest-for-the-trees` skill when available. Review the run after its
+first useful evidence, roughly every ten minutes of active work, and after
+two retries of the same failing tactic. Name the player-facing mod behavior
+under test and what this run has actually proved. If setup or vanilla
+progression dominates, run the closest focused mod check and keep the
+long-duration run when it is still useful. Record harness failures as
+harness evidence and keep the full acceptance criteria for the owning issue.
+
+While working on [Mushroom gameplay QA #158](https://github.com/alicon/minecraft-mods/issues/158),
+read the newest **Astra campaign strategy** on continuation and at the next
+long-run review. The Mac keeps the current strategy in
+`~/Library/Application Support/MushroomQA/hourly-review/latest.md`.
+Use the current finish criteria in the issue description. Prioritize native
+evidence for new Mushroom features, including discovery, reproduction, and
+recovery from gameplay failures. Use Rules for unattended play. Use Astra's
+guidance at decision boundaries to choose the next native test and record the
+result. The dragon expedition is one scenario. Preserve its playable save and
+use shorter, focused gameplay when it better covers the feature under test.
+Record the result under the strategy ID in its heading:
+
+```sh
+/usr/bin/python3 "$HOME/Library/Application Support/MushroomQA/hourly-review/review.py" \
+  --record-outcome STRATEGY_ID advanced 'Observed native result and report path'
+```
+
+Use `failed` for a failed experiment or `skipped` with the specific reason.
+On Abel’s Mac, the expedition checkout publishes a timestamped local status
+and report summary after commits. At an uncommitted QA checkpoint or after
+a local run finishes, refresh it for the hourly reviewer with
+`/usr/bin/python3 "$HOME/Library/Application Support/MushroomQA/hourly-review/review.py" --publish-checkpoint`.
+Compare its evidence with the current save and choose the next experiment.
+At the next checkpoint, record whether the advice was tried, the native
+outcome, and what will change if it stalled.
+
+Use [the forward-camp plan](https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7250260721)
+to break the iron stall. Prioritize the earned-pickaxe checkpoint and build
+daylight cover near the known vein. Regroup, provision, and checkpoint with
+Mushroom there. Advance to one filled bucket and a safe portal scout. Earn
+the second bucket in End preparation and verify both phase boundaries.
+Keep comparable healthy fresh campaigns running where capacity allows.
+
+Follow [the current campaign strategy](https://github.com/alicon/minecraft-mods/issues/158#issuecomment-7246191164).
+Run as many disposable native Java Survival campaigns in parallel as the Mac
+can sustain without degrading client ticks, controller responsiveness, or
+ordinary use. Compare with a healthy single-run baseline and reduce concurrency
+when responsiveness drops. Give each run its own world, worktree, bridge port,
+and report. Keep one playable Survival campaign moving toward a dragon kill.
+Use ordinary building, farming, exploration, and companion care. Respond to
+deaths through normal play in the same world when testing recovery. Record the
+dog's identity, loss, and any homecoming as gameplay evidence. When a checkpoint restores
+Mushroom after a loss, log the likely cause and the change you will try before
+repeating the risky action. After two failures with the same tactic, change
+the approach or pursue a useful objective elsewhere in the same world.
+Capture a few native gameplay views during meaningful progress and put them
+in the active run report's `progress-screenshots` directory for the hourly
+email. Keep the current view and label the milestone or activity.
+
+Carry forward the last verified Mushroom behavior, the farthest point reached
+in one uninterrupted campaign, and any intervention needed. A repeated harness
+stall calls for a different tactic. A focused replay can verify a mod fix while
+the campaigns continue. Report each campaign's progress from its own trace.
+Record what happened when a player next encounters the situation through
+ordinary play.
+
+Dad's Beast is available as a native Windows QA worker. On Abel's Mac, see
+`~/Library/Application Support/MushroomQA/dads-beast/README.md` for the
+verified SSH route, separate Windows workspaces, and on-demand expedition task.
+Use the main expedition thread to choose and dispatch Windows runs. The
+Windows controller handles gameplay locally. Check the run and its source
+revision before dispatching another one, and attribute Windows evidence to
+its own clients.
 
 ## Safe live testing
 
