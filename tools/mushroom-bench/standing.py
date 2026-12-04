@@ -16,9 +16,10 @@ from threading import Event
 
 from bench import DEFAULT_QA_HOME, DEFINITIONS, git
 from fixtures import K, cases, now, read_json, sha256, write_json
+from mac_retention import discard_mac_fixture_copy
 from results import summarize
 from windows_worker import collect_windows_trial, launch_windows_trial
-from worker import admit_workers, collect_mac_trial, discard_mac_fixture_copy, launch_trial, snapshot, unpack
+from worker import admit_workers, collect_mac_trial, launch_trial, snapshot, unpack
 
 
 @dataclass(frozen=True)
@@ -121,7 +122,7 @@ class Backlog:
             'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,
             'segments': {trial.name: summarize([result])}, 'headline': {'product_of_pass_rates': None},
         })
-        discard_mac_fixture_copy(self.trial_path(trial, run_id), result)
+        discard_mac_fixture_copy(self.trial_path(trial, run_id), result, self.bench / 'retention.jsonl')
         print(f'{host} settled {run_id} {trial.label} {trial.name}/{trial.case[0]} {result["outcome"]}', flush=True)
 
     def run_host(self, host):
@@ -146,7 +147,7 @@ class Backlog:
                 if receipt.is_file():
                     if host == 'mac':
                         result, = read_json(receipt)['segments'][trial.name]['runs']
-                        discard_mac_fixture_copy(self.trial_path(trial, run_id), result)
+                        discard_mac_fixture_copy(self.trial_path(trial, run_id), result, self.bench / 'retention.jsonl')
                     del state['live'][run_id]
                 else:
                     jobs[executor.submit(self.recover, host, trial, run_id)] = (run_id, trial, None)

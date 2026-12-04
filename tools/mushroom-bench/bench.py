@@ -23,10 +23,10 @@ from threading import Event, Lock
 from fixture_adapters import assisted_comparison
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
 from gate import compare_gate, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
+from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room
 from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, summarize,
                      violation_category, violation_counts, violation_events)
-from worker import (REPO, admit_workers, collect_mac_trial, discard_mac_fixture_copy, launch_trial,
-                    mac_trial_disk_has_room, pool_lock, queue_gate_trials, snapshot, unpack)
+from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
 from pool_supervisor import benchmark_host_receipts, recorded_java_pin
 from windows_worker import collect_windows_trial, launch_windows_trial
 
@@ -407,7 +407,7 @@ def run(args, qa_home, definitions, *, replay_case=None):
                 collected[(name, item['fixture'])] = item
             print(f'{name} {item["fixture"]} {item["outcome"]} {item["report"]}', flush=True)
             checkpoint()
-            discard_mac_fixture_copy(root, item)
+            discard_mac_fixture_copy(root, item, bench / 'retention.jsonl')
 
     checkpoint()
     print(f'Attempt {attempt}', flush=True)
