@@ -31,6 +31,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.phys.AABB;
 
 public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricClientGameTest {
@@ -58,11 +60,12 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		var folder = root.resolve(start == ExpeditionBenchmarkStart.NETHER_ENTRY ? "S4-blaze" : "S5-eyes");
 		var target = folder.resolve("seed-" + seed);
 		if (Files.exists(target)) throw new IOException("Fixture source already exists: " + target);
-		var builder = context.worldBuilder().adjustSettings(settings -> {
+		var builder = context.worldBuilder().setUseConsistentSettings(false).adjustSettings(settings -> {
 			settings.setName("Codex Expedition Survival");
 			settings.setSeed(Long.toString(seed));
 			settings.setDifficulty(Difficulty.NORMAL);
 			settings.setAllowCommands(false);
+			settings.getGameRules().set(GameRules.RESPAWN_RADIUS, 0, null);
 		});
 		TestWorldSave save;
 		JsonObject manifest;
@@ -110,6 +113,10 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 	private static Fixture stage(MinecraftServer server, UUID ownerId, ExpeditionBenchmarkStart start) {
 		var owner = Objects.requireNonNull(server.getPlayerList().getPlayer(ownerId));
 		var home = server.overworld();
+		if (!(home.getChunkSource().getGenerator() instanceof NoiseBasedChunkGenerator)
+				|| !server.getWorldData().worldGenOptions().generateStructures()) {
+			throw new AssertionError("Expected ordinary Survival terrain with generated structures");
+		}
 		var camp = owner.blockPosition().above(6);
 		home.setDayTime(24_000);
 		prepareCamp(home, camp);
