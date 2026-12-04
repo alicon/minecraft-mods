@@ -51,6 +51,11 @@ class ClassifierTests(unittest.TestCase):
         self.write(status='failed', controller_log='Error: socket hang up, port 28500\n')
         self.assertEqual(classify(self.report, PASS, 1), ('fail-harness', 'Error: socket hang up, port N'))
 
+    def test_ready_fixture_outside_the_controller_start_dimension_is_invalid_setup(self):
+        message = 'AssertionError [ERR_ASSERTION]: The controller was not in its expected starting dimension'
+        self.write(status='failed', controller_log=message + '\n')
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-harness', message))
+
     def test_native_player_death_takes_precedence_over_bridge_shutdown(self):
         self.write(status='failed',
                    playtest_log='[time] Result | Run stopped. fetch failed\n',
