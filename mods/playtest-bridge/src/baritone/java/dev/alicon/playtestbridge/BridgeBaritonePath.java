@@ -27,6 +27,7 @@ import net.minecraft.world.level.block.Block;
 
 /** A single client-thread lease over Baritone's goal and input overrides in a disposable world. */
 public final class BridgeBaritonePath implements Runnable {
+	private static final int PICKUP_GRACE_TICKS = 12;
 	private final Minecraft client = Minecraft.getInstance();
 	private Job active;
 	private SettingsSnapshot settings;
@@ -34,6 +35,7 @@ public final class BridgeBaritonePath implements Runnable {
 	private ClientLevel resultLevel;
 	private long sequence;
 	private int ticks;
+	private int pickupDeadline = -1;
 	private String state = "idle";
 	private String reason = "no_request";
 
@@ -88,6 +90,7 @@ public final class BridgeBaritonePath implements Runnable {
 				? pathWork(baritone, player, request.position()) : mineWork(baritone, player, request);
 		active = new Job(baritone, player, request, work);
 		ticks = 0;
+		pickupDeadline = -1;
 		state = "pathing";
 		reason = "accepted";
 		long id = ++sequence;
@@ -139,14 +142,23 @@ public final class BridgeBaritonePath implements Runnable {
 			Work work = job.work();
 			if (work.reached().getAsBoolean()) {
 				finish("arrived", "goal_reached");
-			} else if (settings == null) {
+			} else if (settings == null && pickupDeadline < 0) {
 				settings = SettingsSnapshot.apply(job.request());
 				work.start().run();
 				reason = "running";
 			} else if (++ticks >= job.request().maxTicks()) {
 				finish("failed", "tick_timeout");
+			} else if (pickupDeadline >= 0) {
+				if (ticks >= pickupDeadline) finish("failed", "mine_ended_before_pickup");
 			} else if (!work.running().getAsBoolean()) {
-				finish("failed", "goal_ended_before_arrival");
+				if (job.request().action() == BridgePathRequest.Action.MINE) {
+					// The ore can break under the player before the native item pickup delay expires.
+					pickupDeadline = ticks + PICKUP_GRACE_TICKS;
+					reason = "awaiting_pickup";
+					releaseBaritone(job);
+				} else {
+					finish("failed", "goal_ended_before_arrival");
+				}
 			}
 		} catch (RuntimeException failure) {
 			PlaytestBridge.LOGGER.warn("Expedition path command failed", failure);
@@ -164,6 +176,10 @@ public final class BridgeBaritonePath implements Runnable {
 		active = null;
 		state = terminalState;
 		reason = terminalReason;
+		releaseBaritone(job);
+	}
+
+	private void releaseBaritone(Job job) {
 		if (job == null || settings == null) return;
 		try {
 			job.baritone().getPathingBehavior().forceCancel();
