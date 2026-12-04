@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from history import historical_reports, mac_report, windows_report
-from kb import benchmark_runs, brief, categories, hypotheses, ingest, set_hypothesis, writer
+from kb import benchmark_runs, brief, categories, hypotheses, ingest, record_gate_permission, set_hypothesis, writer
 
 
 class KnowledgeTests(unittest.TestCase):
@@ -175,6 +175,29 @@ class KnowledgeTests(unittest.TestCase):
         reopened = set_hypothesis(self.database, {'status': 'open'}, hypothesis_id=added['id'])
         self.assertEqual(reopened['evidence'], 'Native report')
         self.assertIsNone(reopened['closed_at'])
+
+    def test_gate_permissions_and_idempotent_import_share_the_same_database(self):
+        report = self.report('Route', status='failed', **{
+            'controller.log': 'Error: Could not find 3 routes\n',
+            'playtest.log': f'[{self.at}] Result | Run stopped. Needed a route.\n'
+                            f'[{self.at}] Verification | The native game test exited with code 1.\n',
+        })
+        database = self.root / 'knowledge/knowledge.sqlite3'
+        records = list(historical_reports(report))
+        self.assertEqual(ingest(database, records)['mac']['inserted'], 1)
+        candidate, base = 'a' * 40, 'b' * 40
+        gate = self.root / 'bench/gates' / f'{candidate}.json'
+        receipt = {'version': 1, 'verdict': 'PASS', 'candidate': candidate, 'base': base,
+                   'host': 'mac', 'at': self.at, 'reason': 'no measurable effect'}
+        record_gate_permission(self.root, gate, receipt)
+        record_gate_permission(self.root, gate, receipt)
+        record_gate_permission(self.root, gate, {**receipt, 'host': 'windows'})
+        self.assertEqual(ingest(database, records)['mac']['duplicates'], 1)
+        self.assertIn('| Error: Could not find N routes | 1 |', categories(database, 'historical', 15))
+        with sqlite3.connect(database) as db:
+            decisions = db.execute('SELECT decision, why FROM decision ORDER BY id').fetchall()
+            self.assertEqual([text.split()[-1] for text, _ in decisions], ['mac', 'windows'])
+            self.assertTrue(all(str(gate) in why for _, why in decisions))
 
     @staticmethod
     def _pass():

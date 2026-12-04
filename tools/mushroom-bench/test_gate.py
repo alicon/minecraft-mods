@@ -2,6 +2,7 @@ from argparse import Namespace
 from contextlib import redirect_stdout
 import io
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -57,12 +58,12 @@ class GateTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
-            path = root / f'{candidate}.json'
+            path = root / 'bench' / 'gates' / f'{candidate}.json'
             with patch('bench.production_pin', return_value=base), \
                     patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
                     patch('bench.assisted_comparison', return_value=adapter), \
                     patch('bench.cached_gate_results', return_value=({'segments': {}}, [])) as cache, \
-                    patch('bench.run', side_effect=measure) as run, patch('bench.subprocess.run'):
+                    patch('bench.run', side_effect=measure) as run:
                 self.assertEqual(evaluate_gate(args, root, definitions, candidate, base, path), 0)
             self.assertEqual([(call.args[1], call.args[4]) for call in cache.call_args_list], scheduled)
             self.assertEqual([(call.args[0].revision, call.args[0].segments)
@@ -113,16 +114,18 @@ class GateTests(unittest.TestCase):
                 return result, []
 
             before, after = native_attempt('base', 0), native_attempt('candidate', 6)
-            path = root / f'{candidate}.json'
+            path = root / 'bench/gates' / f'{candidate}.json'
             with patch('bench.production_pin', return_value=base), \
                     patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
-                    patch('bench.cached_gate_results', side_effect=[before, after]), \
-                    patch('bench.subprocess.run') as grant, redirect_stdout(io.StringIO()):
+                    patch('bench.cached_gate_results', side_effect=[before, after]), redirect_stdout(io.StringIO()):
                 self.assertEqual(evaluate_gate(args, root, definitions, candidate, base, path), 1)
-                grant.assert_not_called()
             receipt = read_json(path)['hosts']['mac']
             self.assertEqual(receipt['category_counts'][claim], {'base': 10, 'candidate': 10})
             self.assertEqual(receipt['unmet_claims'], [claim])
+            with sqlite3.connect(root / 'knowledge/knowledge.sqlite3') as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM decision').fetchone(), (0,))
+                self.assertEqual(db.execute('SELECT category, rate_before, rate_after, effective FROM fix_attempt').fetchall(),
+                                 [(OWNER_DEATH_CATEGORY, 1.0, 1.0, 0)])
 
     def test_passive_category_uses_each_eligible_run_with_a_comparable_monitor(self):
         claim = 'category:M7-stay: Moved away from the stay position'
