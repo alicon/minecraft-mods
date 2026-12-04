@@ -99,6 +99,9 @@ if [ ! -f "$expedition_report/source-build.txt" ] && git rev-parse --is-inside-w
     git log -1 --format='Revision %H'
     git status --short --untracked-files=all -- mods/mushroom-the-yorkie/src mods/mushroom-the-yorkie/build.gradle \
       tools/playtest-harness/src scripts/run-mushroom-java-survival.sh
+    if [ -n "${MUSHROOM_EXPEDITION_BARITONE_JAR:-}" ]; then
+      git status --short --untracked-files=all -- mods/playtest-bridge
+    fi
   } > "$expedition_report/source-build.txt"
 fi
 set --
@@ -120,6 +123,24 @@ if [ "$MUSHROOM_EXPEDITION_STAGE" = feeding ]; then
     feeding_digest=$(shasum -a 256 "$feeding_fixture")
     printf '%s %s\n' "$feeding_revision" "${feeding_digest%% *}" > "$expedition_report/feeding-fixture-build"
   fi
+fi
+if [ -n "${MUSHROOM_EXPEDITION_BARITONE_JAR:-}${MUSHROOM_EXPEDITION_BARITONE_PORT:-}" ]; then
+  case "${MUSHROOM_EXPEDITION_BARITONE_JAR:-}" in
+    /*) [ -r "$MUSHROOM_EXPEDITION_BARITONE_JAR" ] || exit 2 ;;
+    *) echo "Set MUSHROOM_EXPEDITION_BARITONE_JAR to the absolute path of the pinned Fabric JAR." >&2; exit 2 ;;
+  esac
+  case "${MUSHROOM_EXPEDITION_BARITONE_PORT:-}" in
+    ''|*[!0-9]*) echo "Set MUSHROOM_EXPEDITION_BARITONE_PORT to a dedicated loopback port." >&2; exit 2 ;;
+  esac
+  case "${MUSHROOM_EXPEDITION_BRIDGE_PORT:-}" in
+    ''|*[!0-9]*) echo "Set MUSHROOM_EXPEDITION_BRIDGE_PORT for mc-agent when enabling Baritone." >&2; exit 2 ;;
+  esac
+  if [ "$MUSHROOM_EXPEDITION_BARITONE_PORT" -eq "$MUSHROOM_EXPEDITION_BRIDGE_PORT" ]; then
+    echo "The Baritone bridge needs a different port from mc-agent." >&2
+    exit 2
+  fi
+  set -- "$@" "-Pyorkie_expedition_baritone_jar=$MUSHROOM_EXPEDITION_BARITONE_JAR" \
+    "-Pyorkie_expedition_baritone_bridge_port=$MUSHROOM_EXPEDITION_BARITONE_PORT"
 fi
 export MUSHROOM_EXPEDITION_STATUS="$expedition_report/status"
 export MUSHROOM_EXPEDITION_SEED="${MUSHROOM_EXPEDITION_SEED:-1}"

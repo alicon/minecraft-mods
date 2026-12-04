@@ -4,6 +4,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.gamerules.GameRules;
 
 /** Loads and cancels a path in the same synchronized client used by expedition QA. */
 public final class ExpeditionBaritoneClientGameTest implements FabricClientGameTest {
@@ -20,9 +21,17 @@ public final class ExpeditionBaritoneClientGameTest implements FabricClientGameT
 		}
 		boolean previousPause = context.computeOnClient(client -> client.options.pauseOnLostFocus);
 		context.runOnClient(client -> client.options.pauseOnLostFocus = false);
-		try (var world = context.worldBuilder().create()) {
+		var builder = context.worldBuilder().adjustSettings(settings -> {
+			settings.setName(ExpeditionBaritoneBridgeScenario.SAVE_NAME);
+			settings.getGameRules().set(GameRules.BLOCK_DROPS, true, null);
+			settings.getGameRules().set(GameRules.RESPAWN_RADIUS, 0, null);
+		});
+		try (var world = builder.create()) {
 			world.getClientWorld().waitForChunksRender();
 			context.runOnClient(client -> verifyCancellation(client.player.blockPosition()));
+			if (Boolean.getBoolean("playtest.bridge.baritone")) {
+				new ExpeditionBaritoneBridgeScenario(context).run(world);
+			}
 		} finally {
 			context.runOnClient(client -> client.options.pauseOnLostFocus = previousPause);
 		}

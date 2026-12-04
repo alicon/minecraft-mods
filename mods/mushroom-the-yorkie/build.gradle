@@ -81,6 +81,7 @@ if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie
 
 def expeditionBaritoneJar = project.findProperty('yorkie_expedition_baritone_jar')
 def expeditionBaritoneSmoke = project.hasProperty('yorkie_expedition_baritone_smoke')
+def expeditionBaritoneBridgePort = project.findProperty('yorkie_expedition_baritone_bridge_port')
 if (expeditionBaritoneJar != null || expeditionBaritoneSmoke) {
 	if (tasks.findByName('runClientGameTest') == null ||
 			(!expeditionBaritoneSmoke && !project.hasProperty('yorkie_expedition_survival'))) {
@@ -95,7 +96,7 @@ if (expeditionBaritoneJar != null || expeditionBaritoneSmoke) {
 		throw new GradleException('Baritone JAR must match the pinned 1.17.0 Fabric release')
 	}
 	dependencies {
-		modRuntimeOnly files(baritoneJar)
+		modGametestRuntimeOnly files(baritoneJar)
 	}
 	// Loom's development remap omits nested mods. Load the exact copy shipped in the pinned release.
 	def baritoneLibraries = layout.buildDirectory.dir('expedition-baritone')
@@ -107,6 +108,17 @@ if (expeditionBaritoneJar != null || expeditionBaritoneSmoke) {
 			includeEmptyDirs = false
 		}
 		into baritoneLibraries
+	}
+	if (expeditionBaritoneBridgePort != null) {
+		if (!expeditionBaritoneBridgePort.isInteger() || !(1024..65535).contains(expeditionBaritoneBridgePort.toInteger())) {
+			throw new GradleException('Set yorkie_expedition_baritone_bridge_port to a dedicated loopback port')
+		}
+		def bridgeJar = evaluationDependsOn(':playtest-bridge').tasks.named('jar', Jar).flatMap { it.archiveFile }
+		tasks.named('runClientGameTest') {
+			classpath files(bridgeJar)
+			systemProperty 'playtest.bridge.baritone', 'true'
+			systemProperty 'playtest.bridge.port', expeditionBaritoneBridgePort
+		}
 	}
 	tasks.named('runClientGameTest') {
 		dependsOn unpackNetherPathfinder
