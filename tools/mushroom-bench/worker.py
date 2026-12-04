@@ -227,6 +227,8 @@ def environment(runtime, revision, root, segment, seed, port, restore, tick_rate
         'MUSHROOM_EXPEDITION_LIVE_VIEW': '1',
     }
     env.update(segment.get('environment', {}))
+    if segment.get('baritone_sha256'):
+        env['MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG'] = '0'
     if restore is not None:
         env.update(MUSHROOM_EXPEDITION_RESTORE_MANIFEST=str(restore),
                    MUSHROOM_EXPEDITION_CHECKPOINTS='1', MUSHROOM_EXPEDITION_CHECKPOINT_CHILD='1')
@@ -382,7 +384,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
 def mac_trial_result(report, segment, case, returncode, timed_out):
     fixture_id, seed, fixture = case
     outcome, category = classify(report, segment['pass'], returncode, timed_out)
-    return {
+    result = {
         'fixture': fixture_id,
         'seed': seed,
         'origin': segment['start']['origin'],
@@ -396,6 +398,10 @@ def mac_trial_result(report, segment, case, returncode, timed_out):
         'fixture_sha256': read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None,
         'baritone_sha256': segment.get('baritone_sha256'),
     }
+    settings = report / 'baritone-settings.json'
+    if result['baritone_sha256'] and settings.is_file():
+        result['baritone_settings'] = read_json(settings)
+    return result
 
 
 def clean_source_build(report, revision, baritone_digest=None):

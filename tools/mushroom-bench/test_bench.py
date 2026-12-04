@@ -18,7 +18,8 @@ from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, ta
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room, make_room_for_mac_trial
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
-from worker import admit_workers, close_trial, collect_mac_trial, launch_trial, wall_timeout_seconds
+from worker import admit_workers, close_trial, collect_mac_trial, environment, launch_trial, mac_trial_result
+from worker import wall_timeout_seconds
 
 
 PASS = {
@@ -411,6 +412,27 @@ class FixtureTests(unittest.TestCase):
                 prepare_restore(fixture, report)
 
 class MacWorkerTests(unittest.TestCase):
+    def test_baritone_benchmarks_disable_overlays_even_with_a_watch_setting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            flag = 'MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG'
+            segment = {'stage': 'adopt', 'baritone_sha256': 'a' * 64, 'environment': {flag: '1'}}
+            env = environment(runtime, 'b' * 40, runtime, segment, 1, 29500, None, 20)
+            self.assertEqual(env[flag], '0')
+
+    def test_baritone_settings_are_copied_from_the_native_receipt_when_present(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory)
+            segment = {'start': {'origin': 'natural'}, 'pass': PASS, 'baritone_sha256': 'a' * 64}
+            case = ('seed-1', 1, None)
+            self.assertNotIn('baritone_settings', mac_trial_result(report, segment, case, 1, False))
+            settings = {'renderGoal': False, 'renderPath': False, 'renderSelectionBoxes': False,
+                        'freeLook': True, 'blockFreeLook': False}
+            write_json(report / 'baritone-settings.json', settings)
+            self.assertEqual(mac_trial_result(report, segment, case, 1, False)['baritone_settings'], settings)
+            del segment['baritone_sha256']
+            self.assertNotIn('baritone_settings', mac_trial_result(report, segment, case, 1, False))
+
     def test_mac_disk_ceiling_blocks_admission_at_eighty_five_percent(self):
         below = Namespace(f_blocks=100, f_bfree=16, f_bavail=16)
         at_limit = Namespace(f_blocks=100, f_bfree=15, f_bavail=15)

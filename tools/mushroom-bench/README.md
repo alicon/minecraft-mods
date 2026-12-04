@@ -72,6 +72,12 @@ removed when its worker exits. Frozen fixtures, receipts, logs, native
 failure saves and violation snapshots remain available for verification and
 replay.
 
+The optional Baritone client draws its goal and path during direct watch and
+demo launches. The Mac benchmark worker disables those overlays and the
+selection boxes for benchmark and gate screenshots. The native report records
+the actual values in `baritone-settings.json` and the scored receipt copies them
+as `baritone_settings`.
+
 Use the same plan and state directory to collect outstanding native trials
 after a restart. To drain the backlog, create `stop-standing` in the state
 directory. Remove it before resuming. Use a new state directory for a changed
