@@ -35,3 +35,12 @@ class CreativeScenarioTests(unittest.TestCase):
             marker.touch()
             self.assertIsNone(tick(home, 0, creative_only=True))
             self.assertFalse((home / 'meta-supervisor/creative-scout.json').exists())
+
+    def test_hard_biome_cases_share_the_resource_adapter_and_failure_kind(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            (home / 'meta-supervisor').mkdir()
+            scenarios = [tick(home, index * CREATIVE_CYCLE_SECONDS, creative_only=True) for index in range(8)]
+            hard_starts = [item for item in scenarios if item['adapter'] == 'java:resource-start']
+            self.assertEqual({item['variation'] for item in hard_starts}, {'desert', 'island'})
+            self.assertEqual({item['failure_kind'] for item in hard_starts}, {'resource-poor-start'})

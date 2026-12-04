@@ -112,6 +112,26 @@
       "checks": ["The player returns to the original dog after reaching camp ahead of him.", "The pair regroups at the bed and the player deposits a spare meal and pickaxe."],
       "lanes": {"Mac · Java": {"adapter": "java:camp-return", "variants": ["lagging-dog"]}},
       "variations": [{"id": "lagging-dog", "terrain": "a route to an established camp", "equipment": "meals and spare pickaxes", "training": "owned"}]
+    },
+    {
+      "id": "creative-desert-escape",
+      "suite": "creative",
+      "creative": {"capability": "resource-poor start", "failure_kind": "resource-poor-start"},
+      "title": "Find supplies from a treeless desert",
+      "player_goal": "Pick a bearing and keep traveling until you reach trees or a village with useful supplies. Then adopt and travel with Mushroom.",
+      "checks": ["The start has no wood within the surveyed 128-block radius.", "The player earns wood in native Survival after leaving the start area.", "Record time to first wood, the furthest distance traveled, and whether adoption completes."],
+      "lanes": {"Mac · Java": {"adapter": "java:resource-start", "variants": ["desert"]}},
+      "variations": [{"id": "desert", "terrain": "native treeless desert with no supplies at spawn", "equipment": "empty hands", "training": "before adoption", "seed_controls": "creative resource roster profile desert"}]
+    },
+    {
+      "id": "creative-island-escape",
+      "suite": "creative",
+      "creative": {"capability": "resource-poor start", "failure_kind": "resource-poor-start"},
+      "title": "Find supplies beyond a small island",
+      "player_goal": "Choose a shore and swim or use a boat to reach land with useful supplies. Then adopt and travel with Mushroom.",
+      "checks": ["The starting shore is surrounded by ocean and has no usable wood in the starting patch.", "The player earns wood on a different shore in native Survival.", "Record time to first wood, water exposure, and whether adoption completes."],
+      "lanes": {"Mac · Java": {"adapter": "java:resource-start", "variants": ["island"]}},
+      "variations": [{"id": "island", "terrain": "native ocean start with a small landing and a reachable wooded shore", "equipment": "empty hands", "training": "before adoption", "seed_controls": "creative resource roster profile island"}]
     }
   ]
 }
