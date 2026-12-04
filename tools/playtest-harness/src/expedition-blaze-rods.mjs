@@ -1,3 +1,4 @@
+import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { bowAim, clearBowArc, movingBowAim } from './expedition-ballistics.mjs';
@@ -233,7 +234,8 @@ async function parkCompanion(action, uuid, opening, shelter) {
     }
     await setTimeout(250);
   }
-  throw new Error('Mushroom did not reach dry ground away from the Nether portal');
+  throw await companionPrerequisiteError(uuid, 'Mushroom did not reach dry ground away from the Nether portal',
+    ['M1-exists', 'M4-dimension', 'M5-stuck']);
 }
 
 async function clearOfPiglins(action, target) {
@@ -249,7 +251,10 @@ export async function careForFortressCompanion(action, uuid, shelter) {
 
   await returnToShelter(action, shelter);
   const dog = await findCompanion(12);
-  assert.ok(dog, 'Could not confirm the original living Mushroom at the fortress shelter');
+  if (!dog) {
+    throw await companionPrerequisiteError(uuid, 'Could not confirm the original living Mushroom at the fortress shelter',
+      ['M1-exists', 'M2-identity', 'M3-follow', 'M7-stay']);
+  }
   if (dog.health < CARE_HEALTH) {
     assert.ok(dogMealCount(await action('get_inventory')), 'Returned to the fortress shelter with no meal to feed Mushroom');
     assert.ok(await feedAdoptedDog(action, uuid, shelter, 12, { inPlace: true }),
