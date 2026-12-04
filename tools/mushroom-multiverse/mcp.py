@@ -31,7 +31,7 @@ TOOLS = {
                           }}, ['id', 'text']),
     'advance_owner_poke': ('Attach a classification, action or measured outcome to an owner poke.',
                            {'id': TEXT, 'status': {'enum': ['classified', 'action', 'measured']}, 'evidence': {
-                               'anyOf': [TEXT, {'type': 'object', 'properties': {'text': TEXT, 'url': TEXT},
+                               'anyOf': [TEXT, {'type': 'object', 'properties': {'text': TEXT, 'url': TEXT, 'gated_revision': TEXT},
                                                 'required': ['text', 'url'], 'additionalProperties': False}],
                            }}, ['id', 'status', 'evidence']),
     "get_qa_jobs": ("Read the standing mission and recent durable jobs. Supply an ID for any particular job.",

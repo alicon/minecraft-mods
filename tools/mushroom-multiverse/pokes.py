@@ -138,8 +138,9 @@ def asset(home, request_id):
     return row['mime'], row['image']
 
 
-def linked_evidence(value):
-    if not isinstance(value, dict) or set(value) != {'text', 'url'}:
+def linked_evidence(value, *, measured=False):
+    fields = {'text', 'url', 'gated_revision'} if measured else {'text', 'url'}
+    if not isinstance(value, dict) or set(value) - fields or not {'text', 'url'} <= value.keys():
         raise ControlError('Include an outcome summary and its evidence link.')
     text, url = value['text'], value['url']
     if not isinstance(text, str) or not text.strip() or len(text) > 500:
@@ -149,7 +150,13 @@ def linked_evidence(value):
     parsed = urlsplit(url)
     if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password:
         raise ControlError('Include a valid HTTPS evidence link.')
-    return json.dumps({'text': text.strip(), 'url': url}, ensure_ascii=False, sort_keys=True)
+    evidence = {'text': text.strip(), 'url': url}
+    if 'gated_revision' in value:
+        revision = value['gated_revision']
+        if not isinstance(revision, str) or not re.fullmatch(r'[a-f0-9]{40}', revision):
+            raise ControlError('A measured gated revision must be an exact commit SHA.')
+        evidence['gated_revision'] = revision
+    return json.dumps(evidence, ensure_ascii=False, sort_keys=True)
 
 
 def advance(home, payload):
@@ -163,7 +170,7 @@ def advance(home, payload):
         field = 'kind'
     elif status in ('action', 'measured'):
         field = status
-        evidence = linked_evidence(evidence)
+        evidence = linked_evidence(evidence, measured=status == 'measured')
     else:
         raise ControlError('Unknown poke status.')
     with database(home) as db:

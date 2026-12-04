@@ -19,6 +19,8 @@ from control import ControlError, enqueue, status as control_status
 from incident_queue import incident_queue
 from live_views import LiveCapture, RUN as LIVE_RUN, WINDOWS_RUN as WINDOWS_LIVE_RUN, list_views
 import pokes
+from poke_delivery import run_delivery
+from threading import Event, Thread
 from qa_reports import agent_credit, report_bug, report_fix
 from release_status import release_status
 from scenarios import assign_scenario, scenario_assignments, scenario_catalog
@@ -248,7 +250,7 @@ class AuditHTTP(BaseHTTPRequestHandler):
                     return
                 result = approvals.listing(db, QA_HOME)
             elif route == "api/overview":
-                result = overview(db)
+                result = dict(overview(db), can_manage=self.server.cloudflare is not None)
             elif route in {"api/qa/credit", "api/qa/scenarios", "api/qa/assignments"}:
                 try:
                     if route.endswith("credit"):
@@ -281,6 +283,7 @@ class AuditHTTP(BaseHTTPRequestHandler):
                 if result is None:
                     self.json({"error":"Record unavailable"},404)
                     return
+                result["can_manage"] = self.server.cloudflare is not None
             elif route == "api/feedback":
                 result = review_queue(db,fields.get("q",""))
             elif route == "api/export":
@@ -412,8 +415,14 @@ def main():
     with ThreadingHTTPServer((args.bind,args.port),AuditHTTP) as server:
         server.access = TOKEN.read_text().strip()
         server.cloudflare = Access(*args.cloudflare) if args.cloudflare else None
+        stopping = Event()
+        if server.cloudflare:
+            Thread(target=run_delivery, args=(QA_HOME, stopping), daemon=True, name='owner-pokes').start()
         print(f"Mushroom Multiverse listening on {args.bind}:{args.port}",flush=True)
-        server.serve_forever()
+        try:
+            server.serve_forever()
+        finally:
+            stopping.set()
 
 if __name__ == "__main__":
     main()
