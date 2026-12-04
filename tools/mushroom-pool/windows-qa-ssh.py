@@ -14,6 +14,8 @@ import tempfile
 import time
 import uuid
 
+from windows_ssh import powershell_stdin, shared_connection
+
 
 def resolve_ssh_target():
     env_target = os.environ.get('MUSHROOM_WINDOWS_SSH_TARGET', '').strip()
@@ -246,11 +248,12 @@ if (Test-Path -LiteralPath $pending) {{ Remove-Item -LiteralPath $pending }}
 Write-Output '{match[1]}'
 '''
     encoded = base64.b64encode(upload_script.encode('utf-16le')).decode()
-    command = [*args, 'powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]
+    connection = shared_connection(args)
+    command = [*connection, 'powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]
     result = subprocess.run(command, capture_output=True, text=True, timeout=15)
     if result.returncode == 42:
         local = str(archive).replace('\\', '\\\\').replace('"', '\\"')
-        subprocess.run(['/usr/bin/sftp', '-q', '-b', '-', *args[1:]],
+        subprocess.run(['/usr/bin/sftp', '-q', '-b', '-', *connection[1:]],
                        input=f'-mkdir MushroomQA/native-canaries\nput "{local}" "{pending}"\n',
                        text=True, check=True, timeout=90, stdout=subprocess.DEVNULL)
         result = subprocess.run(command, capture_output=True, text=True, timeout=15)
@@ -271,27 +274,18 @@ if options.jev:
     if not secret:
         raise SystemExit('The configured Mushroom QA credential is empty.')
     script = (
-        "$env:OPENROUTER_API_KEY = [Console]::In.ReadToEnd().Trim()\n"
         "$p = Join-Path $env:USERPROFILE 'MushroomQA\\run-native-qa.ps1'\n"
         f"& ([ScriptBlock]::Create((Get-Content -Raw $p))) -Stage expedition -Policy jev -Port {options.port} -Seed '{options.seed}'\n"
     )
 else:
     script = sys.stdin.read()
 script = "$ProgressPreference = 'SilentlyContinue'\n" + script
-stdin = secret
-if not options.jev:
-    # Windows OpenSSH starts PowerShell through a command line with a fixed size.
-    stdin = base64.b64encode(script.encode('utf-8')).decode('ascii')
-    script = (
-        '$payload = [Convert]::FromBase64String([Console]::In.ReadToEnd())\n'
-        '& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($payload)))'
-    )
-encoded = base64.b64encode(script.encode('utf-16le')).decode()
-connection = [*session_channels(options.retail_socket), args[-1]] if options.retail_socket else args
+encoded, stdin = powershell_stdin(script, secret=secret)
+connection = [*session_channels(options.retail_socket), args[-1]] if options.retail_socket else shared_connection(args)
 command = [*connection, 'powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]
 # Replace the wrapper so a caller timing out reaps SSH itself.
 with tempfile.TemporaryFile() as payload:
-    payload.write(stdin.encode('utf-8'))
+    payload.write(stdin)
     payload.seek(0)
     os.dup2(payload.fileno(), 0)
     os.execv(command[0], command)

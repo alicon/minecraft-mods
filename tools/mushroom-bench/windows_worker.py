@@ -13,13 +13,10 @@ import time
 from fixtures import prepare_restore, read_json, sha256, write_json
 from results import classify, record_native_proof
 from worker import ssh_base_cmd, wall_timeout_seconds
+from windows_ssh import powershell_stdin
 
 
 SCRIPT = Path(__file__).with_name('windows-trial.ps1')
-BOOTSTRAP = base64.b64encode(
-    ("$code = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine()));"
-     "& ([ScriptBlock]::Create($code))").encode('utf-16le'),
-).decode('ascii')
 PS = r"""
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -29,8 +26,8 @@ $bench = Join-Path $env:USERPROFILE 'MushroomQA\bench'
 
 
 def benchmark_ssh_cmd():
-    command = ssh_base_cmd()
     socket = os.environ.get('MUSHROOM_BENCH_SSH_CONTROL_PATH')
+    command = ssh_base_cmd(shared=not socket)
     if socket:
         command[-1:-1] = ['-o', f'ControlPath={socket}', '-o', 'ControlMaster=no']
     return command
@@ -54,9 +51,9 @@ def run_ssh(command, *, timeout, **options):
 
 
 def remote(script, timeout=40, stdout=None):
+    encoded, payload = powershell_stdin(PS + script)
     command = [*benchmark_ssh_cmd(), 'powershell.exe', '-NoProfile', '-NonInteractive',
-               '-EncodedCommand', BOOTSTRAP]
-    payload = base64.b64encode((PS + script).encode('utf-8')) + b'\n'
+               '-EncodedCommand', encoded]
     result = run_ssh(command, input=payload, stdout=subprocess.PIPE if stdout is None else stdout,
                      stderr=subprocess.PIPE, timeout=timeout)
     if result.returncode:
