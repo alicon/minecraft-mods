@@ -11,6 +11,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
@@ -37,7 +38,8 @@ final class ExpeditionEndCrystalClientScenario {
 	private ExpeditionEndCrystalClientScenario() {
 	}
 
-	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
+	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
+			Consumer<UUID> watchCompanion) throws IOException {
 		var fixture = server.computeOnServer(minecraft -> {
 			var end = Objects.requireNonNull(minecraft.getLevel(Level.END));
 			var start = new BlockPos(176, 90, 8);
@@ -66,6 +68,7 @@ final class ExpeditionEndCrystalClientScenario {
 			dog.setMushroomOrderedToSit(true);
 			dog.setPos(Vec3.atBottomCenterOf(shelter));
 			end.addFreshEntity(dog);
+			watchCompanion.accept(dog.getUUID());
 			return new Fixture(start, shelter, dog.getUUID(), dog.getHealth(), dog.getId(), crystal.getUUID(), crystal.getId());
 		});
 		context.waitFor(client -> client.screen == null && client.level.dimension().equals(Level.END)
@@ -104,7 +107,8 @@ final class ExpeditionEndCrystalClientScenario {
 		throw new AssertionError("The controller did not finish the native End crystal replay");
 	}
 
-	static void runGenerated(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
+	static void runGenerated(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
+			Consumer<UUID> watchCompanion) throws IOException {
 		boolean cageOnly = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CAGE_ONLY"));
 		boolean tallestOnly = "1".equals(System.getenv("MUSHROOM_EXPEDITION_TALLEST_ONLY"));
 		boolean duelOnly = "1".equals(System.getenv("MUSHROOM_EXPEDITION_DUEL_ONLY"));
@@ -167,6 +171,7 @@ final class ExpeditionEndCrystalClientScenario {
 			dog.setMushroomOrderedToSit(true);
 			dog.setPos(Vec3.atBottomCenterOf(shelter));
 			end.addFreshEntity(dog);
+			watchCompanion.accept(dog.getUUID());
 			return new GeneratedCamp(start, shelter, dog.getUUID(), dog.getId(), dog.getHealth());
 		});
 		context.waitFor(client -> client.screen == null && client.level.dimension().equals(Level.END)

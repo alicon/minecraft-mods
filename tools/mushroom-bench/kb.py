@@ -15,6 +15,7 @@ import time
 import fix_attempts
 from fixtures import now
 from history import Run, historical_reports
+from replay import freeze_replay, run_replay
 from results import OUTCOMES, normalize_category
 
 
@@ -96,6 +97,8 @@ def record_gate_permission(qa_home, path, receipt):
 
 def benchmark_runs(path):
     result = json.loads(path.read_text(encoding='utf-8'))
+    if result.get('scope') == 'category-replay':
+        raise ValueError('A category replay is evidence outside the frozen benchmark')
     revision = result['revision']
     attempt = result['run_id']
     finished = result['finished_at']
@@ -149,6 +152,28 @@ def ingest(database, records):
             summary[run.outcome] += 1
             summary['inserted' if insert_run(db, run) else 'duplicates'] += 1
     return counts
+
+
+def category_replay(database, category, *, checkpoint_path=None, use_seed=False):
+    with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=rw', uri=True)) as db:
+        record = db.execute('SELECT replay_fixture FROM category WHERE key = ?', (category,)).fetchone()
+        if record is None:
+            raise ValueError(f'Unknown failure category: {category}')
+        if record[0]:
+            fixture = Path(record[0])
+            if not fixture.is_dir():
+                raise ValueError(f'The recorded replay fixture is missing: {fixture}')
+            return fixture
+        sources = db.execute('''SELECT id, report FROM run WHERE category = ?
+            ORDER BY julianday(finished_at), finished_at, id''', (category,)).fetchall()
+    fixture = freeze_replay(database.resolve().parent / 'replay-fixtures', category, sources,
+                            checkpoint_path=checkpoint_path, use_seed=use_seed)
+    if fixture is not None:
+        with writer(database) as db:
+            db.execute('UPDATE category SET replay_fixture = ? WHERE key = ? AND replay_fixture IS NULL',
+                       (str(fixture), category))
+            return Path(db.execute('SELECT replay_fixture FROM category WHERE key = ?', (category,)).fetchone()[0])
+    return None
 
 
 def categories(database, source, limit):
@@ -269,6 +294,17 @@ def main():
     query.add_argument('--source', choices=('historical', 'bench', 'all'), default='historical')
     query.add_argument('--limit', type=int, default=15)
     commands.add_parser('brief', help='summarize the latest benchmark and active knowledge')
+    freeze = commands.add_parser('freeze-replay', help='freeze the first usable recorded archive for a category')
+    freeze.add_argument('category')
+    source = freeze.add_mutually_exclusive_group()
+    source.add_argument('--checkpoint', type=Path, help='external checkpoint with an exact native reopen receipt')
+    source.add_argument('--seed-start', action='store_true', help='recreate a recorded fresh or staged start')
+    replay = commands.add_parser('replay', help='try to reproduce a category through native Java')
+    replay.add_argument('category')
+    replay.add_argument('--revision', required=True)
+    replay.add_argument('--host', choices=('mac', 'windows'), default='mac')
+    replay.add_argument('--max-ticks', type=int, default=6000, help='size the replay wall-clock budget')
+    replay.add_argument('--slot-wait', type=int, default=900, help='seconds to wait for normal admission')
     hypo = commands.add_parser('hypo', help='manage tracked hypotheses').add_subparsers(dest='action', required=True)
     hypo_add = hypo.add_parser('add')
     hypo_add.add_argument('claim')
@@ -308,6 +344,18 @@ def main():
             print(categories(database, args.source, args.limit))
         elif args.command == 'brief':
             print(brief(database))
+        elif args.command in ('freeze-replay', 'replay'):
+            fixture = category_replay(database, args.category, checkpoint_path=getattr(args, 'checkpoint', None),
+                                      use_seed=getattr(args, 'seed_start', False))
+            if fixture is None:
+                raise ValueError(f'No usable archived restore manifest for {args.category}')
+            if args.command == 'freeze-replay':
+                print(fixture)
+            else:
+                result = run_replay(fixture, args.category, qa_home, args.revision,
+                                    args.host, args.max_ticks, args.slot_wait)
+                print(json.dumps(result, indent=2))
+                return int(result['reproduced'] is None)
         elif args.command == 'hypo':
             if args.action == 'list':
                 result = hypotheses(database, args.status)
@@ -322,8 +370,14 @@ def main():
                 records = [record for path in args.paths for record in historical_reports(path)]
             else:
                 records = list(benchmark_runs(args.path))
-            print(json.dumps(ingest(database, records), indent=2, sort_keys=True))
-    except (KeyError, OSError, TypeError, sqlite3.Error, ValueError) as error:
+            counts = ingest(database, records)
+            for category in sorted({run.category for _, run in records if run is not None and run.category}):
+                try:
+                    category_replay(database, category)
+                except (OSError, sqlite3.Error, ValueError) as error:
+                    print(f'Could not freeze replay for {category}: {error}', file=sys.stderr)
+            print(json.dumps(counts, indent=2, sort_keys=True))
+    except (KeyError, OSError, RuntimeError, TypeError, sqlite3.Error, ValueError) as error:
         print(f'Knowledge database: {error}', file=sys.stderr)
         return 1
     return 0

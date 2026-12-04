@@ -96,6 +96,19 @@ final class MushroomInvariantMonitor {
 		server.runOnServer(minecraft -> ACTIVE.put(minecraft, new MushroomInvariantMonitor(ownerId, expeditionDog, report)));
 	}
 
+	static void logExpeditionDamage(Supplier<UUID> originalDog) {
+		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damage, blocked) -> {
+			if (damage > 0 && !blocked && entity instanceof MushroomYorkieEntity dog
+					&& dog.getUUID().equals(originalDog.get()) && dog.level() instanceof ServerLevel level) {
+				var attacker = source.getEntity();
+				System.out.printf("Expedition companion hurt: dog=%s source=%s amount=%.2f health=%.2f dimension=%s pos=%s attacker=%s tick=%d%n",
+						dog.getUUID(), source.getMsgId(), damage, dog.getHealth(), level.dimension().identifier(), dog.blockPosition(),
+						attacker == null ? "none" : attacker.getType().builtInRegistryHolder().key().identifier(),
+						level.getServer().overworld().getGameTime());
+			}
+		});
+	}
+
 	private UUID knownOriginal() {
 		return originalId != null ? originalId : expeditionDog.get();
 	}
