@@ -24,12 +24,14 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.phys.AABB;
 
 public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricClientGameTest {
 	@Override
@@ -120,7 +122,9 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			ExpeditionPortalClientScenario.preparePortal(home, entrance, true);
 			ExpeditionPortalClientScenario.preparePortal(level, exit, true);
 			landing = exit.south(3);
+			clearConstructionDrops(level, exit);
 		}
+		clearConstructionDrops(home, camp);
 		owner.teleportTo(level, landing.getX() + 0.5, landing.getY(), landing.getZ() + 0.5, Set.of(), 0, 0, false);
 		equip(owner, start);
 		var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
@@ -131,6 +135,11 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		dog.setPos(landing.getX() + 1.5, landing.getY(), landing.getZ() + 0.5);
 		if (!level.addFreshEntity(dog)) throw new AssertionError("Could not spawn the original benchmark companion");
 		return new Fixture(camp, dog.getUUID(), dog.getId());
+	}
+
+	private static void clearConstructionDrops(ServerLevel level, BlockPos center) {
+		// Clearing vegetation for the pad can leave items that the owner picks up during restore.
+		level.getEntitiesOfClass(ItemEntity.class, new AABB(center).inflate(10)).forEach(ItemEntity::discard);
 	}
 
 	private static void prepareCamp(ServerLevel level, BlockPos center) {
