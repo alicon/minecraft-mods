@@ -10,6 +10,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.UUID;
 import java.util.concurrent.CompletionException;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
@@ -86,7 +87,67 @@ final class ExpeditionBaritoneBridgeScenario {
 				.anyMatch(stack -> stack.is(Items.DIAMOND)))) {
 			throw new AssertionError("The quarry did not yield a diamond to the native inventory");
 		}
+		verifyBreakableShortcut(world, ownerId, goal.east(18));
 		System.out.println("Expedition Baritone bridge | wrong save rejected | cancel and deadline | path arrived | mined diamond");
+	}
+
+	private void verifyBreakableShortcut(TestSingleplayerContext world, UUID ownerId, BlockPos start) {
+		BlockPos goal = start.east(6);
+		BlockPos branch = start.east(3);
+		world.getServer().runOnServer(server -> {
+			var owner = server.getPlayerList().getPlayer(ownerId);
+			var level = owner.level();
+			// The open corridor has a short direct route and a longer wraparound.
+			// Bedrock bounds both routes, leaving the log as the only breakable obstruction.
+			for (int x = -1; x <= 7; x++) {
+				for (int z = -8; z <= 1; z++) {
+					boolean detour = z >= -7 && z <= 0 && (x == 0 || x == 6);
+					boolean connector = x >= 0 && x <= 6 && (z == -7 || z == 0);
+					var corridor = detour || connector ? Blocks.AIR : Blocks.BEDROCK;
+					level.setBlockAndUpdate(start.offset(x, -1, z), Blocks.BEDROCK.defaultBlockState());
+					level.setBlockAndUpdate(start.offset(x, 0, z), corridor.defaultBlockState());
+					level.setBlockAndUpdate(start.offset(x, 1, z), corridor.defaultBlockState());
+					level.setBlockAndUpdate(start.offset(x, 2, z), Blocks.BEDROCK.defaultBlockState());
+				}
+			}
+			level.setBlockAndUpdate(branch, Blocks.OAK_LOG.defaultBlockState());
+			level.setBlockAndUpdate(branch.above(), Blocks.OAK_LOG.defaultBlockState());
+			owner.getInventory().setItem(0, new ItemStack(Items.DIAMOND_AXE));
+			owner.getInventory().setSelectedSlot(0);
+			owner.teleportTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
+		});
+		context.waitTicks(10);
+		JsonObject detour = shortcutPath(goal, false);
+		boolean retained = world.getServer().computeOnServer(server -> {
+			var level = server.getPlayerList().getPlayer(ownerId).level();
+			return level.getBlockState(branch).is(Blocks.OAK_LOG)
+					&& level.getBlockState(branch.above()).is(Blocks.OAK_LOG);
+		});
+		if (!retained) throw new AssertionError("The no-break path changed the log wall: " + detour);
+
+		world.getServer().runOnServer(server -> server.getPlayerList().getPlayer(ownerId)
+				.teleportTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5));
+		context.waitTicks(10);
+		JsonObject shortcut = shortcutPath(goal, true);
+		boolean cleared = world.getServer().computeOnServer(server -> {
+			var level = server.getPlayerList().getPlayer(ownerId).level();
+			return level.getBlockState(branch).isAir() && level.getBlockState(branch.above()).isAir();
+		});
+		if (!cleared) throw new AssertionError("The break-enabled path missed the cheaper log shortcut: " + shortcut);
+		System.out.println("Expedition Baritone log shortcut | no break ticks " + detour.get("ticks")
+				+ " | break-enabled ticks " + shortcut.get("ticks") + " | both arrivals released input");
+	}
+
+	private JsonObject shortcutPath(BlockPos goal, boolean allowBreak) {
+		var request = moveTo(goal, 280);
+		request.addProperty("allowBreak", allowBreak);
+		requireState(post("/path_to", request, 200), "pathing", "accepted");
+		JsonObject terminal = awaitTerminal(300);
+		requireState(terminal, "arrived", "goal_reached");
+		if (!terminal.getAsJsonObject("pos").equals(jsonPosition(goal))) {
+			throw new AssertionError("The shortcut trial did not reach the matched goal: " + terminal);
+		}
+		return terminal;
 	}
 
 	private JsonObject awaitTerminal(int ticks) {
