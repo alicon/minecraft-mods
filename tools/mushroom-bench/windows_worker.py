@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -27,6 +28,14 @@ $bench = Join-Path $env:USERPROFILE 'MushroomQA\bench'
 """
 
 
+def benchmark_ssh_cmd():
+    command = ssh_base_cmd()
+    socket = os.environ.get('MUSHROOM_BENCH_SSH_CONTROL_PATH')
+    if socket:
+        command[-1:-1] = ['-o', f'ControlPath={socket}', '-o', 'ControlMaster=no']
+    return command
+
+
 def run_ssh(command, *, timeout, **options):
     deadline = time.monotonic() + timeout
     for delay in (1, 2, None):
@@ -45,7 +54,7 @@ def run_ssh(command, *, timeout, **options):
 
 
 def remote(script, timeout=40, stdout=None):
-    command = [*ssh_base_cmd(), 'powershell.exe', '-NoProfile', '-NonInteractive',
+    command = [*benchmark_ssh_cmd(), 'powershell.exe', '-NoProfile', '-NonInteractive',
                '-EncodedCommand', BOOTSTRAP]
     payload = base64.b64encode((PS + script).encode('utf-8')) + b'\n'
     result = run_ssh(command, input=payload, stdout=subprocess.PIPE if stdout is None else stdout,
@@ -74,7 +83,7 @@ if (Test-Path -LiteralPath $target) {{
 """)
     if present != 'cached':
         pending = name + f'.{time.time_ns()}.pending'
-        command = ['/usr/bin/sftp', '-q', '-b', '-', *ssh_base_cmd()[1:]]
+        command = ['/usr/bin/sftp', '-q', '-b', '-', *benchmark_ssh_cmd()[1:]]
         quoted = str(path).replace('\\', '\\\\').replace('"', '\\"')
         batch = f'put "{quoted}" "MushroomQA/bench/incoming/{pending}"\n'
         result = run_ssh(command, input=batch, text=True, capture_output=True, timeout=180)
