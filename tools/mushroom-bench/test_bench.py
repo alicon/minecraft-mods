@@ -7,11 +7,11 @@ from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
-from bench import import_trials
+from bench import import_trials, mac_reattach_requests
 from fixtures import prepare_restore, read_json, sha256, tar_digest, write_json
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, wilson95
 from windows_worker import collect_windows_trial, read_native_receipt, remote
-from worker import launch_trial, wall_timeout_seconds
+from worker import collect_mac_trial, launch_trial, wall_timeout_seconds
 
 
 PASS = {
@@ -130,6 +130,47 @@ class MacWorkerTests(unittest.TestCase):
             self.assertEqual(wall_timeout_seconds(96_000, 40, startup_seconds), vanilla)
             self.assertEqual(wall_timeout_seconds(96_000, 60, startup_seconds), vanilla)
             self.assertGreater(wall_timeout_seconds(96_000, 10, startup_seconds), vanilla)
+
+    def test_mac_reattach_accepts_only_a_matching_resumed_fixture(self):
+        with tempfile.TemporaryDirectory() as temp:
+            bench = Path(temp)
+            revision = 'a' * 40
+            receipt = bench / 'runs' / revision / 'S0' / 'seed-1' / 'prev-mac-recovery' / 'launch.json'
+            request = {'pid': 42, 'revision': revision, 'seed': 1, 'stage': 'adoption'}
+            write_json(receipt, request)
+            output = {'revision': revision, 'tick_rate': 20}
+            case = ('seed-1', 1, None)
+            prior = [bench / 'results' / revision / 'prev.json']
+            definitions = {'S0': {'stage': 'adoption'}}
+            roster = {'S0': [case]}
+            self.assertEqual(mac_reattach_requests([receipt], bench, output, roster, definitions, {}, prior),
+                             {('S0', 'seed-1'): (receipt.parent.resolve(), request, case)})
+            with self.assertRaisesRegex(ValueError, 'must belong to a resumed attempt'):
+                mac_reattach_requests([receipt], bench, output, roster, definitions, {}, [])
+
+    def test_mac_reattach_scores_original_game_after_the_launcher_finishes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            report = root / 'expedition-survival.test'
+            report.mkdir()
+            revision = 'a' * 40
+            request = {'pid': 42, 'wall_timeout_seconds': 600, 'revision': revision, 'seed': 1, 'stage': 'adoption'}
+            write_json(root / 'launch.json', request)
+            segment = {'pass': PASS, 'start': {'origin': 'natural'}}
+            (report / 'source-build.txt').write_text(f'Revision {revision}\n')
+            (report / 'campaign-launch').write_text('mode=fresh\nstage=adoption\n')
+            (report / 'status').write_text('finished')
+            (report / 'game.log').write_text('Expedition Survival ready: seed=1 world=Survival\nNative milestone\n')
+            (report / 'playtest.log').write_text('Awaiting final launcher verification\n')
+            with patch('worker.mac_launcher_alive', return_value=False):
+                self.assertIsNone(collect_mac_trial(root, request, segment, ('seed-1', 1, None), Event()))
+            (report / 'playtest.log').write_text('[date] Verification | The native game test passed.\n')
+            stop = Mock()
+            stop.is_set.return_value = False
+            with patch('worker.mac_launcher_alive', side_effect=[True, False]):
+                row = collect_mac_trial(root, request, segment, ('seed-1', 1, None), stop)
+            stop.wait.assert_called_once_with(2)
+            self.assertEqual((row['outcome'], row['returncode'], row['report']), ('pass', 0, str(report)))
 
     def test_an_occupied_previous_bridge_port_does_not_block_the_next_trial(self):
         with tempfile.TemporaryDirectory() as temp, socket.socket() as previous_bridge:

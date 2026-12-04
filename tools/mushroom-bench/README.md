@@ -25,8 +25,10 @@ that revision's Java client test.
 To continue an interrupted baseline, pass its attempt JSON via `--resume`
 with the same revision, suite and bridge. The runner reclassifies the settled
 reports from their saved logs. Pass a Windows `launch.json` via `--reattach`
-if that scheduled task still owns its trial. Mixed runs keep End entry on
-Mac for the matched repeatability check.
+if that scheduled task still owns its trial. Pass a Mac `launch.json` from
+the resumed attempt via `--reattach-mac` to wait for the original launcher’s
+terminal marker. The benchmark retries the fixture if the report lacks a
+verified result. Mixed runs keep End entry on Mac for the matched repeat.
 
 Results are in `~/Library/Application Support/MushroomQA/bench/results`.
 Each attempt keeps its own JSON under the revision directory and writes
