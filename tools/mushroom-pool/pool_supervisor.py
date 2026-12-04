@@ -18,7 +18,8 @@ import time
 import zipfile
 
 import mac_side_trips
-from windows_ssh import legacy_reaper_script, powershell_stdin, session_reaper_script, shared_connection
+from windows_ssh import (benchmark_occupancy_script, legacy_reaper_script, powershell_stdin,
+                         session_reaper_script, shared_connection)
 
 QA_HOME = Path.home() / "Library/Application Support/MushroomQA"
 BEAST_DIR = QA_HOME / "dads-beast"
@@ -555,9 +556,10 @@ $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $qa = Join-Path $env:USERPROFILE 'MushroomQA'
 $now = [DateTime]::UtcNow
+$tcpListeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalAddress -eq '127.0.0.1')
 $listeners = [System.Collections.Generic.HashSet[int]]::new()
-foreach ($p in (Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalAddress -eq '127.0.0.1' | Select-Object -ExpandProperty LocalPort)) {{
-    $null = $listeners.Add([int]$p)
+foreach ($connection in $tcpListeners) {{
+    $null = $listeners.Add([int]$connection.LocalPort)
 }}
 $procPorts = [System.Collections.Generic.HashSet[int]]::new()
 $procStarts = @{{}}
@@ -594,14 +596,8 @@ foreach ($task in (Get-ScheduledTask -TaskName 'MushroomQA-Pool-*' -ErrorAction 
     }}
 }}
 $liveScheduledPorts = @($scheduledPorts)
-$benchActiveSlots = @()
-$benchStartingSlots = @()
-foreach ($task in (Get-ScheduledTask -TaskName 'MushroomQA-Bench-*' -ErrorAction SilentlyContinue)) {{
-    if ($task.State -notin @('Running', 'Queued') -or $task.TaskName -notmatch '^MushroomQA-Bench-(?<slot>[0-9]+)$') {{ continue }}
-    $slot = [int]$Matches.slot
-    if ($listeners.Contains(28130 + $slot)) {{ $benchActiveSlots += $slot }}
-    else {{ $benchStartingSlots += $slot }}
-}}
+{benchmark_occupancy_script()}
+$benchOccupancy = Get-MushroomBenchOccupancy $tcpListeners {benchmark_slots(cfg, 'windows')}
 
 $retired = @()
 $completedPromotions = @()
@@ -862,10 +858,11 @@ foreach ($p in $usedPorts) {{ if ($p -ge $maxPort -and $p -lt 29500) {{ $maxPort
     next_port = $maxPort
     retired = $retired
     live_scheduled_ports = $liveScheduledPorts
-    bench_active_count = $benchActiveSlots.Count
-    bench_starting_count = $benchStartingSlots.Count
-    bench_active_slots = $benchActiveSlots
-    bench_starting_slots = $benchStartingSlots
+    bench_active_count = $benchOccupancy.bench_active_slots.Count
+    bench_starting_count = $benchOccupancy.bench_starting_slots.Count
+    bench_active_slots = $benchOccupancy.bench_active_slots
+    bench_starting_slots = $benchOccupancy.bench_starting_slots
+    bench_listening_slots = $benchOccupancy.bench_listening_slots
     reaped_ssh_loaders = $reapedSshLoaders
     stale_ssh_session_candidates = $sshSessionReaping.Candidates.Count
     reaped_ssh_sessions = $sshSessionReaping.Sessions
