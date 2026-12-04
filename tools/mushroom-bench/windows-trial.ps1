@@ -160,7 +160,8 @@ try {
     $client = Start-Process powershell.exe @nativeArgs
     $null = $client.Handle
     $deadline = [DateTime]::UtcNow.AddSeconds($request.wall_timeout_seconds)
-    if (!(Test-Path -LiteralPath (Join-Path $source 'tools\playtest-harness\src\expedition-debug-view.mjs'))) {
+    if ($env:MUSHROOM_EXPEDITION_LIVE_VIEW -ne '0' -and
+        !(Test-Path -LiteralPath (Join-Path $source 'tools\playtest-harness\src\expedition-debug-view.mjs'))) {
         $projector = Join-Path $Job 'expedition-debug-view.mjs'
         $viewSeconds = [int][Math]::Ceiling($request.wall_timeout_seconds)
         try {

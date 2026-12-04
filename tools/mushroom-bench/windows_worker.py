@@ -332,13 +332,14 @@ def collect_windows_trial(root, segment, case, request, stop):
     timed_out = False
     debug_path = root / 'windows-debug-view.json'
     previous_frame = None
+    live_view = segment.get('environment', {}).get('MUSHROOM_EXPEDITION_LIVE_VIEW') != '0'
     try:
         deadline = time.monotonic() + request['wall_timeout_seconds'] + 180
         start_limit = time.monotonic() + 45
         observed = None
         inactive_without_receipt = False
         while time.monotonic() < deadline and not stop.is_set():
-            frame_request = pending_frame(root, previous_frame) if ready else None
+            frame_request = pending_frame(root, previous_frame) if ready and live_view else None
             try:
                 observed = inspect(job_id, slot, frame_request)
             except (OSError, subprocess.TimeoutExpired):
@@ -350,14 +351,14 @@ def collect_windows_trial(root, segment, case, request, stop):
                 if any(receipt.get(key) != request.get(key) for key in keys):
                     raise ValueError('Windows native readiness receipt has a different fixture or revision')
                 write_json(root / 'windows-ready.json', receipt)
-                if segment.get('environment', {}).get('MUSHROOM_EXPEDITION_LIVE_VIEW') == '0':
-                    print(f'Windows ready {segment["id"]}', flush=True)
-                else:
+                if live_view:
                     print(f'Windows ready {segment["id"]} {fixture_id} {root / "windows-ready.json"}', flush=True)
+                else:
+                    print(f'Windows ready {segment["id"]}', flush=True)
                 ready = True
             if observed['result']:
                 break
-            if ready and observed.get('debug_view'):
+            if ready and live_view and observed.get('debug_view'):
                 publish_debug_view(debug_path, receipt, observed['debug_view'], observed.get('capture_available'))
             if frame_request and observed.get('frame') and publish_frame(root, observed['frame']):
                 previous_frame = frame_request

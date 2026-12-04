@@ -20,7 +20,7 @@ from heldout import HeldOut
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room, make_room_for_mac_trial
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
-from worker import admit_workers, close_trial, collect_mac_trial, launch_trial, wall_timeout_seconds
+from worker import admit_workers, close_trial, collect_mac_trial, launch_trial, legacy_debug_view, wall_timeout_seconds
 
 
 PASS = {
@@ -425,6 +425,17 @@ class FixtureTests(unittest.TestCase):
                 prepare_restore(fixture, report)
 
 class MacWorkerTests(unittest.TestCase):
+    def test_private_mode_does_not_project_live_debug_for_legacy_launchers(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch('worker.subprocess.Popen') as launch:
+                with legacy_debug_view(root, root / 'old-source', root, 20, enabled=False):
+                    launch.assert_not_called()
+                self.assertFalse((root / 'debug-view-launcher.log').exists())
+                with legacy_debug_view(root, root / 'old-source', root, 20, enabled=True):
+                    launch.assert_called_once()
+                self.assertTrue((root / 'debug-view-launcher.log').is_file())
+
     def test_held_out_native_runner_keeps_fixture_ids_in_the_private_attempt(self):
         name = 'S0-adopt'
         revision = 'a' * 40
