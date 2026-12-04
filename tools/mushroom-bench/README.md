@@ -43,6 +43,38 @@ For a single-host run, `--resume-standing` reclassifies saved native logs
 from the standing backlog when their benchmark conditions match. The
 runner measures any fixtures with missing or unusable receipts.
 
+## Profile resource-poor starts
+
+Use the `java:resource-start` adapter for the desert or island variation
+selected by the creative scout. The same launcher handles an operator-only
+held-out roster containing desert, snow, badlands, jungle, island and mountain
+profiles.
+
+```sh
+python3 tools/mushroom-bench/bench.py run --revision EXACT_SHA \
+  --resource-roster /path/to/creative-roster.json --resource-case desert --segments S0-adopt
+python3 tools/mushroom-bench/bench.py run --revision EXACT_SHA \
+  --resource-roster /path/to/private-v1.json
+```
+
+Each roster declares its integer `version`, `cohort` (`creative` or `held-out`),
+and a `profiles` array. Each profile records `id`, `family`, signed Java world
+`seed`, `min_travel_blocks`, and `native_profile_sha256` from a qualifying
+Java worldgen receipt. Keep the private roster readable only by its operator.
+The runner uses the normal Mac admission limits and 20 TPS, separates receipts
+under `bench/resource-starts/vVERSION/COHORT`, and disables the live feed for
+held-out cases. Version changes create independent cohorts. The original
+segment seeds and production results stay intact.
+
+The additional `resource_escape` result uses the first inventory observation
+with wood after an empty start. It records elapsed time, horizontal distance
+from the first player observation, and whether the trace saw the player in
+water. Wood picked up inside the starting area does not count as an escape.
+The vanilla adoption and stone scores still come from their native receipts.
+Use an exact production SHA for the first run of each roster version. Reach
+wood by traveling toward trees or a village, or by swimming or boating onward
+from an island. A future controller change still needs the exact #194 gate.
+
 ## Player observations and archived vision scoring
 
 The native expedition monitor records starvation, unarmed combat, outdoor
