@@ -113,3 +113,37 @@ python3 tools/mushroom-bench/file_violations.py REPORT --fixture FIXTURE --revis
 ```
 
 Use `--apply` with `GH_TOKEN` or `GITHUB_TOKEN` to file the grouped evidence.
+
+## Backfill failure history
+
+```sh
+qa_root="$HOME/Library/Application Support/MushroomQA"
+python3 tools/mushroom-bench/kb.py ingest-reports \
+    "$qa_root/mac-java-reports" "$qa_root/hourly-review/windows-checkpoint.json"
+python3 tools/mushroom-bench/kb.py categories --source historical --limit 15
+python3 tools/mushroom-bench/kb.py ingest-bench /path/to/completed-result.json
+```
+
+`kb.py` writes to `knowledge/knowledge.sqlite3` under the QA root. Use
+`--database` before the command to inspect or populate a separate database.
+Imports are idempotent by platform and native run ID, or by benchmark
+attempt, segment and fixture. The category comes from the final controller
+error where available. Windows snapshot rows may carry only the terminal
+reason. Terminal failures that have lost their diagnostics have a blank
+category and contribute only to the unclassified failure total. Reports
+with no terminal evidence, retired runs and active Windows rows are skipped.
+
+Use `brief` before starting dragon or harness work. Category rates use the
+scored trials in the most recent imported benchmark attempt. The brief also
+shows architecture suspects, open and shelved hypotheses, and recent gate
+decisions.
+
+```sh
+python3 tools/mushroom-bench/kb.py brief
+python3 tools/mushroom-bench/kb.py hypo add 'Claim' --experiment 'Test plan' --owner 'Owner'
+python3 tools/mushroom-bench/kb.py hypo update 1 --status confirmed --result 'Observed outcome' --evidence 'Report or issue'
+python3 tools/mushroom-bench/kb.py hypo list --status open
+```
+
+Adding the same claim returns the existing hypothesis. Use `update` to record
+new evidence or change its status. A shelved hypothesis needs a reason.
