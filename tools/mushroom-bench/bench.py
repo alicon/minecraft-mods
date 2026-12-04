@@ -25,7 +25,8 @@ from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_jso
 from gate import compare_gate, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
 from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, summarize,
                      violation_category, violation_counts, violation_events)
-from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
+from worker import (REPO, admit_workers, collect_mac_trial, discard_mac_fixture_copy, launch_trial,
+                    mac_trial_disk_has_room, pool_lock, queue_gate_trials, snapshot, unpack)
 from pool_supervisor import benchmark_host_receipts, recorded_java_pin
 from windows_worker import collect_windows_trial, launch_windows_trial
 
@@ -349,6 +350,8 @@ def run(args, qa_home, definitions, *, replay_case=None):
                            for path in client_source.rglob('*.java')):
                     raise ValueError('The pinned launcher has no native tick-rate support')
             while not stop.is_set():
+                if host == 'mac' and not mac_trial_disk_has_room(qa_home):
+                    return
                 with pending_lock:
                     index = next((i for i, item in enumerate(pending) if host == 'mac' or not item[3]), None)
                     if index is None:
@@ -365,28 +368,28 @@ def run(args, qa_home, definitions, *, replay_case=None):
                 else:
                     result = launch_trial(runtime, jar, revision, source, case_root, selected[name],
                                           case, slot, handle, args.tick_rate, stop)
-                finish_case(host, name, case, trial_id, result)
+                finish_case(host, name, case, trial_id, case_root, result)
                 if host == 'windows':
                     # A lease admits one Windows startup. The next trial needs
                     # a new memory check because the host can change during play.
                     return
 
-    def finish_case(host, name, case, trial_id, result):
+    def finish_case(host, name, case, trial_id, root, result):
         if host == 'windows' and args.host == 'mixed' and not result['ready_receipt']:
             with pending_lock:
                 pending.insert(0, (name, case, trial_id + '-mac-recovery', True))
-            completed.put((name, {**result, 'unmeasured': True}))
+            completed.put((name, root, {**result, 'unmeasured': True}))
         else:
-            completed.put((name, result))
+            completed.put((name, root, result))
 
     def recover(name, root, request, case):
         item = collect_windows_trial(root, selected[name], case, request, stop)
-        finish_case('windows', name, case, run_id, item)
+        finish_case('windows', name, case, run_id, root, item)
 
     def recover_mac(name, root, request, case):
         item = collect_mac_trial(root, request, selected[name], case, stop)
         if item is not None:
-            finish_case('mac', name, case, run_id, item)
+            finish_case('mac', name, case, run_id, root, item)
         elif not stop.is_set():
             print(f'Retry Mac fixture {name}/{case[0]} after missing its native exit marker: {root}', flush=True)
             with pending_lock:
@@ -395,7 +398,7 @@ def run(args, qa_home, definitions, *, replay_case=None):
     def drain():
         while True:
             try:
-                name, item = completed.get_nowait()
+                name, root, item = completed.get_nowait()
             except Empty:
                 break
             if item.get('unmeasured'):
@@ -404,6 +407,7 @@ def run(args, qa_home, definitions, *, replay_case=None):
                 collected[(name, item['fixture'])] = item
             print(f'{name} {item["fixture"]} {item["outcome"]} {item["report"]}', flush=True)
             checkpoint()
+            discard_mac_fixture_copy(root, item)
 
     checkpoint()
     print(f'Attempt {attempt}', flush=True)

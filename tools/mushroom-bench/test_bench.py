@@ -16,7 +16,8 @@ from bench import import_trials, mac_reattach_requests, run as run_benchmark
 from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
-from worker import admit_workers, close_trial, collect_mac_trial, launch_trial, wall_timeout_seconds
+from worker import (admit_workers, close_trial, collect_mac_trial, discard_mac_fixture_copy, launch_trial,
+                    mac_trial_disk_has_room, wall_timeout_seconds)
 
 
 PASS = {
@@ -409,6 +410,46 @@ class FixtureTests(unittest.TestCase):
                 prepare_restore(fixture, report)
 
 class MacWorkerTests(unittest.TestCase):
+    def test_mac_disk_ceiling_blocks_admission_at_eighty_five_percent(self):
+        below = Namespace(f_blocks=100, f_bfree=16, f_bavail=16)
+        at_limit = Namespace(f_blocks=100, f_bfree=15, f_bavail=15)
+        with tempfile.TemporaryDirectory() as temp:
+            pool = Path(temp)
+            with patch('worker.os.statvfs', return_value=below):
+                self.assertTrue(mac_trial_disk_has_room(pool))
+            with patch('worker.os.statvfs', side_effect=[below, at_limit]):
+                with self.assertRaisesRegex(TimeoutError, '85% disk usage'):
+                    admit_workers(pool, 1, 0)
+            self.assertFalse((pool / 'bench-mac-0.lock').exists())
+
+    def test_scored_mac_trial_removes_only_its_closed_fixture_copy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / 'trial'
+            copy = root / 'fixture-world'
+            failure = root / 'expedition-survival.test' / 'saved-world'
+            frozen = Path(temp) / 'frozen-fixture' / 'world'
+            for world in (copy, failure, frozen):
+                world.mkdir(parents=True)
+                (world / 'level.dat').write_text('world')
+            write_json(root / 'restore.json', {'source': str(copy.resolve())})
+            write_json(root / 'launch.json', {'pid': 42})
+            result = {'host': 'mac', 'returncode': 1, 'fixture_sha256': 'a' * 64}
+            with patch('worker.mac_launcher_alive', return_value=True):
+                discard_mac_fixture_copy(root, result)
+            self.assertTrue(copy.is_dir())
+            with patch('worker.mac_launcher_alive', return_value=False):
+                discard_mac_fixture_copy(root, result)
+                discard_mac_fixture_copy(root, result)
+            self.assertFalse(copy.exists())
+            self.assertTrue((failure / 'level.dat').is_file())
+            self.assertTrue((frozen / 'level.dat').is_file())
+            self.assertTrue((root / 'restore.json').is_file())
+            copy.symlink_to(frozen, target_is_directory=True)
+            with patch('worker.mac_launcher_alive', return_value=False):
+                discard_mac_fixture_copy(root, result)
+            self.assertTrue(copy.is_symlink())
+            self.assertTrue((frozen / 'level.dat').is_file())
+
     def test_wall_backstop_does_not_assume_request_equals_achieved_cadence(self):
         for startup_seconds in (600, 720):
             vanilla = wall_timeout_seconds(96_000, 20, startup_seconds)

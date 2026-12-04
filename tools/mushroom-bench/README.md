@@ -62,6 +62,12 @@ leases under the usual memory limits. Running trials finish normally. The
 standing backlog can claim free slots once the gate's last waiting trial has
 a lease.
 
+Mac admission pauses at 85% usage on either the QA volume or the client
+workspace volume. Scored Mac trials discard the disposable restored fixture
+copy after writing the result. The original frozen fixture, launch receipts,
+logs, native failure saves and violation snapshots are kept for verification
+and replay.
+
 Use the same plan and state directory to collect outstanding native trials
 after a restart. To drain the backlog, create `stop-standing` in the state
 directory. Remove it before resuming. Use a new state directory for a changed

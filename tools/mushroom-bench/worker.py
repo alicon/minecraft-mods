@@ -6,6 +6,7 @@ import fcntl
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -21,6 +22,7 @@ from results import LAUNCH_PASS, classify, read_log, record_native_proof, violat
 REPO = Path(__file__).resolve().parents[2]
 DEBUG_VIEW = Path('tools/playtest-harness/src/expedition-debug-view.mjs')
 CLOSE_GRACE_SECONDS = 45
+MAC_DISK_CEILING_PERCENT = 85
 ACTIVE_NATIVE_STATES = {'ready', 'resuming', 'held', 'victory'}
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
 from pool_supervisor import benchmark_slots, mac_available_memory_gib, ssh_base_cmd, windows_available_gib  # noqa: E402
@@ -77,6 +79,18 @@ def yield_to_gate(pool, host):
             raise TimeoutError(f'The {host} gate is first in the benchmark queue') from error
 
 
+def mac_trial_disk_has_room(qa_home):
+    scratch = Path('/private/tmp')
+    if not scratch.is_dir():
+        scratch = Path(tempfile.gettempdir())
+    for path in (qa_home, scratch):
+        usage = os.statvfs(path)
+        used = usage.f_blocks - usage.f_bfree
+        if used * 100 >= (used + usage.f_bavail) * MAC_DISK_CEILING_PERCENT:
+            return False
+    return True
+
+
 def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_to_gate=False):
     deadline = time.monotonic() + timeout
     while True:
@@ -89,6 +103,8 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
         with pool_lock(pool, max(0, min(timeout, deadline - time.monotonic()))):
             if defer_to_gate:
                 yield_to_gate(pool, host)
+            if host == 'mac' and not mac_trial_disk_has_room(pool.parent):
+                raise TimeoutError(f'Mac benchmark admission is paused at {MAC_DISK_CEILING_PERCENT}% disk usage')
             config = read_json(pool / 'pool-config.json')
             reserved = benchmark_slots(config, host)
             if not reserved:
@@ -389,6 +405,25 @@ def mac_launcher_alive(pid):
     fields = probe.stdout.strip().split(maxsplit=2)
     return (len(fields) == 3 and fields[0] == str(pid) and not fields[1].startswith('Z')
             and 'scripts/run-mushroom-java-survival.sh' in fields[2])
+
+
+def discard_mac_fixture_copy(root, result):
+    """Remove the verified disposable input copy after the trial score is durable."""
+    if result.get('host') != 'mac' or type(result.get('returncode')) is not int or not result.get('fixture_sha256'):
+        return
+    copy = root / 'fixture-world'
+    if copy.is_symlink() or not copy.is_dir():
+        return
+    try:
+        manifest = read_json(root / 'restore.json')
+        if not isinstance(manifest, dict) or manifest.get('source') != str(copy.resolve()):
+            return
+        request = read_json(root / 'launch.json')
+        pid = request.get('pid') if isinstance(request, dict) else None
+        if type(pid) is int and pid > 1 and not mac_launcher_alive(pid):
+            shutil.rmtree(copy)
+    except (OSError, ValueError) as error:
+        print(f'Mac fixture cleanup skipped for {root}: {error}', file=sys.stderr, flush=True)
 
 
 def collect_mac_trial(root, request, segment, case, stop):
