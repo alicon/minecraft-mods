@@ -17,6 +17,7 @@ import subprocess
 import time
 import zipfile
 
+from mac_disk import MAC_DISK_CEILING_PERCENT, mac_disk_has_room
 import mac_side_trips
 from windows_ssh import (benchmark_occupancy_script, legacy_reaper_script, powershell_stdin,
                          session_reaper_script, shared_connection)
@@ -2245,6 +2246,17 @@ def main():
                     max(0, mac_memory_slots - mac_bench_idle))
         if mac_target is not None:
             slots = min(slots, mac_target - mac_in_flight - mac_bench_idle)
+        mac_disk_error = None
+        if slots > 0:
+            try:
+                if not mac_disk_has_room(QA_HOME, MAC_POOL_ROOT):
+                    mac_disk_error = f"Mac Java dispatch paused at {MAC_DISK_CEILING_PERCENT}% disk usage"
+            except OSError as error:
+                mac_disk_error = f"Mac Java disk check failed: {error}"
+            if mac_disk_error:
+                mac = {**mac, "disk_admission_error": mac_disk_error}
+                print(mac_disk_error, flush=True)
+                slots = 0
         mac_trip_revision = None
         try:
             mac_side_trips.reconcile(MAC_RUNTIME, MAC_POOL_ROOT, ledger)
