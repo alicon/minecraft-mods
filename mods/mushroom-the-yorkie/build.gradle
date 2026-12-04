@@ -2,6 +2,7 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 import groovy.json.JsonOutput
@@ -75,6 +76,30 @@ if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie
 if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie_benchmark_fixtures')) {
 	tasks.named('runClientGameTest') {
 		systemProperty 'mushroom.expedition.benchmarkFixtures', 'true'
+	}
+}
+
+def expeditionBaritoneJar = project.findProperty('yorkie_expedition_baritone_jar')
+def expeditionBaritoneSmoke = project.hasProperty('yorkie_expedition_baritone_smoke')
+if (expeditionBaritoneJar != null || expeditionBaritoneSmoke) {
+	if (tasks.findByName('runClientGameTest') == null ||
+			(!expeditionBaritoneSmoke && !project.hasProperty('yorkie_expedition_survival'))) {
+		throw new GradleException('Baritone is available only in the 1.21.11 expedition client test profile')
+	}
+	def baritoneJar = expeditionBaritoneJar == null ? null : file(expeditionBaritoneJar)
+	if (baritoneJar == null || !baritoneJar.isFile()) {
+		throw new GradleException('Set yorkie_expedition_baritone_jar to the official Baritone v1.17.0 Fabric API JAR')
+	}
+	def digest = MessageDigest.getInstance('SHA-256').digest(baritoneJar.bytes).encodeHex().toString()
+	if (digest != 'a1646893c2a6338ea6bf1a3bdecf2cd743ede61e31a4324bd79a82f3d03360f9') {
+		throw new GradleException('Baritone JAR must match the pinned 1.17.0 Fabric release')
+	}
+	dependencies {
+		modRuntimeOnly files(baritoneJar)
+	}
+	tasks.named('runClientGameTest') {
+		systemProperty 'mushroom.expedition.baritoneSha256', digest
+		if (expeditionBaritoneSmoke) systemProperty 'mushroom.expedition.baritoneSmoke', 'true'
 	}
 }
 
