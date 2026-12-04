@@ -101,17 +101,24 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix'):
             categories[side].update(item['category'] for item in runs if item.get('category'))
 
     measured = {}
-    for claim in claims:
+    category_counts = {}
+    missed = []
+    for claim in dict.fromkeys(claims):
+        count_decreased = True
         if claim.startswith('category:') and claim[9:]:
             key = claim[9:]
             a, b = (counts[key] for counts in categories)
-            measured[claim] = one_sided(a, totals[0], b, totals[1], 'less')
+            category_counts[claim] = {'base': a, 'candidate': b}
+            count_decreased = b < a
+            p_value = one_sided(a, totals[0], b, totals[1], 'less')
         elif claim in rows:
-            measured[claim] = rows[claim]['improvement_p']
+            p_value = rows[claim]['improvement_p']
         else:
             raise ValueError(f'Unknown benchmark claim: {claim}')
+        measured[claim] = p_value
+        if not count_decreased or p_value is None or p_value >= SIGNIFICANCE:
+            missed.append(claim)
 
-    missed = [name for name, p in measured.items() if p is None or p >= SIGNIFICANCE]
     if invalid:
         verdict, reason = 'REJECT', 'Invalid benchmark segments require a new run'
     elif regressions:
@@ -123,7 +130,7 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix'):
     else:
         verdict, reason = 'PASS', 'Declared improvement measured'
     return {'verdict': verdict, 'reason': reason, 'segments': rows, 'invalid_segments': invalid,
-            'regressions': regressions, 'claims': measured, 'unmet_claims': missed}
+            'regressions': regressions, 'claims': measured, 'category_counts': category_counts, 'unmet_claims': missed}
 
 
 def gate_table(decision):
@@ -140,6 +147,9 @@ def gate_table(decision):
             rows.append(f'\n{name} has missing or mismatched native tick-rate markers '
                         f'in {len(mismatches["base"])} base and {len(mismatches["candidate"])} candidate trials.')
     for claim, p_value in decision['claims'].items():
-        rows.append(f'\nClaim `{claim}` has one-sided p {display(p_value)}.')
+        counts = decision.get('category_counts', {}).get(claim)
+        counts_text = f'count {counts["base"]} → {counts["candidate"]}, ' if counts is not None else ''
+        status = ' Improvement criteria unmet.' if claim in decision.get('unmet_claims', ()) else ''
+        rows.append(f'\nClaim `{claim}` ({counts_text}one-sided p {display(p_value)}).{status}')
     rows.extend(('', f'**{decision["verdict"]}** · {decision["reason"]}'))
     return '\n'.join(rows)

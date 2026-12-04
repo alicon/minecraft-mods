@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from bench import DEFINITIONS, cached_gate_results, evaluate_gate, import_standing_trials
 from fixtures import read_json, sha256, write_json
-from gate import compare_gate
+from gate import compare_gate, gate_table
 from results import fisher_exact, summarize
 
 
@@ -44,6 +44,31 @@ class GateTests(unittest.TestCase):
         result = self.evaluate(attempt(2), attempt(2, category='other'), ('category:route',))
         self.assertEqual(result['verdict'], 'PASS')
         self.assertLess(result['claims']['category:route'], 0.10)
+
+    def test_category_claim_requires_fewer_failures_even_with_more_scorable_runs(self):
+        def many_segments(harness_failures, route_counts):
+            result = attempt(0, harness_failures=harness_failures, category='other')
+            trials = result['segments']['S4-blaze']['runs']
+            result['segments'] = {
+                f'S{segment}': summarize([
+                    {**trial, 'category': 'route'} if index < count else trial
+                    for index, trial in enumerate(trials)
+                ]) for segment, count in enumerate(route_counts)
+            }
+            return result
+
+        base = many_segments(2, [7] * 9)
+        claim = 'category:route'
+        for extra in (False, True):
+            with self.subTest(extra=extra):
+                candidate = many_segments(0, [7 + extra] + [7] * 8)
+                count = 63 + extra
+                result = compare_gate(base, candidate, list(base['segments']), [claim])
+                self.assertLess(result['claims'][claim], 0.10)
+                self.assertEqual(result['verdict'], 'REJECT')
+                self.assertEqual(result['unmet_claims'], [claim])
+                self.assertEqual(result['category_counts'][claim], {'base': 63, 'candidate': count})
+                self.assertIn(f'count 63 → {count}', gate_table(result))
 
     def test_neutral_structural_change_can_pass_while_a_claimed_fix_requires_evidence(self):
         result = self.evaluate(attempt(6), attempt(6), ('S4-blaze',), change_kind='refactor')
