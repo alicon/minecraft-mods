@@ -10,6 +10,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.concurrent.CompletionException;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.core.BlockPos;
@@ -99,16 +100,17 @@ final class ExpeditionBaritoneBridgeScenario {
 			var request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(5))
 					.header("Content-Type", "application/json")
 					.POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
-			var result = http.send(request, HttpResponse.BodyHandlers.ofString());
+			var response = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+			// Fabric advances the integrated client and server only when the fixture yields.
+			while (!response.isDone()) context.waitTick();
+			var result = response.join();
 			if (result.statusCode() != status) {
 				throw new AssertionError(path + " returned " + result.statusCode() + ": " + result.body());
 			}
 			return JsonParser.parseString(result.body()).getAsJsonObject();
-		} catch (IOException error) {
-			throw new UncheckedIOException(error);
-		} catch (InterruptedException error) {
-			Thread.currentThread().interrupt();
-			throw new IllegalStateException("Path bridge fixture interrupted", error);
+		} catch (CompletionException error) {
+			if (error.getCause() instanceof IOException transport) throw new UncheckedIOException(path, transport);
+			throw error;
 		}
 	}
 

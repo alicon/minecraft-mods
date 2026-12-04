@@ -1,6 +1,7 @@
 package dev.alicon.mushroomyorkie.entity;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -9,6 +10,7 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldBuilder;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.world.Difficulty;
@@ -20,6 +22,7 @@ final class ExpeditionClientLifecycle {
 	private static final long CONTROLLER_SILENT_MILLIS = 600_000L;
 
 	static void configureClient(ClientGameTestContext context, Path report) {
+		recordPathfinder(report);
 		int framerate = Integer.parseInt(System.getenv().getOrDefault("MUSHROOM_EXPEDITION_CLIENT_FPS", "30"));
 		context.runOnClient(client -> {
 			// The test's integrated server tick follows the client frame loop.
@@ -29,6 +32,23 @@ final class ExpeditionClientLifecycle {
 				ExpeditionDebugHud.install(report);
 			}
 		});
+	}
+
+	private static void recordPathfinder(Path report) {
+		String digest = System.getProperty("mushroom.expedition.baritoneSha256");
+		if (digest == null) return;
+		String version = FabricLoader.getInstance().getModContainer("baritone")
+				.orElseThrow(() -> new AssertionError("The pinned expedition pathfinder did not load"))
+				.getMetadata().getVersion().getFriendlyString();
+		if (!version.equals("1.17.0") || !digest.matches("[0-9a-f]{64}")) {
+			throw new AssertionError("Invalid Baritone version or artifact digest");
+		}
+		try {
+			Files.writeString(report.resolve("source-build.txt"), "Baritone " + version + " SHA-256 " + digest + "\n",
+					StandardOpenOption.APPEND);
+		} catch (IOException failure) {
+			throw new UncheckedIOException("Could not record the Baritone source receipt", failure);
+		}
 	}
 
 	static boolean controllerTimedOut(Path status) throws IOException {
