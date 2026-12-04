@@ -10,7 +10,7 @@ import tempfile
 from uuid import UUID
 
 from fixtures import copy_fixture, now, read_json, protect_fixture, sha256, write_json
-from results import normalize_category, read_log
+from results import NATIVE_ERROR, normalize_category, read_log
 
 
 STAGES = {'adoption', 'stone', 'iron', 'nether', 'nether-powder', 'stronghold', 'expedition'}
@@ -164,7 +164,8 @@ def reproduction(fixture, category, result):
     report = Path(row['report'])
     metadata = read_json(fixture / 'fixture.json')
     actual_revision = read_log(report, 'source-build.txt').strip().split(',', 1)[0]
-    ready = NATIVE_READY.search(read_log(report, 'game.log'))
+    game = read_log(report, 'game.log')
+    ready = NATIVE_READY.search(game)
     verified = (row.get('seed') == metadata['seed'] and actual_revision == f'Revision {result["revision"]}'
                 and ready is not None and int(ready[1]) == metadata['seed'])
     mode = SEED_MODES.get(metadata['start'])
@@ -182,6 +183,15 @@ def reproduction(fixture, category, result):
                     and native_campaign == manifest['campaign'] and ready[2] == manifest['owner'])
         verified = restored
     observed = row.get('category')
+    evidence = 'trial-classification'
+    # A staged scenario can throw before it lets the controller take over.
+    # Windows keeps that case out of the benchmark and reports missing readiness.
+    if (verified and mode == 'staged' and row.get('host') == 'windows' and not row.get('ready_receipt')
+            and row['outcome'] == 'fail-harness' and (row.get('returncode') or 0) > 0 and not row.get('timed_out')):
+        terminal = next((line.strip() for line in reversed(game.splitlines()) if NATIVE_ERROR.search(line)), None)
+        if terminal and normalize_category(terminal) == normalize_category(category):
+            observed = normalize_category(terminal)
+            evidence = 'native-terminal-log'
     matches = bool(observed and normalize_category(observed) == normalize_category(category))
     if not verified or row.get('timed_out'):
         reproduced = None
@@ -191,7 +201,8 @@ def reproduction(fixture, category, result):
         reproduced = matches
     return {'category': category, 'reproduced': reproduced, 'native_start_verified': verified,
             'native_restore_verified': restored, 'start': metadata['start'],
-            'observed_category': observed, 'outcome': row['outcome'], 'revision': result['revision'],
+            'observed_category': observed, 'category_evidence': evidence,
+            'outcome': row['outcome'], 'revision': result['revision'],
             'fixture': str(fixture), 'report': str(report), 'run_id': result['run_id']}
 
 
