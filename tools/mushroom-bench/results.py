@@ -29,6 +29,7 @@ NATIVE_OWNER_DEATH = 'java.lang.AssertionError: The Survival player is dead'
 OWNER_DEATH_CATEGORY = 'ExpeditionOwnerDeath [Error]: The Survival player died and needs to recover before continuing'
 MUSHROOM_INVARIANT = re.compile(
     r'(?:Expected the original living dog after reopening|'
+    r'java\.lang\.AssertionError: Expedition lost the original companion:|'
     r"The dog at the end was not the dog first adopted|"
     r"The original dog's harness and vest did not reload)",
 )

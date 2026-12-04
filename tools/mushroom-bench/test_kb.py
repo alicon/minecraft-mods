@@ -120,6 +120,27 @@ class KnowledgeTests(unittest.TestCase):
         with writer(self.database, timeout=0) as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM run').fetchone(), (0,))
 
+    def test_refreshes_same_native_report_without_changing_its_identity(self):
+        manifest = self.root / 'result.json'
+        trial = {'fixture': 'seed-1', 'outcome': 'fail-harness', 'category': 'Run stopped. fetch failed',
+                 'report': 'report/one'}
+        result = {'revision': 'a' * 40, 'run_id': 'one', 'finished_at': self.at, 'tick_rate': 20,
+                  'segments': {'S3-portal': {'runs': [trial]}}}
+        manifest.write_text(json.dumps(result))
+        self.assertEqual(ingest(self.database, benchmark_runs(manifest))['bench']['inserted'], 1)
+        trial.update(outcome='fail-mushroom', category='Original companion died')
+        manifest.write_text(json.dumps(result))
+        self.assertEqual(ingest(self.database, benchmark_runs(manifest), refresh=True)['bench']['reclassified'], 1)
+        self.assertEqual(ingest(self.database, benchmark_runs(manifest), refresh=True)['bench']['duplicates'], 1)
+        with sqlite3.connect(self.database) as db:
+            self.assertEqual(db.execute('SELECT outcome, category, report, finished_at FROM run').fetchall(),
+                             [('fail-mushroom', 'Original companion died', 'report/one', self.at)])
+            self.assertIn(('Original companion died', 'mushroom'), db.execute('SELECT key, kind FROM category').fetchall())
+        trial['report'] = 'report/unrelated'
+        manifest.write_text(json.dumps(result))
+        with self.assertRaisesRegex(ValueError, 'different or unregistered'):
+            ingest(self.database, benchmark_runs(manifest), refresh=True)
+
     def test_brief_reads_legacy_history_and_counts_only_the_latest_attempt(self):
         with sqlite3.connect(self.database) as db:
             db.executescript('CREATE TABLE run (id, source, revision, finished_at, category);'
