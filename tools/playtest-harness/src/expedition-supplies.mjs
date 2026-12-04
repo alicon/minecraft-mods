@@ -1,4 +1,6 @@
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
+import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
+import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import assert from 'node:assert/strict';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
@@ -80,10 +82,12 @@ if (launchOwner) {
   await writeFile(pendingOwner, `controller-${process.pid}-${Date.now()}`);
   await rename(pendingOwner, ownerFile);
 }
+const checkObserverStop = await observerStop(dirname(statusFile), process.env.MUSHROOM_EXPEDITION_OBSERVER_HANDOFF === '1');
 const coachingFile = join(dirname(statusFile), 'coach.txt');
 const checkpointFile = join(dirname(statusFile), 'controller-checkpoint.json');
 const deathFile = join(dirname(statusFile), 'last-owner-death');
 const playtestLog = join(dirname(statusFile), 'playtest.log');
+const playerLoop = monitorPlayerLoop(dirname(statusFile));
 const sideTrip = process.env.MUSHROOM_EXPEDITION_SIDE_TRIP === '1';
 const timingEnabled = process.env.MUSHROOM_EXPEDITION_TIMING === '1';
 const timingFile = join(dirname(statusFile), 'side-quest-timing.json');
@@ -162,6 +166,7 @@ async function narrate(kind, message, interval = 0) {
   if (now - (lastReport.get(kind) ?? -Infinity) < interval) return;
   lastReport.set(kind, now);
   await appendFile(playtestLog, `[${new Date().toISOString()}] ${kind} | ${message.replace(/\s+/g, ' ')}\n`);
+  await playerLoop.narrate(kind, message);
 }
 
 const milestoneObjectives = {
@@ -321,11 +326,13 @@ async function playerAction(name, args = {}) {
     if (attempt === 1 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
     await setTimeout(delay + 20);
   }
+  if (!result.isError) playerLoop.observe(name, observation);
   if (name === 'observe' && !result.isError) {
     lastPlayer = observation;
     if (observation?.dead || (recoverOwner && await readFile(deathFile, 'utf8').catch(() => '') !== deathAtStart)) {
       throw new ExpeditionOwnerDeath('The Survival player died and needs to recover before continuing');
     }
+    if (checkObserverStop) await checkObserverStop(observation);
     if (observation?.inWorld) {
       const { x, y, z } = observation.position;
       const threat = observation.threats?.[0];
@@ -755,11 +762,12 @@ try {
     readFile(join(dirname(statusFile), marker), 'utf8').catch(() => undefined));
   const reason = nativeDeath?.message ?? error.message.split('\n')[0];
   const waitForRespawn = recoverOwner && error instanceof ExpeditionOwnerDeath && !nativeDeath;
+  const observerEnded = error instanceof ObserverStop;
   const hasProgress = Boolean(savedCampaignMilestone || campaignCheckpoint?.dog || process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST);
-  const rewind = !nativeDeath && isRewindableFailure(error, { inWorld: Boolean(lastPlayer?.inWorld), hasProgress })
+  const rewind = !observerEnded && !nativeDeath && isRewindableFailure(error, { inWorld: Boolean(lastPlayer?.inWorld), hasProgress })
     && campaignSaves && launchOwner && process.env.MUSHROOM_EXPEDITION_CHECKPOINT_CHILD === '1';
   if (rewind) await replaceFile(join(dirname(statusFile), 'gameplay-stall'), reason);
-  const holdWorld = waitForRespawn || (live && !rewind && !nativeDeath);
+  const holdWorld = !observerEnded && (waitForRespawn || (live && !rewind && !nativeDeath));
   await narrate('Result', `Run ${holdWorld ? 'held' : 'stopped'}. ${reason}`);
   await reportStatus(holdWorld ? 'held' : 'failed');
   throw error;

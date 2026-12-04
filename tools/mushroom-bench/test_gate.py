@@ -34,6 +34,29 @@ class GateTests(unittest.TestCase):
     def evaluate(self, base, candidate, claims=(), **kwargs):
         return compare_gate(base, candidate, ('S4-blaze',), claims, **kwargs)
 
+    def test_qualified_end_entry_guard_still_blocks_a_regression(self):
+        name = 'S6-end-entry'
+        definition = next(row for row in read_json(DEFINITIONS) if row['id'] == name)
+        base, candidate = 'a' * 40, 'b' * 40
+        args = Namespace(claims=[], host='mac', tick_rate=20, issue=None,
+                         override=None, change_kind='refactor')
+        results = []
+        for passes in (10, 4):
+            result = attempt(passes)
+            result['segments'][name] = result['segments'].pop('S4-blaze')
+            results.append((result, []))
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()) as rendered:
+            root = Path(temp)
+            path = root / 'bench/gates' / f'{candidate}.json'
+            with patch('bench.production_pin', return_value=base), \
+                    patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
+                    patch('bench.cached_gate_results', side_effect=results):
+                self.assertEqual(evaluate_gate(args, root, {name: definition}, candidate, base, path), 1)
+            receipt = read_json(path)['hosts']['mac']
+            self.assertEqual(receipt['regressions'], [name])
+            self.assertIn('S6-end-entry (regression guard)', rendered.getvalue())
+            self.assertEqual(receipt['segments'][name]['regression_guard']['standing_cadence'], 3)
+
     def test_legacy_adapter_is_used_only_for_assisted_starts_on_both_arms(self):
         base, candidate, adapted_base, adapted_candidate = (char * 40 for char in 'abcd')
         natural, assisted = 'S3-portal', 'S4-blaze'
@@ -84,6 +107,17 @@ class GateTests(unittest.TestCase):
         result = self.evaluate(attempt(2), attempt(2, category='other'), ('category:route',))
         self.assertEqual(result['verdict'], 'PASS')
         self.assertLess(result['claims']['category:route'], 0.10)
+
+    def test_gate_preserves_eligible_counts_and_fingerprints_frozen_starts(self):
+        first, last = attempt(4, harness_failures=1), attempt(5)
+        result = self.evaluate(first, last)
+        row = result['segments']['S4-blaze']
+        self.assertEqual(row['base_counts'], {'passes': 4, 'trials': 9})
+        self.assertEqual(row['candidate_counts'], {'passes': 5, 'trials': 10})
+        self.assertEqual(self.evaluate(last, first)['roster_sha256'], result['roster_sha256'])
+        for arm in (first, last):
+            arm['segments']['S4-blaze']['runs'][0]['fixture_sha256'] = 'f' * 64
+        self.assertNotEqual(self.evaluate(first, last)['roster_sha256'], result['roster_sha256'])
 
     def test_passive_stay_event_cannot_hide_an_unchanged_owner_death(self):
         claim = f'category:{OWNER_DEATH_CATEGORY}'
