@@ -299,6 +299,13 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual(classify(self.report, PASS, 1),
                          ('fail-bot', 'ExpeditionOwnerDeath [Error]: The Survival player died and needs to recover before continuing'))
 
+    def test_native_companion_death_takes_precedence_over_bridge_shutdown(self):
+        failure = 'Caused by: java.lang.AssertionError: Expedition lost the original companion: Mushroom was slain by Zombie'
+        self.write(status='failed', playtest_log='[time] Result | Run stopped. fetch failed\n',
+                   controller_log='[cause]: Error: connect ECONNREFUSED 127.0.0.1:63755\n',
+                   game_log=f'{failure}\n')
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-mushroom', failure))
+
     def test_native_stage_deadline_takes_precedence_over_bridge_shutdown(self):
         message = 'The Survival controller did not finish the selected stage within its window'
         self.write(status='failed',

@@ -136,7 +136,9 @@ python3 tools/mushroom-bench/kb.py ingest-bench /path/to/completed-result.json
 `kb.py` writes to `knowledge/knowledge.sqlite3` under the QA root. Use
 `--database` before the command to inspect or populate a separate database.
 Imports are idempotent by platform and native run ID, or by benchmark
-attempt, segment and fixture. The category comes from the final controller
+attempt, segment and fixture. After rescoring saved native logs, pass
+`--refresh-classification` to `ingest-bench` to refresh the outcome and category
+of each already-imported report. The category comes from the final controller
 error where available. Windows snapshot rows may carry only the terminal
 reason. Terminal failures that have lost their diagnostics have a blank
 category and contribute only to the unclassified failure total. Reports

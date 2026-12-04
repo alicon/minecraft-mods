@@ -117,7 +117,13 @@ def insert_run(db, run):
         ON CONFLICT(id) DO NOTHING
         """, (run.id, run.revision, run.segment, run.fixture, run.source, run.outcome,
               run.category, run.report, run.tick_rate, run.finished_at)).rowcount
-    if inserted and run.category:
+    if inserted:
+        record_category(db, run)
+    return inserted
+
+
+def record_category(db, run):
+    if run.category:
         db.execute("""
             INSERT INTO category (key, example, first_seen, segment, kind, status)
             VALUES (?, ?, ?, ?, ?, 'open')
@@ -126,10 +132,20 @@ def insert_run(db, run):
             WHERE excluded.first_seen IS NOT NULL AND
                 (category.first_seen IS NULL OR excluded.first_seen < category.first_seen)
             """, (run.category, run.example, run.finished_at, run.segment, CATEGORY_KIND.get(run.outcome)))
-    return inserted
 
 
-def ingest(database, records):
+def refresh_classification(db, run):
+    existing = db.execute('SELECT source, report, outcome, category FROM run WHERE id = ?', (run.id,)).fetchone()
+    if not existing or existing[:2] != ('bench', run.report) or run.source != 'bench':
+        raise ValueError(f'Cannot refresh a different or unregistered benchmark report: {run.id}')
+    if existing[2:] == (run.outcome, run.category):
+        return 'duplicates'
+    db.execute('UPDATE run SET outcome = ?, category = ? WHERE id = ?', (run.outcome, run.category, run.id))
+    record_category(db, run)
+    return 'reclassified'
+
+
+def ingest(database, records, *, refresh=False):
     counts = {}
     with writer(database) as db:
         for platform, run in records:
@@ -141,7 +157,11 @@ def ingest(database, records):
             summary['terminal'] += 1
             summary['categorized'] += bool(run.category)
             summary[run.outcome] += 1
-            summary['inserted' if insert_run(db, run) else 'duplicates'] += 1
+            if refresh:
+                action = refresh_classification(db, run)
+            else:
+                action = 'inserted' if insert_run(db, run) else 'duplicates'
+            summary[action] += 1
     return counts
 
 
@@ -281,6 +301,8 @@ def main():
     reports.add_argument('paths', type=Path, nargs='+')
     benchmark = commands.add_parser('ingest-bench', help='ingest a completed benchmark result')
     benchmark.add_argument('path', type=Path)
+    benchmark.add_argument('--refresh-classification', action='store_true',
+                           help='replace scores for the same already-ingested native reports')
     query = commands.add_parser('categories', help='print failure counts in Markdown')
     query.add_argument('--source', choices=('historical', 'bench', 'all'), default='historical')
     query.add_argument('--limit', type=int, default=15)
@@ -350,7 +372,7 @@ def main():
                 records = [record for path in args.paths for record in historical_reports(path)]
             else:
                 records = list(benchmark_runs(args.path))
-            counts = ingest(database, records)
+            counts = ingest(database, records, refresh=getattr(args, 'refresh_classification', False))
             for category in sorted({run.category for _, run in records if run is not None and run.category}):
                 try:
                     category_replay(database, category)
