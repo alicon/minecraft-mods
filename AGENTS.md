@@ -100,6 +100,16 @@ Astra strategy as guidance for this work.
   operations triage: fleet health, Switch, Bedrock and Multiverse. Follow it
   for operations. Don't take dragon tactics or harness direction from it.
 
+The Java dragon lane uses three loops.
+
+- **Fast loop.** Automated Java campaigns and frozen benchmarks collect
+  category and invariant evidence. Structural experiments use the benchmark
+  reservations. Jev stays off unless a structural bet enables it.
+- **Daily implementer (Sol).** Take the first structural bet or eligible
+  failure category from the knowledge brief and verify it through the gate.
+- **Convergence reviewer.** The plateau detector starts the strategy review.
+  The review records hypotheses, experiments and exit criteria.
+
 ## Mushroom feature QA (#158)
 
 [#158](https://github.com/alicon/minecraft-mods/issues/158) stays the owner
