@@ -1,0 +1,14 @@
+{
+  "S6-end-entry": {
+    "host": "mac",
+    "tick_rate": 20,
+    "definition_sha256": "a8836afc836aa4ee37002e7fd579beaa054d549261d875622b22d887250460b7",
+    "standing_cadence": 3,
+    "evidence": {
+      "revision": "ba0efd4b8faa5524294e0d16e736119ba29d9b1b",
+      "suite_sha256": "699eff613de54d5be12370f5e40ee7ffc8638bb476e3702da486f578fcd51f06",
+      "baseline": {"run_id": "20261204T031749.948816Z", "passed": 10, "trials": 10},
+      "repeat": {"run_id": "20261204T043832.592498Z", "passed": 10, "trials": 10}
+    }
+  }
+}

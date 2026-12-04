@@ -77,6 +77,13 @@ after a restart. To drain the backlog, create `stop-standing` in the state
 directory. Remove it before resuming. Use a new state directory for a changed
 roster.
 
+Set `reduce_regression_guards` to `true` at the top of a new standing plan
+to schedule qualified guards less frequently. At 20 TPS on Mac, End entry
+runs each frozen start once per three full rotations of the ordinary
+segments. Both reference cohorts passed 10 of 10 trials. The qualification
+applies to the exact S6 definition and platform. Promotion gates still
+measure the full matched roster and label the guard in the verdict table.
+
 ## Freeze archived starts
 
 ```sh

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import fcntl
 from itertools import zip_longest
+from math import lcm
 from pathlib import Path
 import re
 import signal
@@ -17,6 +18,7 @@ from threading import Event
 from bench import DEFAULT_QA_HOME, DEFINITIONS, git
 from fixtures import K, cases, now, read_json, sha256, write_json
 from mac_retention import discard_mac_fixture_copy
+from regression_guards import GUARDS, regression_guards
 from results import summarize
 from windows_worker import collect_windows_trial, launch_windows_trial
 from worker import admit_workers, collect_mac_trial, launch_trial, snapshot, unpack
@@ -31,18 +33,24 @@ class Trial:
     case: tuple
 
 
-def roster(plan, definitions, fixtures):
+def roster(plan, definitions, fixtures, *, host=None, reduce_regression_guards=False):
     groups = []
     for group in plan:
         label, revision, rate = (group[key] for key in ('label', 'revision', 'tick_rate'))
         if not re.fullmatch(r'[a-f0-9]{40}', revision) or type(rate) is not int or not 1 <= rate <= 1000:
             raise ValueError(f'Expected an exact commit and a valid tick rate for {label}')
+        guards = regression_guards(definitions, host, rate) if reduce_regression_guards else {}
         for name in group['segments']:
             starts = cases(fixtures, definitions[name], K)
             if not starts:
                 raise ValueError(f'{name} has no native fixtures')
-            groups.append([Trial(label, revision, rate, name, case) for case in starts])
-    return [trial for row in zip_longest(*groups) for trial in row if trial is not None]
+            cadence = guards[name]['standing_cadence'] if name in guards else 1
+            groups.append(([Trial(label, revision, rate, name, case) for case in starts], cadence))
+    queued = []
+    for cycle in range(lcm(*(cadence for _, cadence in groups))):
+        cycle_groups = (group[cycle % cadence::cadence] for group, cadence in groups)
+        queued.extend(trial for row in zip_longest(*cycle_groups) for trial in row if trial is not None)
+    return queued
 
 
 def is_starting(root):
@@ -66,7 +74,13 @@ class Backlog:
         self.plan_digest = sha256(plan_path)
         self.definitions = {entry['id']: entry for entry in read_json(DEFINITIONS)}
         plan = read_json(plan_path)
-        self.rosters = {host: roster(plan[host], self.definitions, self.bench / 'fixtures') for host in ('mac', 'windows')}
+        reduce_guards = plan.get('reduce_regression_guards', False)
+        if type(reduce_guards) is not bool:
+            raise ValueError('reduce_regression_guards must be true or false')
+        self.guard_digest = sha256(GUARDS) if reduce_guards else None
+        self.rosters = {host: roster(plan[host], self.definitions, self.bench / 'fixtures',
+                                     host=host, reduce_regression_guards=reduce_guards)
+                        for host in ('mac', 'windows')}
         self.archives = {}
         for revision in dict.fromkeys(trial.revision for trials in self.rosters.values() for trial in trials):
             if git('rev-parse', '--verify', f'{revision}^{{commit}}') != revision:
@@ -133,9 +147,12 @@ class Backlog:
         identity = {'bridge_sha256': self.bridge_digest, 'suite_sha256': self.suite_digest,
                     'archives': {revision: digest for revision, (_, digest) in self.archives.items()}}
         state = (read_json(state_path) if state_path.exists() else
-                 {'next': 0, 'live': {}, 'plan_sha256': self.plan_digest, 'identity': identity})
+                 {'next': 0, 'live': {}, 'plan_sha256': self.plan_digest,
+                  'regression_guards_sha256': self.guard_digest, 'identity': identity})
         if state['plan_sha256'] != self.plan_digest:
             raise ValueError('Use a new state directory when changing a standing roster')
+        if state.get('regression_guards_sha256') != self.guard_digest:
+            raise ValueError('Use a new state directory when changing the regression guard roster')
         if state['live'] and state['identity'] != identity:
             raise ValueError('Recover outstanding standing trials with their original bridge and suite')
         state['identity'] = identity
