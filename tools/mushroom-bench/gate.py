@@ -1,0 +1,159 @@
+"""Evaluate comparable native benchmark runs for promotion."""
+
+from collections import Counter
+import json
+import os
+from pathlib import Path
+import re
+from urllib.request import Request, urlopen
+
+from results import fisher_exact, read_log, summarize
+
+
+SIGNIFICANCE = 0.10
+APPLIED_TICK_RATE = re.compile(r'^\ufeff?\[[^\n]+\] Tick rate \| (\d+)$', re.MULTILINE)
+
+
+def post_gate_comment(issue, body):
+    token = os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
+    if not token:
+        raise ValueError('Set GH_TOKEN or GITHUB_TOKEN to post benchmark decisions')
+    request = Request(f'https://api.github.com/repos/alicon/minecraft-mods/issues/{issue}/comments',
+                      data=json.dumps({'body': body}).encode('utf-8'),
+                      headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json',
+                               'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'})
+    with urlopen(request, timeout=20) as response:
+        comment = json.load(response)
+    return {'author': comment['user']['login'], 'url': comment['html_url']}
+
+
+def trial_roster(runs):
+    return sorted((item['fixture'], item['seed'], item['origin'], item['fixture_sha256']) for item in runs)
+
+
+def eligible(runs):
+    return [item for item in runs if item['outcome'] != 'fail-harness']
+
+
+def tick_rate_mismatches(runs, expected):
+    mismatches = []
+    for trial in eligible(runs):
+        report = trial.get('report')
+        log = read_log(Path(report), 'playtest.log') if report else ''
+        markers = APPLIED_TICK_RATE.findall(log)
+        # Archived launchers used vanilla's 20 TPS before emitting this marker.
+        if markers != [str(expected)] and (markers or expected != 20):
+            mismatches.append(trial['fixture'])
+    return mismatches
+
+
+def one_sided(a_count, a_total, b_count, b_total, alternative):
+    return fisher_exact(a_count, a_total - a_count, b_count, b_total - b_count, alternative)
+
+
+def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', category_evidence=None):
+    """Apply the regression rule first, then evaluate the declared improvements."""
+    for key in ('suite_sha256', 'bridge_sha256', 'tick_rate', 'hosts'):
+        if not base.get(key) or base[key] != candidate.get(key):
+            raise ValueError(f'Benchmark evidence differs in {key}')
+    if base['hosts'] not in (['mac'], ['windows']):
+        raise ValueError('A benchmark gate requires evidence from one Java host')
+    host = base['hosts'][0]
+    if base.get('chat_debug', False) != candidate.get('chat_debug', False):
+        raise ValueError('Benchmark evidence differs in chat_debug')
+    if base.get('hud_debug', False) != candidate.get('hud_debug', False):
+        raise ValueError('Benchmark evidence differs in hud_debug')
+
+    rows = {}
+    invalid = []
+    regressions = []
+    categories = (Counter(), Counter())
+    totals = [0, 0]
+    measures_categories = any(claim.startswith('category:') for claim in claims)
+    for name in segments:
+        before = base['segments'][name]['runs']
+        after = candidate['segments'][name]['runs']
+        if any(run.get('host') != host for side in (before, after) for run in side):
+            raise ValueError(f'Benchmark evidence includes another host for {name}')
+        roster = trial_roster(before)
+        if not roster or roster != trial_roster(after) or len(roster) != len(set(roster)):
+            raise ValueError(f'Benchmark evidence has different or repeated fixtures for {name}')
+        a, b = summarize(before), summarize(after)
+        row = {'base_rate': a['pass_rate'], 'candidate_rate': b['pass_rate'],
+               'regression_p': None, 'improvement_p': None}
+        rows[name] = row
+        mismatches = {side: tick_rate_mismatches(runs, base['tick_rate'])
+                      for side, runs in (('base', before), ('candidate', after))}
+        if any(mismatches.values()):
+            row['tick_rate_mismatches'] = mismatches
+        if ('tick_rate_mismatches' in row or a['invalid'] or b['invalid']
+                or a['pass_rate'] is None or b['pass_rate'] is None):
+            invalid.append(name)
+            continue
+        a_runs, b_runs = eligible(before), eligible(after)
+        row.update(
+            regression_p=one_sided(a['pass'], len(a_runs), b['pass'], len(b_runs), 'less'),
+            improvement_p=one_sided(a['pass'], len(a_runs), b['pass'], len(b_runs), 'greater'),
+        )
+        if row['regression_p'] < SIGNIFICANCE:
+            regressions.append(name)
+        if measures_categories:
+            for side, runs in enumerate((a_runs, b_runs)):
+                totals[side] += len(runs)
+                for trial in runs:
+                    keys = category_evidence(name, trial) if category_evidence else (trial.get('category'),)
+                    categories[side].update(set(filter(None, keys)))
+
+    measured = {}
+    category_counts = {}
+    missed = []
+    for claim in dict.fromkeys(claims):
+        count_decreased = True
+        if claim.startswith('category:') and claim[9:]:
+            key = claim[9:]
+            a, b = (counts[key] for counts in categories)
+            category_counts[claim] = {'base': a, 'candidate': b}
+            count_decreased = b < a
+            p_value = one_sided(a, totals[0], b, totals[1], 'less')
+        elif claim in rows:
+            p_value = rows[claim]['improvement_p']
+        else:
+            raise ValueError(f'Unknown benchmark claim: {claim}')
+        measured[claim] = p_value
+        if not count_decreased or p_value is None or p_value >= SIGNIFICANCE:
+            missed.append(claim)
+
+    if invalid:
+        verdict, reason = 'REJECT', 'Invalid benchmark segments require a new run'
+    elif regressions:
+        verdict, reason = 'REJECT', 'Measured regression'
+    elif missed and change_kind == 'fix':
+        verdict, reason = 'REJECT', 'no measurable effect for the declared fix'
+    elif missed or not measured:
+        verdict, reason = 'PASS', 'no measurable effect'
+    else:
+        verdict, reason = 'PASS', 'Declared improvement measured'
+    return {'verdict': verdict, 'reason': reason, 'segments': rows, 'invalid_segments': invalid,
+            'regressions': regressions, 'claims': measured, 'category_counts': category_counts, 'unmet_claims': missed}
+
+
+def gate_table(decision):
+    def display(number):
+        return '—' if number is None else f'{number:.4f}'
+
+    rows = ['| Segment | Base rate | Candidate rate | Regression p | Improvement p |',
+            '| --- | ---: | ---: | ---: | ---: |']
+    for name, segment in decision['segments'].items():
+        values = (display(segment[key]) for key in ('base_rate', 'candidate_rate', 'regression_p', 'improvement_p'))
+        rows.append(f'| {name} | ' + ' | '.join(values) + ' |')
+    for name, segment in decision['segments'].items():
+        if mismatches := segment.get('tick_rate_mismatches'):
+            rows.append(f'\n{name} has missing or mismatched native tick-rate markers '
+                        f'in {len(mismatches["base"])} base and {len(mismatches["candidate"])} candidate trials.')
+    for claim, p_value in decision['claims'].items():
+        counts = decision.get('category_counts', {}).get(claim)
+        counts_text = f'count {counts["base"]} → {counts["candidate"]}, ' if counts is not None else ''
+        status = ' Improvement criteria unmet.' if claim in decision.get('unmet_claims', ()) else ''
+        rows.append(f'\nClaim `{claim}` ({counts_text}one-sided p {display(p_value)}).{status}')
+    rows.extend(('', f'**{decision["verdict"]}** · {decision["reason"]}'))
+    return '\n'.join(rows)

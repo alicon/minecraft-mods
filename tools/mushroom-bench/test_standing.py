@@ -39,7 +39,8 @@ class StandingBacklogTests(unittest.TestCase):
             leases = [Mock(), old_lease, Mock()]
             claims = []
 
-            def admit(*_args, **_options):
+            def admit(*_args, **options):
+                self.assertTrue(options['defer_to_gate'])
                 if not claims:
                     claims.append('initial')
                     return [(0, leases[0]), (1, leases[1])]
