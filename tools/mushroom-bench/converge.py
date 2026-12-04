@@ -315,6 +315,9 @@ def main():
         if receipt and args.publish:
             receipt['publication'] = publish_review(root, Path(receipt['root']), receipt, HEADINGS,
                                                     github_client(root), args.bet)
+        if args.check and args.publish:
+            from memo import publish_due_memos
+            publish_due_memos(root, datetime.now(timezone.utc))
         print(json.dumps(receipt, indent=2))
     except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError, URLError) as error:
         print(f'Convergence review: {error}', file=sys.stderr)

@@ -62,8 +62,8 @@ def comment_with_marker(github, marker):
     raise ValueError('Search exceeded the epic comment page limit')
 
 
-def post_memo(github, root, request_id, body):
-    marker = f'<!-- mushroom-convergence:{request_id} -->'
+def post_memo(github, root, request_id, body, *, marker_namespace='mushroom-convergence'):
+    marker = f'<!-- {marker_namespace}:{request_id} -->'
     checkpoint = root / 'memo-publication.json'
     if checkpoint.is_file():
         receipt = read_json(checkpoint)
