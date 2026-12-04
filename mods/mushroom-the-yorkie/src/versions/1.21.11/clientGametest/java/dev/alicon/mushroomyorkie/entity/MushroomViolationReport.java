@@ -25,15 +25,22 @@ final class MushroomViolationReport {
 	private static final Gson JSON = new Gson();
 	private final Path report;
 	private final Map<String, String> snapshots = new HashMap<>();
-	private final Set<String> emitted = new HashSet<>();
+	private final Set<String> observed = new HashSet<>();
+	private Set<String> previousSample = Set.of();
 
 	MushroomViolationReport(Path report) {
 		this.report = report;
 	}
 
+	void finishSample() {
+		previousSample = Set.copyOf(observed);
+		observed.clear();
+	}
+
 	void record(MinecraftServer server, String id, String detail, UUID original, MushroomYorkieEntity dog,
 			ServerPlayer owner, Map<String, ?> thresholds) {
-		if (!emitted.add(id + "\n" + detail)) return;
+		String key = id + "\n" + detail;
+		if (!observed.add(key) || previousSample.contains(key)) return;
 		long tick = server.overworld().getGameTime();
 		String snapshot = snapshots.computeIfAbsent(id, ignored -> snapshot(server, id, tick));
 		var event = new JsonObject();

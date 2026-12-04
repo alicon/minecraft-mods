@@ -88,7 +88,15 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 		server.runOnServer(minecraft -> {
 			var level = minecraft.overworld();
 			level.setBlockAndUpdate(DOG, Blocks.AIR.defaultBlockState());
-			move(dog(level, dogId), DOG);
+			var dog = dog(level, dogId);
+			dog.setInvulnerable(false);
+			dog.hurtFromNeglect(level, 1);
+			dog.setInvulnerable(true);
+		});
+		context.waitTicks(25);
+		assertObserved(report, "M6-care", 2);
+		server.runOnServer(minecraft -> {
+			move(dog(minecraft.overworld(), dogId), DOG);
 			move(minecraft.getPlayerList().getPlayer(ownerId), DOG.offset(64, 0, 0));
 		});
 	}
@@ -138,14 +146,22 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 	}
 
 	private static void assertObserved(Path report, String id) throws IOException {
+		assertObserved(report, id, 1);
+	}
+
+	private static void assertObserved(Path report, String id, int count) throws IOException {
 		Path events = report.resolve("mushroom-violations.jsonl");
 		if (!Files.isRegularFile(events)) throw new AssertionError("No violations recorded at " + report);
 		var matches = Files.readAllLines(events).stream().map(JsonParser::parseString).map(event -> event.getAsJsonObject())
 				.filter(event -> event.get("id").getAsString().equals(id)).toList();
-		if (matches.size() != 1 || matches.getFirst().get("snapshot").isJsonNull()) {
-			throw new AssertionError("Expected one " + id + " violation with its save at " + report);
+		if (matches.size() != count || matches.getFirst().get("snapshot").isJsonNull()) {
+			throw new AssertionError("Expected " + count + " " + id + " observations with a save at " + report);
 		}
-		Path snapshot = report.resolve(matches.getFirst().get("snapshot").getAsString());
+		var snapshotName = matches.getFirst().get("snapshot");
+		if (matches.stream().anyMatch(event -> !snapshotName.equals(event.get("snapshot")))) {
+			throw new AssertionError("Expected one shared snapshot for " + id + " at " + report);
+		}
+		Path snapshot = report.resolve(snapshotName.getAsString());
 		if (!Files.isRegularFile(snapshot.resolve("level.dat")) || Files.exists(snapshot.resolve("session.lock"))) {
 			throw new AssertionError("Expected a closed snapshot for " + id + " at " + snapshot);
 		}

@@ -151,6 +151,7 @@ final class MushroomInvariantMonitor {
 			hungerAtUnexpectedDamage = null;
 		}
 		checkPortal(server, owner, dog, tick);
+		evidence.finishSample();
 	}
 
 	private void checkFollow(MinecraftServer server, ServerPlayer owner, MushroomYorkieEntity dog, long tick) {
