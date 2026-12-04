@@ -10,7 +10,7 @@ const detailContent = document.querySelector("#detail-content");
 const formatter = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
 const clock = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"});
 const views = {
-  jobs:["QA jobs",""], approvals:["Agent-to-human requests",""], overview:["Overview",""], timeline:["Expedition timeline",""], live:["Live gameplay",""], failures:["Failures and rewinds","failure"],
+  jobs:["QA jobs",""], pokes:["Pokes",""], approvals:["Agent-to-human requests",""], overview:["Overview",""], timeline:["Expedition timeline",""], live:["Live gameplay",""], failures:["Failures and rewinds","failure"],
   harness:["Harness history","harness"], control:["Runner control",""], guidance:["Hourly guidance","guidance"],
   lessons:["Lessons learned","lesson"], reviews:["Review queue",""], incidents:["QA work queue",""],
   scenarios:["Scenarios",""], agents:["Agents",""]
@@ -102,6 +102,7 @@ function gallery(items) {
 }
 async function refreshStats() {
   stats=await api("overview");
+  tabs.querySelector('[data-view="pokes"]').hidden = !stats.can_manage;
   document.querySelector("#sync").textContent=stats.last_sync?"History synced "+date(stats.last_sync):"Awaiting first import";
   document.querySelector("#queue-count").textContent=stats.open_questions ? " · "+num(stats.open_questions) : "";
 }
@@ -429,6 +430,84 @@ function publicReference(value) {
   } catch { return null; }
 }
 
+async function pokeImage(file) {
+  if (!file?.size) return undefined;
+  const limit = 2 * 1024 * 1024;
+  let photo = file;
+  if (!["image/png","image/jpeg"].includes(file.type) || file.size > limit) {
+    const bitmap = await createImageBitmap(file).catch(() => null);
+    if (!bitmap) throw new Error("Choose a readable photo or screenshot.");
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 1536 / Math.max(bitmap.width, bitmap.height));
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d", {alpha:false});
+    if (!context) { bitmap.close(); throw new Error("Choose a smaller image."); }
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    photo = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", .84));
+    if (!photo || photo.size > limit) throw new Error("Choose a smaller image.");
+  }
+  const data = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",", 2)[1]);
+    reader.onerror = () => reject(new Error("The attached image could not be read."));
+    reader.readAsDataURL(photo);
+  });
+  return {mime:photo.type,data};
+}
+
+function pokeForm(record) {
+  const result = el("output",{class:"catalog-result","aria-live":"polite"});
+  const save = el("button",{type:"submit"},"Send poke");
+  let attempt;
+  const form = el("form",{class:"catalog-form-fields poke-form",onsubmit:async event=>{
+    event.preventDefault();
+    if (save.disabled) return;
+    const fields = new FormData(event.currentTarget);
+    save.disabled = true;
+    result.textContent = "";
+    try {
+      const text = String(fields.get("text")).trim();
+      if (!text) throw new Error("Describe what happened.");
+      const image = await pokeImage(fields.get("image"));
+      const payload = {text,record:record?.id,image};
+      const signature = JSON.stringify(payload);
+      if (attempt?.signature !== signature) attempt = {signature,id:crypto.randomUUID()};
+      await api("control/poke",{...payload,id:attempt.id});
+      form.replaceChildren(el("p",{role:"status"},"Poke received."),
+        button("View pokes",()=>{if(dialog.open)dialog.close();navigate("pokes")},"secondary"));
+    } catch(error) {
+      result.textContent = error.message;
+      save.disabled = false;
+    }
+  }},
+    record&&el("p",{class:"poke-context"},"Attached record · ",record.display_title || record.title),
+    el("label",{},"What happened?",el("textarea",{name:"text",rows:3,maxlength:4000,required:""})),
+    el("label",{},"Photo or screenshot",el("input",{type:"file",name:"image",accept:"image/*"})),
+    el("div",{class:"actions"},save,result));
+  return el("details",{class:"catalog-form"},el("summary",{},"Poke"),form);
+}
+
+const pokeStatuses = {received:"Received",classified:"Classified",action:"Action taken",measured:"Measured"};
+
+function pokeInbox(items) {
+  return [
+    el("div",{class:"heading-row"},el("h2",{},"Pokes"),button("Refresh",render,"secondary")),
+    pokeForm(),
+    items.length ? el("div",{class:"catalog-list"},items.map(item=>el("article",{class:"permission-card catalog-card poke-card"},
+      el("div",{class:"record-meta"},el("strong",{},pokeStatuses[item.status] || item.status),timeNode(item.updated_at)),
+      el("p",{class:"prose"},item.text),
+      item.kind&&el("p",{},"Kind · ",pretty(item.kind).replaceAll("-"," ")),
+      item.record&&button("Open attached record",()=>openRecord(item.record),"secondary"),
+      item.image&&el("img",{src:"./api/control/poke-image?"+new URLSearchParams({id:item.id}),loading:"lazy",
+                           alt:"Photo attached to the poke"}),
+      item.action&&el("p",{},el("strong",{},"Action "),item.action.text," ",publicReference(item.action.url)),
+      item.measured&&el("p",{},el("strong",{},"Measured "),item.measured.text," ",publicReference(item.measured.url)))))
+      : el("p",{class:"empty"},"No pokes yet.")
+  ];
+}
+
 function catalogForm(title, submit, endpoint, fields, collect) {
   let submitted;
   const result=el("output",{class:"catalog-result","aria-live":"polite"});
@@ -588,6 +667,11 @@ async function render() {
       if (request!==state.request) return;
       const view=state.job?{jobs:[snapshot],focused:true,can_manage:snapshot.can_manage}:snapshot;
       content.replaceChildren(...jobsView(view).filter(Boolean));
+      return;
+    }
+    if (state.view==="pokes"&&!state.q) {
+      const {items}=await api("control/pokes");
+      if (request===state.request) content.replaceChildren(...pokeInbox(items));
       return;
     }
     if (state.view==="approvals"&&!state.q) {
@@ -863,7 +947,7 @@ async function showRecord(key,resetScroll = true) {
         isRun && runOverview(record),
         isRun ? el("details",{class:"run-evidence"},el("summary",{},"Run trace and captures"),
           el("p",{class:"run-id"},record.run_id),trace) : trace,
-        refs,campaign,related,track,review));
+        refs,record.can_manage&&pokeForm(record),campaign,related,track,review));
     if (resetScroll) {
       detailContent.querySelector(".detail-bar button").focus({preventScroll:true});
       dialog.scrollTop=0;
