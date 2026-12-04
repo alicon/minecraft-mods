@@ -146,19 +146,28 @@ $ready = if ([IO.File]::Exists($readyPath)) {{ [IO.File]::ReadAllText($readyPath
 
 
 def fetch_report(job_id, root):
-    with tempfile.TemporaryFile() as payload:
-        remote(f"""
+    command = f"""
 $job = Join-Path $bench 'jobs\\{job_id}'
 & tar.exe -cf - --exclude=session.lock --exclude=fixture-world -C $job .
 exit $LASTEXITCODE
-""", timeout=180, stdout=payload)
-        payload.seek(0)
-        with tarfile.open(fileobj=payload) as archive:
-            for member in archive.getmembers():
-                path = Path(member.name)
-                if path.is_absolute() or '..' in path.parts or '\\' in member.name or not (member.isfile() or member.isdir()):
-                    raise ValueError(f'Invalid Windows report member {member.name}')
-            archive.extractall(root)
+"""
+    # The job is terminal. Reading its report again cannot repeat the trial.
+    for final_attempt in (False, True):
+        with tempfile.TemporaryFile() as payload:
+            try:
+                remote(command, timeout=180, stdout=payload)
+            except (OSError, subprocess.TimeoutExpired):
+                if final_attempt:
+                    raise
+                continue
+            payload.seek(0)
+            with tarfile.open(fileobj=payload) as archive:
+                for member in archive.getmembers():
+                    path = Path(member.name)
+                    if path.is_absolute() or '..' in path.parts or '\\' in member.name or not (member.isfile() or member.isdir()):
+                        raise ValueError(f'Invalid Windows report member {member.name}')
+                archive.extractall(root)
+            return
 
 
 def launch_windows_trial(archive, digest, jar, bridge_digest, revision, root, segment,
