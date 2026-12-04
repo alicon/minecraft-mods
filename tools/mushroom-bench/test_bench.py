@@ -1,3 +1,4 @@
+from argparse import Namespace
 import base64
 from datetime import datetime, timedelta, timezone
 import io
@@ -11,7 +12,7 @@ from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
-from bench import import_trials, mac_reattach_requests
+from bench import import_trials, mac_reattach_requests, run as run_benchmark
 from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
@@ -50,6 +51,51 @@ class AdmissionTests(unittest.TestCase):
             for _, handle in claims:
                 self.addCleanup(handle.close)
             self.assertEqual([slot for slot, _ in claims], [0, 2])
+
+    def test_windows_cohort_checks_memory_again_before_replacing_a_trial(self):
+        with tempfile.TemporaryDirectory() as directory:
+            qa = Path(directory)
+            pool = qa / 'dads-beast'
+            runtime = qa / 'mac-runtime'
+            runtime.mkdir()
+            (runtime / 'mc-agent-mcp-test.jar').write_bytes(b'bridge')
+            slots = {'windows': 1}
+            write_json(pool / 'pool-config.json', {'bench_slots': slots})
+            write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': slots, 'windows': {}})
+            sample = {'available_gib': 9, 'commit_headroom_gib': 20, 'bench_active_slots': [],
+                      'bench_starting_slots': [], 'bench_listening_slots': []}
+            self.probe.return_value = sample
+            revision = 'a' * 40
+            args = Namespace(revision=revision, segments=None, k=2, tick_rate=20, baseline=False,
+                             host='windows', slot_wait=10, resume=[], reattach=[], reattach_mac=[])
+            definitions = {'S0': {'id': 'S0', 'start': {}, 'max_ticks': 200}}
+            roster = [('seed-1', 1, None), ('seed-2', 2, None)]
+            events = []
+
+            def admit(*arguments):
+                if sample['available_gib'] == 7:
+                    with self.assertRaises(TimeoutError):
+                        admit_workers(*arguments)
+                    events.append('launch deferred for memory')
+                    sample['available_gib'] = 9
+                    raise TimeoutError('Waiting for sufficient Windows memory')
+                return admit_workers(*arguments)
+
+            def launch(_archive, _digest, _jar, _bridge, _revision, root, _segment, case, _slot, _rate, _stop):
+                events.append(case[0])
+                if case[0] == 'seed-1':
+                    sample['available_gib'] = 7
+                return {'fixture': case[0], 'outcome': 'pass', 'category': None, 'report': str(root)}
+
+            with patch('bench.git', return_value=revision), \
+                    patch('bench.snapshot', return_value=(qa / 'archive.zip', 'digest')), \
+                    patch('bench.cases', return_value=roster), \
+                    patch('bench.admit_workers', side_effect=admit), \
+                    patch('bench.launch_windows_trial', side_effect=launch):
+                run_benchmark(args, qa, definitions)
+            self.assertEqual(events, ['seed-1', 'launch deferred for memory', 'seed-2'])
+            result = read_json(qa / 'bench' / 'results' / f'{revision}.json')
+            self.assertEqual(result['segments']['S0']['pass'], 2)
 
     def test_windows_blocks_live_ports_and_holds_budget_for_an_unseen_startup(self):
         with tempfile.TemporaryDirectory() as directory:

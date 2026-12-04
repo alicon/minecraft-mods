@@ -271,6 +271,10 @@ def run(args, qa_home, definitions, *, replay_case=None):
                     result = launch_trial(runtime, jar, revision, source, case_root, selected[name],
                                           case, slot, handle, args.tick_rate, stop)
                 finish_case(host, name, case, trial_id, result)
+                if host == 'windows':
+                    # A lease admits one Windows startup. The next trial needs
+                    # a new memory check because the host can change during play.
+                    return
 
     def finish_case(host, name, case, trial_id, result):
         if host == 'windows' and args.host == 'mixed' and not result['ready_receipt']:
@@ -340,6 +344,7 @@ def run(args, qa_home, definitions, *, replay_case=None):
                                 handle = jobs.pop(job)
                                 handle.close()
                                 job.result()
+                                admission_started = datetime.now(timezone.utc)
                         for recovery in tuple(mac_recovery_jobs):
                             if recovery.done():
                                 mac_recovery_jobs.remove(recovery)
