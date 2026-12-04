@@ -16,6 +16,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.client.gui.screens.WinScreen;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
 import net.minecraft.world.Difficulty;
@@ -91,11 +92,13 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		var companionDeath = new AtomicReference<String>();
 		var fallenCompanion = new AtomicReference<UUID>();
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damage, blocked) -> {
-			if (damage > 0 && !blocked && entity instanceof MushroomYorkieEntity dog && dog.getUUID().equals(originalDog.get())) {
+			if (damage > 0 && !blocked && entity instanceof MushroomYorkieEntity dog
+					&& dog.getUUID().equals(originalDog.get()) && dog.level() instanceof ServerLevel level) {
 				var attacker = source.getEntity();
-				System.out.printf("Expedition companion hurt: dog=%s source=%s amount=%.2f health=%.2f dimension=%s pos=%s attacker=%s%n",
-						dog.getUUID(), source.getMsgId(), damage, dog.getHealth(), dog.level().dimension().identifier(), dog.blockPosition(),
-						attacker == null ? "none" : attacker.getType().builtInRegistryHolder().key().identifier());
+				System.out.printf("Expedition companion hurt: dog=%s source=%s amount=%.2f health=%.2f dimension=%s pos=%s attacker=%s tick=%d%n",
+						dog.getUUID(), source.getMsgId(), damage, dog.getHealth(), level.dimension().identifier(), dog.blockPosition(),
+						attacker == null ? "none" : attacker.getType().builtInRegistryHolder().key().identifier(),
+						level.getServer().overworld().getGameTime());
 			}
 		});
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
@@ -229,17 +232,17 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				}
 				if ("end-entry".equals(stage) || "generated-end-entry".equals(stage)
 						|| "end-camp".equals(stage) || "end-camp-route".equals(stage)) {
-					ExpeditionEndEntryClientScenario.run(context, server, ownerId, status,
+					ExpeditionEndEntryClientScenario.run(context, server, ownerId, status, originalDog::set,
 							!"end-entry".equals(stage), "end-camp".equals(stage) || "end-camp-route".equals(stage),
 							"end-camp-route".equals(stage));
 					return;
 				}
 				if ("end-crystal".equals(stage)) {
-					ExpeditionEndCrystalClientScenario.run(context, server, ownerId, status);
+					ExpeditionEndCrystalClientScenario.run(context, server, ownerId, status, originalDog::set);
 					return;
 				}
 				if ("generated-end-crystals".equals(stage)) {
-					ExpeditionEndCrystalClientScenario.runGenerated(context, server, ownerId, status);
+					ExpeditionEndCrystalClientScenario.runGenerated(context, server, ownerId, status, originalDog::set);
 					return;
 				}
 				if ("eye-route".equals(stage) || "stronghold-approach".equals(stage)) {
