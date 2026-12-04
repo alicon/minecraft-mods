@@ -508,3 +508,9 @@ dialog::backdrop { background:#060806c9; }
 .live-game-screen p {color: #d3c1aa; text-align: center; padding: 1rem;}
 .live-game-debug {padding-inline-start: 1.25rem; margin-block: .75rem 0; overflow-wrap: anywhere;}
 .live-frame-status {margin-top: .7rem;}
+
+.tabs [hidden] { display:none; }
+.poke-form { grid-template-columns:minmax(0,1fr); }
+.poke-context { margin:0; }
+.poke-card img { display:block; max-width:min(100%,22rem); border-radius:8px; }
+.poke-card { margin-block:.65rem; }

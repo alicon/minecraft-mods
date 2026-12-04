@@ -280,6 +280,18 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual((self.report / 'playtest.log').read_text().count('Benchmark native'), 1)
         self.assertEqual(classify(self.report, PASS, 1)[0], 'fail-harness')
 
+    def test_player_alert_keeps_the_terminal_bot_classification_and_own_counter(self):
+        event = {'id': 'P4-advice-dropped', 'subject': 'player', 'detail': 'No action started'}
+        self.write(status='failed', controller_log='Error: Scout failed\n')
+        (self.report / 'mushroom-violations.jsonl').write_text(json.dumps(event), encoding='utf-8')
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-bot', 'Error: Scout failed'))
+        self.assertEqual(violation_counts(self.report), {})
+        player = violation_counts(self.report, subject='player')
+        self.assertEqual(player, {'P4-advice-dropped': 1})
+        flags = summarize([{'outcome': 'fail-bot', 'category': 'Scout failed', 'player_violations': player}])
+        self.assertEqual(flags['player_violations_by_id'], player)
+        self.assertEqual(flags['mushroom_violations'], 0)
+
     def test_bot_error_category_uses_last_error_without_dynamics(self):
         self.write(status='failed', controller_log='Error: test 4\nAssertionError [ERR_ASSERTION]: Block  at -42,\t64, 193\n    at bot.js:10\n')
         self.assertEqual(classify(self.report, PASS, 1), ('fail-bot', 'AssertionError [ERR_ASSERTION]: Block at -N, N, N'))

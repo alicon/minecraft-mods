@@ -43,6 +43,31 @@ For a single-host run, `--resume-standing` reclassifies saved native logs
 from the standing backlog when their benchmark conditions match. The
 runner measures any fixtures with missing or unusable receipts.
 
+## Player observations and archived vision scoring
+
+The native expedition monitor records starvation, unarmed combat, outdoor
+night exposure, dropped advice and stationary decision loops in
+`mushroom-violations.jsonl` with `subject: player`. Benchmark receipts keep
+player counts alongside Mushroom counts. A player alert cannot turn a bot
+failure into a mod defect. Controller dispositions record the goal, whether
+its action started, and the condition that blocked it.
+
+The native staged vitals fixture runs through the Java 1.21.11 test client.
+The two controller-side monitor fixtures run in the Node test suite.
+
+```sh
+./gradlew :mushroom-the-yorkie:runClientGameTest -Pclient_game_tests -Pyorkie_player_vitals
+node --test tools/playtest-harness/src/expedition-player-monitor.test.js
+python3 tools/mushroom-bench/observer.py REPORT FRAME --revision EXACT_SHA --at NATIVE_TIMESTAMP
+```
+
+The observer command scores a screenshot already saved by the client. Use the
+capture timestamp to select the matching native observations. Its fresh
+vision context receives an eight-line state card and the taste document.
+Archived scores go to `wtf` as calibration records with frame and prompt
+hashes. Live capture, routing and the 20-good/20-bad calibration are separate
+acceptance checks.
+
 ## Keep reserved slots filled
 
 While traditional Java dispatch is paused, run `standing.py` with a roster
@@ -76,6 +101,13 @@ Use the same plan and state directory to collect outstanding native trials
 after a restart. To drain the backlog, create `stop-standing` in the state
 directory. Remove it before resuming. Use a new state directory for a changed
 roster.
+
+Set `reduce_regression_guards` to `true` at the top of a new standing plan
+to schedule qualified guards less frequently. At 20 TPS on Mac, End entry
+runs each frozen start once per three full rotations of the ordinary
+segments. Both reference cohorts passed 10 of 10 trials. The qualification
+applies to the exact S6 definition and platform. Promotion gates still
+measure the full matched roster and label the guard in the verdict table.
 
 ## Freeze archived starts
 
@@ -211,3 +243,38 @@ without lowering the latest rate below half the first comparable baseline,
 mark the category `architecture-suspect`. The rate comparison uses the same
 host, tick rate, suite and bridge. The gate files the history for #198. A deferred
 filing can be retried with `kb.py sync-architecture` and a GitHub token.
+
+## Check for a plateau
+
+```sh
+python3 tools/mushroom-bench/plateau.py --dry-run
+python3 tools/mushroom-bench/plateau.py --dry-run --started-at 2026-11-24 --at 2026-12-01
+```
+
+The detector compares completed passing gates with matching hosts, fixture
+rosters, bridge, suite, and tick rate. The headline test conditions on each
+segment's eligible trials and uses the product of segment pass rates. Older
+receipts without a roster fingerprint remain visible in the history count.
+The optional start date anchors the first weekly review when replaying history.
+
+Without `--dry-run`, the detector records each completed ten-gate window in
+the knowledge store and puts one pending request in
+`knowledge/convergence-request.json`. The reviewer acknowledges its exact
+request ID after posting the memo and records the evidence link. The next
+weekly deadline is seven days after that acknowledgment.
+
+Run an independent review on an existing request with
+`python3 tools/mushroom-bench/converge.py --source EXACT_MAC_PRODUCTION_SHA`.
+`--check` runs the detector first and uses the current Mac production SHA if
+it finds a pending request. The reviewer receives the taste document, the full
+knowledge brief, exact gate history, grouped failure rates, fix attempts and
+Git churn. Its two fresh read-only Codex sessions first diagnose capabilities,
+then inspect all prior hypotheses and propose experiments. The optional
+`knowledge/convergence-config.json` sets `timeout_seconds` (at least 2700),
+`codex`, `model` and `history_start`.
+
+Review artifacts stay under `knowledge/convergence/<request-id>/`. Add
+`--publish` to file the memo and up to three structural bets. Use repeated
+`--bet NUMBER` options to select proposals on the first publication. A retry
+uses the saved selection and checks GitHub receipts before repeating writes.
+Published experiments appear before failure categories in `kb.py brief`.
