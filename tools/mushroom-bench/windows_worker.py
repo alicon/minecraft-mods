@@ -111,9 +111,9 @@ def inspect(job_id, slot):
 $job = Join-Path $bench 'jobs\\{job_id}'
 $exitPath = Join-Path $job 'exit.json'
 $readyPath = Join-Path $job 'ready.json'
+$task = Get-ScheduledTask -TaskName 'MushroomQA-Bench-{slot}' -ErrorAction SilentlyContinue
 $result = if ([IO.File]::Exists($exitPath)) {{ [IO.File]::ReadAllText($exitPath) }}
 $ready = if ([IO.File]::Exists($readyPath)) {{ [IO.File]::ReadAllText($readyPath) }}
-$task = Get-ScheduledTask -TaskName 'MushroomQA-Bench-{slot}' -ErrorAction SilentlyContinue
 [pscustomobject]@{{result=$result; ready=$ready; task=[string]$task.State;
     submitted=(Test-Path -LiteralPath (Join-Path $job "submitted"))}} | ConvertTo-Json -Compress
 """)
@@ -205,6 +205,7 @@ def collect_windows_trial(root, segment, case, request, stop):
         deadline = time.monotonic() + request['wall_timeout_seconds'] + 180
         start_limit = time.monotonic() + 45
         observed = None
+        inactive_without_receipt = False
         while time.monotonic() < deadline and not stop.is_set():
             try:
                 observed = inspect(job_id, slot)
@@ -221,8 +222,10 @@ def collect_windows_trial(root, segment, case, request, stop):
                 ready = True
             if observed['result']:
                 break
-            if observed['task'] not in ('Running', 'Queued') and time.monotonic() >= start_limit:
+            inactive = observed['task'] not in ('Running', 'Queued') and time.monotonic() >= start_limit
+            if inactive and inactive_without_receipt:
                 raise ValueError('Windows benchmark task stopped without an exit receipt')
+            inactive_without_receipt = inactive
             stop.wait(4)
         if not observed or not observed['result']:
             remote(f"New-Item -ItemType File -Force (Join-Path $bench 'jobs\\{job_id}\\stop') | Out-Null")
