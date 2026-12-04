@@ -96,7 +96,7 @@ if (expeditionBaritoneJar != null || expeditionBaritoneSmoke) {
 		throw new GradleException('Baritone JAR must match the pinned 1.17.0 Fabric release')
 	}
 	dependencies {
-		modRuntimeOnly files(baritoneJar)
+		modGametestRuntimeOnly files(baritoneJar)
 	}
 	// Loom's development remap omits nested mods. Load the exact copy shipped in the pinned release.
 	def baritoneLibraries = layout.buildDirectory.dir('expedition-baritone')
