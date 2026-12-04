@@ -18,7 +18,7 @@ from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, ta
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room, make_room_for_mac_trial
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
-from worker import admit_workers, close_trial, collect_mac_trial, launch_trial, wall_timeout_seconds
+from worker import OBSERVER_HANDOFF, admit_workers, close_trial, collect_mac_trial, launch_trial, wall_timeout_seconds
 
 
 PASS = {
@@ -423,6 +423,45 @@ class FixtureTests(unittest.TestCase):
                 prepare_restore(fixture, report)
 
 class MacWorkerTests(unittest.TestCase):
+    def test_mac_launcher_starts_observer_only_after_native_inboxes_are_ready(self):
+        revision = 'a' * 40
+        owner = '01a23e7c-70c8-79e0-bb49-9ffc8f88685e'
+        with tempfile.TemporaryDirectory() as temp:
+            qa = Path(temp)
+            source, root = qa / 'source', qa / 'trial'
+            controller = source / OBSERVER_HANDOFF
+            controller.parent.mkdir(parents=True)
+            controller.touch()
+            game, observer = Mock(pid=1001), Mock(pid=1002)
+            report = root / 'expedition-survival.test'
+
+            def launch(command, **options):
+                if command[0] != '/bin/sh':
+                    self.assertEqual(command[command.index('--launcher-pid') + 1], '1001')
+                    self.assertTrue((report / 'observer-stop-enabled').is_file())
+                    self.assertNotIn('pass_fds', options)
+                    return observer
+                self.assertEqual(options['env']['MUSHROOM_EXPEDITION_OBSERVER_HANDOFF'], '1')
+                return game
+
+            def wait(timeout):
+                if not report.exists():
+                    report.mkdir()
+                    for name in ('live-view-enabled', 'observer-stop-enabled', 'actions.jsonl'):
+                        (report / name).touch()
+                    (report / 'status').write_text('ready')
+                    raise subprocess.TimeoutExpired('native', timeout)
+                return 0
+
+            game.wait.side_effect = wait
+            segment = {'stage': 'iron', 'max_ticks': 20, 'pass': PASS, 'start': {'origin': 'natural'}}
+            with patch('worker.subprocess.Popen', side_effect=launch), patch('worker.legacy_debug_view'):
+                result = launch_trial(qa / 'mac-runtime', qa / 'bridge.jar', revision, source, root, segment,
+                                      ('seed-1', 1, None), 0, Mock(), 20, Event(), observer_thread=owner)
+            self.assertEqual(result['returncode'], 0)
+            self.assertEqual(read_json(root / 'observer-launch.json')['pid'], 1002)
+            self.assertTrue(read_json(root / 'launch.json')['observer_handoff'])
+
     def test_mac_disk_ceiling_blocks_admission_at_eighty_five_percent(self):
         below = Namespace(f_blocks=100, f_bfree=16, f_bavail=16)
         at_limit = Namespace(f_blocks=100, f_bfree=15, f_bavail=15)

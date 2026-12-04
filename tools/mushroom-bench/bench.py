@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 from threading import Event, Lock
+from uuid import UUID
 
 from fixture_adapters import assisted_comparison
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
@@ -98,7 +99,7 @@ def import_trials(paths, expected, roster, definitions):
         previous = read_json(path)
         if (any(previous.get(key) != expected.get(key) for key in key_fields)
                 or any(previous.get(key, False) != expected.get(key, False)
-                       for key in ('chat_debug', 'hud_debug'))):
+                       for key in ('chat_debug', 'hud_debug', 'observer_handoff'))):
             raise ValueError(f'Prior attempt does not match this revision, runtime and suite: {path}')
         for name, segment in previous['segments'].items():
             by_fixture = {case[0]: case for case in roster.get(name, ())}
@@ -129,6 +130,7 @@ def import_standing_trials(bench, expected, roster, definitions, already):
         try:
             receipt = read_json(path)
             if (not receipt.get('standing_backlog') or not receipt.get('finished_at')
+                    or receipt.get('observer_handoff', False)
                     or receipt.get('run_id') != path.stem
                     or any(receipt.get(key, False) != expected.get(key, False)
                            for key in ('chat_debug', 'hud_debug'))
@@ -237,6 +239,10 @@ def run(args, qa_home, definitions, *, replay_case=None):
     if unknown:
         raise ValueError(f'Unknown segments: {", ".join(sorted(unknown))}')
     hud_debug = getattr(args, 'hud_debug', False)
+    observer_thread = getattr(args, 'observer_thread', None)
+    if observer_thread and (args.host != 'mac' or args.baseline or getattr(args, 'gate_priority', False)
+                            or getattr(args, 'resume_standing', False)):
+        raise ValueError('Observer handoff uses isolated Mac trials outside the promotion gate')
     resume_standing = getattr(args, 'resume_standing', False)
     bench = qa_home / 'bench'
     resource_path = getattr(args, 'resource_roster', None)
@@ -249,6 +255,8 @@ def run(args, qa_home, definitions, *, replay_case=None):
                      or (args.segments and set(args.segments) - set(RESOURCE_STAGES))):
         raise ValueError('Resource rosters use isolated Mac S0/S1 runs at 20 TPS')
     private = bool(resource and resource['cohort'] == 'held-out')
+    if private and observer_thread:
+        raise ValueError('Private benchmarks do not publish observer frames')
     if private and hud_debug:
         raise ValueError('Keep the live HUD off in held-out runs')
     names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
@@ -311,6 +319,7 @@ def run(args, qa_home, definitions, *, replay_case=None):
         'tick_rate': args.tick_rate,
         'chat_debug': False,
         'hud_debug': hud_debug,
+        'observer_handoff': bool(observer_thread),
         'started_at': now(),
         'finished_at': None,
         'launcher_policy': 'rules',
@@ -403,8 +412,9 @@ def run(args, qa_home, definitions, *, replay_case=None):
                                                   revision, case_root, selected[name], case, slot,
                                                   args.tick_rate, stop)
                 else:
+                    observer = {'observer_thread': observer_thread} if observer_thread else {}
                     result = launch_trial(runtime, jar, revision, source, case_root, selected[name],
-                                          case, slot, handle, args.tick_rate, stop)
+                                          case, slot, handle, args.tick_rate, stop, **observer)
                 finish_case(host, name, case, trial_id, case_root, result)
                 if host == 'windows':
                     # A lease admits one Windows startup. The next trial needs
@@ -530,7 +540,7 @@ def run(args, qa_home, definitions, *, replay_case=None):
     canonical = results / f'{revision}.json'
     # The full result stays the revision's default after a segment rerun.
     existing = read_json(canonical) if canonical.exists() else None
-    if not hud_debug and (args.baseline or args.segments is None and args.k == K or not existing):
+    if not hud_debug and not observer_thread and (args.baseline or args.segments is None and args.k == K or not existing):
         write_json(canonical, output)
     if args.baseline:
         write_json(results / f'baseline-{revision}.json', output)
@@ -571,7 +581,7 @@ def cached_gate_results(qa_home, revision, args, definitions, selected):
             continue
         result = read_json(path)
         if (not result.get('finished_at') or any(result.get(key) != value for key, value in identity.items())
-                or result.get('chat_debug', False) or result.get('hud_debug', False)):
+                or any(result.get(condition, False) for condition in ('chat_debug', 'hud_debug', 'observer_handoff'))):
             continue
         accepted = False
         for name in selected:
@@ -797,6 +807,8 @@ def parse_args():
     execute.add_argument('--slot-wait', type=int, default=240, metavar='SECONDS')
     execute.add_argument('--baseline', action='store_true')
     execute.add_argument('--hud-debug', action='store_true')
+    execute.add_argument('--observer-thread', type=UUID,
+                         help='observe eligible disposable Mac trials and route calibrated findings')
     execute.add_argument('--host', choices=('mac', 'windows', 'mixed'), default='mac')
     execute.add_argument('--resume', action='append', default=[], type=Path, metavar='ATTEMPT_JSON')
     execute.add_argument('--resume-standing', action='store_true',

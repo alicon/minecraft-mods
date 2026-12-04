@@ -14,6 +14,7 @@ import re
 import signal
 import tempfile
 from threading import Event
+from uuid import UUID
 
 from bench import DEFAULT_QA_HOME, DEFINITIONS, git
 from fixtures import K, cases, now, read_json, sha256, write_json
@@ -74,6 +75,7 @@ class Backlog:
         self.plan_digest = sha256(plan_path)
         self.definitions = {entry['id']: entry for entry in read_json(DEFINITIONS)}
         plan = read_json(plan_path)
+        self.observer_thread = UUID(plan['mac_observer_thread']) if 'mac_observer_thread' in plan else None
         reduce_guards = plan.get('reduce_regression_guards', False)
         if type(reduce_guards) is not bool:
             raise ValueError('reduce_regression_guards must be true or false')
@@ -106,8 +108,9 @@ class Backlog:
         with tempfile.TemporaryDirectory(prefix='mushroom-bench-', dir='/private/tmp') as scratch:
             source = Path(scratch)
             unpack(archive, digest, source, trial.revision)
+            observer = {'observer_thread': self.observer_thread} if self.observer_thread else {}
             return launch_trial(self.runtime, self.jar, trial.revision, source, root, segment, trial.case,
-                                slot, lease, trial.rate, self.native_stop)
+                                slot, lease, trial.rate, self.native_stop, **observer)
 
     def recover(self, host, trial, run_id):
         root = self.trial_path(trial, run_id)
@@ -131,6 +134,7 @@ class Backlog:
         write_json(self.receipt_path(trial, run_id), {
             'revision': trial.revision, 'run_id': run_id, 'tick_rate': trial.rate,
             'chat_debug': False, 'hud_debug': False,
+            'observer_handoff': host == 'mac' and self.observer_thread is not None,
             'started_at': began, 'finished_at': now(), 'launcher_policy': 'rules',
             'snapshot_sha256': self.archives[trial.revision][1], 'bridge_sha256': self.bridge_digest,
             'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,

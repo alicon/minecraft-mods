@@ -21,6 +21,7 @@ from results import LAUNCH_PASS, classify, read_log, record_native_proof, violat
 
 REPO = Path(__file__).resolve().parents[2]
 DEBUG_VIEW = Path('tools/playtest-harness/src/expedition-debug-view.mjs')
+OBSERVER_HANDOFF = Path('tools/playtest-harness/src/expedition-observer-stop.mjs')
 CLOSE_GRACE_SECONDS = 45
 ACTIVE_NATIVE_STATES = {'ready', 'resuming', 'held', 'victory'}
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
@@ -314,7 +315,35 @@ def legacy_debug_view(runtime, source, root, timeout):
                 viewer.wait()
 
 
-def launch_trial(runtime, jar, revision, source, root, segment, case, slot, handle, tick_rate, stop):
+def attach_observer(qa_home, root, revision, launcher_pid, implementer):
+    reports = list(root.glob('expedition-survival.*'))
+    if len(reports) != 1 or reports[0].is_symlink():
+        return None
+    report = reports[0]
+    if (read_log(report, 'status').strip() != 'ready'
+            or not (report / 'live-view-enabled').is_file()
+            or not (report / 'observer-stop-enabled').is_file()
+            or not (report / 'actions.jsonl').is_file()):
+        return None
+    cli = Path(__file__).with_name('observe_live.py')
+    with (root / 'observer.log').open('a', encoding='utf-8') as log:
+        try:
+            observer = subprocess.Popen(
+                [sys.executable, '-uB', str(cli), str(report), '--revision', revision,
+                 '--qa-home', str(qa_home), '--implementer-thread', str(implementer),
+                 '--launcher-pid', str(launcher_pid)],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+            )
+        except OSError as error:
+            log.write(f'Observer could not launch: {type(error).__name__}\n')
+            return None
+    write_json(root / 'observer-launch.json', {'pid': observer.pid, 'launcher_pid': launcher_pid,
+                                              'revision': revision, 'report': report.name})
+    return observer
+
+
+def launch_trial(runtime, jar, revision, source, root, segment, case, slot, handle, tick_rate, stop, *,
+                 observer_thread=None):
     _, seed, fixture = case
     root.mkdir(parents=True, exist_ok=False)
     criteria = segment['pass']
@@ -329,6 +358,10 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
             probe.bind(('127.0.0.1', 0))
             port = probe.getsockname()[1]
         env = environment(runtime, revision, root, segment, seed, port, restore, tick_rate)
+        armed = bool(observer_thread and env['MUSHROOM_EXPEDITION_LIVE_VIEW'] != '0'
+                     and (source / OBSERVER_HANDOFF).is_file())
+        if armed:
+            env['MUSHROOM_EXPEDITION_OBSERVER_HANDOFF'] = '1'
         # Native stage windows bound game ticks. The wall-clock backstop
         # leaves space for the first Gradle build and client startup.
         wall_timeout = wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=600)
@@ -343,7 +376,9 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
                 'pid': process.pid, 'revision': revision, 'slot': slot, 'port': port, 'seed': seed,
                 'stage': segment['stage'], 'wall_timeout_seconds': wall_timeout,
                 'hud_debug': env.get('MUSHROOM_EXPEDITION_HUD_DEBUG') == '1',
+                'observer_handoff': armed,
             })
+            observer = None
             try:
                 deadline = time.monotonic() + wall_timeout
                 while not stop.is_set() and time.monotonic() < deadline:
@@ -351,7 +386,8 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
                         returncode = process.wait(timeout=1)
                         break
                     except subprocess.TimeoutExpired:
-                        continue
+                        if armed and observer is None:
+                            observer = attach_observer(runtime.parent, root, revision, process.pid, observer_thread)
                 if returncode is None:
                     timed_out = not stop.is_set()
                     reason = 'wall-clock-deadline' if timed_out else 'stop-requested'
@@ -359,6 +395,9 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
             except BaseException:
                 stop_group(process)
                 raise
+            finally:
+                if observer is not None:
+                    observer.poll()
         report = next(root.glob('expedition-survival.*'), root)
         if report == root and returncode:
             detail = (root / 'launcher.log').read_text(encoding='utf-8', errors='replace').strip()
