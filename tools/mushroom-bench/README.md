@@ -3,11 +3,14 @@
 Run on the Mac that hosts the Java pool. Set `bench_slots.mac` in the installed
 pool config and wait for the supervisor to report the reservation in
 `pool-state.json`. The benchmark takes its own slot lock under the same
-pool lock. Windows can supply checkpoints and has a capacity setting.
-The Java launcher for benchmark trials currently runs on Mac.
+pool lock. Configure Windows reservations under the same lock. The
+Mac dispatches disposable Windows clients through the existing QA SSH
+account and scheduled-task runner. Each Windows result must identify
+the acknowledged fixture, source revision and companion before it can
+be included in a mixed-host baseline.
 
 ```sh
-python3 tools/mushroom-bench/bench.py run --revision GIT_SHA --baseline
+python3 tools/mushroom-bench/bench.py run --revision GIT_SHA --baseline --host mixed
 python3 tools/mushroom-bench/bench.py run --revision GIT_SHA --segments S6-end-entry
 python3 tools/mushroom-bench/bench.py report baseline-GIT_SHA /path/to/repeat.json
 python3 -m unittest discover -s tools/mushroom-bench

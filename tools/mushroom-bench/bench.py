@@ -14,11 +14,12 @@ import signal
 import subprocess
 import sys
 import tempfile
-from threading import Event
+from threading import Event, Lock
 
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
-from results import compare, headline, summarize
+from results import classify, compare, headline, summarize
 from worker import REPO, admit_workers, launch_trial, snapshot, unpack
+from windows_worker import launch_windows_trial
 
 
 DEFAULT_QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
@@ -27,6 +28,51 @@ DEFINITIONS = Path(__file__).resolve().with_name('segments.json')
 
 def git(*args):
     return subprocess.check_output(['git', *args], cwd=REPO, text=True).strip()
+
+
+def import_trials(paths, expected, roster, definitions):
+    """Resume only settled cases with the same source, bridge, rate and fixture."""
+    collected = {}
+    key_fields = ('revision', 'tick_rate', 'bridge_sha256', 'suite_sha256', 'snapshot_sha256')
+    for path in paths:
+        previous = read_json(path)
+        if any(previous.get(key) != expected.get(key) for key in key_fields):
+            raise ValueError(f'Prior attempt does not match this revision, runtime and suite: {path}')
+        for name, segment in previous['segments'].items():
+            by_fixture = {case[0]: case for case in roster.get(name, ())}
+            for trial in segment['runs']:
+                match = by_fixture.get(trial['fixture'])
+                if match is None:
+                    continue
+                fixture_id, seed, fixture = match
+                if trial.get('returncode') is None and trial['outcome'] != 'timeout':
+                    # A canceled or interrupted process produced no final outcome.
+                    continue
+                if trial.get('host') == 'windows':
+                    receipt_path = trial.get('ready_receipt')
+                    if not receipt_path:
+                        continue
+                    receipt = read_json(Path(receipt_path))
+                    if (receipt.get('status') != 'ready' or receipt.get('seed') != str(seed)
+                            or receipt.get('fixture') != fixture_id or receipt.get('revision') != expected['revision']
+                            or receipt.get('stage') != definitions[name]['stage']
+                            or receipt.get('fixture_sha256') != trial.get('fixture_sha256')):
+                        raise ValueError(f'Invalid Windows readiness receipt: {receipt_path}')
+                digest = read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None
+                if trial['seed'] != seed or trial.get('fixture_sha256') != digest:
+                    raise ValueError(f'Prior attempt has a different start for {name}/{fixture_id}')
+                report = Path(trial['report'])
+                if not report.is_dir():
+                    raise ValueError(f'Prior attempt is missing its report: {report}')
+                outcome, category = classify(report, definitions[name]['pass'], trial['returncode'],
+                                             trial['outcome'] == 'timeout' and trial['returncode'] is None)
+                key = name, fixture_id
+                item = {**trial, 'outcome': outcome, 'category': category, 'host': trial.get('host', 'mac'),
+                        'imported_from': str(path), 'reclassified': True}
+                if key in collected and collected[key]['report'] != trial['report']:
+                    raise ValueError(f'Both prior attempts counted {name}/{fixture_id}')
+                collected[key] = item
+    return collected
 
 
 def run(args, qa_home, definitions):
@@ -72,17 +118,22 @@ def run(args, qa_home, definitions):
         'launcher_policy': 'rules',
         'snapshot_sha256': digest,
         'bridge_sha256': sha256(jar),
+        'hosts': ['mac', 'windows'] if args.host == 'mixed' else [args.host],
         'suite_sha256': hashlib.sha256(DEFINITIONS.read_bytes()).hexdigest(),
         'git_status_short': status.splitlines(),
     }
-    tasks = Queue()
+    collected = import_trials(args.resume, output, roster, definitions)
+    pending = []
+    pending_lock = Lock()
     completed = Queue()
+    omitted = []
     # Sample short stages and exercise every active restore route early.
     names = sorted(roster, key=lambda name: selected[name]['max_ticks'])
     for wave in zip_longest(*(roster[name] for name in names)):
         for name, case in zip(names, wave):
-            if case is not None:
-                tasks.put((name, case))
+            if case is not None and (name, case[0]) not in collected:
+                requires_mac = args.host == 'mixed' and name == 'S6-end-entry'
+                pending.append((name, case, run_id, requires_mac))
 
     def checkpoint(finished=False):
         if finished:
@@ -94,28 +145,42 @@ def run(args, qa_home, definitions):
         }
         output['headline'] = {'product_of_pass_rates': (
             headline(output['segments'].values()) if finished and len(selected) == len(definitions) else None)}
+        if omitted:
+            output['unmeasured_starts'] = omitted
         write_json(attempt, output)
 
     stop = Event()
 
-    def work(slot, handle):
+    def work(host, slot, handle):
         with tempfile.TemporaryDirectory(prefix='mushroom-bench-', dir='/private/tmp') as scratch:
             source = Path(scratch)
-            unpack(archive, digest, source, revision)
+            if host == 'mac' or args.tick_rate != 20:
+                unpack(archive, digest, source, revision)
             if args.tick_rate != 20:
                 client_source = source / 'mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest'
                 if not any('MUSHROOM_EXPEDITION_TICK_RATE' in path.read_text(encoding='utf-8')
                            for path in client_source.rglob('*.java')):
                     raise ValueError('The pinned launcher has no native tick-rate support')
             while not stop.is_set():
-                try:
-                    name, case = tasks.get_nowait()
-                except Empty:
-                    break
-                case_root = bench / 'runs' / revision / name / case[0] / run_id
-                result = launch_trial(runtime, jar, revision, source, case_root, selected[name],
-                                      case, slot, handle, args.tick_rate, stop)
-                completed.put((name, result))
+                with pending_lock:
+                    index = next((i for i, item in enumerate(pending) if host == 'mac' or not item[3]), None)
+                    if index is None:
+                        return
+                    name, case, trial_id, _ = pending.pop(index)
+                case_root = bench / 'runs' / revision / name / case[0] / trial_id
+                if host == 'windows':
+                    result = launch_windows_trial(archive, digest, jar, output['bridge_sha256'],
+                                                  revision, case_root, selected[name], case, slot,
+                                                  args.tick_rate, stop)
+                else:
+                    result = launch_trial(runtime, jar, revision, source, case_root, selected[name],
+                                          case, slot, handle, args.tick_rate, stop)
+                if host == 'windows' and args.host == 'mixed' and not result['ready_receipt']:
+                    with pending_lock:
+                        pending.insert(0, (name, case, trial_id + '-mac-recovery', True))
+                    completed.put((name, {**result, 'unmeasured': True}))
+                else:
+                    completed.put((name, result))
 
     def drain():
         while True:
@@ -123,39 +188,59 @@ def run(args, qa_home, definitions):
                 name, item = completed.get_nowait()
             except Empty:
                 break
-            collected[(name, item['fixture'])] = item
+            if item.get('unmeasured'):
+                omitted.append(item)
+            else:
+                collected[(name, item['fixture'])] = item
             print(f'{name} {item["fixture"]} {item["outcome"]} {item["report"]}', flush=True)
             checkpoint()
 
-    collected = {}
     checkpoint()
     print(f'Attempt {attempt}', flush=True)
-    planned = tasks.qsize()
-    if planned:
-        claims = admit_workers(pool, planned, args.slot_wait)
+    planned = sum(map(len, roster.values()))
+    if len(collected) < planned:
         prior = signal.signal(signal.SIGTERM, lambda *_: stop.set())
+        jobs = {}
+        admission_started = datetime.now(timezone.utc)
         try:
-            with ThreadPoolExecutor(max_workers=len(claims)) as executor:
-                jobs = [executor.submit(work, slot, handle) for slot, handle in claims]
+            with ThreadPoolExecutor() as executor:
                 try:
-                    while not all(job.done() for job in jobs):
+                    while len(collected) < planned and not stop.is_set():
                         drain()
-                        stop.wait(1)
-                        if stop.is_set():
+                        for job in tuple(jobs):
+                            if job.done():
+                                handle = jobs.pop(job)
+                                handle.close()
+                                job.result()
+                        if len(collected) == planned:
                             break
+                        for host in output['hosts']:
+                            with pending_lock:
+                                waiting = sum(host == 'mac' or not item[3] for item in pending)
+                            if not waiting:
+                                continue
+                            try:
+                                claims = admit_workers(pool, waiting, 0, host)
+                            except TimeoutError:
+                                continue
+                            for slot, handle in claims:
+                                jobs[executor.submit(work, host, slot, handle)] = handle
+                                admission_started = datetime.now(timezone.utc)
+                        if not jobs and (datetime.now(timezone.utc) - admission_started).total_seconds() > args.slot_wait:
+                            raise TimeoutError('No reserved benchmark slot could admit the outstanding trials')
+                        stop.wait(2)
                 except BaseException:
                     stop.set()
                     raise
                 finally:
-                    for job in jobs:
+                    for job, handle in jobs.items():
                         try:
                             job.result()
                         finally:
-                            drain()
+                            handle.close()
         finally:
             signal.signal(signal.SIGTERM, prior)
-            for _, handle in claims:
-                handle.close()
+            drain()
     if stop.is_set() or len(collected) != planned:
         raise RuntimeError(f'Benchmark interrupted, partial results are in {attempt}')
     checkpoint(finished=True)
@@ -191,6 +276,8 @@ def parse_args():
                          metavar='TPS')
     execute.add_argument('--slot-wait', type=int, default=240, metavar='SECONDS')
     execute.add_argument('--baseline', action='store_true')
+    execute.add_argument('--host', choices=('mac', 'windows', 'mixed'), default='mac')
+    execute.add_argument('--resume', action='append', default=[], type=Path, metavar='ATTEMPT_JSON')
     report = cmds.add_parser('report')
     report.add_argument('before')
     report.add_argument('after')

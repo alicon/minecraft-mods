@@ -2,6 +2,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from bench import import_trials
 from fixtures import prepare_restore, read_json, sha256, tar_digest, write_json
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, wilson95
 
@@ -113,3 +114,29 @@ class FixtureTests(unittest.TestCase):
             (world / 'level.dat').write_bytes(b'edited')
             with self.assertRaisesRegex(ValueError, 'digest'):
                 prepare_restore(fixture, report)
+
+class AttemptImportTests(unittest.TestCase):
+    def test_reclassifies_terminal_results_and_drops_cancelled_or_unready_trials(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            report = root / 'report'
+            report.mkdir()
+            (report / 'status').write_text('failed', encoding='utf-8')
+            (report / 'controller.log').write_text('AssertionError [ERR_ASSERTION]: stuck at 123\n',
+                                                    encoding='utf-8')
+            identity = {'revision': 'a' * 40, 'tick_rate': 20, 'bridge_sha256': 'jar',
+                        'snapshot_sha256': 'archive', 'suite_sha256': 'suite'}
+            runs = [
+                {'fixture': 'seed-1', 'seed': 1, 'outcome': 'fail-harness', 'returncode': 1,
+                 'category': 'old', 'fixture_sha256': None, 'report': str(report)},
+                {'fixture': 'seed-2', 'seed': 2, 'outcome': 'fail-harness', 'returncode': None},
+                {'fixture': 'seed-3', 'seed': 3, 'outcome': 'fail-harness', 'returncode': 1, 'host': 'windows'},
+            ]
+            input_path = root / 'prior.json'
+            write_json(input_path, {**identity, 'segments': {'S0': {'runs': runs}}})
+            roster = {'S0': [(f'seed-{seed}', seed, None) for seed in range(1, 4)]}
+            results = import_trials([input_path], identity, roster, {'S0': {'pass': PASS}})
+            self.assertEqual(list(results), [('S0', 'seed-1')])
+            self.assertEqual(results['S0', 'seed-1']['outcome'], 'fail-bot')
+            self.assertEqual(results['S0', 'seed-1']['category'], 'AssertionError [ERR_ASSERTION]: stuck at N')
+            self.assertTrue(results['S0', 'seed-1']['reclassified'])

@@ -19,7 +19,7 @@ from results import classify, record_native_proof
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
-from pool_supervisor import benchmark_slots, mac_available_memory_gib  # noqa: E402
+from pool_supervisor import benchmark_slots, mac_available_memory_gib, ssh_base_cmd  # noqa: E402
 
 
 @contextmanager
@@ -37,20 +37,20 @@ def pool_lock(pool, timeout=60):
         yield
 
 
-def admit_workers(pool, wanted, timeout):
+def admit_workers(pool, wanted, timeout, host='mac'):
     deadline = time.monotonic() + timeout
     while True:
         with pool_lock(pool, max(0, min(timeout, deadline - time.monotonic()))):
             config = read_json(pool / 'pool-config.json')
-            reserved = benchmark_slots(config, 'mac')
+            reserved = benchmark_slots(config, host)
             if not reserved:
-                raise ValueError('The pool has no configured Mac benchmark slots')
+                raise ValueError(f'The pool has no configured {host} benchmark slots')
             state = read_json(pool / 'pool-state.json')
             observed = datetime.fromisoformat(state['at_utc'])
             fresh = (datetime.now(timezone.utc) - observed).total_seconds() <= 180
-            acknowledged = fresh and state.get('bench_slots', {}).get('mac') == reserved
+            acknowledged = fresh and state.get('bench_slots', {}).get(host) == reserved
             memory_slots = 0
-            if acknowledged:
+            if acknowledged and host == 'mac':
                 available, pressure = mac_available_memory_gib()
                 headroom = available - float(config.get('mac_min_avail_gib', 5.5))
                 booting = state['mac'].get('starting_count', 0)
@@ -59,20 +59,40 @@ def admit_workers(pool, wanted, timeout):
                 target = config.get('mac_target_active')
                 if target is not None:
                     memory_slots = min(memory_slots, int(target) - state['mac']['active_count'] - booting)
+            if acknowledged and host == 'windows':
+                current = state['windows']
+                free = current.get('free_gib', 0) - float(config.get('windows_min_free_gib', 6.5))
+                commit = current.get('commit_headroom_gib', 0) - float(config.get('windows_min_commit_headroom_gib', 3.2))
+                # The fleet target is reduced by the reserved slots. Leave its
+                # current ordinary launches time to settle before admitting.
+                ordinary = current.get('active_count', 0) + current.get('starting_count', 0)
+                fleet_target = int(config.get('windows_target_active', 7))
+                memory_slots = max(0, min(int(min(free, commit) // 2.2), fleet_target - ordinary))
             claimed = []
+            occupied = 0
             for slot in range(reserved):
-                if len(claimed) >= min(wanted, memory_slots):
+                if host == 'mac' and len(claimed) >= min(wanted, memory_slots):
                     break
-                handle = (pool / f'bench-mac-{slot}.lock').open('a')
+                handle = (pool / f'bench-{host}-{slot}.lock').open('a')
                 try:
                     fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     claimed.append((slot, handle))
                 except BlockingIOError:
+                    occupied += 1
                     handle.close()
+            if host == 'windows':
+                # A Windows lease can still be transferring or building when
+                # its JVM's footprint is absent from the last fleet sample.
+                known_active = current.get('bench_active_count', 0) if acknowledged else 0
+                unsampled = max(0, occupied - known_active)
+                budget = min(wanted, max(0, memory_slots - unsampled))
+                for _, handle in claimed[budget:]:
+                    handle.close()
+                claimed = claimed[:budget]
             if claimed:
                 return claimed
         if time.monotonic() >= deadline:
-            raise TimeoutError('No reserved Mac benchmark slot became available with sufficient memory')
+            raise TimeoutError(f'No reserved {host} benchmark slot became available with sufficient memory')
         time.sleep(min(2.0, max(0, deadline - time.monotonic())))
 
 
@@ -210,6 +230,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         'fixture': fixture_id,
         'seed': seed,
         'origin': segment['start']['origin'],
+        'host': 'mac',
         'outcome': outcome,
         'category': category,
         'report': str(report),
