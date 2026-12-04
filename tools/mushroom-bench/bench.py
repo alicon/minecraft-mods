@@ -18,7 +18,7 @@ import tempfile
 from threading import Event, Lock
 
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
-from results import WALL_TIMEOUT, classify, compare, headline, summarize
+from results import WALL_TIMEOUT, classify, compare, headline, summarize, violation_counts
 from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, snapshot, unpack
 from windows_worker import collect_windows_trial, launch_windows_trial
 
@@ -73,7 +73,8 @@ def import_trials(paths, expected, roster, definitions):
                 outcome, category = classify(report, definitions[name]['pass'], trial['returncode'], timed_out)
                 key = name, fixture_id
                 item = {**trial, 'outcome': outcome, 'category': category, 'host': trial.get('host', 'mac'),
-                        'timed_out': timed_out, 'imported_from': str(path), 'reclassified': True}
+                        'mushroom_violations': violation_counts(report), 'timed_out': timed_out,
+                        'imported_from': str(path), 'reclassified': True}
                 if key in collected and collected[key]['report'] != trial['report']:
                     raise ValueError(f'Both prior attempts counted {name}/{fixture_id}')
                 collected[key] = item

@@ -1,3 +1,4 @@
+import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
@@ -619,8 +620,10 @@ try {
       const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 128 });
       const beyondTracking = archive && Math.hypot(start.position.x - archive.shelter[0],
         start.position.z - archive.shelter[2]) > 48;
-      assert.ok(beyondTracking || dogs?.entities.some(dog => dog.uuid === companion && dog.health > 0),
-        'The original End companion is missing');
+      if (!beyondTracking && !dogs?.entities.some(dog => dog.uuid === companion && dog.health > 0)) {
+        throw await companionPrerequisiteError(companion,
+          'Could not verify the original End companion within bridge tracking range', ['M1-exists', 'M2-identity', 'M4-dimension']);
+      }
       await reportStatus('ready');
     } else {
       if (archive) assert.ok(blockPosition(archive.camp) && blockPosition(archive.shelter), 'The original End camp is missing');

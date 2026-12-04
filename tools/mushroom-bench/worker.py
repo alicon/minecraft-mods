@@ -15,7 +15,7 @@ import time
 import zipfile
 
 from fixtures import prepare_restore, read_json, sha256, write_json
-from results import LAUNCH_PASS, classify, read_log, record_native_proof
+from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -246,6 +246,7 @@ def mac_trial_result(report, segment, case, returncode, timed_out):
         'seed': seed,
         'origin': segment['start']['origin'],
         'host': 'mac',
+        'mushroom_violations': violation_counts(report),
         'outcome': outcome,
         'category': category,
         'report': str(report),
