@@ -1,7 +1,9 @@
+import io
 import json
 from pathlib import Path
 import socket
 import subprocess
+import tarfile
 import tempfile
 from threading import Event
 import unittest
@@ -10,7 +12,7 @@ from unittest.mock import Mock, patch
 from bench import import_trials, mac_reattach_requests
 from fixtures import prepare_restore, read_json, sha256, tar_digest, write_json
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, wilson95
-from windows_worker import collect_windows_trial, read_native_receipt, remote
+from windows_worker import collect_windows_trial, fetch_report, read_native_receipt, remote
 from worker import collect_mac_trial, launch_trial, wall_timeout_seconds
 
 
@@ -219,6 +221,28 @@ class WindowsTransportTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, 'Connection reset by peer'):
                 remote('Start-ScheduledTask -TaskName trial')
         run.assert_called_once()
+
+    def test_retries_a_disconnected_terminal_report_with_a_fresh_payload(self):
+        status = b'finished\n'
+        received = []
+
+        def transfer(script, timeout, stdout):
+            received.append(script)
+            self.assertEqual(stdout.tell(), 0)
+            if len(received) == 1:
+                stdout.write(b'partial archive')
+                raise OSError('Connection reset by peer')
+            with tarfile.open(fileobj=stdout, mode='w') as archive:
+                member = tarfile.TarInfo('status')
+                member.size = len(status)
+                archive.addfile(member, io.BytesIO(status))
+
+        with tempfile.TemporaryDirectory() as temp, patch('windows_worker.remote', side_effect=transfer):
+            root = Path(temp)
+            fetch_report('a' * 24, root)
+            self.assertEqual((root / 'status').read_bytes(), status)
+        self.assertEqual(len(received), 2)
+        self.assertEqual(received[0], received[1])
 
 
 class AttemptImportTests(unittest.TestCase):
