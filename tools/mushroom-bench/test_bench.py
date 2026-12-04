@@ -11,10 +11,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from bench import import_trials, mac_reattach_requests
-from fixtures import freeze_segment, prepare_restore, read_json, sha256, tar_digest, write_json
-from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, wilson95
+from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
+from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
-from worker import collect_mac_trial, launch_trial, wall_timeout_seconds
+from worker import admit_workers, collect_mac_trial, launch_trial, wall_timeout_seconds
 
 
 PASS = {
@@ -22,6 +22,62 @@ PASS = {
     'native_markers': ['Native milestone'],
     'log_markers': ['Benchmark native | Native milestone'],
 }
+
+
+class AdmissionTests(unittest.TestCase):
+    def test_windows_uses_available_memory_without_bypassing_commit_reserve(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            sample = {'free_gib': 7, 'available_gib': 11.5, 'commit_headroom_gib': 20}
+
+            def claim_count():
+                write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': {'windows': 4},
+                                                     'windows': sample})
+                claims = admit_workers(pool, 4, 0, 'windows')
+                for _, handle in claims:
+                    handle.close()
+                return len(claims)
+
+            self.assertEqual(claim_count(), 2)
+            sample['commit_headroom_gib'] = 4
+            with self.assertRaises(TimeoutError):
+                claim_count()
+            sample['commit_headroom_gib'] = 20
+            sample.pop('available_gib')
+            with self.assertRaises(TimeoutError):
+                claim_count()
+
+    def test_windows_reserves_remote_tasks_even_without_local_leases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            sample = {'available_gib': 11.5, 'commit_headroom_gib': 20,
+                      'bench_active_count': 2, 'bench_active_slots': [0, 2],
+                      'bench_starting_count': 1, 'bench_starting_slots': [1]}
+            write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': {'windows': 4},
+                                                 'windows': sample})
+            claims = admit_workers(pool, 4, 0, 'windows')
+            self.addCleanup(claims[0][1].close)
+            self.assertEqual([slot for slot, _ in claims], [3])
+
+    def test_windows_accounts_for_work_between_polls_and_remote_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            sample = {'available_gib': 11.5, 'commit_headroom_gib': 20,
+                      'bench_active_count': 1, 'bench_active_slots': [0],
+                      'bench_starting_count': 0, 'bench_starting_slots': []}
+            state = {'at_utc': now(), 'bench_slots': {'windows': 4}, 'windows': sample}
+            write_json(pool / 'pool-state.json', state)
+            claims = admit_workers(pool, 1, 0, 'windows')
+            self.addCleanup(claims[0][1].close)
+            self.assertEqual(claims[0][0], 1)
+            sample['bench_starting_count'] = 1
+            sample['bench_starting_slots'] = [2]
+            write_json(pool / 'pool-state.json', state)
+            with self.assertRaises(TimeoutError):
+                admit_workers(pool, 1, 0, 'windows')
 
 
 class ClassifierTests(unittest.TestCase):
@@ -33,6 +89,16 @@ class ClassifierTests(unittest.TestCase):
     def write(self, **files):
         for name, data in files.items():
             (self.report / name.replace('_', '.')).write_text(data, encoding='utf-8')
+
+    def test_pass_keeps_pass_and_counts_passive_violations(self):
+        event_path = self.report / 'mushroom-violations.jsonl'
+        event_path.write_text('{"id":"M3-follow","detail":"Observed at 43 blocks"}\n', encoding='utf-8')
+        self.write(status='finished', playtest_log='Benchmark native | Native milestone\n')
+        self.assertEqual(classify(self.report, PASS, 0), ('pass', None))
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-mushroom', 'M3-follow: Observed at N blocks'))
+        run = {'outcome': 'pass', 'category': None, 'mushroom_violations': violation_counts(self.report)}
+        self.assertEqual(summarize([run])['mushroom_violations'], 1)
+        self.assertEqual(summarize([run])['mushroom_violations_by_id'], {'M3-follow': 1})
 
     def test_success_requires_native_proof_and_clean_exit(self):
         self.write(status='finished', playtest_log='[time] Verification | The native game test passed.\n')

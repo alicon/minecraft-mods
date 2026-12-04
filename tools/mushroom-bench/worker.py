@@ -15,12 +15,12 @@ import time
 import zipfile
 
 from fixtures import prepare_restore, read_json, sha256, write_json
-from results import LAUNCH_PASS, classify, read_log, record_native_proof
+from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts
 
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
-from pool_supervisor import benchmark_slots, mac_available_memory_gib, ssh_base_cmd  # noqa: E402
+from pool_supervisor import benchmark_slots, mac_available_memory_gib, ssh_base_cmd, windows_available_gib  # noqa: E402
 
 
 @contextmanager
@@ -51,6 +51,8 @@ def admit_workers(pool, wanted, timeout, host='mac'):
             fresh = (datetime.now(timezone.utc) - observed).total_seconds() <= 180
             acknowledged = fresh and state.get('bench_slots', {}).get(host) == reserved
             memory_slots = 0
+            remote_slots = set()
+            remote_starting = set()
             if acknowledged and host == 'mac':
                 available, pressure = mac_available_memory_gib()
                 headroom = available - float(config.get('mac_min_avail_gib', 5.5))
@@ -62,16 +64,20 @@ def admit_workers(pool, wanted, timeout, host='mac'):
                     memory_slots = min(memory_slots, int(target) - state['mac']['active_count'] - booting)
             if acknowledged and host == 'windows':
                 current = state['windows']
-                free = current.get('free_gib', 0) - float(config.get('windows_min_free_gib', 6.5))
+                available = windows_available_gib(current) - float(config.get('windows_min_free_gib', 6.5))
                 commit = current.get('commit_headroom_gib', 0) - float(config.get('windows_min_commit_headroom_gib', 3.2))
                 # The fleet target is reduced by the reserved slots. Leave its
                 # current ordinary launches time to settle before admitting.
                 ordinary = current.get('active_count', 0) + current.get('starting_count', 0)
                 fleet_target = int(config.get('windows_target_active', 7))
-                memory_slots = max(0, min(int(min(free, commit) // 2.2), fleet_target - ordinary))
+                memory_slots = max(0, min(int(min(available, commit) // 2.2), fleet_target - ordinary))
+                remote_starting = set(current.get('bench_starting_slots', []))
+                remote_slots = set(current.get('bench_active_slots', [])) | remote_starting
             claimed = []
             occupied = 0
             for slot in range(reserved):
+                if slot in remote_slots:
+                    continue
                 if host == 'mac' and len(claimed) >= min(wanted, memory_slots):
                     break
                 handle = (pool / f'bench-{host}-{slot}.lock').open('a')
@@ -84,8 +90,11 @@ def admit_workers(pool, wanted, timeout, host='mac'):
             if host == 'windows':
                 # A Windows lease can still be transferring or building when
                 # its JVM's footprint is absent from the last fleet sample.
-                known_active = current.get('bench_active_count', 0) if acknowledged else 0
-                unsampled = max(0, occupied - known_active)
+                if acknowledged and 'bench_active_slots' in current:
+                    unsampled = occupied + len(remote_starting)
+                else:
+                    known_active = current.get('bench_active_count', 0) if acknowledged else 0
+                    unsampled = max(0, occupied - known_active)
                 budget = min(wanted, max(0, memory_slots - unsampled))
                 for _, handle in claimed[budget:]:
                     handle.close()
@@ -248,6 +257,7 @@ def mac_trial_result(report, segment, case, returncode, timed_out):
         'seed': seed,
         'origin': segment['start']['origin'],
         'host': 'mac',
+        'mushroom_violations': violation_counts(report),
         'outcome': outcome,
         'category': category,
         'report': str(report),

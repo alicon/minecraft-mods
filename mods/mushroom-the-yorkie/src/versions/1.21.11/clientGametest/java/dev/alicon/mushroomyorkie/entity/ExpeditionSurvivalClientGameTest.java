@@ -163,6 +163,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				});
 			}
 			var server = world.getServer();
+			MushroomInvariantMonitor.install(server, ownerId, originalDog::get, status.getParent());
 			server.runOnServer(minecraft -> {
 				var owner = minecraft.getPlayerList().getPlayer(ownerId);
 				if (owner == null || owner.isCreative() || owner.isSpectator() || (recovery == null && !owner.getInventory().isEmpty())

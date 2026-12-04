@@ -13,7 +13,7 @@ import tempfile
 import time
 
 from fixtures import prepare_restore, read_json, sha256, write_json
-from results import classify, record_native_proof
+from results import classify, record_native_proof, violation_counts
 from worker import ssh_base_cmd, wall_timeout_seconds
 from windows_ssh import powershell_stdin
 
@@ -397,6 +397,7 @@ def trial_result(root, report, segment, case, fixture_digest, returncode, timed_
     outcome, category = classify(report, segment['pass'], returncode, timed_out)
     return {
         'fixture': case[0], 'seed': case[1], 'origin': segment['start']['origin'], 'host': 'windows',
+        'mushroom_violations': violation_counts(report),
         'outcome': outcome, 'category': category, 'report': str(report), 'returncode': returncode,
         'timed_out': timed_out,
         'fixture_sha256': fixture_digest, 'ready_receipt': str(root / 'windows-ready.json') if ready else None,

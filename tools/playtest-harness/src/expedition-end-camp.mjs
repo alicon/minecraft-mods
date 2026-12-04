@@ -1,3 +1,4 @@
+import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { markExpeditionCamp, useEmptyHandOnCompanion } from './expedition-gear.mjs';
@@ -74,7 +75,9 @@ export async function shelterAtEndArrival(action, uuid, report) {
     }
     await useEmptyHandOnCompanion(action, uuid);
     const stopped = await observeDog();
-    assert.deepEqual(stopped && tile(stopped.pos), tile(dog.pos), 'Mushroom moved from the camp footing');
+    if (!stopped || String(tile(stopped.pos)) !== String(tile(dog.pos))) {
+      throw await companionPrerequisiteError(uuid, 'Mushroom moved from the camp footing', ['M1-exists', 'M5-stuck', 'M7-stay']);
+    }
     const pos = (await action('observe')).position;
     if (String(tile([pos.x, pos.y, pos.z])) !== String(plan.entrance)) {
       const reached = await action('go_to', { pos: plan.entrance, stopDistance: 0.3, maxTicks: 36 });
@@ -91,7 +94,9 @@ export async function shelterAtEndArrival(action, uuid, report) {
     }
     const mat = await markExpeditionCamp(action, plan.mat);
     const parked = await observeDog();
-    assert.ok(parked && close(parked.pos, stopped.pos) < 0.75, 'Mushroom left the covered End camp');
+    if (!parked || !(close(parked.pos, stopped.pos) < 0.75)) {
+      throw await companionPrerequisiteError(uuid, 'Mushroom left the covered End camp', ['M1-exists', 'M5-stuck', 'M7-stay']);
+    }
     const shelter = tile(parked.pos);
     if (String(shelter) !== String(tile(stopped.pos))) {
       // An entity can slide across a tile boundary while remaining next to
