@@ -23,7 +23,8 @@ from uuid import UUID
 
 from fixture_adapters import assisted_comparison
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
-from gate import compare_gate, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
+from gate import compare_gate, gate_conditions, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
+from heldout import configured_holdout
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room
 from regression_guards import regression_guards
 from resource_starts import STAGES as RESOURCE_STAGES, configured_cases, read_roster, score_report
@@ -98,6 +99,7 @@ def import_trials(paths, expected, roster, definitions):
     for path in paths:
         previous = read_json(path)
         if (any(previous.get(key) != expected.get(key) for key in key_fields)
+                or previous.get('live_view', True) != expected.get('live_view', True)
                 or any(previous.get(key, False) != expected.get(key, False)
                        for key in ('chat_debug', 'hud_debug', 'observer_handoff'))):
             raise ValueError(f'Prior attempt does not match this revision, runtime and suite: {path}')
@@ -232,7 +234,7 @@ def mac_reattach_requests(paths, bench, output, roster, definitions, collected, 
     return requests
 
 
-def run(args, qa_home, definitions, *, replay_case=None):
+def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if args.slot_wait <= 0:
         raise ValueError('--slot-wait must be positive')
     unknown = (set(args.segments) if args.segments else set()) - definitions.keys()
@@ -250,20 +252,25 @@ def run(args, qa_home, definitions, *, replay_case=None):
     if resource_selection and resource_path is None:
         raise ValueError('--resource-case requires --resource-roster')
     resource = read_roster(resource_path, definitions, resource_selection) if resource_path else None
+    if held_out and (resource or replay_case or args.baseline or args.host == 'mixed' or hud_debug
+                     or resume_standing or args.resume or args.reattach or getattr(args, 'reattach_mac', ())):
+        raise ValueError('Held-out gate runs require an isolated native host and its frozen roster')
     if resource and (args.baseline or replay_case is not None or args.host != 'mac' or args.tick_rate != 20
                      or resume_standing or args.reattach or getattr(args, 'reattach_mac', ())
                      or (args.segments and set(args.segments) - set(RESOURCE_STAGES))):
         raise ValueError('Resource rosters use isolated Mac S0/S1 runs at 20 TPS')
-    private = bool(resource and resource['cohort'] == 'held-out')
-    if private and observer_thread:
-        raise ValueError('Private benchmarks do not publish observer frames')
+    private_resource = bool(resource and resource['cohort'] == 'held-out')
+    private = bool(held_out or private_resource)
+    live_view = not private and not getattr(args, 'gate_private_view', False)
+    if not live_view and observer_thread:
+        raise ValueError('Observer handoff requires a visible disposable trial')
     if private and hud_debug:
         raise ValueError('Keep the live HUD off in held-out runs')
     names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
     selected = {name: {**item, 'environment': {**item.get('environment', {}),
                                                'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0'}}
                 for name, item in definitions.items() if name in names_to_run}
-    if private:
+    if not live_view:
         for segment in selected.values():
             segment['environment']['MUSHROOM_EXPEDITION_LIVE_VIEW'] = '0'
     if args.baseline and (args.segments is not None or args.k != K or args.tick_rate != 20
@@ -284,7 +291,11 @@ def run(args, qa_home, definitions, *, replay_case=None):
     if replay and (args.baseline or len(selected) != 1):
         raise ValueError('A category replay needs exactly one start outside the frozen suite')
     evidence = qa_home / 'knowledge/replays' if replay else bench
-    if resource:
+    if held_out:
+        evidence = held_out.evidence
+        if evidence.is_symlink():
+            raise ValueError('Held-out evidence must stay in its private lane')
+    elif resource:
         evidence = bench / 'resource-starts' / f'v{resource["version"]}' / resource['cohort']
         if private:
             evidence.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -302,6 +313,8 @@ def run(args, qa_home, definitions, *, replay_case=None):
             raise ValueError('A resource start reuses a frozen archive seed')
         resource_cases = [(f'seed-{seed}', seed, None) for seed in list(resource['profiles'])[:args.k]]
         roster = {name: resource_cases for name in selected}
+    elif held_out:
+        roster = {name: held_out.roster[name] for name in selected}
     else:
         roster = {name: [replay_case] if replay else cases(fixtures, segment, args.k)
                   for name, segment in selected.items()}
@@ -320,6 +333,7 @@ def run(args, qa_home, definitions, *, replay_case=None):
         'chat_debug': False,
         'hud_debug': hud_debug,
         'observer_handoff': bool(observer_thread),
+        'live_view': live_view,
         'started_at': now(),
         'finished_at': None,
         'launcher_policy': 'rules',
@@ -331,6 +345,9 @@ def run(args, qa_home, definitions, *, replay_case=None):
     }
     if replay:
         output['scope'] = 'category-replay'
+    if held_out:
+        output['scope'] = 'held-out'
+        output['held_out_roster'] = held_out.identity
     if resource:
         output['scope'] = 'resource-start'
         output['resource_roster'] = {key: resource[key] for key in ('version', 'cohort', 'sha256', 'selection')}
@@ -454,15 +471,17 @@ def run(args, qa_home, definitions, *, replay_case=None):
                 collected[(name, item['fixture'])] = item
             if resource:
                 item['resource_escape'] = score_report(item['report'], resource['profiles'][item['seed']], item['outcome'])
-            if private:
+            if private_resource:
                 print(f'{name} {item["resource_escape"]["profile"]} {item["resource_escape"]["outcome"]}', flush=True)
+            elif held_out:
+                print(f'Held-out {name} {item["outcome"]}', flush=True)
             else:
                 print(f'{name} {item["fixture"]} {item["outcome"]} {item["report"]}', flush=True)
             checkpoint()
             discard_mac_fixture_copy(root, item, bench / 'retention.jsonl')
 
     checkpoint()
-    print(f'Attempt {attempt}', flush=True)
+    print(f'Held-out attempt {run_id}' if held_out else f'Attempt {attempt}', flush=True)
     planned = sum(map(len, roster.values()))
     if len(collected) < planned:
         prior = signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -535,7 +554,7 @@ def run(args, qa_home, definitions, *, replay_case=None):
     if stop.is_set() or len(collected) != planned:
         raise RuntimeError(f'Benchmark interrupted, partial results are in {attempt}')
     checkpoint(finished=True)
-    if replay or resource:
+    if replay or resource or held_out:
         return output
     canonical = results / f'{revision}.json'
     # The full result stays the revision's default after a segment rerun.
@@ -564,24 +583,28 @@ def production_pin(qa_home, host):
     return git('rev-parse', '--verify', selected + '^{commit}')
 
 
-def cached_gate_results(qa_home, revision, args, definitions, selected):
-    root = qa_home / 'bench/results'
+def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_out=None, private_view=False):
+    root = (held_out.evidence if held_out else qa_home / 'bench') / 'results'
+    live_view = not private_view and not held_out
     paths = [root / f'{revision}.json', *sorted((root / revision).glob('*.json'), reverse=True)]
     bridge = max((qa_home / 'mac-runtime').glob('mc-agent-mcp-*.jar'),
                  key=lambda p: p.stat().st_mtime_ns, default=None)
-    sections, attempts = {}, []
-    combined = {'segments': sections}
+    sections, conditions, attempts = {}, {}, []
+    combined = {'segments': sections, 'conditions_by_segment': conditions}
     if bridge is None:
         return combined, attempts
     identity = {'revision': revision, 'tick_rate': args.tick_rate, 'hosts': [args.host],
                 'suite_sha256': sha256(DEFINITIONS), 'bridge_sha256': sha256(bridge)}
+    if held_out:
+        identity.update(scope='held-out', held_out_roster=held_out.identity)
     rosters = {}
     for path in paths:
         if not path.is_file():
             continue
         result = read_json(path)
         if (not result.get('finished_at') or any(result.get(key) != value for key, value in identity.items())
-                or any(result.get(condition, False) for condition in ('chat_debug', 'hud_debug', 'observer_handoff'))):
+                or any(result.get(condition, False) for condition in ('chat_debug', 'hud_debug', 'observer_handoff'))
+                or result.get('live_view', True) != live_view):
             continue
         accepted = False
         for name in selected:
@@ -592,7 +615,8 @@ def cached_gate_results(qa_home, revision, args, definitions, selected):
             if any(trial.get('host') != args.host for trial in runs):
                 continue
             if name not in rosters:
-                fixture_cases = cases(qa_home / 'bench/fixtures', definitions[name], K)
+                fixture_cases = (held_out.roster[name] if held_out
+                                 else cases(qa_home / 'bench/fixtures', definitions[name], K))
                 fingerprint = sorted((key, seed, definitions[name]['start']['origin'],
                                       read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None)
                                      for key, seed, fixture in fixture_cases)
@@ -618,13 +642,22 @@ def cached_gate_results(qa_home, revision, args, definitions, selected):
             if corrected['invalid']:
                 continue
             sections[name] = corrected
+            conditions[name] = gate_conditions(result)
             accepted = True
         if accepted:
-            combined = {**result, 'segments': sections}
+            combined = {**result, 'segments': sections, 'conditions_by_segment': conditions}
             attempts.append(result['run_id'])
         if len(sections) == len(selected):
             break
     return combined, attempts
+
+
+def merge_gate_results(before, latest):
+    new_conditions = latest.get('conditions_by_segment')
+    if new_conditions is None:
+        new_conditions = {name: gate_conditions(latest) for name in latest['segments']}
+    return {**latest, 'segments': {**before['segments'], **latest['segments']},
+            'conditions_by_segment': {**before.get('conditions_by_segment', {}), **new_conditions}}
 
 
 def comparable_passive_monitor(base, candidate):
@@ -690,6 +723,15 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
 
     publish({**metadata, 'verdict': 'REJECT', 'reason': 'Benchmark evaluation in progress'})
     attempts = {base: [], candidate: []}
+    try:
+        holdout = configured_holdout(qa_home, args.host, definitions) if selected else None
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        message = 'The installed held-out roster did not validate'
+        publish({**metadata, 'verdict': 'REJECT', 'reason': message})
+        raise ValueError(message) from error
+    private_attempts = {base: [], candidate: []}
+    if holdout:
+        metadata['held_out_roster'] = holdout.identity
     adapter = assisted_comparison(REPO, args.host, base, candidate, selected, definitions)
     runtimes = {}
     if adapter:
@@ -704,17 +746,51 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             groups[runtime].append(name)
         return groups
 
-    def measure(revision, names, *, resume_standing=True):
+    def measure(revision, names, *, resume_standing=True, held_out=None):
         combined = {'segments': {}}
         for runtime, scope in runtime_groups(revision, names).items():
             scopes = None if scope == list(definitions) else scope
-            result = run(argparse.Namespace(revision=runtime, segments=scopes, k=K, tick_rate=args.tick_rate,
-                                           baseline=False, host=args.host, slot_wait=args.slot_wait, resume=[],
-                                           reattach=[], reattach_mac=[], resume_standing=resume_standing,
-                                           gate_priority=True), qa_home, definitions)
-            attempts[revision].append(result['run_id'])
-            combined = {**result, 'segments': {**combined['segments'], **result['segments']}}
+            options = argparse.Namespace(revision=runtime, segments=scopes, k=K, tick_rate=args.tick_rate,
+                                         baseline=False, host=args.host, slot_wait=args.slot_wait, resume=[],
+                                         reattach=[], reattach_mac=[], resume_standing=resume_standing and not holdout,
+                                         gate_priority=True, gate_private_view=bool(holdout))
+            if held_out:
+                result = run(options, qa_home, definitions, held_out=held_out)
+                private_attempts[revision].append(result['run_id'])
+            else:
+                result = run(options, qa_home, definitions)
+                attempts[revision].append(result['run_id'])
+            combined = merge_gate_results(combined, result)
         return combined
+
+    def collect_cohort(held_out=None):
+        results = []
+        for revision in (base, candidate):
+            combined = {'segments': {}}
+            for runtime, scope in runtime_groups(revision, selected).items():
+                options = {'held_out': held_out, 'private_view': True} if holdout else {}
+                cached, run_ids = cached_gate_results(qa_home, runtime, args, definitions, scope, **options)
+                (private_attempts if held_out else attempts)[revision].extend(run_ids)
+                if cached['segments']:
+                    combined = merge_gate_results(combined, cached)
+            results.append(combined)
+        return results
+
+    def finish_cohort(results, held_out=None):
+        for index, revision in enumerate((base, candidate)):
+            missing = [name for name in selected if name not in results[index]['segments']]
+            if missing:
+                result = measure(revision, missing, held_out=held_out)
+                results[index] = merge_gate_results(results[index], result)
+
+    def retry_invalid(results, verdict, held_out=None):
+        for i, (revision, side) in enumerate(((base, 'base'), (candidate, 'candidate'))):
+            invalid = [name for name in verdict['invalid_segments']
+                       if results[i]['segments'][name]['invalid']
+                       or verdict['segments'][name].get('tick_rate_mismatches', {}).get(side)]
+            if invalid:
+                result = measure(revision, invalid, resume_standing=False, held_out=held_out)
+                results[i] = merge_gate_results(results[i], result)
 
     if args.override is not None:
         reason = args.override.strip()
@@ -732,39 +808,38 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             metadata['passive_categories_comparable'] = include_passive
             category_evidence = partial(gate_category_evidence, definitions, include_passive)
 
-        results = []
-        for revision in (base, candidate):
-            combined = {'segments': {}}
-            for runtime, scope in runtime_groups(revision, selected).items():
-                cached, run_ids = cached_gate_results(qa_home, runtime, args, definitions, scope)
-                attempts[revision].extend(run_ids)
-                if cached['segments']:
-                    combined = {**cached, 'segments': {**combined['segments'], **cached['segments']}}
-            results.append(combined)
+        results = collect_cohort()
         matched = [name for name in selected if all(name in result['segments'] for result in results)]
-        early = compare_gate(*results, matched) if matched and category_evidence is None else None
+        early = compare_gate(*results, matched) if matched and category_evidence is None and not holdout else None
         if early and early['regressions']:
             # A measured regression is enough to reject. Only a complete
             # comparison can grant permission to promote.
             decision = early
         else:
-            for index, (revision, result) in enumerate(zip((base, candidate), results)):
-                missing = [name for name in selected if name not in result['segments']]
-                if missing:
-                    fresh = measure(revision, missing)
-                    results[index] = {**fresh, 'segments': {**result['segments'], **fresh['segments']}}
-            decision = compare_gate(*results, selected, args.claims, change_kind=args.change_kind,
-                                    category_evidence=category_evidence)
+            comparison = partial(compare_gate, segments=selected, claims=args.claims, change_kind=args.change_kind,
+                                 category_evidence=category_evidence)
+            finish_cohort(results)
+            decision = comparison(*results)
             if decision['invalid_segments']:
-                for revision, result, side in zip((base, candidate), results, ('base', 'candidate')):
-                    invalid = [name for name in decision['invalid_segments']
-                               if result['segments'][name]['invalid']
-                               or decision['segments'][name].get('tick_rate_mismatches', {}).get(side)]
-                    if invalid:
-                        retried = measure(revision, invalid, resume_standing=False)
-                        result['segments'].update(retried['segments'])
-                decision = compare_gate(*results, selected, args.claims, change_kind=args.change_kind,
-                                        category_evidence=category_evidence)
+                retry_invalid(results, decision)
+                decision = comparison(*results)
+            if holdout:
+                try:
+                    blind = collect_cohort(holdout)
+                    finish_cohort(blind, holdout)
+                    decision = comparison(*results, held_out=blind)
+                    if decision['held_out']['invalid_segments']:
+                        retry_invalid(blind, decision['held_out'], holdout)
+                        decision = comparison(*results, held_out=blind)
+                except (KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                    message = 'Held-out evaluation incomplete. See the private host evidence.'
+                    publish({**metadata, 'verdict': 'REJECT', 'reason': message})
+                    write_json(holdout.evidence / 'last-error.json',
+                               {'candidate': candidate, 'at': now(), 'error': str(error)})
+                    return 1
+                metadata['held_out_attempts'] = private_attempts
+                if sha256(holdout.root / 'roster.json') != holdout.sha256:
+                    raise ValueError('The held-out roster changed during the evaluation')
     if base != production_pin(qa_home, args.host):
         raise ValueError('The Java production pin changed during the evaluation')
     guards = regression_guards(definitions, args.host, args.tick_rate)
@@ -820,6 +895,13 @@ def parse_args():
     report = cmds.add_parser('report')
     report.add_argument('before')
     report.add_argument('after')
+    holdout = cmds.add_parser('report-holdout', help='diagnose a matched visible and held-out comparison')
+    holdout.add_argument('visible_base', type=Path)
+    holdout.add_argument('visible_candidate', type=Path)
+    holdout.add_argument('held_out_base', type=Path)
+    holdout.add_argument('held_out_candidate', type=Path)
+    holdout.add_argument('--claim', action='append', default=[], help='one exact segment or category claim (repeatable)')
+    holdout.add_argument('--change-kind', choices=('fix', 'refactor', 'infrastructure'), default='fix')
     freeze = cmds.add_parser('freeze')
     freeze.add_argument('segment')
     freeze.add_argument('manifests', type=Path, nargs='+')
@@ -852,6 +934,19 @@ def main():
             before, after = (read_json(result_path(bench / 'results', value))
                              for value in (args.before, args.after))
             print(compare(before, after))
+        elif args.command == 'report-holdout':
+            base, candidate, held_base, held_candidate = (
+                read_json(path) for path in (args.visible_base, args.visible_candidate,
+                                             args.held_out_base, args.held_out_candidate))
+            segments = list(base['segments'])
+            if not segments or any(set(result['segments']) != set(segments) or not result.get('finished_at')
+                                   for result in (base, candidate, held_base, held_candidate)):
+                raise ValueError('Visible and held-out receipts must finish the same segment scope')
+            decision = compare_gate(base, candidate, segments, args.claim, change_kind=args.change_kind,
+                                    held_out=(held_base, held_candidate))
+            print('Holdout comparison (diagnostic)')
+            print(gate_table(decision))
+            return int(decision['verdict'] != 'PASS')
         elif args.command == 'gate':
             return run_gate(args, qa_home, definitions)
         else:
