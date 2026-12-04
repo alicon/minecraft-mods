@@ -10,7 +10,8 @@ from unittest.mock import patch
 from bench import (DEFINITIONS, cached_gate_results, evaluate_gate, gate_category_evidence, main,
                    import_standing_trials, parse_args)
 from fixtures import read_json, sha256, write_json
-from gate import compare_gate, gate_table
+from gate import compare_gate, gate_conditions, gate_table
+from pool_supervisor import require_benchmark_pass
 from results import OWNER_DEATH_CATEGORY, classify, fisher_exact, summarize
 
 
@@ -104,6 +105,84 @@ class GateTests(unittest.TestCase):
                 self.assertEqual(main(), 1)
             self.assertIn('**REJECT** · overfit-suspect', output.getvalue())
             self.assertFalse((root / 'bench/gates').exists())
+
+    def test_native_gate_rejects_visible_only_gain_when_a_private_roster_is_installed(self):
+        name = 'S0-adopt'
+        definition = next(row for row in read_json(DEFINITIONS) if row['id'] == name)
+        visible, blind = cohort(2, 8), cohort(2, 2, offset=900)
+        for result in [*visible, *blind]:
+            result['segments'][name] = result['segments'].pop('S4-blaze')
+        base, candidate = (result['revision'] for result in visible)
+        options = Namespace(claims=[name], host='mac', tick_rate=20, issue=None, override=None,
+                            change_kind='fix', slot_wait=5)
+        attempts = []
+
+        def measure(args, _root, _definitions, *, held_out=None):
+            self.assertEqual(bool(held_out), len(attempts) >= 2)
+            self.assertTrue(args.gate_private_view)
+            self.assertFalse(args.resume_standing)
+            attempts.append(args.revision)
+            selected = blind if held_out else visible
+            return {**next(result for result in selected if result['revision'] == args.revision),
+                    'run_id': f'run-{len(attempts)}'}
+
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()) as rendered:
+            root = Path(temp)
+            path = root / 'bench/gates' / f'{candidate}.json'
+            roster = root / 'bench/held-out/mac/roster.json'
+            roster.parent.mkdir(parents=True, mode=0o700)
+            write_json(roster, {'host': 'mac', 'version': 1,
+                                'segments': {name: [{'seed': 900 + index} for index in range(10)]}})
+            with patch('bench.production_pin', return_value=base), \
+                    patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
+                    patch('bench.assisted_comparison', return_value=None), \
+                    patch('bench.cached_gate_results', return_value=({'segments': {}}, [])), \
+                    patch('bench.run', side_effect=measure):
+                self.assertEqual(evaluate_gate(options, root, {name: definition}, candidate, base, path), 1)
+
+            self.assertEqual(attempts, [base, candidate, base, candidate])
+            self.assertIn('overfit-suspect', rendered.getvalue())
+            self.assertNotIn('holdout-seed-1', path.read_text())
+            receipt = read_json(path)['hosts']['mac']
+            self.assertEqual(receipt['verdict'], 'REJECT')
+            self.assertEqual(receipt['held_out_roster']['sha256'], sha256(roster))
+            self.assertEqual(receipt['held_out']['segments'][name]['candidate_rate'], 0.2)
+            self.assertEqual(receipt['overfit_suspect'], [name])
+            with self.assertRaisesRegex(RuntimeError, 'did not grant PASS'):
+                require_benchmark_pass(root, candidate, host='mac', base=base)
+
+    def test_held_out_identity_is_matched_per_segment_across_fixture_adapters(self):
+        visible, blind = cohort(2, 8), cohort(2, 8, offset=900)
+        for result in [*visible, *blind]:
+            result['conditions_by_segment'] = {'S4-blaze': gate_conditions(result)}
+        blind[1]['conditions_by_segment']['S4-blaze']['snapshot_sha256'] = '0' * 64
+        with self.assertRaisesRegex(ValueError, 'snapshot_sha256 for S4-blaze'):
+            self.evaluate(*visible, held_out=blind)
+
+    def test_promotion_requires_the_current_held_out_roster_on_a_new_pin(self):
+        base, candidate = 'a' * 40, 'b' * 40
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / 'bench/gates' / f'{candidate}.json'
+            receipt = {'version': 1, 'host': 'mac', 'base': base, 'candidate': candidate,
+                       'verdict': 'PASS', 'scope': ['S0-adopt']}
+            write_json(path, receipt)
+            self.assertEqual(require_benchmark_pass(root, candidate, host='mac', base=base), receipt)
+            roster = root / 'bench/held-out/mac/roster.json'
+            roster.parent.mkdir(parents=True, mode=0o700)
+            with self.assertRaisesRegex(RuntimeError, 'lacks the current held-out comparison'):
+                require_benchmark_pass(root, candidate, host='mac', base=base)
+            write_json(roster, {'version': 1})
+            with self.assertRaisesRegex(RuntimeError, 'lacks the current held-out comparison'):
+                require_benchmark_pass(root, candidate, host='mac', base=base)
+            self.assertEqual(require_benchmark_pass(root, candidate, host='mac'), receipt)
+            receipt.update(held_out={'verdict': 'PASS', 'segments': {'S0-adopt': {}}},
+                           held_out_roster={'sha256': sha256(roster)}, overfit_suspect=[])
+            write_json(path, receipt)
+            self.assertEqual(require_benchmark_pass(root, candidate, host='mac', base=base), receipt)
+            write_json(roster, {'version': 2})
+            with self.assertRaisesRegex(RuntimeError, 'lacks the current held-out comparison'):
+                require_benchmark_pass(root, candidate, host='mac', base=base)
 
     def test_qualified_end_entry_guard_still_blocks_a_regression(self):
         name = 'S6-end-entry'

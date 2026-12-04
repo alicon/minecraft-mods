@@ -350,7 +350,10 @@ def collect_windows_trial(root, segment, case, request, stop):
                 if any(receipt.get(key) != request.get(key) for key in keys):
                     raise ValueError('Windows native readiness receipt has a different fixture or revision')
                 write_json(root / 'windows-ready.json', receipt)
-                print(f'Windows ready {segment["id"]} {fixture_id} {root / "windows-ready.json"}', flush=True)
+                if segment.get('environment', {}).get('MUSHROOM_EXPEDITION_LIVE_VIEW') == '0':
+                    print(f'Windows ready {segment["id"]}', flush=True)
+                else:
+                    print(f'Windows ready {segment["id"]} {fixture_id} {root / "windows-ready.json"}', flush=True)
                 ready = True
             if observed['result']:
                 break

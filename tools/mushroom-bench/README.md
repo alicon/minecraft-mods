@@ -52,6 +52,26 @@ visible-only gain as `overfit-suspect`. Promotion receipts come from the
 live gate. Keep the held-out fixtures and their raw receipts with the
 private runner.
 
+### Held-out promotion gate
+
+An operator can install a complete roster at `bench/held-out/mac/roster.json`
+under the QA home. Give the host directory mode `0700` and the roster file
+mode `0600`. Supply a positive `version`, the exact `host`, and a
+`segments` object with ten ordered starts for each frozen segment. A
+fresh or staged start contains its signed integer `seed`. An archived
+start also contains `sha256_of_tar`. Use the existing freeze format for
+those archives under `vVERSION/fixtures/SEGMENT`, including the ordered
+`fixtures.json`. Assemble and validate the complete lane privately before
+moving the host directory into place. An installed host directory with a
+missing roster blocks new benchmark promotions.
+
+With the roster installed, `bench.py gate` runs the visible and held-out
+cohorts on the same source, bridge and tick rate, with live view disabled in
+both. Held-out trial logs and receipts stay in the private host directory.
+The public gate receipt records aggregate scores and the roster digest.
+New promotions require the matching digest and a passing held-out result.
+The standing visible roster and test fixtures keep their existing cadence.
+
 ## Profile resource-poor starts
 
 Use the `java:resource-start` adapter for the desert or island variation

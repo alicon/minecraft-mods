@@ -11,7 +11,9 @@ GUARDS = Path(__file__).with_name('regression-guards.json')
 
 
 def definition_digest(definition):
-    content = json.dumps(definition, sort_keys=True, separators=(',', ':'))
+    # The two visible baselines attest the gameplay and scoring definition.
+    visible = {key: value for key, value in definition.items() if key != 'held_out'}
+    content = json.dumps(visible, sort_keys=True, separators=(',', ':'))
     return sha256(content.encode()).hexdigest()
 
 
