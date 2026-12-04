@@ -394,7 +394,8 @@ export async function prepareNetherPortal(action, craft, camp, {
       currentObjective: preferNaturalCasting ? 'Find a surface lava pool in daylight' : 'Find a repairable ruined portal',
     }, availableGoals);
     if (advice && !Object.hasOwn(availableGoals, advice.goal)) {
-      await portalCoach.outcome(advice, 'unsuitable-at-boundary', { from: here, tick: player.gameTime });
+      await portalCoach.outcome(advice, 'unsuitable-at-boundary', { from: here, tick: player.gameTime,
+        blocked_by: 'availableGoals' });
     } else if (advice?.goal === 'search-lava' || advice?.goal === 'search-ruins') {
       preferNaturalCasting = advice.goal === 'search-lava';
       routeAdvice = { ...advice, from: here, startedTick: player.gameTime };
@@ -698,6 +699,12 @@ export async function prepareNetherPortal(action, craft, camp, {
     const stock = await action('get_inventory');
     const safeForFieldAdvice = dog && canDoPortalFieldTask(player);
     const daylightRecovery = player.health < 14 && canRecoverDaylightFood(player);
+    if (activeAdvice?.goal === 'gather-food' && !(safeForFieldAdvice || daylightRecovery)) {
+      portalCoach.blocked?.(activeAdvice, 'safeForFieldAdvice || daylightRecovery', player.gameTime);
+    } else if (activeAdvice?.goal === 'prepare-bed' && !(safeForFieldAdvice && player.health >= 16 && player.food >= 12)) {
+      const reason = !safeForFieldAdvice ? 'safeForFieldAdvice' : player.health < 16 ? 'player.health >= 16' : 'player.food >= 12';
+      portalCoach.blocked?.(activeAdvice, reason, player.gameTime);
+    }
     if (activeAdvice?.goal === 'gather-food' && (safeForFieldAdvice || daylightRecovery)) {
       const advice = activeAdvice;
       const before = dogMealCount(stock);

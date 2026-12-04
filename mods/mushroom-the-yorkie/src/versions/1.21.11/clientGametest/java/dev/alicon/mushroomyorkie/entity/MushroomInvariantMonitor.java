@@ -11,12 +11,15 @@ import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.Vec3;
@@ -42,6 +45,12 @@ final class MushroomInvariantMonitor {
 			if (monitor != null) monitor.sample(server);
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(ACTIVE::remove);
+		AttackEntityCallback.EVENT.register((player, level, hand, target, hit) -> {
+			if (player instanceof ServerPlayer owner && level instanceof ServerLevel serverLevel) {
+				observeOwnerCombat(serverLevel.getServer(), owner);
+			}
+			return InteractionResult.PASS;
+		});
 		ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((owner, from, to) -> {
 			var monitor = ACTIVE.get(to.getServer());
 			if (monitor != null && owner.getUUID().equals(monitor.ownerId)) monitor.crossedPortal(owner, from);
@@ -55,6 +64,9 @@ final class MushroomInvariantMonitor {
 			}
 		});
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damage, blocked) -> {
+			if (!blocked && damage > 0 && entity instanceof ServerPlayer owner && source.getEntity() instanceof LivingEntity) {
+				observeOwnerCombat(owner.level().getServer(), owner);
+			}
 			if (!blocked && damage > 0 && source.is(DamageTypes.STARVE)
 					&& entity instanceof MushroomYorkieEntity dog && dog.level() instanceof ServerLevel level) {
 				var monitor = ACTIVE.get(level.getServer());
@@ -68,6 +80,7 @@ final class MushroomInvariantMonitor {
 	private final UUID ownerId;
 	private final Supplier<UUID> expeditionDog;
 	private final MushroomViolationReport evidence;
+	private final PlayerVitalMonitor playerVitals;
 	private UUID originalId;
 	private MushroomYorkieEntity lastDog;
 	private long nextSample;
@@ -90,6 +103,7 @@ final class MushroomInvariantMonitor {
 		this.ownerId = ownerId;
 		this.expeditionDog = expeditionDog;
 		this.evidence = new MushroomViolationReport(report);
+		this.playerVitals = new PlayerVitalMonitor(report);
 	}
 
 	static void install(TestServerContext server, UUID ownerId, Supplier<UUID> expeditionDog, Path report) {
@@ -117,12 +131,22 @@ final class MushroomInvariantMonitor {
 		return server.getPlayerList().getPlayer(ownerId);
 	}
 
+	private static void observeOwnerCombat(MinecraftServer server, ServerPlayer owner) {
+		var monitor = ACTIVE.get(server);
+		if (monitor != null && owner.getUUID().equals(monitor.ownerId)) monitor.playerVitals.observeCombat(owner);
+	}
+
 	private void sample(MinecraftServer server) {
 		long tick = server.overworld().getGameTime();
 		if (tick < nextSample) return;
 		nextSample = tick + SAMPLE_TICKS;
 		var owner = owner(server);
-		if (owner == null || !owner.isAlive()) return;
+		if (owner == null || !owner.isAlive()) {
+			playerVitals.clear();
+			evidence.finishSample();
+			return;
+		}
+		playerVitals.sample(server, owner, tick, evidence);
 		if (originalId == null) {
 			originalId = expeditionDog.get();
 			if (originalId == null) {
@@ -130,7 +154,10 @@ final class MushroomInvariantMonitor {
 						dog -> dog.isAlive() && dog.belongsTo(owner));
 				if (dogs.size() == 1) originalId = dogs.getFirst().getUUID();
 			}
-			if (originalId == null) return;
+			if (originalId == null) {
+				evidence.finishSample();
+				return;
+			}
 		}
 		MushroomYorkieEntity dog = null;
 		int matches = 0;

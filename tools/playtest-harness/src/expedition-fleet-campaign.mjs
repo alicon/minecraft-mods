@@ -89,7 +89,7 @@ export async function createFleetCampaign(report, narrate, {
       inspectedShelters.add(tile);
       await coach.outcome(choice, 'continued', { position });
     } else if (choice.goal !== 'light-shelter' || !canLight) {
-      await coach.outcome(choice, 'unsuitable-at-boundary', { position, attempted: false });
+      await coach.outcome(choice, 'unsuitable-at-boundary', { position, attempted: false, blocked_by: 'canLight' });
     } else {
       inspectedShelters.add(tile);
       await coach.accepted(choice, { position, tick: player.gameTime });
@@ -156,7 +156,8 @@ export async function createFleetCampaign(report, narrate, {
       return;
     }
     if (!eligible.includes(choice.goal)) {
-      await coach.outcome(choice, 'unsuitable-at-boundary', { phase: checkpoint.phase, attempted: false, ...before });
+      await coach.outcome(choice, 'unsuitable-at-boundary', { phase: checkpoint.phase, attempted: false,
+        blocked_by: 'eligible', ...before });
       return;
     }
     await coach.accepted(choice, { phase: checkpoint.phase, tick: player.gameTime, ...before });

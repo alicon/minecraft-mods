@@ -45,6 +45,13 @@ CREATE TABLE IF NOT EXISTS structural_bet (
     success TEXT NOT NULL, refuted TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS run_category ON run(category);
+CREATE TABLE IF NOT EXISTS wtf (
+    id TEXT PRIMARY KEY, run TEXT NOT NULL, revision TEXT NOT NULL, tick INTEGER NOT NULL,
+    score INTEGER NOT NULL, kind TEXT NOT NULL, what TEXT NOT NULL, screenshot TEXT NOT NULL,
+    state_card TEXT NOT NULL, confidence REAL NOT NULL, provider TEXT NOT NULL, purpose TEXT NOT NULL,
+    observed_at TEXT NOT NULL, prompt_sha256 TEXT NOT NULL, frame_sha256 TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS wtf_kind_revision ON wtf(kind, revision);
 """ + fix_attempts.SCHEMA
 
 CATEGORY_KIND = {'fail-bot': 'bot', 'fail-mushroom': 'mushroom', 'fail-harness': 'harness'}

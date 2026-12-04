@@ -58,6 +58,23 @@ final class MushroomViolationReport {
 		append("mushroom-violations.jsonl", event);
 	}
 
+	void recordPlayer(MinecraftServer server, String id, String detail, ServerPlayer owner, Map<String, ?> thresholds) {
+		if (!observed.add(id) || previousSample.contains(id)) return;
+		var event = new JsonObject();
+		event.addProperty("subject", "player");
+		event.addProperty("tick", server.overworld().getGameTime());
+		event.addProperty("id", id);
+		event.addProperty("detail", detail);
+		event.add("dog_uuid", JsonNull.INSTANCE);
+		event.add("dog_pos", JsonNull.INSTANCE);
+		event.add("dog_dimension", JsonNull.INSTANCE);
+		event.add("owner_pos", position(owner));
+		event.addProperty("dimension", owner.level().dimension().identifier().toString());
+		event.add("snapshot", JsonNull.INSTANCE);
+		event.add("thresholds", JSON.toJsonTree(thresholds));
+		append("mushroom-violations.jsonl", event);
+	}
+
 	boolean recordDeath(MinecraftServer server, MushroomYorkieEntity dog, DamageSource source) {
 		var event = new JsonObject();
 		event.addProperty("tick", server.overworld().getGameTime());

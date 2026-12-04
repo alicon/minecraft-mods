@@ -179,6 +179,7 @@ export async function watchExpedition(report, home, { gatherFood = false } = {})
         if (measured && !followUp) {
           followUp = measured;
           await coach.outcome(previousAdvice, measured.result, { tick: observation.tick, ...measured,
+            attempted: accepted?.id === previousAdvice.id,
             researchId: previousAdvice.researchId });
           if (measured.result === 'no-progress') {
             await appendFile(join(report, 'playtest.log'),

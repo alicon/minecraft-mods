@@ -1,4 +1,5 @@
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
+import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
 import assert from 'node:assert/strict';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
@@ -84,6 +85,7 @@ const coachingFile = join(dirname(statusFile), 'coach.txt');
 const checkpointFile = join(dirname(statusFile), 'controller-checkpoint.json');
 const deathFile = join(dirname(statusFile), 'last-owner-death');
 const playtestLog = join(dirname(statusFile), 'playtest.log');
+const playerLoop = monitorPlayerLoop(dirname(statusFile));
 const sideTrip = process.env.MUSHROOM_EXPEDITION_SIDE_TRIP === '1';
 const timingEnabled = process.env.MUSHROOM_EXPEDITION_TIMING === '1';
 const timingFile = join(dirname(statusFile), 'side-quest-timing.json');
@@ -162,6 +164,7 @@ async function narrate(kind, message, interval = 0) {
   if (now - (lastReport.get(kind) ?? -Infinity) < interval) return;
   lastReport.set(kind, now);
   await appendFile(playtestLog, `[${new Date().toISOString()}] ${kind} | ${message.replace(/\s+/g, ' ')}\n`);
+  await playerLoop.narrate(kind, message);
 }
 
 const milestoneObjectives = {
@@ -321,6 +324,7 @@ async function playerAction(name, args = {}) {
     if (attempt === 1 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
     await setTimeout(delay + 20);
   }
+  if (!result.isError) playerLoop.observe(name, observation);
   if (name === 'observe' && !result.isError) {
     lastPlayer = observation;
     if (observation?.dead || (recoverOwner && await readFile(deathFile, 'utf8').catch(() => '') !== deathAtStart)) {

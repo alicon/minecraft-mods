@@ -1,0 +1,57 @@
+import json
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import unittest
+
+from kb import KNOWLEDGE_DATABASE
+from observer import instant, parse_verdict, record_frame, state_card
+
+
+VERDICT = {'score': 2, 'what': 'Continuing outside with low hunger.', 'kind': 'starving', 'confidence': 0.8}
+
+
+class ObserverTests(unittest.TestCase):
+    def test_accepts_known_or_named_kinds_and_rejects_ambiguous_verdicts(self):
+        self.assertEqual(parse_verdict(json.dumps(VERDICT)), VERDICT)
+        new_kind = VERDICT | {'kind': 'other:crab-walk'}
+        self.assertEqual(parse_verdict(f'```json\n{json.dumps(new_kind)}\n```'), new_kind)
+        for invalid in ({'score': True}, {'confidence': 2}, {'kind': 'setup'}, {'what': 'one\ntwo'}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                parse_verdict(json.dumps(VERDICT | invalid))
+
+    def test_archived_card_keeps_observations_before_the_frame_without_coach_reasoning(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = '2026-12-04T02:39:22Z'
+            later = '2026-12-04T02:41:55Z'
+            player = {'inWorld': True, 'gameTime': 100, 'food': 6, 'health': 20, 'timeOfDay': 14_100,
+                      'dimension': 'minecraft:overworld', 'selectedSlot': 6}
+            events = [{'action': 'observe', 'ok': True, 'observation': player, 'at': first},
+                      {'action': 'get_inventory', 'ok': True, 'observation': {'slots': [{'slot': 6, 'id': 'minecraft:iron_pickaxe'}]},
+                       'at': first},
+                      {'action': 'campaign_coach_selected', 'id': 'one', 'goal': 'gather-food',
+                       'reason': 'FORBIDDEN COACH REASON', 'at': first},
+                      {'action': 'campaign_coach_outcome', 'id': 'one', 'result': 'no-safe-task-boundary', 'at': first},
+                      {'action': 'observe', 'ok': True, 'observation': player | {'food': 0, 'gameTime': 900}, 'at': later}]
+            (root / 'actions.jsonl').write_text('\n'.join(map(json.dumps, events)))
+            (root / 'playtest.log').write_text(f'[{first}] Objective | Scout the ruined portal with Mushroom.\n')
+            tick, card = state_card(root, instant(first))
+            self.assertEqual(tick, 100)
+            self.assertIn('Hunger 6', card)
+            self.assertIn('gather-food (dropped)', card)
+            self.assertIn('iron pickaxe', card)
+            self.assertNotIn('FORBIDDEN COACH', card)
+            self.assertLessEqual(len(card.splitlines()), 15)
+
+    def test_calibration_verdict_is_recorded_once_with_frame_and_model_provenance(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            frame = root / 'frame.png'
+            frame.write_bytes(b'fixture')
+            arguments = root, root, frame, 'a' * 40, 741, 'Hunger 6', 'model', VERDICT, 'calibration', 'b' * 64
+            identity = record_frame(*arguments)
+            self.assertEqual(record_frame(*arguments), identity)
+            with sqlite3.connect(root / KNOWLEDGE_DATABASE) as db:
+                self.assertEqual(db.execute('SELECT id,kind,tick,purpose FROM wtf').fetchall(),
+                                 [(identity, 'starving', 741, 'calibration')])

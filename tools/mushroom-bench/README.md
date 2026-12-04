@@ -43,6 +43,31 @@ For a single-host run, `--resume-standing` reclassifies saved native logs
 from the standing backlog when their benchmark conditions match. The
 runner measures any fixtures with missing or unusable receipts.
 
+## Player observations and archived vision scoring
+
+The native expedition monitor records starvation, unarmed combat, outdoor
+night exposure, dropped advice and stationary decision loops in
+`mushroom-violations.jsonl` with `subject: player`. Benchmark receipts keep
+player counts alongside Mushroom counts. A player alert cannot turn a bot
+failure into a mod defect. Controller dispositions record the goal, whether
+its action started, and the condition that blocked it.
+
+The native staged vitals fixture runs through the Java 1.21.11 test client.
+The two controller-side monitor fixtures run in the Node test suite.
+
+```sh
+./gradlew :mushroom-the-yorkie:runClientGameTest -Pclient_game_tests -Pyorkie_player_vitals
+node --test tools/playtest-harness/src/expedition-player-monitor.test.js
+python3 tools/mushroom-bench/observer.py REPORT FRAME --revision EXACT_SHA --at NATIVE_TIMESTAMP
+```
+
+The observer command scores a screenshot already saved by the client. Use the
+capture timestamp to select the matching native observations. Its fresh
+vision context receives an eight-line state card and the taste document.
+Archived scores go to `wtf` as calibration records with frame and prompt
+hashes. Live capture, routing and the 20-good/20-bad calibration are separate
+acceptance checks.
+
 ## Keep reserved slots filled
 
 While traditional Java dispatch is paused, run `standing.py` with a roster
