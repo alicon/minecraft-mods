@@ -5,6 +5,7 @@ import argparse
 import hashlib
 from html.parser import HTMLParser
 import json
+from pathlib import Path
 import re
 import time
 from urllib.parse import urljoin, urlsplit
@@ -20,6 +21,8 @@ STARTERS = ('trail-ruins', 'vault', 'ancient-city', 'meet-warden', 'introducing-
 TOPICS = re.compile(r'ruins|vault|trial|village|cave|mountain|boat|mangrove|sneak|forest|nether|biome|survival', re.I)
 CAPABILITIES = ('taming and ownership', 'stay and follow', 'recall and recovery', 'lead handoff', 'feeding and healing',
                 'fetch and item persistence', 'boat and water travel', 'camp shelter', 'host and guest shared state')
+CREATIVE_CYCLE_SECONDS = 21600
+CREATIVE_PLATFORM = 'Mac · Java'
 
 
 def official(url):
@@ -124,11 +127,49 @@ def research(home, now, state, *, read=fetch, think=advise):
             'guidance': [item['id'] for item in guidance], 'sources': [*prior[-20:], *sources], 'retry_at': now + 21600}
 
 
-def tick(home, now):
+def creative_cycle(home, now):
+    catalog_path = Path(__file__).with_name('scenarios.json')
+    if not catalog_path.is_file():
+        catalog_path = Path(__file__).resolve().parents[1] / 'mushroom-multiverse/scenarios.json'
+    catalog = json.loads(catalog_path.read_text(encoding='utf-8'))
+    version = catalog['version']
+    cases = [case for case in catalog['cases'] if 'creative' in case and CREATIVE_PLATFORM in case['lanes']]
+    if not cases:
+        raise ValueError('The scenario catalog has no Mac Java creative cases')
+    cycle = int(now // CREATIVE_CYCLE_SECONDS)
+    path = home / 'meta-supervisor/creative-scout.json'
+    existing = read_json(path)
+    if existing.get('catalog_version') == version and existing.get('cycle') == cycle:
+        return existing
+    case = cases[cycle % len(cases)]
+    plan = submit_idea(home, {
+        'id': f'creative-v{version}-{cycle}', 'title': case['title'],
+        'goal': case['player_goal'], 'capability': case['creative']['capability'],
+        'assertion': ' '.join(case['checks']), 'reference': 'https://github.com/alicon/minecraft-mods/issues/217',
+    }, 'scenario-scout', now)
+    selection = {'catalog_version': version, 'cycle': cycle, 'scenario': case['id'],
+                 'platform': CREATIVE_PLATFORM, 'adapter': case['lanes'][CREATIVE_PLATFORM]['adapter'],
+                 'failure_kind': case['creative']['failure_kind'], 'proposal': plan['id']}
+    write_json(path, selection)
+    return selection
+
+
+def tick(home, now, *, creative_only=False):
     path = home / 'meta-supervisor/scenario-scout.json'
     state = read_json(path)
     if (home / APPLICATION_PAUSE).exists():
         return
+    config = read_json(home / 'meta-supervisor/config.json')
+    if creative_only or config.get('rotate_creative_scenarios') is True:
+        try:
+            selection = creative_cycle(home, now)
+        except (ControlError, KeyError, OSError, ValueError) as error:
+            if creative_only:
+                raise
+            print(f'Creative scenario rotation unavailable: {error}')
+        else:
+            if creative_only:
+                return selection
     if now < state.get('retry_at', 0):
         if state.get('status') != 'researched' or now - state.get('observed_at', 0) < 300:
             return
@@ -146,4 +187,8 @@ def tick(home, now):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qa-home', type=type(QA_HOME), default=QA_HOME)
-    tick(parser.parse_args().qa_home, time.time())
+    parser.add_argument('--creative-cycle', action='store_true', help='propose this cycle from the existing scenario catalog')
+    args = parser.parse_args()
+    result = tick(args.qa_home, time.time(), creative_only=args.creative_cycle)
+    if args.creative_cycle:
+        print(json.dumps(result))
