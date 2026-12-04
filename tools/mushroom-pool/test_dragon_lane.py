@@ -7,6 +7,7 @@ import unittest
 import zipfile
 from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pool_supervisor as pool
@@ -96,7 +97,18 @@ class DragonLaneTest(unittest.TestCase):
                 (gates / f"{revision}.json").write_text(json.dumps({
                     "version": 1, "candidate": revision, "base": "a" * 40, "host": host, "verdict": "PASS",
                 }))
-            pool.main()
+            below_ceiling = SimpleNamespace(f_blocks=100, f_bfree=16, f_bavail=16)
+            at_ceiling = SimpleNamespace(f_blocks=100, f_bfree=15, f_bavail=15)
+            with patch("mac_disk.os.statvfs", side_effect=[below_ceiling, at_ceiling]):
+                pool.main()
+            disk_blocked = json.loads((root / "state.json").read_text())
+            self.assertIn("85%", disk_blocked["mac"]["disk_admission_error"])
+            self.assertEqual(disk_blocked["launched"], [{"host": "windows"}])
+            mac_spawn.assert_not_called()
+            win_spawn.reset_mock()
+
+            with patch("mac_disk.os.statvfs", return_value=below_ceiling):
+                pool.main()
             second = json.loads((root / "state.json").read_text())
             self.assertEqual(second["java_dragon_lane"]["exploration_revision"],
                              {"mac": MAC_PIN, "windows": WINDOWS_PIN})

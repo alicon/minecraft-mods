@@ -15,8 +15,7 @@ import time
 import zipfile
 
 from fixtures import prepare_restore, read_json, sha256, write_json
-from mac_retention import (MAC_DISK_CEILING_PERCENT, mac_launcher_alive, mac_trial_disk_has_room,
-                           make_room_for_mac_trial)
+from mac_retention import mac_launcher_alive, mac_trial_disk_has_room, make_room_for_mac_trial
 from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts
 
 
@@ -25,6 +24,7 @@ DEBUG_VIEW = Path('tools/playtest-harness/src/expedition-debug-view.mjs')
 CLOSE_GRACE_SECONDS = 45
 ACTIVE_NATIVE_STATES = {'ready', 'resuming', 'held', 'victory'}
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
+from mac_disk import MAC_DISK_CEILING_PERCENT  # noqa: E402
 from pool_supervisor import benchmark_slots, mac_available_memory_gib, ssh_base_cmd, windows_available_gib  # noqa: E402
 from windows_admission import SAMPLE_TTL_SECONDS, live_windows_bench_sample  # noqa: E402
 

@@ -14,8 +14,9 @@ import time
 
 from fixtures import now, read_json
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-pool'))
+from mac_disk import mac_disk_has_room, volume_has_room  # noqa: E402
 
-MAC_DISK_CEILING_PERCENT = 85
 MAC_WORKSPACE = Path('/private/tmp') if Path('/private/tmp').is_dir() else Path(tempfile.gettempdir())
 
 
@@ -29,14 +30,8 @@ def mac_launcher_alive(pid):
             and 'scripts/run-mushroom-java-survival.sh' in fields[2])
 
 
-def volume_has_room(path):
-    usage = os.statvfs(path)
-    used = usage.f_blocks - usage.f_bfree
-    return used * 100 < (used + usage.f_bavail) * MAC_DISK_CEILING_PERCENT
-
-
 def mac_trial_disk_has_room(qa_home):
-    return volume_has_room(qa_home) and volume_has_room(MAC_WORKSPACE)
+    return mac_disk_has_room(qa_home, MAC_WORKSPACE)
 
 
 def discard_mac_fixture_copy(root, result, log_path):
