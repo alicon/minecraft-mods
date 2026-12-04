@@ -18,7 +18,7 @@ import tempfile
 from threading import Event, Lock
 
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
-from gate import compare_gate, gate_table, post_gate_comment, trial_roster
+from gate import compare_gate, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
 from results import WALL_TIMEOUT, classify, compare, headline, summarize, violation_counts
 from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, snapshot, unpack
 from pool_supervisor import benchmark_host_receipts, recorded_java_pin
@@ -129,7 +129,9 @@ def import_standing_trials(bench, expected, roster, definitions, already):
                                       or any(launch.get(field) != expected[field] for field in
                                              ('tick_rate', 'snapshot_sha256', 'bridge_sha256'))):
                 continue
-            collected.update(import_trials([path], expected, roster, definitions))
+            verified = import_trials([path], expected, roster, definitions)
+            if not tick_rate_mismatches(verified.values(), expected['tick_rate']):
+                collected.update(verified)
         except (KeyError, OSError, TypeError, ValueError):
             continue
     return collected
@@ -485,7 +487,7 @@ def cached_gate_results(qa_home, revision, args, definitions, selected):
             if name in sections or not section or section.get('invalid'):
                 continue
             runs = section.get('runs', [])
-            if any(trial.get('host') != args.host for trial in runs):
+            if any(trial.get('host') != args.host for trial in runs) or tick_rate_mismatches(runs, args.tick_rate):
                 continue
             if name not in expected:
                 fixture_cases = cases(qa_home / 'bench/fixtures', definitions[name], K)
@@ -582,8 +584,10 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
                     results[index] = {**fresh, 'segments': {**result['segments'], **fresh['segments']}}
             decision = compare_gate(*results, selected, args.claims, change_kind=args.change_kind)
             if decision['invalid_segments']:
-                for revision, result in zip((base, candidate), results):
-                    invalid = [name for name in decision['invalid_segments'] if result['segments'][name]['invalid']]
+                for revision, result, side in zip((base, candidate), results, ('base', 'candidate')):
+                    invalid = [name for name in decision['invalid_segments']
+                               if result['segments'][name]['invalid']
+                               or decision['segments'][name].get('tick_rate_mismatches', {}).get(side)]
                     if invalid:
                         retried = measure(revision, invalid, resume_standing=False)
                         result['segments'].update(retried['segments'])

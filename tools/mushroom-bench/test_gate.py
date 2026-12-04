@@ -74,6 +74,29 @@ class GateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'another host for S4-blaze'):
             self.evaluate(base, candidate)
 
+    def test_gate_checks_the_native_rate_even_when_requested_rates_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            configured = root / 'configured'
+            different = root / 'different'
+            configured.mkdir()
+            different.mkdir()
+            (configured / 'playtest.log').write_bytes(b'[date] Tick rate | 40\r\n')
+            (different / 'playtest.log').write_text('[date] Tick rate | 20\n')
+            base, candidate = attempt(5, tick_rate=40), attempt(5, tick_rate=40)
+            for result in (base, candidate):
+                for trial in result['segments']['S4-blaze']['runs']:
+                    trial['report'] = str(configured)
+            self.assertEqual(self.evaluate(base, candidate)['verdict'], 'PASS')
+            rows = candidate['segments']['S4-blaze']['runs']
+            rows[0]['report'] = str(different)
+            rows[1]['report'] = str(root / 'missing')
+            decision = self.evaluate(base, candidate)
+            self.assertEqual(decision['verdict'], 'REJECT')
+            self.assertEqual(decision['invalid_segments'], ['S4-blaze'])
+            self.assertEqual(decision['segments']['S4-blaze']['tick_rate_mismatches'],
+                             {'base': [], 'candidate': ['seed-0', 'seed-1']})
+
     def test_cache_skips_windows_attempt_with_a_mac_trial(self):
         candidate = 'a' * 40
         with tempfile.TemporaryDirectory() as tmp:
@@ -95,12 +118,12 @@ class GateTests(unittest.TestCase):
         revision, name = 'a' * 40, 'S2-iron'
         expected = {'revision': revision, 'tick_rate': 20, 'bridge_sha256': 'b' * 64, 'suite_sha256': 'c' * 64,
                     'snapshot_sha256': 'd' * 64, 'hosts': ['mac'], 'launcher_policy': 'rules'}
-        roster = {name: [('seed-1', 1, None), ('seed-2', 2, None)]}
+        roster = {name: [('seed-1', 1, None), ('seed-2', 2, None), ('seed-3', 3, None)]}
         definitions = {name: {'stage': 'iron', 'pass': {'status': 'finished', 'log_markers': ['Native win']}}}
         with tempfile.TemporaryDirectory() as tmp:
             bench = Path(tmp)
 
-            def save(seed, at, *, complete=True, **changes):
+            def save(seed, at, *, complete=True, marker='', **changes):
                 run_id = f'{at}-standing-mac'
                 trial = bench / 'runs' / revision / name / f'seed-{seed}' / run_id
                 report = trial / 'expedition-survival.abcdef'
@@ -109,7 +132,7 @@ class GateTests(unittest.TestCase):
                 if complete:
                     (report / 'source-build.txt').write_text(f'Revision {revision}\n')
                     (report / 'status').write_text('finished\n')
-                    (report / 'playtest.log').write_text('Native win\n')
+                    (report / 'playtest.log').write_text('Native win\n' + marker)
                 path = bench / 'results' / revision / f'{run_id}.json'
                 row = {'host': 'mac', 'fixture': f'seed-{seed}', 'seed': seed, 'fixture_sha256': None,
                        'outcome': 'fail-bot', 'returncode': 0, 'report': str(report)}
@@ -124,6 +147,8 @@ class GateTests(unittest.TestCase):
             save(1, '007', chat_debug=True)
             save(2, '004')
             save(2, '005', complete=False)
+            save(3, '008')
+            save(3, '009', marker='[date] Tick rate | 60\n')
             imported = import_standing_trials(bench, expected, roster, definitions, set())
             self.assertEqual(list(imported), [(name, 'seed-1')])
             self.assertEqual(imported[name, 'seed-1']['imported_from'], str(latest))
@@ -159,18 +184,24 @@ class GateTests(unittest.TestCase):
         selected = {'S4-blaze': {}}
         args = Namespace(host='mac', tick_rate=20, issue=None, override=None,
                          claims=[], change_kind='fix', slot_wait=1)
-        cached = [(attempt(10), ['base-S4']), ({'segments': {}}, [])]
-        invalid = {**attempt(0, harness_failures=3), 'run_id': 'invalid'}
         rerun = {**attempt(0), 'run_id': 'rerun'}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = root / f'{candidate}.json'
-            with patch('bench.production_pin', return_value=base), \
-                    patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
-                    patch('bench.cached_gate_results', side_effect=cached), \
-                    patch('bench.run', side_effect=[invalid, rerun]) as run, redirect_stdout(io.StringIO()):
-                self.assertEqual(evaluate_gate(args, root, selected, candidate, base, path), 1)
-            self.assertEqual([call.args[0].resume_standing for call in run.call_args_list], [True, False])
+            (root / 'playtest.log').write_text('[date] Tick rate | 60\n')
+            wrong_rate = attempt(0)
+            wrong_rate['segments']['S4-blaze']['runs'][0]['report'] = str(root)
+            for invalid_result in (attempt(0, harness_failures=3), wrong_rate):
+                invalid = {**invalid_result, 'run_id': 'invalid'}
+                cached = [(attempt(10), ['base-S4']), ({'segments': {}}, [])]
+                with self.subTest(invalid=invalid_result['segments']['S4-blaze']['invalid']), \
+                        patch('bench.production_pin', return_value=base), \
+                        patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
+                        patch('bench.cached_gate_results', side_effect=cached), \
+                        patch('bench.run', side_effect=[invalid, rerun]) as run, redirect_stdout(io.StringIO()):
+                    self.assertEqual(evaluate_gate(args, root, selected, candidate, base, path), 1)
+                self.assertEqual([call.args[0].revision for call in run.call_args_list], [candidate, candidate])
+                self.assertEqual([call.args[0].resume_standing for call in run.call_args_list], [True, False])
 
     def test_windows_publication_preserves_an_existing_mac_grant(self):
         candidate, mac_base, windows_base = 'a' * 40, 'b' * 40, 'c' * 40

@@ -3,12 +3,15 @@
 from collections import Counter
 import json
 import os
+from pathlib import Path
+import re
 from urllib.request import Request, urlopen
 
-from results import fisher_exact, summarize
+from results import fisher_exact, read_log, summarize
 
 
 SIGNIFICANCE = 0.10
+APPLIED_TICK_RATE = re.compile(r'^\ufeff?\[[^\n]+\] Tick rate \| (\d+)$', re.MULTILINE)
 
 
 def post_gate_comment(issue, body):
@@ -30,6 +33,18 @@ def trial_roster(runs):
 
 def eligible(runs):
     return [item for item in runs if item['outcome'] != 'fail-harness']
+
+
+def tick_rate_mismatches(runs, expected):
+    mismatches = []
+    for trial in eligible(runs):
+        report = trial.get('report')
+        log = read_log(Path(report), 'playtest.log') if report else ''
+        markers = APPLIED_TICK_RATE.findall(log)
+        # Archived launchers used vanilla's 20 TPS before emitting this marker.
+        if markers != [str(expected)] and (markers or expected != 20):
+            mismatches.append(trial['fixture'])
+    return mismatches
 
 
 def one_sided(a_count, a_total, b_count, b_total, alternative):
@@ -66,7 +81,12 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix'):
         row = {'base_rate': a['pass_rate'], 'candidate_rate': b['pass_rate'],
                'regression_p': None, 'improvement_p': None}
         rows[name] = row
-        if a['invalid'] or b['invalid'] or a['pass_rate'] is None or b['pass_rate'] is None:
+        mismatches = {side: tick_rate_mismatches(runs, base['tick_rate'])
+                      for side, runs in (('base', before), ('candidate', after))}
+        if any(mismatches.values()):
+            row['tick_rate_mismatches'] = mismatches
+        if ('tick_rate_mismatches' in row or a['invalid'] or b['invalid']
+                or a['pass_rate'] is None or b['pass_rate'] is None):
             invalid.append(name)
             continue
         a_runs, b_runs = eligible(before), eligible(after)
@@ -115,6 +135,10 @@ def gate_table(decision):
     for name, segment in decision['segments'].items():
         values = (display(segment[key]) for key in ('base_rate', 'candidate_rate', 'regression_p', 'improvement_p'))
         rows.append(f'| {name} | ' + ' | '.join(values) + ' |')
+    for name, segment in decision['segments'].items():
+        if mismatches := segment.get('tick_rate_mismatches'):
+            rows.append(f'\n{name} has missing or mismatched native tick-rate markers '
+                        f'in {len(mismatches["base"])} base and {len(mismatches["candidate"])} candidate trials.')
     for claim, p_value in decision['claims'].items():
         rows.append(f'\nClaim `{claim}` has one-sided p {display(p_value)}.')
     rows.extend(('', f'**{decision["verdict"]}** · {decision["reason"]}'))
