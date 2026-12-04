@@ -107,6 +107,63 @@ test('the crystal run takes a dry route away from an incoming dragon fireball be
   assert.deepEqual(changes, [false, true]);
 });
 
+test('an actionable health drop during aim schedules recovery and resumes the same crystal', async () => {
+  const { clearGeneratedCrystals } = await import('./expedition-end-crystals.mjs');
+  const dog = { uuid: 'original', health: 12, pos: [0, 60, 8] };
+  const crystal = { uuid: 'remaining-crystal', pos: [24, 80, 0] };
+  const stock = [{ id: 'minecraft:bow', slot: 0 }, { id: 'minecraft:golden_apple', slot: 1 }];
+
+  async function run(survivalInterrupt) {
+    const used = [], notes = [], reports = [];
+    let health = 20, tick = 0, held, damagePending = true;
+    const action = async (name, args) => {
+      if (name === 'set_reflexes' || name === 'look') return {};
+      if (name === 'observe') return {
+        inWorld: true, health, food: 20, dimension: 'minecraft:the_end', onGround: true,
+        gameTime: ++tick, position: { x: 0.5, y: 60, z: 0.5 },
+      };
+      if (name === 'get_entities') {
+        if (args.type === 'mushroom_yorkie:mushroom_yorkie') return { entities: [dog] };
+        if (args.type === 'minecraft:end_crystal' && !used.includes('minecraft:bow')) return { entities: [crystal] };
+        return { entities: [] };
+      }
+      if (name === 'get_blocks') return { cells: [] };
+      if (name === 'get_inventory') return { slots: stock };
+      if (name === 'select_slot') {
+        held = stock[args.slot].id;
+        if (args.slot === 0 && damagePending) {
+          health = 14;
+          damagePending = false;
+        }
+        return { mainHand: { id: held } };
+      }
+      if (name === 'use_item') {
+        used.push(held);
+        if (held === 'minecraft:golden_apple') health = 19;
+        return { completed: true, health };
+      }
+      assert.fail(`Unexpected action ${name}`);
+    };
+    await clearGeneratedCrystals(action, dog.uuid, report => reports.push(report), {
+      progress: { broken: Array.from({ length: 9 }, (_, index) => `already-cleared-${index}`) },
+      survivalInterrupt, reportSurvival: (event, detail) => notes.push({ event, ...detail }),
+    });
+    assert.deepEqual(reports.map(report => [report.crystal.uuid, report.destroyed]), [[crystal.uuid, true]]);
+    return { used, notes };
+  }
+
+  assert.deepEqual(await run(false), { used: ['minecraft:bow'], notes: [] });
+  const candidate = await run(true);
+  assert.deepEqual(candidate.used, ['minecraft:golden_apple', 'minecraft:bow']);
+  assert.deepEqual(candidate.notes.map(({ event }) => event), ['cue', 'recovery', 'resume']);
+  const [cue, recovery, resume] = candidate.notes;
+  assert.equal(cue.phase, 'aim');
+  assert.equal(cue.reason, 'low-health');
+  assert.equal(resume.healthNadir, 14);
+  assert.equal(resume.remaining, 1);
+  assert.ok(cue.cueTick < recovery.recoveryTick && recovery.recoveryTick < resume.resumeTick);
+});
+
 test('a fighter in dragon breath swims toward observed support when the dry route is flooded', async () => {
   const { retreatFromDragonThreat } = await import('./expedition-end-crystals.mjs');
   const player = { inWorld: true, inWater: true, onGround: false,

@@ -666,10 +666,17 @@ try {
     } else if (generated) {
       const observations = resume
         ? readCrystalProgress(await readFile(join(dirname(statusFile), 'actions.jsonl'), 'utf8')) : undefined;
+      const survivalInterrupt = process.env.MUSHROOM_EXPEDITION_S7_SURVIVAL_INTERRUPT !== '0';
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'crystal_survival_mode',
+        enabled: survivalInterrupt }));
       await clearGeneratedCrystals(action, companion, entry => reportGeneratedCrystal(entry, camp), {
         cageOnly: process.env.MUSHROOM_EXPEDITION_CAGE_ONLY === '1',
         tallestOnly: process.env.MUSHROOM_EXPEDITION_TALLEST_ONLY === '1',
         progress: observations,
+        survivalInterrupt,
+        reportSurvival: (phase, evidence) => console.log(JSON.stringify({
+          at: new Date().toISOString(), action: `crystal_survival_${phase}`, ...evidence,
+        })),
       });
     } else {
       let crystal;

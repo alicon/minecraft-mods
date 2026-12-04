@@ -15,6 +15,8 @@ const END_RATIONS = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_
   .map(item => `minecraft:${item}`);
 const SPIKE_COUNT = 10;
 const CRYSTAL_WINDOW_TICKS = 11_400;
+const CRYSTAL_INPUTS = new Set(['go_to', 'move', 'look', 'use_item', 'break_block', 'place_block']);
+const CRYSTAL_PAUSED = Symbol('crystal work interrupted');
 const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
 const distance = (first, second) => Math.hypot(...first.map((coordinate, axis) => coordinate - second[axis]));
 
@@ -93,10 +95,11 @@ export async function enterEndermanRefuge(action, player) {
   return false;
 }
 
-async function fireAtCrystal(action, shot, radius, startingHealth) {
+async function fireAtCrystal(action, shot, radius, startingHealth, pause) {
   await hold(action, BOW);
   if (!await action('look', shot.aim)) return null;
-  if (Number.isFinite(startingHealth) && await dragonBreathThreat(action)) return undefined;
+  if (Number.isFinite(startingHealth)
+      && (pause ? await pause('bow-draw') : await dragonBreathThreat(action))) return undefined;
   const fired = await action('use_item', { ticks: 24 });
   if (!fired?.completed) return null;
   const interrupted = Number.isFinite(startingHealth) && fired.health <= startingHealth - 3;
@@ -104,7 +107,10 @@ async function fireAtCrystal(action, shot, radius, startingHealth) {
     const view = await action('get_entities', { type: CRYSTAL, radius });
     if (view && !view.entities.some(entity => entity.uuid === shot.crystal.uuid)) return shot.crystal.uuid;
     if (interrupted) return null;
-    if (Number.isFinite(startingHealth) && check % 2 === 0 && await dragonBreathThreat(action)) return null;
+    if (Number.isFinite(startingHealth) && check % 2 === 0) {
+      if (pause && await pause('shot-flight')) return undefined;
+      if (!pause && await dragonBreathThreat(action)) return null;
+    }
     await setTimeout(150);
   }
   return null;
@@ -198,7 +204,9 @@ export async function observeMissingCrystal(action, player, crystal, observation
   return false;
 }
 
-export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = false, tallestOnly = false, progress } = {}) {
+export async function clearGeneratedCrystals(action, uuid, report, {
+  cageOnly = false, tallestOnly = false, progress, survivalInterrupt = false, reportSurvival,
+} = {}) {
   // The bridge classifies neutral Endermen as enemies even before they attack.
   await action('set_reflexes', { autoDefend: false });
   const dogs = await action('get_entities', { type: DOG, radius: progress ? 128 : 32 });
@@ -223,7 +231,55 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
   let refugeUntil = 0;
   let usedRefuge = false;
   let started = progress?.started;
+  let interruption;
+  let nextThreatSample = -Infinity;
+  let reconsiderHealthAt = -Infinity;
   const goal = cageOnly || tallestOnly ? 1 : SPIKE_COUNT;
+
+  function noteHealth(player) {
+    if (lastHealth - player.health >= 0.5
+        && player.threats?.some(threat => threat.type === ENDERMAN && threat.distance <= 5)) {
+      refugeUntil = player.gameTime + 180;
+    }
+    lastHealth = player.health;
+  }
+
+  async function pause(phase, observation) {
+    const player = observation ?? await action('observe');
+    if (interruption) return true;
+    if (!player?.inWorld || player.dead || player.dimension !== END) return true;
+    noteHealth(player);
+    let reason;
+    if (player.health < 4 || (!player.onGround && !player.inWater)) reason = 'unsafe-stance';
+    else if (player.gameTime < refugeUntil) reason = 'enderman-damage';
+    else if (player.health < 16 && player.gameTime >= reconsiderHealthAt) reason = 'low-health';
+    else if (player.gameTime >= nextThreatSample) {
+      nextThreatSample = player.gameTime + 5;
+      if (await dragonBreathThreat(action)) reason = 'dragon-threat';
+    }
+    if (!reason) return false;
+    interruption = { phase, reason, cueTick: player.gameTime, cueHealth: player.health };
+    reportSurvival?.('cue', interruption);
+    return true;
+  }
+
+  function interruptible(phase) {
+    if (!survivalInterrupt) return action;
+    return Object.assign(async (name, args) => {
+      if (CRYSTAL_INPUTS.has(name) && await pause(phase)) throw CRYSTAL_PAUSED;
+      return action(name, args);
+    }, action);
+  }
+
+  const aim = interruptible('aim');
+  const navigate = interruptible('navigate');
+  const cagePause = survivalInterrupt ? pause : undefined;
+
+  function beginRecovery(player, response) {
+    if (!interruption || interruption.recoveryTick !== undefined) return;
+    interruption.recoveryTick = player.gameTime;
+    reportSurvival?.('recovery', { ...interruption, response, health: player.health });
+  }
 
   // A recovery observation is much cheaper than a shot or a cage climb.
   // Keep the native time limit independent of the number of brief waits.
@@ -233,11 +289,10 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       'The player became unsafe while clearing the End crystals');
     started ??= player.gameTime;
     if (player.gameTime - started >= CRYSTAL_WINDOW_TICKS) break;
-    if (lastHealth - player.health >= 0.5
-        && player.threats?.some(threat => threat.type === ENDERMAN && threat.distance <= 5)) {
-      refugeUntil = player.gameTime + 180;
+    noteHealth(player);
+    if (interruption) {
+      interruption.healthNadir = Math.min(interruption.healthNadir ?? interruption.cueHealth, player.health);
     }
-    lastHealth = player.health;
     if (!player.onGround && !player.inWater) {
       await setTimeout(200);
       continue;
@@ -250,10 +305,15 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       if (approaching) danger = [approaching];
     }
     if (danger) {
+      beginRecovery(player, 'retreat');
       await retreatFromDragonThreat(action, player, danger);
       continue;
     }
-    const sheltered = player.gameTime < refugeUntil && await enterEndermanRefuge(action, player);
+    let sheltered = false;
+    if (player.gameTime < refugeUntil) {
+      beginRecovery(player, 'refuge');
+      sheltered = await enterEndermanRefuge(action, player);
+    }
     if (sheltered) usedRefuge = true;
     if (usedRefuge && player.gameTime >= refugeUntil) {
       usedRefuge = false;
@@ -270,6 +330,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
     if (player.health < 16 && player.gameTime >= nextRecovery) {
       const inventory = await action('get_inventory');
       if (inventory.slots.some(stack => stack.id === 'minecraft:golden_apple')) {
+        beginRecovery(player, 'golden-apple');
         await action('look', { pitch: 50 });
         await hold(action, 'minecraft:golden_apple');
         await action('use_item', { ticks: 36 });
@@ -280,7 +341,10 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
     if (player.food < 18 || (player.health < 16 && player.food < 20)) {
       const inventory = await action('get_inventory');
       const meal = END_RATIONS.find(item => inventory.slots.some(stack => stack.id === item));
-      if (meal && await eatExpeditionMeal(action, player, meal, 60)) continue;
+      if (meal) {
+        beginRecovery(player, 'meal');
+        if (await eatExpeditionMeal(action, player, meal, 60)) continue;
+      }
     }
     if (sheltered) {
       await setTimeout(350);
@@ -291,6 +355,25 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       continue;
     }
 
+    if (interruption) {
+      reportSurvival?.('resume', { ...interruption, resumeTick: player.gameTime, remaining: goal - broken.size });
+      interruption = undefined;
+      // With no applicable recovery action, give progress a chance before
+      // reevaluating the same health level. New damage and threats still interrupt.
+      reconsiderHealthAt = player.gameTime + 40;
+    }
+
+    try {
+      await advanceCrystals(player, here);
+    } catch (error) {
+      if (error !== CRYSTAL_PAUSED) throw error;
+    }
+  }
+  assert.equal(broken.size, goal, cageOnly || tallestOnly
+    ? 'The selected generated crystal is still intact' : 'Some generated End crystals are still intact');
+  return [...seen.values()];
+
+  async function advanceCrystals(player, here) {
     const group = [Math.floor(here[0] / 6), Math.floor(here[2] / 6)].join(',');
     const view = await action('get_entities', { type: CRYSTAL, radius: 128 });
     for (const crystal of view?.entities ?? []) {
@@ -314,7 +397,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
           missing.push(crystal);
         }
       }
-      if (broken.size >= goal) break;
+      if (broken.size >= goal) return;
     }
     const tallest = tallestOnly && [...seen.values()].filter(crystal => cageStatus.get(crystal.uuid) === false)
       .sort((first, second) => second.pos[1] - first.pos[1])[0];
@@ -340,8 +423,8 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       if (!shot) positionsTried.add(exposed.key);
     }
     if (shot && (firing || detourSteps === 0)) {
-      const destroyed = await fireAtCrystal(action, shot, 128, player.health);
-      if (destroyed === undefined) continue;
+      const destroyed = await fireAtCrystal(aim, shot, 128, player.health, cagePause);
+      if (destroyed === undefined) return;
       positionsTried.add(shot.key);
       if (exposed) positionsTried.add(exposed.key);
       await report({ crystal: shot.crystal, position: here, destroyed: Boolean(destroyed), highArc: Boolean(shot.highArc) });
@@ -350,27 +433,26 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
         misses.set(shot.crystal.uuid, (misses.get(shot.crystal.uuid) ?? 0) + 1);
         if (firing) await action('get_entities', { type: 'minecraft:arrow', radius: 64, max: 16 });
       }
-      continue;
+      return;
     }
 
     if (!vantage && guarded.length && (cageOnly || broken.size >= 5) && player.health >= 16
         && player.gameTime >= nextCageAttempt) {
       const { crystal } = guarded.sort((a, b) => a.range - b.range)[0];
       nextCageAttempt = player.gameTime + 400;
-      const window = await openCrystalCage(action, player, crystal, () => dragonBreathThreat(action));
+      const window = await openCrystalCage(action, player, crystal, () => dragonBreathThreat(action), cagePause);
       if (window) {
         openedCages.set(crystal.uuid, window);
         await report({ crystal, position: window.line, openedCage: true });
         detourSteps = 0;
-        continue;
       }
-      continue;
+      return;
     }
 
     const next = candidates[0]?.crystal;
     if (!next && missing.some(crystal => absenceObservations.has(crystal.uuid))) {
       await setTimeout(300);
-      continue;
+      return;
     }
     if (vantage && (misses.get(activeWindow.crystal.uuid) ?? 0) >= 10) {
       throw new Error('The prepared firing line did not reach the opened crystal');
@@ -395,10 +477,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
       detourSteps = 5;
     }
     visited.push(here);
-    await stepOut(action, player, visited, destination, vantage ? 'elevation' : 'surface', rejected);
+    await stepOut(navigate, player, visited, destination, vantage ? 'elevation' : 'surface', rejected);
     detourSteps--;
   }
-  assert.equal(broken.size, goal, cageOnly || tallestOnly
-    ? 'The selected generated crystal is still intact' : 'Some generated End crystals are still intact');
-  return [...seen.values()];
 }

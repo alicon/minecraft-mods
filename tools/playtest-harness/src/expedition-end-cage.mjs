@@ -234,7 +234,7 @@ async function firingGround(action, crystal, plan) {
   return first ?? null;
 }
 
-export async function openCrystalCage(action, player, crystal, dangerous) {
+export async function openCrystalCage(action, player, crystal, dangerous, pause) {
   const [x, y, z] = crystal.pos.map(Math.floor);
   const floor = Math.floor(player.position.y);
   const low = floor - 6;
@@ -256,11 +256,12 @@ export async function openCrystalCage(action, player, crystal, dangerous) {
   const visited = [];
   const rejected = new Set();
   for (let approach = 0; horizontal(feet(player), plan.base) > 1 && approach < 12; approach++) {
-    if (player.health < 16 || await dangerous()) return null;
+    if (player.health < 16 || await dangerous() || (pause && await pause('cage-approach', player))) return null;
     visited.push(feet(player));
     if (!await stepOut(action, player, visited, plan.base, 'surface', rejected)) return null;
     player = await action('observe');
   }
+  if (pause && await pause('cage-approach')) return null;
   if (!(await action('go_to', { pos: plan.base, stopDistance: 0.3, maxTicks: 45 }))?.arrived) return null;
   player = await action('observe');
   if (!player.onGround || feet(player).join(',') !== plan.base.join(',')) return null;
@@ -268,6 +269,7 @@ export async function openCrystalCage(action, player, crystal, dangerous) {
     const dx = plan.base[0] + 0.5 - player.position.x;
     const dz = plan.base[2] + 0.5 - player.position.z;
     if (Math.hypot(dx, dz) <= 0.2) break;
+    if (pause && await pause('cage-center', player)) return null;
     await action('move', { forward: true, sneak: true, ticks: 2, yaw: Math.atan2(-dx, dz) * 180 / Math.PI });
     player = await action('observe');
     if (!player.onGround || feet(player).join(',') !== plan.base.join(',')) return null;
@@ -275,7 +277,8 @@ export async function openCrystalCage(action, player, crystal, dangerous) {
   await hold(action, blocks);
   let opened = false;
   for (let height = plan.base[1]; height < plan.top; height++) {
-    if (player.health < 16 || closeDragon(player) || await dangerous()) break;
+    if ((pause && await pause('cage-ascent', player)) || player.health < 16
+        || closeDragon(player) || await dangerous()) break;
     const placed = await action('place_block', { pos: feet(player) });
     if (!placed?.placed) break;
     player = await action('observe');
@@ -286,13 +289,14 @@ export async function openCrystalCage(action, player, crystal, dangerous) {
     if (!player.onGround || Math.floor(player.position.y) !== height + 1) break;
   }
   if (player.onGround && Math.floor(player.position.y) === plan.top && player.health >= 16
-      && !closeDragon(player) && !await dangerous()) {
+      && !closeDragon(player) && !await dangerous() && !(pause && await pause('cage-open', player))) {
     await hold(action, pickaxe);
     opened = true;
     for (const pos of bars) {
       const existing = await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' });
       if (!existing?.cells.some(cell => cell.b === BARS)) continue;
-      if (await dangerous() || !(await action('break_block', { pos, maxTicks: 75 }))?.broken) {
+      if ((pause && await pause('cage-open')) || await dangerous()
+          || !(await action('break_block', { pos, maxTicks: 75 }))?.broken) {
         opened = false;
         break;
       }
