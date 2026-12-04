@@ -2,11 +2,12 @@ import gzip
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fixtures import prepare_restore, read_json, tar_digest, write_json
 from history import Run
 from kb import benchmark_runs, category_replay, ingest
-from replay import SEGMENT, reproduction
+from replay import SEGMENT, reproduction, run_replay
 
 
 class CategoryReplayTests(unittest.TestCase):
@@ -129,3 +130,50 @@ class CategoryReplayTests(unittest.TestCase):
         trial['timed_out'] = False
         (report / 'campaign-launch').write_text('mode=fresh\nstage=iron\n')
         self.assertIsNone(reproduction(fixture, target, result)['reproduced'])
+
+    def test_legacy_village_replay_restores_and_verifies_the_native_start(self):
+        archived = self.root / 'archive'
+        (archived / 'saved-world').mkdir(parents=True)
+        header = 'Expedition Survival ready: seed=-11 world=Survival owner=12345678-0000-0000-0000-000000000001\n'
+        village = 'village -1024, 0, -416 start -1024, 71, -400'
+        origin_log = 'Expedition side trip origin: ' + village + '\n'
+        (archived / 'game.log').write_bytes((header + origin_log).replace('\n', '\r\n').encode())
+        (archived / 'source-build.txt').write_text(f'Revision {self.revision}\n')
+        (archived / 'campaign-launch').write_text('mode=fresh\nstage=iron\n')
+        (archived / 'playtest.log').write_text('Stage iron, policy rules.\n')
+        name = b'minecraft:respawn_radius'
+        tag = b'\x03' + len(name).to_bytes(2, 'big') + name
+        (archived / 'saved-world/level.dat').write_bytes(gzip.compress(tag + b'\x00\x00\x00\x00'))
+        row = Run('village', self.revision, 'iron', None, 'pool', 'fail-bot', self.category, str(archived),
+                  20, '2026-12-04T00:00:01+00:00', self.category)
+        ingest(self.database, [('mac', row)])
+        fixture = category_replay(self.database, self.category, use_seed=True)
+        data = read_json(fixture / 'fixture.json')
+
+        report = self.root / 'replayed'
+        report.mkdir()
+        (report / 'source-build.txt').write_text(f'Revision {self.revision}\n')
+        (report / 'campaign-launch').write_text('mode=fresh\nstage=iron\n')
+        (report / 'game.log').write_text(header)
+        trial = {'report': str(report), 'seed': -11, 'outcome': 'fail-bot', 'category': self.category}
+        result = {'revision': self.revision, 'run_id': 'probe', 'segments': {SEGMENT: {'runs': [trial]}}}
+        self.assertIsNone(reproduction(fixture, self.category, result)['reproduced'])
+        self.assertEqual(data['side_trip_origin'], village)
+
+        legacy = self.root / 'legacy'
+        data.pop('side_trip_origin')
+        data['origin'] = 'natural'
+        write_json(legacy / 'fixture.json', data)
+        self.assertIsNone(reproduction(legacy, self.category, result)['reproduced'])
+        (report / 'game.log').write_text(header + origin_log)
+        with patch('bench.run', return_value=result) as bench:
+            receipt = run_replay(legacy, self.category, self.root, self.revision, 'mac', 3500, 2)
+        self.assertTrue(receipt['reproduced'])
+        self.assertEqual(receipt['side_trip_origin'], village)
+        segment = bench.call_args.args[2][SEGMENT]
+        self.assertEqual(segment['start']['origin'], 'assisted')
+        self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_SIDE_TRIP'], '1')
+        self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_SIDE_TRIP_ORIGIN'], 'village')
+        (archived / 'game.log').write_text(header)
+        with self.assertRaisesRegex(ValueError, 'source game log'):
+            reproduction(legacy, self.category, result)
