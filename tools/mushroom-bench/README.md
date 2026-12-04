@@ -204,3 +204,38 @@ without lowering the latest rate below half the first comparable baseline,
 mark the category `architecture-suspect`. The rate comparison uses the same
 host, tick rate, suite and bridge. The gate files the history for #198. A deferred
 filing can be retried with `kb.py sync-architecture` and a GitHub token.
+
+## Check for a plateau
+
+```sh
+python3 tools/mushroom-bench/plateau.py --dry-run
+python3 tools/mushroom-bench/plateau.py --dry-run --started-at 2026-11-24 --at 2026-12-01
+```
+
+The detector compares completed passing gates with matching hosts, fixture
+rosters, bridge, suite, and tick rate. The headline test conditions on each
+segment's eligible trials and uses the product of segment pass rates. Older
+receipts without a roster fingerprint remain visible in the history count.
+The optional start date anchors the first weekly review when replaying history.
+
+Without `--dry-run`, the detector records each completed ten-gate window in
+the knowledge store and puts one pending request in
+`knowledge/convergence-request.json`. The reviewer acknowledges its exact
+request ID after posting the memo and records the evidence link. The next
+weekly deadline is seven days after that acknowledgment.
+
+Run an independent review on an existing request with
+`python3 tools/mushroom-bench/converge.py --source EXACT_MAC_PRODUCTION_SHA`.
+`--check` runs the detector first and uses the current Mac production SHA if
+it finds a pending request. The reviewer receives the taste document, the full
+knowledge brief, exact gate history, grouped failure rates, fix attempts and
+Git churn. Its two fresh read-only Codex sessions first diagnose capabilities,
+then inspect all prior hypotheses and propose experiments. The optional
+`knowledge/convergence-config.json` sets `timeout_seconds` (at least 2700),
+`codex`, `model` and `history_start`.
+
+Review artifacts stay under `knowledge/convergence/<request-id>/`. Add
+`--publish` to file the memo and up to three structural bets. Use repeated
+`--bet NUMBER` options to select proposals on the first publication. A retry
+uses the saved selection and checks GitHub receipts before repeating writes.
+Published experiments appear before failure categories in `kb.py brief`.

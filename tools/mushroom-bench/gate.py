@@ -1,6 +1,7 @@
 """Evaluate comparable native benchmark runs for promotion."""
 
 from collections import Counter
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -65,6 +66,7 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', cat
         raise ValueError('Benchmark evidence differs in hud_debug')
 
     rows = {}
+    rosters = {}
     invalid = []
     regressions = []
     categories = (Counter(), Counter())
@@ -78,6 +80,7 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', cat
         roster = trial_roster(before)
         if not roster or roster != trial_roster(after) or len(roster) != len(set(roster)):
             raise ValueError(f'Benchmark evidence has different or repeated fixtures for {name}')
+        rosters[name] = roster
         a, b = summarize(before), summarize(after)
         row = {'base_rate': a['pass_rate'], 'candidate_rate': b['pass_rate'],
                'regression_p': None, 'improvement_p': None}
@@ -92,6 +95,8 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', cat
             continue
         a_runs, b_runs = eligible(before), eligible(after)
         row.update(
+            base_counts={'passes': a['pass'], 'trials': len(a_runs)},
+            candidate_counts={'passes': b['pass'], 'trials': len(b_runs)},
             regression_p=one_sided(a['pass'], len(a_runs), b['pass'], len(b_runs), 'less'),
             improvement_p=one_sided(a['pass'], len(a_runs), b['pass'], len(b_runs), 'greater'),
         )
@@ -136,6 +141,7 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', cat
     return {'verdict': verdict, 'reason': reason, 'segments': rows, 'invalid_segments': invalid,
             'regressions': regressions, 'claims': measured, 'category_counts': category_counts,
             'category_trial_totals': dict(zip(('base', 'candidate'), totals)),
+            'roster_sha256': sha256(json.dumps(rosters, sort_keys=True).encode()).hexdigest(),
             'suite_sha256': base['suite_sha256'], 'bridge_sha256': base['bridge_sha256'], 'unmet_claims': missed}
 
 

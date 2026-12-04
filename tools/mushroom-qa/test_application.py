@@ -6,6 +6,7 @@ import unittest
 from application import Application, set_enabled
 from control import APPLICATION_PAUSE, APPLICATION_PAUSE_OWNER, apply_command
 from install import application_plist
+from supervisor import write_json
 
 
 class Child:
@@ -79,6 +80,32 @@ class ApplicationTest(unittest.TestCase):
         self.assertEqual(mac.read_text(), 'operator-pause')
         self.app.tick(108)
         self.assertEqual(self.started[-1], 'incident_worker')
+
+    def test_convergence_uses_the_configured_checkout_and_runs_hourly(self):
+        checkout = self.home / 'checkout'
+        converge = checkout / 'tools/mushroom-bench/converge.py'
+        converge.parent.mkdir(parents=True)
+        converge.touch()
+        config = self.home / 'knowledge/convergence-config.json'
+        config.parent.mkdir()
+        write_json(config, {'checkout': str(checkout)})
+        dispatched = []
+
+        def spawn(command, **_):
+            dispatched.append(command[2:])
+            child = Child(len(dispatched))
+            child.code = 0
+            return child
+
+        app = Application(self.home, spawn=spawn)
+        app.tick(100)
+        app.tick(102)
+        expected = [str(converge), '--qa-home', str(self.home), '--check', '--publish']
+        self.assertEqual(dispatched.count(expected), 1)
+        app.tick(3701)
+        self.assertEqual(dispatched.count(expected), 1)
+        app.tick(3702)
+        self.assertEqual(dispatched.count(expected), 2)
 
     def test_launchd_keeps_one_application_running_after_sign_in(self):
         settings = plistlib.loads(application_plist(self.home / 'meta-supervisor'))
