@@ -22,6 +22,7 @@ REPO = Path(__file__).resolve().parents[2]
 DEBUG_VIEW = Path('tools/playtest-harness/src/expedition-debug-view.mjs')
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
 from pool_supervisor import benchmark_slots, mac_available_memory_gib, ssh_base_cmd, windows_available_gib  # noqa: E402
+from windows_admission import SAMPLE_TTL_SECONDS, live_windows_bench_sample  # noqa: E402
 
 
 @contextmanager
@@ -42,6 +43,12 @@ def pool_lock(pool, timeout=60):
 def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0):
     deadline = time.monotonic() + timeout
     while True:
+        live_windows = None
+        sampled_slots = 0
+        if host == 'windows':
+            sampled_slots = benchmark_slots(read_json(pool / 'pool-config.json'), 'windows')
+            if sampled_slots:
+                live_windows = live_windows_bench_sample(pool, ssh_base_cmd(), sampled_slots)
         with pool_lock(pool, max(0, min(timeout, deadline - time.monotonic()))):
             config = read_json(pool / 'pool-config.json')
             reserved = benchmark_slots(config, host)
@@ -49,7 +56,8 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0):
                 raise ValueError(f'The pool has no configured {host} benchmark slots')
             state = read_json(pool / 'pool-state.json')
             observed = datetime.fromisoformat(state['at_utc'])
-            fresh = (datetime.now(timezone.utc) - observed).total_seconds() <= 180
+            age = (datetime.now(timezone.utc) - observed).total_seconds()
+            fresh = 0 <= age <= 180
             acknowledged = fresh and state.get('bench_slots', {}).get(host) == reserved
             memory_slots = 0
             remote_slots = set()
@@ -65,15 +73,19 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0):
                     memory_slots = min(memory_slots, int(target) - state['mac']['active_count'] - booting)
             if acknowledged and host == 'windows':
                 current = state['windows']
+                if live_windows is not None and sampled_slots == reserved:
+                    current = {**current, **live_windows}
+                elif age > SAMPLE_TTL_SECONDS:
+                    # Keep the fleet's acknowledgement, but wait for fresh Windows memory.
+                    current = {**current, 'available_gib': 0, 'commit_headroom_gib': 0}
                 available = windows_available_gib(current) - float(config.get('windows_min_free_gib', 6.5))
                 commit = current.get('commit_headroom_gib', 0) - float(config.get('windows_min_commit_headroom_gib', 3.2))
-                # The fleet target is reduced by the reserved slots. Leave its
-                # current ordinary launches time to settle before admitting.
                 ordinary = current.get('active_count', 0) + current.get('starting_count', 0)
                 fleet_target = int(config.get('windows_target_active', 7))
                 memory_slots = max(0, min(int(min(available, commit) // 2.2), fleet_target - ordinary))
                 remote_starting = set(current.get('bench_starting_slots', []))
-                remote_slots = set(current.get('bench_active_slots', [])) | remote_starting
+                remote_slots = (set(current.get('bench_active_slots', [])) | remote_starting
+                                | set(current.get('bench_listening_slots', [])))
             claimed = []
             occupied = 0
             for slot in range(reserved):
