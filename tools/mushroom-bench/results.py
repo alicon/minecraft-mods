@@ -33,10 +33,25 @@ MUSHROOM_INVARIANT = re.compile(
     r"The dog at the end was not the dog first adopted|"
     r"The original dog's harness and vest did not reload)",
 )
+MONITOR_CATEGORY = re.compile(r'^(?P<prefix>(?P<subject>[MP])\d+(?P<suffix>(?:-[a-z0-9]+)+): )(?P<detail>.+)$')
 
 
 def normalize_category(error):
-    return re.sub(r'\d+', 'N', ' '.join(error.split()))
+    category = ' '.join(error.split())
+    monitor = MONITOR_CATEGORY.fullmatch(category)
+    if monitor:
+        return monitor['prefix'] + re.sub(r'\d+', 'N', monitor['detail'])
+    return re.sub(r'\d+', 'N', category)
+
+
+def category_matches(observed, expected):
+    observed = normalize_category(observed)
+    expected = normalize_category(expected)
+    if observed == expected:
+        return True
+    # Old replay fixtures normalized the monitor's identifier along with the detail.
+    monitor = MONITOR_CATEGORY.fullmatch(observed)
+    return bool(monitor and expected == f"{monitor['subject']}N{monitor['suffix']}: {monitor['detail']}")
 
 
 def read_log(report, name):
