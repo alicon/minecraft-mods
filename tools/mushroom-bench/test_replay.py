@@ -95,6 +95,7 @@ class CategoryReplayTests(unittest.TestCase):
 
     def test_staged_seed_preserves_archive_game_rule_and_checks_native_mode(self):
         report = self.root / 'staged'
+        target = 'Caused by: java.lang.AssertionError: Feeding fixture never observed Mushroom chasing the sheep'
         (report / 'saved-world').mkdir(parents=True)
         owner = '12345678-0000-0000-0000-000000000001'
         (report / 'game.log').write_text(f'Expedition Survival ready: seed=-11 world=Copied Survival owner={owner}\n')
@@ -103,15 +104,28 @@ class CategoryReplayTests(unittest.TestCase):
         name = b'minecraft:respawn_radius'
         tag = b'\x03' + len(name).to_bytes(2, 'big') + name
         (report / 'saved-world/level.dat').write_bytes(gzip.compress(tag + b'\x00\x00\x00\x05'))
-        row = Run('staged', self.revision, 'feeding', None, 'manual', 'fail-harness', self.category, str(report),
-                  20, '2026-12-04T00:00:01+00:00', self.category)
+        row = Run('staged', self.revision, 'feeding', None, 'manual', 'fail-harness', target, str(report),
+                  20, '2026-12-04T00:00:01+00:00', target)
         ingest(self.database, [('mac', row)])
-        fixture = category_replay(self.database, self.category, use_seed=True)
+        fixture = category_replay(self.database, target, use_seed=True)
         self.assertEqual(read_json(fixture / 'fixture.json')['spawn_radius'], 5)
-        trial = {'report': str(report), 'seed': -11, 'outcome': 'fail-harness', 'category': self.category}
+        trial = {'report': str(report), 'seed': -11, 'outcome': 'fail-harness', 'category': target}
         result = {'revision': self.revision, 'run_id': 'probe', 'segments': {SEGMENT: {'runs': [trial]}}}
-        receipt = reproduction(fixture, self.category, result)
+        receipt = reproduction(fixture, target, result)
         self.assertTrue(receipt['reproduced'])
         self.assertIsNone(receipt['native_restore_verified'])
+        trial.update(host='windows', ready_receipt=None, returncode=1,
+                     category='ValueError: Windows client never confirmed readiness on the expected fixture')
+        with (report / 'game.log').open('a') as log:
+            log.write('Caused by: java.lang.AssertionError: unrelated setup failure\n')
+        self.assertIsNone(reproduction(fixture, target, result)['reproduced'])
+        with (report / 'game.log').open('a') as log:
+            log.write(target + '\n')
+        observed = reproduction(fixture, target, result)
+        self.assertTrue(observed['reproduced'])
+        self.assertEqual(observed['category_evidence'], 'native-terminal-log')
+        trial['timed_out'] = True
+        self.assertIsNone(reproduction(fixture, target, result)['reproduced'])
+        trial['timed_out'] = False
         (report / 'campaign-launch').write_text('mode=fresh\nstage=iron\n')
-        self.assertIsNone(reproduction(fixture, self.category, result)['reproduced'])
+        self.assertIsNone(reproduction(fixture, target, result)['reproduced'])
