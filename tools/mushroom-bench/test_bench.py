@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import socket
+import subprocess
 import tempfile
 from threading import Event
 import unittest
@@ -9,7 +10,7 @@ from unittest.mock import Mock, patch
 from bench import import_trials
 from fixtures import prepare_restore, read_json, sha256, tar_digest, write_json
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
-from windows_worker import collect_windows_trial, read_native_receipt
+from windows_worker import collect_windows_trial, read_native_receipt, remote
 from worker import launch_trial, wall_timeout_seconds
 
 
@@ -159,6 +160,34 @@ class MacWorkerTests(unittest.TestCase):
             self.assertGreater(port, 1023)
             self.assertNotEqual(port, previous_port)
             self.assertEqual(read_json(root / 'trial' / 'launch.json')['port'], port)
+
+
+class WindowsTransportTests(unittest.TestCase):
+    def test_retries_a_reset_during_key_exchange(self):
+        reset = subprocess.CompletedProcess([], 255, b'', b'kex_exchange_identification: read: Connection reset by peer')
+        success = subprocess.CompletedProcess([], 0, b'receipt\n', b'')
+        with patch('windows_worker.subprocess.run', side_effect=[reset, success]) as run, \
+                patch('windows_worker.time.sleep') as sleep:
+            self.assertEqual(remote('echo receipt'), 'receipt')
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args_list[0].kwargs['input'], run.call_args_list[1].kwargs['input'])
+        sleep.assert_called_once_with(1)
+
+    def test_stops_after_two_handshake_retries(self):
+        reset = subprocess.CompletedProcess([], 255, b'', b'kex_exchange_identification: Connection closed by peer')
+        with patch('windows_worker.subprocess.run', return_value=reset) as run, \
+                patch('windows_worker.time.sleep') as sleep:
+            with self.assertRaisesRegex(OSError, 'Connection closed by peer'):
+                remote('echo receipt')
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
+
+    def test_does_not_repeat_a_command_after_an_ambiguous_disconnect(self):
+        disconnect = subprocess.CompletedProcess([], 255, b'', b'Connection reset by peer')
+        with patch('windows_worker.subprocess.run', return_value=disconnect) as run:
+            with self.assertRaisesRegex(OSError, 'Connection reset by peer'):
+                remote('Start-ScheduledTask -TaskName trial')
+        run.assert_called_once()
 
 
 class AttemptImportTests(unittest.TestCase):

@@ -27,13 +27,29 @@ $bench = Join-Path $env:USERPROFILE 'MushroomQA\bench'
 """
 
 
+def run_ssh(command, *, timeout, **options):
+    deadline = time.monotonic() + timeout
+    for delay in (1, 2, None):
+        result = subprocess.run(command, timeout=max(0, deadline - time.monotonic()), **options)
+        error = result.stderr
+        if isinstance(error, bytes):
+            error = error.decode('utf-8', errors='replace')
+        # A reset during key exchange happened before authentication or any
+        # command. An ambiguous disconnect later in the session is not safe
+        # to retry here, especially during scheduled-task registration.
+        before_auth = (result.returncode == 255 and error.startswith('kex_exchange_identification:')
+                       and ('Connection reset' in error or 'Connection closed' in error))
+        if not before_auth or delay is None or time.monotonic() + delay >= deadline:
+            return result
+        time.sleep(delay)
+
+
 def remote(script, timeout=40, stdout=None):
     command = [*ssh_base_cmd(), 'powershell.exe', '-NoProfile', '-NonInteractive',
                '-EncodedCommand', BOOTSTRAP]
     payload = base64.b64encode((PS + script).encode('utf-8')) + b'\n'
-    result = subprocess.run(command, input=payload,
-                            stdout=subprocess.PIPE if stdout is None else stdout,
-                            stderr=subprocess.PIPE, timeout=timeout)
+    result = run_ssh(command, input=payload, stdout=subprocess.PIPE if stdout is None else stdout,
+                     stderr=subprocess.PIPE, timeout=timeout)
     if result.returncode:
         raise OSError(result.stderr.decode('utf-8', errors='replace').strip()
                       or f'Windows benchmark SSH exited with {result.returncode}')
@@ -61,7 +77,7 @@ if (Test-Path -LiteralPath $target) {{
         command = ['/usr/bin/sftp', '-q', '-b', '-', *ssh_base_cmd()[1:]]
         quoted = str(path).replace('\\', '\\\\').replace('"', '\\"')
         batch = f'put "{quoted}" "MushroomQA/bench/incoming/{pending}"\n'
-        result = subprocess.run(command, input=batch, text=True, capture_output=True, timeout=180)
+        result = run_ssh(command, input=batch, text=True, capture_output=True, timeout=180)
         if result.returncode:
             raise OSError(result.stderr.strip() or 'Windows benchmark upload failed')
         remote(f"""
