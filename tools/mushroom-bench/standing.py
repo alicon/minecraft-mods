@@ -165,7 +165,8 @@ class Backlog:
                     starting = (sum(is_starting(self.trial_path(trial, run_id))
                                     for run_id, trial, _ in jobs.values()) if host == 'mac' else 0)
                     try:
-                        claims = admit_workers(self.pool, len(trials), 0, host, local_starting=starting)
+                        claims = admit_workers(self.pool, len(trials), 0, host, local_starting=starting,
+                                               defer_to_gate=True)
                     except TimeoutError:
                         claims = []
                     for slot, lease in claims:

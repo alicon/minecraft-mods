@@ -3,6 +3,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -20,7 +21,7 @@ from threading import Event, Lock
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
 from gate import compare_gate, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
 from results import WALL_TIMEOUT, classify, compare, headline, read_log, summarize, violation_counts
-from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, snapshot, unpack
+from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
 from pool_supervisor import benchmark_host_receipts, recorded_java_pin
 from windows_worker import collect_windows_trial, launch_windows_trial
 
@@ -302,6 +303,11 @@ def run(args, qa_home, definitions):
                 requires_mac = args.host == 'mixed' and name == 'S6-end-entry'
                 pending.append((name, case, run_id, requires_mac))
 
+    stop = Event()
+    gate_queue = (queue_gate_trials(pool, args.host, args.slot_wait, stop)
+                  if pending and getattr(args, 'gate_priority', False) else nullcontext())
+    gate_request = None
+
     def checkpoint(finished=False):
         if finished:
             output['finished_at'] = now()
@@ -315,8 +321,6 @@ def run(args, qa_home, definitions):
         if omitted:
             output['unmeasured_starts'] = omitted
         write_json(attempt, output)
-
-    stop = Event()
 
     def work(host, slot, handle):
         with tempfile.TemporaryDirectory(prefix='mushroom-bench-', dir='/private/tmp') as scratch:
@@ -334,6 +338,9 @@ def run(args, qa_home, definitions):
                     if index is None:
                         return
                     name, case, trial_id, _ = pending.pop(index)
+                    if not pending and gate_request is not None:
+                        # The last waiting trial owns a slot. Standing work can fill any other slots.
+                        gate_request.close()
                 case_root = bench / 'runs' / revision / name / case[0] / trial_id
                 if host == 'windows':
                     result = launch_windows_trial(archive, digest, jar, output['bridge_sha256'],
@@ -387,7 +394,7 @@ def run(args, qa_home, definitions):
         mac_recovery_jobs = set()
         admission_started = datetime.now(timezone.utc)
         try:
-            with ThreadPoolExecutor() as executor:
+            with gate_queue as gate_request, ThreadPoolExecutor() as executor:
                 try:
                     if reattach:
                         with pool_lock(pool):
@@ -583,7 +590,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     def measure(revision, names, *, resume_standing=True):
         result = run(argparse.Namespace(revision=revision, segments=names, k=K, tick_rate=args.tick_rate,
                                        baseline=False, host=args.host, slot_wait=args.slot_wait, resume=[],
-                                       reattach=[], reattach_mac=[], resume_standing=resume_standing), qa_home, definitions)
+                                       reattach=[], reattach_mac=[], resume_standing=resume_standing,
+                                       gate_priority=True), qa_home, definitions)
         attempts[revision].append(result['run_id'])
         return result
 

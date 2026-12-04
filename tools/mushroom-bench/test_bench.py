@@ -1,3 +1,4 @@
+from argparse import Namespace
 import base64
 import io
 import json
@@ -10,7 +11,7 @@ from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
-from bench import import_trials, mac_reattach_requests
+from bench import import_trials, mac_reattach_requests, run as run_benchmark
 from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
@@ -25,6 +26,45 @@ PASS = {
 
 
 class AdmissionTests(unittest.TestCase):
+    def test_waiting_gate_gets_the_next_slot_and_standing_resumes_during_play(self):
+        with tempfile.TemporaryDirectory() as directory:
+            qa = Path(directory)
+            pool = qa / 'dads-beast'
+            runtime = qa / 'mac-runtime'
+            runtime.mkdir()
+            (runtime / 'mc-agent-mcp-test.jar').write_bytes(b'bridge')
+            slots = {'mac': 1, 'windows': 2}
+            write_json(pool / 'pool-config.json', {'bench_slots': slots})
+            write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': slots, 'mac': {},
+                                                 'windows': {'available_gib': 13, 'commit_headroom_gib': 20}})
+            revision = 'a' * 40
+            args = Namespace(revision=revision, segments=None, k=1, tick_rate=20, baseline=False,
+                             host='windows', slot_wait=1, resume=[], reattach=[], reattach_mac=[], gate_priority=True)
+            definitions = {'S4': {'id': 'S4', 'start': {}, 'max_ticks': 200}}
+
+            def admit(*arguments):
+                with self.assertRaisesRegex(TimeoutError, 'gate is first'):
+                    admit_workers(pool, 1, 0, 'windows', defer_to_gate=True)
+                mac_slot, mac_lease = admit_workers(pool, 1, 0, 'mac', defer_to_gate=True)[0]
+                with mac_lease:
+                    self.assertEqual(mac_slot, 0)
+                return admit_workers(*arguments)
+
+            def launch(_archive, _digest, _jar, _bridge, _revision, root, _segment, case, gate_slot, _rate, _stop):
+                standing_slot, standing_lease = admit_workers(pool, 1, 0, 'windows', defer_to_gate=True)[0]
+                with standing_lease:
+                    self.assertEqual((gate_slot, standing_slot), (0, 1))
+                return {'fixture': case[0], 'outcome': 'pass', 'category': None, 'report': str(root)}
+
+            with patch('bench.git', return_value=revision), \
+                    patch('bench.snapshot', return_value=(qa / 'archive.zip', 'digest')), \
+                    patch('bench.cases', return_value=[('seed-1', 1, None)]), \
+                    patch('worker.mac_available_memory_gib', return_value=(12, 1)), \
+                    patch('bench.admit_workers', side_effect=admit), \
+                    patch('bench.launch_windows_trial', side_effect=launch):
+                result = run_benchmark(args, qa, definitions)
+            self.assertEqual(result['segments']['S4']['pass'], 1)
+
     def test_windows_uses_available_memory_without_bypassing_commit_reserve(self):
         with tempfile.TemporaryDirectory() as directory:
             pool = Path(directory)

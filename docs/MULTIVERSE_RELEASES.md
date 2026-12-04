@@ -21,11 +21,11 @@ The web gate runs the backend tests and serves the candidate against a disposabl
 
 For Java, run the segment benchmark against the host's current production pin. Use the same fixtures and tick rate for both revisions. Add `--claims` for each claimed segment or failure-category improvement. Save the result table on the owning issue. The Mac release coordinator and the pool require a `PASS` receipt for the host and exact candidate in `bench/gates/<candidate-sha>.json`. The file keeps independent `hosts.mac` and `hosts.windows` receipts. If the production pin changes before promotion, run the comparison against the new pin.
 
-The gate can resume the latest standing trial for each fixture when its native report and source, host, fixture, rate, suite and bridge match. It launches missing trials through normal admission. If the resulting comparison has an invalid segment, the gate reruns that segment without reusing the standing receipts.
+The gate can resume the latest standing trial for each fixture when its native report and source, host, fixture, rate, suite and bridge match. Its waiting trials get first claim on that host's next benchmark slots within the existing memory limits. Standing trials already running can finish. If the resulting comparison has an invalid segment, the gate reruns that segment without reusing the standing receipts.
 
 The gate reuses completed results that match the revision, fixture roster, host, bridge and tick rate. A measured regression can reject a candidate before the remaining segments run. A comparison must cover every in-scope segment before it can pass. The knowledge store records the authorization and receipt path before the passing gate file is published.
 
-    python3 tools/mushroom-bench/bench.py gate --candidate <candidate-sha> --base <production-sha> --issue <issue>
+    python3 tools/mushroom-bench/bench.py gate --host <mac|windows> --candidate <candidate-sha> --base <production-sha> --issue <issue>
 
 The issue comment uses `GH_TOKEN` or `GITHUB_TOKEN`. For emergency repairs to broken infrastructure, `--change-kind infrastructure --override "<reason>"` records the signed-in GitHub author, reason and audit comment on #191. The override requires a successful audit comment before the gate can authorize promotion.
 

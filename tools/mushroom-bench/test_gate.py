@@ -212,6 +212,7 @@ class GateTests(unittest.TestCase):
                     patch('bench.run', side_effect=[before, after]) as run, redirect_stdout(io.StringIO()):
                 self.assertEqual(evaluate_gate(args, root, selected, candidate, base, path), 1)
             self.assertEqual([call.args[0].segments for call in run.call_args_list], [['S5-eyes'], ['S5-eyes']])
+            self.assertTrue(all(call.args[0].gate_priority for call in run.call_args_list))
             receipt = read_json(path)['hosts']['mac']
             self.assertEqual(receipt['regressions'], ['S5-eyes'])
             self.assertEqual(receipt['measured_scope'], list(selected))

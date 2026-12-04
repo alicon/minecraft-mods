@@ -57,6 +57,11 @@ python3 tools/mushroom-bench/standing.py --plan /path/to/plan.json --state-dir /
 ```
 
 Each trial writes a separate result and leaves the canonical baseline alone.
+When a gate on the same host needs native trials, it gets first claim on new
+leases under the usual memory limits. Running trials finish normally. The
+standing backlog can claim free slots once the gate's last waiting trial has
+a lease.
+
 Use the same plan and state directory to collect outstanding native trials
 after a restart. To drain the backlog, create `stop-standing` in the state
 directory. Remove it before resuming. Use a new state directory for a changed

@@ -39,10 +39,47 @@ def pool_lock(pool, timeout=60):
         yield
 
 
-def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0):
+def gate_queue_path(pool, host):
+    return pool / f'bench-{host}-gate-queue.lock'
+
+
+@contextmanager
+def queue_gate_trials(pool, host, timeout, stop):
+    """Give one host's gate first claim on new leases while it has unassigned trials."""
+    deadline = time.monotonic() + timeout
+    with gate_queue_path(pool, host).open('a') as request:
+        while not stop.is_set():
+            try:
+                with pool_lock(pool, min(0.5, max(0, deadline - time.monotonic()))):
+                    fcntl.flock(request, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except (BlockingIOError, TimeoutError):
+                pass
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f'Could not queue the {host} gate before the admission deadline')
+            stop.wait(min(0.5, remaining))
+        else:
+            raise RuntimeError(f'Interrupted while queuing {host} gate trials')
+        yield request
+
+
+def yield_to_gate(pool, host):
+    if not gate_queue_path(pool, host).is_file():
+        return
+    with gate_queue_path(pool, host).open('a') as request:
+        try:
+            fcntl.flock(request, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise TimeoutError(f'The {host} gate is first in the benchmark queue') from error
+
+
+def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_to_gate=False):
     deadline = time.monotonic() + timeout
     while True:
         with pool_lock(pool, max(0, min(timeout, deadline - time.monotonic()))):
+            if defer_to_gate:
+                yield_to_gate(pool, host)
             config = read_json(pool / 'pool-config.json')
             reserved = benchmark_slots(config, host)
             if not reserved:
