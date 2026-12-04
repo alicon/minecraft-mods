@@ -128,7 +128,8 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		if (start == ExpeditionBenchmarkStart.NETHER_ENTRY) {
 			level = Objects.requireNonNull(server.getLevel(Level.NETHER));
 			var entrance = camp.north(3);
-			var exit = new BlockPos(Math.floorDiv(entrance.getX(), 8), 72, Math.floorDiv(entrance.getZ(), 8));
+			var linkedColumn = new BlockPos(Math.floorDiv(entrance.getX(), 8), 72, Math.floorDiv(entrance.getZ(), 8));
+			var exit = findNetherPad(level, linkedColumn);
 			ExpeditionPortalClientScenario.preparePortal(home, entrance, true);
 			ExpeditionPortalClientScenario.preparePortal(level, exit, true);
 			landing = exit.south(3);
@@ -169,12 +170,44 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 	private static BlockPos drySurface(ServerLevel level, BlockPos column) {
 		level.getChunk(column);
 		var feet = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, column);
+		return hasDryFooting(level, feet) ? feet : null;
+	}
+
+	private static BlockPos findNetherPad(ServerLevel level, BlockPos linkedColumn) {
+		// Keep the pad within the return portal's Overworld search radius.
+		for (int step = 0; step <= 64; step++) {
+			int delta = (step + 1) / 2 * (step % 2 == 0 ? -1 : 1);
+			for (var column : BlockPos.spiralAround(linkedColumn.above(delta), 12, Direction.EAST, Direction.SOUTH)) {
+				for (var direction : Direction.Plane.HORIZONTAL) {
+					int edge = direction.getAxis() == Direction.Axis.Z ? 5 : direction == Direction.EAST ? 4 : 3;
+					if (leadsIntoCave(level, column.relative(direction, edge), direction)) return column.immutable();
+				}
+			}
+		}
+		throw new AssertionError("Expected a clear route from the staged Nether portal to the generated cave");
+	}
+
+	private static boolean leadsIntoCave(ServerLevel level, BlockPos edge, Direction outward) {
+		var position = edge;
+		for (int step = 0; step < 8; step++) {
+			var next = position.relative(outward);
+			level.getChunk(next);
+			if (hasDryFooting(level, next)) position = next;
+			else if (hasDryFooting(level, next.below())) position = next.below();
+			else if (hasDryFooting(level, next.above())) position = next.above();
+			else return false;
+		}
+		return true;
+	}
+
+	private static boolean hasDryFooting(ServerLevel level, BlockPos feet) {
 		var floor = feet.below();
 		var ground = level.getBlockState(floor);
-		return ground.isFaceSturdy(level, floor, Direction.UP) && ground.getFluidState().isEmpty()
-				&& level.getBlockState(feet).getCollisionShape(level, feet).isEmpty()
+		var feetState = level.getBlockState(feet);
+		return ground.isFaceSturdy(level, floor, Direction.UP) && ground.getFluidState().isEmpty() && !ground.is(Blocks.MAGMA_BLOCK)
+				&& feetState.getCollisionShape(level, feet).isEmpty() && !feetState.is(Blocks.FIRE) && !feetState.is(Blocks.SOUL_FIRE)
 				&& level.getBlockState(feet.above()).getCollisionShape(level, feet.above()).isEmpty()
-				&& level.getFluidState(feet).isEmpty() && level.getFluidState(feet.above()).isEmpty() ? feet : null;
+				&& level.getFluidState(feet).isEmpty() && level.getFluidState(feet.above()).isEmpty();
 	}
 
 	private static void prepareCamp(ServerLevel level, BlockPos center) {
