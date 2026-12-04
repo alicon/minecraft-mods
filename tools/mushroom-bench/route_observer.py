@@ -4,7 +4,6 @@ import argparse
 from collections import defaultdict
 from contextlib import closing
 import json
-import os
 from pathlib import Path
 import re
 import sqlite3
@@ -12,6 +11,7 @@ import sys
 from urllib.error import HTTPError
 
 from calibrate_observer import ALERT_SCORE, CASES_PER_CLASS, FALSE_POSITIVE_LIMIT
+from convergence_filing import github_client
 from file_violations import Github, filing_lock
 from fixtures import read_json, write_json
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE
@@ -138,6 +138,17 @@ def publish(github, qa_home, groups, receipt_path):
     return results
 
 
+def publish_active(qa_home, repo='alicon/minecraft-mods'):
+    state = qa_home / 'knowledge' / 'observer-routing.json'
+    with filing_lock(state.with_suffix('.lock')):
+        groups = active_findings(qa_home)
+        if not groups:
+            return []
+        authenticated = github_client(qa_home)
+        github = Github(repo, authenticated.token, label=LABEL, label_description='Live sanity observer finding')
+        return publish(github, qa_home, groups, state)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qa-home', type=Path, default=DEFAULT_QA_HOME)
@@ -145,23 +156,15 @@ def main():
     parser.add_argument('--apply', action='store_true')
     options = parser.parse_args()
     qa_home = options.qa_home.resolve()
-    state = qa_home / 'knowledge' / 'observer-routing.json'
     try:
         if not re.fullmatch(r'[\w.-]+/[\w.-]+', options.repo):
             raise ValueError('Invalid repository')
-        with filing_lock(state.with_suffix('.lock')):
+        if not options.apply:
             groups = active_findings(qa_home)
-            if not options.apply:
-                print(json.dumps({kind: rows[0]['count'] for kind, rows in groups.items()}, indent=2))
-                return 0
-            if not groups:
-                return 0
-            token = os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
-            if not token:
-                raise ValueError('Set GH_TOKEN or GITHUB_TOKEN to file observer findings')
-            github = Github(options.repo, token, label=LABEL, label_description='Live sanity observer finding')
-            for action, number in publish(github, qa_home, groups, state):
-                print(f'{action} #{number}')
+            print(json.dumps({kind: rows[0]['count'] for kind, rows in groups.items()}, indent=2))
+            return 0
+        for action, number in publish_active(qa_home, options.repo):
+            print(f'{action} #{number}')
     except (OSError, ValueError, sqlite3.Error) as error:
         print(f'Observer routing stopped. {error}', file=sys.stderr)
         return 1

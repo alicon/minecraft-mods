@@ -1,0 +1,30 @@
+const assert = require('node:assert/strict');
+const { mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const test = require('node:test');
+
+test('score three waits for dry ground and the original disposable controller', async t => {
+  const { ObserverStop, observerStop } = await import('./expedition-observer-stop.mjs');
+  const report = await mkdtemp(join(tmpdir(), 'observer-fixture-'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  const owner = join(report, 'controller-owner');
+  const request = join(report, 'observer-stop-request.json');
+  await writeFile(owner, 'fixture-controller');
+  assert.equal(await observerStop(report, false), undefined);
+  const stop = await observerStop(report, true);
+  const result = join(report, 'observer-stop-receipt.json');
+  const base = { id: 'a'.repeat(64), owner: 'fixture-controller', tick: 90, score: 3, kind: 'starving' };
+  const player = { inWorld: true, onGround: true, air: 300, health: 12, gameTime: 100 };
+  await writeFile(request, JSON.stringify({ ...base, score: 2 }));
+  await stop(player);
+  await writeFile(request, JSON.stringify(base));
+  await stop({ ...player, inWater: true });
+  await stop({ ...player, threats: [{ distance: 3 }] });
+  await writeFile(owner, 'replacement-controller');
+  await stop(player);
+  await assert.rejects(readFile(result), { code: 'ENOENT' });
+  await writeFile(owner, base.owner);
+  await assert.rejects(stop(player), error => error instanceof ObserverStop && error.message === 'wtf:starving');
+  assert.deepEqual(JSON.parse(await readFile(result)), { ...base, safe_tick: 100 });
+});

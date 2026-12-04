@@ -86,6 +86,26 @@ def record_native_proof(report, criteria, returncode):
                     stream.write(verified + '\n')
 
 
+def observer_category(report, status, playtest):
+    if status != 'failed':
+        return
+    try:
+        receipt = json.loads(read_log(report, 'observer-stop-receipt.json'))
+    except ValueError:
+        return
+    if not isinstance(receipt, dict):
+        return
+    kind, tick, safe_tick = (receipt.get(key) for key in ('kind', 'tick', 'safe_tick'))
+    if (receipt.get('score') != 3 or not isinstance(kind, str)
+            or not re.fullmatch(r'(?:other:)?[a-z][a-z0-9-]{0,35}', kind)
+            or not re.fullmatch(r'[a-f0-9]{64}', str(receipt.get('id', '')))
+            or type(tick) is not int or type(safe_tick) is not int or safe_tick < tick):
+        return
+    category = f'wtf:{kind}'
+    if any(line.endswith(f' | Run stopped. {category}') for line in playtest.splitlines()):
+        return category
+
+
 def classify(report, criteria, returncode, timed_out=False, *, include_passive=True):
     status = read_log(report, 'status').strip()
     playtest = read_log(report, 'playtest.log')
@@ -123,6 +143,8 @@ def classify(report, criteria, returncode, timed_out=False, *, include_passive=T
         elif returncode and returncode > 0 and any(line.endswith(NATIVE_OWNER_DEATH) for line in native_errors):
             # Minecraft can close the bridge after the server has already verified the death.
             outcome, error = 'fail-bot', OWNER_DEATH_CATEGORY
+        elif observer_failure := observer_category(report, status, playtest):
+            return 'fail-bot', observer_failure
         elif deadline and returncode and returncode > 0 and all(TRANSPORT.search(line) for line in terminal_errors):
             # The native timer can close the client before the bridge returns its current action.
             outcome, error = 'timeout', deadline

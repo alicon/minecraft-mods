@@ -1,4 +1,4 @@
-"""Collect shadow observer evidence from one disposable Mac Java run."""
+"""Observe one disposable Mac Java expedition through the native viewport inbox."""
 
 import argparse
 from datetime import datetime, timezone
@@ -7,11 +7,13 @@ import os
 from pathlib import Path
 import sys
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from kb import DEFAULT_QA_HOME, REVISION
 from observer import TASTE, instant, prompt_digest, record_frame, score_frame, state_card
+from observer_control import relay_completed, stop_request
 from observer_triggers import ObserverTriggers
+from route_observer import ALERT_SCORE, calibrated, publish_active
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-multiverse'))
 from live_views import RUN, capture_native_frame  # noqa: E402
@@ -60,7 +62,7 @@ def sample(triggers, row):
     return ()
 
 
-def watch(qa_home, report, revision, *, probe=False):
+def watch(qa_home, report, revision, *, probe=False, implementer=None):
     taste = TASTE.read_text(encoding='utf-8')
     prompt_hash = prompt_digest(taste)
     attached_at = datetime.now(timezone.utc)
@@ -89,13 +91,24 @@ def watch(qa_home, report, revision, *, probe=False):
                 frame = archive / f'{tick}-{uuid4().hex}.png'
                 frame.write_bytes(pixels)
                 provider, verdict = score_frame(qa_home, frame, card, taste)
+                route = implementer is not None and calibrated(qa_home)
                 record = record_frame(qa_home, report, frame, revision, tick, card, provider, verdict,
-                                      'shadow', prompt_hash)
+                                      'live' if route else 'shadow', prompt_hash)
+                if route and verdict['score'] == 3:
+                    stop_request(report, record, tick, verdict['kind'])
                 print(json.dumps({'id': record, 'tick': tick, 'triggers': sorted(pending), **verdict}), flush=True)
+                if route and verdict['score'] >= ALERT_SCORE:
+                    try:
+                        for action, issue in publish_active(qa_home):
+                            print(f'Observer {action} issue #{issue}', flush=True)
+                    except (OSError, ValueError) as error:
+                        print(f'Observer issue reconciliation pending. {error}', file=sys.stderr)
                 if probe:
                     return
                 pending.clear()
         time.sleep(1)
+    if implementer:
+        relay_completed(report, implementer)
     if probe:
         raise RuntimeError('The verified client ended or did not return a native frame')
 
@@ -106,7 +119,9 @@ def main():
     parser.add_argument('report', type=Path)
     parser.add_argument('--revision', required=True)
     parser.add_argument('--qa-home', type=Path, default=DEFAULT_QA_HOME)
-    parser.add_argument('--probe', action='store_true', help='collect one immediate shadow frame and exit')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--probe', action='store_true', help='collect one immediate shadow frame and exit')
+    mode.add_argument('--implementer-thread', type=UUID, help='enable calibrated routing for this disposable client')
     args = parser.parse_args()
     report = args.report.resolve()
     if (not report.is_dir() or not RUN.fullmatch(report.name) or not REVISION.fullmatch(args.revision)
@@ -117,7 +132,10 @@ def main():
         parser.error('The run report does not verify the requested source revision')
     if not ((report / 'live-view-enabled').is_file() or (report / 'restored-checkpoint.json').is_file()):
         parser.error('The native client has not advertised its viewport capture inbox')
-    watch(args.qa_home, report, args.revision, probe=args.probe)
+    if args.implementer_thread and ('held-out' in report.parts or not calibrated(args.qa_home)):
+        parser.error('Live routing requires a current passing calibration and a non-held-out disposable client')
+    watch(args.qa_home, report, args.revision, probe=args.probe,
+          implementer=str(args.implementer_thread) if args.implementer_thread else None)
 
 
 if __name__ == '__main__':
