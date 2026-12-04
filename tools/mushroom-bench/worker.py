@@ -38,7 +38,7 @@ def pool_lock(pool, timeout=60):
         yield
 
 
-def admit_workers(pool, wanted, timeout, host='mac'):
+def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0):
     deadline = time.monotonic() + timeout
     while True:
         with pool_lock(pool, max(0, min(timeout, deadline - time.monotonic()))):
@@ -56,7 +56,7 @@ def admit_workers(pool, wanted, timeout, host='mac'):
             if acknowledged and host == 'mac':
                 available, pressure = mac_available_memory_gib()
                 headroom = available - float(config.get('mac_min_avail_gib', 5.5))
-                booting = state['mac'].get('starting_count', 0)
+                booting = state['mac'].get('starting_count', 0) + local_starting
                 if pressure <= 1:
                     memory_slots = max(0, int(headroom // 2.5) - booting)
                 target = config.get('mac_target_active')
