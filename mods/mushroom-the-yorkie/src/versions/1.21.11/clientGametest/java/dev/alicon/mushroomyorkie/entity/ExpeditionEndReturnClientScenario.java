@@ -69,6 +69,7 @@ final class ExpeditionEndReturnClientScenario {
 			initial.add("camp", coordinates(start.mat()));
 			initial.add("shelter", coordinates(start.shelter()));
 			Files.writeString(status.resolveSibling("archived-end-start.json"), initial.toString());
+			ExpeditionTickRate.apply(server, status);
 			Path handoffState = status.resolveSibling("live-handoff-safety");
 			if (live) Files.writeString(handoffState, "running");
 			Files.writeString(status, "ready");

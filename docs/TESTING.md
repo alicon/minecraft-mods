@@ -278,6 +278,13 @@ Leave the test windows unminimized. The disposable Java client caps rendering
 at 30 FPS and skips Minecraft's long-idle frame cap so unattended runs can
 advance at normal speed. Check observed game ticks before adding more clients.
 
+For a tick-rate experiment, set `MUSHROOM_EXPEDITION_TICK_RATE` to an integer
+from 1 to 1000 TPS. The default is 20. The integrated server applies the
+setting after the starting save is verified and records `Tick rate | <n>` in
+`playtest.log`. Measure elapsed time for a fixed game-tick window to verify
+the achieved cadence. The client and server synchronize during GameTest, and
+native controls still run through the client.
+
 After a respawn, the controller can take a direct daylight recovery route
 when it can see both the dropped shield and Field Guide near the recorded
 death site. It verifies the recovered shield in the offhand. Before looking

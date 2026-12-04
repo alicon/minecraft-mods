@@ -50,6 +50,7 @@ final class ExpeditionReunionClientScenario {
 			evidence.addProperty("dog", recovery.dog().toString());
 			evidence.add("bed", recovery.camp().get("bed"));
 			Files.writeString(status.resolveSibling("reunion-start.json"), evidence.toString());
+			ExpeditionTickRate.apply(server, status);
 			Files.writeString(status, "ready");
 			try {
 				verifyReunion(context, world.getServer(), recovery, status, previousHealth, death);
