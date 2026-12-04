@@ -1,0 +1,125 @@
+import fcntl
+import json
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import unittest
+
+from history import historical_reports, mac_report, windows_report
+from kb import benchmark_runs, categories, ingest, writer
+
+
+class KnowledgeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.database = self.root / 'knowledge.sqlite3'
+        self.at = '2026-12-03T11:55:00.1234567Z'
+
+    def report(self, suffix, **files):
+        report = self.root / f'expedition-survival.{suffix}'
+        report.mkdir()
+        for name, body in files.items():
+            (report / name).write_text(body, encoding='utf-8')
+        return report
+
+    def test_ingest_uses_last_controller_error_and_deduplicates(self):
+        report = self.report('Ab456x', **{
+            'status': 'failed\n',
+            'source-build.txt': 'Revision aaaaaaa\n',
+            'campaign-launch': 'mode=fresh\nstage=iron\n',
+            'playtest.log': f'[{self.at}] Result | Run stopped. Interrupted.\n'
+                            f'[{self.at}] Verification | The native game test exited with code 1.\n',
+            'controller.log': 'Error: Connection refused\n'
+                              '    at ignored-stack\n'
+                              'TypeError: Expected 32    blocks at 65\n'
+                              '    at ignored-stack-2\nNode.js v24.22.3\n',
+        })
+        records = list(historical_reports(self.root))
+        self.assertEqual(ingest(self.database, records)['mac']['inserted'], 1)
+        self.assertEqual(ingest(self.database, list(historical_reports(report)))['mac']['duplicates'], 1)
+        with sqlite3.connect(self.database) as db:
+            row = db.execute('SELECT outcome, category, revision, segment, finished_at FROM run').fetchone()
+            self.assertEqual(row, ('fail-bot', 'TypeError: Expected N blocks at N', 'aaaaaaa',
+                                   'iron', '2026-12-03T11:55:00.123456+00:00'))
+            self.assertEqual(db.execute('PRAGMA journal_mode').fetchone()[0], 'wal')
+        self.assertIn('| TypeError: Expected N blocks at N | 1 | 1 |', categories(self.database, 'historical', 15))
+
+    def test_status_only_and_retired_runs_are_skipped(self):
+        active = self.report('Active', status='ready', **{
+            'playtest.log': f'[{self.at}] Result | Run held. Needs help\n',
+        })
+        waiting = self.report('Closing', status='failed')
+        retired = self.report('Retired', **{
+            'retired-for-build': 'Swapping builds\n',
+            'playtest.log': f'[{self.at}] {self._pass()}\n',
+        })
+        for report in (active, waiting, retired):
+            self.assertIsNone(mac_report(report))
+
+    def test_native_failure_before_ready_and_missing_log_reason(self):
+        restore = self.report('Restore', **{
+            'game.log': 'Caused by: java.io.IOException: Data 44 missing\nBUILD FAILED in 3s\n',
+        })
+        failure = mac_report(restore)
+        self.assertEqual(failure.outcome, 'fail-harness')
+        self.assertEqual(failure.category, 'Caused by: java.io.IOException: Data N missing')
+        compact = self.report('Compact', **{
+            'playtest.log': f'[{self.at}] Verification | The native game test exited with code 1.\n',
+        })
+        unknown = mac_report(compact)
+        self.assertEqual((unknown.outcome, unknown.category), ('fail-unclassified', None))
+
+    def test_verified_pass_requires_launcher_evidence(self):
+        report = self.report('Done', status='finished', **{
+            'playtest.log': f'[{self.at}] Run | Started the Survival controller. Stage iron, policy rules.\n'
+                            f'[{self.at}] {self._pass()}\n',
+        })
+        self.assertEqual((mac_report(report).outcome, mac_report(report).segment), ('pass', 'iron'))
+
+    def test_windows_snapshot_excludes_live_and_uses_narrated_reason(self):
+        item = {
+            'run': 'expedition-survival.win-20261203-115500-ababcd01',
+            'status': 'failed',
+            'bridge_listening': False,
+            'worker_running': False,
+            'controller': 'Stage expedition, policy fleet-hybrid',
+            'latest': [f'[{self.at}] Result | Run stopped. Needed 3 wool'],
+            'revision': 'bbbbbbb',
+        }
+        snapshot = self.root / 'windows-checkpoint.json'
+        snapshot.write_bytes(('\ufeff' + json.dumps({'runs': [item]})).encode())
+        evidence = list(historical_reports(snapshot))
+        self.assertEqual(evidence[0][1].category, 'Needed N wool')
+        self.assertEqual(evidence[0][1].segment, 'expedition')
+        self.assertIsNone(windows_report(snapshot, {**item, 'worker_running': True}))
+        self.assertIsNone(windows_report(snapshot, {**item, 'status': 'ready'}))
+
+    def test_benchmark_aliases_deduplicate_but_repeats_count(self):
+        manifest = self.root / 'result.json'
+        result = {'run_id': 'one', 'revision': 'a' * 40, 'finished_at': self.at, 'tick_rate': 20,
+                  'segments': {'S6-end-entry': {'runs': [
+                      {'fixture': 'seed-1', 'outcome': 'timeout', 'category': 'Timed out',
+                       'report': 'report/one'},
+                  ]}}}
+        manifest.write_text(json.dumps(result))
+        self.assertEqual(ingest(self.database, benchmark_runs(manifest))['bench']['inserted'], 1)
+        self.assertEqual(ingest(self.database, benchmark_runs(manifest))['bench']['duplicates'], 1)
+        result['run_id'] = 'two'
+        manifest.write_text(json.dumps(result))
+        self.assertEqual(ingest(self.database, benchmark_runs(manifest))['bench']['inserted'], 1)
+        self.assertIn('| Timed out | 2 |', categories(self.database, 'bench', 15))
+        self.assertNotIn('Timed out', categories(self.database, 'historical', 15))
+
+    def test_writer_lock_is_bounded_and_released(self):
+        with self.database.with_suffix('.lock').open('a') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            with self.assertRaises(TimeoutError), writer(self.database, timeout=0):
+                self.fail('opened a second writer')
+        with writer(self.database, timeout=0) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM run').fetchone(), (0,))
+
+    @staticmethod
+    def _pass():
+        return 'Verification | The native game test passed.'

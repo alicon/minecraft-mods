@@ -47,3 +47,22 @@ from the pinned seed in native GameTest. Their results are assisted
 segment evidence. S7 measures all ten generated crystals. S8 starts the
 original full-health vanilla dragon after staged crystal removal and
 requires both Survival combat and the same living Mushroom at shelter.
+
+## Backfill failure history
+
+```sh
+qa_root="$HOME/Library/Application Support/MushroomQA"
+python3 tools/mushroom-bench/kb.py ingest-reports \
+    "$qa_root/mac-java-reports" "$qa_root/hourly-review/windows-checkpoint.json"
+python3 tools/mushroom-bench/kb.py categories --source historical --limit 15
+python3 tools/mushroom-bench/kb.py ingest-bench /path/to/completed-result.json
+```
+
+`kb.py` writes to `knowledge/knowledge.sqlite3` under the QA root. Use
+`--database` before the command to inspect or populate a separate database.
+Imports are idempotent by platform and native run ID, or by benchmark
+attempt, segment and fixture. The category comes from the final controller
+error where available. Windows snapshot rows may carry only the terminal
+reason. Terminal failures that have lost their diagnostics have a blank
+category and contribute only to the unclassified failure total. Reports
+with no terminal evidence, retired runs and active Windows rows are skipped.
