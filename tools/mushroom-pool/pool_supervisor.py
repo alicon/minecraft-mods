@@ -18,7 +18,7 @@ import time
 import zipfile
 
 import mac_side_trips
-from windows_ssh import legacy_reaper_script, powershell_stdin, shared_connection
+from windows_ssh import legacy_reaper_script, powershell_stdin, session_reaper_script, shared_connection
 
 QA_HOME = Path.home() / "Library/Application Support/MushroomQA"
 BEAST_DIR = QA_HOME / "dads-beast"
@@ -561,6 +561,8 @@ foreach ($p in (Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue
 }}
 $procPorts = [System.Collections.Generic.HashSet[int]]::new()
 $procStarts = @{{}}
+{session_reaper_script()}
+$sshSessionReaping = Clear-MushroomQAStaleSshSessions $now
 {legacy_reaper_script()}
 $reapedSshLoaders = 0
 foreach ($proc in (Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='cmd.exe' OR Name='java.exe' OR Name='node.exe'" -ErrorAction SilentlyContinue)) {{
@@ -865,6 +867,9 @@ foreach ($p in $usedPorts) {{ if ($p -ge $maxPort -and $p -lt 29500) {{ $maxPort
     bench_active_slots = $benchActiveSlots
     bench_starting_slots = $benchStartingSlots
     reaped_ssh_loaders = $reapedSshLoaders
+    stale_ssh_session_candidates = $sshSessionReaping.Candidates.Count
+    reaped_ssh_sessions = $sshSessionReaping.Sessions
+    reaped_ssh_session_processes = $sshSessionReaping.Processes
     yieldable_campaigns = @($yieldableCampaigns | Sort-Object rank, worker)
     side_quest_yieldable = @($sideQuestYieldable | Sort-Object rank, worker)
     side_quests = @($sideQuests | Sort-Object port)

@@ -101,3 +101,7 @@ function Stop-MushroomQAStaleLoader($item, $now) {{
     }} catch {{ return $false }}
 }}
 """
+
+
+def session_reaper_script():
+    return Path(__file__).with_name('windows_sshd_reaper.ps1').read_text(encoding='utf-8')

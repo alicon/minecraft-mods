@@ -1,6 +1,23 @@
 param([Parameter(Mandatory)][string] $Job)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+
+function Move-BenchmarkSourceDirectory([string] $From, [string] $To) {
+    foreach ($delayMs in @(100, 250, 500, 1000, 2000)) {
+        try {
+            [IO.Directory]::Move($From, $To)
+            return
+        } catch {
+            $windowsCode = $_.Exception.GetBaseException().HResult -band 65535
+            # A reader can briefly prevent Windows from renaming an extracted tree.
+            if ($windowsCode -notin @(5, 32, 33) -or
+                ![IO.Directory]::Exists($From) -or (Test-Path -LiteralPath $To)) { throw }
+            Start-Sleep -Milliseconds $delayMs
+        }
+    }
+    [IO.Directory]::Move($From, $To)
+}
+
 $qa = Join-Path $env:USERPROFILE 'MushroomQA'
 $bench = Join-Path $qa 'bench'
 $request = Get-Content -Raw -LiteralPath (Join-Path $Job 'request.json') | ConvertFrom-Json
@@ -39,10 +56,10 @@ try {
         [IO.File]::WriteAllText((Join-Path $pending 'benchmark-snapshot-sha256'), $request.snapshot_sha256)
         if (Test-Path -LiteralPath $source) {
             $stamp = [DateTime]::UtcNow.ToString("yyyyMMddTHHmmssfffffff'Z'")
-            [IO.Directory]::Move($source, "$source.before-193-$stamp")
+            Move-BenchmarkSourceDirectory $source "$source.before-193-$stamp"
         }
         # Rename within the same parent to publish the whole extracted tree at once.
-        [IO.Directory]::Move($pending, $source)
+        Move-BenchmarkSourceDirectory $pending $source
     }
     if (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $request.port -State Listen -ErrorAction SilentlyContinue) {
         throw 'The reserved Windows benchmark bridge port is already listening'
