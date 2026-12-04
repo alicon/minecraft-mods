@@ -50,8 +50,32 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 				}
 				System.out.printf("Mushroom monitor fixture continued after all seven violations: %s%n", report);
 			}
+			checkRecordedDeath(context, Files.createDirectory(report.resolve("recorded-death")));
 		} catch (IOException failure) {
 			throw new UncheckedIOException(failure);
+		}
+	}
+
+	private static void checkRecordedDeath(ClientGameTestContext context, Path report) throws IOException {
+		try (var world = context.worldBuilder().setUseConsistentSettings(true).create()) {
+			world.getClientWorld().waitForChunksRender();
+			UUID ownerId = context.computeOnClient(client -> client.player.getUUID());
+			var server = world.getServer();
+			UUID dogId = stageWorld(server, ownerId);
+			server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).claimFor(minecraft.getPlayerList().getPlayer(ownerId)));
+			MushroomInvariantMonitor.install(server, ownerId, () -> dogId, report);
+			context.waitTicks(25);
+			server.runOnServer(minecraft -> dog(minecraft.overworld(), dogId).kill(minecraft.overworld()));
+			context.waitTicks(150);
+			var death = JsonParser.parseString(Files.readString(report.resolve("mushroom-deaths.jsonl"))).getAsJsonObject();
+			if (!dogId.toString().equals(death.get("dog_uuid").getAsString()) || death.get("cause").getAsString().isBlank()
+					|| death.get("source").getAsString().isBlank()) {
+				throw new AssertionError("Expected the original companion and its cause of death at " + report);
+			}
+			Path violations = report.resolve("mushroom-violations.jsonl");
+			if (Files.exists(violations) && Files.readString(violations).contains("M1-exists")) {
+				throw new AssertionError("A recorded death was treated as unexplained disappearance");
+			}
 		}
 	}
 

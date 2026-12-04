@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.UUID;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.storage.LevelResource;
 
@@ -54,11 +55,27 @@ final class MushroomViolationReport {
 		event.addProperty("dog_dimension", dog == null ? null : dog.level().dimension().identifier().toString());
 		event.addProperty("snapshot", snapshot);
 		event.add("thresholds", JSON.toJsonTree(thresholds));
+		append("mushroom-violations.jsonl", event);
+	}
+
+	boolean recordDeath(MinecraftServer server, MushroomYorkieEntity dog, DamageSource source) {
+		var event = new JsonObject();
+		event.addProperty("tick", server.overworld().getGameTime());
+		event.addProperty("dog_uuid", dog.getUUID().toString());
+		event.addProperty("dimension", dog.level().dimension().identifier().toString());
+		event.add("dog_pos", position(dog));
+		event.addProperty("source", source.getMsgId());
+		event.addProperty("cause", source.getLocalizedDeathMessage(dog).getString());
+		return append("mushroom-deaths.jsonl", event);
+	}
+
+	private boolean append(String file, JsonObject event) {
 		try {
-			Files.writeString(report.resolve("mushroom-violations.jsonl"), event + "\n",
-					StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+			Files.writeString(report.resolve(file), event + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+			return true;
 		} catch (IOException failure) {
-			System.err.printf("Mushroom violation report failed for %s: %s%n", id, failure.getMessage());
+			System.err.printf("Mushroom report failed for %s: %s%n", file, failure.getMessage());
+			return false;
 		}
 	}
 

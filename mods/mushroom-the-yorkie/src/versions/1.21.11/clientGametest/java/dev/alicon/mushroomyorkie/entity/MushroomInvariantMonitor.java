@@ -49,8 +49,8 @@ final class MushroomInvariantMonitor {
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
 			if (entity instanceof MushroomYorkieEntity dog && dog.level() instanceof ServerLevel level) {
 				var monitor = ACTIVE.get(level.getServer());
-				if (monitor != null && dog.getUUID().equals(monitor.originalId)) {
-					monitor.deathRecorded = true;
+				if (monitor != null && dog.getUUID().equals(monitor.knownOriginal())) {
+					monitor.deathRecorded = monitor.evidence.recordDeath(level.getServer(), dog, source);
 				}
 			}
 		});
@@ -94,6 +94,10 @@ final class MushroomInvariantMonitor {
 
 	static void install(TestServerContext server, UUID ownerId, Supplier<UUID> expeditionDog, Path report) {
 		server.runOnServer(minecraft -> ACTIVE.put(minecraft, new MushroomInvariantMonitor(ownerId, expeditionDog, report)));
+	}
+
+	private UUID knownOriginal() {
+		return originalId != null ? originalId : expeditionDog.get();
 	}
 
 	private ServerPlayer owner(MinecraftServer server) {
