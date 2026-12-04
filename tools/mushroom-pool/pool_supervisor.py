@@ -17,6 +17,7 @@ import subprocess
 import time
 
 import mac_side_trips
+from windows_ssh import legacy_reaper_script, powershell_stdin, shared_connection
 
 QA_HOME = Path.home() / "Library/Application Support/MushroomQA"
 BEAST_DIR = QA_HOME / "dads-beast"
@@ -135,16 +136,17 @@ def windows_ssh_target():
     return "dads-beast.local"
 
 
-def ssh_base_cmd():
+def ssh_base_cmd(*, shared=True):
     ssh_dir = Path.home() / ".ssh"
-    return [
+    command = [
         "/usr/bin/ssh", "-i", str(ssh_dir / "id_ed25519_dads_beast"),
         "-o", "HostKeyAlias=dads-beast.local", "-o", "IdentitiesOnly=yes",
         "-o", f"UserKnownHostsFile={ssh_dir / 'known_hosts_dads_beast'}",
         "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes",
-        "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=30",
+        "-o", "ConnectTimeout=8",
         windows_ssh_target(),
     ]
+    return shared_connection(command) if shared else command
 
 
 def is_pid_alive(pid):
@@ -479,7 +481,10 @@ foreach ($p in (Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue
 }}
 $procPorts = [System.Collections.Generic.HashSet[int]]::new()
 $procStarts = @{{}}
+{legacy_reaper_script()}
+$reapedSshLoaders = 0
 foreach ($proc in (Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='cmd.exe' OR Name='java.exe' OR Name='node.exe'" -ErrorAction SilentlyContinue)) {{
+    if (Stop-MushroomQAStaleLoader $proc $now) {{ $reapedSshLoaders += 1; continue }}
     if ($proc.CreationDate) {{ $procStarts[[int]$proc.ProcessId] = $proc.CreationDate.ToUniversalTime() }}
     $cl = [string]$proc.CommandLine
     if ($cl -match 'expedition-[a-fA-F0-9]+-client-(?<p>[0-9]+)' -or $cl -match '-Port\\s+(?<p>[0-9]+)') {{
@@ -774,6 +779,7 @@ foreach ($p in $usedPorts) {{ if ($p -ge $maxPort -and $p -lt 29500) {{ $maxPort
     live_scheduled_ports = $liveScheduledPorts
     bench_active_count = $benchActive
     bench_starting_count = $benchStarting
+    reaped_ssh_loaders = $reapedSshLoaders
     yieldable_campaigns = @($yieldableCampaigns | Sort-Object rank, worker)
     side_quest_yieldable = @($sideQuestYieldable | Sort-Object rank, worker)
     side_quests = @($sideQuests | Sort-Object port)
@@ -1250,9 +1256,7 @@ Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal
 Start-ScheduledTask -TaskName $taskName
 Write-Output "$taskName submitted. Windows log is in $job\\worker.log"
 """
-    bootstrap = ("$line = [Console]::In.ReadLine()\n"
-                 "& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))))")
-    encoded = base64.b64encode(bootstrap.encode("utf-16le")).decode("ascii")
+    encoded, payload = powershell_stdin(registration)
     full_cmd = [*ssh_base_cmd(), "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
 
     # Only submission runs under OpenSSH. Task Scheduler owns the game and launcher.
@@ -1262,7 +1266,7 @@ Write-Output "$taskName submitted. Windows log is in $job\\worker.log"
             stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
         )
     with proc.stdin:
-        proc.stdin.write(base64.b64encode(registration.encode("utf-8")) + b"\n")
+        proc.stdin.write(payload)
     if fleet_snapshot:
         broker_log = LOG_DIR / f"win-{port}-fleet-adviser-{revision}.log"
         with broker_log.open("ab") as out:
