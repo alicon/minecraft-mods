@@ -43,6 +43,12 @@ For a single-host run, `--resume-standing` reclassifies saved native logs
 from the standing backlog when their benchmark conditions match. The
 runner measures any fixtures with missing or unusable receipts.
 
+The gate saves its verdict and knowledge-store evidence before posting the
+result to the owning issue. When GitHub is unavailable, the receipt keeps
+the issue number in `issue_comment_pending` and the gate returns the measured
+verdict. Check the issue for the existing verdict table before posting it
+again.
+
 ## Keep reserved slots filled
 
 While traditional Java dispatch is paused, run `standing.py` with a roster

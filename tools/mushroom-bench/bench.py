@@ -719,10 +719,9 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     if metadata.get('passive_categories_comparable') is False:
         table += '\nPassive categories require matching native monitors. Terminal failure counts are comparable.'
     print(table)
-    if args.issue is not None and not (args.issue == 191 and args.override is not None):
-        metadata['issue_comment'] = post_gate_comment(
-            args.issue, f'Benchmark `{candidate}` against `{base}` on {args.host} at {args.tick_rate} TPS.\n\n{table}')
     receipt = {**metadata, **decision, 'measured_scope': list(decision['segments']), 'attempts': attempts}
+    if args.issue is not None and not (args.issue == 191 and args.override is not None):
+        receipt['issue_comment_pending'] = args.issue
     knowledge = [sys.executable, str(Path(__file__).with_name('kb.py')), '--qa-home', str(qa_home)]
     suspect = False
     if decision['verdict'] == 'PASS' or decision.get('category_counts'):
@@ -730,6 +729,16 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
                                   input=json.dumps(receipt), text=True, check=True, stdout=subprocess.PIPE, timeout=18)
         suspect = json.loads(recorded.stdout)['architecture_suspect']
     publish(receipt)
+    if 'issue_comment_pending' in receipt:
+        try:
+            receipt['issue_comment'] = post_gate_comment(
+                args.issue, f'Benchmark `{candidate}` against `{base}` on {args.host} at {args.tick_rate} TPS.\n\n{table}')
+        except (OSError, ValueError, KeyError) as error:
+            print(f'Benchmark verdict saved to {path}. Comment on #{args.issue} remains pending '
+                  f'({type(error).__name__}).', file=sys.stderr)
+        else:
+            del receipt['issue_comment_pending']
+            publish(receipt)
     if suspect:
         try:
             subprocess.run([*knowledge, 'sync-architecture'], check=True, timeout=60)

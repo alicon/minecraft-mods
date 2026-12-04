@@ -90,7 +90,7 @@ class GateTests(unittest.TestCase):
         criteria = {'status': 'finished', 'log_markers': ['Benchmark native | Exit']}
         definitions = {'S8-dragon': {'pass': criteria}}
         candidate, base = 'a' * 40, 'b' * 40
-        args = Namespace(claims=[claim], host='mac', tick_rate=20, issue=None,
+        args = Namespace(claims=[claim], host='mac', tick_rate=20, issue=190,
                          override=None, change_kind='fix')
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -117,15 +117,43 @@ class GateTests(unittest.TestCase):
             path = root / 'bench/gates' / f'{candidate}.json'
             with patch('bench.production_pin', return_value=base), \
                     patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
-                    patch('bench.cached_gate_results', side_effect=[before, after]), redirect_stdout(io.StringIO()):
+                    patch('bench.cached_gate_results', side_effect=[before, after]), \
+                    patch('bench.post_gate_comment', side_effect=TimeoutError('GitHub timed out')), \
+                    redirect_stdout(io.StringIO()):
                 self.assertEqual(evaluate_gate(args, root, definitions, candidate, base, path), 1)
             receipt = read_json(path)['hosts']['mac']
+            self.assertEqual(receipt['issue_comment_pending'], 190)
             self.assertEqual(receipt['category_counts'][claim], {'base': 10, 'candidate': 10})
             self.assertEqual(receipt['unmet_claims'], [claim])
             with sqlite3.connect(root / 'knowledge/knowledge.sqlite3') as db:
                 self.assertEqual(db.execute('SELECT count(*) FROM decision').fetchone(), (0,))
                 self.assertEqual(db.execute('SELECT category, rate_before, rate_after, effective FROM fix_attempt').fetchall(),
                                  [(OWNER_DEATH_CATEGORY, 1.0, 1.0, 0)])
+
+    def test_successful_comment_follows_durable_gate_permission(self):
+        base, candidate = 'b' * 40, 'a' * 40
+        args = Namespace(claims=[], host='mac', tick_rate=20, issue=194,
+                         override=None, change_kind='refactor')
+        audit = {'author': 'alicon', 'url': 'https://example.org/comment'}
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            path = root / 'bench/gates' / f'{candidate}.json'
+
+            def post_comment(issue, _body):
+                self.assertEqual(issue, 194)
+                self.assertEqual(read_json(path)['hosts']['mac']['verdict'], 'PASS')
+                with sqlite3.connect(root / 'knowledge/knowledge.sqlite3') as db:
+                    self.assertEqual(db.execute('SELECT count(*) FROM decision').fetchone(), (1,))
+                return audit
+
+            with patch('bench.production_pin', return_value=base), \
+                    patch('bench.git', return_value='docs/TESTING.md'), \
+                    patch('bench.post_gate_comment', side_effect=post_comment) as post:
+                self.assertEqual(evaluate_gate(args, root, {}, candidate, base, path), 0)
+            post.assert_called_once()
+            receipt = read_json(path)['hosts']['mac']
+            self.assertEqual(receipt['issue_comment'], audit)
+            self.assertNotIn('issue_comment_pending', receipt)
 
     def test_passive_category_uses_each_eligible_run_with_a_comparable_monitor(self):
         claim = 'category:M7-stay: Moved away from the stay position'
