@@ -54,6 +54,10 @@ class ClassifierTests(unittest.TestCase):
         self.write(status='ready', game_log='The Survival controller did not finish the selected stage within its window')
         self.assertEqual(classify(self.report, PASS, 1)[0], 'timeout')
         self.assertEqual(classify(self.report, PASS, None, timed_out=True)[0], 'timeout')
+        self.write(game_log='java.lang.AssertionError: The controller did not clear the generated End crystals')
+        self.assertEqual(classify(self.report, PASS, 1)[0], 'timeout')
+        self.write(status='failed', controller_log='Error: Unsafe while clearing crystals')
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-bot', 'Error: Unsafe while clearing crystals'))
 
 
 class StatisticsTests(unittest.TestCase):

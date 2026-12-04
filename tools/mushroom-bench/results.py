@@ -17,7 +17,12 @@ TRANSPORT = re.compile(
     r'fetch failed|bridge .*unavailable|could not connect|connect.*refused',
     re.IGNORECASE,
 )
-TIME_LIMIT = 'The Survival controller did not finish the selected stage within its window'
+NATIVE_DEADLINES = (
+    'The Survival controller did not finish the selected stage within its window',
+    'The controller did not complete and cross the native End portal',
+    'The controller did not clear the generated End crystals',
+    'The controller did not finish the native End crystal replay',
+)
 MUSHROOM_INVARIANT = re.compile(
     r'(?:Expected the original living dog after reopening|'
     r"The dog at the end was not the dog first adopted|"
@@ -77,12 +82,12 @@ def classify(report, criteria, returncode, timed_out=False):
         dog_error = next((line for line in reversed(native_errors) if MUSHROOM_INVARIANT.search(line)), None)
         if dog_error:
             outcome, error = 'fail-mushroom', dog_error
-        elif TIME_LIMIT in game:
-            outcome, error = 'timeout', TIME_LIMIT
         elif transport_error:
             outcome, error = 'fail-harness', transport_error
         elif status in ('ready', 'resuming', 'held', 'failed') and (reported_errors or bot_errors):
             outcome, error = 'fail-bot', (bot_errors or reported_errors)[-1]
+        elif status == 'ready' and any(message in game for message in NATIVE_DEADLINES):
+            outcome, error = 'timeout', next(message for message in NATIVE_DEADLINES if message in game)
         elif status == 'finished' and returncode and native_errors:
             outcome, error = 'fail-bot', native_errors[-1]
         else:
