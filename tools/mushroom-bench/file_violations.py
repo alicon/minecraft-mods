@@ -40,14 +40,15 @@ class Github:
         with urlopen(request, timeout=20) as response:
             return json.load(response)
 
-    def issues(self):
+    def issues(self, *, labeled=True):
+        labels = f'&labels={self.label}' if labeled else ''
         for page in range(1, 101):
-            batch = self.request('GET', f'/issues?state=all&labels={self.label}&per_page=100&page={page}')
+            batch = self.request('GET', f'/issues?state=all{labels}&per_page=100&page={page}')
             yield from (issue for issue in batch
                         if 'pull_request' not in issue and issue.get('state_reason') != 'duplicate')
             if len(batch) < 100:
                 return
-        raise ValueError('Search exceeded the labeled issue page limit')
+        raise ValueError('Search exceeded the issue page limit')
 
     def ensure_label(self):
         try:

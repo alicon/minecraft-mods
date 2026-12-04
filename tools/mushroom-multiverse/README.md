@@ -173,6 +173,22 @@ Schedule `telemetry.py` as `com.alicon.mushroom-multiverse-telemetry` with
 `StartInterval` of 45 seconds and the same runtime copy as the web job.
 
 
+
+### Owner pokes
+
+The signed-in owner can open **Pokes** or select **Poke** on an evidence record.
+The authenticated control endpoint accepts a client request UUID, text, an
+optional evidence record, and an optional PNG or JPEG up to 2 MiB. Retrying
+the same UUID and payload returns the existing receipt. The knowledge store
+keeps the poke and its photo. The operator-enabled MCP connection has
+`get_owner_pokes`, `submit_owner_poke`, and `advance_owner_poke`.
+
+To route received pokes, point `knowledge/poke-routing.json` at the existing
+implementer thread with an `implementer_thread` UUID. The existing authenticated
+Multiverse process classifies and relays pending rows. Three same-kind pokes
+within seven days or a recurrence after a verified gated promotion request
+a convergence review through its existing request file.
+
 ### Recording a Java stall recovery
 
 A continuously sampled Java stall turns red after 30 minutes. Verified

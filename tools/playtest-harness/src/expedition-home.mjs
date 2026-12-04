@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { ExpeditionLoadoutRecoveryBlocked, ExpeditionStall } from './expedition-checkpoint.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
+import { withPlayerShelterGoal } from './expedition-player-monitor.mjs';
 import {
   buildingSpotsWithGroundCover, canopyLanding, dryStepKey, dryWaypoint, exitObstruction, hasDrySupport, hasPlacedBed, isWaterColumnBlock, nearbyBuildingSpots,
   missingQuarryExitSupport, nearestCover, planEmergencyDugout, quarryLandingIsClear, quarryStep, quarrySurfaceLandings, SCOUTING_ROCK,
@@ -2363,7 +2364,11 @@ export async function placeCampWorkbench(action, { bed, door, entrance }, requir
   });
 }
 
-export async function prepareShelteredCamp(action, craft, camp, { reportScouting } = {}) {
+export async function prepareShelteredCamp(action, craft, camp, options) {
+  return withPlayerShelterGoal(() => prepareCampWithCover(action, craft, camp, options));
+}
+
+async function prepareCampWithCover(action, craft, camp, { reportScouting } = {}) {
   const player = await action('observe');
   if (!player?.onGround || player.inWater || player.dead || player.health < 14 || player.timeOfDay >= 9000
       || player.threats?.some(threat => threat.distance <= 8)) return;
@@ -3220,6 +3225,10 @@ async function takeCover(action, threats = [], { urgent = false, maxDrop } = {})
 }
 
 export async function recoverUnderCover(action, player) {
+  return withPlayerShelterGoal(() => recoverAtShelter(action, player));
+}
+
+async function recoverAtShelter(action, player) {
   const canRest = state => state?.inWorld && !state.dead && state.onGround && !state.inWater
     && !state.threats?.some(threat => threat.distance <= 18);
   if (!canRest(player) || player.health >= 8) return false;
@@ -3300,6 +3309,10 @@ async function strafeToCoverWithShield(action, player, archer) {
 }
 
 export async function sleepNearby(action, player) {
+  return withPlayerShelterGoal(() => sleepAtNearbyShelter(action, player));
+}
+
+async function sleepAtNearbyShelter(action, player) {
   if (!isBedtime(player)) return false;
   const center = feet(player);
   const area = await action('get_blocks', { center, size: [23, 7, 23], format: 'json' });
@@ -3358,6 +3371,10 @@ async function sleepInField(action, player) {
 }
 
 export async function sleepOnOverworldRoute(action, player) {
+  return withPlayerShelterGoal(() => sleepAtRouteShelter(action, player));
+}
+
+async function sleepAtRouteShelter(action, player) {
   return await sleepNearby(action, player) || await sleepInField(action, player);
 }
 
@@ -3415,7 +3432,11 @@ export async function lightOverworldShelter(action, craft) {
   if (proof?.cells.some(block => block.b === torch || block.b === 'minecraft:wall_torch')) return spot;
 }
 
-export async function waitForDaylightRecovery(action, bed, report, {
+export async function waitForDaylightRecovery(action, bed, report, options) {
+  return withPlayerShelterGoal(() => waitAtShelterForDaylight(action, bed, report, options));
+}
+
+async function waitAtShelterForDaylight(action, bed, report, {
   protectCompanion, resumeEarly, foragingCompanion, lightShelter,
 } = {}) {
   const visited = [];

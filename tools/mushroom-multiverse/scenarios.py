@@ -29,7 +29,8 @@ def scenario_catalog(platform="", seed=None, scenario=None):
     if type(seed) is not int or not 0 <= seed < 1_000_000_000 or not platform:
         raise ValueError("Selection requires a platform and an integer seed between 0 and 999999999.")
     available = ([case for case in catalog["cases"] if case["id"] == scenario] if scenario else
-                 [case for case in catalog["cases"] if platform in case["lanes"]])
+                 [case for case in catalog["cases"]
+                  if platform in case["lanes"] and case.get("suite") != "creative"])
 
     if not available:
         return {"platform": platform, "seed": seed, "scenario": None}

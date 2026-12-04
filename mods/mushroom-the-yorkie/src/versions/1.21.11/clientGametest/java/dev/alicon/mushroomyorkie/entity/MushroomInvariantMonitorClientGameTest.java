@@ -14,10 +14,16 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.gamerules.GameRules;
 
 public final class MushroomInvariantMonitorClientGameTest implements FabricClientGameTest {
 	private static final BlockPos DOG = new BlockPos(0, 100, 0);
@@ -26,11 +32,16 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
-		if (!Boolean.getBoolean("mushroom.expedition.invariantTest")) return;
+		boolean playerVitals = Boolean.getBoolean("mushroom.expedition.playerVitalsTest");
+		if (!playerVitals && !Boolean.getBoolean("mushroom.expedition.invariantTest")) return;
 		try {
 			String destination = System.getenv("MUSHROOM_EXPEDITION_INVARIANT_REPORT");
 			Path report = destination == null ? Files.createTempDirectory("mushroom-invariants-")
 					: Files.createDirectory(Path.of(destination));
+			if (playerVitals) {
+				checkPlayerVitals(context, report);
+				return;
+			}
 			try (var world = context.worldBuilder().setUseConsistentSettings(true).create()) {
 				world.getClientWorld().waitForChunksRender();
 				UUID ownerId = context.computeOnClient(client -> client.player.getUUID());
@@ -54,6 +65,64 @@ public final class MushroomInvariantMonitorClientGameTest implements FabricClien
 		} catch (IOException failure) {
 			throw new UncheckedIOException(failure);
 		}
+	}
+
+	private static void checkPlayerVitals(ClientGameTestContext context, Path report) throws IOException {
+		try (var world = context.worldBuilder().setUseConsistentSettings(true).create()) {
+			world.getClientWorld().waitForChunksRender();
+			UUID ownerId = context.computeOnClient(client -> client.player.getUUID());
+			var server = world.getServer();
+			var shelter = report.resolve("player-shelter-goal-fixture-owner");
+			Files.writeString(report.resolve("controller-owner"), "fixture-owner\n");
+			Files.createFile(shelter);
+			server.runOnServer(minecraft -> {
+				var level = minecraft.overworld();
+				level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
+				level.setDayTime(13_000);
+				var owner = minecraft.getPlayerList().getPlayer(ownerId);
+				owner.setGameMode(GameType.SURVIVAL);
+				var landing = new BlockPos(0, 255, 0);
+				level.setBlockAndUpdate(landing.below(), Blocks.STONE.defaultBlockState());
+				move(owner, landing);
+				owner.getInventory().clearContent();
+				owner.getFoodData().setFoodLevel(6);
+			});
+			MushroomInvariantMonitor.install(server, ownerId, () -> null, report);
+			context.waitTicks(590);
+			assertPlayerEvent(report, "P1-starving", false);
+			assertPlayerEvent(report, "P3-night-exposed", false);
+			context.waitTicks(65);
+			assertPlayerEvent(report, "P1-starving", true);
+			assertPlayerEvent(report, "P3-night-exposed", false);
+			Files.delete(shelter);
+			server.runOnServer(minecraft -> {
+				var level = minecraft.overworld();
+				var owner = minecraft.getPlayerList().getPlayer(ownerId);
+				owner.getInventory().setItem(9, new ItemStack(Items.WOODEN_SWORD));
+				owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.STICK));
+				var spider = Objects.requireNonNull(EntityType.SPIDER.create(level, EntitySpawnReason.EVENT));
+				owner.hurtServer(level, level.damageSources().mobAttack(spider), 1);
+			});
+			context.waitTicks(30);
+			assertPlayerEvent(report, "P2-unarmed", true);
+			assertPlayerEvent(report, "P3-night-exposed", true);
+			long before = server.computeOnServer(minecraft -> minecraft.overworld().getGameTime());
+			context.waitTicks(20);
+			if (!server.computeOnServer(minecraft -> minecraft.getPlayerList().getPlayer(ownerId).isAlive()
+					&& minecraft.overworld().getGameTime() > before)) {
+				throw new AssertionError("The owner and native world must continue after all three player observations");
+			}
+			System.out.printf("Player vital-sign fixture continued after starvation, unarmed combat, and exposure: %s%n", report);
+		}
+	}
+
+	private static void assertPlayerEvent(Path report, String id, boolean expected) throws IOException {
+		var file = report.resolve("mushroom-violations.jsonl");
+		boolean observed = Files.isRegularFile(file)
+				&& Files.readAllLines(file).stream().map(JsonParser::parseString).map(event -> event.getAsJsonObject())
+						.anyMatch(event -> id.equals(event.get("id").getAsString())
+								&& "player".equals(event.get("subject").getAsString()));
+		if (observed != expected) throw new AssertionError("Unexpected native player monitor state for " + id + " at " + report);
 	}
 
 	private static void checkRecordedDeath(ClientGameTestContext context, Path report) throws IOException {

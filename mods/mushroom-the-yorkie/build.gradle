@@ -73,6 +73,12 @@ if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie
 	}
 }
 
+if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie_player_vitals')) {
+	tasks.named('runClientGameTest') {
+		systemProperty 'mushroom.expedition.playerVitalsTest', 'true'
+	}
+}
+
 if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie_benchmark_fixtures')) {
 	tasks.named('runClientGameTest') {
 		systemProperty 'mushroom.expedition.benchmarkFixtures', 'true'

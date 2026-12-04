@@ -55,6 +55,14 @@ Configure another provider under `providers` with an `argv` array. The adapter r
 
 Each game or mod supplies scenario setup, a gameplay driver or policy, and assertions based on observed outcomes. Creative, Survival, device, and multiplayer scenarios can share a runner when they use the same ownership and status contract. A strategy model can choose a focused experiment. An implementation model can work on the gameplay driver in an isolated candidate checkout, with its own disposable world and pinned build. Run the candidate and compare independent evidence before promoting it. The control API handles lifecycle on the installed version while that development proceeds.
 
+Set `rotate_creative_scenarios` to `true` in the supervisor config to have
+the scenario scout propose one Mac Java stress scenario from the Multiverse
+catalog per six-hour cycle. Each proposal keeps its ID across retries. The
+scout records the chosen adapter and failure kind in
+`meta-supervisor/creative-scout.json`. Proposals enter the existing review
+queue. Run `scenario_scout.py --qa-home PATH --creative-cycle` to exercise
+one cycle against a disposable QA home.
+
 Open software incidents retain a scheduled QA follow-up after their first review. The worker inspects incident evidence, asks for another strategy when it finds materially different evidence, and checks whether the native runner can retry. A Windows Bedrock server incident can request one focused replay of the recorded case and seed on the same bundle. The runner returns to its regular rotation afterward. The dashboard displays the next actor and the scheduled QA check. **Needs you** is reserved for a verified operator step.
 
 The incident installer stages pinned revisions of the complete repository in a QA-owned Git store. Sol edits a disposable worktree of the incident's staged revision. The coordinator replays the submitted focused Python or Node regression on a clean worktree of that revision and on the candidate. A patch that fails at the expected assertion on the baseline and passes on the candidate earns a local handoff with a Git bundle, patch, exact commits, and test receipt. Astra reviews the patch in a separate read-only session. When the app has a verification recipe for that change, it schedules the reviewed build for native evaluation automatically. A candidate outside the supported recipes remains available for integration with its review and test receipts.

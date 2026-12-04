@@ -132,7 +132,7 @@ def list_views(qa_home, temp_root=Path("/private/tmp")):
     return sorted(feeds.values(), key=lambda view: (view.stage == "assisted", view.activity), reverse=True)
 
 
-def _capture(report, timeout):
+def capture_native_frame(report, timeout):
     """Request a frame through the same inbox used by the in-game watcher."""
     label = "99-live-multiverse-" + uuid4().hex[:16]
     request = report / "campaign-progress-view"
@@ -213,7 +213,7 @@ class LiveCapture:
             cached = self._recent.get(view.report)
             if cached is not None:
                 return cached[1]
-            pixels = _capture(view.report, self.timeout)
+            pixels = capture_native_frame(view.report, self.timeout)
             if pixels:
                 self._recent[view.report] = (time.monotonic(), pixels)
             return pixels
