@@ -62,6 +62,10 @@ class HostTransportUnavailable(Blocked):
     pass
 
 
+class HostPreAuthenticationFailure(HostTransportUnavailable):
+    """The remote command could not have reached Windows."""
+
+
 def storage_warning(screen):
     return any(contains(screen, message) for message in (
         'Out of storage space', 'Local storage is full', 'out of the space that Minecraft can use',
@@ -142,7 +146,7 @@ $Task = "MushroomQA-$Run"
                     line == 'Connection timed out during banner exchange'
                     for line in message.splitlines()
                 ):
-                    raise HostTransportUnavailable('The Windows QA SSH session failed before authentication.') from error
+                    raise HostPreAuthenticationFailure('The Windows QA SSH session failed before authentication.') from error
             if isinstance(error, subprocess.TimeoutExpired):
                 with (self.directory / 'windows-transport.log').open('a') as log:
                     log.write(f'Windows QA SSH request timed out after {timeout} seconds.\n')
@@ -240,7 +244,20 @@ if (Test-Path -LiteralPath $State) { Get-Content -Raw -LiteralPath $State }
             if receipt.get('id') == self.sequence and receipt.get('status') == 'ok':
                 self.unconfirmed_stream_command = False
         else:
-            receipt = self.one_shot_command(action, encode(payload))
+            message = encode(payload)
+            for delay in (2, 5, None):
+                try:
+                    receipt = self.one_shot_command(action, message)
+                    break
+                except HostPreAuthenticationFailure:
+                    # The worker cannot see this sequence until a request authenticates.
+                    self.sequence -= 1
+                    if delay is None:
+                        raise
+                    time.sleep(delay)
+                    if not cleanup:
+                        self.check_pause()
+                    self.sequence += 1
         if receipt.get('id') != self.sequence or receipt.get('status') != 'ok':
             raise Blocked(receipt.get('reason', f'The Windows worker did not acknowledge {action}.'))
         return receipt

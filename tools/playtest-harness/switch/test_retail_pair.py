@@ -98,6 +98,34 @@ class RetailPairTests(unittest.TestCase):
                     host.wait_for_idle()
             run.assert_called_once()
 
+    def test_windows_native_command_retries_before_authentication_at_the_same_sequence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            host = RetailHost(directory, directory, {}, Mock())
+            reset = subprocess.CalledProcessError(
+                255, 'ssh', stderr='kex_exchange_identification: read: Connection reset by peer\n')
+            acknowledged = subprocess.CompletedProcess('ssh', 0, '{"id":1,"status":"ok"}', '')
+            with patch('retail_host.subprocess.run', side_effect=[reset, acknowledged]) as run, \
+                    patch('retail_host.time.sleep'):
+                self.assertEqual(host.command('capture')['id'], 1)
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args_list[0].kwargs['input'], run.call_args_list[1].kwargs['input'])
+            self.assertEqual(host.sequence, 1)
+
+    def test_windows_cleanup_can_capture_after_the_first_command_never_reached_the_worker(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            host = RetailHost(directory, directory, {}, Mock())
+            reset = subprocess.CalledProcessError(
+                255, 'ssh', stderr='kex_exchange_identification: read: Connection reset by peer\n')
+            with patch('retail_host.subprocess.run', side_effect=reset), patch('retail_host.time.sleep'):
+                with self.assertRaises(HostTransportUnavailable):
+                    host.command('key', key='enter')
+            self.assertEqual(host.sequence, 0)
+            host.one_shot_command = Mock(return_value={'id': 1, 'status': 'ok'})
+            self.assertEqual(host.command('capture', cleanup=True)['id'], 1)
+            host.one_shot_command.assert_called_once()
+
     def test_windows_waits_for_an_existing_qa_worker_to_release_the_client(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
