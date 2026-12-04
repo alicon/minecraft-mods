@@ -140,3 +140,27 @@ class AttemptImportTests(unittest.TestCase):
             self.assertEqual(results['S0', 'seed-1']['outcome'], 'fail-bot')
             self.assertEqual(results['S0', 'seed-1']['category'], 'AssertionError [ERR_ASSERTION]: stuck at N')
             self.assertTrue(results['S0', 'seed-1']['reclassified'])
+
+    def test_windows_attempt_requires_the_expected_native_readiness_receipt(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            receipt_path = root / 'ready.json'
+            attempt = root / 'prior.json'
+            revision = 'a' * 40
+            identity = {'revision': revision, 'tick_rate': 20, 'bridge_sha256': 'jar',
+                        'snapshot_sha256': 'archive', 'suite_sha256': 'suite'}
+            receipt = {'status': 'ready', 'revision': revision, 'seed': '2',
+                       'fixture': 'seed-1', 'stage': 'adoption', 'fixture_sha256': None}
+            write_json(receipt_path, receipt)
+            write_json(attempt, {**identity, 'segments': {'S0': {'runs': [{
+                'host': 'windows', 'fixture': 'seed-1', 'seed': 1, 'outcome': 'fail-bot',
+                'returncode': 1, 'fixture_sha256': None, 'report': str(root),
+                'ready_receipt': str(receipt_path),
+            }]}}})
+            roster = {'S0': [('seed-1', 1, None)]}
+            definitions = {'S0': {'stage': 'adoption', 'pass': PASS}}
+            with self.assertRaisesRegex(ValueError, 'Invalid Windows readiness receipt'):
+                import_trials([attempt], identity, roster, definitions)
+            write_json(receipt_path, {**receipt, 'seed': '1'})
+            results = import_trials([attempt], identity, roster, definitions)
+            self.assertEqual(results['S0', 'seed-1']['host'], 'windows')
