@@ -47,6 +47,37 @@ class AdmissionTests(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 claim_count()
 
+    def test_windows_reserves_remote_tasks_even_without_local_leases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            sample = {'available_gib': 11.5, 'commit_headroom_gib': 20,
+                      'bench_active_count': 2, 'bench_active_slots': [0, 2],
+                      'bench_starting_count': 1, 'bench_starting_slots': [1]}
+            write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': {'windows': 4},
+                                                 'windows': sample})
+            claims = admit_workers(pool, 4, 0, 'windows')
+            self.addCleanup(claims[0][1].close)
+            self.assertEqual([slot for slot, _ in claims], [3])
+
+    def test_windows_accounts_for_work_between_polls_and_remote_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            sample = {'available_gib': 11.5, 'commit_headroom_gib': 20,
+                      'bench_active_count': 1, 'bench_active_slots': [0],
+                      'bench_starting_count': 0, 'bench_starting_slots': []}
+            state = {'at_utc': now(), 'bench_slots': {'windows': 4}, 'windows': sample}
+            write_json(pool / 'pool-state.json', state)
+            claims = admit_workers(pool, 1, 0, 'windows')
+            self.addCleanup(claims[0][1].close)
+            self.assertEqual(claims[0][0], 1)
+            sample['bench_starting_count'] = 1
+            sample['bench_starting_slots'] = [2]
+            write_json(pool / 'pool-state.json', state)
+            with self.assertRaises(TimeoutError):
+                admit_workers(pool, 1, 0, 'windows')
+
 
 class ClassifierTests(unittest.TestCase):
     def setUp(self):
