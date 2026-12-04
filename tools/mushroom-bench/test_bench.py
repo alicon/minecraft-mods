@@ -318,6 +318,27 @@ class WindowsTransportTests(unittest.TestCase):
                 remote('Start-ScheduledTask -TaskName trial')
         run.assert_called_once()
 
+    def test_retries_when_the_loader_reports_an_incomplete_payload(self):
+        failures = ((124, b'MushroomQA SSH stdin timed out.\r\n'),
+                    (65, b'MushroomQA SSH stdin ended before the full payload.\r\n'))
+        for code, error in failures:
+            with self.subTest(code=code):
+                incomplete = subprocess.CompletedProcess([], code, b'', error)
+                success = subprocess.CompletedProcess([], 0, b'receipt\n', b'')
+                with patch('windows_worker.subprocess.run', side_effect=[incomplete, success]) as run, \
+                        patch('windows_worker.time.sleep') as sleep:
+                    self.assertEqual(remote('Start-ScheduledTask -TaskName trial'), 'receipt')
+                self.assertEqual(run.call_count, 2)
+                self.assertEqual(run.call_args_list[0].kwargs['input'], run.call_args_list[1].kwargs['input'])
+                sleep.assert_called_once_with(1)
+
+    def test_does_not_retry_a_script_that_exits_with_the_loaders_status(self):
+        command_timeout = subprocess.CompletedProcess([], 124, b'', b'Client command timed out')
+        with patch('windows_worker.subprocess.run', return_value=command_timeout) as run:
+            with self.assertRaisesRegex(OSError, 'Client command timed out'):
+                remote('Start-ScheduledTask -TaskName trial')
+        run.assert_called_once()
+
     def test_retries_a_disconnected_terminal_report_with_a_fresh_payload(self):
         status = b'finished\n'
         received = []
