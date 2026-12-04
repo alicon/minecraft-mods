@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from supervisor import QA_HOME, write_json
+from supervisor import QA_HOME, read_json, write_json
 from mission import MISSION, expire
 from approvals import execute_approved_budgets
 from control import APPLICATION_PAUSE, APPLICATION_PAUSE_OWNER, application_control, mark_pause, marker_is, registry
@@ -27,8 +27,10 @@ PHASES = {
     'windows_feeding': 'windows_feeding.py',
     'java_daycare': 'java_daycare.py',
     'scenario_scout': 'scenario_scout.py',
+    'convergence': 'converge.py',
 }
 INTERVAL = 30
+PHASE_INTERVALS = {'scenario_scout': 300, 'convergence': 3600}
 
 
 def boot_session():
@@ -101,12 +103,21 @@ class Application:
                         continue
                     if phase != 'coordinator' and (paused or self.exits.get('coordinator', {}).get('code') != 0):
                         continue
-                    if phase not in ('coordinator', 'agent') and not (self.meta / module).is_file():
+                    script = self.meta / module
+                    arguments = ['--qa-home', str(self.home)]
+                    if phase == 'convergence':
+                        config = read_json(self.home / 'knowledge/convergence-config.json')
+                        checkout = Path(config.get('checkout') or '.')
+                        if not checkout.is_absolute():
+                            continue
+                        script = checkout / 'tools/mushroom-bench' / module
+                        arguments.extend(['--check', '--publish'])
+                    if phase not in ('coordinator', 'agent') and not script.is_file():
                         continue
-                    self.due[phase] = now + (300 if phase == 'scenario_scout' else INTERVAL)
+                    self.due[phase] = now + PHASE_INTERVALS.get(phase, INTERVAL)
                     try:
                         self.children[phase] = self.spawn(
-                            [sys.executable, '-B', str(self.meta / module), '--qa-home', str(self.home)],
+                            [sys.executable, '-B', str(script), *arguments],
                             cwd=self.meta, stdin=subprocess.DEVNULL,
                         )
                     except OSError:

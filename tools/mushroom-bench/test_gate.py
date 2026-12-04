@@ -85,6 +85,17 @@ class GateTests(unittest.TestCase):
         self.assertEqual(result['verdict'], 'PASS')
         self.assertLess(result['claims']['category:route'], 0.10)
 
+    def test_gate_preserves_eligible_counts_and_fingerprints_frozen_starts(self):
+        first, last = attempt(4, harness_failures=1), attempt(5)
+        result = self.evaluate(first, last)
+        row = result['segments']['S4-blaze']
+        self.assertEqual(row['base_counts'], {'passes': 4, 'trials': 9})
+        self.assertEqual(row['candidate_counts'], {'passes': 5, 'trials': 10})
+        self.assertEqual(self.evaluate(last, first)['roster_sha256'], result['roster_sha256'])
+        for arm in (first, last):
+            arm['segments']['S4-blaze']['runs'][0]['fixture_sha256'] = 'f' * 64
+        self.assertNotEqual(self.evaluate(first, last)['roster_sha256'], result['roster_sha256'])
+
     def test_passive_stay_event_cannot_hide_an_unchanged_owner_death(self):
         claim = f'category:{OWNER_DEATH_CATEGORY}'
         criteria = {'status': 'finished', 'log_markers': ['Benchmark native | Exit']}
