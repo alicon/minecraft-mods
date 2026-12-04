@@ -760,6 +760,13 @@ def parse_args():
     report = cmds.add_parser('report')
     report.add_argument('before')
     report.add_argument('after')
+    holdout = cmds.add_parser('report-holdout', help='diagnose a matched visible and held-out comparison')
+    holdout.add_argument('visible_base', type=Path)
+    holdout.add_argument('visible_candidate', type=Path)
+    holdout.add_argument('held_out_base', type=Path)
+    holdout.add_argument('held_out_candidate', type=Path)
+    holdout.add_argument('--claim', action='append', default=[], help='one exact segment or category claim (repeatable)')
+    holdout.add_argument('--change-kind', choices=('fix', 'refactor', 'infrastructure'), default='fix')
     freeze = cmds.add_parser('freeze')
     freeze.add_argument('segment')
     freeze.add_argument('manifests', type=Path, nargs='+')
@@ -792,6 +799,19 @@ def main():
             before, after = (read_json(result_path(bench / 'results', value))
                              for value in (args.before, args.after))
             print(compare(before, after))
+        elif args.command == 'report-holdout':
+            base, candidate, held_base, held_candidate = (
+                read_json(path) for path in (args.visible_base, args.visible_candidate,
+                                             args.held_out_base, args.held_out_candidate))
+            segments = list(base['segments'])
+            if not segments or any(set(result['segments']) != set(segments) or not result.get('finished_at')
+                                   for result in (base, candidate, held_base, held_candidate)):
+                raise ValueError('Visible and held-out receipts must finish the same segment scope')
+            decision = compare_gate(base, candidate, segments, args.claim, change_kind=args.change_kind,
+                                    held_out=(held_base, held_candidate))
+            print('Holdout comparison (diagnostic)')
+            print(gate_table(decision))
+            return int(decision['verdict'] != 'PASS')
         elif args.command == 'gate':
             return run_gate(args, qa_home, definitions)
         else:

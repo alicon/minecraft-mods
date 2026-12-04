@@ -43,6 +43,15 @@ For a single-host run, `--resume-standing` reclassifies saved native logs
 from the standing backlog when their benchmark conditions match. The
 runner measures any fixtures with missing or unusable receipts.
 
+Use `bench.py report-holdout VISIBLE_BASE VISIBLE_CANDIDATE HELD_OUT_BASE
+HELD_OUT_CANDIDATE` to diagnose four completed receipts for the same
+segments. The pairs must use the same exact source and run conditions for
+each arm and distinct visible and held-out seeds, archives and native
+reports. The diagnostic prints separate aggregate scores and flags a
+visible-only gain as `overfit-suspect`. Promotion receipts come from the
+live gate. Keep the held-out fixtures and their raw receipts with the
+private runner.
+
 ## Keep reserved slots filled
 
 While traditional Java dispatch is paused, run `standing.py` with a roster

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from bench import (DEFINITIONS, cached_gate_results, evaluate_gate, gate_category_evidence,
+from bench import (DEFINITIONS, cached_gate_results, evaluate_gate, gate_category_evidence, main,
                    import_standing_trials, parse_args)
 from fixtures import read_json, sha256, write_json
 from gate import compare_gate, gate_table
@@ -30,9 +30,80 @@ def attempt(passes, *, harness_failures=0, category='route', tick_rate=20, host=
             'segments': {'S4-blaze': summarize(trials)}}
 
 
+def cohort(before, after, *, offset=0, category='route'):
+    results = []
+    for side, passes in enumerate((before, after)):
+        result = attempt(passes, category=category if side else 'route')
+        result.update(revision='cd'[side] * 40, snapshot_sha256='ef'[side] * 64, launcher_policy='rules',
+                      finished_at='2026-12-04T20:00:00Z')
+        if offset:
+            for trial in result['segments']['S4-blaze']['runs']:
+                trial.update(seed=trial['seed'] + offset, fixture=f"holdout-{trial['fixture']}",
+                             fixture_sha256='holdout-' + trial['fixture_sha256'])
+        results.append(result)
+    return results
+
+
 class GateTests(unittest.TestCase):
     def evaluate(self, base, candidate, claims=(), **kwargs):
         return compare_gate(base, candidate, ('S4-blaze',), claims, **kwargs)
+
+    def test_held_out_gate_rejects_visible_only_improvement(self):
+        visible = cohort(2, 8)
+        held_out = cohort(2, 2, offset=101)
+        result = self.evaluate(*visible, change_kind='refactor', held_out=held_out)
+        self.assertEqual(result['verdict'], 'REJECT')
+        self.assertEqual(result['overfit_suspect'], ['S4-blaze'])
+        self.assertEqual(result['held_out']['segments']['S4-blaze']['candidate_rate'], 0.2)
+        table = gate_table(result)
+        self.assertIn('Held-out results', table)
+        self.assertIn('overfit-suspect', table)
+        self.assertNotIn('holdout-seed-1', table)
+        self.assertEqual(self.evaluate(*visible, held_out=cohort(2, 8, offset=101))['verdict'], 'PASS')
+
+    def test_held_out_gate_blocks_visible_only_category_fix(self):
+        visible = cohort(2, 2, category='different failure')
+        result = self.evaluate(*visible, ('category:route',), held_out=cohort(2, 2, offset=101))
+        self.assertEqual(result['verdict'], 'REJECT')
+        self.assertEqual(result['overfit_suspect'], ['category:route'])
+
+    def test_held_out_gate_rejects_regression_even_if_visible_rates_are_flat(self):
+        result = self.evaluate(*cohort(10, 10), held_out=cohort(10, 4, offset=101))
+        self.assertEqual(result['verdict'], 'REJECT')
+        self.assertEqual(result['held_out']['regressions'], ['S4-blaze'])
+        self.assertEqual(result['overfit_suspect'], [])
+
+    def test_held_out_gate_rejects_reused_seeds_and_reused_archives(self):
+        visible = cohort(2, 8)
+        held_out = cohort(2, 8, offset=101)
+        for result in held_out:
+            result['segments']['S4-blaze']['runs'][0]['seed'] = 0
+        with self.assertRaisesRegex(ValueError, 'reuse visible seeds'):
+            self.evaluate(*visible, held_out=held_out)
+        held_out = cohort(2, 8, offset=101)
+        for result, control in zip(held_out, visible):
+            result['segments']['S4-blaze']['runs'][0]['fixture_sha256'] = (
+                control['segments']['S4-blaze']['runs'][0]['fixture_sha256'])
+        with self.assertRaisesRegex(ValueError, 'reuse visible seeds'):
+            self.evaluate(*visible, held_out=held_out)
+
+    def test_held_out_gate_rejects_an_unmatched_candidate_artifact(self):
+        held_out = cohort(2, 8, offset=101)
+        held_out[1]['snapshot_sha256'] = '0' * 64
+        with self.assertRaisesRegex(ValueError, 'snapshot_sha256'):
+            self.evaluate(*cohort(2, 8), held_out=held_out)
+
+    def test_holdout_report_cli_prints_an_overfit_verdict_without_writing_a_gate(self):
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()) as output:
+            root = Path(temp)
+            paths = [root / f'{index}.json' for index in range(4)]
+            for path, result in zip(paths, [*cohort(2, 8), *cohort(2, 2, offset=101)]):
+                write_json(path, result)
+            args = ['bench.py', '--qa-home', str(root), 'report-holdout', *(str(path) for path in paths)]
+            with patch('sys.argv', args):
+                self.assertEqual(main(), 1)
+            self.assertIn('**REJECT** · overfit-suspect', output.getvalue())
+            self.assertFalse((root / 'bench/gates').exists())
 
     def test_legacy_adapter_is_used_only_for_assisted_starts_on_both_arms(self):
         base, candidate, adapted_base, adapted_candidate = (char * 40 for char in 'abcd')
