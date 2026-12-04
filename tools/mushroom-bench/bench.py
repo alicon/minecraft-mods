@@ -147,7 +147,7 @@ def mac_reattach_requests(paths, bench, output, roster, definitions, collected, 
     return requests
 
 
-def run(args, qa_home, definitions):
+def run(args, qa_home, definitions, *, replay_case=None):
     if args.slot_wait <= 0:
         raise ValueError('--slot-wait must be positive')
     unknown = (set(args.segments) if args.segments else set()) - definitions.keys()
@@ -169,6 +169,10 @@ def run(args, qa_home, definitions):
     pool = qa_home / 'dads-beast'
     fixtures = bench / 'fixtures'
     runtime = qa_home / 'mac-runtime'
+    replay = replay_case is not None
+    if replay and (args.baseline or len(selected) != 1):
+        raise ValueError('A category replay needs exactly one start outside the frozen suite')
+    evidence = qa_home / 'knowledge/replays' if replay else bench
     if args.baseline:
         config = read_json(pool / 'pool-config.json')
         mac_pin = config.get('fleet_campaign_rollout', {}).get('mac', {})
@@ -176,14 +180,15 @@ def run(args, qa_home, definitions):
         pin = pin or read_json(pool / 'pool-state.json')['mac']['latest_revision']
         if git('rev-parse', '--verify', pin + '^{commit}') != revision:
             raise ValueError(f'{revision} is not the Mac production pin {pin}')
-    roster = {name: cases(fixtures, segment, args.k) for name, segment in selected.items()}
+    roster = {name: [replay_case] if replay else cases(fixtures, segment, args.k)
+              for name, segment in selected.items()}
     archive, digest = snapshot(revision, bench / 'snapshots')
     jars = sorted(runtime.glob('mc-agent-mcp-*.jar'), key=lambda p: p.stat().st_mtime_ns)
     if not jars:
         raise ValueError(f'Missing native bridge jar in {runtime}')
     jar = jars[-1]
     run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
-    results = bench / 'results'
+    results = evidence / 'results'
     attempt = results / revision / f'{run_id}.json'
     output = {
         'revision': revision,
@@ -196,9 +201,11 @@ def run(args, qa_home, definitions):
         'snapshot_sha256': digest,
         'bridge_sha256': sha256(jar),
         'hosts': ['mac', 'windows'] if args.host == 'mixed' else [args.host],
-        'suite_sha256': hashlib.sha256(DEFINITIONS.read_bytes()).hexdigest(),
+        'suite_sha256': None if replay else hashlib.sha256(DEFINITIONS.read_bytes()).hexdigest(),
         'git_status_short': status.splitlines(),
     }
+    if replay:
+        output['scope'] = 'category-replay'
     collected = import_trials(args.resume, output, roster, definitions)
     reattach = reattach_requests(args.reattach, bench, output, roster, definitions, collected)
     if reattach and 'windows' not in output['hosts']:
@@ -232,7 +239,7 @@ def run(args, qa_home, definitions):
             for name, segment in selected.items()
         }
         output['headline'] = {'product_of_pass_rates': (
-            headline(output['segments'].values()) if finished and len(selected) == len(definitions) else None)}
+            headline(output['segments'].values()) if not replay and finished and len(selected) == len(definitions) else None)}
         if omitted:
             output['unmeasured_starts'] = omitted
         write_json(attempt, output)
@@ -255,7 +262,7 @@ def run(args, qa_home, definitions):
                     if index is None:
                         return
                     name, case, trial_id, _ = pending.pop(index)
-                case_root = bench / 'runs' / revision / name / case[0] / trial_id
+                case_root = evidence / 'runs' / revision / name / case[0] / trial_id
                 if host == 'windows':
                     result = launch_windows_trial(archive, digest, jar, output['bridge_sha256'],
                                                   revision, case_root, selected[name], case, slot,
@@ -372,6 +379,8 @@ def run(args, qa_home, definitions):
     if stop.is_set() or len(collected) != planned:
         raise RuntimeError(f'Benchmark interrupted, partial results are in {attempt}')
     checkpoint(finished=True)
+    if replay:
+        return output
     canonical = results / f'{revision}.json'
     # The full result stays the revision's default after a segment rerun.
     existing = read_json(canonical) if canonical.exists() else None
