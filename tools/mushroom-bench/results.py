@@ -9,6 +9,7 @@ import re
 
 OUTCOMES = ('pass', 'fail-bot', 'fail-mushroom', 'fail-harness', 'timeout')
 LAUNCH_PASS = 'Verification | The native game test passed.'
+WALL_TIMEOUT = 'Benchmark exceeded its wall-clock deadline'
 BOT_ERROR = re.compile(
     r'^(?:AssertionError|Error|Expedition\w+Error|ExpeditionOwnerDeath)(?: \[\w+\])?:\s*\S',
 )
@@ -92,7 +93,7 @@ def classify(report, criteria, returncode, timed_out=False):
     if monitor:
         outcome, error = 'fail-mushroom', monitor
     elif timed_out:
-        outcome, error = 'timeout', 'Benchmark exceeded its wall-clock deadline'
+        outcome, error = 'timeout', WALL_TIMEOUT
     elif staged_error:
         outcome, error = 'fail-harness', staged_error
     else:

@@ -273,10 +273,12 @@ def write_setup_error(report, error):
 
 
 def trial_result(root, report, segment, case, fixture_digest, returncode, timed_out, ready):
-    outcome, category = classify(report, segment['pass'], returncode, timed_out and ready)
+    timed_out = timed_out and ready
+    outcome, category = classify(report, segment['pass'], returncode, timed_out)
     return {
         'fixture': case[0], 'seed': case[1], 'origin': segment['start']['origin'], 'host': 'windows',
         'mushroom_violations': violation_counts(report),
         'outcome': outcome, 'category': category, 'report': str(report), 'returncode': returncode,
+        'timed_out': timed_out,
         'fixture_sha256': fixture_digest, 'ready_receipt': str(root / 'windows-ready.json') if ready else None,
     }

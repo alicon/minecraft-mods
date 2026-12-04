@@ -216,6 +216,43 @@ class AttemptImportTests(unittest.TestCase):
             self.assertEqual(results['S0', 'seed-1']['category'], 'AssertionError [ERR_ASSERTION]: stuck at N')
             self.assertTrue(results['S0', 'seed-1']['reclassified'])
 
+    def test_resume_preserves_wall_deadlines_separately_from_native_stage_deadlines(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            revision = 'a' * 40
+            identity = {'revision': revision, 'tick_rate': 20, 'bridge_sha256': 'jar',
+                        'snapshot_sha256': 'archive', 'suite_sha256': 'suite'}
+            definitions = {'S0': {'stage': 'adoption', 'pass': PASS}}
+            wall = 'Benchmark exceeded its wall-clock deadline'
+            native = 'The Survival controller did not finish the selected stage within its window'
+            prior_results = [
+                {'outcome': 'timeout', 'category': wall},
+                {'outcome': 'timeout', 'category': wall, 'timed_out': True},
+                {'outcome': 'timeout', 'category': native},
+            ]
+            runs = []
+            roster = {'S0': []}
+            for seed, prior in enumerate(prior_results, 1):
+                fixture = f'seed-{seed}'
+                report = root / fixture
+                report.mkdir()
+                (report / 'status').write_text('ready')
+                if prior['category'] == native:
+                    (report / 'game.log').write_text(native)
+                receipt = root / f'{fixture}-ready.json'
+                write_json(receipt, {'status': 'ready', 'revision': revision, 'seed': str(seed),
+                                     'fixture': fixture, 'stage': 'adoption', 'fixture_sha256': None})
+                runs.append({**prior, 'fixture': fixture, 'seed': seed, 'host': 'windows',
+                             'fixture_sha256': None, 'returncode': 1, 'report': str(report),
+                             'ready_receipt': str(receipt)})
+                roster['S0'].append((fixture, seed, None))
+            attempt = root / 'prior.json'
+            write_json(attempt, {**identity, 'segments': {'S0': {'runs': runs}}})
+            recovered = list(import_trials([attempt], identity, roster, definitions).values())
+            self.assertEqual([(row['outcome'], row['category']) for row in recovered],
+                             [('timeout', wall), ('timeout', wall), ('timeout', native)])
+            self.assertEqual([row['timed_out'] for row in recovered], [True, True, False])
+
     def test_windows_attempt_requires_the_expected_native_readiness_receipt(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
