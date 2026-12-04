@@ -96,17 +96,19 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				companionDeath.set(source.getLocalizedDeathMessage(dog).getString());
 			}
 		});
-		var builder = context.worldBuilder().setUseConsistentSettings("ender-supplies".equals(stage)).adjustSettings(settings -> {
-			settings.setName("Codex Expedition Survival");
-			settings.setDifficulty(Difficulty.NORMAL);
-			settings.setAllowCommands(false);
-			if (seed != null) {
-				settings.setSeed(seed);
-			}
-			if (spawnRadius != null) {
-				settings.getGameRules().set(GameRules.RESPAWN_RADIUS, Integer.parseInt(spawnRadius), null);
-			}
-		});
+		boolean handoffFixture = "path-handoff".equals(stage);
+		var builder = context.worldBuilder().setUseConsistentSettings("ender-supplies".equals(stage) || handoffFixture)
+				.adjustSettings(settings -> {
+					settings.setName("Codex Expedition Survival");
+					settings.setDifficulty(Difficulty.NORMAL);
+					settings.setAllowCommands(false);
+					if (seed != null) {
+						settings.setSeed(seed);
+					}
+					if (spawnRadius != null) {
+						settings.getGameRules().set(GameRules.RESPAWN_RADIUS, Integer.parseInt(spawnRadius), null);
+					}
+				});
 		if ("assisted".equals(stage)) {
 			if (recovery == null) throw new AssertionError("An assisted run requires a verified closed save");
 			try {
@@ -159,6 +161,10 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						minecraft.overworld().getSeed(), minecraft.getWorldData().getLevelName(), ownerId);
 			});
 			try {
+				if (handoffFixture) {
+					ExpeditionPathHandoffClientScenario.run(context, server, ownerId, originalDog, status);
+					return;
+				}
 				if ("handoff-safety".equals(stage)) {
 					ExpeditionLiveHandoff.verifySafety(context, server, ownerId, status);
 					return;
