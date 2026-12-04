@@ -29,15 +29,11 @@ class LiveView:
     activity: float
     windows_run: str | None = None
     windows_lines: tuple[str, ...] = ()
-    windows_capture: bool = False
+    frame_available: bool = True
 
     @property
     def run(self):
         return self.windows_run or self.report.name
-
-    @property
-    def frame_available(self):
-        return self.windows_run is None or self.windows_capture
 
     def summary(self):
         title = {"assisted": "Assisted campaign", "benchmark": "Survival benchmark"}.get(self.stage, "Survival campaign")
@@ -71,8 +67,11 @@ def _fresh_report(report, now, allow_assisted, benchmark=False):
             return None
         setup = dict(line.split("=", 1) for line in (report / "campaign-launch").read_text().splitlines())
         stage = setup.get("stage")
+        frame_available = True
         if benchmark and (report / "debug-view.json").is_file():
             stage, marker, ttl = "benchmark", "actions.jsonl", 180
+            frame_available = ((report / "live-view-enabled").is_file()
+                               or (report / "restored-checkpoint.json").is_file())
         elif stage == "assisted" and allow_assisted:
             marker, ttl = "assisted-runner-heartbeat", 35
         elif stage == "expedition":
@@ -81,7 +80,7 @@ def _fresh_report(report, now, allow_assisted, benchmark=False):
             return None
         activity = (report / marker).stat().st_mtime
         if now - ttl <= activity <= now + 5:
-            return LiveView(report, stage, activity)
+            return LiveView(report, stage, activity, frame_available=frame_available)
     except (OSError, ValueError):
         return None
     return None
@@ -202,11 +201,13 @@ class LiveCapture:
         self._recent = {}
 
     def frame(self, view):
+        if not view.frame_available:
+            return None
         if not self._lock.acquire(blocking=False):
             return None
         try:
             if view.windows_run:
-                return _windows_frame(view.report) if view.windows_capture else None
+                return _windows_frame(view.report)
             now = time.monotonic()
             self._recent = {path: cached for path, cached in self._recent.items() if cached[0] + 0.35 > now}
             cached = self._recent.get(view.report)

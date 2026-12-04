@@ -284,8 +284,10 @@ class MacWorkerTests(unittest.TestCase):
                 spawn.return_value.wait.return_value = 0
                 launch_trial(root, root / 'bridge.jar', 'a' * 40, root, root / 'trial', segment,
                              ('seed-1', 1, None), slot, lease, 20, Event())
-            spawn.assert_called_once()
-            port = int(spawn.call_args.kwargs['env']['MUSHROOM_EXPEDITION_BRIDGE_PORT'])
+            viewer, native = spawn.call_args_list
+            self.assertIn('--benchmark-root', viewer.args[0])
+            self.assertNotIn('pass_fds', viewer.kwargs)
+            port = int(native.kwargs['env']['MUSHROOM_EXPEDITION_BRIDGE_PORT'])
             self.assertGreater(port, 1023)
             self.assertNotEqual(port, previous_port)
             self.assertEqual(read_json(root / 'trial' / 'launch.json')['port'], port)
