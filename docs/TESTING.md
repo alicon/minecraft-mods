@@ -793,8 +793,9 @@ receipts. A verified egress includes an observed landing. The replay also
 requires an oak door crossed in both directions and a new pickaxe crafted
 after Rules takes back control. A cancellation uses the matching
 `<incident-id>.cancel` file in the same `survival-takeovers` directory.
-A failed native walk to the workbench exercises the same assertion handoff as
-the full expedition. The harness receipt identifies the assertion, the
+Set `MUSHROOM_PILOT_CASE=assertion` to isolate the failed native walk to the
+workbench. It exercises the same assertion handoff as the full expedition.
+The harness receipt identifies the assertion, the
 adviser's decision, the verified landing, and when Rules took input back.
 The adviser can approve the observed egress or leave it to Rules. It has
 22 seconds within the supervisor's 45-second input lease, with up to three
