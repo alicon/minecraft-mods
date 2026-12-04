@@ -134,12 +134,14 @@ class KnowledgeTests(unittest.TestCase):
             category_replay(self.database, category, source_run='mac:other')
 
         revision = 'a' * 40
+        jar = self.root / 'baritone.jar'
         argv = ['kb.py', '--qa-home', str(self.root), 'replay', category, '--revision', revision,
-                '--fixture', str(alternate)]
+                '--fixture', str(alternate), '--baritone-jar', str(jar)]
         with patch('sys.argv', argv), patch('kb.run_replay', return_value={'reproduced': True}) as replay, \
                 redirect_stdout(StringIO()):
             self.assertEqual(main(), 0)
-        replay.assert_called_once_with(alternate, category, self.root.resolve(), revision, 'mac', 6000, 900)
+        replay.assert_called_once_with(alternate, category, self.root.resolve(), revision, 'mac', 6000, 900,
+                                       baritone_jar=jar)
 
     def test_writer_lock_is_bounded_and_released(self):
         with self.database.with_suffix('.lock').open('a') as held:
