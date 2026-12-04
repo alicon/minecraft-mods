@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from contextlib import closing, contextmanager
+from dataclasses import replace
 import fcntl
 import hashlib
 import json
@@ -14,14 +15,15 @@ import sys
 import time
 
 import fix_attempts
-from fixtures import now
-from history import Run, historical_reports
+from fixtures import now, read_json, sha256
+from history import Run, historical_reports, mac_report
 from replay import freeze_replay, run_replay
 from results import OUTCOMES, normalize_category
 
 
 DEFAULT_QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 KNOWLEDGE_DATABASE = Path('knowledge/knowledge.sqlite3')
+SCENARIO_CATALOG = Path(__file__).resolve().parents[1] / 'mushroom-multiverse/scenarios.json'
 REVISION = re.compile(r'[a-f0-9]{40}\Z')
 
 SCHEMA = """
@@ -39,6 +41,10 @@ CREATE TABLE IF NOT EXISTS decision (
 CREATE TABLE IF NOT EXISTS hypothesis (
     id INTEGER PRIMARY KEY, claim TEXT, experiment TEXT, result TEXT, status TEXT,
     shelved_reason TEXT, evidence TEXT, owner TEXT, opened_at TEXT, closed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS creative_evidence (
+    run_id TEXT PRIMARY KEY, scenario TEXT NOT NULL, failure_kind TEXT NOT NULL,
+    scenario_sha256 TEXT NOT NULL, report_sha256 TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS structural_bet (
     hypothesis_id INTEGER PRIMARY KEY REFERENCES hypothesis(id), issue INTEGER NOT NULL UNIQUE,
@@ -143,6 +149,55 @@ def insert_run(db, run):
     return inserted
 
 
+def record_creative(database, scenario, paths):
+    catalog = read_json(SCENARIO_CATALOG)
+    case = next((row for row in catalog['cases'] if row['id'] == scenario and 'creative' in row), None)
+    lane = case['lanes'].get('Mac · Java') if case else None
+    if not lane or not lane['adapter'].startswith('java:'):
+        raise ValueError(f'{scenario} has no Mac Java creative adapter')
+    stage = lane['adapter'].removeprefix('java:')
+    scenario_sha = hashlib.sha256(json.dumps(case, sort_keys=True).encode()).hexdigest()
+    reports = []
+    for path in paths:
+        report = path.resolve(strict=True)
+        run = mac_report(report)
+        if (run is None or run.segment != stage or not run.finished_at or not REVISION.fullmatch(run.revision or '')
+                or (report / 'source-build.txt').read_text().splitlines() != [f'Revision {run.revision}']):
+            raise ValueError(f'The native report does not prove a completed exact {stage} run: {path}')
+        logs = ('source-build.txt', 'campaign-launch', 'playtest.log', 'game.log')
+        digest = hashlib.sha256(''.join(sha256(report / name) for name in logs).encode()).hexdigest()
+        reports.append((run, digest))
+
+    added, runs_added = 0, 0
+    with writer(database) as db:
+        for run, digest in reports:
+            runs_added += insert_run(db, replace(run, source='creative'))
+            saved = db.execute('SELECT revision,segment,report,outcome,category FROM run WHERE id=?',
+                               (run.id,)).fetchone()
+            if saved != (run.revision, run.segment, run.report, run.outcome, run.category):
+                raise ValueError(f'The creative report differs from the already registered native run: {run.id}')
+            evidence = (scenario, case['creative']['failure_kind'], scenario_sha, digest)
+            added += db.execute('INSERT INTO creative_evidence VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING',
+                                (run.id, *evidence)).rowcount
+            if db.execute('SELECT scenario,failure_kind,scenario_sha256,report_sha256 FROM creative_evidence '
+                          'WHERE run_id=?', (run.id,)).fetchone() != evidence:
+                raise ValueError(f'The existing creative evidence differs for {run.id}')
+    return {'reports': len(reports), 'creative_evidence_added': added, 'native_runs_added': runs_added}
+
+
+def creative_findings(database):
+    with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='creative_evidence'").fetchone():
+            return []
+        db.row_factory = sqlite3.Row
+        return [dict(row) for row in db.execute('''
+            SELECT evidence.failure_kind, evidence.scenario, run.outcome, run.category, count(*) AS runs
+            FROM creative_evidence AS evidence JOIN run ON run.id=evidence.run_id
+            GROUP BY evidence.failure_kind, evidence.scenario, run.outcome, run.category
+            ORDER BY evidence.failure_kind, evidence.scenario, runs DESC, run.outcome, run.category
+        ''')]
+
+
 def record_category(db, run):
     if run.category:
         db.execute("""
@@ -216,7 +271,7 @@ def category_replay(database, category, *, checkpoint_path=None, use_seed=False,
 
 def categories(database, source, limit):
     scopes = {'historical': ('pool', 'manual'), 'bench': ('bench',),
-              'all': ('pool', 'manual', 'bench')}
+              'all': ('pool', 'manual', 'bench', 'creative')}
     selected = scopes[source]
     placeholders = ','.join('?' for _ in selected)
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
@@ -380,6 +435,10 @@ def main():
     benchmark.add_argument('path', type=Path)
     benchmark.add_argument('--refresh-classification', action='store_true',
                            help='replace scores for the same already-ingested native reports')
+    creative = commands.add_parser('ingest-creative', help='attach completed native reports to a creative scenario')
+    creative.add_argument('scenario')
+    creative.add_argument('reports', type=Path, nargs='+')
+    commands.add_parser('creative-findings', help='print creative scenario outcomes by kind')
     query = commands.add_parser('categories', help='print failure counts in Markdown')
     query.add_argument('--source', choices=('historical', 'bench', 'all'), default='historical')
     query.add_argument('--limit', type=int, default=15)
@@ -435,6 +494,10 @@ def main():
             if args.limit < 1:
                 raise ValueError('--limit must be positive')
             print(categories(database, args.source, args.limit))
+        elif args.command == 'ingest-creative':
+            print(json.dumps(record_creative(database, args.scenario, args.reports), indent=2))
+        elif args.command == 'creative-findings':
+            print(json.dumps(creative_findings(database), indent=2))
         elif args.command == 'brief':
             print(brief(database, full=args.full))
         elif args.command in ('freeze-replay', 'replay'):

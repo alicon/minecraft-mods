@@ -9,8 +9,8 @@ import unittest
 from unittest.mock import patch
 
 from history import historical_reports, mac_report, windows_report
-from kb import (benchmark_runs, brief, categories, category_replay, hypotheses, ingest, main,
-                record_gate_permission, set_hypothesis, writer)
+from kb import (benchmark_runs, brief, categories, category_replay, creative_findings, hypotheses,
+                ingest, main, record_creative, record_gate_permission, set_hypothesis, writer)
 
 
 class KnowledgeTests(unittest.TestCase):
@@ -81,6 +81,27 @@ class KnowledgeTests(unittest.TestCase):
                             f'[{self.at}] {self._pass()}\n',
         })
         self.assertEqual((mac_report(report).outcome, mac_report(report).segment), ('pass', 'iron'))
+
+    def test_creative_intake_reuses_native_identity_and_reports_finding_kind(self):
+        revision = 'a' * 40
+        report = self.report('Feeding', **{'source-build.txt': f'Revision {revision}\n',
+                             'campaign-launch': 'mode=staged\nstage=feeding\n',
+                             'playtest.log': f'[{self.at}] Verification | The native game test exited with code 1.\n',
+                             'game.log': 'Caused by: java.lang.AssertionError: Feeding fixture never became ready\n'})
+        ingest(self.database, historical_reports(report))
+        first = record_creative(self.database, 'companion-feed', [report])
+        self.assertEqual(first, {'reports': 1, 'creative_evidence_added': 1, 'native_runs_added': 0})
+        self.assertEqual(record_creative(self.database, 'companion-feed', [report])['creative_evidence_added'], 0)
+        findings = creative_findings(self.database)
+        self.assertEqual([(row['failure_kind'], row['outcome'], row['runs']) for row in findings],
+                         [('companion-feeding', 'fail-harness', 1)])
+        with self.assertRaisesRegex(ValueError, 'completed exact portal run'):
+            record_creative(self.database, 'creative-portal-round-trip', [report])
+        with (report / 'game.log').open('a') as log:
+            log.write('\n')
+        with self.assertRaisesRegex(ValueError, 'existing creative evidence differs'):
+            record_creative(self.database, 'companion-feed', [report])
+        self.assertEqual(creative_findings(self.database), findings)
 
     def test_windows_snapshot_excludes_live_and_uses_narrated_reason(self):
         item = {
