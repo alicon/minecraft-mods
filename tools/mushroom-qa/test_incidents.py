@@ -30,6 +30,22 @@ def outcome(platform, run, at, *, proof=False, scope='scenario', scenario='Dispo
 
 
 class IncidentsTest(unittest.TestCase):
+    def test_guard_survives_restart_and_escalates_once_without_native_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            guard = {'witness': 'visible-window', 'context': None, 'attempts': 2, 'opened_at': NOW}
+            lane = {'state': 'blocked', 'previous_state': 'starting', 'run': 'mac-bedrock-proof',
+                    'reason': 'Waiting for a verified menu', 'retry_guard': guard}
+            lanes = {MAC: lane}
+            agenda = update_incidents(home, {}, lanes, NOW, reports=[], java={})
+            agenda = update_incidents(home, json.loads(json.dumps(agenda)), lanes, NOW + 601, reports=[], java={})
+            item, = agenda['incidents'].values()
+            self.assertEqual(item['latest']['retry_guard'], guard)
+            self.assertEqual(item['attempts'], 1)
+            with patch.object(incident_worker, 'start_job') as start:
+                self.assertIn('new readiness evidence', incident_worker.native_recovery(item, {'lanes': lanes}, NOW))
+                start.assert_not_called()
+
     def test_campaign_coach_handoff_requires_two_distinct_native_outcomes(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)

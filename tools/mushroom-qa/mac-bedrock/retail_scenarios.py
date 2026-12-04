@@ -83,7 +83,9 @@ def expect_phase(session, name, label, *, seconds=55, advanced=None):
                 return text
         return False
 
-    return session.waits_for(observed, f"Retail HUD did not confirm {label}.", seconds=seconds)
+    result = session.waits_for(observed, f"Retail HUD did not confirm {label}.", seconds=seconds)
+    session.progress = "scenario-" + name
+    return result
 
 
 def seeded_trail(archive, output, seed):
@@ -113,6 +115,7 @@ def exercise_trail(session):
             if "TEST ERROR" in texts:
                 raise GameplayFailure("The retail fixture detected a problem during the companion trail.")
             if next_label in texts:
+                session.progress = next_label.casefold().replace(" ", "-")
                 break
             if label in texts:
                 session.ui("key", key)

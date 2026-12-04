@@ -23,6 +23,9 @@ from retail_scenarios import Blocked, GameplayFailure, TRAIL, exercise_adoption,
 TITLE = "Mushroom Mac QA"
 FOLDER = "MushroomMacQAAutomation"
 SCENARIO = "Retail Survival movement, inventory, and save/reopen"
+RETRY_LIMIT = 2
+RECOVERY_PROBE_SECONDS = 120
+STARTUP_WITNESSES = {"dispatch", "visible-window"}
 APP_SERIAL = re.compile(r"ASN:0x[0-9a-f]+-0x[0-9a-f]+", re.I)
 APP_PID = re.compile(r"\bpid\s*=\s*(\d+)")
 POSITION = re.compile(r"Position\s*:\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)", re.I)
@@ -199,6 +202,7 @@ class Session:
         self.ocr = None
         self.keys = None
         self.assignment = None
+        self.progress = "dispatch"
 
     def publish(self, status, reason, *, scenario=None, **detail):
         if status == "playing":
@@ -340,7 +344,26 @@ class Session:
                 if str(error) == "One visible Minecraft window is required.":
                     return None
                 raise
-        return self.waits_for(visible, "Waiting for Minecraft's visible window.", seconds=45)
+        frame = self.waits_for(visible, "Waiting for Minecraft's visible window.", seconds=45)
+        self.progress = "visible-window"
+        return frame
+
+    def recovery_witness(self, guard):
+        """Check the missing prerequisite without sending input or opening a save."""
+        self.pid = client_pid()
+        if not self.pid or self.attached():
+            return False
+        client = [self.pid, executable("/bin/ps", "-p", str(self.pid), "-o", "lstart="), self.config["client"]]
+        if guard["witness"] not in STARTUP_WITNESSES and guard.get("client") in (None, client):
+            return False
+        with tempfile.TemporaryDirectory(prefix=".readiness-", dir=self.home) as folder:
+            self.out = Path(folder)
+            try:
+                frame = self.frame()
+                return bool(worlds_menu(frame) or exact_label(frame, "Play"))
+            finally:
+                self.close_ocr()
+                self.out = None
 
     def fixture_row(self, frame):
         if not worlds_menu(frame):
@@ -402,6 +425,7 @@ class Session:
             raise Blocked("The disposable world lost keyboard focus before the test could open it.")
         self.ui("key", "enter")
         self.waits_for(self.in_fixture, "The exact disposable save did not open.", seconds=24)
+        self.progress = "fixture-entered"
         if not expect_position:
             return None
         self.publish("starting", "The disposable world is open. Waiting for the rendered coordinate HUD.")
@@ -430,6 +454,7 @@ class Session:
             return exact_label(frame, "Play") or worlds_menu(frame)
 
         self.waits_for(at_menu, "Minecraft did not return to the menu.", seconds=50)
+        self.progress = "save-closed"
 
     def prepare_fixture(self, archive):
         self.connect()
@@ -452,6 +477,7 @@ class Session:
             reset_world(archive, self.world)
         else:
             stage_world(archive, self.world)
+        self.progress = "fixture-staged"
 
     def exercise(self):
         self.prepare_fixture(Path(self.config["fixture"]))
@@ -494,8 +520,31 @@ def tick(home):
     if executable(session.bin, "permissions").split()[-1:] != ["true"]:
         session.publish("blocked", "Enable Screen & System Audio Recording for the Mushroom Mac QA helper.")
         return
-    previous = read_json(home / "rotation.json")
-    if time.time() < previous.get("retry_at", 0):
+    rotation = home / "rotation.json"
+    previous = read_json(rotation)
+    now = time.time()
+    guard = previous.get("retry_guard") or {}
+    if guard.get("attempts", 0) >= RETRY_LIMIT:
+        if now >= guard.get("probe_at", 0):
+            try:
+                ready = session.recovery_witness(guard)
+            except (Blocked, OSError, ValueError, subprocess.SubprocessError):
+                ready = False
+            if ready:
+                previous.pop("retry_guard", None)
+                previous.update(failures=0, retry_at=0)
+                guard = {}
+            else:
+                guard["probe_at"] = now + RECOVERY_PROBE_SECONDS
+            write_json(rotation, previous)
+        if guard:
+            result = previous["result"]
+            session.run = result["run"]
+            session.publish("blocked", f'Stopped after {guard["attempts"]} attempts at the same checkpoint. {result["reason"]}',
+                            scenario=result["scenario"],
+                            retry_guard=guard, waiting_for="Verified readiness or a changed test client")
+            return
+    if now < previous.get("retry_at", 0):
         result = previous["result"]
         session.run = result["run"]
         session.publish(result["status"], result["reason"], scenario=result["scenario"], retry_at=previous["retry_at"],
@@ -503,6 +552,7 @@ def tick(home):
         return
     preflight = previous.get("preflight")
     managed = bool(session.config.get("scenario_fixtures"))
+    identity = None
     if managed:
         try:
             pid = client_pid()
@@ -528,6 +578,7 @@ def tick(home):
         write_json(home / "assignments" / f"{session.assignment.id}.json", {"run": session.run})
     status = "blocked"
     detail = {}
+    failure_witness = None
     try:
         session.publish("starting", "Opening the disposable Mushroom QA save.")
         if session.assignment:
@@ -549,6 +600,7 @@ def tick(home):
         if isinstance(error, GameplayFailure):
             status = "failed"
         reason = str(error)[:240]
+        failure_witness = session.progress
         if session.pid:
             with suppress(Blocked, OSError, ValueError, subprocess.SubprocessError):
                 if session.in_fixture():
@@ -560,14 +612,31 @@ def tick(home):
     failures = previous.get("failures", 0) + 1 if status == "blocked" else 0
     retry = time.time() + (min(600, 25 * 2 ** min(failures, 5)) if failures else (15 if managed else 120))
     assignment = session.assignment
+    retry_guard = {}
+    if status == "blocked":
+        # A new scenario or random seed cannot repair an unavailable client.
+        context = None if failure_witness in STARTUP_WITNESSES else (
+            assignment.adapter if assignment else "local-preflight")
+        attempts = guard.get("attempts", 0) if (
+            guard.get("witness") == failure_witness and guard.get("context") == context
+            and guard.get("client") == identity) else 0
+        retry_guard = {"witness": failure_witness, "context": context, "client": identity,
+                       "attempts": attempts + 1, "probe_at": retry}
+        if retry_guard["attempts"] >= RETRY_LIMIT:
+            retry_guard["opened_at"] = int(now)
+            detail["retry_guard"] = retry_guard
+            if failure_witness in STARTUP_WITNESSES:
+                detail["failure_scope"] = "rig"
     result = dict(status=status, reason=reason, run=session.run, scenario=assignment.title if assignment else SCENARIO,
                   observed_at=utc(), client=session.config["client"],
                   fixture_sha256=assignment.sha256 if assignment else session.config["fixture_sha256"],
                   input="Window-targeted Win32 keyboard messages while the Mac game is in the background",
                   route="local Worlds", **(assignment.metadata if assignment else {}), **detail)
     write_json(session.out / "mac-bedrock-result.json", result)
-    write_json(home / "rotation.json", dict(failures=failures, retry_at=retry, result=result, preflight=preflight))
-    session.publish(status, reason, retry_at=retry)
+    write_json(rotation, dict(failures=failures, retry_at=retry, result=result, preflight=preflight,
+                              retry_guard=retry_guard))
+    session.publish(status, reason, retry_at=retry, **({"retry_guard": retry_guard}
+                    if retry_guard.get("attempts", 0) >= RETRY_LIMIT else {}))
     # Keep recent screenshots and failures without growing the test evidence indefinitely.
     evidence = home / "evidence"
     for old in sorted(evidence.glob("mac-bedrock-*"), reverse=True)[120:]:

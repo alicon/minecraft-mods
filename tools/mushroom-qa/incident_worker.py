@@ -185,6 +185,12 @@ def assess(home, item, replay_result, *, activity=None, probe=None, prior=None):
             'Explain which transition or capability failed and specify a different software-level mechanism. '
             'Choose investigate, and require a disposable replay with a verified exit followed by a completed objective.'
         )
+    if item['latest'].get('retry_guard'):
+        prompt += (
+            '\nThe runner stopped repeated attempts at the same verified checkpoint. '
+            'Choose investigate. Identify one changed condition or distinct diagnostic and name '
+            'the observed result that would justify resuming. Another ordinary retry is unavailable.'
+        )
     images = []
     for event in reversed(item['history'][-2:]):
         if not event.get('report'):
@@ -218,6 +224,8 @@ def assess(home, item, replay_result, *, activity=None, probe=None, prior=None):
 
 def native_recovery(item, snapshot, now):
     lane = snapshot.get('lanes', {}).get(item['platform'], {})
+    if item.get('latest', {}).get('retry_guard') or lane.get('retry_guard'):
+        return 'The runner requires new readiness evidence before another native attempt'
     if snapshot.get('paused') or lane.get('state') in {'paused', 'held', 'waiting_for_idle', 'capacity_limited', 'at_capacity'}:
         return 'Native runner will continue when it is eligible'
     if item['scope'] == 'run':
@@ -402,7 +410,8 @@ def select_incident(state, receipts, now):
     candidates = [(item, read_packet(receipts / f'{item["id"]}.json'))
                   for item in state.get('incidents', {}).values() if item['state'] != 'resolved']
     for item, previous in sorted(candidates, key=lambda pair: (
-            not (pair[0]['latest'].get('campaign_recovery') and not pair[1]),
+            not ((pair[0]['latest'].get('campaign_recovery') or pair[0]['latest'].get('retry_guard'))
+                 and not pair[1]),
             not native_feeding_failure(pair[0]), pair[1].get('retry_at', 0), pair[0]['first_at'])):
         latest_steps = [step['step'] for step in item['latest'].get('steps', [])]
         shape = hashlib.sha256(json.dumps([item['fingerprint'], latest_steps]).encode()).hexdigest()[:16]
@@ -578,6 +587,9 @@ def process_incident(home, meta, snapshot, item, shape, existing_plan, path, now
             plan = assess(home, item, result['replay'], activity=activity, prior=prior, probe=probe)
         else:
             plan = reviewer(home, item, result['replay'])
+        if item['latest'].get('retry_guard') and plan['action'] == 'retry_native':
+            plan = dict(plan, action='investigate',
+                        next_action='Inspect the retained failure evidence and test a changed prerequisite.')
     except (RuntimeError, ValueError, OSError):
         result.update(state='deferred', owner='QA worker',
                       next_action='Waiting for Astra capacity; ' + recovery)

@@ -286,11 +286,14 @@ def adapter_events(home, now):
                 yield dict(event, key=f'{platform}|{run}|saved', proof=True, proof_scope='cleanup',
                            reason='Verified Save & Quit back to Worlds')
             rig = report.get('failure_scope') == 'rig'
+            guard = report.get('retry_guard') or {}
+            witness = guard.get('witness') if guard.get('attempts', 0) >= 2 else None
             primary = reason.split(' Save & Quit verification also failed.')[0]
             assertion = status == 'failed' and not rig and (platform.startswith('Switch')
                 or (platform == 'Windows · Bedrock server' and check and ' failed during ' in primary))
-            yield dict(event, key=f'{platform}|{run}|primary',
-                       transition=signature(primary), scope='rig' if rig else 'scenario',
+            yield dict(event, key=f'{platform}|{run}|{"retry-guard" if witness else "primary"}',
+                       transition=f'no progress after {witness}' if witness else signature(primary),
+                       scope='rig' if rig else 'scenario', deadline=bool(witness), retry_guard=guard or None,
                        operator_step=operator_step(primary),
                        kind='Product assertion' if assertion else 'Harness transition')
             if cleanup:
@@ -325,9 +328,31 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
     progress = saved.get('progress', {})
     events = list(report_events(home, now) if reports is None else reports)
     live = java_activity(home, now) if java is None else java
+    guarded_receipts = {event['key'] for event in events if event.get('retry_guard')}
+    for label, lane in lanes.items():
+        guard, run = lane.get('retry_guard'), lane.get('run')
+        if label not in RUNNERS or not guard or not run:
+            continue
+        directory, prefix, filename = RUNNERS[label]
+        if not run.startswith(prefix) or '/' in run:
+            continue
+        key = f'{label}|{run}|retry-guard'
+        if key in guarded_receipts:
+            continue
+        opened = guard.get('opened_at')
+        if not isinstance(opened, (int, float)) or not now - LOOKBACK <= opened <= now:
+            continue
+        witness = guard['witness']
+        scope = 'rig' if guard.get('context') is None else 'scenario'
+        events.append({'key': key, 'platform': label, 'run': run, 'at': opened,
+            'scenario': lane.get('scenario') or 'Native test', 'status': 'blocked', 'scope': scope,
+            'kind': 'Harness transition', 'reason': lane.get('reason') or 'Repeated attempts made no verified progress.',
+            'transition': f'no progress after {witness}', 'deadline': True, 'retry_guard': guard,
+            'report': str(Path(directory) / run / filename), 'steps': []})
 
     # The timer starts once per owned run and persists across supervisor restarts.
     running = {label: lane for label, lane in lanes.items() if label in RUNNERS
+               and not lane.get('retry_guard')
                and (lane.get('state') in {'running', 'starting', 'ready', 'playing'}
                     or lane.get('previous_state') in {'running', 'starting', 'ready', 'playing'}) and lane.get('run')}
     for label, lane in running.items():
@@ -358,6 +383,8 @@ def update_incidents(home, saved, lanes, now, *, reports=None, java=None):
     active = {f'{label}|{lane["run"]}' for label, lane in running.items()} | live.keys()
     for label in (*RUNNERS, 'Mac · Java', 'Windows · Java'):
         lane = lanes.get(label, {})
+        if lane.get('retry_guard'):
+            continue
         if lane.get('state') in {None, 'unmanaged', 'paused', 'held', 'waiting_for_idle', 'capacity_limited'}:
             continue
         key = f'{label}|no-native-play'
