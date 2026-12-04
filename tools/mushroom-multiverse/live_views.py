@@ -1,5 +1,6 @@
 """Owner-only live frames from the local Java playtest screenshot inbox."""
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 import re
@@ -27,11 +28,28 @@ class LiveView:
         return self.report.name
 
     def summary(self):
-        return {"id": self.run, "platform": "Mac · Java",
-                "title": "Assisted campaign" if self.stage == "assisted" else "Survival campaign"}
+        title = {"assisted": "Assisted campaign", "benchmark": "Survival benchmark"}.get(self.stage, "Survival campaign")
+        return {"id": self.run, "platform": "Mac · Java", "title": title,
+                "debug_lines": self.debug_lines()}
+
+    def debug_lines(self):
+        path = self.report / "debug-view.json"
+        try:
+            if path.is_symlink():
+                return []
+            with path.open("rb") as stream:
+                data = stream.read(2049)
+            if len(data) > 2048:
+                return []
+            lines = json.loads(data)
+            if isinstance(lines, list) and len(lines) <= 4 and all(isinstance(line, str) for line in lines):
+                return lines
+        except (OSError, ValueError):
+            pass
+        return []
 
 
-def _fresh_report(report, now, allow_assisted):
+def _fresh_report(report, now, allow_assisted, benchmark=False):
     if report.is_symlink() or not report.is_dir() or not RUN.fullmatch(report.name):
         return None
     try:
@@ -39,7 +57,9 @@ def _fresh_report(report, now, allow_assisted):
             return None
         setup = dict(line.split("=", 1) for line in (report / "campaign-launch").read_text().splitlines())
         stage = setup.get("stage")
-        if stage == "assisted" and allow_assisted:
+        if benchmark and (report / "debug-view.json").is_file():
+            stage, marker, ttl = "benchmark", "actions.jsonl", 180
+        elif stage == "assisted" and allow_assisted:
             marker, ttl = "assisted-runner-heartbeat", 35
         elif stage == "expedition":
             marker, ttl = "actions.jsonl", 180
@@ -71,6 +91,9 @@ def list_views(qa_home, temp_root=Path("/private/tmp")):
                 existing = feeds.get(view.run)
                 if existing is None or view.activity > existing.activity:
                     feeds[view.run] = view
+    for report in (qa_home / "bench" / "runs").glob("*/*/*/*/expedition-survival.*"):
+        if view := _fresh_report(report, now, False, benchmark=True):
+            feeds.setdefault(view.run, view)
     return sorted(feeds.values(), key=lambda view: (view.stage == "assisted", view.activity), reverse=True)
 
 

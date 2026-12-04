@@ -53,6 +53,9 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			// The test's integrated server tick follows the client frame loop.
 			client.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
 			client.options.framerateLimit().set(framerate);
+			if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_HUD_DEBUG"))) {
+				ExpeditionDebugHud.install(status.getParent());
+			}
 		});
 		boolean live = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE"));
 		boolean recoverOwner = live || "1".equals(System.getenv("MUSHROOM_EXPEDITION_RECOVER_OWNER"));

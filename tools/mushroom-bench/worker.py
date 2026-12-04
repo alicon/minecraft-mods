@@ -213,6 +213,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
             write_json(root / 'launch.json', {
                 'pid': process.pid, 'revision': revision, 'slot': slot, 'port': port, 'seed': seed,
                 'stage': segment['stage'], 'wall_timeout_seconds': wall_timeout,
+                'hud_debug': env.get('MUSHROOM_EXPEDITION_HUD_DEBUG') == '1',
             })
             try:
                 deadline = time.monotonic() + wall_timeout

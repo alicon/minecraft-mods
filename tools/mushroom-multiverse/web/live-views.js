@@ -4,13 +4,20 @@ export function createLiveViews({el, api}) {
   const status = el("p", {class:"muted live-frame-status", role:"status"}, "Checking for active Java games…");
   const timestamp = el("time", {class:"muted"});
   const screen = el("div", {class:"live-game-screen"}, el("p", {}, "A game frame will appear here."));
+  const debug = el("ul", {class:"live-game-debug", "aria-label":"Controller and Mushroom", hidden:""});
   const element = el("section", {class:"live-gameplay"},
     el("div", {class:"heading-row"}, el("h2", {}, "Live gameplay"), timestamp),
     el("div", {class:"live-game-controls"}, selector, toggle),
-    screen, status);
+    screen, debug, status);
 
   let closed = false, paused = false, selected = "", listVersion = "";
-  let listTimer, frameTimer, pending = null, frameCounter = 0, lastFrameAt = 0;
+  let listTimer, frameTimer, pending = null, frameCounter = 0, lastFrameAt = 0, views = [];
+
+  function showDebug() {
+    const lines = views.find(view => view.id === selected)?.debug_lines ?? [];
+    debug.replaceChildren(...lines.map(line => el("li", {}, line)));
+    debug.hidden = lines.length === 0;
+  }
 
   function setStatus(message) {
     if (status.textContent !== message) status.textContent = message;
@@ -51,6 +58,7 @@ export function createLiveViews({el, api}) {
   function select(id) {
     stopFrame();
     selected = id;
+    showDebug();
     lastFrameAt = 0;
     timestamp.textContent = "";
     timestamp.removeAttribute("datetime");
@@ -62,9 +70,10 @@ export function createLiveViews({el, api}) {
   async function refresh() {
     if (closed) return;
     try {
-      const {views} = await api("live-views");
+      const response = await api("live-views");
       if (closed) return;
-      const signature = JSON.stringify(views);
+      views = response.views;
+      const signature = JSON.stringify(views.map(({id, title}) => ({id, title})));
       if (signature !== listVersion) {
         listVersion = signature;
         const options = views.map(view => el("option", {value:view.id}, `${view.title} · ${view.id}`));
@@ -74,6 +83,7 @@ export function createLiveViews({el, api}) {
         selector.value = id;
         if (id !== selected || !id) select(id);
       }
+      showDebug();
     } catch {
       if (!closed && !selected) setStatus("The live run list is unavailable. Retrying…");
     } finally {
