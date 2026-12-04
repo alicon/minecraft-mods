@@ -1,0 +1,81 @@
+package dev.alicon.mushroomyorkie.entity;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.storage.LevelResource;
+
+/** Writes one event per invariant and distinct detail transition, with one consistent save per invariant. */
+final class MushroomViolationReport {
+	private static final Gson JSON = new Gson();
+	private final Path report;
+	private final Map<String, String> snapshots = new HashMap<>();
+	private final Set<String> emitted = new HashSet<>();
+
+	MushroomViolationReport(Path report) {
+		this.report = report;
+	}
+
+	void record(MinecraftServer server, String id, String detail, UUID original, MushroomYorkieEntity dog,
+			ServerPlayer owner, Map<String, ?> thresholds) {
+		if (!emitted.add(id + "\n" + detail)) return;
+		long tick = server.overworld().getGameTime();
+		String snapshot = snapshots.computeIfAbsent(id, ignored -> snapshot(server, id, tick));
+		var event = new JsonObject();
+		event.addProperty("tick", tick);
+		event.addProperty("id", id);
+		event.addProperty("detail", detail);
+		event.addProperty("dog_uuid", original.toString());
+		event.add("dog_pos", dog == null ? JsonNull.INSTANCE : position(dog));
+		event.add("owner_pos", owner == null ? JsonNull.INSTANCE : position(owner));
+		event.addProperty("dimension", owner == null ? null : owner.level().dimension().identifier().toString());
+		event.addProperty("dog_dimension", dog == null ? null : dog.level().dimension().identifier().toString());
+		event.addProperty("snapshot", snapshot);
+		event.add("thresholds", JSON.toJsonTree(thresholds));
+		try {
+			Files.writeString(report.resolve("mushroom-violations.jsonl"), event + "\n",
+					StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+		} catch (IOException failure) {
+			System.err.printf("Mushroom violation report failed for %s: %s%n", id, failure.getMessage());
+		}
+	}
+
+	private String snapshot(MinecraftServer server, String id, long tick) {
+		try {
+			Path destination = Files.createDirectories(report.resolve("violation-snapshots")).resolve(id + "-" + tick);
+			Path pending = Files.createTempDirectory(destination.getParent(), ".snapshot-");
+			Path source = server.getWorldPath(LevelResource.ROOT);
+			// As with campaign checkpoints, flush and copy on the server thread.
+			// No simulation tick or region writer can interleave with the copy.
+			if (!server.saveEverything(true, true, true)) throw new IOException("Minecraft did not flush the violation save");
+			ExpeditionSaveRecovery.copyWorld(source, pending);
+			if (Files.mismatch(source.resolve("level.dat"), pending.resolve("level.dat")) != -1) {
+				throw new IOException("The violation copy does not match the saved world");
+			}
+			Files.move(pending, destination, StandardCopyOption.ATOMIC_MOVE);
+			return report.relativize(destination).toString().replace(File.separatorChar, '/');
+		} catch (IOException failure) {
+			System.err.printf("Mushroom violation snapshot failed for %s: %s%n", id, failure.getMessage());
+			return null;
+		}
+	}
+
+	private static JsonElement position(Entity entity) {
+		return JSON.toJsonTree(new double[] {entity.getX(), entity.getY(), entity.getZ()});
+	}
+}

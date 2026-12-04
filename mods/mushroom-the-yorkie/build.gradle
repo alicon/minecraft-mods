@@ -66,6 +66,12 @@ if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie
 	}
 }
 
+if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie_expedition_invariants')) {
+	tasks.named('runClientGameTest') {
+		systemProperty 'mushroom.expedition.invariantTest', 'true'
+	}
+}
+
 if (tasks.findByName('runClientGameTest') != null && project.hasProperty('yorkie_expedition_survival')) {
 	def agentJarPath = project.findProperty('yorkie_expedition_agent_jar')
 	if (agentJarPath == null || !file(agentJarPath).isFile()) {

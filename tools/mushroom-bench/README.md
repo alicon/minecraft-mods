@@ -57,3 +57,24 @@ from the pinned seed in native GameTest. Their results are assisted
 segment evidence. S7 measures all ten generated crystals. S8 starts the
 original full-health vanilla dragon after staged crystal removal and
 requires both Survival combat and the same living Mushroom at shelter.
+
+## Passive Mushroom checks
+
+The Java Survival client records violations in `mushroom-violations.jsonl`
+and saves a world copy for the first occurrence of each invariant. A passing
+trial retains its pass and reports the violation count separately. A failed
+trial with an invariant observation is scored as `fail-mushroom`.
+
+```sh
+./gradlew :mushroom-the-yorkie:runClientGameTest -Pclient_game_tests -Pyorkie_expedition_invariants
+```
+
+This disposable fixture injects each of the seven violations and verifies
+that the server keeps ticking after all seven. To preview issue filing from
+an observed gameplay report, pass its fixture and full revision SHA.
+
+```sh
+python3 tools/mushroom-bench/file_violations.py REPORT --fixture FIXTURE --revision FULL_SHA
+```
+
+Use `--apply` with `GH_TOKEN` or `GITHUB_TOKEN` to file the grouped evidence.

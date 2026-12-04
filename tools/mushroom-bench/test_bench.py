@@ -4,7 +4,7 @@ import unittest
 
 from bench import import_trials
 from fixtures import prepare_restore, read_json, sha256, tar_digest, write_json
-from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, wilson95
+from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import read_native_receipt
 
 
@@ -24,6 +24,16 @@ class ClassifierTests(unittest.TestCase):
     def write(self, **files):
         for name, data in files.items():
             (self.report / name.replace('_', '.')).write_text(data, encoding='utf-8')
+
+    def test_pass_keeps_pass_and_counts_passive_violations(self):
+        event_path = self.report / 'mushroom-violations.jsonl'
+        event_path.write_text('{"id":"M3-follow","detail":"Observed at 43 blocks"}\n', encoding='utf-8')
+        self.write(status='finished', playtest_log='Benchmark native | Native milestone\n')
+        self.assertEqual(classify(self.report, PASS, 0), ('pass', None))
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-mushroom', 'M3-follow: Observed at N blocks'))
+        run = {'outcome': 'pass', 'category': None, 'mushroom_violations': violation_counts(self.report)}
+        self.assertEqual(summarize([run])['mushroom_violations'], 1)
+        self.assertEqual(summarize([run])['mushroom_violations_by_id'], {'M3-follow': 1})
 
     def test_success_requires_native_proof_and_clean_exit(self):
         self.write(status='finished', playtest_log='[time] Verification | The native game test passed.\n')

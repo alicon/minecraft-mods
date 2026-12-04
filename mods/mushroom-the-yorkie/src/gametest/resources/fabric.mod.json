@@ -8,7 +8,8 @@
 		"fabric-client-gametest": [
 			"dev.alicon.mushroomyorkie.entity.DaycareClientGameTest",
 			"dev.alicon.mushroomyorkie.entity.ExpeditionTravelClientGameTest",
-			"dev.alicon.mushroomyorkie.entity.ExpeditionSurvivalClientGameTest"
+			"dev.alicon.mushroomyorkie.entity.ExpeditionSurvivalClientGameTest",
+			"dev.alicon.mushroomyorkie.entity.MushroomInvariantMonitorClientGameTest"
 		],
 		"fabric-gametest": [
 			"dev.alicon.mushroomyorkie.gametest.MushroomYorkieGameTests",

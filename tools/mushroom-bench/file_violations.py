@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""File native Mushroom violations with a verified save and reproduction."""
+
+import argparse
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from results import normalize_category, violation_events
+
+
+LABEL = 'mushroom-bug'
+DEFAULT_LOCK = Path.home() / 'Library/Application Support/MushroomQA/mushroom-violation-filing.lock'
+
+
+class Github:
+    def __init__(self, repository, token):
+        self.repository = repository
+        self.token = token
+
+    def request(self, method, path, body=None):
+        url = 'https://api.github.com/repos/' + self.repository + path
+        request = Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
+                          headers={'Accept': 'application/vnd.github+json', 'Authorization': 'Bearer ' + self.token,
+                                   'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json'})
+        with urlopen(request, timeout=20) as response:
+            return json.load(response)
+
+    def issues(self):
+        for page in range(1, 101):
+            batch = self.request('GET', f'/issues?state=all&labels={LABEL}&per_page=100&page={page}')
+            yield from (issue for issue in batch if 'pull_request' not in issue)
+            if len(batch) < 100:
+                return
+        raise ValueError('Search exceeded the labeled issue page limit')
+
+    def ensure_label(self):
+        try:
+            self.request('GET', '/labels/' + LABEL)
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+            try:
+                self.request('POST', '/labels', {'name': LABEL, 'color': 'd73a4a',
+                                                  'description': 'Observed Mushroom invariant violation'})
+            except HTTPError as conflict:
+                if conflict.code != 422:
+                    raise
+                self.request('GET', '/labels/' + LABEL)
+
+
+@contextmanager
+def filing_lock(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + 15
+    with path.open('a') as handle:
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('Another violation filing run still holds the lock')
+                time.sleep(0.2)
+        yield
+
+
+def observations(report, fixture, revision):
+    report = report.resolve()
+    seen = set()
+    for event in violation_events(report):
+        invariant = event['id']
+        snapshot = event.get('snapshot')
+        if not re.fullmatch(r'M[1-7]-[a-z]+', invariant) or not isinstance(snapshot, str):
+            continue
+        resolved = (report / snapshot).resolve()
+        if (not resolved.is_relative_to(report / 'violation-snapshots')
+                or not (resolved / 'level.dat').is_file() or (resolved / 'session.lock').exists()):
+            continue
+        detail = normalize_category(event['detail'])
+        identity = hashlib.sha256(f'{invariant}\n{detail}'.encode()).hexdigest()
+        if identity in seen:
+            continue
+        seen.add(identity)
+        fingerprint = hashlib.sha256(f'{identity}\n{revision}\n{fixture}\n{resolved}'.encode()).hexdigest()
+        yield {
+            'marker': f'<!-- mushroom-invariant:{identity} -->',
+            'evidence_marker': f'<!-- mushroom-evidence:{fingerprint} -->',
+            'title': f'Mushroom {invariant} · {detail}'[:240],
+            'evidence': (
+                f'- Revision `{revision}`\n'
+                f'- Fixture `{fixture}`\n'
+                f'- Report `{report}`\n'
+                f'- Closed snapshot `{resolved}`\n'
+                f'- Observation `{event["detail"]}`\n'
+                f'- Tick `{event.get("tick", "unknown")}`'
+            ),
+        }
+
+
+def reconcile(github, items):
+    if not items:
+        return []
+    github.ensure_label()
+    existing = list(github.issues())
+    receipts = []
+    for item in items:
+        issue = next((issue for issue in existing if item['marker'] in (issue.get('body') or '')), None)
+        if issue is None:
+            title_matches = [issue for issue in existing if issue['title'] == item['title']]
+            if len(title_matches) > 1:
+                raise ValueError(f'More than one issue uses title {item["title"]}')
+            issue = title_matches[0] if title_matches else None
+        evidence = item['evidence_marker'] + '\n' + item['evidence']
+        if issue is None:
+            receipt = github.request('POST', '/issues', {
+                'title': item['title'], 'body': item['marker'] + '\n\n' + evidence, 'labels': [LABEL],
+            })
+            existing.append(receipt)
+            receipts.append(('created', receipt['number']))
+        elif item['evidence_marker'] not in (issue.get('body') or ''):
+            old = issue.get('body') or ''
+            if item['marker'] not in old:
+                old += '\n\n' + item['marker']
+            issue['body'] = old + '\n\n' + evidence
+            github.request('PATCH', f'/issues/{issue["number"]}', {'body': issue['body']})
+            receipts.append(('updated', issue['number']))
+        else:
+            receipts.append(('unchanged', issue['number']))
+    return receipts
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('report', type=Path)
+    parser.add_argument('--fixture', required=True)
+    parser.add_argument('--revision', required=True)
+    parser.add_argument('--repo', default='alicon/minecraft-mods')
+    parser.add_argument('--apply', action='store_true')
+    args = parser.parse_args()
+    try:
+        if not re.fullmatch(r'[0-9a-f]{40}', args.revision):
+            raise ValueError('Pass the full observed revision SHA')
+        if not re.fullmatch(r'[\w./-]+', args.fixture) or not re.fullmatch(r'[\w.-]+/[\w.-]+', args.repo):
+            raise ValueError('Invalid fixture or repository')
+        items = list(observations(args.report.resolve(), args.fixture, args.revision))
+        if not args.apply:
+            print(json.dumps(items, indent=2))
+            return 0
+        token = os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
+        if not token:
+            raise ValueError('Set GH_TOKEN or GITHUB_TOKEN to file issues')
+        with filing_lock(DEFAULT_LOCK):
+            for action, number in reconcile(Github(args.repo, token), items):
+                print(f'{action} #{number}')
+    except (OSError, ValueError) as error:
+        print(f'Mushroom filing: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

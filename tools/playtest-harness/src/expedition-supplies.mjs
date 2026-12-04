@@ -156,6 +156,27 @@ const lastReport = new Map();
 
 class ExpeditionCompanionDeath extends Error {}
 
+async function describeMissingCompanion(uuid) {
+  const events = await readFile(join(dirname(statusFile), 'mushroom-violations.jsonl'), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return '';
+  });
+  for (const line of events.trimEnd().split('\n').reverse()) {
+    if (!line) continue;
+    let violation;
+    try {
+      violation = JSON.parse(line);
+    } catch {
+      // A monitor appending its next event may share this read.
+      continue;
+    }
+    if (violation.dog_uuid === uuid && ['M1-exists', 'M2-identity', 'M4-dimension'].includes(violation.id)) {
+      return new Error(`Companion prerequisite blocked by ${violation.id}. See mushroom-violations.jsonl at tick ${violation.tick}`);
+    }
+  }
+  return new Error('Could not verify the original End companion within bridge tracking range');
+}
+
 async function narrate(kind, message, interval = 0) {
   const now = performance.now();
   if (now - (lastReport.get(kind) ?? -Infinity) < interval) return;
@@ -613,8 +634,9 @@ try {
       const dogs = await action('get_entities', { type: 'mushroom_yorkie:mushroom_yorkie', radius: 128 });
       const beyondTracking = archive && Math.hypot(start.position.x - archive.shelter[0],
         start.position.z - archive.shelter[2]) > 48;
-      assert.ok(beyondTracking || dogs?.entities.some(dog => dog.uuid === companion && dog.health > 0),
-        'The original End companion is missing');
+      if (!beyondTracking && !dogs?.entities.some(dog => dog.uuid === companion && dog.health > 0)) {
+        throw await describeMissingCompanion(companion);
+      }
       await reportStatus('ready');
     } else {
       if (archive) assert.ok(blockPosition(archive.camp) && blockPosition(archive.shelter), 'The original End camp is missing');
