@@ -58,6 +58,27 @@ def check_storage(screen):
         raise Blocked('Minecraft for Windows reported full storage in the disposable retail run.')
 
 
+def windows_desktop_blocker(home):
+    """Check the interactive session for the registered Windows QA user without launching a client."""
+    helper = home / 'dads-beast' / 'windows-qa-ssh.py'
+    script = r"""
+$Sessions = @(quser.exe $env:USERNAME 2>$null)
+if ($Sessions -match '^\s*>?\S+\s+(?:console|rdp-tcp#\d+)\s+\d+\s+Active(?:\s|$)') {
+    'active'
+} else {
+    'inactive'
+}
+"""
+    try:
+        probe = subprocess.run([sys.executable, str(helper)], input=script, check=True,
+                               capture_output=True, text=True, timeout=12)
+    except (OSError, subprocess.SubprocessError):
+        return 'The Windows QA desktop could not be verified over SSH.'
+    if probe.stdout.strip() != 'active':
+        return 'Dad’s Beast needs an active Windows desktop for the retail Bedrock test.'
+    return None
+
+
 class RetailHost:
     def __init__(self, home, directory, config, check_pause):
         self.home = home

@@ -20,6 +20,7 @@ from lane_recovery import RigBlocked
 import lane_trial
 from lane_scenarios import LaneSmoke, assert_idle, verify_local
 from realm_smoke import Blocked, preflight, screen_reader
+from retail_host import windows_desktop_blocker
 from retail_pair import SCENARIO as RETAIL_PAIR, verified_receipts as retail_receipts, verify_retail_pair
 from switch_rig import Capture, Controller, rig_lock
 
@@ -56,7 +57,7 @@ def scenario_ready(scenario, outcome, now):
     return outcome.get("retry_at", 0) <= now or reviewed_fixture_changed(scenario, outcome)
 
 
-def select_scenario(scenarios, state, now):
+def select_scenario(scenarios, state, now, *, unavailable=()):
     start = state.get("next", 0) % len(scenarios)
     outcomes = state.get("outcomes", {})
     eligible = []
@@ -64,7 +65,7 @@ def select_scenario(scenarios, state, now):
         index = (start + offset) % len(scenarios)
         scenario = scenarios[index]
         saved = outcomes.get(scenario["id"], {})
-        if scenario_ready(scenario, saved, now):
+        if scenario["id"] not in unavailable and scenario_ready(scenario, saved, now):
             eligible.append((index, scenario))
     for candidate in eligible:
         scenario = candidate[1]
@@ -215,7 +216,7 @@ def run_case(config, scenario, runtime, directory, dispatch=None):
     return report
 
 
-def mission_dispatch(config, runtime, state, now, make_run, local_only):
+def mission_dispatch(config, runtime, state, now, make_run, local_only, *, unavailable=()):
     if not config.get("mission_jobs"):
         return None, None, None
     home = runtime.parent
@@ -263,7 +264,8 @@ def mission_dispatch(config, runtime, state, now, make_run, local_only):
 
     reconcile()
     outcomes = state.get("outcomes", {})
-    cases = [case for case in config["scenarios"] if not local_only or case["kind"] == "local"]
+    cases = [case for case in config["scenarios"]
+             if case["id"] not in unavailable and (not local_only or case["kind"] == "local")]
     eligible = {
         case["id"]: case.get("timeout_seconds", 180) + 300 for case in cases
         if scenario_ready(case, outcomes.get(case["id"], {}), now)
@@ -317,9 +319,16 @@ def tick(config, runtime):
         report_state("cooldown", rig["reason"], retry_at=rig["retry_at"], failure_scope="rig",
                      attempts=rig.get("attempts"))
         return
+    outcomes = state.get("outcomes", {})
+    retail = next((case for case in config["scenarios"] if case["id"] == RETAIL_PAIR), None)
+    desktop_blocker = None
+    if retail and (scenario_ready(retail, outcomes.get(RETAIL_PAIR, {}), now)
+                   or (config.get("mission_jobs") and outcomes.get(RETAIL_PAIR, {}).get("status") == "passed")):
+        desktop_blocker = windows_desktop_blocker(runtime.parent)
+    unavailable = (RETAIL_PAIR,) if desktop_blocker else ()
     comparison = lane_trial.pending(runtime)
-    selected = select_scenario(config["scenarios"], state, now)
-    local = verified_local_case(config["scenarios"], state.get("outcomes", {}))
+    selected = select_scenario(config["scenarios"], state, now, unavailable=unavailable)
+    local = verified_local_case(config["scenarios"], outcomes)
     if comparison:
         request = comparison[1]
         case_id = lane_trial.scenario_id(request["recipe"], request["stage"])
@@ -356,7 +365,10 @@ def tick(config, runtime):
                          scenario=result.get("scenario", label),
                          failure_scope=result.get("failure_scope"))
         return
-    if selected is None:
+    if selected is None and not (desktop_blocker and config.get("mission_jobs")):
+        if desktop_blocker:
+            report_state("deferred", desktop_blocker)
+            return
         earliest = min(state["outcomes"][scenario["id"]]["retry_at"] for scenario in config["scenarios"])
         report_state("cooldown", "All configured scenarios are waiting for their next bounded retry.",
                      retry_at=earliest)
@@ -378,7 +390,11 @@ def tick(config, runtime):
                 run_id += f"-s{seed}"
             return run_id
 
-        chosen, dispatch, reconcile = mission_dispatch(config, runtime, state, time.time(), make_run, bool(local_reason))
+        chosen, dispatch, reconcile = mission_dispatch(config, runtime, state, time.time(), make_run, bool(local_reason),
+                                                       unavailable=unavailable)
+        if chosen is None and selected is None:
+            report_state("deferred", desktop_blocker)
+            return
         index, scenario = cases[chosen] if chosen else selected
         if config.get("mission_jobs") and local_reason:
             dispatch = {
