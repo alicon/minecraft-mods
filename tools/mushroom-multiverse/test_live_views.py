@@ -95,6 +95,23 @@ class LiveViewsTest(unittest.TestCase):
         os.utime(projection, (stale, stale))
         self.assertEqual(list_views(self.qa, self.temp), [])
 
+    def test_mac_frozen_benchmark_shows_lines_when_it_cannot_capture(self):
+        report = self.qa / "bench/runs" / ("a" * 40) / "S2-iron/seed-1/attempt/expedition-survival.abcdef"
+        report.mkdir(parents=True)
+        (report / "status").write_text("ready")
+        (report / "campaign-launch").write_text("stage=iron\n")
+        (report / "actions.jsonl").touch()
+        lines = ["Objective · Find iron"]
+        (report / "debug-view.json").write_text(json.dumps(lines))
+        view, = list_views(self.qa, self.temp)
+        self.assertEqual(view.debug_lines(), lines)
+        self.assertFalse(view.frame_available)
+        self.assertIsNone(LiveCapture().frame(view))
+        self.assertFalse((report / "campaign-progress-view").exists())
+        (report / "restored-checkpoint.json").write_text("{}")
+        view, = list_views(self.qa, self.temp)
+        self.assertTrue(view.frame_available)
+
     def test_windows_screenshot_is_requested_on_demand_and_expires(self):
         root = self.qa / "bench/runs" / ("a" * 40) / "S1-stone/seed-1/attempt"
         root.mkdir(parents=True)

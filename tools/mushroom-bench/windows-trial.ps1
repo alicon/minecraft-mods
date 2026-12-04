@@ -10,6 +10,7 @@ $launcherPath = 'scripts\run-mushroom-java-survival.ps1'
 $archive = Join-Path $bench ('incoming\' + $request.archive)
 $bridge = Join-Path $bench ('incoming\' + $request.bridge)
 $client = $null
+$debugView = $null
 $exitCode = 1
 $ready = $false
 $timedOut = $false
@@ -113,6 +114,18 @@ try {
     $client = Start-Process powershell.exe @nativeArgs
     $null = $client.Handle
     $deadline = [DateTime]::UtcNow.AddSeconds($request.wall_timeout_seconds)
+    if (!(Test-Path -LiteralPath (Join-Path $source 'tools\playtest-harness\src\expedition-debug-view.mjs'))) {
+        $projector = Join-Path $Job 'expedition-debug-view.mjs'
+        $viewSeconds = [int][Math]::Ceiling($request.wall_timeout_seconds)
+        try {
+            $debugView = Start-Process $runtime.nodeExe -ArgumentList ('"{0}"' -f $projector), `
+                '--benchmark-root', ('"{0}"' -f $reportRoot), ([string]$viewSeconds) `
+                -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $Job 'debug-view-launcher.log') `
+                -RedirectStandardError (Join-Path $Job 'debug-view-launcher-stderr.log')
+        } catch {
+            Write-Warning 'Could not start the benchmark debug view.'
+        }
+    }
     while (!$client.HasExited -and [DateTime]::UtcNow -lt $deadline) {
         if (Test-Path (Join-Path $Job 'stop')) { break }
         if (!$ready) {
@@ -145,6 +158,7 @@ try {
 } catch {
     [IO.File]::WriteAllText((Join-Path $Job 'benchmark-setup-error'), $_.Exception.Message)
 } finally {
+    if ($debugView -and !$debugView.HasExited) { Stop-Process -InputObject $debugView -ErrorAction SilentlyContinue }
     if ($client -and !$client.HasExited) {
         & taskkill.exe /PID $client.Id /T /F 2>&1 | Out-Null
         $client.WaitForExit(10000) | Out-Null
