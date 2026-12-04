@@ -62,6 +62,8 @@ class LiveView:
 def _fresh_report(report, now, allow_assisted, benchmark=False):
     if report.is_symlink() or not report.is_dir() or not RUN.fullmatch(report.name):
         return None
+    if benchmark and (report.parent / ".mushroom-private-benchmark").is_file():
+        return None
     try:
         if (report / "status").read_text().strip() != "ready":
             return None

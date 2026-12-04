@@ -871,6 +871,31 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual(list(runs), [newer.name])
         self.assertEqual(runs[newer.name][1], "starting")
 
+    def test_mac_sampler_counts_private_benchmarks_without_publishing_their_runs(self):
+        from telemetry import mac_clients
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            workspaces = [root / "starting", root / "older-launcher"]
+            for workspace in workspaces:
+                workspace.mkdir()
+            (workspaces[0] / ".mushroom-private-benchmark").touch()
+            report = root / "bench/held-out/mac/v1/runs/expedition-survival.private"
+            report.mkdir(parents=True)
+            (report / "status").write_text("ready")
+            project_reports = workspaces[1] / "build/playtest-reports"
+            project_reports.mkdir(parents=True)
+            (project_reports / report.name).symlink_to(report, target_is_directory=True)
+            commands = [f"S /opt/jdk/bin/java -Dmushroom.expedition.survivalTest=true "
+                        f"-Dfabric.dli.config={workspace}/.gradle/loom-cache/launch.cfg KnotClient"
+                        for workspace in workspaces]
+            with patch("telemetry.mac_java_commands", return_value=commands), patch("telemetry.QA_HOME", root), \
+                    patch("telemetry.requested_mac_capture") as capture:
+                runs, complete = mac_clients(NOW)
+            self.assertTrue(complete)
+            self.assertEqual(set(runs), {"private-benchmark-1", "private-benchmark-2"})
+            self.assertTrue(all(len(sample) == 3 for sample in runs.values()))
+            capture.assert_not_called()
+
     def test_timed_and_event_captures_respect_per_run_cooldown(self):
         with TemporaryDirectory() as directory:
             report = Path(directory)
