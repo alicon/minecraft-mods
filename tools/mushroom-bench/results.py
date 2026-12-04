@@ -116,17 +116,24 @@ def wilson95(passes, trials):
             1.0 if passes == trials else middle + radius]
 
 
-def fisher_exact(a_pass, a_fail, b_pass, b_fail):
-    """Two-sided Fisher exact p-value, comparing tables of equal margins."""
+def fisher_exact(a_pass, a_fail, b_pass, b_fail, alternative='two-sided'):
+    """Compare fixed margins, with one-sided alternatives describing B relative to A."""
+    if alternative not in ('two-sided', 'less', 'greater'):
+        raise ValueError(f'Unknown Fisher alternative: {alternative}')
     first = a_pass + a_fail
     second = b_pass + b_fail
     successes = a_pass + b_pass
     if not first or not second:
         return None
     observed_weight = comb(first, a_pass) * comb(second, b_pass)
-    weights = (comb(first, x) * comb(second, successes - x)
-               for x in range(max(0, successes - second), min(first, successes) + 1))
-    return sum(weight for weight in weights if weight <= observed_weight) / comb(first + second, successes)
+    low, high = max(0, successes - second), min(first, successes)
+    if alternative == 'less':
+        low = a_pass
+    elif alternative == 'greater':
+        high = a_pass
+    weights = (comb(first, x) * comb(second, successes - x) for x in range(low, high + 1))
+    included = (weight for weight in weights if alternative != 'two-sided' or weight <= observed_weight)
+    return sum(included) / comb(first + second, successes)
 
 
 def summarize(runs, unavailable=None):

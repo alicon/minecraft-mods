@@ -1,0 +1,83 @@
+"""Evaluate comparable native benchmark runs for promotion."""
+
+from collections import Counter
+
+from results import fisher_exact, summarize
+
+
+SIGNIFICANCE = 0.10
+
+
+def trial_roster(runs):
+    return sorted((item['fixture'], item['seed'], item['origin'], item['fixture_sha256']) for item in runs)
+
+
+def eligible(runs):
+    return [item for item in runs if item['outcome'] != 'fail-harness']
+
+
+def one_sided(a_count, a_total, b_count, b_total, alternative):
+    return fisher_exact(a_count, a_total - a_count, b_count, b_total - b_count, alternative)
+
+
+def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix'):
+    """Apply the regression rule first, then evaluate the declared improvements."""
+    for key in ('suite_sha256', 'bridge_sha256', 'tick_rate'):
+        if not base.get(key) or base[key] != candidate.get(key):
+            raise ValueError(f'Benchmark evidence differs in {key}')
+    if base.get('chat_debug', False) != candidate.get('chat_debug', False):
+        raise ValueError('Benchmark evidence differs in chat_debug')
+
+    rows = {}
+    invalid = []
+    regressions = []
+    categories = (Counter(), Counter())
+    totals = [0, 0]
+    for name in segments:
+        before = base['segments'][name]['runs']
+        after = candidate['segments'][name]['runs']
+        roster = trial_roster(before)
+        if not roster or roster != trial_roster(after) or len(roster) != len(set(roster)):
+            raise ValueError(f'Benchmark evidence has different or repeated fixtures for {name}')
+        a, b = summarize(before), summarize(after)
+        row = {'base_rate': a['pass_rate'], 'candidate_rate': b['pass_rate'],
+               'regression_p': None, 'improvement_p': None}
+        rows[name] = row
+        if a['invalid'] or b['invalid'] or a['pass_rate'] is None or b['pass_rate'] is None:
+            invalid.append(name)
+            continue
+        a_runs, b_runs = eligible(before), eligible(after)
+        row.update(
+            regression_p=one_sided(a['pass'], len(a_runs), b['pass'], len(b_runs), 'less'),
+            improvement_p=one_sided(a['pass'], len(a_runs), b['pass'], len(b_runs), 'greater'),
+        )
+        if row['regression_p'] < SIGNIFICANCE:
+            regressions.append(name)
+        for side, runs in enumerate((a_runs, b_runs)):
+            totals[side] += len(runs)
+            categories[side].update(item['category'] for item in runs if item.get('category'))
+
+    measured = {}
+    for claim in claims:
+        if claim.startswith('category:') and claim[9:]:
+            key = claim[9:]
+            a, b = (counts[key] for counts in categories)
+            measured[claim] = one_sided(a, totals[0], b, totals[1], 'less')
+        elif claim in rows:
+            measured[claim] = rows[claim]['improvement_p']
+        else:
+            raise ValueError(f'Unknown benchmark claim: {claim}')
+
+    missed = [name for name, p in measured.items() if p is None or p >= SIGNIFICANCE]
+    if invalid:
+        verdict, reason = 'REJECT', 'Invalid benchmark segments require a new run'
+    elif regressions:
+        verdict, reason = 'REJECT', 'Measured regression'
+    elif missed and change_kind == 'fix':
+        verdict, reason = 'REJECT', 'no measurable effect for the declared fix'
+    elif missed or not measured:
+        verdict, reason = 'PASS', 'no measurable effect'
+    else:
+        verdict, reason = 'PASS', 'Declared improvement measured'
+    return {'verdict': verdict, 'reason': reason, 'segments': rows, 'invalid_segments': invalid,
+            'regressions': regressions, 'claims': measured, 'unmet_claims': missed}
