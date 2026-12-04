@@ -6,13 +6,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from bench import evaluate_gate
-from fixtures import read_json, write_json
+from bench import DEFINITIONS, cached_gate_results, evaluate_gate
+from fixtures import read_json, sha256, write_json
 from gate import compare_gate
 from results import fisher_exact
 
 
-def attempt(passes, *, harness_failures=0, category='route', tick_rate=20):
+def attempt(passes, *, harness_failures=0, category='route', tick_rate=20, host='mac'):
     trials = []
     for seed in range(10):
         if seed < passes:
@@ -22,9 +22,9 @@ def attempt(passes, *, harness_failures=0, category='route', tick_rate=20):
         else:
             outcome = 'fail-bot'
         trials.append({'fixture': f'seed-{seed}', 'seed': seed, 'origin': 'assisted',
-                       'fixture_sha256': str(seed) * 64, 'host': 'mac', 'outcome': outcome,
+                       'fixture_sha256': str(seed) * 64, 'host': host, 'outcome': outcome,
                        'category': category if outcome == 'fail-bot' else None})
-    return {'bridge_sha256': 'a' * 64, 'suite_sha256': 'b' * 64, 'tick_rate': tick_rate,
+    return {'bridge_sha256': 'a' * 64, 'suite_sha256': 'b' * 64, 'tick_rate': tick_rate, 'hosts': [host],
             'segments': {'S4-blaze': {'runs': trials}}}
 
 
@@ -61,10 +61,35 @@ class GateTests(unittest.TestCase):
         base = attempt(4)
         with self.assertRaisesRegex(ValueError, 'differs in tick_rate'):
             self.evaluate(base, attempt(4, tick_rate=40))
+        with self.assertRaisesRegex(ValueError, 'differs in hosts'):
+            self.evaluate(base, attempt(4, host='windows'))
         wrong = attempt(4)
         wrong['segments']['S4-blaze']['runs'][0]['fixture_sha256'] = 'f' * 64
         with self.assertRaisesRegex(ValueError, 'different or repeated fixtures'):
             self.evaluate(base, wrong)
+
+    def test_resumed_receipts_cannot_use_trials_from_another_host(self):
+        base, candidate = attempt(4, host='windows'), attempt(4, host='windows')
+        candidate['segments']['S4-blaze']['runs'][0]['host'] = 'mac'
+        with self.assertRaisesRegex(ValueError, 'another host for S4-blaze'):
+            self.evaluate(base, candidate)
+
+    def test_cache_skips_windows_attempt_with_a_mac_trial(self):
+        candidate = 'a' * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bridge = root / 'mac-runtime/mc-agent-mcp-proof.jar'
+            bridge.parent.mkdir()
+            bridge.write_bytes(b'bridge')
+            data = attempt(4, host='windows')
+            data['segments']['S4-blaze']['runs'][0]['host'] = 'mac'
+            data.update(revision=candidate, finished_at='finished', suite_sha256=sha256(DEFINITIONS),
+                        bridge_sha256=sha256(bridge))
+            write_json(root / 'bench/results' / f'{candidate}.json', data)
+            args = Namespace(host='windows', tick_rate=20)
+            result, receipts = cached_gate_results(root, candidate, args, {'S4-blaze': {}}, ['S4-blaze'])
+            self.assertEqual(result['segments'], {})
+            self.assertEqual(receipts, [])
 
     def test_clean_cached_results_cannot_authorize_unmeasured_segments(self):
         base, candidate = 'a' * 40, 'b' * 40

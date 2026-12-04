@@ -414,12 +414,15 @@ def cached_gate_results(qa_home, revision, args, definitions, selected):
             section = result['segments'].get(name)
             if name in sections or not section or section.get('invalid'):
                 continue
+            runs = section.get('runs', [])
+            if any(trial.get('host') != args.host for trial in runs):
+                continue
             if name not in expected:
                 fixture_cases = cases(qa_home / 'bench/fixtures', definitions[name], K)
                 expected[name] = sorted((key, seed, definitions[name]['start']['origin'],
                                          read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None)
                                         for key, seed, fixture in fixture_cases)
-            if expected[name] and trial_roster(section.get('runs', [])) == expected[name]:
+            if expected[name] and trial_roster(runs) == expected[name]:
                 sections[name] = section
                 accepted = True
         if accepted:

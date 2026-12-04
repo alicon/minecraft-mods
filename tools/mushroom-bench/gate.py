@@ -38,9 +38,12 @@ def one_sided(a_count, a_total, b_count, b_total, alternative):
 
 def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix'):
     """Apply the regression rule first, then evaluate the declared improvements."""
-    for key in ('suite_sha256', 'bridge_sha256', 'tick_rate'):
+    for key in ('suite_sha256', 'bridge_sha256', 'tick_rate', 'hosts'):
         if not base.get(key) or base[key] != candidate.get(key):
             raise ValueError(f'Benchmark evidence differs in {key}')
+    if base['hosts'] not in (['mac'], ['windows']):
+        raise ValueError('A benchmark gate requires evidence from one Java host')
+    host = base['hosts'][0]
     if base.get('chat_debug', False) != candidate.get('chat_debug', False):
         raise ValueError('Benchmark evidence differs in chat_debug')
     if base.get('hud_debug', False) != candidate.get('hud_debug', False):
@@ -54,6 +57,8 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix'):
     for name in segments:
         before = base['segments'][name]['runs']
         after = candidate['segments'][name]['runs']
+        if any(run.get('host') != host for side in (before, after) for run in side):
+            raise ValueError(f'Benchmark evidence includes another host for {name}')
         roster = trial_roster(before)
         if not roster or roster != trial_roster(after) or len(roster) != len(set(roster)):
             raise ValueError(f'Benchmark evidence has different or repeated fixtures for {name}')
