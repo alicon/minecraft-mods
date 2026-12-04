@@ -4,6 +4,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
+from calibrate_observer import metrics
 from kb import KNOWLEDGE_DATABASE
 from observer import instant, parse_verdict, record_frame, state_card
 
@@ -12,6 +13,19 @@ VERDICT = {'score': 2, 'what': 'Continuing outside with low hunger.', 'kind': 's
 
 
 class ObserverTests(unittest.TestCase):
+    def test_calibration_rejects_a_full_fifteen_percent_and_requires_all_cases(self):
+        good = [{'label': 'good', 'score': 0} for _ in range(20)]
+        bad = [{'label': 'bad', 'score': score} for score in [1] * 4 + [2] * 16]
+        for good_case in good[:2]:
+            good_case['score'] = 2
+        self.assertTrue(metrics(good + bad)['passed'])
+        self.assertEqual(metrics(good + bad)['miss_rate'], 0.20)
+        good[2]['score'] = 3
+        self.assertEqual(metrics(good + bad)['false_positive_rate'], 0.15)
+        self.assertFalse(metrics(good + bad)['passed'])
+        with self.assertRaisesRegex(ValueError, 'verdict for every case'):
+            metrics(good[:-1] + bad)
+
     def test_accepts_known_or_named_kinds_and_rejects_ambiguous_verdicts(self):
         self.assertEqual(parse_verdict(json.dumps(VERDICT)), VERDICT)
         new_kind = VERDICT | {'kind': 'other:crab-walk'}
