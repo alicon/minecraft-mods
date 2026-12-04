@@ -1,0 +1,337 @@
+"""Store and query the Mushroom QA failure backfill."""
+
+import argparse
+from collections import Counter
+from contextlib import closing, contextmanager
+import fcntl
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import time
+
+from fixtures import now
+from history import Run, historical_reports
+from replay import freeze_replay, run_replay
+from results import OUTCOMES, normalize_category
+
+
+DEFAULT_QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
+KNOWLEDGE_DATABASE = Path('knowledge/knowledge.sqlite3')
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS run (
+    id TEXT PRIMARY KEY, revision TEXT, segment TEXT, fixture TEXT, source TEXT,
+    outcome TEXT, category TEXT, report TEXT, tick_rate INT, finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS category (
+    key TEXT PRIMARY KEY, example TEXT, first_seen TEXT, segment TEXT,
+    kind TEXT, replay_fixture TEXT, status TEXT, fix_attempts INT DEFAULT 0, notes TEXT
+);
+CREATE TABLE IF NOT EXISTS decision (
+    id INTEGER PRIMARY KEY, at TEXT, decision TEXT, why TEXT, supersedes INT
+);
+CREATE TABLE IF NOT EXISTS hypothesis (
+    id INTEGER PRIMARY KEY, claim TEXT, experiment TEXT, result TEXT, status TEXT,
+    shelved_reason TEXT, evidence TEXT, owner TEXT, opened_at TEXT, closed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS run_category ON run(category);
+"""
+
+CATEGORY_KIND = {'fail-bot': 'bot', 'fail-mushroom': 'mushroom', 'fail-harness': 'harness'}
+HYPOTHESIS_STATES = ('open', 'confirmed', 'refuted', 'shelved')
+HYPOTHESIS_DETAILS = ('experiment', 'result', 'status', 'shelved_reason', 'evidence', 'owner')
+
+
+@contextmanager
+def writer(database, timeout=5):
+    database.parent.mkdir(parents=True, exist_ok=True)
+    with database.with_suffix('.lock').open('a') as lock:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f'Knowledge writer lock held: {lock.name}') from None
+                time.sleep(0.1)
+        with closing(sqlite3.connect(database, timeout=timeout)) as connection:
+            connection.execute('PRAGMA journal_mode=WAL')
+            connection.executescript(SCHEMA)
+            with connection:
+                yield connection
+
+
+def benchmark_runs(path):
+    result = json.loads(path.read_text(encoding='utf-8'))
+    if result.get('scope') == 'category-replay':
+        raise ValueError('A category replay is evidence outside the frozen benchmark')
+    revision = result['revision']
+    attempt = result['run_id']
+    finished = result['finished_at']
+    if not finished:
+        raise ValueError(f'Benchmark attempt is incomplete: {path}')
+    for segment, summary in result['segments'].items():
+        for row in summary['runs']:
+            fixture = row['fixture']
+            outcome = row['outcome']
+            if outcome not in OUTCOMES:
+                raise ValueError(f'Unknown benchmark outcome: {outcome}')
+            example = row.get('category') if outcome != 'pass' else None
+            yield 'bench', Run(
+                f'bench:{revision}:{attempt}:{segment}:{fixture}', revision, segment, fixture,
+                'bench', outcome, normalize_category(example) if example else None,
+                row['report'], result['tick_rate'], row.get('finished_at') or finished, example,
+            )
+
+
+def insert_run(db, run):
+    inserted = db.execute("""
+        INSERT INTO run (id, revision, segment, fixture, source, outcome, category,
+                         report, tick_rate, finished_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO NOTHING
+        """, (run.id, run.revision, run.segment, run.fixture, run.source, run.outcome,
+              run.category, run.report, run.tick_rate, run.finished_at)).rowcount
+    if inserted and run.category:
+        db.execute("""
+            INSERT INTO category (key, example, first_seen, segment, kind, status)
+            VALUES (?, ?, ?, ?, ?, 'open')
+            ON CONFLICT(key) DO UPDATE SET example = excluded.example,
+                first_seen = excluded.first_seen, segment = excluded.segment
+            WHERE excluded.first_seen IS NOT NULL AND
+                (category.first_seen IS NULL OR excluded.first_seen < category.first_seen)
+            """, (run.category, run.example, run.finished_at, run.segment, CATEGORY_KIND.get(run.outcome)))
+    return inserted
+
+
+def ingest(database, records):
+    counts = {}
+    with writer(database) as db:
+        for platform, run in records:
+            summary = counts.setdefault(platform, Counter())
+            summary['seen'] += 1
+            if run is None:
+                summary['skipped'] += 1
+                continue
+            summary['terminal'] += 1
+            summary['categorized'] += bool(run.category)
+            summary[run.outcome] += 1
+            summary['inserted' if insert_run(db, run) else 'duplicates'] += 1
+    return counts
+
+
+def category_replay(database, category, *, checkpoint_path=None, use_seed=False):
+    with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=rw', uri=True)) as db:
+        record = db.execute('SELECT replay_fixture FROM category WHERE key = ?', (category,)).fetchone()
+        if record is None:
+            raise ValueError(f'Unknown failure category: {category}')
+        if record[0]:
+            fixture = Path(record[0])
+            if not fixture.is_dir():
+                raise ValueError(f'The recorded replay fixture is missing: {fixture}')
+            return fixture
+        sources = db.execute('''SELECT id, report FROM run WHERE category = ?
+            ORDER BY julianday(finished_at), finished_at, id''', (category,)).fetchall()
+    fixture = freeze_replay(database.resolve().parent / 'replay-fixtures', category, sources,
+                            checkpoint_path=checkpoint_path, use_seed=use_seed)
+    if fixture is not None:
+        with writer(database) as db:
+            db.execute('UPDATE category SET replay_fixture = ? WHERE key = ? AND replay_fixture IS NULL',
+                       (str(fixture), category))
+            return Path(db.execute('SELECT replay_fixture FROM category WHERE key = ?', (category,)).fetchone()[0])
+    return None
+
+
+def categories(database, source, limit):
+    scopes = {'historical': ('pool', 'manual'), 'bench': ('bench',),
+              'all': ('pool', 'manual', 'bench')}
+    selected = scopes[source]
+    placeholders = ','.join('?' for _ in selected)
+    with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        counts = db.execute(f"""
+            SELECT category, COUNT(*),
+                   SUM(outcome = 'fail-bot'), SUM(outcome = 'fail-harness'),
+                   SUM(outcome = 'fail-mushroom'), SUM(outcome = 'timeout'),
+                   SUM(outcome = 'fail-unclassified')
+            FROM run WHERE source IN ({placeholders}) AND category IS NOT NULL
+            GROUP BY category ORDER BY COUNT(*) DESC, category LIMIT ?
+            """, (*selected, limit)).fetchall()
+    lines = ['| Category | Runs | Bot | Harness | Mushroom | Timeout | Unclassified |',
+             '| --- | ---: | ---: | ---: | ---: | ---: | ---: |']
+    return '\n'.join(lines + [
+        '| ' + ' | '.join(str(field).replace('|', r'\|') for field in row) + ' |'
+        for row in counts
+    ])
+
+
+def set_hypothesis(database, details, *, claim=None, hypothesis_id=None):
+    if claim is not None:
+        claim = claim.strip()
+        if not claim:
+            raise ValueError('A hypothesis claim is required')
+    with writer(database) as db:
+        db.row_factory = sqlite3.Row
+        if claim is not None:
+            existing = db.execute('SELECT * FROM hypothesis WHERE claim = ? ORDER BY id LIMIT 1',
+                                  (claim,)).fetchone()
+            if existing:
+                return dict(existing)
+            hypothesis_id = db.execute('INSERT INTO hypothesis (claim, status, opened_at) VALUES (?, ?, ?)',
+                                       (claim, 'open', now())).lastrowid
+        current = db.execute('SELECT * FROM hypothesis WHERE id = ?', (hypothesis_id,)).fetchone()
+        if current is None:
+            raise ValueError(f'Unknown hypothesis: {hypothesis_id}')
+        row = dict(current) | details
+        if row['status'] == 'shelved' and not (row['shelved_reason'] or '').strip():
+            raise ValueError('Give a reason for shelving the hypothesis')
+        if row['status'] != 'shelved':
+            row['shelved_reason'] = None
+        if row['status'] != current['status']:
+            row['closed_at'] = None if row['status'] == 'open' else now()
+        db.execute('''UPDATE hypothesis SET experiment = :experiment, result = :result,
+            status = :status, shelved_reason = :shelved_reason, evidence = :evidence,
+            owner = :owner, closed_at = :closed_at WHERE id = :id''', row)
+        return row
+
+
+def hypotheses(database, status):
+    with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'hypothesis'").fetchone():
+            return []
+        return [dict(row) for row in db.execute('''SELECT * FROM hypothesis
+            WHERE (? IS NULL OR status = ?) ORDER BY id''', (status, status))]
+
+
+def brief(database):
+    def line(value):
+        return ' '.join((value or '').split())
+
+    def section(title, entries):
+        entries = list(entries)
+        return [f'## {title}', *(f'- {entry}' for entry in entries[:10]),
+                *([f'- {len(entries) - 10} more.'] if len(entries) > 10 else []),
+                *(['- None recorded.'] if not entries else []), '']
+
+    with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        latest = db.execute('''SELECT id, revision FROM run WHERE source = 'bench'
+            ORDER BY julianday(finished_at) DESC, finished_at DESC, id DESC LIMIT 1''').fetchone()
+        failures = []
+        if latest:
+            cohort_id = latest[0].rsplit(':', 2)[0]
+            cohort = cohort_id + ':'
+            total = db.execute('''SELECT count(*) FROM run
+                WHERE source = 'bench' AND substr(id, 1, ?) = ?''', (len(cohort), cohort)).fetchone()[0]
+            failures = db.execute('''SELECT run.category, count(*) FROM run JOIN category ON category.key = run.category
+                WHERE run.source = 'bench' AND substr(run.id, 1, ?) = ? AND category.status = 'open'
+                GROUP BY run.category ORDER BY count(*) DESC, run.category LIMIT 10''', (len(cohort), cohort)).fetchall()
+        suspects = db.execute('''SELECT key FROM category WHERE status = 'architecture-suspect'
+            ORDER BY fix_attempts DESC, key''').fetchall()
+        has_decisions = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'decision'").fetchone()
+        decisions = db.execute('SELECT decision FROM decision ORDER BY id DESC LIMIT 5').fetchall() if has_decisions else []
+    active = [row for row in hypotheses(database, None) if row['status'] in ('open', 'shelved')]
+    lines = ['# Mushroom QA knowledge brief', '']
+    if latest:
+        attempt = cohort_id.split(':', 2)[2]
+        lines.extend([f'Latest benchmark `{attempt}` at `{latest[1][:12]}`. {total} scored trials.', ''])
+    else:
+        lines.extend(['No completed benchmark attempt has been imported.', ''])
+    lines.extend(section('Open categories in the latest benchmark',
+                         (f'{line(key)} ({count}/{total}, {count / total:.0%})' for key, count in failures)))
+    lines.extend(section('Architecture suspects', (line(key) for (key,) in suspects)))
+    lines.extend(section('Open hypotheses', (f'#{row["id"]} {line(row["claim"])}' for row in active if row['status'] == 'open')))
+    lines.extend(section('Shelved hypotheses', (f'#{row["id"]} {line(row["claim"])} ({line(row["shelved_reason"])})'
+                                                for row in active if row['status'] == 'shelved')))
+    lines.extend(section('Recent decisions', (line(decision) for (decision,) in decisions)))
+    return '\n'.join(lines).rstrip()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    storage = parser.add_mutually_exclusive_group()
+    storage.add_argument('--qa-home', type=Path, default=DEFAULT_QA_HOME)
+    storage.add_argument('--database', type=Path)
+    commands = parser.add_subparsers(dest='command', required=True)
+    reports = commands.add_parser('ingest-reports', help='ingest Mac reports and a Windows snapshot')
+    reports.add_argument('paths', type=Path, nargs='+')
+    benchmark = commands.add_parser('ingest-bench', help='ingest a completed benchmark result')
+    benchmark.add_argument('path', type=Path)
+    query = commands.add_parser('categories', help='print failure counts in Markdown')
+    query.add_argument('--source', choices=('historical', 'bench', 'all'), default='historical')
+    query.add_argument('--limit', type=int, default=15)
+    commands.add_parser('brief', help='summarize the latest benchmark and active knowledge')
+    freeze = commands.add_parser('freeze-replay', help='freeze the first usable recorded archive for a category')
+    freeze.add_argument('category')
+    source = freeze.add_mutually_exclusive_group()
+    source.add_argument('--checkpoint', type=Path, help='external checkpoint with an exact native reopen receipt')
+    source.add_argument('--seed-start', action='store_true', help='recreate a recorded fresh or staged start')
+    replay = commands.add_parser('replay', help='try to reproduce a category through native Java')
+    replay.add_argument('category')
+    replay.add_argument('--revision', required=True)
+    replay.add_argument('--host', choices=('mac', 'windows'), default='mac')
+    replay.add_argument('--max-ticks', type=int, default=6000, help='size the replay wall-clock budget')
+    replay.add_argument('--slot-wait', type=int, default=900, help='seconds to wait for normal admission')
+    hypo = commands.add_parser('hypo', help='manage tracked hypotheses').add_subparsers(dest='action', required=True)
+    hypo_add = hypo.add_parser('add')
+    hypo_add.add_argument('claim')
+    hypo_update = hypo.add_parser('update')
+    hypo_update.add_argument('id', type=int)
+    for command in (hypo_add, hypo_update):
+        for field in HYPOTHESIS_DETAILS:
+            choices = HYPOTHESIS_STATES if field == 'status' else None
+            command.add_argument('--' + field.replace('_', '-'), choices=choices)
+    hypo_list = hypo.add_parser('list')
+    hypo_list.add_argument('--status', choices=HYPOTHESIS_STATES)
+    args = parser.parse_args()
+    qa_home = args.qa_home.resolve()
+    database = args.database or qa_home / KNOWLEDGE_DATABASE
+    try:
+        if args.command == 'categories':
+            if args.limit < 1:
+                raise ValueError('--limit must be positive')
+            print(categories(database, args.source, args.limit))
+        elif args.command == 'brief':
+            print(brief(database))
+        elif args.command in ('freeze-replay', 'replay'):
+            fixture = category_replay(database, args.category, checkpoint_path=getattr(args, 'checkpoint', None),
+                                      use_seed=getattr(args, 'seed_start', False))
+            if fixture is None:
+                raise ValueError(f'No usable archived restore manifest for {args.category}')
+            if args.command == 'freeze-replay':
+                print(fixture)
+            else:
+                result = run_replay(fixture, args.category, qa_home, args.revision,
+                                    args.host, args.max_ticks, args.slot_wait)
+                print(json.dumps(result, indent=2))
+                return int(result['reproduced'] is None)
+        elif args.command == 'hypo':
+            if args.action == 'list':
+                result = hypotheses(database, args.status)
+            else:
+                details = {field: getattr(args, field) for field in HYPOTHESIS_DETAILS
+                           if getattr(args, field) is not None}
+                result = set_hypothesis(database, details, claim=getattr(args, 'claim', None),
+                                        hypothesis_id=getattr(args, 'id', None))
+            print(json.dumps(result, indent=2))
+        else:
+            if args.command == 'ingest-reports':
+                records = [record for path in args.paths for record in historical_reports(path)]
+            else:
+                records = list(benchmark_runs(args.path))
+            counts = ingest(database, records)
+            for category in sorted({run.category for _, run in records if run is not None and run.category}):
+                try:
+                    category_replay(database, category)
+                except (OSError, sqlite3.Error, ValueError) as error:
+                    print(f'Could not freeze replay for {category}: {error}', file=sys.stderr)
+            print(json.dumps(counts, indent=2, sort_keys=True))
+    except (KeyError, OSError, RuntimeError, sqlite3.Error, ValueError) as error:
+        print(f'Knowledge database: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

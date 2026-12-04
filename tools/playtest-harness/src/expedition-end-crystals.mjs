@@ -1,3 +1,4 @@
+import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { eatExpeditionMeal, hold, stepOut } from './expedition-home.mjs';
@@ -203,7 +204,10 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
   await action('set_reflexes', { autoDefend: false });
   const dogs = await action('get_entities', { type: DOG, radius: progress ? 128 : 32 });
   const dog = dogs?.entities.find(entity => entity.uuid === uuid && entity.health > 0);
-  assert.ok(dog, 'The original companion must be at the marked camp before attacking the crystals');
+  if (!dog) {
+    throw await companionPrerequisiteError(uuid, 'The original companion must be at the marked camp before attacking the crystals',
+      ['M1-exists', 'M2-identity', 'M7-stay']);
+  }
   const { entities } = await action('get_entities', { type: CRYSTAL, radius: 128 });
   const seen = new Map([...(progress?.seen ?? []), ...entities].map(crystal => [crystal.uuid, crystal]));
   assert.ok(seen.size > 0, 'No generated crystals have been observed in this End');

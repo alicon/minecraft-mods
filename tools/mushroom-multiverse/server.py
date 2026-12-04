@@ -17,7 +17,7 @@ from access_origin import Access
 from audit import QA_HOME, ROOT, SOURCE, bug_counts, connect, decode, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
 from control import ControlError, enqueue, status as control_status
 from incident_queue import incident_queue
-from live_views import LiveCapture, RUN as LIVE_RUN, list_views
+from live_views import LiveCapture, RUN as LIVE_RUN, WINDOWS_RUN as WINDOWS_LIVE_RUN, list_views
 from qa_reports import agent_credit, report_bug, report_fix
 from release_status import release_status
 from scenarios import assign_scenario, scenario_assignments, scenario_catalog
@@ -175,8 +175,10 @@ class AuditHTTP(BaseHTTPRequestHandler):
             return
         if route.startswith("api/live-views/"):
             run = route.removeprefix("api/live-views/").removesuffix("/frame")
-            view = next((view for view in list_views(QA_HOME) if view.run == run), None) if LIVE_RUN.fullmatch(run) else None
-            if not route.endswith("/frame") or view is None:
+            view = None
+            if route.endswith("/frame") and (LIVE_RUN.fullmatch(run) or WINDOWS_LIVE_RUN.fullmatch(run)):
+                view = next((view for view in list_views(QA_HOME) if view.run == run), None)
+            if view is None:
                 self.json({"error": "Live run unavailable."}, 404)
                 return
             if pixels := LIVE_CAPTURE.frame(view):

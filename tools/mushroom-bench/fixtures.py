@@ -12,6 +12,10 @@ from datetime import datetime, timezone
 
 
 K = 10
+ASSISTED_CAMPAIGN_STARTS = {
+    'S4-blaze': ('nether-entry', 'nether'),
+    'S5-eyes': ('post-blaze', 'gather-eyes'),
+}
 
 
 def now():
@@ -76,6 +80,30 @@ def tar_digest(world):
     return writer.digest.hexdigest()
 
 
+def copy_fixture(source, fixture, data, origin, evidence, *, world=None):
+    world = world or source.parent / 'world'
+    copied = fixture / 'world'
+    original_digest = tar_digest(world)
+    shutil.copytree(world, copied, ignore=shutil.ignore_patterns('session.lock'))
+    if tar_digest(copied) != original_digest:
+        raise ValueError(f'Source changed during freeze: {source}')
+    write_json(fixture / 'restore.json', {**data, 'source': 'world'})
+    write_json(fixture / 'fixture.json', {
+        **evidence,
+        'seed': int(data['seed']),
+        'origin': origin,
+        'source_manifest': str(source.resolve()),
+        'sha256_of_tar': original_digest,
+        'restore_sha256': sha256(fixture / 'restore.json'),
+        'created_at': now(),
+    })
+
+
+def protect_fixture(path):
+    for entry in [*path.rglob('*'), path]:
+        entry.chmod(0o555 if entry.is_dir() else 0o444)
+
+
 def freeze_segment(root, segment, sources, provenance=None):
     start = segment['start']
     if start['kind'] != 'archive' or len(sources) != K:
@@ -106,39 +134,30 @@ def freeze_segment(root, segment, sources, provenance=None):
                 valid = phase == 'iron' and {
                     'minecraft:iron_pickaxe', 'minecraft:water_bucket', 'minecraft:shield',
                 } <= ids
+            elif segment['id'] in ASSISTED_CAMPAIGN_STARTS:
+                valid = (data.get('benchmark_start'), phase) == ASSISTED_CAMPAIGN_STARTS[segment['id']]
+                valid = valid and data['campaign']['stage'] == segment['stage']
+                reopen = source.parent / 'restored-checkpoint.json'
+                if ((world / 'session.lock').exists() or not reopen.is_file()
+                        or read_json(reopen).get('campaign') != data['campaign']):
+                    raise ValueError(f'Expected matching native reopen evidence from a closed assisted save at {source}')
             else:
                 valid = data['campaign']['stage'] == segment['stage']
             if not valid:
                 raise ValueError(f'Unexpected inventory or campaign phase in {source}')
             fixture_id = f'seed-{int(data["seed"])}'
             fixture_ids.append(fixture_id)
-            fixture = pending / fixture_id
-            copied = fixture / 'world'
-            original_digest = tar_digest(world)
-            shutil.copytree(world, copied, ignore=shutil.ignore_patterns('session.lock'))
-            digest = tar_digest(copied)
-            if digest != original_digest:
-                raise ValueError(f'Source changed during freeze: {source}')
             # The checkpoint records the original save phase. Retarget only
             # the stage selector, which both the Java and JS restores check.
             data['campaign']['stage'] = segment['stage']
-            data['source'] = 'world'
-            write_json(fixture / 'restore.json', data)
             evidence = (provenance or {}).get(str(source.resolve()), {})
-            write_json(fixture / 'fixture.json', {
-                'seed': int(data['seed']),
-                'origin': start['origin'],
+            copy_fixture(source, pending / fixture_id, data, start['origin'], {
                 'source_report': evidence.get('source_report', str(source.resolve().parent.parent)),
                 'origin_report': evidence.get('origin_report'),
-                'source_manifest': str(source.resolve()),
-                'sha256_of_tar': digest,
-                'restore_sha256': sha256(fixture / 'restore.json'),
-                'created_at': now(),
             })
         write_json(pending / 'fixtures.json', fixture_ids)
         pending.rename(target)
-    for path in [*target.rglob('*'), target]:
-        path.chmod(0o555 if path.is_dir() else 0o444)
+    protect_fixture(target)
     return target
 
 

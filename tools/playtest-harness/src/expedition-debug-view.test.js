@@ -1,0 +1,53 @@
+const assert = require('node:assert/strict');
+const { execFile } = require('node:child_process');
+const { mkdir, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const test = require('node:test');
+const { promisify } = require('node:util');
+
+test('projects read-only observations and distinguishes attempted from dropped advice', async () => {
+  const { project } = await import('./expedition-debug-view.mjs');
+  const dog = { type: 'mushroom_yorkie:mushroom_yorkie', uuid: 'original', health: 12.5, distance: 3.4 };
+  const actions = [
+    { action: 'controller_restored_save', dog: 'original' },
+    { action: 'get_entities', observation: { entities: [{ ...dog, uuid: 'other' }, dog] } },
+  ].map(row => JSON.stringify(row));
+  const reviews = [
+    { event: 'attempted', goal: 'find-food' },
+    { event: 'outcome', goal: 'ask-for-help', result: 'expired' },
+    { event: 'selected', goal: 'read-the-map' },
+  ].map(row => JSON.stringify(row));
+  const view = project(['[2026-12-03T18:00:00Z] Objective | Walk to §camp.'], actions, reviews);
+  assert.deepEqual(view.lines, [
+    'Objective · Walk to camp.',
+    'Acted on · find food',
+    'Dropped · ask for help (expired)',
+    'Mushroom last seen · 12.5 HP, 3 blocks away',
+  ]);
+  assert.deepEqual(project([], ['partial JSON'], [], view).lines, view.lines);
+});
+
+test('publishes the same live view from frozen Mac and Windows reports', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'mushroom-frozen-debug-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const projector = join(__dirname, 'expedition-debug-view.mjs');
+  const runNames = ['expedition-survival.abcd12', 'expedition-survival.win-20261204-012345-aabbccdd'];
+
+  await Promise.all(runNames.map(async run => {
+    const windows = run.includes('.win-');
+    const attempt = join(root, windows ? 'windows attempt' : 'mac attempt');
+    const report = join(attempt, run);
+    await mkdir(report, { recursive: true });
+    const line = '[2026-12-04T01:20:00Z] Objective | Get iron from the quarry.';
+    const log = windows ? `\uFEFF${line}\r\n` : `${line}\n`;
+    await writeFile(join(report, 'playtest.log'), log);
+    await writeFile(join(report, 'actions.jsonl'), '{"ok":true,"action":"break_block"}\n');
+    await writeFile(join(report, 'status'), 'ready');
+    await promisify(execFile)(process.execPath, [projector, '--benchmark-root', attempt, '0.5']);
+    const view = JSON.parse(await readFile(join(report, 'debug-view.json'), 'utf8'));
+    assert.deepEqual(view, ['Objective · Get iron from the quarry.', 'Acted on · break block']);
+    assert.equal(await readFile(join(report, 'status'), 'utf8'), 'ready');
+    assert.equal(await readFile(join(report, 'playtest.log'), 'utf8'), log);
+  }));
+});

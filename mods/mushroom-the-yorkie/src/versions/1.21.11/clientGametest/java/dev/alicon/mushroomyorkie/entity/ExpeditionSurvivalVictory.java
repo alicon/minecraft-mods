@@ -20,7 +20,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.entity.EntityTypeTest;
 
 final class ExpeditionSurvivalVictory {
-	private static final int STRONGHOLD_EYES = 20;
+	static final int STRONGHOLD_EYES = 20;
 
 	private ExpeditionSurvivalVictory() {
 	}
@@ -71,15 +71,15 @@ final class ExpeditionSurvivalVictory {
 		});
 	}
 
-	static void verifyStrongholdArrival(ServerPlayer owner, MushroomYorkieEntity dog) {
+	static void verifyStrongholdArrival(ServerPlayer owner, MushroomYorkieEntity dog, boolean assistedPostBlaze) {
 		var underground = owner.level().findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, owner.blockPosition(), 16, false);
 		var stats = owner.getStats();
 		var position = owner.blockPosition();
 		boolean atPortal = BlockPos.betweenClosedStream(position.offset(-6, -2, -6), position.offset(6, 2, 6))
 				.filter(pos -> owner.level().getBlockState(pos).is(Blocks.END_PORTAL_FRAME)).count() == 12;
-		if (underground == null || !atPortal || dog.distanceTo(owner) > 16
-				|| stats.getValue(Stats.ENTITY_KILLED.get(EntityType.BLAZE)) == 0
-				|| stats.getValue(Stats.ITEM_CRAFTED.get(Items.BLAZE_POWDER)) < STRONGHOLD_EYES
+		boolean blazeSupplies = assistedPostBlaze || (stats.getValue(Stats.ENTITY_KILLED.get(EntityType.BLAZE)) > 0
+				&& stats.getValue(Stats.ITEM_CRAFTED.get(Items.BLAZE_POWDER)) >= STRONGHOLD_EYES);
+		if (underground == null || !atPortal || dog.distanceTo(owner) > 16 || !blazeSupplies
 				|| stats.getValue(Stats.ITEM_CRAFTED.get(Items.ENDER_EYE)) < STRONGHOLD_EYES
 				|| stats.getValue(Stats.ITEM_USED.get(Items.ENDER_EYE)) < 2
 				|| owner.getInventory().countItem(Items.ENDER_EYE) < 12

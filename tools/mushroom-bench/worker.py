@@ -1,10 +1,11 @@
 """Build verified revision snapshots and launch disposable Mac clients."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 import fcntl
 import os
 from pathlib import Path
+import re
 import signal
 import socket
 import subprocess
@@ -14,12 +15,16 @@ import time
 import zipfile
 
 from fixtures import prepare_restore, read_json, sha256, write_json
-from results import classify, record_native_proof
+from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts
 
 
 REPO = Path(__file__).resolve().parents[2]
+DEBUG_VIEW = Path('tools/playtest-harness/src/expedition-debug-view.mjs')
+CLOSE_GRACE_SECONDS = 45
+ACTIVE_NATIVE_STATES = {'ready', 'resuming', 'held', 'victory'}
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
-from pool_supervisor import benchmark_slots, mac_available_memory_gib, ssh_base_cmd  # noqa: E402
+from pool_supervisor import benchmark_slots, mac_available_memory_gib, ssh_base_cmd, windows_available_gib  # noqa: E402
+from windows_admission import SAMPLE_TTL_SECONDS, live_windows_bench_sample  # noqa: E402
 
 
 @contextmanager
@@ -37,9 +42,15 @@ def pool_lock(pool, timeout=60):
         yield
 
 
-def admit_workers(pool, wanted, timeout, host='mac'):
+def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0):
     deadline = time.monotonic() + timeout
     while True:
+        live_windows = None
+        sampled_slots = 0
+        if host == 'windows':
+            sampled_slots = benchmark_slots(read_json(pool / 'pool-config.json'), 'windows')
+            if sampled_slots:
+                live_windows = live_windows_bench_sample(pool, ssh_base_cmd(), sampled_slots)
         with pool_lock(pool, max(0, min(timeout, deadline - time.monotonic()))):
             config = read_json(pool / 'pool-config.json')
             reserved = benchmark_slots(config, host)
@@ -47,13 +58,16 @@ def admit_workers(pool, wanted, timeout, host='mac'):
                 raise ValueError(f'The pool has no configured {host} benchmark slots')
             state = read_json(pool / 'pool-state.json')
             observed = datetime.fromisoformat(state['at_utc'])
-            fresh = (datetime.now(timezone.utc) - observed).total_seconds() <= 180
+            age = (datetime.now(timezone.utc) - observed).total_seconds()
+            fresh = 0 <= age <= 180
             acknowledged = fresh and state.get('bench_slots', {}).get(host) == reserved
             memory_slots = 0
+            remote_slots = set()
+            remote_starting = set()
             if acknowledged and host == 'mac':
                 available, pressure = mac_available_memory_gib()
                 headroom = available - float(config.get('mac_min_avail_gib', 5.5))
-                booting = state['mac'].get('starting_count', 0)
+                booting = state['mac'].get('starting_count', 0) + local_starting
                 if pressure <= 1:
                     memory_slots = max(0, int(headroom // 2.5) - booting)
                 target = config.get('mac_target_active')
@@ -61,16 +75,24 @@ def admit_workers(pool, wanted, timeout, host='mac'):
                     memory_slots = min(memory_slots, int(target) - state['mac']['active_count'] - booting)
             if acknowledged and host == 'windows':
                 current = state['windows']
-                free = current.get('free_gib', 0) - float(config.get('windows_min_free_gib', 6.5))
+                if live_windows is not None and sampled_slots == reserved:
+                    current = {**current, **live_windows}
+                elif age > SAMPLE_TTL_SECONDS:
+                    # Keep the fleet's acknowledgement, but wait for fresh Windows memory.
+                    current = {**current, 'available_gib': 0, 'commit_headroom_gib': 0}
+                available = windows_available_gib(current) - float(config.get('windows_min_free_gib', 6.5))
                 commit = current.get('commit_headroom_gib', 0) - float(config.get('windows_min_commit_headroom_gib', 3.2))
-                # The fleet target is reduced by the reserved slots. Leave its
-                # current ordinary launches time to settle before admitting.
                 ordinary = current.get('active_count', 0) + current.get('starting_count', 0)
                 fleet_target = int(config.get('windows_target_active', 7))
-                memory_slots = max(0, min(int(min(free, commit) // 2.2), fleet_target - ordinary))
+                memory_slots = max(0, min(int(min(available, commit) // 2.2), fleet_target - ordinary))
+                remote_starting = set(current.get('bench_starting_slots', []))
+                remote_slots = (set(current.get('bench_active_slots', [])) | remote_starting
+                                | set(current.get('bench_listening_slots', [])))
             claimed = []
             occupied = 0
             for slot in range(reserved):
+                if slot in remote_slots:
+                    continue
                 if host == 'mac' and len(claimed) >= min(wanted, memory_slots):
                     break
                 handle = (pool / f'bench-{host}-{slot}.lock').open('a')
@@ -83,8 +105,11 @@ def admit_workers(pool, wanted, timeout, host='mac'):
             if host == 'windows':
                 # A Windows lease can still be transferring or building when
                 # its JVM's footprint is absent from the last fleet sample.
-                known_active = current.get('bench_active_count', 0) if acknowledged else 0
-                unsampled = max(0, occupied - known_active)
+                if acknowledged and 'bench_active_slots' in current:
+                    unsampled = occupied + len(remote_starting)
+                else:
+                    known_active = current.get('bench_active_count', 0) if acknowledged else 0
+                    unsampled = max(0, occupied - known_active)
                 budget = min(wanted, max(0, memory_slots - unsampled))
                 for _, handle in claimed[budget:]:
                     handle.close()
@@ -155,6 +180,7 @@ def environment(runtime, revision, root, segment, seed, port, restore, tick_rate
         # Avoid the live repair inbox and keep the benchmark's runs private.
         'MUSHROOM_EXPEDITION_RECOVERY_INBOX': str(root / 'recovery-inbox'),
         'MUSHROOM_EXPEDITION_CHAT_DEBUG': '0',
+        'MUSHROOM_EXPEDITION_LIVE_VIEW': '1',
     }
     env.update(segment.get('environment', {}))
     if restore is not None:
@@ -178,23 +204,92 @@ def stop_group(process):
             continue
 
 
+def close_trial(process, root, reason):
+    reports = list(root.glob('expedition-survival.*'))
+    if len(reports) != 1 or reports[0].is_symlink():
+        stop_group(process)
+        return None
+    report = reports[0]
+    status = report / 'status'
+    method = 'forced'
+    try:
+        current = status.read_text(encoding='utf-8').strip() if not status.is_symlink() else ''
+        if current in ACTIVE_NATIVE_STATES:
+            with tempfile.NamedTemporaryFile(mode='w', dir=report, prefix='.benchmark-close-', delete=False) as file:
+                pending = Path(file.name)
+                try:
+                    file.write('failed')
+                    file.flush()
+                    if status.read_text(encoding='utf-8').strip() == current:
+                        pending.replace(status)
+                finally:
+                    pending.unlink(missing_ok=True)
+        if current in ACTIVE_NATIVE_STATES or current in ('finished', 'failed'):
+            result = process.wait(timeout=CLOSE_GRACE_SECONDS)
+            method = 'launcher-exit'
+            return result
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    finally:
+        if method == 'forced':
+            stop_group(process)
+        with suppress(OSError):
+            write_json(report / 'benchmark-stop.json', {'reason': reason, 'method': method,
+                'saved_world': (report / 'saved-world/level.dat').is_file()})
+    return None
+
+
+def wall_timeout_seconds(max_ticks, requested_rate, startup_seconds):
+    # A faster requested rate can still advance at vanilla cadence when the
+    # client and integrated server synchronize. Keep the same backstop for
+    # those trials so phase deadlines do not bias a fidelity comparison.
+    return startup_seconds + max_ticks / min(requested_rate, 20) * 2
+
+
+@contextmanager
+def legacy_debug_view(runtime, source, root, timeout):
+    """Project logs outside snapshots that predate the native launcher hook."""
+    viewer = None
+    if not (source / DEBUG_VIEW).is_file():
+        with suppress(OSError), (root / 'debug-view-launcher.log').open('w', encoding='utf-8') as log:
+            viewer = subprocess.Popen(
+                [str(runtime / 'bin/node'), str(REPO / DEBUG_VIEW), '--benchmark-root', str(root), str(timeout)],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+            )
+    try:
+        yield
+    finally:
+        if viewer is not None and viewer.poll() is None:
+            with suppress(ProcessLookupError):
+                viewer.terminate()
+            try:
+                viewer.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                with suppress(ProcessLookupError):
+                    viewer.kill()
+                viewer.wait()
+
+
 def launch_trial(runtime, jar, revision, source, root, segment, case, slot, handle, tick_rate, stop):
-    fixture_id, seed, fixture = case
+    _, seed, fixture = case
     root.mkdir(parents=True, exist_ok=False)
     criteria = segment['pass']
-    port = 28500 + slot
     returncode = None
     timed_out = False
     report = root
     try:
-        with socket.socket() as probe:
-            probe.bind(('127.0.0.1', port))
         restore = prepare_restore(fixture, root) if fixture else None
+        # The capacity lease owns a worker slot. Give each client a fresh port
+        # so a previous bridge's TCP connections can finish closing independently.
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
         env = environment(runtime, revision, root, segment, seed, port, restore, tick_rate)
         # Native stage windows bound game ticks. The wall-clock backstop
         # leaves space for the first Gradle build and client startup.
-        wall_timeout = 600 + segment['max_ticks'] / tick_rate * 2
-        with (root / 'launcher.log').open('w', encoding='utf-8') as log:
+        wall_timeout = wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=600)
+        with (root / 'launcher.log').open('w', encoding='utf-8') as log, legacy_debug_view(
+                runtime, source, root, wall_timeout):
             process = subprocess.Popen(
                 ['/bin/sh', 'scripts/run-mushroom-java-survival.sh', str(jar)], cwd=source,
                 env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
@@ -203,6 +298,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
             write_json(root / 'launch.json', {
                 'pid': process.pid, 'revision': revision, 'slot': slot, 'port': port, 'seed': seed,
                 'stage': segment['stage'], 'wall_timeout_seconds': wall_timeout,
+                'hud_debug': env.get('MUSHROOM_EXPEDITION_HUD_DEBUG') == '1',
             })
             try:
                 deadline = time.monotonic() + wall_timeout
@@ -214,7 +310,8 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
                         continue
                 if returncode is None:
                     timed_out = not stop.is_set()
-                    stop_group(process)
+                    reason = 'wall-clock-deadline' if timed_out else 'stop-requested'
+                    returncode = close_trial(process, root, reason)
             except BaseException:
                 stop_group(process)
                 raise
@@ -225,15 +322,61 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         record_native_proof(report, criteria, returncode)
     except (OSError, ValueError, KeyError) as error:
         (report / 'benchmark-setup-error').write_text(f'{type(error).__name__}: {error}\n', encoding='utf-8')
-    outcome, category = classify(report, criteria, returncode, timed_out)
+    return mac_trial_result(report, segment, case, returncode, timed_out)
+
+
+def mac_trial_result(report, segment, case, returncode, timed_out):
+    fixture_id, seed, fixture = case
+    outcome, category = classify(report, segment['pass'], returncode, timed_out)
     return {
         'fixture': fixture_id,
         'seed': seed,
         'origin': segment['start']['origin'],
         'host': 'mac',
+        'mushroom_violations': violation_counts(report),
         'outcome': outcome,
         'category': category,
         'report': str(report),
         'returncode': returncode,
+        'timed_out': timed_out,
         'fixture_sha256': read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None,
     }
+
+
+def mac_launcher_alive(pid):
+    probe = subprocess.run(['/bin/ps', '-p', str(pid), '-o', 'pgid=', '-o', 'stat=', '-o', 'command='],
+                           capture_output=True, text=True, check=False)
+    if probe.returncode:
+        return False
+    fields = probe.stdout.strip().split(maxsplit=2)
+    return (len(fields) == 3 and fields[0] == str(pid) and not fields[1].startswith('Z')
+            and 'scripts/run-mushroom-java-survival.sh' in fields[2])
+
+
+def collect_mac_trial(root, request, segment, case, stop):
+    """Use the original launcher’s terminal marker after it closes its own save."""
+    deadline = (root / 'launch.json').stat().st_mtime + request['wall_timeout_seconds'] + 300
+    while mac_launcher_alive(request['pid']):
+        if stop.is_set():
+            return None
+        if time.time() >= deadline:
+            raise TimeoutError(f'The original Mac launcher still owns {root}')
+        stop.wait(2)
+    if stop.is_set():
+        return None
+    reports = list(root.glob('expedition-survival.*'))
+    if len(reports) != 1:
+        return None
+    report = reports[0]
+    if (read_log(report, 'source-build.txt').strip() != f'Revision {request["revision"]}'
+            or f'stage={request["stage"]}' not in read_log(report, 'campaign-launch').splitlines()
+            or f'Expedition Survival ready: seed={request["seed"]} world=' not in read_log(report, 'game.log')):
+        raise ValueError(f'The original Mac report did not confirm the requested start: {report}')
+    for line in reversed(read_log(report, 'playtest.log').splitlines()):
+        if line.endswith(LAUNCH_PASS):
+            record_native_proof(report, segment['pass'], 0)
+            return mac_trial_result(report, segment, case, 0, False)
+        failed = re.search(r'Verification \| The native game test exited with code (\d+)\. See game\.log\.$', line)
+        if failed:
+            return mac_trial_result(report, segment, case, int(failed[1]), False)
+    return None

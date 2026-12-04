@@ -1,4 +1,4 @@
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 import json
 import os
@@ -24,6 +24,7 @@ from lane_scenarios import assert_idle, back_to_menu_focused, coordinates, leave
 from lane_supervisor import advance, scenario_digest, scheduled_tick, select_scenario, tick
 from local_smoke import LocalSmoke, focused_world_crop, realms_screen
 from realm_smoke import Blocked, ScreenTimeout, Smoke, classify_screen, inventory_open, screen_reader
+from retail_host import WINDOWS_QA_LEASE_WAIT
 
 
 LOCAL = {"id": "local"}
@@ -58,6 +59,63 @@ CONTROLLER = "Game controller required\nEach player requires a Pro Controller"
 
 
 class SwitchSupervisor(unittest.TestCase):
+    def test_disconnected_windows_desktop_defers_retail_before_claiming_the_rig(self):
+        retail = dict(id='retail-lead-rejoin', kind='retail-pair', scenario='Retail Bedrock')
+        result = dict(run='test-retail', status='passed', reason='Verified test', scenario=retail['scenario'])
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            config = dict(scenarios=[retail], evidence=directory)
+            with patch('lane_supervisor.windows_desktop_blocker', return_value='Windows desktop disconnected.'), \
+                    patch('lane_supervisor.rig_lock', side_effect=nullcontext) as lock, \
+                    patch('lane_supervisor.run_case', return_value=result) as run:
+                tick(config, runtime)
+            status = json.loads((runtime / 'status.json').read_text())
+        run.assert_not_called()
+        lock.assert_not_called()
+        self.assertEqual(status['status'], 'deferred')
+        self.assertEqual(status['reason'], 'Windows desktop disconnected.')
+
+    def test_disconnected_windows_preserves_queued_retail_job_and_runs_the_local_case(self):
+        source = Path(__file__).resolve().parents[2] / 'mushroom-multiverse'
+        with tempfile.TemporaryDirectory() as directory, patch.object(sys, 'path', [str(source), *sys.path]):
+            import mission
+
+            home = Path(directory)
+            runtime = home / 'switch-supervisor'
+            runtime.mkdir()
+            retail = dict(id='retail-lead-rejoin', kind='retail-pair', scenario='Retail Bedrock')
+            local = dict(id='local', kind='local', scenario='Local Switch')
+            config = dict(scenarios=[retail, local], evidence=directory, mission_jobs=True)
+            job = dict(request_id='test-retail-job', objective='Verify the player rejoin', platforms=['Switch · Bedrock'],
+                       scenarios=[retail['id']], duration_seconds=3600, max_attempts=2, required_passes=1,
+                       priority_seconds=900)
+            mission.submit(home, job, 'test')
+            result = dict(run='test-local', status='passed', reason='Verified test', scenario=local['scenario'])
+            with patch('lane_supervisor.windows_desktop_blocker', return_value='Windows desktop disconnected.'), \
+                    patch('lane_supervisor.rig_lock', side_effect=nullcontext), \
+                    patch('lane_supervisor.run_case', return_value=result) as run:
+                tick(config, runtime)
+                observed = mission.inspect_job(home, job['request_id'])
+                self.assertEqual(run.call_args.args[1], local)
+                self.assertEqual(observed['state'], 'queued')
+                self.assertEqual(observed['attempts'], [])
+
+                mission.claim_attempt(home, 'Switch · Bedrock', {retail['id']: 60},
+                                      lambda _: 'test-interrupted-retail', observed['created'])
+                run.reset_mock()
+                tick(dict(config, scenarios=[retail]), runtime)
+                recovered = mission.inspect_job(home, job['request_id'])
+            with patch('lane_supervisor.windows_desktop_blocker', return_value=WINDOWS_QA_LEASE_WAIT), \
+                    patch('lane_supervisor.rig_lock', side_effect=nullcontext), \
+                    patch('lane_supervisor.run_case', return_value=result) as held_run:
+                tick(config, runtime)
+                waiting = json.loads((runtime / 'status.json').read_text())
+        run.assert_not_called()
+        self.assertEqual(recovered['state'], 'queued')
+        self.assertEqual([attempt['state'] for attempt in recovered['attempts']], ['interrupted'])
+        held_run.assert_not_called()
+        self.assertEqual(waiting['status'], 'deferred')
+
     def test_reviewed_fixture_revision_has_a_fresh_cooldown(self):
         case = {'id': 'retail-lead-rejoin', 'kind': 'retail-pair', 'retail_pair': {'invert_host_look_y': False}}
         state = {'outcomes': {case['id']: {'status': 'blocked', 'failures': 5, 'retry_at': 900,

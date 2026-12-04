@@ -2,12 +2,14 @@
 
 from collections import Counter
 from itertools import chain
+import json
 from math import comb, sqrt
 import re
 
 
 OUTCOMES = ('pass', 'fail-bot', 'fail-mushroom', 'fail-harness', 'timeout')
 LAUNCH_PASS = 'Verification | The native game test passed.'
+WALL_TIMEOUT = 'Benchmark exceeded its wall-clock deadline'
 BOT_ERROR = re.compile(
     r'^(?:AssertionError|Error|Expedition\w+Error|ExpeditionOwnerDeath)(?: \[\w+\])?:\s*\S',
 )
@@ -23,6 +25,8 @@ NATIVE_DEADLINES = (
     'The controller did not clear the generated End crystals',
     'The controller did not finish the native End crystal replay',
 )
+NATIVE_OWNER_DEATH = 'java.lang.AssertionError: The Survival player is dead'
+OWNER_DEATH_CATEGORY = 'ExpeditionOwnerDeath [Error]: The Survival player died and needs to recover before continuing'
 MUSHROOM_INVARIANT = re.compile(
     r'(?:Expected the original living dog after reopening|'
     r"The dog at the end was not the dog first adopted|"
@@ -37,6 +41,23 @@ def normalize_category(error):
 def read_log(report, name):
     path = report / name
     return path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
+
+
+def violation_events(report):
+    events = []
+    for line in read_log(report, 'mushroom-violations.jsonl').splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (isinstance(event, dict) and isinstance(event.get('id'), str)
+                and isinstance(event.get('detail'), str)):
+            events.append(event)
+    return events
+
+
+def violation_counts(report):
+    return dict(Counter(event['id'] for event in violation_events(report)))
 
 
 def record_native_proof(report, criteria, returncode):
@@ -61,16 +82,20 @@ def classify(report, criteria, returncode, timed_out=False):
     controller = read_log(report, 'controller.log')
     game = read_log(report, 'game.log')
     staged_error = read_log(report, 'benchmark-setup-error').strip()
-    monitor = read_log(report, 'mushroom-invariant-violation').strip()
-    if monitor:
-        outcome, error = 'fail-mushroom', monitor
-    elif timed_out:
-        outcome, error = 'timeout', 'Benchmark exceeded its wall-clock deadline'
-    elif returncode == 0 and status == criteria['status'] and all(
+    if not timed_out and returncode == 0 and status == criteria['status'] and all(
         any(line.startswith(marker) for line in playtest.splitlines())
         for marker in criteria['log_markers']
     ):
         return 'pass', None
+    events = violation_events(report)
+    monitor = read_log(report, 'mushroom-invariant-violation').strip()
+    if events:
+        last = events[-1]
+        return 'fail-mushroom', f'{last["id"]}: {normalize_category(last["detail"])}'
+    if monitor:
+        outcome, error = 'fail-mushroom', monitor
+    elif timed_out:
+        outcome, error = 'timeout', WALL_TIMEOUT
     elif staged_error:
         outcome, error = 'fail-harness', staged_error
     else:
@@ -82,6 +107,9 @@ def classify(report, criteria, returncode, timed_out=False):
         dog_error = next((line for line in reversed(native_errors) if MUSHROOM_INVARIANT.search(line)), None)
         if dog_error:
             outcome, error = 'fail-mushroom', dog_error
+        elif returncode and returncode > 0 and any(line.endswith(NATIVE_OWNER_DEATH) for line in native_errors):
+            # Minecraft can close the bridge after the server has already verified the death.
+            outcome, error = 'fail-bot', OWNER_DEATH_CATEGORY
         elif transport_error:
             outcome, error = 'fail-harness', transport_error
         elif status in ('ready', 'resuming', 'held', 'failed') and (reported_errors or bot_errors):
@@ -127,11 +155,16 @@ def summarize(runs, unavailable=None):
     counts = Counter(run['outcome'] for run in runs)
     trials = len(runs) - counts['fail-harness']
     invalid = bool(runs and 5 * counts['fail-harness'] > len(runs))
+    invariant_counts = Counter()
+    for run in runs:
+        invariant_counts.update(run.get('mushroom_violations', {}))
     summary = {
         'k': len(runs),
         **{key: counts[key] for key in OUTCOMES},
         'pass_rate': counts['pass'] / trials if trials else None,
         'wilson95': wilson95(counts['pass'], trials),
+        'mushroom_violations': sum(invariant_counts.values()),
+        'mushroom_violations_by_id': dict(invariant_counts),
         'failure_categories': dict(Counter(run['category'] for run in runs if run['category'])),
         'runs': runs,
         'invalid': invalid,

@@ -12,12 +12,38 @@ from zipfile import ZipFile
 from local_smoke import WorldActivationStalled
 from realm_smoke import Blocked
 from retail_fixture import LAST_PLAYED, LEVEL_NAME, copy_fixture
-from retail_host import HostScreenTimeout, HostTransportUnavailable, RetailHost, check_storage, matches_retail_world
+from retail_host import (HostScreenTimeout, HostTransportUnavailable, RetailHost, check_storage,
+                         matches_retail_world, windows_desktop_blocker)
 from retail_lead import LeadView, center_on_target, execute_handoff, lead_view, mouse_correction, use_lead, walk_guest
 from retail_pair import REQUIRED_WITNESSES, RetailConnectionFailed, join_with_recovery, marker, matching_row, open_guest_listing, verified_receipts
 
 
 class RetailPairTests(unittest.TestCase):
+    def test_windows_waits_for_the_signed_in_title_to_settle_before_activating_play(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name)
+        host = RetailHost(directory, directory, {'host_account': 'QAAccount'}, Mock())
+        title = 'Play\nSettings\nMarketplace\nQAAccount'
+        focus = [{'text': 'Play'}]
+
+        def wait(predicate, label):
+            if label == 'the registered Xbox profile at the title':
+                self.assertFalse(predicate(title + '\nGeForce Experience in-game overlay'))
+                self.assertFalse(predicate(title))
+                self.assertFalse(predicate(title + '\nPress Alt+Z'))
+                self.assertFalse(predicate(title))
+                self.assertTrue(predicate(title))
+            return title, focus
+
+        host.wait = wait
+        host.focused = Mock(return_value=True)
+        host.focused_world = Mock(return_value=True)
+        host.key = Mock()
+        with patch('retail_host.time.monotonic', side_effect=[1, 2, 4]):
+            host.open_world()
+        self.assertEqual(host.key.call_args_list, [call('enter'), call('enter')])
+
     def test_windows_helper_accepts_the_fixture_staging_option(self):
         helper = Path(__file__).resolve().parents[2] / 'mushroom-pool/windows-qa-ssh.py'
         result = subprocess.run([sys.executable, str(helper), '--retail-staging', '--jev'],
@@ -57,6 +83,16 @@ class RetailPairTests(unittest.TestCase):
             sleep.assert_called_once_with(12)
             self.assertIn(reset.stderr.strip(), (directory / 'windows-transport.log').read_text())
 
+    def test_scheduler_retries_desktop_ssh_probe_but_respects_the_remote_status(self):
+        reset = subprocess.CalledProcessError(255, 'ssh')
+        busy = subprocess.CompletedProcess('ssh', 0, 'occupied\n', '')
+        with patch('retail_host.subprocess.run', side_effect=[reset, busy]) as run, \
+                patch('retail_host.time.sleep') as sleep:
+            self.assertEqual(windows_desktop_blocker(Path('/unused')),
+                             'Minecraft is already open outside the Windows retail QA worker.')
+        self.assertEqual(run.call_count, 2)
+        sleep.assert_called_once_with(2)
+
     def test_windows_timeout_retries_idle_probe_but_never_repeats_a_mutation(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
@@ -80,6 +116,34 @@ class RetailPairTests(unittest.TestCase):
                 with self.assertRaisesRegex(Blocked, 'did not complete the native request'):
                     host.wait_for_idle()
             run.assert_called_once()
+
+    def test_windows_native_command_retries_before_authentication_at_the_same_sequence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            host = RetailHost(directory, directory, {}, Mock())
+            reset = subprocess.CalledProcessError(
+                255, 'ssh', stderr='kex_exchange_identification: read: Connection reset by peer\n')
+            acknowledged = subprocess.CompletedProcess('ssh', 0, '{"id":1,"status":"ok"}', '')
+            with patch('retail_host.subprocess.run', side_effect=[reset, acknowledged]) as run, \
+                    patch('retail_host.time.sleep'):
+                self.assertEqual(host.command('capture')['id'], 1)
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args_list[0].kwargs['input'], run.call_args_list[1].kwargs['input'])
+            self.assertEqual(host.sequence, 1)
+
+    def test_windows_cleanup_can_capture_after_the_first_command_never_reached_the_worker(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            host = RetailHost(directory, directory, {}, Mock())
+            reset = subprocess.CalledProcessError(
+                255, 'ssh', stderr='kex_exchange_identification: read: Connection reset by peer\n')
+            with patch('retail_host.subprocess.run', side_effect=reset), patch('retail_host.time.sleep'):
+                with self.assertRaises(HostTransportUnavailable):
+                    host.command('key', key='enter')
+            self.assertEqual(host.sequence, 0)
+            host.one_shot_command = Mock(return_value={'id': 1, 'status': 'ok'})
+            self.assertEqual(host.command('capture', cleanup=True)['id'], 1)
+            host.one_shot_command.assert_called_once()
 
     def test_windows_waits_for_an_existing_qa_worker_to_release_the_client(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -120,6 +184,17 @@ class RetailPairTests(unittest.TestCase):
                       'Your device is almost out of the space that Minecraft can use to save worlds and settings.'):
             with self.subTest(error=error), self.assertRaisesRegex(Blocked, 'reported full storage'):
                 check_storage(worlds + '\n' + error)
+
+    def test_windows_recognizes_a_title_partly_covered_by_a_notification(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            host = RetailHost(directory, directory, {
+                'host_account': 'QAAccount2018', 'host_account_ocr': ['QAAccoumt2018'],
+            }, Mock())
+            title = 'Social (1)\nPlay\nQAAccoumt2018\nSettings\nRealm\nMarketpl'
+            self.assertTrue(host.title_menu(title))
+            self.assertFalse(host.title_menu(title.replace('QAAccoumt2018', 'OtherAccount')))
+            self.assertFalse(host.title_menu(title.replace('Realm', 'Worlds')))
 
     def test_windows_exit_after_storage_alert_does_not_certify_save_and_quit(self):
         with tempfile.TemporaryDirectory() as temporary:

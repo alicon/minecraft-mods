@@ -25,8 +25,10 @@ that revision's Java client test.
 To continue an interrupted baseline, pass its attempt JSON via `--resume`
 with the same revision, suite and bridge. The runner reclassifies the settled
 reports from their saved logs. Pass a Windows `launch.json` via `--reattach`
-if that scheduled task still owns its trial. Mixed runs keep End entry on
-Mac for the matched repeatability check.
+if that scheduled task still owns its trial. Pass a Mac `launch.json` from
+the resumed attempt via `--reattach-mac` to wait for the original launcher’s
+terminal marker. The benchmark retries the fixture if the report lacks a
+verified result. Mixed runs keep End entry on Mac for the matched repeat.
 
 Results are in `~/Library/Application Support/MushroomQA/bench/results`.
 Each attempt keeps its own JSON under the revision directory and writes
@@ -36,6 +38,25 @@ proof from `game.log` is recorded in `playtest.log` after a clean client
 exit. The report distinguishes client failures, timeouts, bot failures
 and verified Mushroom violations. Unavailable or invalid segments leave
 the full-chain estimate blank.
+
+## Keep reserved slots filled
+
+While traditional Java dispatch is paused, run `standing.py` with a roster
+and a durable state directory. The roster has `mac` and `windows` lists. Each
+entry has `label`, `revision` (the full commit SHA), `tick_rate` and `segments`.
+The dispatcher interleaves the fixed seeds across entries and starts the next
+trial as soon as the host can admit it. The existing pool locks, memory
+reserves and Windows scheduled-task checks still apply.
+
+```sh
+python3 tools/mushroom-bench/standing.py --plan /path/to/plan.json --state-dir /path/to/state
+```
+
+Each trial writes a separate result and leaves the canonical baseline alone.
+Use the same plan and state directory to collect outstanding native trials
+after a restart. To drain the backlog, create `stop-standing` in the state
+directory. Remove it before resuming. Use a new state directory for a changed
+roster.
 
 ## Freeze archived starts
 
@@ -52,8 +73,99 @@ manifest paths to the source report and the report that proves the natural
 origin. Each trial rechecks the fixture digest and redirects the manifest
 to its own copy under the report root.
 
+Generate the assisted Nether-entry and post-blaze starts in a disposable Java
+client. Provide ten distinct world seeds in a comma-separated `SEED_LIST`
+and an absolute scratch output directory in `FIXTURE_OUTPUT`.
+
+```sh
+MUSHROOM_BENCH_FIXTURE_SEEDS="$SEED_LIST" MUSHROOM_BENCH_FIXTURE_OUTPUT="$FIXTURE_OUTPUT" \
+  ./gradlew :mushroom-the-yorkie:runClientGameTest -Ptarget_minecraft_version=1.21.11 \
+  -Pclient_game_tests -Pyorkie_benchmark_fixtures
+```
+
+Each seed produces an S4 and S5 source with a closed world and a native-reopen
+receipt. Pass the ten `restore.json` files for one segment to `bench.py freeze`
+in seed order. Both segments record `origin: assisted`.
+
 The End-entry, crystal and dragon stages construct staged Survival worlds
 from the pinned seed in native GameTest. Their results are assisted
 segment evidence. S7 measures all ten generated crystals. S8 starts the
 original full-health vanilla dragon after staged crystal removal and
 requires both Survival combat and the same living Mushroom at shelter.
+
+## Passive Mushroom checks
+
+The Java Survival client records violations in `mushroom-violations.jsonl`
+and saves a world copy for the first occurrence of each invariant. A passing
+trial retains its pass and reports the violation count separately. A failed
+trial with an invariant observation is scored as `fail-mushroom`.
+
+```sh
+./gradlew :mushroom-the-yorkie:runClientGameTest -Pclient_game_tests -Pyorkie_expedition_invariants
+```
+
+This disposable fixture injects each of the seven violations and verifies
+that the server keeps ticking after all seven. To preview issue filing from
+an observed gameplay report, pass its fixture and full revision SHA.
+
+```sh
+python3 tools/mushroom-bench/file_violations.py REPORT --fixture FIXTURE --revision FULL_SHA
+```
+
+Use `--apply` with `GH_TOKEN` or `GITHUB_TOKEN` to file the grouped evidence.
+
+## Backfill failure history
+
+```sh
+qa_root="$HOME/Library/Application Support/MushroomQA"
+python3 tools/mushroom-bench/kb.py ingest-reports \
+    "$qa_root/mac-java-reports" "$qa_root/hourly-review/windows-checkpoint.json"
+python3 tools/mushroom-bench/kb.py categories --source historical --limit 15
+python3 tools/mushroom-bench/kb.py ingest-bench /path/to/completed-result.json
+```
+
+`kb.py` writes to `knowledge/knowledge.sqlite3` under the QA root. Use
+`--database` before the command to inspect or populate a separate database.
+Imports are idempotent by platform and native run ID, or by benchmark
+attempt, segment and fixture. The category comes from the final controller
+error where available. Windows snapshot rows may carry only the terminal
+reason. Terminal failures that have lost their diagnostics have a blank
+category and contribute only to the unclassified failure total. Reports
+with no terminal evidence, retired runs and active Windows rows are skipped.
+
+Use `brief` before starting dragon or harness work. Category rates use the
+scored trials in the most recent imported benchmark attempt. The brief also
+shows architecture suspects, open and shelved hypotheses, and recent gate
+decisions.
+
+```sh
+python3 tools/mushroom-bench/kb.py brief
+python3 tools/mushroom-bench/kb.py hypo add 'Claim' --experiment 'Test plan' --owner 'Owner'
+python3 tools/mushroom-bench/kb.py hypo update 1 --status confirmed --result 'Observed outcome' --evidence 'Report or issue'
+python3 tools/mushroom-bench/kb.py hypo list --status open
+```
+
+Adding the same claim returns the existing hypothesis. Use `update` to record
+new evidence or change its status. A shelved hypothesis needs a reason.
+
+Importing a failed run registers its category's first usable archived restore.
+The registry requires a matching closed world and native restore manifest. A
+failure save without its manifest can still supply evidence alongside an
+earlier checkpoint from the same run. The fixture records which start it used.
+
+```sh
+python3 tools/mushroom-bench/kb.py freeze-replay 'Exact category from kb.py categories'
+python3 tools/mushroom-bench/kb.py replay 'Exact category from kb.py categories' --revision FULL_SHA --host mac
+```
+
+Use `freeze-replay --checkpoint PATH` when the failure report's native reopen
+receipt identifies an archive stored separately. Use `freeze-replay
+--seed-start` for a recorded fresh rules start or the staged feeding case.
+Seed fixtures preserve the launch mode, native seed, stage and spawn radius,
+with hashes of the source log and saved level data.
+
+The replay uses the normal Java admission limits and writes under
+`knowledge/replays`. Once the pinned client verifies the restore, a matching
+terminal category is a reproduction. A wall-clock stop, an unverified
+restore, or a harness error that prevents observing the category is
+inconclusive. The attempt stays outside the fixed scoreboard.

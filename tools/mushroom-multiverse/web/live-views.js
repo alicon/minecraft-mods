@@ -4,13 +4,20 @@ export function createLiveViews({el, api}) {
   const status = el("p", {class:"muted live-frame-status", role:"status"}, "Checking for active Java games…");
   const timestamp = el("time", {class:"muted"});
   const screen = el("div", {class:"live-game-screen"}, el("p", {}, "A game frame will appear here."));
+  const debug = el("ul", {class:"live-game-debug", "aria-label":"Controller and Mushroom", hidden:""});
   const element = el("section", {class:"live-gameplay"},
     el("div", {class:"heading-row"}, el("h2", {}, "Live gameplay"), timestamp),
     el("div", {class:"live-game-controls"}, selector, toggle),
-    screen, status);
+    screen, debug, status);
 
   let closed = false, paused = false, selected = "", listVersion = "";
-  let listTimer, frameTimer, pending = null, frameCounter = 0, lastFrameAt = 0;
+  let listTimer, frameTimer, pending = null, frameCounter = 0, lastFrameAt = 0, views = [];
+
+  function showDebug() {
+    const lines = views.find(view => view.id === selected)?.debug_lines ?? [];
+    debug.replaceChildren(...lines.map(line => el("li", {}, line)));
+    debug.hidden = lines.length === 0;
+  }
 
   function setStatus(message) {
     if (status.textContent !== message) status.textContent = message;
@@ -27,6 +34,12 @@ export function createLiveViews({el, api}) {
 
   function draw() {
     if (closed || paused || document.hidden || !selected || pending) return;
+    const view = views.find(view => view.id === selected);
+    if (view?.frame_available === false) {
+      screen.replaceChildren(el("p", {}, "Live screenshot unavailable for this run."));
+      setStatus(`Live · ${view.platform}`);
+      return;
+    }
     const next = el("img", {alt:"Live first-person view of the Minecraft player"});
     pending = next;
     next.onload = () => {
@@ -36,14 +49,14 @@ export function createLiveViews({el, api}) {
       lastFrameAt = Date.now();
       timestamp.dateTime = new Date(lastFrameAt).toISOString();
       timestamp.textContent = new Date(lastFrameAt).toLocaleTimeString();
-      setStatus("Live · Mac Java");
-      frameTimer = setTimeout(draw, 350);
+      setStatus(`Live · ${view?.platform ?? "Java"}`);
+      frameTimer = setTimeout(draw, view?.platform === "Windows · Java" ? 3000 : 350);
     };
     next.onerror = () => {
       if (closed || pending !== next) return;
       pending = null;
       if (Date.now() - lastFrameAt > 2000) setStatus("Waiting for a fresh frame…");
-      frameTimer = setTimeout(draw, 700);
+      frameTimer = setTimeout(draw, view?.platform === "Windows · Java" ? 3000 : 700);
     };
     next.src = "./api/live-views/" + encodeURIComponent(selected) + "/frame?" + (++frameCounter);
   }
@@ -51,29 +64,35 @@ export function createLiveViews({el, api}) {
   function select(id) {
     stopFrame();
     selected = id;
+    showDebug();
     lastFrameAt = 0;
     timestamp.textContent = "";
     timestamp.removeAttribute("datetime");
     screen.replaceChildren(el("p", {}, "A game frame will appear here."));
-    setStatus(id ? (paused ? "Paused" : "Waiting for a fresh frame…") : "No Mac Java runs are broadcasting right now.");
+    setStatus(id ? (paused ? "Paused" : "Waiting for a fresh frame…") : "No Java runs are broadcasting right now.");
     draw();
   }
 
   async function refresh() {
     if (closed) return;
     try {
-      const {views} = await api("live-views");
+      const response = await api("live-views");
       if (closed) return;
-      const signature = JSON.stringify(views);
+      const previous = views.find(view => view.id === selected);
+      views = response.views;
+      const signature = JSON.stringify(views.map(({id, title}) => ({id, title})));
       if (signature !== listVersion) {
         listVersion = signature;
-        const options = views.map(view => el("option", {value:view.id}, `${view.title} · ${view.id}`));
+        const options = views.map(view => el("option", {value:view.id}, `${view.title} · ${view.platform} · ${view.id}`));
         selector.replaceChildren(...(options.length ? options : [el("option", {value:""}, "No live runs")]));
         selector.disabled = toggle.disabled = !views.length;
         const id = views.some(view => view.id === selected) ? selected : views[0]?.id ?? "";
         selector.value = id;
         if (id !== selected || !id) select(id);
       }
+      showDebug();
+      const current = views.find(view => view.id === selected);
+      if (current?.id === previous?.id && previous?.frame_available === false && current.frame_available) draw();
     } catch {
       if (!closed && !selected) setStatus("The live run list is unavailable. Retrying…");
     } finally {

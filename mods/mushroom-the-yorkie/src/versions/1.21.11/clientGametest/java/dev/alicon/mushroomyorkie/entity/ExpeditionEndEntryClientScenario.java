@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Consumer;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
@@ -34,7 +35,7 @@ final class ExpeditionEndEntryClientScenario {
 	}
 
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
-			boolean generated, boolean shelter, boolean route) throws IOException {
+			Consumer<UUID> watchCompanion, boolean generated, boolean shelter, boolean route) throws IOException {
 		boolean startAbove = generated && "1".equals(System.getenv("MUSHROOM_EXPEDITION_START_ABOVE_STRONGHOLD"));
 		var fixture = server.computeOnServer(minecraft -> {
 			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
@@ -44,7 +45,9 @@ final class ExpeditionEndEntryClientScenario {
 					owner.getInventory().add(new ItemStack(ModItems.CAMP_MAT));
 					owner.getInventory().add(new ItemStack(Items.COBBLESTONE, 32));
 				}
-				return prepareGeneratedStronghold(level, owner, startAbove);
+				var stronghold = prepareGeneratedStronghold(level, owner, startAbove);
+				watchCompanion.accept(stronghold.dogId());
+				return stronghold;
 			}
 			var center = owner.blockPosition().above(6);
 			var landing = center.south(3);
@@ -73,6 +76,7 @@ final class ExpeditionEndEntryClientScenario {
 			dog.claimFor(owner);
 			dog.setPos(landing.getX() + 1.5, landing.getY(), landing.getZ() + 0.7);
 			level.addFreshEntity(dog);
+			watchCompanion.accept(dog.getUUID());
 			return new Fixture(landing, center, dog.getUUID(), dog.getId());
 		});
 		context.waitFor(client -> client.player.blockPosition().equals(fixture.landing())

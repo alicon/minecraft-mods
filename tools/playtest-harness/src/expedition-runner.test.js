@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');
 const { cp, mkdir, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
+const { createServer } = require('node:http');
 const { tmpdir } = require('node:os');
 const { basename, dirname, join, resolve } = require('node:path');
 const test = require('node:test');
@@ -412,6 +413,55 @@ test('a restored full expedition requests native respawn without interactive hol
   }
 });
 
+test('the Mac launcher preserves the closed world when only the controller fails', {
+  skip: process.platform === 'win32',
+  timeout: 10_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-controller-failure-'));
+  try {
+    const scripts = join(root, 'scripts');
+    const launcher = join(scripts, 'run-mushroom-java-survival.sh');
+    await mkdir(scripts);
+    await cp(resolve(__dirname, '../../../scripts/run-mushroom-java-survival.sh'), launcher);
+    const bridge = join(root, 'bridge.jar');
+    await writeFile(bridge, '');
+    await writeFile(join(root, 'gradlew'), [
+      '#!/bin/sh',
+      'save="mods/mushroom-the-yorkie/build/run/clientGameTest/saves/Codex Expedition Survival"',
+      'mkdir -p "$save"',
+      'printf "closed world" > "$save/level.dat"',
+      'printf finished > "$MUSHROOM_EXPEDITION_STATUS"',
+    ].join('\n'), { mode: 0o755 });
+    const fakeNode = join(root, 'controller');
+    await writeFile(fakeNode, '#!/bin/sh\nexit 7\n', { mode: 0o755 });
+    const reportRoot = join(root, 'reports');
+    const options = {
+      cwd: root,
+      env: { ...process.env, MUSHROOM_EXPEDITION_REPORT_ROOT: reportRoot, MUSHROOM_EXPEDITION_NODE: fakeNode,
+        MUSHROOM_EXPEDITION_STAGE: 'iron', MUSHROOM_EXPEDITION_CHECKPOINTS: '0',
+        MUSHROOM_EXPEDITION_LIVE: '0', MUSHROOM_EXPEDITION_RECOVER_OWNER: '0' },
+    };
+    let failedReport;
+    await assert.rejects(run('sh', [launcher, bridge], options), error => {
+      assert.equal(error.code, 7);
+      failedReport = error.stdout.trim().split('\n')[0];
+      return true;
+    });
+    assert.equal(await readFile(join(failedReport, 'saved-world', 'level.dat'), 'utf8'), 'closed world');
+    assert.match(await readFile(join(failedReport, 'playtest.log'), 'utf8'), /Preserved the closed Survival save/);
+    await writeFile(join(root, 'gradlew'), '#!/bin/sh\nexit 6\n');
+    let setupReport;
+    await assert.rejects(run('sh', [launcher, bridge], options), error => {
+      assert.equal(error.code, 6);
+      setupReport = error.stdout.trim().split('\n')[0];
+      return true;
+    });
+    await assert.rejects(readFile(join(setupReport, 'saved-world', 'level.dat')), { code: 'ENOENT' });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('a native death marker takes precedence over the disconnected controller', async () => {
   const { ExpeditionOwnerDeath, isRewindableFailure, readExpeditionDeath } = await import('./expedition-checkpoint.mjs');
   const messages = new Map([
@@ -431,6 +481,76 @@ test('a native death marker takes precedence over the disconnected controller', 
   assert.equal(isRewindableFailure(new ExpeditionOwnerDeath('Waiting for native Respawn'), {
     inWorld: true, hasProgress: true,
   }), false);
+});
+
+test('assisted benchmark restores enter their native campaign phases', { timeout: 10_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'expedition-benchmark-start-'));
+  const source = join(root, 'tools/playtest-harness/src');
+  const config = join(root, 'mods/mushroom-the-yorkie/build/run/clientGameTest/config');
+  let dimension;
+  const server = createServer(async (request, response) => {
+    let body = '';
+    for await (const data of request) body += data;
+    const message = JSON.parse(body);
+    const reply = { jsonrpc: '2.0', id: message.id };
+    if (message.method === 'initialize') {
+      reply.result = {};
+    } else if (message.params.name === 'observe') {
+      reply.result = { structuredContent: {
+        name: 'Player0', dimension, inWorld: true, gameTime: 200, onGround: false,
+        health: 20, food: 20, position: { x: 0, y: 72, z: 0 },
+      } };
+    } else if (message.params.name === 'get_inventory') {
+      reply.result = { structuredContent: { slots: [] } };
+    } else {
+      reply.error = { code: -32603, message: 'Reached the next bridge action' };
+    }
+    response.setHeader('Content-Type', 'application/json');
+    response.end(JSON.stringify(reply));
+  });
+  try {
+    await mkdir(dirname(source), { recursive: true });
+    await cp(__dirname, source, { recursive: true, filter: path => !path.endsWith('.test.js') });
+    await mkdir(config, { recursive: true });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    await writeFile(join(config, 'mcagent.json'), JSON.stringify({
+      bindAddress: '127.0.0.1', allowCommands: false, authToken: 'loopback-test', port: server.address().port,
+    }));
+    const cases = [
+      ['nether-powder', 'nether', 'minecraft:the_nether', 'nether-entry', true],
+      ['nether-powder', 'nether', 'minecraft:the_nether', 'missing', false],
+      ['stronghold', 'gather-eyes', 'minecraft:overworld', 'post-blaze', true],
+    ];
+    for (const [stage, phase, initialDimension, benchmarkStart, allowed] of cases) {
+      dimension = initialDimension;
+      const report = join(root, benchmarkStart);
+      await mkdir(report);
+      const status = join(report, 'status');
+      await writeFile(status, 'ready');
+      const campaign = { stage, phase, owner: 'Player0', gameTime: 100,
+        dog: '01234567-89ab-cdef-0123-456789abcdef', camp: { bed: [0, 70, 0], table: [1, 70, 0] } };
+      await writeFile(join(report, 'restored-checkpoint.json'), JSON.stringify({
+        benchmark_start: benchmarkStart, campaign,
+      }));
+      await assert.rejects(run(process.execPath, [join(source, 'expedition-supplies.mjs')], {
+        cwd: root, timeout: 4_000, env: { ...process.env, MUSHROOM_EXPEDITION_STATUS: status,
+          MUSHROOM_EXPEDITION_STAGE: stage, MUSHROOM_EXPEDITION_CHECKPOINTS: '1', MUSHROOM_EXPEDITION_LIVE: '0',
+          MUSHROOM_EXPEDITION_RESTORE_MANIFEST: join(report, 'restore.json'), MUSHROOM_EXPEDITION_RESUME: '0' },
+      }), error => {
+        if (allowed) assert.match(error.stdout, /"action":"controller_restored_save"/);
+        else assert.match(error.stderr, /The controller was not in its expected starting dimension/);
+        return true;
+      });
+      if (allowed) {
+        const resumed = JSON.parse(await readFile(join(report, 'controller-checkpoint.json'), 'utf8'));
+        assert.equal(resumed.phase, phase);
+        assert.equal(resumed.dog, campaign.dog);
+      }
+    }
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('full End-ratchet milestones rank monotonically and classify gameplay failures as rewindable', async () => {

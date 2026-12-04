@@ -1,3 +1,4 @@
+import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { eatExpeditionMeal, hold, breakVisible, regroupExpeditionCompanion, settleOnDryStep, stepOut, visible } from './expedition-home.mjs';
@@ -698,7 +699,8 @@ export async function recallEndCompanion(action, uuid, shelter, report, trail) {
             && entity.distance <= 5 && entity.pos[1] >= tile[1] - 1.2)) return;
         await setTimeout(250);
       }
-      throw new Error(`The original Mushroom has not followed up the End staircase near ${tile}`);
+      throw await companionPrerequisiteError(uuid, `The original Mushroom has not followed up the End staircase near ${tile}`,
+        ['M1-exists', 'M3-follow', 'M5-stuck']);
     });
   }
 }
@@ -741,5 +743,6 @@ export async function recallAndExitEnd(action, uuid, shelter, portals, report, t
     await stepOut(action, player, visited.slice(-24), pos, distance < 8 ? 'elevation' : 'surface',
       rejected, undefined, undefined, 36);
   }
-  throw new Error('Could not reach the Overworld with the original Mushroom through the End exit');
+  throw await companionPrerequisiteError(uuid, 'Could not reach the Overworld with the original Mushroom through the End exit',
+    ['M1-exists', 'M2-identity', 'M4-dimension']);
 }

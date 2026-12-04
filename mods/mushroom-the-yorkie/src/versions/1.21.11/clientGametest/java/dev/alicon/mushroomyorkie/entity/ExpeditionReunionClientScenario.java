@@ -34,6 +34,7 @@ final class ExpeditionReunionClientScenario {
 		try (var world = recovery.openCopy(builder)) {
 			world.getClientWorld().waitForChunksRender();
 			var server = world.getServer();
+			MushroomInvariantMonitor.install(server, recovery.owner(), recovery::dog, status.getParent());
 			server.runOnServer(minecraft -> {
 				var owner = minecraft.getPlayerList().getPlayer(recovery.owner());
 				if (owner == null || !owner.isAlive() || owner.isCreative() || owner.isSpectator()
@@ -49,6 +50,7 @@ final class ExpeditionReunionClientScenario {
 			evidence.addProperty("dog", recovery.dog().toString());
 			evidence.add("bed", recovery.camp().get("bed"));
 			Files.writeString(status.resolveSibling("reunion-start.json"), evidence.toString());
+			ExpeditionTickRate.apply(server, status);
 			Files.writeString(status, "ready");
 			try {
 				verifyReunion(context, world.getServer(), recovery, status, previousHealth, death);

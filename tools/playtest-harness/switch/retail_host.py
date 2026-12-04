@@ -20,6 +20,21 @@ from PIL import Image
 from realm_smoke import Blocked, contains, has_quit, near, plain
 from retail_fixture import copy_fixture
 
+WINDOWS_QA_LEASE_WAIT = 'Waiting for the previous Windows retail QA worker to release its lease.'
+WINDOWS_CLIENT_STATE = r"""
+$ClientState = 'idle'
+if (Get-Process Minecraft.Windows -ErrorAction SilentlyContinue) { $ClientState = 'occupied' }
+$Lock = Join-Path $env:USERPROFILE 'MushroomQA\retail-bedrock\host.lock'
+if (Test-Path -LiteralPath $Lock) {
+    try {
+        $Lease = [IO.File]::Open($Lock, 'Open', 'Read', 'None')
+        $Lease.Dispose()
+    } catch [IO.IOException] {
+        $ClientState = 'qa-worker-active'
+    }
+}
+"""
+
 
 def encode(value):
     return base64.b64encode(value).decode('ascii')
@@ -47,6 +62,10 @@ class HostTransportUnavailable(Blocked):
     pass
 
 
+class HostPreAuthenticationFailure(HostTransportUnavailable):
+    """The remote command could not have reached Windows."""
+
+
 def storage_warning(screen):
     return any(contains(screen, message) for message in (
         'Out of storage space', 'Local storage is full', 'out of the space that Minecraft can use',
@@ -56,6 +75,39 @@ def storage_warning(screen):
 def check_storage(screen):
     if storage_warning(screen):
         raise Blocked('Minecraft for Windows reported full storage in the disposable retail run.')
+
+
+def windows_desktop_blocker(home):
+    """Check the interactive session for the registered Windows QA user without launching a client."""
+    helper = home / 'dads-beast' / 'windows-qa-ssh.py'
+    script = WINDOWS_CLIENT_STATE + r"""
+if ($ClientState -ne 'idle') { $ClientState; return }
+$Sessions = @(quser.exe $env:USERNAME 2>$null)
+if ($Sessions -match '^\s*>?\S+\s+(?:console|rdp-tcp#\d+)\s+\d+\s+Active(?:\s|$)') {
+    'active'
+} else {
+    'inactive'
+}
+"""
+    for delay in (2, 5, None):
+        try:
+            probe = subprocess.run([sys.executable, str(helper)], input=script, check=True,
+                                   capture_output=True, text=True, timeout=12)
+            break
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if delay is None:
+                return 'The Windows QA desktop could not be verified over SSH.'
+            time.sleep(delay)
+        except OSError:
+            return 'The Windows QA desktop could not be verified over SSH.'
+    state = probe.stdout.strip()
+    if state == 'active':
+        return None
+    if state == 'qa-worker-active':
+        return WINDOWS_QA_LEASE_WAIT
+    if state == 'occupied':
+        return 'Minecraft is already open outside the Windows retail QA worker.'
+    return 'Dad’s Beast needs an active Windows desktop for the retail Bedrock test.'
 
 
 class RetailHost:
@@ -72,11 +124,41 @@ class RetailHost:
         self.status = {}
         self.screens = directory / 'windows'
         self.screens.mkdir(exist_ok=True)
+        self.ssh_socket = None
         self.control_stream = None
         self.unconfirmed_stream_command = False
 
-    def remote(self, script, timeout=30, *, via_sftp=False):
+    def ssh_helper(self):
         helper = self.home / 'dads-beast' / 'windows-qa-ssh.py'
+        command = [sys.executable, str(helper)]
+        if self.ssh_socket:
+            command.extend(('--retail-socket', self.ssh_socket))
+        return command
+
+    @contextmanager
+    def transport(self):
+        with (self.directory / 'windows-transport.log').open('ab') as log:
+            process = subprocess.Popen([*self.ssh_helper(), '--retail-session'],
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
+            try:
+                if not select.select([process.stdout], [], [], 50)[0]:
+                    raise HostTransportUnavailable('Timed out authenticating to the Windows QA device.')
+                socket_path = process.stdout.readline().decode().strip()
+                if not socket_path or not Path(socket_path).is_socket():
+                    raise HostTransportUnavailable('The Windows QA connection did not become ready.')
+                self.ssh_socket = socket_path
+                yield
+            finally:
+                self.ssh_socket = None
+                process.stdin.close()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.terminate()
+                    process.wait()
+                process.stdout.close()
+
+    def remote(self, script, timeout=30, *, via_sftp=False):
         header = rf"""
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -85,7 +167,7 @@ $Directory = Join-Path $env:USERPROFILE "MushroomQA\retail-bedrock\$Run"
 $Task = "MushroomQA-$Run"
 """
         try:
-            command = [sys.executable, str(helper)]
+            command = self.ssh_helper()
             if via_sftp:
                 command.append('--retail-staging')
             result = subprocess.run(command, input=header + script,
@@ -100,7 +182,7 @@ $Task = "MushroomQA-$Run"
                     line == 'Connection timed out during banner exchange'
                     for line in message.splitlines()
                 ):
-                    raise HostTransportUnavailable('The Windows QA SSH session failed before authentication.') from error
+                    raise HostPreAuthenticationFailure('The Windows QA SSH session failed before authentication.') from error
             if isinstance(error, subprocess.TimeoutExpired):
                 with (self.directory / 'windows-transport.log').open('a') as log:
                     log.write(f'Windows QA SSH request timed out after {timeout} seconds.\n')
@@ -110,18 +192,7 @@ $Task = "MushroomQA-$Run"
 
     def wait_for_idle(self):
         deadline = time.monotonic() + 135
-        idle_probe = r"""
-if (!(Get-Process Minecraft.Windows -ErrorAction SilentlyContinue)) { 'idle'; return }
-$Lock = Join-Path (Split-Path $Directory) 'host.lock'
-if (!(Test-Path -LiteralPath $Lock)) { 'occupied'; return }
-try {
-    $Lease = [IO.File]::Open($Lock, 'Open', 'ReadWrite', 'None')
-    $Lease.Dispose()
-    'occupied'
-} catch [IO.IOException] {
-    'qa-worker-active'
-}
-"""
+        idle_probe = WINDOWS_CLIENT_STATE + '\n$ClientState\n'
         transport_error = None
         while time.monotonic() < deadline:
             self.check_pause()
@@ -180,7 +251,7 @@ $Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfi
 $Settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 20)
 Register-ScheduledTask -TaskName $Task -Action $Action -Principal $Principal -Settings $Settings | Out-Null
 Start-ScheduledTask -TaskName $Task
-""", timeout=165, via_sftp=True)
+""", timeout=195, via_sftp=True)
         if staging == 'host-occupied':
             raise Blocked('Another retail game opened before the Windows fixture could be staged.')
         if staging == 'volume-full':
@@ -209,17 +280,29 @@ if (Test-Path -LiteralPath $State) { Get-Content -Raw -LiteralPath $State }
             if receipt.get('id') == self.sequence and receipt.get('status') == 'ok':
                 self.unconfirmed_stream_command = False
         else:
-            receipt = self.one_shot_command(action, encode(payload))
+            message = encode(payload)
+            for delay in (2, 5, None):
+                try:
+                    receipt = self.one_shot_command(action, message)
+                    break
+                except HostPreAuthenticationFailure:
+                    # The worker cannot see this sequence until a request authenticates.
+                    self.sequence -= 1
+                    if delay is None:
+                        raise
+                    time.sleep(delay)
+                    if not cleanup:
+                        self.check_pause()
+                    self.sequence += 1
         if receipt.get('id') != self.sequence or receipt.get('status') != 'ok':
             raise Blocked(receipt.get('reason', f'The Windows worker did not acknowledge {action}.'))
         return receipt
 
     @contextmanager
     def low_latency_control(self):
-        helper = self.home / 'dads-beast' / 'windows-qa-ssh.py'
         with (self.directory / 'windows-control-stream.log').open('ab') as log:
             self.control_stream = subprocess.Popen(
-                [sys.executable, str(helper), '--retail-control', self.run],
+                [*self.ssh_helper(), '--retail-control', self.run],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, bufsize=0,
             )
             try:
@@ -374,17 +457,36 @@ while ([DateTime]::UtcNow -lt $Until) {{
         names = (self.config['host_account'], *self.config.get('host_account_ocr', ()))
         return any(contains(screen, name) for name in names)
 
-    def open_world(self):
-        def title_menu(screen):
-            return all(contains(screen, label) for label in ('Play', 'Settings', 'Marketplace')) and self.signed_in(screen)
+    def title_menu(self, screen):
+        return all(contains(screen, label) for label in ('Play', 'Settings')) and (
+            contains(screen, 'Marketplace') or (contains(screen, 'Realms') and self.signed_in(screen))
+        )
 
-        _, targets = self.wait(title_menu, 'the registered Xbox profile at the title')
+    def open_world(self):
+        clear_since = None
+
+        def ready_title(screen):
+            nonlocal clear_since
+            # The title can already show Play while a startup overlay takes input.
+            startup_overlay = any(contains(screen, label) for label in (
+                'GeForce Experience', 'in-game overlay', 'Press Alt+Z',
+            ))
+            if not self.title_menu(screen) or not self.signed_in(screen) or startup_overlay:
+                clear_since = None
+                return False
+            now = time.monotonic()
+            if clear_since is None:
+                clear_since = now
+            return now - clear_since >= 1.5
+
+        _, targets = self.wait(ready_title, 'the registered Xbox profile at the title')
         for _ in range(8):
             if self.focused(targets, {'play', 'flay'}):
                 self.key('enter')
                 break
             self.key('down')
-            _, targets = self.wait(title_menu, 'the title menu after moving focus', seconds=12)
+            _, targets = self.wait(lambda screen: self.title_menu(screen) and self.signed_in(screen),
+                                   'the title menu after moving focus', seconds=12)
         else:
             raise Blocked('The native Windows menu did not focus Play.')
         _, targets = self.wait(self.worlds_listing, 'the disposable world in Worlds')
@@ -463,7 +565,7 @@ ConvertTo-Json -InputObject $Ports -Compress
         if storage_warning(screen) and any(contains(screen, option) for option in ('Close', 'Back to menu')):
             self.key('escape', cleanup=True)
             screen, targets = self.wait(
-                lambda s: self.worlds_listing(s) or all(contains(s, label) for label in ('Play', 'Settings', 'Marketplace')),
+                lambda s: self.worlds_listing(s) or self.title_menu(s),
                 'the menu after closing the storage alert', cleanup=True,
             )
             self.opened = False
@@ -492,8 +594,7 @@ ConvertTo-Json -InputObject $Ports -Compress
             self.opened = False
             saved_world = True
         self.key('escape', cleanup=True)
-        screen, _ = self.wait(lambda s: contains(s, 'Do you want to exit Minecraft')
-                              or all(contains(s, label) for label in ('Play', 'Settings', 'Marketplace')),
+        screen, _ = self.wait(lambda s: contains(s, 'Do you want to exit Minecraft') or self.title_menu(s),
                               'the game exit route', cleanup=True)
         if not contains(screen, 'Do you want to exit Minecraft'):
             self.key('escape', cleanup=True)
