@@ -34,6 +34,29 @@ class GateTests(unittest.TestCase):
     def evaluate(self, base, candidate, claims=(), **kwargs):
         return compare_gate(base, candidate, ('S4-blaze',), claims, **kwargs)
 
+    def test_qualified_end_entry_guard_still_blocks_a_regression(self):
+        name = 'S6-end-entry'
+        definition = next(row for row in read_json(DEFINITIONS) if row['id'] == name)
+        base, candidate = 'a' * 40, 'b' * 40
+        args = Namespace(claims=[], host='mac', tick_rate=20, issue=None,
+                         override=None, change_kind='refactor')
+        results = []
+        for passes in (10, 4):
+            result = attempt(passes)
+            result['segments'][name] = result['segments'].pop('S4-blaze')
+            results.append((result, []))
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()) as rendered:
+            root = Path(temp)
+            path = root / 'bench/gates' / f'{candidate}.json'
+            with patch('bench.production_pin', return_value=base), \
+                    patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
+                    patch('bench.cached_gate_results', side_effect=results):
+                self.assertEqual(evaluate_gate(args, root, {name: definition}, candidate, base, path), 1)
+            receipt = read_json(path)['hosts']['mac']
+            self.assertEqual(receipt['regressions'], [name])
+            self.assertIn('S6-end-entry (regression guard)', rendered.getvalue())
+            self.assertEqual(receipt['segments'][name]['regression_guard']['standing_cadence'], 3)
+
     def test_legacy_adapter_is_used_only_for_assisted_starts_on_both_arms(self):
         base, candidate, adapted_base, adapted_candidate = (char * 40 for char in 'abcd')
         natural, assisted = 'S3-portal', 'S4-blaze'

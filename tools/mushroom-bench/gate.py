@@ -153,7 +153,8 @@ def gate_table(decision):
             '| --- | ---: | ---: | ---: | ---: |']
     for name, segment in decision['segments'].items():
         values = (display(segment[key]) for key in ('base_rate', 'candidate_rate', 'regression_p', 'improvement_p'))
-        rows.append(f'| {name} | ' + ' | '.join(values) + ' |')
+        label = f'{name} (regression guard)' if segment.get('regression_guard') else name
+        rows.append(f'| {label} | ' + ' | '.join(values) + ' |')
     for name, segment in decision['segments'].items():
         if mismatches := segment.get('tick_rate_mismatches'):
             rows.append(f'\n{name} has missing or mismatched native tick-rate markers '

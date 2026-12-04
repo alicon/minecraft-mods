@@ -24,6 +24,7 @@ from fixture_adapters import assisted_comparison
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
 from gate import compare_gate, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room
+from regression_guards import regression_guards
 from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, summarize,
                      violation_category, violation_counts, violation_events)
 from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
@@ -716,6 +717,10 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
                                         category_evidence=category_evidence)
     if base != production_pin(qa_home, args.host):
         raise ValueError('The Java production pin changed during the evaluation')
+    guards = regression_guards(definitions, args.host, args.tick_rate)
+    for name, row in decision['segments'].items():
+        if name in guards:
+            row['regression_guard'] = guards[name]
     table = gate_table(decision)
     if metadata.get('passive_categories_comparable') is False:
         table += '\nPassive categories require matching native monitors. Terminal failure counts are comparable.'
