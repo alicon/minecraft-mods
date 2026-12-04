@@ -34,6 +34,11 @@ export function createLiveViews({el, api}) {
 
   function draw() {
     if (closed || paused || document.hidden || !selected || pending) return;
+    if (views.find(view => view.id === selected)?.frame_available === false) {
+      screen.replaceChildren(el("p", {}, "Live screenshot unavailable for this run."));
+      setStatus("Live · Windows Java");
+      return;
+    }
     const next = el("img", {alt:"Live first-person view of the Minecraft player"});
     pending = next;
     next.onload = () => {

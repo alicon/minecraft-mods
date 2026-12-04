@@ -1,6 +1,7 @@
 """Dispatch benchmark trials through the Dad's Beast QA Windows account."""
 
 import base64
+from contextlib import suppress
 import hashlib
 import json
 import os
@@ -136,7 +137,23 @@ $readyPath = Join-Path $job 'ready.json'
 $task = Get-ScheduledTask -TaskName 'MushroomQA-Bench-{slot}' -ErrorAction SilentlyContinue
 $result = if ([IO.File]::Exists($exitPath)) {{ [IO.File]::ReadAllText($exitPath) }}
 $ready = if ([IO.File]::Exists($readyPath)) {{ [IO.File]::ReadAllText($readyPath) }}
+$debug = $null
+if ($ready -and !$result -and $task.State -eq 'Running') {{
+    try {{
+        $receipt = $ready | ConvertFrom-Json
+        $report = Split-Path -Leaf $receipt.report
+        if ($report -match '^expedition-survival\\.win-[0-9]{{8}}-[0-9]{{6}}-[a-f0-9]{{8}}$') {{
+            $directory = Join-Path (Join-Path $job 'reports') $report
+            $status = Join-Path $directory 'status'
+            $view = Get-Item -LiteralPath (Join-Path $directory 'debug-view.json') -ErrorAction SilentlyContinue
+            if ($view -and $view.Length -le 2048 -and [IO.File]::ReadAllText($status).Trim() -eq 'ready') {{
+                $debug = [IO.File]::ReadAllText($view.FullName)
+            }}
+        }}
+    }} catch {{ }}
+}}
 [pscustomobject]@{{result=$result; ready=$ready; task=[string]$task.State;
+    debug_view=$debug;
     submitted=(Test-Path -LiteralPath (Join-Path $job "submitted"))}} | ConvertTo-Json -Compress
 """)
     return json.loads(value.splitlines()[-1])
@@ -223,6 +240,16 @@ def read_native_receipt(value):
     return data
 
 
+def publish_debug_view(path, receipt, raw):
+    report = receipt.get('report')
+    if not isinstance(report, str) or not isinstance(raw, str) or len(raw.encode('utf-8')) > 2048:
+        return
+    with suppress(OSError, ValueError):
+        lines = json.loads(raw)
+        if isinstance(lines, list) and len(lines) <= 4 and all(isinstance(line, str) for line in lines):
+            write_json(path, {'run': report.rsplit('\\', 1)[-1], 'lines': lines})
+
+
 def collect_windows_trial(root, segment, case, request, stop):
     """Collect a known task without relaunching its disposable native client."""
     job_id = request['windows_job']
@@ -233,6 +260,7 @@ def collect_windows_trial(root, segment, case, request, stop):
     ready = False
     returncode = None
     timed_out = False
+    debug_path = root / 'windows-debug-view.json'
     try:
         deadline = time.monotonic() + request['wall_timeout_seconds'] + 180
         start_limit = time.monotonic() + 45
@@ -254,6 +282,8 @@ def collect_windows_trial(root, segment, case, request, stop):
                 ready = True
             if observed['result']:
                 break
+            if ready and observed.get('debug_view'):
+                publish_debug_view(debug_path, receipt, observed['debug_view'])
             inactive = observed['task'] not in ('Running', 'Queued') and time.monotonic() >= start_limit
             if inactive and inactive_without_receipt:
                 raise ValueError('Windows benchmark task stopped without an exit receipt')
@@ -278,6 +308,9 @@ def collect_windows_trial(root, segment, case, request, stop):
         record_native_proof(report, segment['pass'], returncode)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
         write_setup_error(report, error)
+    finally:
+        with suppress(OSError):
+            debug_path.unlink(missing_ok=True)
     return trial_result(root, report, segment, case, fixture_digest, returncode, timed_out, ready)
 
 

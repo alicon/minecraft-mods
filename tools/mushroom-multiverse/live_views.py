@@ -1,4 +1,6 @@
 """Owner-only live frames from the local Java playtest screenshot inbox."""
+from __future__ import annotations
+
 from dataclasses import dataclass
 import json
 import os
@@ -10,6 +12,7 @@ from uuid import uuid4
 
 
 RUN = re.compile(r"expedition-survival\.[A-Za-z0-9]{6,32}\Z")
+WINDOWS_RUN = re.compile(r"expedition-survival\.win-[0-9]{8}-[0-9]{6}-[a-f0-9]{8}\Z")
 WORKER = re.compile(r"mushroom-pool-[a-f0-9]{7,40}-client-[0-9]+\Z")
 ASSISTED = re.compile(r"mushroom-fortress-watch\.[A-Za-z0-9]{6,32}\Z")
 PNG_HEADER = b"\x89PNG\r\n\x1a\n"
@@ -22,17 +25,25 @@ class LiveView:
     report: Path
     stage: str
     activity: float
+    windows_run: str | None = None
+    windows_lines: tuple[str, ...] = ()
 
     @property
     def run(self):
-        return self.report.name
+        return self.windows_run or self.report.name
+
+    @property
+    def frame_available(self):
+        return self.windows_run is None
 
     def summary(self):
         title = {"assisted": "Assisted campaign", "benchmark": "Survival benchmark"}.get(self.stage, "Survival campaign")
-        return {"id": self.run, "platform": "Mac · Java", "title": title,
-                "debug_lines": self.debug_lines()}
+        return {"id": self.run, "platform": "Mac · Java" if self.frame_available else "Windows · Java", "title": title,
+                "frame_available": self.frame_available, "debug_lines": self.debug_lines()}
 
     def debug_lines(self):
+        if self.windows_run:
+            return list(self.windows_lines)
         path = self.report / "debug-view.json"
         try:
             if path.is_symlink():
@@ -73,6 +84,23 @@ def _fresh_report(report, now, allow_assisted, benchmark=False):
     return None
 
 
+def _windows_benchmark(projection, now):
+    try:
+        if projection.is_symlink():
+            return None
+        info = projection.stat()
+        if not now - 25 <= info.st_mtime <= now + 5 or info.st_size > 8192:
+            return None
+        data = json.loads(projection.read_text(encoding="utf-8"))
+        run, lines = data["run"], data["lines"]
+        if WINDOWS_RUN.fullmatch(run) and isinstance(lines, list) and len(lines) <= 4 and all(
+                isinstance(line, str) for line in lines):
+            return LiveView(projection.parent, "benchmark", info.st_mtime, run, tuple(lines))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return None
+
+
 def list_views(qa_home, temp_root=Path("/private/tmp")):
     """Return eligible native clients without taking a screenshot."""
     now = time.time()
@@ -91,8 +119,12 @@ def list_views(qa_home, temp_root=Path("/private/tmp")):
                 existing = feeds.get(view.run)
                 if existing is None or view.activity > existing.activity:
                     feeds[view.run] = view
-    for report in (qa_home / "bench" / "runs").glob("*/*/*/*/expedition-survival.*"):
+    runs = qa_home / "bench" / "runs"
+    for report in runs.glob("*/*/*/*/expedition-survival.*"):
         if view := _fresh_report(report, now, False, benchmark=True):
+            feeds.setdefault(view.run, view)
+    for projection in runs.glob("*/*/*/*/windows-debug-view.json"):
+        if view := _windows_benchmark(projection, now):
             feeds.setdefault(view.run, view)
     return sorted(feeds.values(), key=lambda view: (view.stage == "assisted", view.activity), reverse=True)
 

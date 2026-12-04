@@ -80,8 +80,25 @@ class LiveViewsTest(unittest.TestCase):
         self.assertIsNone(LiveCapture(timeout=0.03).frame(views[0]))
         self.assertFalse(marker.exists())
 
+    def test_windows_benchmark_publishes_only_fresh_report_lines(self):
+        root = self.qa / "bench/runs" / ("a" * 40) / "S1-stone/seed-1/attempt"
+        root.mkdir(parents=True)
+        projection = root / "windows-debug-view.json"
+        run = "expedition-survival.win-20261203-190000-aabbccdd"
+        lines = ["Objective · Find a bed", "Acted on · craft"]
+        projection.write_text(json.dumps({"run": run, "lines": lines}), encoding="utf-8")
+        self.assertEqual(list_views(self.qa, self.temp)[0].summary(), {
+            "id": run, "platform": "Windows · Java", "title": "Survival benchmark",
+            "frame_available": False, "debug_lines": lines,
+        })
+        stale = time.time() - 26
+        os.utime(projection, (stale, stale))
+        self.assertEqual(list_views(self.qa, self.temp), [])
+
     def test_frame_and_listing_require_existing_site_authorization(self):
         report = self.report("abcdef")
+        lines = ["Objective · Return to camp", "Mushroom last seen · 12 HP"]
+        (report / "debug-view.json").write_text(json.dumps(lines), encoding="utf-8")
         views = list_views(self.qa, self.temp)
 
         class Access:
@@ -113,6 +130,9 @@ class LiveViewsTest(unittest.TestCase):
             self.assertEqual(request("/api/live-views")[0], 403)
             capture.assert_not_called()
             listing = request("/api/live-views", authenticated=True)
-            self.assertEqual(json.loads(listing[2])["views"][0]["id"], report.name)
+            published = json.loads(listing[2])["views"][0]
+            self.assertEqual(published["id"], report.name)
+            self.assertEqual(published["debug_lines"], lines)
+            capture.assert_not_called()
             self.assertEqual(request(route, authenticated=True), (200, "image/png", FRAME))
             self.assertEqual(request("/api/live-views/../frame", authenticated=True)[0], 404)
