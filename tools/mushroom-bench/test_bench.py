@@ -15,7 +15,7 @@ from bench import import_trials, mac_reattach_requests
 from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
-from worker import admit_workers, collect_mac_trial, launch_trial, wall_timeout_seconds
+from worker import admit_workers, close_trial, collect_mac_trial, launch_trial, wall_timeout_seconds
 
 
 PASS = {
@@ -23,6 +23,49 @@ PASS = {
     'native_markers': ['Native milestone'],
     'log_markers': ['Benchmark native | Native milestone'],
 }
+
+
+class BenchmarkCloseTests(unittest.TestCase):
+    def test_native_close_preserves_the_save_without_treating_it_as_a_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = root / 'expedition-survival.fixture'
+            report.mkdir()
+            status = report / 'status'
+            status.write_text('ready')
+
+            def launcher_exit(*, timeout):
+                self.assertEqual(status.read_text(), 'failed')
+                world = report / 'saved-world'
+                world.mkdir()
+                (world / 'level.dat').write_bytes(b'closed world')
+                return 1
+
+            launcher = Mock()
+            launcher.wait.side_effect = launcher_exit
+            with patch('worker.stop_group') as force:
+                result = close_trial(launcher, root, 'wall-clock-deadline')
+                self.assertEqual(result, 1)
+                force.assert_not_called()
+            self.assertEqual(read_json(report / 'benchmark-stop.json'), {
+                'reason': 'wall-clock-deadline', 'method': 'launcher-exit', 'saved_world': True,
+            })
+            self.assertEqual(classify(report, PASS, result, timed_out=True)[0], 'timeout')
+
+    def test_terminal_status_is_unchanged_and_unresponsive_launcher_is_stopped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = root / 'expedition-survival.fixture'
+            report.mkdir()
+            status = report / 'status'
+            status.write_text('finished')
+            launcher = Mock()
+            launcher.wait.side_effect = subprocess.TimeoutExpired('gradle', 45)
+            with patch('worker.stop_group') as force:
+                self.assertIsNone(close_trial(launcher, root, 'stop-requested'))
+                force.assert_called_once_with(launcher)
+            self.assertEqual(status.read_text(), 'finished')
+            self.assertEqual(read_json(report / 'benchmark-stop.json')['method'], 'forced')
 
 
 class AdmissionTests(unittest.TestCase):
