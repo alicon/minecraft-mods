@@ -17,6 +17,8 @@ import subprocess
 import time
 
 import mac_side_trips
+from windows_ssh import (benchmark_occupancy_script, legacy_reaper_script, powershell_stdin,
+                         session_reaper_script, shared_connection)
 
 QA_HOME = Path.home() / "Library/Application Support/MushroomQA"
 BEAST_DIR = QA_HOME / "dads-beast"
@@ -59,6 +61,10 @@ def benchmark_slots(cfg, host):
     if type(value) is not int or value < 0:
         raise ValueError(f"bench_slots.{host} must be a nonnegative integer")
     return value
+
+
+def windows_available_gib(observation):
+    return observation.get("available_gib", observation.get("free_gib", 0))
 
 
 def load_config():
@@ -135,16 +141,17 @@ def windows_ssh_target():
     return "dads-beast.local"
 
 
-def ssh_base_cmd():
+def ssh_base_cmd(*, shared=True):
     ssh_dir = Path.home() / ".ssh"
-    return [
+    command = [
         "/usr/bin/ssh", "-i", str(ssh_dir / "id_ed25519_dads_beast"),
         "-o", "HostKeyAlias=dads-beast.local", "-o", "IdentitiesOnly=yes",
         "-o", f"UserKnownHostsFile={ssh_dir / 'known_hosts_dads_beast'}",
         "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes",
-        "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=30",
+        "-o", "ConnectTimeout=8",
         windows_ssh_target(),
     ]
+    return shared_connection(command) if shared else command
 
 
 def is_pid_alive(pid):
@@ -473,13 +480,19 @@ $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $qa = Join-Path $env:USERPROFILE 'MushroomQA'
 $now = [DateTime]::UtcNow
+$tcpListeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalAddress -eq '127.0.0.1')
 $listeners = [System.Collections.Generic.HashSet[int]]::new()
-foreach ($p in (Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalAddress -eq '127.0.0.1' | Select-Object -ExpandProperty LocalPort)) {{
-    $null = $listeners.Add([int]$p)
+foreach ($connection in $tcpListeners) {{
+    $null = $listeners.Add([int]$connection.LocalPort)
 }}
 $procPorts = [System.Collections.Generic.HashSet[int]]::new()
 $procStarts = @{{}}
+{session_reaper_script()}
+$sshSessionReaping = Clear-MushroomQAStaleSshSessions $now
+{legacy_reaper_script()}
+$reapedSshLoaders = 0
 foreach ($proc in (Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='cmd.exe' OR Name='java.exe' OR Name='node.exe'" -ErrorAction SilentlyContinue)) {{
+    if (Stop-MushroomQAStaleLoader $proc $now) {{ $reapedSshLoaders += 1; continue }}
     if ($proc.CreationDate) {{ $procStarts[[int]$proc.ProcessId] = $proc.CreationDate.ToUniversalTime() }}
     $cl = [string]$proc.CommandLine
     if ($cl -match 'expedition-[a-fA-F0-9]+-client-(?<p>[0-9]+)' -or $cl -match '-Port\\s+(?<p>[0-9]+)') {{
@@ -507,6 +520,8 @@ foreach ($task in (Get-ScheduledTask -TaskName 'MushroomQA-Pool-*' -ErrorAction 
     }}
 }}
 $liveScheduledPorts = @($scheduledPorts)
+{benchmark_occupancy_script()}
+$benchOccupancy = Get-MushroomBenchOccupancy $tcpListeners {benchmark_slots(cfg, 'windows')}
 
 $retired = @()
 $completedPromotions = @()
@@ -749,11 +764,13 @@ $os = Get-CimInstance Win32_OperatingSystem
 $mem = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory
 $headroomGib = [math]::Round(($mem.CommitLimit - $mem.CommittedBytes) / 1GB, 2)
 $freeGib = [math]::Round($os.FreePhysicalMemory / 1MB, 2)
+$availableGib = if ($null -ne $mem.AvailableMBytes) {{ [math]::Round($mem.AvailableMBytes / 1024, 2) }} else {{ $freeGib }}
 $maxPort = 28500
 foreach ($p in $usedPorts) {{ if ($p -ge $maxPort -and $p -lt 29500) {{ $maxPort = $p + 1 }} }}
 
 [pscustomobject]@{{
     free_gib = $freeGib
+    available_gib = $availableGib
     commit_headroom_gib = $headroomGib
     latest_revision = $rev
     active_count = $active
@@ -765,6 +782,15 @@ foreach ($p in $usedPorts) {{ if ($p -ge $maxPort -and $p -lt 29500) {{ $maxPort
     next_port = $maxPort
     retired = $retired
     live_scheduled_ports = $liveScheduledPorts
+    bench_active_count = $benchOccupancy.bench_active_slots.Count
+    bench_starting_count = $benchOccupancy.bench_starting_slots.Count
+    bench_active_slots = $benchOccupancy.bench_active_slots
+    bench_starting_slots = $benchOccupancy.bench_starting_slots
+    bench_listening_slots = $benchOccupancy.bench_listening_slots
+    reaped_ssh_loaders = $reapedSshLoaders
+    stale_ssh_session_candidates = $sshSessionReaping.Candidates.Count
+    reaped_ssh_sessions = $sshSessionReaping.Sessions
+    reaped_ssh_session_processes = $sshSessionReaping.Processes
     yieldable_campaigns = @($yieldableCampaigns | Sort-Object rank, worker)
     side_quest_yieldable = @($sideQuestYieldable | Sort-Object rank, worker)
     side_quests = @($sideQuests | Sort-Object port)
@@ -1241,9 +1267,7 @@ Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal
 Start-ScheduledTask -TaskName $taskName
 Write-Output "$taskName submitted. Windows log is in $job\\worker.log"
 """
-    bootstrap = ("$line = [Console]::In.ReadLine()\n"
-                 "& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))))")
-    encoded = base64.b64encode(bootstrap.encode("utf-16le")).decode("ascii")
+    encoded, payload = powershell_stdin(registration)
     full_cmd = [*ssh_base_cmd(), "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
 
     # Only submission runs under OpenSSH. Task Scheduler owns the game and launcher.
@@ -1253,7 +1277,7 @@ Write-Output "$taskName submitted. Windows log is in $job\\worker.log"
             stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
         )
     with proc.stdin:
-        proc.stdin.write(base64.b64encode(registration.encode("utf-8")) + b"\n")
+        proc.stdin.write(payload)
     if fleet_snapshot:
         broker_log = LOG_DIR / f"win-{port}-fleet-adviser-{revision}.log"
         with broker_log.open("ab") as out:
@@ -1668,6 +1692,34 @@ if ($progress.revision -and $progress.revision -ne '{plan["revision"]}') {{
         return
 
 
+def drain_windows_side_quest_for_benchmark(workers, side_target):
+    draining = sum(bool(worker.get("draining")) for worker in workers)
+    if len(workers) - draining <= side_target or draining:
+        return
+    candidates = [worker for worker in workers if worker.get("playing") and worker.get("progress")]
+    if not candidates:
+        return
+    # The worker owns its save and report. Request the same graceful stop
+    # used by side quest revision rotation, without stopping its active trial.
+    worker = max(candidates, key=lambda item: item["progress"].get("elapsed_seconds") or 0)
+    port = int(worker["port"])
+    script = rf"""
+$ErrorActionPreference = 'Stop'
+$qa = Join-Path $env:USERPROFILE 'MushroomQA'
+$task = Get-ScheduledTask -TaskName 'MushroomQA-Pool-{port}' -ErrorAction SilentlyContinue
+$job = Join-Path $qa 'pool-jobs\MushroomQA-Pool-{port}'
+if ($task.State -ne 'Running' -or
+    !(Select-String -LiteralPath (Join-Path $job 'worker.ps1') -SimpleMatch 'mode=side-quest' -Quiet)) {{ exit 0 }}
+$marker = Join-Path $job 'stop-side-quests'
+if (!(Test-Path -LiteralPath $marker)) {{
+    [IO.File]::WriteAllText($marker, 'Finish the current disposable quest to release the reserved benchmark slot.')
+}}
+"""
+    with suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(["/usr/bin/python3", str(BEAST_DIR / "windows-qa-ssh.py")], input=script, text=True,
+                       capture_output=True, check=True, timeout=20)
+
+
 def reserve_windows_side_quest_vacancy(plan, ledger, win, excess):
     pending = ledger.setdefault("windows_side_quest_yield", {})
     live_ports = win.get("live_scheduled_ports") or []
@@ -1930,13 +1982,15 @@ def main():
         # 1. Windows worker pool ramp & frontier ratcheting
         win_target = int(cfg.get("windows_target_active", 7))
         win_ratchet_target = int(cfg.get("ratchet_slots", 5))
-        win_target = max(0, win_target - benchmark_slots(cfg, "windows"))
+        win_bench_reserved = benchmark_slots(cfg, "windows")
         win_max_starting = int(cfg.get("windows_max_starting", 2))
         win_max_per_tick = int(cfg.get("windows_max_launches_per_tick", 2))
         win_min_free = float(cfg.get("windows_min_free_gib", 6.5))
+        win_available = windows_available_gib(win)
         win_min_commit = float(cfg.get("windows_min_commit_headroom_gib", 3.2))
 
         side_plan = windows_side_quest_plan(cfg, win_target)
+        win_target = max(0, win_target - win_bench_reserved)
         win_in_flight = win.get("active_count", 0) + win.get("starting_count", 0)
         if side_plan:
             win_in_flight += win.get("pool_held_count", 0)
@@ -1956,14 +2010,24 @@ def main():
         side_warmups = sum(not run["playing"] and bool((run.get("progress") or {}).get("passed"))
                            for run in side_quests)
         win_admission_starting = win.get("starting_count", 0) - side_warmups
-        side_target = side_plan["slots"] if side_plan else 0
+        windows_bench_idle = max(0, win_bench_reserved - win.get("bench_active_count", 0))
+        windows_memory_slots = int(min(win_available - win_min_free,
+                                       win.get("commit_headroom_gib", 0) - win_min_commit) // 2.2)
+        side_target = min(win_target, side_plan["slots"]) if side_plan else 0
+        if windows_bench_idle > windows_memory_slots and windows_bench_idle:
+            # Free one slot at a time and preserve an ordinary lane when
+            # benchmark demand and ordinary Windows work share scarce memory.
+            side_target = min(side_target, max(1 if win_target else 0, side_live - 1))
         main_live = win_in_flight - side_live
         main_target = win_target - side_target
         # Keep a fresh independent expedition when there are multiple campaign slots.
         if main_target > 1:
             win_ratchet_target = min(win_ratchet_target, main_target - 1)
         if side_plan and not dispatch_paused and "inspection_error" not in win:
-            advance_windows_side_quest_rotation(side_plan, side_quests)
+            if win_bench_reserved and side_live > side_target:
+                drain_windows_side_quest_for_benchmark(side_quests, side_target)
+            else:
+                advance_windows_side_quest_rotation(side_plan, side_quests)
             reserve_windows_side_quest_vacancy(side_plan, ledger, win, main_live - main_target)
         if managed and win_in_flight >= win_target:
             reservation = reserve_windows_feeding_slot(managed, ledger, win.get("yieldable_campaigns") or [])
@@ -1973,14 +2037,13 @@ def main():
         if (
             not dispatch_paused
             and win_rev
-            and win["free_gib"] >= win_min_free
+            and win_available >= win_min_free
             and win["commit_headroom_gib"] >= win_min_commit
             and win_admission_starting < win_max_starting
             and win_in_flight < win_target
         ):
             slots = min(win_max_per_tick, win_target - win_in_flight, win_max_starting - win_admission_starting)
-            mem_slots = max(0, int(min(win["free_gib"] - win_min_free,
-                                       win["commit_headroom_gib"] - win_min_commit) // 2.2))
+            mem_slots = max(0, windows_memory_slots - windows_bench_idle)
             slots = min(slots, mem_slots)
             next_port = int(win["next_port"])
             if slots and not (BEAST_DIR / 'paused').exists():
@@ -2179,7 +2242,7 @@ def main():
             "checkpoint_pool_size": len(win_checkpoints) + len(mac_checkpoints),
             "frontier_checkpoint": top_ms,
             "launched": launched,
-            "bench_slots": {"mac": mac_bench_reserved, "windows": benchmark_slots(cfg, "windows")},
+            "bench_slots": {"mac": mac_bench_reserved, "windows": win_bench_reserved},
             "mac_side_trip": ledger.get("mac_side_trip"),
             "last_mac_side_trip": ledger.get("last_mac_side_trip"),
         }

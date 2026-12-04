@@ -195,6 +195,19 @@ using the bucket if the dog leaves camp or takes damage. Reclaim the water
 and clear both approaches before lighting. Recall Mushroom before entering
 the portal. Record this test separately from the staged-frame crossing.
 
+### Java dragon QA
+
+The dragon lane runs Java benchmarks on Mac and Windows. Benchmarks and
+structural experiments claim the reserved slots first. Remaining capacity
+runs fresh Rules campaigns from the explicit production pins, preserving
+their reports for failure discovery. The release gate owns pin changes.
+
+The fast loop records evidence automatically. Sol picks the next structural
+bet or eligible failure category from the knowledge brief and verifies it
+through the gate. The plateau detector starts the convergence review.
+Astra handles fleet and operations triage. Switch, Bedrock and Multiverse
+continue through their own supervisors, capacity and issue owners.
+
 ### Mushroom fresh-world Survival adoption
 
 Build [mc-agent-mcp at 3cf75f3](https://github.com/ArchitektSpeer/mc-agent-mcp/tree/3cf75f33ee93b7e999f16dc320ef09f85c2f0de2)
@@ -264,6 +277,13 @@ bridge configuration after Loom clears its disposable run directory.
 Leave the test windows unminimized. The disposable Java client caps rendering
 at 30 FPS and skips Minecraft's long-idle frame cap so unattended runs can
 advance at normal speed. Check observed game ticks before adding more clients.
+
+For a tick-rate experiment, set `MUSHROOM_EXPEDITION_TICK_RATE` to an integer
+from 1 to 1000 TPS. The default is 20. The integrated server applies the
+setting after the starting save is verified and records `Tick rate | <n>` in
+`playtest.log`. Measure elapsed time for a fixed game-tick window to verify
+the achieved cadence. The client and server synchronize during GameTest, and
+native controls still run through the client.
 
 After a respawn, the controller can take a direct daylight recovery route
 when it can see both the dropped shield and Field Guide near the recorded

@@ -7,6 +7,7 @@ from threading import Thread
 import unittest
 from unittest.mock import Mock, patch
 
+import approvals
 import mcp
 import server
 from control import ControlError, enqueue, process_commands, status
@@ -93,6 +94,7 @@ class ControlTest(unittest.TestCase):
     def test_http_requires_owner_auth_and_same_origin_for_control(self):
         class Access:
             hostname = 'mushroom.example'
+            email = 'owner@mushroom.example'
 
             def allows(self, host, token):
                 return host == self.hostname and token == 'test-owner'
@@ -107,14 +109,16 @@ class ControlTest(unittest.TestCase):
         headers = {'Host': Access.hostname, 'Origin': 'https://' + Access.hostname,
                    'Content-Type': 'application/json', 'X-Multiverse': 'control'}
 
-        def request(method, path, auth=None, **override):
+        def request(method, path, auth=None, *, payload=None, **override):
             with patch.object(server, 'QA_HOME', self.home):
                 connection = HTTPConnection('127.0.0.1', httpd.server_port, timeout=5)
                 try:
                     arguments = dict(headers, **override)
                     if auth:
                         arguments['Cf-Access-Jwt-Assertion'] = auth
-                    body = json.dumps(command('coordinator', 'check')) if method == 'POST' else None
+                    body = None
+                    if method == 'POST':
+                        body = json.dumps(command('coordinator', 'check') if payload is None else payload)
                     connection.request(method, path, body, arguments)
                     response = connection.getresponse()
                     return response.status, json.loads(response.read())
@@ -127,6 +131,24 @@ class ControlTest(unittest.TestCase):
         self.assertEqual(request('POST', endpoint, 'test-owner', **{'X-Multiverse': 'review'})[0], 400)
         self.assertEqual(request('POST', endpoint, 'test-owner')[0], 202)
         self.assertEqual(request('GET', '/api/control', 'test-owner')[1]['commands'][0]['state'], 'queued')
+
+        audit = self.home / 'decisions.sqlite3'
+        connect = server.connect
+        pending = dict(id='owner-boundary-test', agent='QA candidate', action='Raise attempt limit',
+                       scope='one disposable job', boundary='attempt limit', reason='Test the owner gate')
+        with connect(audit) as db:
+            approvals.submit(db, pending)
+        approval = '/api/control/approval'
+        approve = dict(id=pending['id'], state='approved')
+        deny = dict(id=pending['id'], state='denied')
+        with patch.object(server, 'connect', side_effect=lambda: connect(audit)):
+            self.assertEqual(request('POST', approval, 'test-candidate', payload=approve)[0], 403)
+            self.assertEqual(request('POST', approval, 'test-owner', payload=approve,
+                                     Origin='https://other.example')[0], 403)
+            self.assertEqual(request('GET', '/api/approvals', 'test-owner')[1]['items'][0]['state'], 'pending')
+            code, decision = request('POST', approval, 'test-owner', payload=deny)
+            self.assertEqual((code, decision['state'], decision['decided_by']), (200, 'denied', Access.email))
+            self.assertEqual(request('POST', approval, 'test-owner', payload=approve)[0], 409)
         httpd.cloudflare = None
         self.assertEqual(request('GET', '/local-test/api/control')[1]['can_manage'], False)
         self.assertEqual(request('POST', '/local-test' + endpoint)[0], 403)

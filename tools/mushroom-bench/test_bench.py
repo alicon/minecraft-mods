@@ -1,9 +1,21 @@
+import base64
+from datetime import datetime, timedelta, timezone
+import io
+import json
 from pathlib import Path
+import socket
+import subprocess
+import tarfile
 import tempfile
+from threading import Event
 import unittest
+from unittest.mock import Mock, patch
 
-from fixtures import prepare_restore, read_json, sha256, tar_digest, write_json
-from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, wilson95
+from bench import import_trials, mac_reattach_requests
+from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
+from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
+from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
+from worker import admit_workers, collect_mac_trial, launch_trial, wall_timeout_seconds
 
 
 PASS = {
@@ -11,6 +23,101 @@ PASS = {
     'native_markers': ['Native milestone'],
     'log_markers': ['Benchmark native | Native milestone'],
 }
+
+
+class AdmissionTests(unittest.TestCase):
+    def setUp(self):
+        probe = patch('worker.live_windows_bench_sample', return_value=None)
+        self.probe = probe.start()
+        self.addCleanup(probe.stop)
+
+    def test_windows_refills_after_a_stale_fleet_sample(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            older = datetime.now(timezone.utc) - timedelta(seconds=110)
+            write_json(pool / 'pool-state.json', {
+                'at_utc': older.isoformat(), 'bench_slots': {'windows': 4},
+                'windows': {'available_gib': 7, 'commit_headroom_gib': 20,
+                            'bench_active_slots': [0, 1, 2], 'bench_starting_slots': []},
+            })
+            with self.assertRaises(TimeoutError):
+                admit_workers(pool, 4, 0, 'windows')
+            self.probe.return_value = {'available_gib': 11.4, 'commit_headroom_gib': 20,
+                                       'bench_active_slots': [1], 'bench_starting_slots': [],
+                                       'bench_listening_slots': [1]}
+            claims = admit_workers(pool, 4, 0, 'windows')
+            for _, handle in claims:
+                self.addCleanup(handle.close)
+            self.assertEqual([slot for slot, _ in claims], [0, 2])
+
+    def test_windows_blocks_live_ports_and_holds_budget_for_an_unseen_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': {'windows': 4},
+                                                 'windows': {}})
+            self.probe.return_value = {'available_gib': 11.4, 'commit_headroom_gib': 20,
+                                       'bench_active_slots': [1], 'bench_starting_slots': [2],
+                                       'bench_listening_slots': [0, 1]}
+            claims = admit_workers(pool, 4, 0, 'windows')
+            for _, handle in claims:
+                self.addCleanup(handle.close)
+            self.assertEqual([slot for slot, _ in claims], [3])
+
+    def test_windows_uses_available_memory_without_bypassing_commit_reserve(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            sample = {'free_gib': 7, 'available_gib': 11.5, 'commit_headroom_gib': 20}
+
+            def claim_count():
+                write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': {'windows': 4},
+                                                     'windows': sample})
+                claims = admit_workers(pool, 4, 0, 'windows')
+                for _, handle in claims:
+                    handle.close()
+                return len(claims)
+
+            self.assertEqual(claim_count(), 2)
+            sample['commit_headroom_gib'] = 4
+            with self.assertRaises(TimeoutError):
+                claim_count()
+            sample['commit_headroom_gib'] = 20
+            sample.pop('available_gib')
+            with self.assertRaises(TimeoutError):
+                claim_count()
+
+    def test_windows_reserves_remote_tasks_even_without_local_leases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            sample = {'available_gib': 11.5, 'commit_headroom_gib': 20,
+                      'bench_active_count': 2, 'bench_active_slots': [0, 2],
+                      'bench_starting_count': 1, 'bench_starting_slots': [1]}
+            write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': {'windows': 4},
+                                                 'windows': sample})
+            claims = admit_workers(pool, 4, 0, 'windows')
+            self.addCleanup(claims[0][1].close)
+            self.assertEqual([slot for slot, _ in claims], [3])
+
+    def test_windows_accounts_for_work_between_polls_and_remote_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            sample = {'available_gib': 11.5, 'commit_headroom_gib': 20,
+                      'bench_active_count': 1, 'bench_active_slots': [0],
+                      'bench_starting_count': 0, 'bench_starting_slots': []}
+            state = {'at_utc': now(), 'bench_slots': {'windows': 4}, 'windows': sample}
+            write_json(pool / 'pool-state.json', state)
+            claims = admit_workers(pool, 1, 0, 'windows')
+            self.addCleanup(claims[0][1].close)
+            self.assertEqual(claims[0][0], 1)
+            sample['bench_starting_count'] = 1
+            sample['bench_starting_slots'] = [2]
+            write_json(pool / 'pool-state.json', state)
+            with self.assertRaises(TimeoutError):
+                admit_workers(pool, 1, 0, 'windows')
 
 
 class ClassifierTests(unittest.TestCase):
@@ -22,6 +129,16 @@ class ClassifierTests(unittest.TestCase):
     def write(self, **files):
         for name, data in files.items():
             (self.report / name.replace('_', '.')).write_text(data, encoding='utf-8')
+
+    def test_pass_keeps_pass_and_counts_passive_violations(self):
+        event_path = self.report / 'mushroom-violations.jsonl'
+        event_path.write_text('{"id":"M3-follow","detail":"Observed at 43 blocks"}\n', encoding='utf-8')
+        self.write(status='finished', playtest_log='Benchmark native | Native milestone\n')
+        self.assertEqual(classify(self.report, PASS, 0), ('pass', None))
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-mushroom', 'M3-follow: Observed at N blocks'))
+        run = {'outcome': 'pass', 'category': None, 'mushroom_violations': violation_counts(self.report)}
+        self.assertEqual(summarize([run])['mushroom_violations'], 1)
+        self.assertEqual(summarize([run])['mushroom_violations_by_id'], {'M3-follow': 1})
 
     def test_success_requires_native_proof_and_clean_exit(self):
         self.write(status='finished', playtest_log='[time] Verification | The native game test passed.\n')
@@ -40,6 +157,14 @@ class ClassifierTests(unittest.TestCase):
     def test_transport_error_even_after_native_ready(self):
         self.write(status='failed', controller_log='Error: socket hang up, port 28500\n')
         self.assertEqual(classify(self.report, PASS, 1), ('fail-harness', 'Error: socket hang up, port N'))
+
+    def test_native_player_death_takes_precedence_over_bridge_shutdown(self):
+        self.write(status='failed',
+                   playtest_log='[time] Result | Run stopped. fetch failed\n',
+                   controller_log='[cause]: Error: connect ECONNREFUSED 127.0.0.1:60752\n',
+                   game_log='Caused by: java.lang.AssertionError: The Survival player is dead\n')
+        self.assertEqual(classify(self.report, PASS, 1),
+                         ('fail-bot', 'ExpeditionOwnerDeath [Error]: The Survival player died and needs to recover before continuing'))
 
     def test_pre_ready_assertion_is_infrastructure(self):
         self.write(game_log='java.lang.AssertionError: Expected the campaign phase\n')
@@ -93,6 +218,27 @@ class StatisticsTests(unittest.TestCase):
 
 
 class FixtureTests(unittest.TestCase):
+    def test_assisted_freeze_requires_a_matching_native_reopen(self):
+        with tempfile.TemporaryDirectory() as temp, patch('fixtures.K', 1):
+            base = Path(temp)
+            source = base / 'source' / 'restore.json'
+            world = source.parent / 'world'
+            (world / 'region').mkdir(parents=True)
+            (world / 'region' / 'r.0.0.mca').write_bytes(b'closed region')
+            (world / 'level.dat').write_bytes(b'closed world')
+            campaign = {'phase': 'nether', 'stage': 'nether-powder', 'dog': 'seeded companion'}
+            write_json(source, {'seed': 1, 'origin': 'assisted', 'benchmark_start': 'nether-entry',
+                                'campaign': campaign, 'inventory': {'slots': []}})
+            segment = {'id': 'S4-blaze', 'stage': 'nether-powder', 'start': {'kind': 'archive', 'origin': 'assisted'}}
+            reopen = source.with_name('restored-checkpoint.json')
+            write_json(reopen, {'campaign': {**campaign, 'dog': 'different companion'}})
+            with self.assertRaisesRegex(ValueError, 'matching native reopen evidence'):
+                freeze_segment(base / 'fixtures', segment, [source])
+            write_json(reopen, {'campaign': campaign})
+            frozen = freeze_segment(base / 'fixtures', segment, [source])
+            self.assertEqual(read_json(frozen / 'fixtures.json'), ['seed-1'])
+            self.assertEqual(read_json(frozen / 'seed-1' / 'fixture.json')['origin'], 'assisted')
+
     def test_scratch_copy_checked_without_modifying_frozen_fixture(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
@@ -113,3 +259,282 @@ class FixtureTests(unittest.TestCase):
             (world / 'level.dat').write_bytes(b'edited')
             with self.assertRaisesRegex(ValueError, 'digest'):
                 prepare_restore(fixture, report)
+
+class MacWorkerTests(unittest.TestCase):
+    def test_wall_backstop_does_not_assume_request_equals_achieved_cadence(self):
+        for startup_seconds in (600, 720):
+            vanilla = wall_timeout_seconds(96_000, 20, startup_seconds)
+            self.assertEqual(vanilla, startup_seconds + 9600)
+            self.assertEqual(wall_timeout_seconds(96_000, 40, startup_seconds), vanilla)
+            self.assertEqual(wall_timeout_seconds(96_000, 60, startup_seconds), vanilla)
+            self.assertGreater(wall_timeout_seconds(96_000, 10, startup_seconds), vanilla)
+
+    def test_mac_reattach_accepts_only_a_matching_resumed_fixture(self):
+        with tempfile.TemporaryDirectory() as temp:
+            bench = Path(temp)
+            revision = 'a' * 40
+            receipt = bench / 'runs' / revision / 'S0' / 'seed-1' / 'prev-mac-recovery' / 'launch.json'
+            request = {'pid': 42, 'revision': revision, 'seed': 1, 'stage': 'adoption'}
+            write_json(receipt, request)
+            output = {'revision': revision, 'tick_rate': 20}
+            case = ('seed-1', 1, None)
+            prior = [bench / 'results' / revision / 'prev.json']
+            definitions = {'S0': {'stage': 'adoption'}}
+            roster = {'S0': [case]}
+            self.assertEqual(mac_reattach_requests([receipt], bench, output, roster, definitions, {}, prior),
+                             {('S0', 'seed-1'): (receipt.parent.resolve(), request, case)})
+            with self.assertRaisesRegex(ValueError, 'must belong to a resumed attempt'):
+                mac_reattach_requests([receipt], bench, output, roster, definitions, {}, [])
+
+    def test_mac_reattach_scores_original_game_after_the_launcher_finishes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            report = root / 'expedition-survival.test'
+            report.mkdir()
+            revision = 'a' * 40
+            request = {'pid': 42, 'wall_timeout_seconds': 600, 'revision': revision, 'seed': 1, 'stage': 'adoption'}
+            write_json(root / 'launch.json', request)
+            segment = {'pass': PASS, 'start': {'origin': 'natural'}}
+            (report / 'source-build.txt').write_text(f'Revision {revision}\n')
+            (report / 'campaign-launch').write_text('mode=fresh\nstage=adoption\n')
+            (report / 'status').write_text('finished')
+            (report / 'game.log').write_text('Expedition Survival ready: seed=1 world=Survival\nNative milestone\n')
+            (report / 'playtest.log').write_text('Awaiting final launcher verification\n')
+            with patch('worker.mac_launcher_alive', return_value=False):
+                self.assertIsNone(collect_mac_trial(root, request, segment, ('seed-1', 1, None), Event()))
+            (report / 'playtest.log').write_text('[date] Verification | The native game test passed.\n')
+            stop = Mock()
+            stop.is_set.return_value = False
+            with patch('worker.mac_launcher_alive', side_effect=[True, False]):
+                row = collect_mac_trial(root, request, segment, ('seed-1', 1, None), stop)
+            stop.wait.assert_called_once_with(2)
+            self.assertEqual((row['outcome'], row['returncode'], row['report']), ('pass', 0, str(report)))
+
+    def test_an_occupied_previous_bridge_port_does_not_block_the_next_trial(self):
+        with tempfile.TemporaryDirectory() as temp, socket.socket() as previous_bridge:
+            previous_bridge.bind(('127.0.0.1', 0))
+            previous_bridge.listen()
+            previous_port = previous_bridge.getsockname()[1]
+            # Before the fix, this synthetic slot would select the occupied port.
+            slot = previous_port - 28500
+            root = Path(temp)
+            segment = {'pass': PASS, 'stage': 'adoption', 'max_ticks': 10, 'start': {'origin': 'natural'}}
+            with (root / 'lease').open('a') as lease, patch('worker.subprocess.Popen') as spawn:
+                spawn.return_value.pid = 1234
+                spawn.return_value.wait.return_value = 0
+                launch_trial(root, root / 'bridge.jar', 'a' * 40, root, root / 'trial', segment,
+                             ('seed-1', 1, None), slot, lease, 20, Event())
+            viewer, native = spawn.call_args_list
+            self.assertIn('--benchmark-root', viewer.args[0])
+            self.assertNotIn('pass_fds', viewer.kwargs)
+            port = int(native.kwargs['env']['MUSHROOM_EXPEDITION_BRIDGE_PORT'])
+            self.assertGreater(port, 1023)
+            self.assertNotEqual(port, previous_port)
+            self.assertEqual(read_json(root / 'trial' / 'launch.json')['port'], port)
+
+
+class WindowsTransportTests(unittest.TestCase):
+    def test_retries_a_reset_during_key_exchange(self):
+        reset = subprocess.CompletedProcess([], 255, b'', b'kex_exchange_identification: read: Connection reset by peer')
+        success = subprocess.CompletedProcess([], 0, b'receipt\n', b'')
+        with patch('windows_worker.subprocess.run', side_effect=[reset, success]) as run, \
+                patch('windows_worker.time.sleep') as sleep:
+            self.assertEqual(remote('echo receipt'), 'receipt')
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args_list[0].kwargs['input'], run.call_args_list[1].kwargs['input'])
+        sleep.assert_called_once_with(1)
+
+    def test_stops_after_two_handshake_retries(self):
+        reset = subprocess.CompletedProcess([], 255, b'', b'kex_exchange_identification: Connection closed by peer')
+        with patch('windows_worker.subprocess.run', return_value=reset) as run, \
+                patch('windows_worker.time.sleep') as sleep:
+            with self.assertRaisesRegex(OSError, 'Connection closed by peer'):
+                remote('echo receipt')
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
+
+    def test_does_not_repeat_a_command_after_an_ambiguous_disconnect(self):
+        disconnect = subprocess.CompletedProcess([], 255, b'', b'Connection reset by peer')
+        with patch('windows_worker.subprocess.run', return_value=disconnect) as run:
+            with self.assertRaisesRegex(OSError, 'Connection reset by peer'):
+                remote('Start-ScheduledTask -TaskName trial')
+        run.assert_called_once()
+
+    def test_retries_when_the_loader_reports_an_incomplete_payload(self):
+        failures = ((124, b'MushroomQA SSH stdin timed out.\r\n'),
+                    (65, b'MushroomQA SSH stdin ended before the full payload.\r\n'))
+        for code, error in failures:
+            with self.subTest(code=code):
+                incomplete = subprocess.CompletedProcess([], code, b'', error)
+                success = subprocess.CompletedProcess([], 0, b'receipt\n', b'')
+                with patch('windows_worker.subprocess.run', side_effect=[incomplete, success]) as run, \
+                        patch('windows_worker.time.sleep') as sleep:
+                    self.assertEqual(remote('Start-ScheduledTask -TaskName trial'), 'receipt')
+                self.assertEqual(run.call_count, 2)
+                self.assertEqual(run.call_args_list[0].kwargs['input'], run.call_args_list[1].kwargs['input'])
+                sleep.assert_called_once_with(1)
+
+    def test_does_not_retry_a_script_that_exits_with_the_loaders_status(self):
+        command_timeout = subprocess.CompletedProcess([], 124, b'', b'Client command timed out')
+        with patch('windows_worker.subprocess.run', return_value=command_timeout) as run:
+            with self.assertRaisesRegex(OSError, 'Client command timed out'):
+                remote('Start-ScheduledTask -TaskName trial')
+        run.assert_called_once()
+
+    def test_retries_a_disconnected_terminal_report_with_a_fresh_payload(self):
+        status = b'finished\n'
+        received = []
+
+        def transfer(script, timeout, stdout):
+            received.append(script)
+            self.assertEqual(stdout.tell(), 0)
+            if len(received) == 1:
+                stdout.write(b'partial archive')
+                raise OSError('Connection reset by peer')
+            with tarfile.open(fileobj=stdout, mode='w') as archive:
+                member = tarfile.TarInfo('status')
+                member.size = len(status)
+                archive.addfile(member, io.BytesIO(status))
+
+        with tempfile.TemporaryDirectory() as temp, patch('windows_worker.remote', side_effect=transfer):
+            root = Path(temp)
+            fetch_report('a' * 24, root)
+            self.assertEqual((root / 'status').read_bytes(), status)
+        self.assertEqual(len(received), 2)
+        self.assertEqual(received[0], received[1])
+
+
+class AttemptImportTests(unittest.TestCase):
+    def test_reclassifies_terminal_results_and_drops_cancelled_or_unready_trials(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            report = root / 'report'
+            report.mkdir()
+            (report / 'status').write_text('failed', encoding='utf-8')
+            (report / 'controller.log').write_text('AssertionError [ERR_ASSERTION]: stuck at 123\n',
+                                                    encoding='utf-8')
+            identity = {'revision': 'a' * 40, 'tick_rate': 20, 'bridge_sha256': 'jar',
+                        'snapshot_sha256': 'archive', 'suite_sha256': 'suite'}
+            runs = [
+                {'fixture': 'seed-1', 'seed': 1, 'outcome': 'fail-harness', 'returncode': 1,
+                 'category': 'old', 'fixture_sha256': None, 'report': str(report)},
+                {'fixture': 'seed-2', 'seed': 2, 'outcome': 'fail-harness', 'returncode': None},
+                {'fixture': 'seed-3', 'seed': 3, 'outcome': 'fail-harness', 'returncode': 1, 'host': 'windows'},
+            ]
+            input_path = root / 'prior.json'
+            write_json(input_path, {**identity, 'segments': {'S0': {'runs': runs}}})
+            roster = {'S0': [(f'seed-{seed}', seed, None) for seed in range(1, 4)]}
+            results = import_trials([input_path], identity, roster, {'S0': {'pass': PASS}})
+            self.assertEqual(list(results), [('S0', 'seed-1')])
+            self.assertEqual(results['S0', 'seed-1']['outcome'], 'fail-bot')
+            self.assertEqual(results['S0', 'seed-1']['category'], 'AssertionError [ERR_ASSERTION]: stuck at N')
+            self.assertTrue(results['S0', 'seed-1']['reclassified'])
+
+    def test_resume_preserves_wall_deadlines_separately_from_native_stage_deadlines(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            revision = 'a' * 40
+            identity = {'revision': revision, 'tick_rate': 20, 'bridge_sha256': 'jar',
+                        'snapshot_sha256': 'archive', 'suite_sha256': 'suite'}
+            definitions = {'S0': {'stage': 'adoption', 'pass': PASS}}
+            wall = 'Benchmark exceeded its wall-clock deadline'
+            native = 'The Survival controller did not finish the selected stage within its window'
+            prior_results = [
+                {'outcome': 'timeout', 'category': wall},
+                {'outcome': 'timeout', 'category': wall, 'timed_out': True},
+                {'outcome': 'timeout', 'category': native},
+            ]
+            runs = []
+            roster = {'S0': []}
+            for seed, prior in enumerate(prior_results, 1):
+                fixture = f'seed-{seed}'
+                report = root / fixture
+                report.mkdir()
+                (report / 'status').write_text('ready')
+                if prior['category'] == native:
+                    (report / 'game.log').write_text(native)
+                receipt = root / f'{fixture}-ready.json'
+                write_json(receipt, {'status': 'ready', 'revision': revision, 'seed': str(seed),
+                                     'fixture': fixture, 'stage': 'adoption', 'fixture_sha256': None})
+                runs.append({**prior, 'fixture': fixture, 'seed': seed, 'host': 'windows',
+                             'fixture_sha256': None, 'returncode': 1, 'report': str(report),
+                             'ready_receipt': str(receipt)})
+                roster['S0'].append((fixture, seed, None))
+            attempt = root / 'prior.json'
+            write_json(attempt, {**identity, 'segments': {'S0': {'runs': runs}}})
+            recovered = list(import_trials([attempt], identity, roster, definitions).values())
+            self.assertEqual([(row['outcome'], row['category']) for row in recovered],
+                             [('timeout', wall), ('timeout', wall), ('timeout', native)])
+            self.assertEqual([row['timed_out'] for row in recovered], [True, True, False])
+
+    def test_windows_attempt_requires_the_expected_native_readiness_receipt(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            receipt_path = root / 'ready.json'
+            attempt = root / 'prior.json'
+            revision = 'a' * 40
+            identity = {'revision': revision, 'tick_rate': 20, 'bridge_sha256': 'jar',
+                        'snapshot_sha256': 'archive', 'suite_sha256': 'suite'}
+            receipt = {'status': 'ready', 'revision': revision, 'seed': '2',
+                       'fixture': 'seed-1', 'stage': 'adoption', 'fixture_sha256': None}
+            write_json(receipt_path, receipt)
+            write_json(attempt, {**identity, 'segments': {'S0': {'runs': [{
+                'host': 'windows', 'fixture': 'seed-1', 'seed': 1, 'outcome': 'fail-bot',
+                'returncode': 1, 'fixture_sha256': None, 'report': str(root),
+                'ready_receipt': str(receipt_path),
+            }]}}})
+            roster = {'S0': [('seed-1', 1, None)]}
+            definitions = {'S0': {'stage': 'adoption', 'pass': PASS}}
+            with self.assertRaisesRegex(ValueError, 'Invalid Windows readiness receipt'):
+                import_trials([attempt], identity, roster, definitions)
+            write_json(receipt_path, {**receipt, 'seed': '1'})
+            results = import_trials([attempt], identity, roster, definitions)
+            self.assertEqual(results['S0', 'seed-1']['host'], 'windows')
+
+    def test_windows_completion_waits_for_receipt_after_task_goes_inactive(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            request = {'windows_job': 'b' * 24, 'slot': 0, 'wall_timeout_seconds': 240,
+                       'revision': 'a' * 40, 'seed': '1', 'fixture': 'seed-1', 'stage': 'adoption',
+                       'dog': None, 'fixture_sha256': None}
+            ready = json.dumps({**request, 'status': 'ready'})
+            exit_receipt = json.dumps({'returncode': 1, 'timed_out': False, 'ready': True})
+            segment = {'id': 'S0', 'start': {'origin': 'natural'}, 'pass': PASS}
+            stop = Mock()
+            stop.is_set.return_value = False
+
+            def fetch_report(job_id, path):
+                report = path / 'reports' / 'expedition-survival.local'
+                report.mkdir(parents=True)
+                (report / 'status').write_text('failed')
+                (report / 'controller.log').write_text('Error: Could not complete adoption\n')
+
+            with patch('windows_worker.inspect', side_effect=[
+                    {'ready': ready, 'result': None, 'task': 'Ready'},
+                    {'ready': ready, 'result': exit_receipt, 'task': 'Ready'},
+                ]) as inspect, patch('windows_worker.time.monotonic', side_effect=[0, 0, 60, 60, 64]), \
+                    patch('windows_worker.fetch_report', side_effect=fetch_report):
+                result = collect_windows_trial(root, segment, ('seed-1', 1, None), request, stop)
+            self.assertEqual(inspect.call_count, 2)
+            self.assertEqual(result['outcome'], 'fail-bot')
+            self.assertEqual(result['category'], 'Error: Could not complete adoption')
+
+    def test_receipt_transport_accepts_raw_json_and_rejects_serialization_metadata(self):
+        self.assertEqual(read_native_receipt('{"status":"ready"}'), {'status': 'ready'})
+        with self.assertRaisesRegex(ValueError, 'invalid receipt'):
+            read_native_receipt({'value': '{"status":"ready"}', 'PSPath': 'unexpected'})
+
+    def test_windows_live_frame_requires_a_current_request_and_complete_png(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            request = root / 'windows-live-view-request'
+            label = '99-live-multiverse-' + 'a' * 16
+            request.write_text(label)
+            self.assertEqual(pending_frame(root, None), label)
+            self.assertIsNone(pending_frame(root, label))
+            self.assertFalse(publish_frame(root, 'invalid base64'))
+            self.assertFalse(publish_frame(root, base64.b64encode(b'\x89PNG\r\n\x1a\n').decode()))
+            frame = base64.b64decode(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAowAAAAASUVORK5CYII=')
+            self.assertTrue(publish_frame(root, base64.b64encode(frame).decode()))
+            self.assertEqual((root / 'windows-live-frame.png').read_bytes(), frame)

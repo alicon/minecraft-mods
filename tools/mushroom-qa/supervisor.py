@@ -105,7 +105,8 @@ def java_status(host, sample, config, age):
             return dict(lane, state='capacity_limited',
                         reason=f'Waiting for {reserve + required:g} GiB available on the Mac ({available:g} GiB now)'), False
     else:
-        headroom = min(sample.get('free_gib', 0) - float(config.get('windows_min_free_gib', 6.5)),
+        available = sample.get('available_gib', sample.get('free_gib', 0))
+        headroom = min(available - float(config.get('windows_min_free_gib', 6.5)),
                        sample.get('commit_headroom_gib', 0) - float(config.get('windows_min_commit_headroom_gib', 3.2)))
         required = 2.2
     if headroom < required:

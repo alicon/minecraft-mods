@@ -3,20 +3,32 @@
 Run on the Mac that hosts the Java pool. Set `bench_slots.mac` in the installed
 pool config and wait for the supervisor to report the reservation in
 `pool-state.json`. The benchmark takes its own slot lock under the same
-pool lock. Windows can supply checkpoints and has a capacity setting.
-The Java launcher for benchmark trials currently runs on Mac.
+pool lock. Configure Windows reservations under the same lock. The
+Mac dispatches disposable Windows clients through the existing QA SSH
+account and scheduled-task runner. Each Windows result must identify
+the acknowledged fixture, source revision and companion before it can
+be included in a mixed-host baseline.
 
 ```sh
-python3 tools/mushroom-bench/bench.py run --revision GIT_SHA --baseline
+python3 tools/mushroom-bench/bench.py run --revision GIT_SHA --baseline --host mixed
 python3 tools/mushroom-bench/bench.py run --revision GIT_SHA --segments S6-end-entry
 python3 tools/mushroom-bench/bench.py report baseline-GIT_SHA /path/to/repeat.json
 python3 -m unittest discover -s tools/mushroom-bench
 ```
 
-Use `--k` for a trial subset. The runner uses the same seed order, Rules
-controller and bridge on both sides of a comparison. It launches from a
-verified source archive of the requested commit. A nondefault tick rate
-requires support in that revision's Java client test.
+Use `--k` for a trial subset and `--host windows` to qualify a Windows worker
+independently. The runner uses the same seed order, Rules controller and
+bridge on both sides of a comparison. It launches from a verified source
+archive of the requested commit. A nondefault tick rate requires support in
+that revision's Java client test.
+
+To continue an interrupted baseline, pass its attempt JSON via `--resume`
+with the same revision, suite and bridge. The runner reclassifies the settled
+reports from their saved logs. Pass a Windows `launch.json` via `--reattach`
+if that scheduled task still owns its trial. Pass a Mac `launch.json` from
+the resumed attempt via `--reattach-mac` to wait for the original launcher’s
+terminal marker. The benchmark retries the fixture if the report lacks a
+verified result. Mixed runs keep End entry on Mac for the matched repeat.
 
 Results are in `~/Library/Application Support/MushroomQA/bench/results`.
 Each attempt keeps its own JSON under the revision directory and writes
@@ -26,6 +38,25 @@ proof from `game.log` is recorded in `playtest.log` after a clean client
 exit. The report distinguishes client failures, timeouts, bot failures
 and verified Mushroom violations. Unavailable or invalid segments leave
 the full-chain estimate blank.
+
+## Keep reserved slots filled
+
+While traditional Java dispatch is paused, run `standing.py` with a roster
+and a durable state directory. The roster has `mac` and `windows` lists. Each
+entry has `label`, `revision` (the full commit SHA), `tick_rate` and `segments`.
+The dispatcher interleaves the fixed seeds across entries and starts the next
+trial as soon as the host can admit it. The existing pool locks, memory
+reserves and Windows scheduled-task checks still apply.
+
+```sh
+python3 tools/mushroom-bench/standing.py --plan /path/to/plan.json --state-dir /path/to/state
+```
+
+Each trial writes a separate result and leaves the canonical baseline alone.
+Use the same plan and state directory to collect outstanding native trials
+after a restart. To drain the backlog, create `stop-standing` in the state
+directory. Remove it before resuming. Use a new state directory for a changed
+roster.
 
 ## Freeze archived starts
 
@@ -42,11 +73,46 @@ manifest paths to the source report and the report that proves the natural
 origin. Each trial rechecks the fixture digest and redirects the manifest
 to its own copy under the report root.
 
+Generate the assisted Nether-entry and post-blaze starts in a disposable Java
+client. Provide ten distinct world seeds in a comma-separated `SEED_LIST`
+and an absolute scratch output directory in `FIXTURE_OUTPUT`.
+
+```sh
+MUSHROOM_BENCH_FIXTURE_SEEDS="$SEED_LIST" MUSHROOM_BENCH_FIXTURE_OUTPUT="$FIXTURE_OUTPUT" \
+  ./gradlew :mushroom-the-yorkie:runClientGameTest -Ptarget_minecraft_version=1.21.11 \
+  -Pclient_game_tests -Pyorkie_benchmark_fixtures
+```
+
+Each seed produces an S4 and S5 source with a closed world and a native-reopen
+receipt. Pass the ten `restore.json` files for one segment to `bench.py freeze`
+in seed order. Both segments record `origin: assisted`.
+
 The End-entry, crystal and dragon stages construct staged Survival worlds
 from the pinned seed in native GameTest. Their results are assisted
 segment evidence. S7 measures all ten generated crystals. S8 starts the
 original full-health vanilla dragon after staged crystal removal and
 requires both Survival combat and the same living Mushroom at shelter.
+
+## Passive Mushroom checks
+
+The Java Survival client records violations in `mushroom-violations.jsonl`
+and saves a world copy for the first occurrence of each invariant. A passing
+trial retains its pass and reports the violation count separately. A failed
+trial with an invariant observation is scored as `fail-mushroom`.
+
+```sh
+./gradlew :mushroom-the-yorkie:runClientGameTest -Pclient_game_tests -Pyorkie_expedition_invariants
+```
+
+This disposable fixture injects each of the seven violations and verifies
+that the server keeps ticking after all seven. To preview issue filing from
+an observed gameplay report, pass its fixture and full revision SHA.
+
+```sh
+python3 tools/mushroom-bench/file_violations.py REPORT --fixture FIXTURE --revision FULL_SHA
+```
+
+Use `--apply` with `GH_TOKEN` or `GITHUB_TOKEN` to file the grouped evidence.
 
 ## Backfill failure history
 

@@ -14,7 +14,6 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
-import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.client.gui.screens.WinScreen;
 import net.minecraft.server.level.ServerPlayer;
@@ -48,15 +47,11 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			throw new AssertionError("Set MUSHROOM_EXPEDITION_STATUS to a new absolute run status path");
 		}
 		Path status = Path.of(statusPath);
-		int framerate = Integer.parseInt(System.getenv().getOrDefault("MUSHROOM_EXPEDITION_CLIENT_FPS", "30"));
-		context.runOnClient(client -> {
-			// The test's integrated server tick follows the client frame loop.
-			client.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
-			client.options.framerateLimit().set(framerate);
-		});
+		ExpeditionClientLifecycle.configureClient(context, status.getParent());
 		boolean live = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE"));
 		boolean recoverOwner = live || "1".equals(System.getenv("MUSHROOM_EXPEDITION_RECOVER_OWNER"));
 		boolean checkpoints = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CHECKPOINTS"));
+		boolean liveView = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE_VIEW"));
 		var campaignCheckpoints = checkpoints ? new ExpeditionCampaignCheckpoint() : null;
 		var campRecall = new ExpeditionCampRecall(status.getParent());
 		String seed = System.getenv("MUSHROOM_EXPEDITION_SEED");
@@ -71,6 +66,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		boolean reunion = "reunion".equals(stage);
 		boolean visitsNether = "nether".equals(stage) || powderTrip || strongholdTrip || full;
 		var recovery = ExpeditionSaveRecovery.fromManifest(status, stage);
+		boolean assistedPostBlaze = recovery != null && recovery.benchmarkStart() == ExpeditionBenchmarkStart.POST_BLAZE;
 		boolean adaptiveTrip = "1".equals(System.getenv("MUSHROOM_EXPEDITION_SIDE_TRIP"));
 		int standardWindow = switch (stage) {
 			case "adoption" -> ADOPTION_WINDOW_TICKS;
@@ -158,6 +154,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				});
 			}
 			var server = world.getServer();
+			MushroomInvariantMonitor.install(server, ownerId, originalDog::get, status.getParent());
 			server.runOnServer(minecraft -> {
 				var owner = minecraft.getPlayerList().getPlayer(ownerId);
 				if (owner == null || owner.isCreative() || owner.isSpectator() || (recovery == null && !owner.getInventory().isEmpty())
@@ -184,6 +181,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 							recovery.campaign() != null ? recovery.campaign().get("phase").getAsString()
 								: recovery.provision() == null ? "iron" : "provision", recovery.dog(), ownerId);
 				}
+				ExpeditionTickRate.apply(server, status);
 				if ("defense".equals(stage)) {
 					ExpeditionCompanionClientScenario.run(context, server, ownerId, status);
 					return;
@@ -268,6 +266,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 					ExpeditionSideTripStart.nearVillage(context, server, ownerId, status);
 					world.getClientWorld().waitForChunksRender();
 				}
+				if (liveView) Files.writeString(status.resolveSibling("live-view-enabled"), "1");
 				Files.writeString(status, "ready", StandardOpenOption.CREATE_NEW);
 				boolean passed = false;
 				boolean verifiedEndVictory = false;
@@ -392,7 +391,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 								|| !owner.getInventory().contains(stack -> stack.is(Items.SHIELD)))) {
 							throw new AssertionError("The player did not finish with the earned iron pickaxe, bucket and shield");
 						}
-						if (visitsNether && (!togetherInNether.get() || !owner.level().dimension().equals(Level.OVERWORLD)
+						if (visitsNether && ((!togetherInNether.get() && !assistedPostBlaze) || !owner.level().dimension().equals(Level.OVERWORLD)
 								|| !equipped(dogs.getFirst()))) {
 							throw new AssertionError("Expected the same equipped dog through the Nether round trip");
 						}
@@ -404,7 +403,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 								|| owner.getInventory().countItem(Items.BLAZE_POWDER) < PORTAL_POWDER)) {
 							throw new AssertionError("Expected the fresh expedition to earn and craft its stronghold powder supply");
 						}
-						if (strongholdTrip) ExpeditionSurvivalVictory.verifyStrongholdArrival(owner, dogs.getFirst());
+						if (strongholdTrip) ExpeditionSurvivalVictory.verifyStrongholdArrival(owner, dogs.getFirst(), assistedPostBlaze);
 						return dogs.getFirst().getUUID().toString();
 					});
 					if (fallen != null && !fallen.equals(originalDog.get())) {
@@ -420,11 +419,15 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						passed = true;
 						break;
 					}
-					if ("ready".equals(result)) campRecall.observe(server, ownerId, originalDog.get());
-					if (campaignCheckpoints != null && "ready".equals(result)) {
-						ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
-						campaignCheckpoints.service(server, ownerId, originalDog.get(), save.getSaveDirectory(),
-								status.getParent(), stage);
+					if ("ready".equals(result)) {
+						campRecall.observe(server, ownerId, originalDog.get());
+						if (liveView || campaignCheckpoints != null) {
+							ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
+						}
+						if (campaignCheckpoints != null) {
+							campaignCheckpoints.service(server, ownerId, originalDog.get(), save.getSaveDirectory(),
+									status.getParent(), stage);
+						}
 					}
 					context.waitTicks(10);
 				}
@@ -467,7 +470,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 								|| owner.getInventory().countItem(Items.BLAZE_POWDER) < PORTAL_POWDER)) {
 							throw new AssertionError("The earned powder and its owner did not reload back home");
 						}
-						if (strongholdTrip) ExpeditionSurvivalVictory.verifyStrongholdArrival(owner, dogs.getFirst());
+						if (strongholdTrip) ExpeditionSurvivalVictory.verifyStrongholdArrival(owner, dogs.getFirst(), assistedPostBlaze);
 					});
 					System.out.printf("Expedition Survival %s reopened: dog=%s owner=%s%n", stage, originalDog.get(), ownerId);
 					context.takeScreenshot("expedition-survival-" + stage + "-reopened");

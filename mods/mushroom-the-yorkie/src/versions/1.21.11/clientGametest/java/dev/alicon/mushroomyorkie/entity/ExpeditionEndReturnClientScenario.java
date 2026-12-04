@@ -38,6 +38,7 @@ final class ExpeditionEndReturnClientScenario {
 					&& !client.level.getEntities(client.player, client.player.getBoundingBox().inflate(128),
 							entity -> entity instanceof EnderDragon).isEmpty(), 300);
 			var server = world.getServer();
+			MushroomInvariantMonitor.install(server, ownerId, () -> dogId, status.getParent());
 			var start = server.computeOnServer(minecraft -> {
 				var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
 				var end = Objects.requireNonNull(minecraft.getLevel(Level.END));
@@ -68,6 +69,7 @@ final class ExpeditionEndReturnClientScenario {
 			initial.add("camp", coordinates(start.mat()));
 			initial.add("shelter", coordinates(start.shelter()));
 			Files.writeString(status.resolveSibling("archived-end-start.json"), initial.toString());
+			ExpeditionTickRate.apply(server, status);
 			Path handoffState = status.resolveSibling("live-handoff-safety");
 			if (live) Files.writeString(handoffState, "running");
 			Files.writeString(status, "ready");
