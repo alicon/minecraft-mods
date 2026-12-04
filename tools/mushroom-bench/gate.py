@@ -134,7 +134,9 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', cat
     else:
         verdict, reason = 'PASS', 'Declared improvement measured'
     return {'verdict': verdict, 'reason': reason, 'segments': rows, 'invalid_segments': invalid,
-            'regressions': regressions, 'claims': measured, 'category_counts': category_counts, 'unmet_claims': missed}
+            'regressions': regressions, 'claims': measured, 'category_counts': category_counts,
+            'category_trial_totals': dict(zip(('base', 'candidate'), totals)),
+            'suite_sha256': base['suite_sha256'], 'bridge_sha256': base['bridge_sha256'], 'unmet_claims': missed}
 
 
 def gate_table(decision):
