@@ -1,5 +1,6 @@
 from argparse import Namespace
 import base64
+from datetime import datetime, timedelta, timezone
 import io
 import json
 from pathlib import Path
@@ -15,7 +16,7 @@ from bench import import_trials, mac_reattach_requests, run as run_benchmark
 from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
-from worker import admit_workers, collect_mac_trial, launch_trial, wall_timeout_seconds
+from worker import admit_workers, close_trial, collect_mac_trial, launch_trial, wall_timeout_seconds
 
 
 PASS = {
@@ -23,6 +24,49 @@ PASS = {
     'native_markers': ['Native milestone'],
     'log_markers': ['Benchmark native | Native milestone'],
 }
+
+
+class BenchmarkCloseTests(unittest.TestCase):
+    def test_native_close_preserves_the_save_without_treating_it_as_a_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = root / 'expedition-survival.fixture'
+            report.mkdir()
+            status = report / 'status'
+            status.write_text('ready')
+
+            def launcher_exit(*, timeout):
+                self.assertEqual(status.read_text(), 'failed')
+                world = report / 'saved-world'
+                world.mkdir()
+                (world / 'level.dat').write_bytes(b'closed world')
+                return 1
+
+            launcher = Mock()
+            launcher.wait.side_effect = launcher_exit
+            with patch('worker.stop_group') as force:
+                result = close_trial(launcher, root, 'wall-clock-deadline')
+                self.assertEqual(result, 1)
+                force.assert_not_called()
+            self.assertEqual(read_json(report / 'benchmark-stop.json'), {
+                'reason': 'wall-clock-deadline', 'method': 'launcher-exit', 'saved_world': True,
+            })
+            self.assertEqual(classify(report, PASS, result, timed_out=True)[0], 'timeout')
+
+    def test_terminal_status_is_unchanged_and_unresponsive_launcher_is_stopped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = root / 'expedition-survival.fixture'
+            report.mkdir()
+            status = report / 'status'
+            status.write_text('finished')
+            launcher = Mock()
+            launcher.wait.side_effect = subprocess.TimeoutExpired('gradle', 45)
+            with patch('worker.stop_group') as force:
+                self.assertIsNone(close_trial(launcher, root, 'stop-requested'))
+                force.assert_called_once_with(launcher)
+            self.assertEqual(status.read_text(), 'finished')
+            self.assertEqual(read_json(report / 'benchmark-stop.json')['method'], 'forced')
 
 
 class AdmissionTests(unittest.TestCase):
@@ -64,6 +108,90 @@ class AdmissionTests(unittest.TestCase):
                     patch('bench.launch_windows_trial', side_effect=launch):
                 result = run_benchmark(args, qa, definitions)
             self.assertEqual(result['segments']['S4']['pass'], 1)
+
+    def setUp(self):
+        probe = patch('worker.live_windows_bench_sample', return_value=None)
+        self.probe = probe.start()
+        self.addCleanup(probe.stop)
+
+    def test_windows_refills_after_a_stale_fleet_sample(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            older = datetime.now(timezone.utc) - timedelta(seconds=110)
+            write_json(pool / 'pool-state.json', {
+                'at_utc': older.isoformat(), 'bench_slots': {'windows': 4},
+                'windows': {'available_gib': 7, 'commit_headroom_gib': 20,
+                            'bench_active_slots': [0, 1, 2], 'bench_starting_slots': []},
+            })
+            with self.assertRaises(TimeoutError):
+                admit_workers(pool, 4, 0, 'windows')
+            self.probe.return_value = {'available_gib': 11.4, 'commit_headroom_gib': 20,
+                                       'bench_active_slots': [1], 'bench_starting_slots': [],
+                                       'bench_listening_slots': [1]}
+            claims = admit_workers(pool, 4, 0, 'windows')
+            for _, handle in claims:
+                self.addCleanup(handle.close)
+            self.assertEqual([slot for slot, _ in claims], [0, 2])
+
+    def test_windows_cohort_checks_memory_again_before_replacing_a_trial(self):
+        with tempfile.TemporaryDirectory() as directory:
+            qa = Path(directory)
+            pool = qa / 'dads-beast'
+            runtime = qa / 'mac-runtime'
+            runtime.mkdir()
+            (runtime / 'mc-agent-mcp-test.jar').write_bytes(b'bridge')
+            slots = {'windows': 1}
+            write_json(pool / 'pool-config.json', {'bench_slots': slots})
+            write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': slots, 'windows': {}})
+            sample = {'available_gib': 9, 'commit_headroom_gib': 20, 'bench_active_slots': [],
+                      'bench_starting_slots': [], 'bench_listening_slots': []}
+            self.probe.return_value = sample
+            revision = 'a' * 40
+            args = Namespace(revision=revision, segments=None, k=2, tick_rate=20, baseline=False,
+                             host='windows', slot_wait=10, resume=[], reattach=[], reattach_mac=[])
+            definitions = {'S0': {'id': 'S0', 'start': {}, 'max_ticks': 200}}
+            roster = [('seed-1', 1, None), ('seed-2', 2, None)]
+            events = []
+
+            def admit(*arguments):
+                if sample['available_gib'] == 7:
+                    with self.assertRaises(TimeoutError):
+                        admit_workers(*arguments)
+                    events.append('launch deferred for memory')
+                    sample['available_gib'] = 9
+                    raise TimeoutError('Waiting for sufficient Windows memory')
+                return admit_workers(*arguments)
+
+            def launch(_archive, _digest, _jar, _bridge, _revision, root, _segment, case, _slot, _rate, _stop):
+                events.append(case[0])
+                if case[0] == 'seed-1':
+                    sample['available_gib'] = 7
+                return {'fixture': case[0], 'outcome': 'pass', 'category': None, 'report': str(root)}
+
+            with patch('bench.git', return_value=revision), \
+                    patch('bench.snapshot', return_value=(qa / 'archive.zip', 'digest')), \
+                    patch('bench.cases', return_value=roster), \
+                    patch('bench.admit_workers', side_effect=admit), \
+                    patch('bench.launch_windows_trial', side_effect=launch):
+                run_benchmark(args, qa, definitions)
+            self.assertEqual(events, ['seed-1', 'launch deferred for memory', 'seed-2'])
+            result = read_json(qa / 'bench' / 'results' / f'{revision}.json')
+            self.assertEqual(result['segments']['S0']['pass'], 2)
+
+    def test_windows_blocks_live_ports_and_holds_budget_for_an_unseen_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = Path(directory)
+            write_json(pool / 'pool-config.json', {'bench_slots': {'windows': 4}})
+            write_json(pool / 'pool-state.json', {'at_utc': now(), 'bench_slots': {'windows': 4},
+                                                 'windows': {}})
+            self.probe.return_value = {'available_gib': 11.4, 'commit_headroom_gib': 20,
+                                       'bench_active_slots': [1], 'bench_starting_slots': [2],
+                                       'bench_listening_slots': [0, 1]}
+            claims = admit_workers(pool, 4, 0, 'windows')
+            for _, handle in claims:
+                self.addCleanup(handle.close)
+            self.assertEqual([slot for slot, _ in claims], [3])
 
     def test_windows_uses_available_memory_without_bypassing_commit_reserve(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -186,6 +186,15 @@ if [ -d "$expedition_screens" ]; then
   find "$expedition_screens" -type f -name '*expedition-survival-*' -newer "$expedition_report/start" \
     -exec cp {} "$expedition_report/screenshots" \;
 fi
+expedition_native_status=
+if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
+  expedition_native_status=$(cat "$MUSHROOM_EXPEDITION_STATUS")
+fi
+expedition_controller_failed=0
+if [ "$expedition_controller" -ne 0 ] && [ "${MUSHROOM_EXPEDITION_LIVE:-0}" != 1 ] \
+  && [ "$(cat "$expedition_owner_file")" = "$expedition_owner" ]; then
+  expedition_controller_failed=1
+fi
 if [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ]; then
   if [ ! -f "$expedition_report/assisted-save-closed" ] || [ ! -f "$expedition_report/saved-world/level.dat" ]; then
     echo "The native client did not confirm a closed assisted save. See $expedition_report." >&2
@@ -193,9 +202,11 @@ if [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ]; then
   fi
   printf '[%s] Archive | Preserved the closed Survival save in saved-world.\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$expedition_report/playtest.log"
-elif [ "$expedition_result" -ne 0 ]; then
+elif [ "$expedition_result" -ne 0 ] || [ "$expedition_controller_failed" = 1 ] \
+  || [ "$expedition_native_status" != finished ]; then
   expedition_save='mods/mushroom-the-yorkie/build/run/clientGameTest/saves/Codex Expedition Survival'
-  if [ -f "$expedition_save/level.dat" ]; then
+  if [ -f "$expedition_save/level.dat" ] &&
+    [ -n "$(find "$expedition_save/level.dat" -newer "$expedition_report/start" -print)" ]; then
     if cp -R "$expedition_save" "$expedition_report/saved-world-copy" &&
         cmp -s "$expedition_save/level.dat" "$expedition_report/saved-world-copy/level.dat" &&
         mv "$expedition_report/saved-world-copy" "$expedition_report/saved-world"; then
@@ -206,16 +217,18 @@ elif [ "$expedition_result" -ne 0 ]; then
         "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$expedition_report/playtest.log"
     fi
   fi
-  printf '[%s] Verification | The native game test exited with code %s. See game.log.\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$expedition_result" >> "$expedition_report/playtest.log"
+fi
+if [ "$expedition_result" -ne 0 ]; then
+  if [ "$MUSHROOM_EXPEDITION_STAGE" != assisted ]; then
+    printf '[%s] Verification | The native game test exited with code %s. See game.log.\n' \
+      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$expedition_result" >> "$expedition_report/playtest.log"
+  fi
   exit "$expedition_result"
 fi
-if [ "$expedition_result" -ne 0 ]; then exit "$expedition_result"; fi
-if [ "$expedition_controller" -ne 0 ] && [ "${MUSHROOM_EXPEDITION_LIVE:-0}" != 1 ] \
-  && [ "$(cat "$expedition_owner_file")" = "$expedition_owner" ]; then
+if [ "$expedition_controller_failed" = 1 ]; then
   exit "$expedition_controller"
 fi
-if [ ! -f "$MUSHROOM_EXPEDITION_STATUS" ] || [ "$(cat "$MUSHROOM_EXPEDITION_STATUS")" != finished ]; then
+if [ "$expedition_native_status" != finished ]; then
   echo "The client exited before finishing the expedition. See $expedition_report/game.log" >&2
   exit 1
 fi

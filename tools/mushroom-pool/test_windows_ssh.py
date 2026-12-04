@@ -1,4 +1,7 @@
 import base64
+from pathlib import Path
+import shutil
+import subprocess
 import unittest
 
 from windows_ssh import LEGACY_LOADERS, legacy_reaper_script, powershell_stdin, shared_connection
@@ -38,3 +41,9 @@ class WindowsSshTests(unittest.TestCase):
         self.assertIn('$current.CreationDate -ne $item.CreationDate', source)
         fresh, _ = powershell_stdin("Write-Output 'not legacy'")
         self.assertNotIn(fresh, source)
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'PowerShell is needed for the process-tree check')
+    def test_session_reaper_preserves_protected_process_trees(self):
+        fixture = Path(__file__).with_name('test_windows_sshd_reaper.ps1')
+        subprocess.run(['pwsh', '-NoProfile', '-NonInteractive', '-File', str(fixture)],
+                       check=True, timeout=30)

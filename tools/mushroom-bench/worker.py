@@ -20,8 +20,11 @@ from results import LAUNCH_PASS, classify, read_log, record_native_proof, violat
 
 REPO = Path(__file__).resolve().parents[2]
 DEBUG_VIEW = Path('tools/playtest-harness/src/expedition-debug-view.mjs')
+CLOSE_GRACE_SECONDS = 45
+ACTIVE_NATIVE_STATES = {'ready', 'resuming', 'held', 'victory'}
 sys.path.insert(0, str(REPO / 'tools/mushroom-pool'))
 from pool_supervisor import benchmark_slots, mac_available_memory_gib, ssh_base_cmd, windows_available_gib  # noqa: E402
+from windows_admission import SAMPLE_TTL_SECONDS, live_windows_bench_sample  # noqa: E402
 
 
 @contextmanager
@@ -77,6 +80,12 @@ def yield_to_gate(pool, host):
 def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_to_gate=False):
     deadline = time.monotonic() + timeout
     while True:
+        live_windows = None
+        sampled_slots = 0
+        if host == 'windows':
+            sampled_slots = benchmark_slots(read_json(pool / 'pool-config.json'), 'windows')
+            if sampled_slots:
+                live_windows = live_windows_bench_sample(pool, ssh_base_cmd(), sampled_slots)
         with pool_lock(pool, max(0, min(timeout, deadline - time.monotonic()))):
             if defer_to_gate:
                 yield_to_gate(pool, host)
@@ -86,7 +95,8 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
                 raise ValueError(f'The pool has no configured {host} benchmark slots')
             state = read_json(pool / 'pool-state.json')
             observed = datetime.fromisoformat(state['at_utc'])
-            fresh = (datetime.now(timezone.utc) - observed).total_seconds() <= 180
+            age = (datetime.now(timezone.utc) - observed).total_seconds()
+            fresh = 0 <= age <= 180
             acknowledged = fresh and state.get('bench_slots', {}).get(host) == reserved
             memory_slots = 0
             remote_slots = set()
@@ -102,15 +112,19 @@ def admit_workers(pool, wanted, timeout, host='mac', *, local_starting=0, defer_
                     memory_slots = min(memory_slots, int(target) - state['mac']['active_count'] - booting)
             if acknowledged and host == 'windows':
                 current = state['windows']
+                if live_windows is not None and sampled_slots == reserved:
+                    current = {**current, **live_windows}
+                elif age > SAMPLE_TTL_SECONDS:
+                    # Keep the fleet's acknowledgement, but wait for fresh Windows memory.
+                    current = {**current, 'available_gib': 0, 'commit_headroom_gib': 0}
                 available = windows_available_gib(current) - float(config.get('windows_min_free_gib', 6.5))
                 commit = current.get('commit_headroom_gib', 0) - float(config.get('windows_min_commit_headroom_gib', 3.2))
-                # The fleet target is reduced by the reserved slots. Leave its
-                # current ordinary launches time to settle before admitting.
                 ordinary = current.get('active_count', 0) + current.get('starting_count', 0)
                 fleet_target = int(config.get('windows_target_active', 7))
                 memory_slots = max(0, min(int(min(available, commit) // 2.2), fleet_target - ordinary))
                 remote_starting = set(current.get('bench_starting_slots', []))
-                remote_slots = set(current.get('bench_active_slots', [])) | remote_starting
+                remote_slots = (set(current.get('bench_active_slots', [])) | remote_starting
+                                | set(current.get('bench_listening_slots', [])))
             claimed = []
             occupied = 0
             for slot in range(reserved):
@@ -228,6 +242,41 @@ def stop_group(process):
             continue
 
 
+def close_trial(process, root, reason):
+    reports = list(root.glob('expedition-survival.*'))
+    if len(reports) != 1 or reports[0].is_symlink():
+        stop_group(process)
+        return None
+    report = reports[0]
+    status = report / 'status'
+    method = 'forced'
+    try:
+        current = status.read_text(encoding='utf-8').strip() if not status.is_symlink() else ''
+        if current in ACTIVE_NATIVE_STATES:
+            with tempfile.NamedTemporaryFile(mode='w', dir=report, prefix='.benchmark-close-', delete=False) as file:
+                pending = Path(file.name)
+                try:
+                    file.write('failed')
+                    file.flush()
+                    if status.read_text(encoding='utf-8').strip() == current:
+                        pending.replace(status)
+                finally:
+                    pending.unlink(missing_ok=True)
+        if current in ACTIVE_NATIVE_STATES or current in ('finished', 'failed'):
+            result = process.wait(timeout=CLOSE_GRACE_SECONDS)
+            method = 'launcher-exit'
+            return result
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    finally:
+        if method == 'forced':
+            stop_group(process)
+        with suppress(OSError):
+            write_json(report / 'benchmark-stop.json', {'reason': reason, 'method': method,
+                'saved_world': (report / 'saved-world/level.dat').is_file()})
+    return None
+
+
 def wall_timeout_seconds(max_ticks, requested_rate, startup_seconds):
     # A faster requested rate can still advance at vanilla cadence when the
     # client and integrated server synchronize. Keep the same backstop for
@@ -299,7 +348,8 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
                         continue
                 if returncode is None:
                     timed_out = not stop.is_set()
-                    stop_group(process)
+                    reason = 'wall-clock-deadline' if timed_out else 'stop-requested'
+                    returncode = close_trial(process, root, reason)
             except BaseException:
                 stop_group(process)
                 raise

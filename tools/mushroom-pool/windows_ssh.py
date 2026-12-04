@@ -8,6 +8,10 @@ STDIN_TIMEOUT = 'MushroomQA SSH stdin timed out.'
 STDIN_INCOMPLETE = 'MushroomQA SSH stdin ended before the full payload.'
 
 
+def benchmark_occupancy_script():
+    return Path(__file__).with_name('windows_bench_occupancy.ps1').read_text(encoding='utf-8')
+
+
 LEGACY_LOADERS = (
     '$payload = [Convert]::FromBase64String([Console]::In.ReadToEnd())\n'
     '& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($payload)))',
@@ -101,3 +105,7 @@ function Stop-MushroomQAStaleLoader($item, $now) {{
     }} catch {{ return $false }}
 }}
 """
+
+
+def session_reaper_script():
+    return Path(__file__).with_name('windows_sshd_reaper.ps1').read_text(encoding='utf-8')

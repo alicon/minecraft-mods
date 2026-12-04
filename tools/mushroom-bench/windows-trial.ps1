@@ -1,6 +1,48 @@
 param([Parameter(Mandatory)][string] $Job)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+
+function Move-BenchmarkSourceDirectory([string] $From, [string] $To) {
+    foreach ($delayMs in @(100, 250, 500, 1000, 2000)) {
+        try {
+            [IO.Directory]::Move($From, $To)
+            return
+        } catch {
+            $windowsCode = $_.Exception.GetBaseException().HResult -band 65535
+            # A reader can briefly prevent Windows from renaming an extracted tree.
+            if ($windowsCode -notin @(5, 32, 33) -or
+                ![IO.Directory]::Exists($From) -or (Test-Path -LiteralPath $To)) { throw }
+            Start-Sleep -Milliseconds $delayMs
+        }
+    }
+    [IO.Directory]::Move($From, $To)
+}
+
+function Request-BenchmarkClose($Launcher, [string] $Report, [int] $GraceMs = 45000) {
+    $statusPath = Join-Path $Report 'status'
+    $active = @('ready', 'resuming', 'held', 'victory')
+    $pending = Join-Path $Report ('.benchmark-close-' + [Guid]::NewGuid().ToString('N'))
+    $backup = "$pending.before"
+    try {
+        if (!(Test-Path -LiteralPath $statusPath -PathType Leaf)) { return $false }
+        $status = [IO.File]::ReadAllText($statusPath).Trim()
+        if ($status -in $active) {
+            [IO.File]::WriteAllText($pending, 'failed')
+            if ([IO.File]::ReadAllText($statusPath).Trim() -eq $status) {
+                [IO.File]::Replace($pending, $statusPath, $backup)
+            }
+        }
+        if ($status -in $active -or $status -in @('finished', 'failed')) {
+            return $Launcher.WaitForExit($GraceMs)
+        }
+    } catch {
+        Write-Warning "Could not request native benchmark closure: $($_.Exception.Message)"
+    } finally {
+        Remove-Item -LiteralPath $pending, $backup -ErrorAction SilentlyContinue
+    }
+    return $false
+}
+
 $qa = Join-Path $env:USERPROFILE 'MushroomQA'
 $bench = Join-Path $qa 'bench'
 $request = Get-Content -Raw -LiteralPath (Join-Path $Job 'request.json') | ConvertFrom-Json
@@ -11,6 +53,9 @@ $archive = Join-Path $bench ('incoming\' + $request.archive)
 $bridge = Join-Path $bench ('incoming\' + $request.bridge)
 $client = $null
 $debugView = $null
+$report = $null
+$closeReason = $null
+$closeMethod = $null
 $exitCode = 1
 $ready = $false
 $timedOut = $false
@@ -39,10 +84,10 @@ try {
         [IO.File]::WriteAllText((Join-Path $pending 'benchmark-snapshot-sha256'), $request.snapshot_sha256)
         if (Test-Path -LiteralPath $source) {
             $stamp = [DateTime]::UtcNow.ToString("yyyyMMddTHHmmssfffffff'Z'")
-            [IO.Directory]::Move($source, "$source.before-193-$stamp")
+            Move-BenchmarkSourceDirectory $source "$source.before-193-$stamp"
         }
         # Rename within the same parent to publish the whole extracted tree at once.
-        [IO.Directory]::Move($pending, $source)
+        Move-BenchmarkSourceDirectory $pending $source
     }
     if (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $request.port -State Listen -ErrorAction SilentlyContinue) {
         throw 'The reserved Windows benchmark bridge port is already listening'
@@ -155,14 +200,29 @@ try {
         Start-Sleep -Milliseconds 250
     }
     $timedOut = !$client.HasExited -and [DateTime]::UtcNow -ge $deadline
+    if (!$client.HasExited -and $report) {
+        $closeReason = if ($timedOut) { 'wall-clock-deadline' } else { 'stop-requested' }
+        if (Request-BenchmarkClose $client $report.FullName) { $closeMethod = 'launcher-exit' }
+    }
     if ($client.HasExited) { $exitCode = $client.ExitCode }
 } catch {
     [IO.File]::WriteAllText((Join-Path $Job 'benchmark-setup-error'), $_.Exception.Message)
 } finally {
     if ($debugView -and !$debugView.HasExited) { Stop-Process -InputObject $debugView -ErrorAction SilentlyContinue }
     if ($client -and !$client.HasExited) {
+        if ($closeReason) { $closeMethod = 'forced' }
         & taskkill.exe /PID $client.Id /T /F 2>&1 | Out-Null
         $client.WaitForExit(10000) | Out-Null
+    }
+    if ($closeReason) {
+        if (!$closeMethod) { $closeMethod = 'launcher-exit' }
+        $receipt = @{reason=$closeReason; method=$closeMethod;
+            saved_world=(Test-Path (Join-Path $report.FullName 'saved-world\level.dat') -PathType Leaf)}
+        try {
+            [IO.File]::WriteAllText((Join-Path $report.FullName 'benchmark-stop.json'), ($receipt | ConvertTo-Json -Compress))
+        } catch {
+            Write-Warning "Could not record the benchmark stop: $($_.Exception.Message)"
+        }
     }
     $end = [ordered]@{returncode=$exitCode; timed_out=$timedOut; ready=$ready}
     [IO.File]::WriteAllText((Join-Path $Job 'exit.pending'), ($end | ConvertTo-Json -Compress))
