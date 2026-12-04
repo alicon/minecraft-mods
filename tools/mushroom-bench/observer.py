@@ -137,9 +137,17 @@ def score_frame(qa_home, frame, card, taste):
     return reply['provider'], parse_verdict(reply['answer'])
 
 
+def prompt_digest(taste):
+    return sha256((QUESTION + '\n' + RULE + '\n' + taste).encode()).hexdigest()
+
+
+def frame_identity(report, tick, stamp, prompt_hash, purpose):
+    return sha256(json.dumps([str(report), tick, stamp, prompt_hash, purpose]).encode()).hexdigest()
+
+
 def record_frame(qa_home, report, frame, revision, tick, card, provider, verdict, purpose, prompt_hash):
     stamp = file_digest(frame)
-    identity = sha256(json.dumps([str(report), tick, stamp, prompt_hash, purpose]).encode()).hexdigest()
+    identity = frame_identity(report, tick, stamp, prompt_hash, purpose)
     with writer(qa_home / KNOWLEDGE_DATABASE) as db:
         db.execute('''INSERT INTO wtf (id, run, revision, tick, score, kind, what, screenshot, state_card,
                         confidence, provider, purpose, observed_at, prompt_sha256, frame_sha256)
@@ -164,7 +172,7 @@ def main():
         tick, card = state_card(report, args.at)
         taste = TASTE.read_text(encoding='utf-8')
         provider, verdict = score_frame(args.qa_home, frame, card, taste)
-        prompt_hash = sha256((QUESTION + '\n' + RULE + '\n' + taste).encode()).hexdigest()
+        prompt_hash = prompt_digest(taste)
         identity = record_frame(args.qa_home, report, frame, args.revision, tick, card, provider, verdict,
                                 'calibration', prompt_hash)
         print(json.dumps({'id': identity, 'provider': provider, 'tick': tick, **verdict}))
