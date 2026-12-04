@@ -64,6 +64,10 @@ def violation_category(event):
     return f'{event["id"]}: {normalize_category(event["detail"])}'
 
 
+def asserted_native_deadline(game):
+    return next((reason for reason in NATIVE_DEADLINES if f'java.lang.AssertionError: {reason}' in game), None)
+
+
 def record_native_proof(report, criteria, returncode):
     """Copy exact native evidence from historical or current pinned launchers."""
     playtest = read_log(report, 'playtest.log')
@@ -105,22 +109,27 @@ def classify(report, criteria, returncode, timed_out=False, *, include_passive=T
         bot_errors = [line.strip() for line in controller.splitlines() if BOT_ERROR.match(line.strip())]
         native_errors = [line.strip() for line in game.splitlines() if NATIVE_ERROR.search(line)]
         reported_errors = [line.split(' | ', 1)[-1] for line in playtest.splitlines() if ' | Run stopped. ' in line]
+        terminal_errors = bot_errors or reported_errors
         matched = list(chain(bot_errors, reported_errors, native_errors))
         transport_error = next((line for line in reversed(matched) if TRANSPORT.search(line)), None)
         starting_dimension = next((line for line in bot_errors
                                    if line.endswith('The controller was not in its expected starting dimension')), None)
         dog_error = next((line for line in reversed(native_errors) if MUSHROOM_INVARIANT.search(line)), None)
+        deadline = asserted_native_deadline(game)
         if dog_error:
             outcome, error = 'fail-mushroom', dog_error
         elif returncode and returncode > 0 and any(line.endswith(NATIVE_OWNER_DEATH) for line in native_errors):
             # Minecraft can close the bridge after the server has already verified the death.
             outcome, error = 'fail-bot', OWNER_DEATH_CATEGORY
+        elif deadline and returncode and returncode > 0 and all(TRANSPORT.search(line) for line in terminal_errors):
+            # The native timer can close the client before the bridge returns its current action.
+            outcome, error = 'timeout', deadline
         elif transport_error:
             outcome, error = 'fail-harness', transport_error
         elif starting_dimension:
             outcome, error = 'fail-harness', starting_dimension
-        elif status in ('ready', 'resuming', 'held', 'failed') and (reported_errors or bot_errors):
-            outcome, error = 'fail-bot', (bot_errors or reported_errors)[-1]
+        elif status in ('ready', 'resuming', 'held', 'failed') and terminal_errors:
+            outcome, error = 'fail-bot', terminal_errors[-1]
         elif status == 'ready' and any(message in game for message in NATIVE_DEADLINES):
             outcome, error = 'timeout', next(message for message in NATIVE_DEADLINES if message in game)
         elif status == 'finished' and returncode and native_errors:

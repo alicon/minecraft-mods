@@ -171,6 +171,14 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual(classify(self.report, PASS, 1),
                          ('fail-bot', 'ExpeditionOwnerDeath [Error]: The Survival player died and needs to recover before continuing'))
 
+    def test_native_stage_deadline_takes_precedence_over_bridge_shutdown(self):
+        message = 'The Survival controller did not finish the selected stage within its window'
+        self.write(status='failed',
+                   playtest_log='[time] Result | Run stopped. fetch failed\n',
+                   controller_log='TypeError: fetch failed\n  [cause]: Error: read ECONNRESET\n',
+                   game_log=f'[time] [Server thread/INFO] Stopping server\nCaused by: java.lang.AssertionError: {message}\n')
+        self.assertEqual(classify(self.report, PASS, 1), ('timeout', message))
+
     def test_pre_ready_assertion_is_infrastructure(self):
         self.write(game_log='java.lang.AssertionError: Expected the campaign phase\n')
         self.assertEqual(classify(self.report, PASS, 1)[0], 'fail-harness')

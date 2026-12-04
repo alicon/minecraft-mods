@@ -21,7 +21,7 @@ from threading import Event, Lock
 
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
 from gate import compare_gate, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
-from results import (WALL_TIMEOUT, classify, compare, headline, read_log, summarize,
+from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, summarize,
                      violation_category, violation_counts, violation_events)
 from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
 from pool_supervisor import benchmark_host_receipts, recorded_java_pin
@@ -529,11 +529,15 @@ def cached_gate_results(qa_home, revision, args, definitions, selected):
             if not fingerprint or trial_roster(runs) != fingerprint:
                 continue
             try:
-                verified = [
-                    trial if trial['outcome'] == 'fail-harness' else reclassify_trial(
-                        path, trial, by_fixture[trial['fixture']], revision, definitions[name], verify_source=True)
-                    for trial in runs
-                ]
+                verified = []
+                for trial in runs:
+                    report = trial.get('report')
+                    if trial['outcome'] == 'fail-harness' and (
+                            not report or not asserted_native_deadline(read_log(Path(report), 'game.log'))):
+                        verified.append(trial)
+                    else:
+                        verified.append(reclassify_trial(path, trial, by_fixture[trial['fixture']],
+                                                         revision, definitions[name], verify_source=True))
             except (KeyError, OSError, TypeError, ValueError):
                 continue
             if any(trial is None for trial in verified) or tick_rate_mismatches(verified, args.tick_rate):

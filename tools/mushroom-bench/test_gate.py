@@ -223,6 +223,40 @@ class GateTests(unittest.TestCase):
             self.assertEqual(result['segments'], {})
             self.assertEqual(receipts, [])
 
+    def test_cache_rescores_native_deadline_recorded_as_transport_failure(self):
+        revision = 'a' * 40
+        category = 'The Survival controller did not finish the selected stage within its window'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bridge = root / 'mac-runtime/mc-agent-mcp-proof.jar'
+            bridge.parent.mkdir()
+            bridge.write_bytes(b'bridge')
+            data = attempt(9, harness_failures=1)
+            runs = data['segments']['S4-blaze']['runs']
+            for trial in runs:
+                report = root / 'reports' / trial['fixture']
+                report.mkdir(parents=True)
+                (report / 'source-build.txt').write_text(f'Revision {revision}\n')
+                terminal = trial['outcome'] == 'fail-harness'
+                (report / 'status').write_text('failed' if terminal else 'finished')
+                if terminal:
+                    (report / 'game.log').write_text(f'Caused by: java.lang.AssertionError: {category}\n')
+                    (report / 'playtest.log').write_text('[time] Result | Run stopped. fetch failed\n')
+                trial.update(fixture_sha256=None, report=str(report), returncode=int(terminal))
+            data.update(revision=revision, run_id='cached', finished_at='finished',
+                        suite_sha256=sha256(DEFINITIONS), bridge_sha256=sha256(bridge))
+            write_json(root / 'bench/results' / f'{revision}.json', data)
+            definitions = {'S4-blaze': {'start': {'origin': 'assisted'},
+                                       'pass': {'status': 'finished', 'log_markers': []}}}
+            starts = [(trial['fixture'], trial['seed'], None) for trial in runs]
+            with patch('bench.cases', return_value=starts):
+                result, receipts = cached_gate_results(
+                    root, revision, Namespace(host='mac', tick_rate=20), definitions, ['S4-blaze'])
+            self.assertEqual(receipts, ['cached'])
+            scored = result['segments']['S4-blaze']
+            self.assertEqual(scored['pass_rate'], 0.9)
+            self.assertEqual(scored['runs'][-1]['category'], category)
+
     def test_cached_segment_reclassifies_the_native_report_and_requires_matching_readiness(self):
         revision, name = 'a' * 40, 'S1-stone'
         definitions = {name: {'start': {'origin': 'natural'}, 'stage': 'stone',
