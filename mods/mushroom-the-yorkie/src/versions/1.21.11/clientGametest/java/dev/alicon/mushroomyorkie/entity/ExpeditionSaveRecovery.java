@@ -25,6 +25,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.storage.LevelResource;
 
 record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, JsonObject camp,
@@ -263,7 +264,12 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 						|| !ExpeditionCampaignCheckpoint.inventory(player).equals(inventory)) {
 					throw new AssertionError("Expected the campaign phase, original living Mushroom, and exact saved inventory");
 				}
-				if (benchmarkStart != null) benchmarkStart.verify(player, mushroom);
+				if (benchmarkStart != null) {
+					if (!server.getGameRules().get(GameRules.BLOCK_DROPS)) {
+						throw new AssertionError("Expected normal block drops when the assisted benchmark reopens");
+					}
+					benchmarkStart.verify(player, mushroom);
+				}
 				return;
 			}
 			if (provision != null) {

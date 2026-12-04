@@ -24,7 +24,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
@@ -33,7 +32,6 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
-import net.minecraft.world.phys.AABB;
 
 public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricClientGameTest {
 	@Override
@@ -66,6 +64,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			settings.setDifficulty(Difficulty.NORMAL);
 			settings.setAllowCommands(false);
 			settings.getGameRules().set(GameRules.RESPAWN_RADIUS, 0, null);
+			settings.getGameRules().set(GameRules.BLOCK_DROPS, false, null);
 		});
 		TestWorldSave save;
 		JsonObject manifest;
@@ -77,7 +76,10 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			var fixture = server.computeOnServer(minecraft -> stage(minecraft, ownerId, start));
 			context.waitFor(client -> client.level.dimension() == start.dimension
 					&& client.level.getEntity(fixture.runtimeId()) instanceof MushroomYorkieEntity);
+			// Let the portal and its surrounding chunks settle before restoring normal block drops.
+			context.waitTicks(40);
 			manifest = server.computeOnServer(minecraft -> {
+				minecraft.getGameRules().set(GameRules.BLOCK_DROPS, true, minecraft);
 				var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
 				var dog = (MushroomYorkieEntity) owner.level().getEntity(fixture.dogId());
 				if (owner.level().dimension() != start.dimension || owner.isCreative() || owner.isSpectator()
@@ -129,9 +131,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			ExpeditionPortalClientScenario.preparePortal(home, entrance, true);
 			ExpeditionPortalClientScenario.preparePortal(level, exit, true);
 			landing = exit.south(3);
-			clearConstructionDrops(level, exit);
 		}
-		clearConstructionDrops(home, camp);
 		owner.teleportTo(level, landing.getX() + 0.5, landing.getY(), landing.getZ() + 0.5, Set.of(), 0, 0, false);
 		equip(owner, start);
 		var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
@@ -142,11 +142,6 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		dog.setPos(landing.getX() + 1.5, landing.getY(), landing.getZ() + 0.5);
 		if (!level.addFreshEntity(dog)) throw new AssertionError("Could not spawn the original benchmark companion");
 		return new Fixture(camp, dog.getUUID(), dog.getId());
-	}
-
-	private static void clearConstructionDrops(ServerLevel level, BlockPos center) {
-		// Clearing vegetation for the pad can leave items that the owner picks up during restore.
-		level.getEntitiesOfClass(ItemEntity.class, new AABB(center).inflate(10)).forEach(ItemEntity::discard);
 	}
 
 	private static void prepareCamp(ServerLevel level, BlockPos center) {
