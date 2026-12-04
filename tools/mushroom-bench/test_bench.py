@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 from pathlib import Path
@@ -12,7 +13,7 @@ from unittest.mock import Mock, patch
 from bench import import_trials, mac_reattach_requests
 from fixtures import freeze_segment, prepare_restore, read_json, sha256, tar_digest, write_json
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, wilson95
-from windows_worker import collect_windows_trial, fetch_report, read_native_receipt, remote
+from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
 from worker import collect_mac_trial, launch_trial, wall_timeout_seconds
 
 
@@ -393,3 +394,18 @@ class AttemptImportTests(unittest.TestCase):
         self.assertEqual(read_native_receipt('{"status":"ready"}'), {'status': 'ready'})
         with self.assertRaisesRegex(ValueError, 'invalid receipt'):
             read_native_receipt({'value': '{"status":"ready"}', 'PSPath': 'unexpected'})
+
+    def test_windows_live_frame_requires_a_current_request_and_complete_png(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            request = root / 'windows-live-view-request'
+            label = '99-live-multiverse-' + 'a' * 16
+            request.write_text(label)
+            self.assertEqual(pending_frame(root, None), label)
+            self.assertIsNone(pending_frame(root, label))
+            self.assertFalse(publish_frame(root, 'invalid base64'))
+            self.assertFalse(publish_frame(root, base64.b64encode(b'\x89PNG\r\n\x1a\n').decode()))
+            frame = base64.b64decode(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAowAAAAASUVORK5CYII=')
+            self.assertTrue(publish_frame(root, base64.b64encode(frame).decode()))
+            self.assertEqual((root / 'windows-live-frame.png').read_bytes(), frame)

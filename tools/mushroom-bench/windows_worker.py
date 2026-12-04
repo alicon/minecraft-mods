@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tarfile
 import tempfile
@@ -18,6 +19,10 @@ from windows_ssh import powershell_stdin
 
 
 SCRIPT = Path(__file__).with_name('windows-trial.ps1')
+FRAME_LABEL = re.compile(r'99-live-multiverse-[a-f0-9]{16}\Z')
+MAX_FRAME = 4 * 1024 * 1024
+PNG_HEADER = b'\x89PNG\r\n\x1a\n'
+PNG_END = b'IEND\xaeB\x60\x82'
 PS = r"""
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -129,7 +134,8 @@ Start-ScheduledTask -TaskName $taskName
 """)
 
 
-def inspect(job_id, slot):
+def inspect(job_id, slot, frame_request=None):
+    label = frame_request if frame_request and FRAME_LABEL.fullmatch(frame_request) else ''
     value = remote(f"""
 $job = Join-Path $bench 'jobs\\{job_id}'
 $exitPath = Join-Path $job 'exit.json'
@@ -138,6 +144,9 @@ $task = Get-ScheduledTask -TaskName 'MushroomQA-Bench-{slot}' -ErrorAction Silen
 $result = if ([IO.File]::Exists($exitPath)) {{ [IO.File]::ReadAllText($exitPath) }}
 $ready = if ([IO.File]::Exists($readyPath)) {{ [IO.File]::ReadAllText($readyPath) }}
 $debug = $null
+$captureAvailable = $false
+$frame = $null
+$label = {ps_string(label)}
 if ($ready -and !$result -and $task.State -eq 'Running') {{
     try {{
         $receipt = $ready | ConvertFrom-Json
@@ -148,12 +157,41 @@ if ($ready -and !$result -and $task.State -eq 'Running') {{
             $view = Get-Item -LiteralPath (Join-Path $directory 'debug-view.json') -ErrorAction SilentlyContinue
             if ($view -and $view.Length -le 2048 -and [IO.File]::ReadAllText($status).Trim() -eq 'ready') {{
                 $debug = [IO.File]::ReadAllText($view.FullName)
+                $captureAvailable = [IO.File]::Exists((Join-Path $directory 'live-view-enabled'))
+                if ($captureAvailable -and $label) {{
+                    $output = Join-Path (Join-Path $directory 'progress-screenshots') ($label + '.png')
+                    $image = Get-Item -LiteralPath $output -ErrorAction SilentlyContinue
+                    if ($image) {{
+                        if ($image.Length -ge 16 -and $image.Length -le {MAX_FRAME}) {{
+                            $bytes = [IO.File]::ReadAllBytes($output)
+                            if ($bytes.Length -ge 16 -and $bytes.Length -le {MAX_FRAME} -and
+                                [BitConverter]::ToString($bytes, 0, 8) -eq '89-50-4E-47-0D-0A-1A-0A' -and
+                                [BitConverter]::ToString($bytes, $bytes.Length - 8, 8) -eq '49-45-4E-44-AE-42-60-82') {{
+                                $frame = [Convert]::ToBase64String($bytes)
+                                [IO.File]::Delete($output)
+                            }}
+                        }} elseif ($image.Length -gt {MAX_FRAME}) {{
+                            [IO.File]::Delete($output)
+                        }}
+                    }} else {{
+                        $inbox = Join-Path $directory 'campaign-progress-view'
+                        if (![IO.File]::Exists($inbox)) {{
+                            $pending = Join-Path $directory ('.' + $label + '.pending')
+                            try {{
+                                [IO.File]::WriteAllText($pending, $label)
+                                [IO.File]::Move($pending, $inbox)
+                            }} catch [IO.IOException] {{
+                                if (![IO.File]::Exists($inbox)) {{ throw }}
+                            }} finally {{ [IO.File]::Delete($pending) }}
+                        }}
+                    }}
+                }}
             }}
         }}
     }} catch {{ }}
 }}
 [pscustomobject]@{{result=$result; ready=$ready; task=[string]$task.State;
-    debug_view=$debug;
+    debug_view=$debug; capture_available=$captureAvailable; frame=$frame;
     submitted=(Test-Path -LiteralPath (Join-Path $job "submitted"))}} | ConvertTo-Json -Compress
 """)
     return json.loads(value.splitlines()[-1])
@@ -240,14 +278,44 @@ def read_native_receipt(value):
     return data
 
 
-def publish_debug_view(path, receipt, raw):
+def publish_debug_view(path, receipt, raw, capture_available):
     report = receipt.get('report')
     if not isinstance(report, str) or not isinstance(raw, str) or len(raw.encode('utf-8')) > 2048:
         return
     with suppress(OSError, ValueError):
         lines = json.loads(raw)
         if isinstance(lines, list) and len(lines) <= 4 and all(isinstance(line, str) for line in lines):
-            write_json(path, {'run': report.rsplit('\\', 1)[-1], 'lines': lines})
+            write_json(path, {'run': report.rsplit('\\', 1)[-1], 'lines': lines,
+                              'frame_available': capture_available is True})
+
+
+def pending_frame(root, previous):
+    path = root / 'windows-live-view-request'
+    with suppress(OSError, ValueError):
+        if not path.is_symlink() and 0 <= time.time() - path.stat().st_mtime <= 16:
+            with path.open('r', encoding='ascii') as stream:
+                label = stream.read(80).strip()
+            if label != previous and FRAME_LABEL.fullmatch(label):
+                return label
+    return None
+
+
+def publish_frame(root, payload):
+    if not isinstance(payload, str) or len(payload) > (MAX_FRAME + 2) // 3 * 4:
+        return False
+    with suppress(OSError, ValueError):
+        pixels = base64.b64decode(payload, validate=True)
+        if len(pixels) <= MAX_FRAME and pixels.startswith(PNG_HEADER) and pixels.endswith(PNG_END):
+            with tempfile.NamedTemporaryFile(dir=root, delete=False) as file:
+                pending = Path(file.name)
+                try:
+                    file.write(pixels)
+                    file.flush()
+                    pending.replace(root / 'windows-live-frame.png')
+                finally:
+                    pending.unlink(missing_ok=True)
+            return True
+    return False
 
 
 def collect_windows_trial(root, segment, case, request, stop):
@@ -261,14 +329,16 @@ def collect_windows_trial(root, segment, case, request, stop):
     returncode = None
     timed_out = False
     debug_path = root / 'windows-debug-view.json'
+    previous_frame = None
     try:
         deadline = time.monotonic() + request['wall_timeout_seconds'] + 180
         start_limit = time.monotonic() + 45
         observed = None
         inactive_without_receipt = False
         while time.monotonic() < deadline and not stop.is_set():
+            frame_request = pending_frame(root, previous_frame) if ready else None
             try:
-                observed = inspect(job_id, slot)
+                observed = inspect(job_id, slot, frame_request)
             except (OSError, subprocess.TimeoutExpired):
                 stop.wait(5)
                 continue
@@ -283,7 +353,9 @@ def collect_windows_trial(root, segment, case, request, stop):
             if observed['result']:
                 break
             if ready and observed.get('debug_view'):
-                publish_debug_view(debug_path, receipt, observed['debug_view'])
+                publish_debug_view(debug_path, receipt, observed['debug_view'], observed.get('capture_available'))
+            if frame_request and observed.get('frame') and publish_frame(root, observed['frame']):
+                previous_frame = frame_request
             inactive = observed['task'] not in ('Running', 'Queued') and time.monotonic() >= start_limit
             if inactive and inactive_without_receipt:
                 raise ValueError('Windows benchmark task stopped without an exit receipt')

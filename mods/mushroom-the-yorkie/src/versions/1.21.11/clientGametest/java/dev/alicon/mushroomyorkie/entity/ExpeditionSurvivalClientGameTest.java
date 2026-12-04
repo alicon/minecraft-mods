@@ -60,6 +60,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		boolean live = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE"));
 		boolean recoverOwner = live || "1".equals(System.getenv("MUSHROOM_EXPEDITION_RECOVER_OWNER"));
 		boolean checkpoints = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CHECKPOINTS"));
+		boolean liveView = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE_VIEW"));
 		var campaignCheckpoints = checkpoints ? new ExpeditionCampaignCheckpoint() : null;
 		var campRecall = new ExpeditionCampRecall(status.getParent());
 		String seed = System.getenv("MUSHROOM_EXPEDITION_SEED");
@@ -272,6 +273,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 					ExpeditionSideTripStart.nearVillage(context, server, ownerId, status);
 					world.getClientWorld().waitForChunksRender();
 				}
+				if (liveView) Files.writeString(status.resolveSibling("live-view-enabled"), "1");
 				Files.writeString(status, "ready", StandardOpenOption.CREATE_NEW);
 				boolean passed = false;
 				boolean verifiedEndVictory = false;
@@ -424,11 +426,15 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						passed = true;
 						break;
 					}
-					if ("ready".equals(result)) campRecall.observe(server, ownerId, originalDog.get());
-					if (campaignCheckpoints != null && "ready".equals(result)) {
-						ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
-						campaignCheckpoints.service(server, ownerId, originalDog.get(), save.getSaveDirectory(),
-								status.getParent(), stage);
+					if ("ready".equals(result)) {
+						campRecall.observe(server, ownerId, originalDog.get());
+						if (liveView || campaignCheckpoints != null) {
+							ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
+						}
+						if (campaignCheckpoints != null) {
+							campaignCheckpoints.service(server, ownerId, originalDog.get(), save.getSaveDirectory(),
+									status.getParent(), stage);
+						}
 					}
 					context.waitTicks(10);
 				}

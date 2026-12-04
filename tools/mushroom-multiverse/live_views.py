@@ -1,4 +1,4 @@
-"""Owner-only live frames from the local Java playtest screenshot inbox."""
+"""Owner-only Java live frames through the native playtest screenshot inbox."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -18,6 +18,8 @@ ASSISTED = re.compile(r"mushroom-fortress-watch\.[A-Za-z0-9]{6,32}\Z")
 PNG_HEADER = b"\x89PNG\r\n\x1a\n"
 PNG_END = b"IEND\xaeB\x60\x82"
 MAX_FRAME = 4 * 1024 * 1024
+WINDOWS_FRAME_INTERVAL = 10
+WINDOWS_FRAME_TTL = 25
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,7 @@ class LiveView:
     activity: float
     windows_run: str | None = None
     windows_lines: tuple[str, ...] = ()
+    windows_capture: bool = False
 
     @property
     def run(self):
@@ -34,11 +37,11 @@ class LiveView:
 
     @property
     def frame_available(self):
-        return self.windows_run is None
+        return self.windows_run is None or self.windows_capture
 
     def summary(self):
         title = {"assisted": "Assisted campaign", "benchmark": "Survival benchmark"}.get(self.stage, "Survival campaign")
-        return {"id": self.run, "platform": "Mac · Java" if self.frame_available else "Windows · Java", "title": title,
+        return {"id": self.run, "platform": "Windows · Java" if self.windows_run else "Mac · Java", "title": title,
                 "frame_available": self.frame_available, "debug_lines": self.debug_lines()}
 
     def debug_lines(self):
@@ -95,7 +98,8 @@ def _windows_benchmark(projection, now):
         run, lines = data["run"], data["lines"]
         if WINDOWS_RUN.fullmatch(run) and isinstance(lines, list) and len(lines) <= 4 and all(
                 isinstance(line, str) for line in lines):
-            return LiveView(projection.parent, "benchmark", info.st_mtime, run, tuple(lines))
+            return LiveView(projection.parent, "benchmark", info.st_mtime, run, tuple(lines),
+                            data.get("frame_available") is True)
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return None
@@ -165,6 +169,30 @@ def _capture(report, timeout):
     return None
 
 
+def _windows_frame(report):
+    """Let the benchmark collector service demand on its existing poll."""
+    request = report / "windows-live-view-request"
+    now = time.time()
+    try:
+        if not request.exists() or now - request.stat().st_mtime >= WINDOWS_FRAME_INTERVAL:
+            label = "99-live-multiverse-" + uuid4().hex[:16]
+            pending = report / ("." + label)
+            try:
+                pending.write_text(label, encoding="ascii")
+                pending.replace(request)
+            finally:
+                pending.unlink(missing_ok=True)
+        frame = report / "windows-live-frame.png"
+        if not frame.is_symlink() and 0 <= now - frame.stat().st_mtime <= WINDOWS_FRAME_TTL:
+            with frame.open("rb") as stream:
+                pixels = stream.read(MAX_FRAME + 1)
+            if len(pixels) <= MAX_FRAME and pixels.startswith(PNG_HEADER) and pixels.endswith(PNG_END):
+                return pixels
+    except OSError:
+        pass
+    return None
+
+
 class LiveCapture:
     """Share frame requests between viewers of the same dashboard process."""
 
@@ -177,6 +205,8 @@ class LiveCapture:
         if not self._lock.acquire(blocking=False):
             return None
         try:
+            if view.windows_run:
+                return _windows_frame(view.report) if view.windows_capture else None
             now = time.monotonic()
             self._recent = {path: cached for path, cached in self._recent.items() if cached[0] + 0.35 > now}
             cached = self._recent.get(view.report)

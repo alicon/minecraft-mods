@@ -156,6 +156,7 @@ def environment(runtime, revision, root, segment, seed, port, restore, tick_rate
         # Avoid the live repair inbox and keep the benchmark's runs private.
         'MUSHROOM_EXPEDITION_RECOVERY_INBOX': str(root / 'recovery-inbox'),
         'MUSHROOM_EXPEDITION_CHAT_DEBUG': '0',
+        'MUSHROOM_EXPEDITION_LIVE_VIEW': '1',
     }
     env.update(segment.get('environment', {}))
     if restore is not None:

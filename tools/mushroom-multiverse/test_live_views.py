@@ -95,10 +95,40 @@ class LiveViewsTest(unittest.TestCase):
         os.utime(projection, (stale, stale))
         self.assertEqual(list_views(self.qa, self.temp), [])
 
+    def test_windows_screenshot_is_requested_on_demand_and_expires(self):
+        root = self.qa / "bench/runs" / ("a" * 40) / "S1-stone/seed-1/attempt"
+        root.mkdir(parents=True)
+        projection = root / "windows-debug-view.json"
+        projection.write_text(json.dumps({"run": "expedition-survival.win-20261203-190000-aabbccdd",
+                                          "lines": ["Objective · Find a bed"], "frame_available": True}))
+        view = list_views(self.qa, self.temp)[0]
+        request = root / "windows-live-view-request"
+        self.assertFalse(request.exists())
+        self.assertTrue(view.summary()["frame_available"])
+        self.assertEqual(view.summary()["platform"], "Windows · Java")
+        capture = LiveCapture()
+        self.assertIsNone(capture.frame(view))
+        label = request.read_text()
+        self.assertRegex(label, r"^99-live-multiverse-[a-f0-9]{16}$")
+        png = root / "windows-live-frame.png"
+        png.write_bytes(FRAME)
+        self.assertEqual(capture.frame(view), FRAME)
+        self.assertEqual(request.read_text(), label)
+        stale = time.time() - 26
+        os.utime(png, (stale, stale))
+        os.utime(request, (stale, stale))
+        self.assertIsNone(capture.frame(view))
+        self.assertNotEqual(request.read_text(), label)
+
     def test_frame_and_listing_require_existing_site_authorization(self):
         report = self.report("abcdef")
         lines = ["Objective · Return to camp", "Mushroom last seen · 12 HP"]
         (report / "debug-view.json").write_text(json.dumps(lines), encoding="utf-8")
+        windows = self.qa / "bench/runs" / ("a" * 40) / "S1-stone/seed-1/attempt"
+        windows.mkdir(parents=True)
+        windows_run = "expedition-survival.win-20261203-190000-aabbccdd"
+        (windows / "windows-debug-view.json").write_text(json.dumps({"run": windows_run, "lines": lines,
+                                                                    "frame_available": True}))
         views = list_views(self.qa, self.temp)
 
         class Access:
@@ -126,13 +156,16 @@ class LiveViewsTest(unittest.TestCase):
 
         with patch.object(server, "list_views", return_value=views), patch.object(server.LIVE_CAPTURE, "frame", return_value=FRAME) as capture:
             route = "/api/live-views/" + report.name + "/frame"
+            windows_route = "/api/live-views/" + windows_run + "/frame"
             self.assertEqual(request(route)[0], 403)
+            self.assertEqual(request(windows_route)[0], 403)
             self.assertEqual(request("/api/live-views")[0], 403)
             capture.assert_not_called()
             listing = request("/api/live-views", authenticated=True)
-            published = json.loads(listing[2])["views"][0]
+            published = next(view for view in json.loads(listing[2])["views"] if view["id"] == report.name)
             self.assertEqual(published["id"], report.name)
             self.assertEqual(published["debug_lines"], lines)
             capture.assert_not_called()
             self.assertEqual(request(route, authenticated=True), (200, "image/png", FRAME))
+            self.assertEqual(request(windows_route, authenticated=True), (200, "image/png", FRAME))
             self.assertEqual(request("/api/live-views/../frame", authenticated=True)[0], 404)

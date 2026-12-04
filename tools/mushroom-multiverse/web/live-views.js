@@ -34,9 +34,10 @@ export function createLiveViews({el, api}) {
 
   function draw() {
     if (closed || paused || document.hidden || !selected || pending) return;
-    if (views.find(view => view.id === selected)?.frame_available === false) {
+    const view = views.find(view => view.id === selected);
+    if (view?.frame_available === false) {
       screen.replaceChildren(el("p", {}, "Live screenshot unavailable for this run."));
-      setStatus("Live · Windows Java");
+      setStatus(`Live · ${view.platform}`);
       return;
     }
     const next = el("img", {alt:"Live first-person view of the Minecraft player"});
@@ -48,14 +49,14 @@ export function createLiveViews({el, api}) {
       lastFrameAt = Date.now();
       timestamp.dateTime = new Date(lastFrameAt).toISOString();
       timestamp.textContent = new Date(lastFrameAt).toLocaleTimeString();
-      setStatus("Live · Mac Java");
-      frameTimer = setTimeout(draw, 350);
+      setStatus(`Live · ${view?.platform ?? "Java"}`);
+      frameTimer = setTimeout(draw, view?.platform === "Windows · Java" ? 3000 : 350);
     };
     next.onerror = () => {
       if (closed || pending !== next) return;
       pending = null;
       if (Date.now() - lastFrameAt > 2000) setStatus("Waiting for a fresh frame…");
-      frameTimer = setTimeout(draw, 700);
+      frameTimer = setTimeout(draw, view?.platform === "Windows · Java" ? 3000 : 700);
     };
     next.src = "./api/live-views/" + encodeURIComponent(selected) + "/frame?" + (++frameCounter);
   }
@@ -68,7 +69,7 @@ export function createLiveViews({el, api}) {
     timestamp.textContent = "";
     timestamp.removeAttribute("datetime");
     screen.replaceChildren(el("p", {}, "A game frame will appear here."));
-    setStatus(id ? (paused ? "Paused" : "Waiting for a fresh frame…") : "No Mac Java runs are broadcasting right now.");
+    setStatus(id ? (paused ? "Paused" : "Waiting for a fresh frame…") : "No Java runs are broadcasting right now.");
     draw();
   }
 
@@ -81,7 +82,7 @@ export function createLiveViews({el, api}) {
       const signature = JSON.stringify(views.map(({id, title}) => ({id, title})));
       if (signature !== listVersion) {
         listVersion = signature;
-        const options = views.map(view => el("option", {value:view.id}, `${view.title} · ${view.id}`));
+        const options = views.map(view => el("option", {value:view.id}, `${view.title} · ${view.platform} · ${view.id}`));
         selector.replaceChildren(...(options.length ? options : [el("option", {value:""}, "No live runs")]));
         selector.disabled = toggle.disabled = !views.length;
         const id = views.some(view => view.id === selected) ? selected : views[0]?.id ?? "";
