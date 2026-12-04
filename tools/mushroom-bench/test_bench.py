@@ -65,6 +65,7 @@ class AdmissionTests(unittest.TestCase):
                     patch('bench.launch_windows_trial', side_effect=launch):
                 result = run_benchmark(args, qa, definitions)
             self.assertEqual(result['segments']['S4']['pass'], 1)
+
     def setUp(self):
         probe = patch('worker.live_windows_bench_sample', return_value=None)
         self.probe = probe.start()
