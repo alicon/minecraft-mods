@@ -225,7 +225,7 @@ def promote_mac_java(candidate, work, qa_home, production_path, report):
             raise RuntimeError('The Mac Java pin changed since staging. Restage against the current configuration.')
         current = recorded_java_pin(qa_home, state, 'mac')
         base = current if len(current) == 40 else git('rev-parse', '--verify', current + '^{commit}', text=True).strip()
-        gate_receipt = require_benchmark_pass(qa_home, candidate['revision'], base=base)
+        gate_receipt = require_benchmark_pass(qa_home, candidate['revision'], host='mac', base=base)
         archive = work / candidate['artifact']
         if sha(archive) != candidate['sha256']:
             raise RuntimeError('The native package changed after staging.')

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from bench import evaluate_gate
-from fixtures import read_json
+from fixtures import read_json, write_json
 from gate import compare_gate
 from results import fisher_exact
 
@@ -85,6 +85,23 @@ class GateTests(unittest.TestCase):
                     patch('bench.run', side_effect=[before, after]) as run, redirect_stdout(io.StringIO()):
                 self.assertEqual(evaluate_gate(args, root, selected, candidate, base, path), 1)
             self.assertEqual([call.args[0].segments for call in run.call_args_list], [['S5-eyes'], ['S5-eyes']])
-            receipt = read_json(path)
+            receipt = read_json(path)['hosts']['mac']
             self.assertEqual(receipt['regressions'], ['S5-eyes'])
             self.assertEqual(receipt['measured_scope'], list(selected))
+
+    def test_windows_publication_preserves_an_existing_mac_grant(self):
+        candidate, mac_base, windows_base = 'a' * 40, 'b' * 40, 'c' * 40
+        args = Namespace(host='windows', tick_rate=20, issue=None, override=None,
+                         claims=[], change_kind='infrastructure', slot_wait=1)
+        existing = {'version': 1, 'candidate': candidate, 'base': mac_base, 'host': 'mac', 'verdict': 'PASS'}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / 'bench/gates' / f'{candidate}.json'
+            write_json(path, existing)
+            with patch('bench.production_pin', return_value=windows_base), \
+                    patch('bench.git', return_value='docs/TESTING.md'), redirect_stdout(io.StringIO()):
+                self.assertEqual(evaluate_gate(args, root, {}, candidate, windows_base, path), 0)
+            effective = read_json(path)['hosts']
+            self.assertEqual(effective['mac'], existing)
+            self.assertEqual(effective['windows']['base'], windows_base)
+            self.assertEqual(effective['windows']['verdict'], 'PASS')

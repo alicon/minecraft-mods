@@ -30,9 +30,17 @@ class BenchmarkGateTests(unittest.TestCase):
                 self.assertIn(f'No benchmark PASS for {revision}', pool.campaign_gate_error('windows', revision, config))
                 gate = home / 'bench' / 'gates' / f'{revision}.json'
                 gate.parent.mkdir(parents=True)
-                receipt = {'version': 1, 'verdict': 'PASS', 'base': current, 'candidate': revision}
+                receipt = {'version': 1, 'verdict': 'PASS', 'base': current, 'candidate': revision, 'host': 'mac'}
                 gate.write_text(json.dumps(receipt))
                 self.assertIsNone(pool.campaign_gate_error('mac', prefix, config))
+                self.assertIn('did not grant PASS', pool.campaign_gate_error('windows', revision, config))
+                windows = {**receipt, 'host': 'windows', 'verdict': 'REJECT'}
+                grouped = {'version': 2, 'candidate': revision, 'hosts': {'mac': receipt, 'windows': windows}}
+                gate.write_text(json.dumps(grouped))
+                self.assertIsNone(pool.campaign_gate_error('mac', prefix, config))
+                self.assertIn('did not grant PASS', pool.campaign_gate_error('windows', revision, config))
+                windows['verdict'] = 'PASS'
+                gate.write_text(json.dumps(grouped))
                 self.assertIsNone(pool.campaign_gate_error('windows', revision, config))
                 config['fleet_campaign_rollout']['mac']['exact_revision'] = 'c' * 40
                 config['fleet_campaign_rollout']['windows']['revision'] = 'c' * 40
@@ -44,7 +52,7 @@ class BenchmarkGateTests(unittest.TestCase):
                 self.assertIsNone(pool.campaign_gate_error('mac', prefix, config))
                 receipt['candidate'] = 'a' * 39 + 'b'
                 gate.write_text(json.dumps(receipt))
-                self.assertIn('did not grant PASS', pool.campaign_gate_error('mac', prefix, config))
+                self.assertIn('Could not read the benchmark gate', pool.campaign_gate_error('mac', prefix, config))
 
 
 class PoolSupervisorTest(unittest.TestCase):

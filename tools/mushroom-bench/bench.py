@@ -21,7 +21,7 @@ from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_jso
 from gate import compare_gate, gate_table, post_gate_comment, trial_roster
 from results import WALL_TIMEOUT, classify, compare, headline, summarize, violation_counts
 from worker import REPO, admit_workers, collect_mac_trial, launch_trial, pool_lock, snapshot, unpack
-from pool_supervisor import recorded_java_pin
+from pool_supervisor import benchmark_host_receipts, recorded_java_pin
 from windows_worker import collect_windows_trial, launch_windows_trial
 
 
@@ -461,7 +461,16 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     metadata = {'version': 1, 'candidate': candidate, 'base': base, 'host': args.host,
                 'tick_rate': args.tick_rate, 'at': now(), 'scope': selected,
                 'changed_paths': changed, 'change_kind': args.change_kind}
-    write_json(path, {**metadata, 'verdict': 'REJECT', 'reason': 'Benchmark evaluation in progress'})
+    try:
+        host_receipts = benchmark_host_receipts(path, candidate)
+    except FileNotFoundError:
+        host_receipts = {}
+
+    def publish(receipt):
+        host_receipts[args.host] = receipt
+        write_json(path, {'version': 2, 'candidate': candidate, 'hosts': host_receipts})
+
+    publish({**metadata, 'verdict': 'REJECT', 'reason': 'Benchmark evaluation in progress'})
     attempts = {base: [], candidate: []}
 
     def measure(revision, names):
@@ -518,7 +527,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         subprocess.run([sys.executable, str(Path(__file__).with_name('kb.py')), '--qa-home', str(qa_home),
                         'record-gate-permission', '--gate-file', str(path)],
                        input=json.dumps(receipt), text=True, check=True, timeout=18)
-    write_json(path, receipt)
+    publish(receipt)
     return int(decision['verdict'] != 'PASS')
 
 

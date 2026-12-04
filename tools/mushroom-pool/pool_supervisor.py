@@ -83,20 +83,34 @@ def recorded_java_pin(qa_home, config, host):
     return pin
 
 
-def require_benchmark_pass(qa_home, revision, *, base=None):
+def benchmark_host_receipts(path, revision):
+    document = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(document, dict) or document.get("candidate") != revision:
+        raise ValueError("The benchmark gate contains a different candidate.")
+    if document.get("version") == 1:
+        return {document.get("host"): document} if document.get("host") in ("mac", "windows") else {}
+    hosts = document.get("hosts")
+    if document.get("version") != 2 or not isinstance(hosts, dict) or any(
+            host not in ("mac", "windows") or not isinstance(receipt, dict)
+            or receipt.get("version") != 1 or receipt.get("candidate") != revision
+            or receipt.get("host") != host for host, receipt in hosts.items()):
+        raise ValueError("The benchmark gate has invalid host receipts.")
+    return hosts
+
+
+def require_benchmark_pass(qa_home, revision, *, host, base=None):
     if not re.fullmatch(r"[a-f0-9]{40}", revision or ""):
         raise RuntimeError("Benchmark promotion requires the candidate's full commit SHA.")
     path = qa_home / "bench" / "gates" / f"{revision}.json"
     try:
-        receipt = json.loads(path.read_text(encoding="utf-8"))
+        receipt = benchmark_host_receipts(path, revision).get(host)
     except FileNotFoundError:
         raise RuntimeError(f"No benchmark PASS for {revision}: {path}") from None
     except (OSError, ValueError) as error:
         raise RuntimeError(f"Could not read the benchmark gate for {revision}: {path}") from error
-    if (not isinstance(receipt, dict) or receipt.get("version") != 1
-            or receipt.get("candidate") != revision or receipt.get("verdict") != "PASS"
+    if (receipt is None or receipt.get("verdict") != "PASS"
             or not re.fullmatch(r"[a-f0-9]{40}", str(receipt.get("base", "")))):
-        raise RuntimeError(f"Benchmark gate did not grant PASS for {revision}: {path}")
+        raise RuntimeError(f"Benchmark gate did not grant PASS for {revision} on {host}: {path}")
     if base is not None and receipt["base"] != base:
         raise RuntimeError(f"Benchmark PASS for {revision} compared a different production pin: {path}")
     return receipt
@@ -122,7 +136,7 @@ def campaign_gate_error(host, revision, config):
         current = campaign_commit(host, recorded_java_pin(QA_HOME, config, host))
         # The active pin keeps its original promotion receipt. A new revision
         # needs a comparison against the current pin before it can take over.
-        require_benchmark_pass(QA_HOME, full, base=current if full != current else None)
+        require_benchmark_pass(QA_HOME, full, host=host, base=current if full != current else None)
     except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as error:
         return str(error)
     return None
