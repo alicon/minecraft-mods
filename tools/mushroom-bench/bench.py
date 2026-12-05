@@ -42,7 +42,8 @@ from dojo_transfer import NATURAL_SUITE, compare_dojo
 from postmortem_metrics import record_trial
 from regression_guards import END_ENTRY, end_entry_gate_trigger, regression_guards
 from resource_starts import STAGES as RESOURCE_STAGES, configured_cases, read_roster, score_report
-from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, record_chat_condition, record_hud_condition, summarize,
+from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log,
+                     record_chat_condition, record_creative_kit, record_hud_condition, summarize,
                      violation_category, violation_counts, violation_events)
 from worker import LinuxBenchmark, REPO, admit_workers, clean_source_build, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
 from pool_supervisor import benchmark_host_receipts, recorded_java_pin
@@ -106,10 +107,12 @@ def reclassify_trial(path, trial, case, revision, definition, *, verify_source=F
                     or receipt.get('dog') != expected_dog):
                 raise ValueError(f'Prior attempt paired a different Windows readiness receipt with {report}')
     outcome, category = classify(report, definition['pass'], trial['returncode'], timed_out)
-    return {**trial, 'outcome': outcome, 'category': category, 'host': trial.get('host', 'mac'),
-            'mushroom_violations': violation_counts(report), 'player_violations': violation_counts(report, subject='player'),
-            'timed_out': timed_out,
-            'imported_from': str(path), 'reclassified': True}
+    if trial.get('kit_id') and definition.get('start', {}).get('origin') != 'assisted':
+        return None
+    reclassified = {**trial, 'outcome': outcome, 'category': category, 'host': trial.get('host', 'mac'),
+                    'mushroom_violations': violation_counts(report), 'player_violations': violation_counts(report, subject='player'),
+                    'timed_out': timed_out, 'imported_from': str(path), 'reclassified': True}
+    return record_creative_kit(reclassified, report, definition.get('stage'), definition.get('environment', {}))
 
 
 def import_trials(paths, expected, roster, definitions, *, linux_settings=None, baseline=False):
@@ -382,6 +385,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
             omitted_guards.update(gate_omissions(receipt))
         omitted_guards = (omitted_guards | {END_ENTRY}) & set(names_to_run)
         names_to_run = [name for name in names_to_run if name not in omitted_guards]
+    home_architect = bool(git('ls-tree', '-r', '--name-only', native_revision,
+                              '--', 'tools/playtest-harness/src/expedition-house.mjs'))
     selected = {name: {**item, 'environment': {**item.get('environment', {}),
                                                'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1' if chat_debug else '0',
                                                'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0',
@@ -395,6 +400,11 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
                 if error.returncode != 1:
                     raise
                 raise ValueError(f'{revision} lacks the native rung verifier for {name}') from error
+    for segment in selected.values():
+        if (segment['environment'].get('MUSHROOM_EXPEDITION_KIT_ID')
+                and (segment['start']['origin'] != 'assisted' or private or args.baseline
+                     or getattr(args, 'gate_priority', False) or not getattr(args, 'gate_preview', False))):
+            raise ValueError('Starter kits are restricted to assisted creative previews')
     if baritone_jar:
         for segment in selected.values():
             segment['baritone_sha256'] = baritone_sha256
@@ -501,6 +511,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
         'hud_debug': hud_debug,
         'observer_handoff': bool(observer_thread),
         'postmortem_sampled': True,
+        **({'home_architect': True} if home_architect else {}),
         'baritone_overlay': BARITONE_OVERLAY,
         **({'hud_fps_sampled': True} if getattr(args, 'sample_hud_fps', False) else {}),
         'live_view': live_view,

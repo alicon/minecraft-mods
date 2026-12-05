@@ -17,6 +17,7 @@ import sqlite3
 import subprocess
 import tempfile
 from threading import Event
+from typing import Optional
 import time
 from uuid import UUID
 
@@ -56,6 +57,7 @@ class Trial:
     creative: str = ''
     heartbeat_only: bool = False
     exploration: bool = False
+    kit_cycle: Optional[int] = None
 
 
 def roster(plan, definitions, fixtures, *, host=None, reduce_regression_guards=False):
@@ -102,19 +104,22 @@ def creative_eligibility(qa, plan):
         for name, stage in managed.items():
             trial = Trial('creative-scout', rotation.revision, 20, stage,
                           (f'seed-{rotation.seed}', rotation.seed, None), creative=name)
-            definition = rotation.definition(stage, name)
-            definition = {**definition, 'environment': {
-                **definition.get('environment', {}), 'MUSHROOM_EXPEDITION_HUD_DEBUG': '1',
-            }}
-            key = fingerprint(java_inputs(trial, definition, 'mac', bridge))
-            inputs[name] = key
-            if needs_rig_review(db, key):
-                continue
-            score = history(db, key)
-            if not score['settled'] and (not new_inputs_only or not score['n']):
-                available.append(name)
-            elif due and score['settled'] and not score['known_failure']:
-                heartbeat.append(name)
+            cycles = range(len(rotation.kits[name])) if name in rotation.kits else [None]
+            for cycle in cycles:
+                definition = rotation.definition(stage, name, kit_cycle=cycle)
+                definition = {**definition, 'environment': {
+                    **definition.get('environment', {}), 'MUSHROOM_EXPEDITION_HUD_DEBUG': '1',
+                }}
+                key = fingerprint(java_inputs(trial, definition, 'mac', bridge))
+                inputs.setdefault(name, key)
+                if needs_rig_review(db, key):
+                    continue
+                score = history(db, key)
+                if not score['settled'] and (not new_inputs_only or not score['n']):
+                    available.append(name)
+                    break
+                if due and score['settled'] and not score['known_failure'] and name not in heartbeat:
+                    heartbeat.append(name)
     return {'managed': list(managed), 'eligible': available or heartbeat, 'fingerprints': inputs}
 
 
@@ -177,14 +182,14 @@ class Backlog:
             return self.trial_path(trial, run_id) / 'creative-result.json'
         return self.bench / 'results' / trial.revision / f'{run_id}.json'
 
-    def creative_trial(self, scenario, seed=None):
+    def creative_trial(self, scenario, seed=None, kit_cycle=None):
         creative = self.creative
         seed = creative.seed if seed is None else seed
         return Trial('creative-scout', creative.revision, 20, creative.stage(scenario),
-                     (f'seed-{seed}', seed, None), creative=scenario, exploration=True)
+                     (f'seed-{seed}', seed, None), creative=scenario, exploration=True, kit_cycle=kit_cycle if scenario in creative.kits else None)
 
     def definition(self, trial):
-        definition = (self.creative.definition(trial.name, trial.creative) if trial.creative
+        definition = (self.creative.definition(trial.name, trial.creative, kit_cycle=trial.kit_cycle) if trial.creative
                       else self.definitions[trial.name])
         if trial.revision not in getattr(self, 'native_revisions', {}):
             return definition
@@ -251,6 +256,7 @@ class Backlog:
             'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,
             **({'live_view': False, 'platform': 'linux'} if host == 'linux' else {}),
             **({'scenario': trial.creative} if trial.creative else {}),
+            **({'kit_id': result['kit_id']} if result.get('kit_id') else {}),
             'segments': {trial.name: summarize([result])}, 'headline': {'product_of_pass_rates': None},
         })
         discard_mac_fixture_copy(self.trial_path(trial, run_id), result, self.bench / 'retention.jsonl')
@@ -293,7 +299,8 @@ class Backlog:
                     preset = self.creative.preset(scenario)
                     group = self.creative.natural_groups.get(scenario) or ('peaks' if preset == 'mountain-climb' else None)
                     entry['seed'] = fresh_seed(seen, biomes, group=group, village=preset == 'near-village')
-                yield self.creative_trial(scenario, entry.get('seed')), entry
+                kit_cycle = state.get('creative_kit_cycles', {}).get(scenario, 0)
+                yield self.creative_trial(scenario, entry.get('seed'), kit_cycle), entry
             positions = range(state['next'], state['next'] + len(trials))
             if variety:
                 natural = [index for index in positions
@@ -385,7 +392,7 @@ class Backlog:
             for run_id, entry in list(state['live'].items()):
                 scenario = entry.get('creative')
                 seed = entry.get('seed')
-                trial = self.creative_trial(scenario, seed) if scenario else trials[entry['index'] % len(trials)]
+                trial = self.creative_trial(scenario, seed, entry.get('kit_cycle')) if scenario else trials[entry['index'] % len(trials)]
                 if seed is not None and not scenario:
                     trial = replace(trial, label='world-exploration', case=seed_case(seed), heartbeat_only=False, exploration=True)
                 receipt = self.receipt_path(trial, run_id)
@@ -456,7 +463,8 @@ class Backlog:
                             trial, entry = admitted
                         elif selected:
                             scenario, cycle = selected
-                            trial = self.creative_trial(scenario)
+                            kit_cycle = state.get('creative_kit_cycles', {}).get(scenario, 0)
+                            trial = self.creative_trial(scenario, kit_cycle=kit_cycle)
                             entry = {'creative': scenario, 'cycle': cycle}
                         else:
                             if not ordinary:
@@ -468,6 +476,9 @@ class Backlog:
                             entry = {'index': index}
                         if 'cycle' in entry:
                             state['creative_cycle'] = entry.pop('cycle')
+                            if trial.kit_cycle is not None:
+                                entry['kit_cycle'] = trial.kit_cycle
+                                state.setdefault('creative_kit_cycles', {})[trial.creative] = trial.kit_cycle + 1
                         else:
                             state['next'] = entry['index'] + 1
                         state['live'][run_id] = {**entry, 'slot': slot, 'started_at': now()}

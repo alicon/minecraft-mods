@@ -69,12 +69,33 @@ class GateTests(unittest.TestCase):
         self.assertEqual(decision['verdict'], 'REJECT')
         self.assertEqual(decision['regressions'], ['S0-adopt'])
         self.assertEqual(decision['segments']['S0-adopt']['dumb_seconds_per_hour']['candidate'], 720)
+        self.assertAlmostEqual(decision['segments']['S0-adopt']['dumb_seconds_per_hour']['regression_p'], 1 / 1024)
+        for trial in candidate['segments']['S0-adopt']['runs'][1:]:
+            trial['postmortem'] = {'span_seconds': 60, 'dumb_seconds': 5}
+        noise = compare_gate(base, candidate, ('S0-adopt',), require_postmortem=True)
+        self.assertEqual(noise['segments']['S0-adopt']['dumb_seconds_per_hour']['regression_p'], 0.5)
+        self.assertEqual(noise['regressions'], [])
         candidate['segments']['S0-adopt']['runs'][0].pop('postmortem')
         decision = compare_gate(base, candidate, ('S0-adopt',), require_postmortem=True)
         self.assertEqual(decision['invalid_segments'], ['S0-adopt'])
 
     def evaluate(self, base, candidate, claims=(), **kwargs):
         return compare_gate(base, candidate, ('S4-blaze',), claims, **kwargs)
+
+    def test_idle_stall_claim_uses_both_arms_even_when_objective_rates_tie(self):
+        base, candidate = cohort(10, 10)
+        for arm, penalty in ((base, 30), (candidate, 2)):
+            for trial in arm['segments']['S4-blaze']['runs']:
+                trial.update(idle_seconds=penalty, idle_penalty=penalty, play_score=100 - penalty)
+        claim = 'category:idle-stall'
+        result = self.evaluate(base, candidate, (claim,))
+        self.assertEqual(result['verdict'], 'PASS')
+        self.assertEqual(result['category_counts'][claim], {'base': 10, 'candidate': 0})
+        self.assertEqual(self.evaluate(candidate, candidate, (claim,))['verdict'], 'REJECT')
+        candidate['segments']['S4-blaze']['runs'][0].update(idle_seconds=None, idle_penalty=None, play_score=None)
+        incomplete = self.evaluate(base, candidate, (claim,))
+        self.assertEqual(incomplete['verdict'], 'REJECT')
+        self.assertTrue(incomplete['segments']['S4-blaze']['idle_trace_missing'])
 
     def test_large_first_look_changes_can_stop_and_close_returns_need_the_rest(self):
         def look(before, after, offset=0):

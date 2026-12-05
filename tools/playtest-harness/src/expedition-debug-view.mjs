@@ -66,6 +66,7 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
   };
   let { objective, acted, discarded, dog, companion, decision, decisionAt, advice, progress, player, mushroom, driver } = previous;
   driver ??= identity.driver ?? 'Rules';
+  const cave = ['cave-expedition', 'creative-cave-expedition', 'creative-ravine-expedition'].includes(identity.stage);
   for (const line of log) {
     const found = /^\[([^\]]+)\] (Objective|Decision|Progress) \| (.+)$/.exec(line);
     if (!found) continue;
@@ -102,10 +103,12 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
     if (!Array.isArray(sightings)) continue;
     const nearby = sightings.find(entity => entity?.type === dogType && (!companion || entity.uuid === companion));
     if (!nearby || !Number.isFinite(nearby.health)) continue;
-    const blocks = Number.isFinite(nearby.distance) ? Math.round(nearby.distance) : null;
-    const distance = blocks === null ? '' : `, ${blocks} ${blocks === 1 ? 'block' : 'blocks'} away`;
+    const waiting = cave && nearby.sitting === true;
+    const blocks = !waiting && Number.isFinite(nearby.distance) ? Math.round(nearby.distance) : null;
+    const distance = waiting ? ', waiting at entrance' : blocks === null ? '' : `, ${blocks} ${blocks === 1 ? 'block' : 'blocks'} away`;
     dog = `${Number(nearby.health.toFixed(1))} HP${distance}${nearby.recentlyHurt ? ', recently hurt' : ''}`;
-    mushroom = { health: nearby.health, distance: blocks, recentlyHurt: nearby.recentlyHurt === true };
+    mushroom = { health: nearby.health, distance: blocks, recentlyHurt: nearby.recentlyHurt === true,
+      ...(waiting ? { sitting: true } : {}) };
   }
   for (const row of records(reviews)) {
     if (typeof row.goal !== 'string') continue;
@@ -189,14 +192,17 @@ async function publish(report, deadline = Infinity) {
       const status = (await readFile(join(report, 'status'), 'utf8')).trim();
       if (status && !running.has(status) && !starting.has(status)) break;
       if (Date.now() - logsAt >= 6000) {
-        const [log, actions, reviews, spoken] = await Promise.all([
+        const [log, actions, reviews, spoken, watched] = await Promise.all([
           tail(join(report, 'playtest.log'), 32_768),
           tail(join(report, 'actions.jsonl'), 65_536),
           tail(join(report, 'expedition-review-decisions.jsonl'), 32_768),
           tail(join(report, 'narration.jsonl'), 2048),
+          tail(join(report, 'watcher-narration.jsonl'), 2048),
         ]);
         streams = [log, actions, reviews];
-        voice = records(spoken).at(-1) ?? null;
+        const latestObservation = records(watched).at(-1);
+        voice = latestObservation?.line && Date.now() - Date.parse(latestObservation.at) < 90_000
+          ? latestObservation : records(spoken).at(-1) ?? null;
         logsAt = Date.now();
       }
       const dojo = stage === 'dojo'

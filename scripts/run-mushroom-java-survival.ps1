@@ -12,6 +12,7 @@ $root = Split-Path $PSScriptRoot -Parent
 Set-Location -LiteralPath $root
 
 if (!$env:MUSHROOM_EXPEDITION_STAGE) { $env:MUSHROOM_EXPEDITION_STAGE = 'adoption' }
+if (!$env:MUSHROOM_EXPEDITION_SMOOTH_LOOK) { $env:MUSHROOM_EXPEDITION_SMOOTH_LOOK = '1' }
 if (!$env:MUSHROOM_EXPEDITION_SEED) { $env:MUSHROOM_EXPEDITION_SEED = '1' }
 if (!$env:MUSHROOM_EXPEDITION_SPAWN_RADIUS) { $env:MUSHROOM_EXPEDITION_SPAWN_RADIUS = '0' }
 $assisted = $env:MUSHROOM_EXPEDITION_STAGE -eq 'assisted'

@@ -7,6 +7,8 @@ from pathlib import Path
 from math import comb, sqrt
 import re
 
+from idle_score import idle_score
+
 
 OUTCOMES = ('pass', 'fail-bot', 'fail-mushroom', 'fail-harness', 'timeout')
 LAUNCH_PASS = 'Verification | The native game test passed.'
@@ -54,6 +56,74 @@ def record_chat_condition(result, requested):
     if modes == {'1' if requested else '0'}:
         return {**result, 'chat_debug': requested}
     return {**result, 'outcome': 'fail-harness', 'category': 'Native launcher set a different chat condition'}
+
+
+def native_scenario_score(report, stage):
+    key = {'strip-mining': 'strip_mining', 'cave-expedition': 'cave_expedition',
+           'forest-fire': 'forest_fire', 'deep-dive': 'deep_dive'}.get(stage)
+    if not key:
+        return {}
+    try:
+        score = json.loads(read_log(report, f'{stage}-native.json'))
+    except ValueError:
+        return {}
+    return {key: score} if isinstance(score, dict) else {}
+
+
+def deep_dive_failure(report):
+    score = native_scenario_score(report, 'deep-dive').get('deep_dive')
+    if not score or score.get('passed') is True:
+        return None
+    if score.get('measurement_valid') is not True:
+        return 'fail-harness', 'Deep dive did not witness a completed underwater task'
+    if score.get('dog_drowned') is True and score.get('dog_deaths') == 1:
+        return 'fail-mushroom', 'companion-drowning: Mushroom drowned during the deep dive'
+    if score.get('dog_deaths') == 1:
+        return 'fail-mushroom', 'deep-dive: Mushroom died during the dive'
+    if score.get('dog_regrouped') is False:
+        return 'fail-mushroom', 'deep-dive: Mushroom did not regroup at the pier'
+    return 'fail-bot', 'Deep dive missed the required native air trick'
+
+
+def forest_fire_failure(report):
+    score = native_scenario_score(report, 'forest-fire').get('forest_fire')
+    if not score or score.get('passed') is True:
+        return None
+    fields = ('passed', 'measurement_valid', 'survived', 'autonomous_escape', 'regrouped')
+    if any(type(score.get(field)) is not bool for field in fields) or score['measurement_valid'] is not True:
+        return 'fail-harness', 'Forest fire did not produce a valid autonomous observation'
+    if not score.get('survived'):
+        return 'fail-mushroom', 'forest-fire-escape: Mushroom died'
+    if not score.get('autonomous_escape'):
+        return 'fail-mushroom', 'forest-fire-escape: Mushroom stayed within the fire hazard'
+    if not score.get('regrouped'):
+        return 'fail-mushroom', 'forest-fire-escape: Mushroom did not regroup'
+    return 'fail-mushroom', 'forest-fire-escape: Mushroom crossed fire without extinguishing himself'
+
+
+def record_creative_kit(result, report, stage, environment):
+    expected = environment.get('MUSHROOM_EXPEDITION_KIT_ID')
+    raw = read_log(report, 'creative-kit.json')
+    if not raw and not expected:
+        return result
+
+    try:
+        receipt = json.loads(raw) if raw else None
+    except ValueError:
+        receipt = None
+    kit = receipt.get('kit_id') if isinstance(receipt, dict) else None
+    defaults = {'cave-expedition': ('cave-explorer', 'ravine-adventurer'), 'strip-mining': ('strip-miner',), 'forest-fire': ('pyro',),
+                'deep-dive': ('dive-standard',)}
+    if expected:
+        valid = (kit == expected and receipt.get('scenario') == environment.get('MUSHROOM_EXPEDITION_KIT_SCENARIO')
+                 and receipt.get('kit_roll') == environment.get('MUSHROOM_EXPEDITION_KIT_ROLL'))
+    else:
+        valid = kit in defaults.get(stage, ())
+    if (result.get('origin') == 'assisted' and valid and receipt.get('origin') == 'assisted'
+            and receipt.get('delivery') in ('inventory', 'chest') and receipt.get('items')):
+        return {**result, 'kit_id': kit, 'creative_kit': receipt}
+    return {**result, 'outcome': 'fail-harness', 'category': 'Native Survival kit attestation does not match the assisted start',
+            **({'requested_kit_id': expected} if expected else {})}
 
 
 def record_hud_condition(result, requested):
@@ -149,6 +219,10 @@ def classify(report, criteria, returncode, timed_out=False, *, include_passive=T
         for marker in criteria['log_markers']
     ):
         return 'pass', None
+    if not timed_out and returncode:
+        scenario_failure = deep_dive_failure(report) or forest_fire_failure(report)
+        if scenario_failure:
+            return scenario_failure
     events = violation_events(report, subject='mushroom') if include_passive else []
     monitor = read_log(report, 'mushroom-invariant-violation').strip()
     if events:
@@ -230,13 +304,28 @@ def fisher_exact(a_pass, a_fail, b_pass, b_fail, alternative='two-sided'):
     return sum(included) / comb(first + second, successes)
 
 
+def record_idle_score(run):
+    if 'idle_penalty' in run:
+        return run
+    measured = idle_score(run['report']) if run.get('report') and run['outcome'] != 'fail-harness' else None
+    if measured is None:
+        run.update(idle_seconds=None, idle_penalty=None, play_score=None)
+    else:
+        run.update(measured, play_score=max(0, 100 * (run['outcome'] == 'pass') - measured['idle_penalty']))
+    return run
+
+
 def summarize(runs, unavailable=None):
     counts = Counter(run['outcome'] for run in runs)
     trials = len(runs) - counts['fail-harness']
     invalid = bool(runs and 5 * counts['fail-harness'] > len(runs))
     invariant_counts = Counter()
     player_counts = Counter()
+    measured = []
     for run in runs:
+        record_idle_score(run)
+        if run['outcome'] != 'fail-harness' and run.get('play_score') is not None:
+            measured.append(run)
         invariant_counts.update(run.get('mushroom_violations', {}))
         player_counts.update(run.get('player_violations', {}))
     summary = {
@@ -252,6 +341,12 @@ def summarize(runs, unavailable=None):
         'runs': runs,
         'invalid': invalid,
     }
+    summary['idle_scored_trials'] = len(measured)
+    summary['mean_idle_penalty'] = (sum(run['idle_penalty'] for run in measured) / len(measured)
+                                    if measured else None)
+    # A partially measured cohort keeps its pass rate but has no comparable adjusted score.
+    summary['play_score'] = (sum(run['play_score'] for run in measured) / trials
+                             if trials and len(measured) == trials else None)
     if unavailable:
         summary['unavailable'] = unavailable
     return summary
@@ -272,8 +367,8 @@ def compare(before, after):
         return f'{value:.4f}' if value is not None else '—'
 
     lines = [
-        '| Segment | A rate | B rate | Difference | Fisher p |',
-        '| --- | ---: | ---: | ---: | ---: |',
+        '| Segment | A rate | B rate | Difference | Fisher p | A play score | B play score |',
+        '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
     ]
     for name in dict.fromkeys((*before['segments'], *after['segments'])):
         a, b = (result['segments'].get(name, {}) for result in (before, after))
@@ -284,7 +379,9 @@ def compare(before, after):
                               b['pass'], b['k'] - b['fail-harness'] - b['pass']) if valid else None)
         a_display = 'invalid' if a.get('invalid') else fmt(a_rate)
         b_display = 'invalid' if b.get('invalid') else fmt(b_rate)
-        lines.append(f'| {name} | {a_display} | {b_display} | {fmt(diff)} | {fmt(exact)} |')
+        play = [fmt(summarize(row['runs']).get('play_score') if 'runs' in row else row.get('play_score'))
+                for row in (a, b)]
+        lines.append(f'| {name} | {a_display} | {b_display} | {fmt(diff)} | {fmt(exact)} | {play[0]} | {play[1]} |')
     a_head, b_head = (row['headline']['product_of_pass_rates'] for row in (before, after))
     diff = b_head - a_head if a_head is not None and b_head is not None else None
     lines.extend(('', f'Headline A {fmt(a_head)}, B {fmt(b_head)}, difference {fmt(diff)}'))

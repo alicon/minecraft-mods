@@ -50,6 +50,8 @@ Reply with JSON only:
 def api_key():
     if os.environ.get('OPENAI_API_KEY'):
         return os.environ['OPENAI_API_KEY']
+    if sys.platform != 'darwin':
+        sys.exit('Set OPENAI_API_KEY to run the Linux watcher')
     found = subprocess.run(['security', 'find-generic-password', '-s', 'mushroom-watcher', '-w'],
                            capture_output=True, text=True)
     if found.returncode == 0 and found.stdout.strip():
@@ -66,33 +68,6 @@ def latest_report():
         except OSError:
             pass
     return max(candidates, key=lambda p: (p / 'status').stat().st_mtime) if candidates else None
-
-
-SAY_PREFIX = 'Says · '
-SAY_SECONDS = 60
-
-
-def show_on_hud(report, line):
-    """Put the spoken line under the HUD's own lines. The game rereads debug-view.json every couple of
-    seconds and the controller rewrites it as it goes, so this is re-applied each loop while the line is fresh."""
-    path = report / 'debug-view.json'
-    try:
-        view = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return
-    if not isinstance(view, list):
-        return
-    rest = [entry for entry in view if not str(entry).startswith(SAY_PREFIX)]
-    # Second slot: the HUD gives its first two entries two wrapped lines each, the rest one.
-    wanted = rest[:1] + [SAY_PREFIX + line] + rest[1:]
-    if wanted == view:
-        return
-    temporary = path.with_name(f'.{path.name}.watcher')
-    try:
-        temporary.write_text(json.dumps(wanted))
-        temporary.replace(path)
-    except OSError:
-        pass
 
 
 def small_jpeg(png):
@@ -175,7 +150,6 @@ def main():
     seen_bumps = set()
     spoke_at = -1e9
     spoke_kinds = frozenset()
-    saying, say_until = '', 0.0
     while (report / 'status').exists() and (report / 'status').read_text().strip() in ('ready', 'starting'):
         png = live_views.capture_native_frame(report, capture.timeout)
         if png:
@@ -211,19 +185,14 @@ def main():
             fresh = kinds and not (kinds & spoke_kinds)
             if line and (fresh and since >= args.min_gap or since >= args.reminder):
                 spoke_at, spoke_kinds = time.monotonic(), kinds or spoke_kinds
-                # The in-game HUD and chat bridge show recent "[time] Avatar | text" lines from playtest.log.
-                stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
-                with open(report / 'playtest.log', 'a') as log:
-                    log.write(f'[{stamp}] Avatar | {line}\n')
-                saying, say_until = line, time.monotonic() + SAY_SECONDS
+                with open(report / 'watcher-narration.jsonl', 'a') as log:
+                    log.write(json.dumps({'at': row['at'], 'source': 'Avatar', 'line': line}) + '\n')
             stuck = ' [STUCK]' if any(n.get('stuck') for n in verdict.get('noticed', [])) else ''
             print(f"{row['at'][11:19]} ({seconds}s){stuck} {verdict.get('line', '')}", flush=True)
             for noticing in verdict.get('noticed', []):
                 print(f"    · {noticing.get('kind')}: {noticing.get('evidence')}", flush=True)
             if args.once:
                 return 0
-        if saying and time.monotonic() < say_until:
-            show_on_hud(report, saying)
         time.sleep(1.5)
     print('report finished', flush=True)
     return 0

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from urllib.request import Request, urlopen
 
+from idle_score import CAP as IDLE_PENALTY_CAP
 from results import fisher_exact, read_log, summarize
 from postmortem_metrics import matched_rates
 
@@ -15,6 +16,7 @@ from postmortem_metrics import matched_rates
 SIGNIFICANCE = 0.10
 FIRST_LOOK = 5
 FIRST_LOOK_SIGNIFICANCE = 0.025
+IDLE_STALL = 'idle-stall'
 BARITONE_OVERLAY = {'renderGoal': True, 'renderPath': True}
 DECISIVE_RATE_CHANGE = 0.60
 APPLIED_TICK_RATE = re.compile(r'^\ufeff?\[[^\n]+\] Tick rate \| (\d+)$', re.MULTILINE)
@@ -90,6 +92,7 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
     categories = (Counter(), Counter())
     totals = [0, 0]
     measures_categories = any(claim.startswith('category:') for claim in claims)
+    measures_idle = f'category:{IDLE_STALL}' in claims
     for name in segments:
         before = base['segments'][name]['runs']
         after = candidate['segments'][name]['runs']
@@ -110,6 +113,8 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
                 raise ValueError(f'Linux benchmark display conditions differ for {name}')
         a, b = summarize(before), summarize(after)
         row = {'base_rate': a['pass_rate'], 'candidate_rate': b['pass_rate'],
+               'base_play_score': a['play_score'], 'candidate_play_score': b['play_score'],
+               'base_idle_penalty': a['mean_idle_penalty'], 'candidate_idle_penalty': b['mean_idle_penalty'],
                'regression_p': None, 'improvement_p': None}
         rows[name] = row
         mismatches = {side: tick_rate_mismatches(runs, base['tick_rate'])
@@ -119,6 +124,10 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
                                           if private else mismatches)
         if ('tick_rate_mismatches' in row or a['invalid'] or b['invalid']
                 or a['pass_rate'] is None or b['pass_rate'] is None):
+            invalid.append(name)
+            continue
+        if measures_idle and (a['play_score'] is None or b['play_score'] is None):
+            row['idle_trace_missing'] = True
             invalid.append(name)
             continue
         a_runs, b_runs = eligible(before), eligible(after)
@@ -138,7 +147,7 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
                 row['dumb_seconds_per_hour'] = rate
                 if not rate['complete']:
                     invalid.append(name)
-                elif rate['candidate'] > rate['base']:
+                elif rate['regression_p'] < 0.10:
                     stall_regressions.append(name)
                     if name not in regressions:
                         regressions.append(name)
@@ -147,7 +156,10 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
                 totals[side] += len(runs)
                 for trial in runs:
                     keys = category_evidence(name, trial) if category_evidence else (trial.get('category'),)
-                    categories[side].update(set(filter(None, keys)))
+                    observed = set(filter(None, keys))
+                    if measures_idle and trial['idle_penalty'] >= IDLE_PENALTY_CAP:
+                        observed.add(IDLE_STALL)
+                    categories[side].update(observed)
 
     measured = {}
     category_counts = {}
@@ -286,9 +298,11 @@ def cohort_table(decision):
         if rate := segment.get('dumb_seconds_per_hour'):
             if rate['complete']:
                 rows.append(f'\n{name} dumb-seconds per logged hour {rate["base"]:.1f} → {rate["candidate"]:.1f} '
-                            f'across {rate["pairs"]} matched starts.')
+                            f'across {rate["pairs"]} matched starts (one-sided p={display(rate.get("regression_p"))}).')
             else:
                 rows.append(f'\n{name} has postmortems for {rate["pairs"]}/{rate["expected"]} matched starts.')
+        if segment.get('idle_trace_missing'):
+            rows.append(f'\n{name} has missing native idle observations.')
         if mismatches := segment.get('tick_rate_mismatches'):
             a, b = (value if isinstance(value, int) else len(value)
                     for value in (mismatches['base'], mismatches['candidate']))

@@ -218,7 +218,7 @@ async function cookRations(action, craft, needed) {
       const fuel = Math.max(0, ...inventory.filter(item => item.id.endsWith('_planks')).map(item => item.count));
       if (!meat || !fuel) break;
       const amount = Math.min(needed, meat.count, Math.floor(fuel * 1.5));
-      await cookExpeditionFood(action, meat.id, amount);
+      await cookExpeditionFood(action, meat.id, amount, pos);
       needed -= amount;
     }
   } finally {

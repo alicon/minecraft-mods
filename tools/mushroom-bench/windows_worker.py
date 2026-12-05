@@ -14,7 +14,7 @@ import time
 
 from java_information import hud_debug_value
 from fixtures import prepare_restore, read_json, sha256, write_json
-from results import classify, record_native_proof, violation_counts
+from results import classify, native_scenario_score, record_creative_kit, record_native_proof, violation_counts
 from worker import DEBUG_VIEW, REPO, ssh_base_cmd, wall_timeout_seconds
 from windows_ssh import incomplete_powershell_payload, powershell_stdin
 
@@ -406,11 +406,13 @@ def write_setup_error(report, error):
 def trial_result(root, report, segment, case, fixture_digest, returncode, timed_out, ready):
     timed_out = timed_out and ready
     outcome, category = classify(report, segment['pass'], returncode, timed_out)
-    return {
+    result = {
         'fixture': case[0], 'seed': case[1], 'origin': segment['start']['origin'], 'host': 'windows',
+        **native_scenario_score(report, segment.get('stage')),
         'mushroom_violations': violation_counts(report),
         'player_violations': violation_counts(report, subject='player'),
         'outcome': outcome, 'category': category, 'report': str(report), 'returncode': returncode,
         'timed_out': timed_out,
         'fixture_sha256': fixture_digest, 'ready_receipt': str(root / 'windows-ready.json') if ready else None,
     }
+    return record_creative_kit(result, report, segment.get('stage'), segment.get('environment', {}))
