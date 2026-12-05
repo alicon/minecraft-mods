@@ -51,6 +51,8 @@ def run(args):
         env['MUSHROOM_DOJO_PARAMS'] = args.params
     if args.label:
         env['MUSHROOM_DOJO_LABEL'] = args.label
+    if args.champion:
+        env['MUSHROOM_DOJO_CHAMPION'] = args.champion
     failures = 0
     for session in range(args.sessions):
         # A fresh world seed per session keeps terrain variety high; arenas are keyed within it.
@@ -86,10 +88,15 @@ def summary(args):
         rows = [json.loads(line) for line in results.read_text().splitlines() if line.strip()]
     out = {'tries': len(rows)}
     if rows:
-        reached = sum(row['reached'] for row in rows)
-        out['reached'] = f'{reached}/{len(rows)}'
-        out['mean_score'] = round(sum(row['score'] for row in rows) / len(rows), 1)
-        out['mean_facing_error'] = round(sum(row['facingError'] for row in rows) / len(rows), 1)
+        # Each drill reports its own success field; facing error only exists for walking.
+        for field in ('reached', 'collected', 'survived'):
+            scored = [row for row in rows if field in row]
+            if scored:
+                out[field] = f'{sum(bool(row[field]) for row in scored)}/{len(scored)}'
+        out['mean_score'] = round(sum(row.get('score', 0) for row in rows) / len(rows), 1)
+        facing = [row['facingError'] for row in rows if 'facingError' in row]
+        if facing:
+            out['mean_facing_error'] = round(sum(facing) / len(facing), 1)
         out['biomes'] = len({row.get('biome') for row in rows})
     state_path = state_dir / 'state.json'
     if state_path.exists():
@@ -119,6 +126,7 @@ def main():
     r.add_argument('--seed', type=int, default=0)
     r.add_argument('--params')
     r.add_argument('--label')
+    r.add_argument('--champion', help='confirm mode: JSON knobs over production to test instead of the annealed best')
     r.add_argument('--jar', type=Path, default=DEFAULT_JAR)
     s = sub.add_parser('summary')
     s.add_argument('--state', required=True)

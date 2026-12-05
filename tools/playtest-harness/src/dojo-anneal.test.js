@@ -100,14 +100,22 @@ test('mastery levels the drill up and reheats every chain', () => {
   assert.equal(state.best.score, null);
 });
 
-test('paired summary reports the difference, interval and significance', () => {
-  const { pairedSummary } = anneal;
-  const base = [50, 60, 55, 65, 58, 52, 61, 57, 59, 54];
-  const better = base.map(v => v + 10 + (v % 3));
+test('paired summary: significant on a real gain, refuses tiny samples, calm on noise', () => {
+  const { pairedSummary, CONFIRM_MIN_PAIRS } = anneal;
+  const base = Array.from({ length: 24 }, (_, i) => 50 + (i * 7) % 15);
+  const better = base.map((v, i) => v + 8 + (i % 4));
   const summary = pairedSummary(base, better);
-  assert.ok(summary.meanDiff > 10 && summary.ci95[0] > 0 && summary.p < 0.001, JSON.stringify(summary));
-  const same = pairedSummary(base, base.map((v, i) => v + (i % 2 ? 1 : -1)));
-  assert.ok(same.p > 0.5, JSON.stringify(same));
+  assert.ok(summary.complete && summary.meanDiff > 8 && summary.ci95[0] > 0 && summary.p < 0.001, JSON.stringify(summary));
+  const one = pairedSummary([0], [80]);
+  assert.equal(one.complete, false);
+  assert.equal(one.ci95, null);
+  assert.equal(one.p, null);
+  const few = pairedSummary([0, 0, 0], [80, 80, 80]);
+  assert.equal(few.complete, false);
+  assert.ok(few.p >= 0.25, `three pairs cannot be very significant, p=${few.p}`);
+  const noise = pairedSummary(base, base.map((v, i) => v + (i % 2 ? 3 : -3)));
+  assert.ok(noise.p > 0.5 && noise.ci95[0] < 0 && noise.ci95[1] > 0, JSON.stringify(noise));
+  assert.ok(CONFIRM_MIN_PAIRS >= 20);
 });
 
 test('the bandit tries every chain once before favoring gains', () => {

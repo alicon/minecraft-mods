@@ -1,5 +1,6 @@
 // Skill dojo (#301) drill 1: walk to a gold marker about 20 blocks away on natural terrain.
 // The walking strategy is a parameter set so the dojo optimizer can anneal it.
+import { canHopToward, hopToward } from './expedition-unstuck.mjs';
 
 export const PRODUCTION_WALK = Object.freeze({
   // How the production Rules controller walks today: a pitch-only look, then one long go_to.
@@ -24,6 +25,7 @@ export const WALK_SPACE = Object.freeze({
 
 const TRY_TICKS = 600;
 const ARRIVED = 1.6;
+const ARRIVED_HEIGHT = 1.5;
 
 export function headingTo(from, to) {
   return Math.atan2(-(to.x - from.x), to.z - from.z) * 180 / Math.PI;
@@ -35,6 +37,12 @@ export function angleBetween(a, b) {
 
 function horizontal(a, b) {
   return Math.hypot(b.x - a.x, b.z - a.z);
+}
+
+/** On the marker's own footing: close in X/Z, at its height, and standing. */
+export function arrived(pose, target) {
+  return horizontal(pose.position, target) <= ARRIVED
+    && Math.abs(pose.position.y - target.y) <= ARRIVED_HEIGHT && pose.onGround !== false;
 }
 
 /** Composite fitness, higher is better. Reaching the marker dominates, then speed, then facing. */
@@ -61,7 +69,9 @@ export async function walkTry(action, arena, params) {
   let stuck = 0;
   let segments = 0;
   let unstuckUsed = 0;
-  while (pose.gameTime - begin < TRY_TICKS && horizontal(pose.position, target) > ARRIVED) {
+  let lastResult;
+  const stuckReasons = {};
+  while (pose.gameTime - begin < TRY_TICKS && !arrived(pose, target)) {
     const here = pose.position;
     let aim = target;
     const left = horizontal(here, target);
@@ -76,21 +86,24 @@ export async function walkTry(action, arena, params) {
       pos: goal, stopDistance: params.stopDistance, maxTicks: params.segmentTicks,
     });
     segments++;
+    lastResult = result;
     const after = await action('observe');
     const step = horizontal(here, after.position);
     if (step > 0.3) {
       facingWeighted += angleBetween(after.yaw, headingTo(here, after.position)) * step;
       walked += step;
     }
-    if (step < 0.5 && !result?.arrived) stuck++;
-    else stuck = 0;
+    if (step < 0.5 && !result?.arrived) {
+      stuck++;
+      const kind = String(result?.reason ?? 'none').replace(/ at -?\d+,-?\d+,-?\d+.*$/, '');
+      stuckReasons[kind] = (stuckReasons[kind] ?? 0) + 1;
+    } else stuck = 0;
     if (stuck >= params.stuckSegments) {
-      if (params.unstuck === 'none') break;
+      // Same allowlist as production: never hop on a hazard stop (drop, lava, water, damage...).
+      if (params.unstuck === 'none' || !canHopToward(lastResult)) break;
       unstuckUsed++;
       const toward = headingTo(after.position, target);
-      if (params.unstuck === 'jump' || params.unstuck === 'both') {
-        await action('move', { yaw: toward, forward: true, jump: true, ticks: 12 });
-      }
+      if (params.unstuck === 'jump' || params.unstuck === 'both') await hopToward(action, after.position, target);
       if (params.unstuck === 'sidestep' || (params.unstuck === 'both' && unstuckUsed % 2 === 0)) {
         await action('move', { yaw: toward + (unstuckUsed % 2 ? 70 : -70), forward: true, jump: true, ticks: 14 });
       }
@@ -102,13 +115,14 @@ export async function walkTry(action, arena, params) {
   const end = pose.position;
   const remaining = horizontal(end, target);
   const outcome = {
-    reached: remaining <= ARRIVED,
+    reached: arrived(pose, target),
     ticks: pose.gameTime - begin,
     progress: total > 0 ? (total - remaining) / total : 1,
     facingError: walked > 0 ? facingWeighted / walked : 0,
     efficiency: walked > 0 ? Math.min(1, (total - remaining) / walked) : 0,
     segments,
     unstuck: unstuckUsed,
+    stuckReasons,
     healthLost: 20 - (pose.health ?? 20),
   };
   return { ...outcome, score: walkScore(outcome) };

@@ -70,7 +70,7 @@ def drill_summary(folder):
                      'improvements': chain['improvements']} for chain in state.get('chains', [])],
             last_rounds=[{key: entry.get(key) for key in ('round', 'chain', 'delta', 'accepted', 'temperatureAfter')}
                          for entry in state.get('history', [])[-8:]][::-1],
-            confirmations=[{key: entry.get(key) for key in ('at', 'level', 'n', 'baseMean', 'candidateMean', 'meanDiff', 'ci95', 'p')}
+            confirmations=[{key: entry.get(key) for key in ('at', 'level', 'n', 'minPairs', 'complete', 'ablation', 'baseMean', 'candidateMean', 'meanDiff', 'ci95', 'p')}
                            for entry in state.get('confirmations', [])[-3:]][::-1],
         )
     return summary

@@ -184,23 +184,54 @@ export function maybeLevelUp(state) {
   return true;
 }
 
-/** Paired comparison summary: mean difference, a 95% interval, and a two-sided normal-approximation p. */
+export const CONFIRM_MIN_PAIRS = 20;
+
+// Two-sided 95% Student t quantiles by degrees of freedom; beyond 30 the normal value is close enough.
+const T95 = [NaN, 12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160,
+  2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042];
+
+/**
+ * Paired comparison: mean difference, a t-based 95% interval, and a two-sided sign-flip permutation p
+ * (exact up to 16 pairs, 20,000 seeded resamples beyond). Fewer than CONFIRM_MIN_PAIRS pairs is incomplete.
+ */
 export function pairedSummary(base, candidate) {
   const diffs = base.map((value, index) => candidate[index] - value);
   const n = diffs.length;
-  const mean = diffs.reduce((sum, value) => sum + value, 0) / n;
-  const variance = n > 1 ? diffs.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (n - 1) : 0;
-  const se = Math.sqrt(variance / n);
-  const z = se > 0 ? mean / se : (mean === 0 ? 0 : Infinity);
-  const p = se > 0 ? 2 * (1 - normalCdf(Math.abs(z))) : (mean === 0 ? 1 : 0);
-  return { n, meanDiff: mean, ci95: [mean - 1.96 * se, mean + 1.96 * se], p,
-    baseMean: base.reduce((a, b) => a + b, 0) / n, candidateMean: candidate.reduce((a, b) => a + b, 0) / n };
+  const mean = n ? diffs.reduce((sum, value) => sum + value, 0) / n : NaN;
+  const out = {
+    n, meanDiff: mean, complete: n >= CONFIRM_MIN_PAIRS, minPairs: CONFIRM_MIN_PAIRS,
+    baseMean: n ? base.reduce((a, b) => a + b, 0) / n : NaN,
+    candidateMean: n ? candidate.reduce((a, b) => a + b, 0) / n : NaN,
+    ci95: null, p: null,
+  };
+  if (n < 2) return out;
+  const variance = diffs.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (n - 1);
+  const half = (T95[n - 1] ?? 1.96) * Math.sqrt(variance / n);
+  out.ci95 = [mean - half, mean + half];
+  out.p = signFlipP(diffs);
+  return out;
 }
 
-function normalCdf(x) {
-  // Abramowitz-Stegun 7.1.26 via erf.
-  const t = 1 / (1 + 0.3275911 * x / Math.SQRT2);
-  const erf = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592)
-    * t * Math.exp(-(x * x) / 2);
-  return 0.5 * (1 + erf);
+function signFlipP(diffs) {
+  const n = diffs.length;
+  const observed = Math.abs(diffs.reduce((a, b) => a + b, 0));
+  const extreme = total => Math.abs(total) >= observed - 1e-9;
+  if (n <= 16) {
+    let hits = 0;
+    for (let mask = 0; mask < 1 << n; mask++) {
+      let total = 0;
+      for (let i = 0; i < n; i++) total += mask & (1 << i) ? -diffs[i] : diffs[i];
+      if (extreme(total)) hits++;
+    }
+    return hits / (1 << n);
+  }
+  const random = rng(n * 7919);
+  const draws = 20_000;
+  let hits = 1;
+  for (let draw = 0; draw < draws; draw++) {
+    let total = 0;
+    for (const value of diffs) total += random() < 0.5 ? -value : value;
+    if (extreme(total)) hits++;
+  }
+  return hits / (draws + 1);
 }

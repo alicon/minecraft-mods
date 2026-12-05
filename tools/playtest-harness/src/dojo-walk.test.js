@@ -7,7 +7,7 @@ test.before(async () => {
 });
 
 // A flat toy world: go_to moves 0.2 blocks per tick toward the goal; the camera lags unless pre-turned.
-function toyWorld({ wall = false } = {}) {
+function toyWorld({ wall = false, reason = 'blocked by minecraft:stone at 5,64,0' } = {}) {
   const state = { position: { x: 0.5, y: 64, z: 0.5 }, yaw: 90, gameTime: 0, calls: [] };
   return {
     state,
@@ -29,7 +29,7 @@ function toyWorld({ wall = false } = {}) {
         const left = Math.hypot(goal.x - state.position.x, goal.z - state.position.z);
         const ticks = Math.min(args.maxTicks, Math.ceil(left / 0.2));
         state.gameTime += ticks;
-        if (wall) return { arrived: false, reason: 'blocked by stone' };
+        if (wall) return { arrived: false, reason };
         const step = Math.min(left, ticks * 0.2);
         const f = left > 0 ? step / left : 0;
         state.position.x += (goal.x - state.position.x) * f;
@@ -74,4 +74,31 @@ test('score ordering: reached beats not reached, faster beats slower', () => {
   assert.ok(walkScore(base) > walkScore({ ...base, ticks: 300 }));
   assert.ok(walkScore({ ...base, ticks: 600, facingError: 90 }) > walkScore({ reached: false, progress: 0.99 }));
   assert.equal(walkScore(base), 100);
+});
+
+test('standing far below the marker is not arrival', async () => {
+  const { walkTry: run, PRODUCTION_WALK: production } = await import('./dojo-walk.mjs');
+  let time = 0;
+  const action = async name => {
+    if (name === 'observe') {
+      time += 20;
+      return { gameTime: time, inWorld: true, dead: false, onGround: true, health: 20, yaw: 0,
+        position: { x: 20.5, y: 44, z: 0.5 } };
+    }
+    if (name === 'go_to') return { arrived: false, reason: 'no path' };
+    return {};
+  };
+  const outcome = await run(action, { target: [20, 64, 0] }, production);
+  assert.equal(outcome.reached, false);
+  assert.ok(outcome.score < 40);
+  assert.ok(outcome.ticks > 0);
+});
+
+test('a hazard stop never triggers a hop, even with unstuck on', async () => {
+  for (const reason of ['drop of more than 3 blocks', 'lava ahead at 3,60,0', 'took damage', 'blocked by minecraft:oak_leaves at 1,65,0 (head)']) {
+    const world = toyWorld({ wall: true, reason });
+    const outcome = await walkTry(world.action, arena, { ...PRODUCTION_WALK, unstuck: 'both', segmentTicks: 40 });
+    assert.equal(outcome.unstuck, 0, reason);
+    assert.ok(!world.state.calls.includes('move'), reason);
+  }
 });

@@ -47,8 +47,11 @@ export function createDojo({ el, api }) {
         el("span", { class: "muted" }, ` level ${drill.level ?? 1} · ${drill.belt ?? "white"} belt`)),
       el("p", {}, best, el("span", { class: "muted" }, ` · ${drill.tries} recent tries · ${drill.biomes ?? 0} biomes`)),
       confirm ? el("p", { class: "dojo-confirm" },
-        `Confirmed vs production: ${confirm.candidateMean.toFixed(1)} vs ${confirm.baseMean.toFixed(1)}`
-        + ` (Δ ${confirm.meanDiff.toFixed(1)}, p=${Number(confirm.p).toExponential(1)}, n=${confirm.n})`) : "",
+        `${confirm.complete ? "Checked" : "Incomplete check"} vs production: `
+        + `${confirm.candidateMean.toFixed(1)} vs ${confirm.baseMean.toFixed(1)} (Δ ${confirm.meanDiff.toFixed(1)}`
+        + (confirm.ci95 ? `, 95% ${confirm.ci95.map(v => v.toFixed(1)).join("…")}` : "")
+        + (confirm.p != null ? `, p=${Number(confirm.p).toExponential(1)}` : "")
+        + `, ${confirm.n}/${confirm.minPairs ?? 20} pairs)`) : "",
       chains.length ? el("ul", { class: "dojo-chains", "aria-label": "Annealing chains" }, ...chains) : "",
       el("ul", { class: "dojo-tries", "aria-label": "Latest tries" }, ...tries));
   }

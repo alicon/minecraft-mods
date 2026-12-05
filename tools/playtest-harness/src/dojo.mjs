@@ -108,7 +108,7 @@ async function runTry(key, params, arm, level = 1) {
   await appendFile(results, `${JSON.stringify(row)}\n`);
   console.log(JSON.stringify({ action: 'dojo_try', ...row }));
   await writeFile(donePath, 'done');
-  return outcome;
+  return { ...outcome, fingerprint: arena.fingerprint ?? null, start: arena.start };
 }
 
 async function fixed() {
@@ -128,10 +128,9 @@ async function anneal() {
     await say(`Round ${plan.round} · ${chain.name} at T=${chain.temperature.toFixed(2)} · trying ${JSON.stringify(diff(plan.incumbent, plan.candidate))}`);
     const incumbentScores = [];
     const candidateScores = [];
-    for (const key of plan.arenas) {
-      const base = await runTry(key, plan.incumbent, 'incumbent', state.level ?? 1);
-      const challenger = await runTry(key, plan.candidate, 'candidate', state.level ?? 1);
-      // Skipped sites drop out of the pair on both sides.
+    for (const [index, key] of plan.arenas.entries()) {
+      const [base, challenger] = await runPair(key, plan.incumbent, 'incumbent', plan.candidate, 'candidate',
+        state.level ?? 1, (plan.round + index) % 2 === 1);
       if (base && challenger) {
         incumbentScores.push(base.score);
         candidateScores.push(challenger.score);
@@ -153,26 +152,53 @@ async function anneal() {
 // Confirm: the annealed best against production on fresh paired arenas, for the promotion case.
 async function confirm() {
   const state = JSON.parse(await readFile(statePath, 'utf8'));
-  const champion = state.best?.samples >= MIN_SAMPLES ? state.best.params : null;
+  // MUSHROOM_DOJO_CHAMPION overrides the annealed best, for ablations (production plus a few knobs).
+  const override = process.env.MUSHROOM_DOJO_CHAMPION;
+  const champion = override ? { ...production, ...JSON.parse(override) }
+    : state.best?.samples >= MIN_SAMPLES ? state.best.params : null;
   assert.ok(champion, 'The anneal state has no best with enough samples to confirm');
   const level = Number(process.env.MUSHROOM_DOJO_LEVEL ?? state.best.level ?? 1);
   const base = [];
   const challenger = [];
   // Fresh arena keys well past anything the search has seen.
   for (let key = 1_000_000 + state.nextArena; attempt + 2 <= tries; key++) {
-    const a = await runTry(key, production, 'production', level);
-    const b = await runTry(key, champion, 'champion', level);
+    const [a, b] = await runPair(key, production, 'production', champion, 'champion', level, key % 2 === 1);
     if (a && b) {
       base.push(a.score);
       challenger.push(b.score);
     }
   }
-  const summary = { at: new Date().toISOString(), drill, level, production, champion, ...pairedSummary(base, challenger) };
+  const summary = { at: new Date().toISOString(), drill, level, ablation: Boolean(override), production, champion,
+    ...pairedSummary(base, challenger) };
   state.confirmations ??= [];
   state.confirmations.push(summary);
   await writeAtomic(statePath, JSON.stringify(state, null, 2));
-  await say(`CONFIRM ${drill} L${level}: champion ${summary.candidateMean.toFixed(1)} vs production ${summary.baseMean.toFixed(1)}`
-    + ` · Δ=${summary.meanDiff.toFixed(1)} [${summary.ci95.map(v => v.toFixed(1)).join(', ')}] p=${summary.p.toExponential(1)} n=${summary.n}`);
+  const interval = summary.ci95 ? `[${summary.ci95.map(v => v.toFixed(1)).join(', ')}]` : '[n/a]';
+  const p = summary.p === null ? 'n/a' : summary.p.toExponential(1);
+  await say(`CONFIRM${summary.complete ? '' : ' (INCOMPLETE)'} ${drill} L${level}: champion ${summary.candidateMean.toFixed(1)}`
+    + ` vs production ${summary.baseMean.toFixed(1)} · Δ=${summary.meanDiff.toFixed(1)} ${interval} p=${p}`
+    + ` n=${summary.n}/${summary.minPairs}`);
+}
+
+/**
+ * Runs both arms of a pair on one arena key. The client restores the terrain for the second arm; a pair
+ * whose arms saw different starts or terrain fingerprints is dropped. `swap` alternates who goes first.
+ */
+async function runPair(key, firstParams, firstArm, secondParams, secondArm, level, swap) {
+  const order = swap ? [[secondParams, secondArm], [firstParams, firstArm]] : [[firstParams, firstArm], [secondParams, secondArm]];
+  const results = {};
+  for (const [params, arm] of order) {
+    const outcome = await runTry(key, params, arm, level);
+    if (outcome === undefined) return [undefined, undefined];
+    results[arm] = outcome;
+  }
+  const [a, b] = [results[firstArm], results[secondArm]];
+  if (!a || !b) return [null, null];
+  if (a.fingerprint !== b.fingerprint || String(a.start) !== String(b.start)) {
+    await say(`Dropped pair on arena ${key}: the two arms saw different terrain`);
+    return [null, null];
+  }
+  return [a, b];
 }
 
 function diff(from, to) {

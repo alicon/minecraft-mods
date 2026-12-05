@@ -9,6 +9,13 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.regex.Pattern;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 import java.util.List;
 import java.util.Objects;
 import net.minecraft.client.gui.screens.DeathScreen;
@@ -80,10 +87,25 @@ final class ExpeditionDojoClientScenario {
 			int attempt = n;
 			int arenaKey = key;
 			int drillLevel = level;
-			String arena = server.computeOnServer(minecraft -> switch (drill) {
-				case "log" -> placeLogArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, radius, center);
-				case "survive" -> placeSurviveArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, radius, center);
-				default -> placeWalkArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, distance, radius, center);
+			String snapshotKey = arenaKey + "|" + drillLevel;
+			String arena = server.computeOnServer(minecraft -> {
+				// A repeated arena key is the second arm of a pair: put the terrain back exactly first.
+				var saved = SNAPSHOTS.get(snapshotKey);
+				if (saved != null) saved.restore(minecraft.overworld());
+				String placed = switch (drill) {
+					case "log" -> placeLogArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, radius, center);
+					case "survive" -> placeSurviveArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, radius, center);
+					default -> placeWalkArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, distance, radius, center);
+				};
+				if (placed == null) return null;
+				resetPlayer(minecraft.getPlayerList().getPlayer(ownerId));
+				var start = startOf(placed);
+				int reach = "walk".equals(drill) ? distance + 14 * (drillLevel - 1) + 8 : 24;
+				var snapshot = saved != null && saved.start().equals(start) ? saved
+						: Snapshot.capture(minecraft.overworld(), start, reach);
+				SNAPSHOTS.put(snapshotKey, snapshot);
+				return placed.substring(0, placed.length() - 1)
+						+ ",\"fingerprint\":\"%016x\",\"restored\":%s}".formatted(snapshot.hash(), saved != null);
 			});
 			if (arena == null) {
 				System.out.printf("Dojo try %d skipped: no dry site found%n", n);
@@ -164,6 +186,58 @@ final class ExpeditionDojoClientScenario {
 					.formatted(attempt, arenaKey, start.getX(), start.getY(), start.getZ(), Math.round(nearest * 10) / 10.0, difficulty, biome);
 		}
 		return null;
+	}
+
+	private static final Pattern START = Pattern.compile("\"start\":\\[(-?\\d+),(-?\\d+),(-?\\d+)\\]");
+
+	/** Recent arenas, so both arms of a pair play the same terrain. Small: arms of a pair run back to back. */
+	private static final Map<String, Snapshot> SNAPSHOTS = new LinkedHashMap<>(8, 0.75F, true) {
+		@Override
+		protected boolean removeEldestEntry(Map.Entry<String, Snapshot> eldest) {
+			return size() > 6;
+		}
+	};
+
+	private static BlockPos startOf(String arena) {
+		var match = START.matcher(arena);
+		if (!match.find()) throw new AssertionError("Dojo arena without a start: " + arena);
+		return new BlockPos(Integer.parseInt(match.group(1)), Integer.parseInt(match.group(2)), Integer.parseInt(match.group(3)));
+	}
+
+	/** Clears what a previous try can leave on the player besides inventory, health and food. */
+	private static void resetPlayer(net.minecraft.server.level.ServerPlayer owner) {
+		owner.clearFire();
+		owner.removeAllEffects();
+		owner.setDeltaMovement(Vec3.ZERO);
+		owner.setAirSupply(owner.getMaxAirSupply());
+		owner.resetFallDistance();
+	}
+
+	/** Block states around an arena start after setup, restorable for the second arm of a pair. */
+	private record Snapshot(BlockPos start, BlockPos min, BlockPos max, BlockState[] states, long hash) {
+		static Snapshot capture(net.minecraft.server.level.ServerLevel level, BlockPos start, int reach) {
+			var min = start.offset(-reach, -10, -reach);
+			var max = start.offset(reach, 20, reach);
+			List<BlockState> states = new ArrayList<>();
+			long hash = 1125899906842597L ^ start.asLong();
+			for (var pos : BlockPos.betweenClosed(min, max)) {
+				var state = level.getBlockState(pos);
+				states.add(state);
+				hash = 31 * hash + Block.getId(state);
+			}
+			return new Snapshot(start, min, max, states.toArray(BlockState[]::new), hash);
+		}
+
+		void restore(net.minecraft.server.level.ServerLevel level) {
+			int i = 0;
+			for (var pos : BlockPos.betweenClosed(min, max)) {
+				var state = states[i++];
+				if (level.getBlockState(pos) != state) level.setBlock(pos, state, Block.UPDATE_CLIENTS);
+			}
+			var box = new AABB(Vec3.atLowerCornerOf(min), Vec3.atLowerCornerOf(max).add(1, 1, 1)).inflate(8);
+			for (var item : level.getEntitiesOfClass(ItemEntity.class, box)) item.discard();
+			for (var monster : level.getEntitiesOfClass(Monster.class, box)) monster.discard();
+		}
 	}
 
 	private static void respawnIfDead(ClientGameTestContext context) {
