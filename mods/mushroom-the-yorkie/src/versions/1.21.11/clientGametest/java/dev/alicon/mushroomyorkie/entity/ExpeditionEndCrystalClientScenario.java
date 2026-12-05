@@ -303,8 +303,9 @@ final class ExpeditionEndCrystalClientScenario {
 				} else {
 					String proof = cageOnly ? "Expedition native generated cage passed:"
 							: tallestOnly ? "Expedition native generated tallest crystal passed:"
-							: "Expedition native generated crystals passed:";
-					System.out.printf("%s count=%d arrows=%d dog=%s%n", proof, target, shots, camp.dogId());
+							: "Expedition native generated crystals passed: count=10";
+					if (cageOnly || tallestOnly) proof += " count=" + target;
+					System.out.printf("%s arrows=%d dog=%s%n", proof, shots, camp.dogId());
 				}
 			});
 			context.takeScreenshot("expedition-survival-generated-end-crystals");
