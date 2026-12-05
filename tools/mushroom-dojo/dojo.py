@@ -20,6 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 QA_HOME = Path.home() / 'Library' / 'Application Support' / 'MushroomQA'
 DEFAULT_JAR = QA_HOME / 'mac-runtime' / 'mc-agent-mcp-combat-response-dev.jar'
+BARITONE_JAR = QA_HOME / 'feature-evidence' / 'epic-191-190' / 'baritone-fabric-pin-20261204T174014Z' / 'baritone-api-fabric-1.17.0.jar'
 BELTS = [('white', 0), ('yellow', 50), ('orange', 60), ('green', 70), ('blue', 80), ('brown', 88), ('black', 95)]
 
 
@@ -53,6 +54,10 @@ def run(args):
         env['MUSHROOM_DOJO_LABEL'] = args.label
     if args.champion:
         env['MUSHROOM_DOJO_CHAMPION'] = args.champion
+    if args.baritone:
+        # Loads the pinned Baritone into the client and opens its path bridge next to mc-agent.
+        env['MUSHROOM_EXPEDITION_BARITONE_JAR'] = str(args.baritone_jar)
+        env['MUSHROOM_EXPEDITION_BARITONE_PORT'] = str(args.port + 10)
     failures = 0
     for session in range(args.sessions):
         # A fresh world seed per session keeps terrain variety high; arenas are keyed within it.
@@ -128,6 +133,8 @@ def main():
     r.add_argument('--label')
     r.add_argument('--champion', help='confirm mode: JSON knobs over production to test instead of the annealed best')
     r.add_argument('--jar', type=Path, default=DEFAULT_JAR)
+    r.add_argument('--baritone', action='store_true', help='load Baritone so params can use pathfinder=baritone')
+    r.add_argument('--baritone-jar', type=Path, default=BARITONE_JAR)
     s = sub.add_parser('summary')
     s.add_argument('--state', required=True)
     args = parser.parse_args()

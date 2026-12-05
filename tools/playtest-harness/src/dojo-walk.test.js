@@ -147,3 +147,27 @@ test('a closed door is opened, not treated as a wall', async () => {
   assert.ok(calls.includes('interact_block'));
   assert.equal(await openDoorway(action, { reason: 'blocked by minecraft:stone at 3,64,0' }), false);
 });
+
+test('the baritone arm hands the whole route to the path bridge and scores the arrival', async () => {
+  const { walkTry: run, PRODUCTION_WALK: production } = await import('./dojo-walk.mjs');
+  let time = 0;
+  let x = 0.5;
+  const action = async name => {
+    if (name === 'observe') {
+      time += 20;
+      x = Math.min(20.5, x + 5);
+      return { gameTime: time, inWorld: true, dead: false, onGround: true, health: 20, yaw: -90, position: { x, y: 64, z: 0.5 } };
+    }
+    return {};
+  };
+  const requests = [];
+  const baritone = async (path, body) => {
+    requests.push([path, body]);
+    if (path === '/path_to') return { state: 'pathing', reason: 'accepted' };
+    return x >= 20.5 ? { state: 'arrived', reason: 'goal_reached' } : { state: 'pathing', reason: 'pathing' };
+  };
+  const outcome = await run(action, { target: [20, 64, 0], save: 'w' }, { ...production, pathfinder: 'baritone', allowBreak: true, baritone });
+  assert.equal(outcome.reached, true);
+  assert.deepEqual(requests[0][1].pos, { x: 20, y: 64, z: 0 });
+  assert.equal(requests[0][1].allowBreak, true);
+});

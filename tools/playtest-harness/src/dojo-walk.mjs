@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 // Skill dojo (#301) drill 1: walk to a gold marker about 20 blocks away on natural terrain.
 // The walking strategy is a parameter set so the dojo optimizer can anneal it.
 import { canHopToward, hopToward } from './expedition-unstuck.mjs';
@@ -66,6 +67,20 @@ export async function openDoorway(action, result) {
   return await useShelterDoor(action, [x, y, z]) || await useShelterDoor(action, [x, y - 1, z]);
 }
 
+/** Talks to the Baritone path bridge (playtest-bridge) on MUSHROOM_EXPEDITION_BARITONE_PORT. */
+export function baritoneClient(save, port = process.env.MUSHROOM_EXPEDITION_BARITONE_PORT) {
+  if (!port) throw new Error('The baritone pathfinder needs MUSHROOM_EXPEDITION_BARITONE_PORT');
+  return async (path, body) => {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedSave: save, ...body }), signal: AbortSignal.timeout(5000),
+    });
+    const text = await response.text();
+    if (!response.ok) throw new Error(`Baritone ${path} returned ${response.status}: ${text.slice(0, 200)}`);
+    return JSON.parse(text);
+  };
+}
+
 export const PRODUCTION_WALK = Object.freeze({
   // How the production Rules controller walks today: a pitch-only look, then one long go_to.
   preTurn: false, // turn the camera to face the goal before each walking segment
@@ -73,6 +88,9 @@ export const PRODUCTION_WALK = Object.freeze({
   pitch: 4,
   stopDistance: 0.3,
   waypointSpacing: 0, // 0 = walk straight at the marker, otherwise aim at a point this far along the line
+  pathfinder: 'go_to', // go_to | baritone
+  allowBreak: false, // baritone only
+  allowPlace: false, // baritone only
   openDoors: false, // production walking treats a closed door as a wall
   unstuck: 'none', // none | jump | sidestep | both | dig | detour | dig_or_detour | step | step_or_dig
   stuckSegments: 2,
@@ -84,6 +102,9 @@ export const WALK_SPACE = Object.freeze({
   pitch: { type: 'int', min: -10, max: 30 },
   stopDistance: { type: 'float', min: 0.2, max: 1.4 },
   waypointSpacing: { type: 'int', min: 0, max: 16 },
+  pathfinder: { type: 'enum', values: ['go_to', 'baritone'] },
+  allowBreak: { type: 'bool' },
+  allowPlace: { type: 'bool' },
   openDoors: { type: 'bool' },
   unstuck: { type: 'enum', values: ['none', 'jump', 'sidestep', 'both', 'dig', 'detour', 'dig_or_detour', 'step', 'step_or_dig'] },
   stuckSegments: { type: 'int', min: 1, max: 5 },
@@ -141,7 +162,35 @@ export async function walkTry(action, arena, params) {
   let detours = 0;
   let lastResult;
   const stuckReasons = {};
-  while (pose.gameTime - begin < TRY_TICKS && !arrived(pose, target)) {
+  if (params.pathfinder === 'baritone') {
+    // Baritone plans the whole route (breaking and placing if allowed); we only sample how it walks.
+    const baritone = params.baritone ?? baritoneClient(arena.save);
+    const accepted = await baritone('/path_to', {
+      pos: { x: arena.target[0], y: arena.target[1], z: arena.target[2] },
+      maxTicks: TRY_TICKS, allowBreak: Boolean(params.allowBreak), allowPlace: Boolean(params.allowPlace),
+    });
+    lastResult = { reason: accepted?.reason };
+    let state = accepted?.state;
+    while (state === 'pathing' && pose.gameTime - begin < TRY_TICKS) {
+      await sleep(200);
+      const here = pose.position;
+      pose = await action('observe');
+      const step = horizontal(here, pose.position);
+      if (step > 0.3) {
+        facingWeighted += angleBetween(pose.yaw, headingTo(here, pose.position)) * step;
+        walked += step;
+      }
+      const status = await baritone('/path_status', {});
+      state = status?.state;
+      lastResult = { reason: status?.reason };
+      segments++;
+      if (pose.dead || !pose.inWorld) break;
+    }
+    if (state === 'pathing') await baritone('/path_cancel', {}).catch(() => null);
+    if (lastResult.reason && lastResult.reason !== 'goal_reached') stuckReasons[lastResult.reason] = 1;
+    pose = await action('observe');
+  }
+  while (params.pathfinder !== 'baritone' && pose.gameTime - begin < TRY_TICKS && !arrived(pose, target)) {
     const here = pose.position;
     let aim = target;
     const left = horizontal(here, target);

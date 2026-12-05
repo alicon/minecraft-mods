@@ -105,7 +105,10 @@ final class ExpeditionDojoClientScenario {
 						: Snapshot.capture(minecraft.overworld(), start, reach);
 				SNAPSHOTS.put(snapshotKey, snapshot);
 				return placed.substring(0, placed.length() - 1)
-						+ ",\"fingerprint\":\"%016x\",\"restored\":%s}".formatted(snapshot.hash(), saved != null);
+						+ ",\"fingerprint\":\"%016x\",\"restored\":%s,\"save\":\"%s\"}".formatted(snapshot.hash(), saved != null,
+								// The Baritone bridge only takes path requests that name this save.
+								minecraft.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).toAbsolutePath().normalize()
+										.getFileName().toString().replace("\\", "\\\\").replace("\"", "\\\""));
 			});
 			if (arena == null) {
 				System.out.printf("Dojo try %d skipped: no dry site found%n", n);
