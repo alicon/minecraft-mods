@@ -31,7 +31,7 @@ MUSHROOM_EXPEDITION_NODE=$(python3 -c 'import json, sys; print(json.load(open(sy
 BRIDGE=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["bridge"])' "$MANIFEST")
 export MUSHROOM_EXPEDITION_NODE
 export MUSHROOM_EXPEDITION_REVISION=$REV MUSHROOM_EXPEDITION_LANE=Linux MUSHROOM_EXPEDITION_POLICY=rules
-export MUSHROOM_EXPEDITION_HUD_DEBUG=0 MUSHROOM_EXPEDITION_CHAT_DEBUG=0 MUSHROOM_EXPEDITION_SPAWN_RADIUS=0
+export MUSHROOM_EXPEDITION_CHAT_DEBUG=0 MUSHROOM_EXPEDITION_SPAWN_RADIUS=0
 export PATH=$(dirname "$MUSHROOM_EXPEDITION_NODE"):$PATH
 cd "$WORK"
 exec /usr/bin/xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' \

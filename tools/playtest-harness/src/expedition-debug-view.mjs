@@ -9,6 +9,7 @@ const starting = new Set(['defense-config', 'starting']);
 const benchmarkReport = /^expedition-survival\.(?:[A-Za-z0-9]{6,32}|win-[0-9]{8}-[0-9]{6}-[a-f0-9]{8})$/;
 const dropped = new Set(['rules-only', 'expired', 'unsuitable-at-boundary', 'no-safe-task-boundary']);
 const playerActions = new Set(['go_to', 'move', 'interact_block', 'break_block', 'use_item', 'attack', 'craft']);
+const dojoGoals = { walk: 'Reach the drill target', log: 'Collect wood in the drill', survive: 'Survive the drill' };
 const dogType = 'mushroom_yorkie:mushroom_yorkie';
 
 function plain(value) {
@@ -72,6 +73,13 @@ export function project(log, actions, reviews, previous = {}, run = {}) {
     if (kind === 'Progress') progress = clean(value);
   }
   for (const row of records(actions)) {
+    if (identity.stage === 'dojo' && row.action === 'dojo_say' && typeof row.text === 'string') {
+      decision = clean(row.text);
+      decisionAt = row.at;
+    }
+    if (identity.stage === 'dojo' && row.action === 'dojo_try' && Number.isInteger(row.try)) {
+      progress = `Try ${row.try} scored`;
+    }
     if (row.action === 'path-started' && row.status?.state === 'pathing') driver = 'Baritone';
     if (row.action === 'path-started' && row.status?.state !== 'pathing'
         || ['path-interrupted', 'path-terminal', 'path-released'].includes(row.action)
@@ -107,7 +115,7 @@ export function project(log, actions, reviews, previous = {}, run = {}) {
   const thinking = advice && (!decision || advice.at && advice.at >= decisionAt)
     ? `${advice.status === 'dropped' ? 'Dropped' : 'Acted on'} ${advice.goal}: ${advice.reason}`
     : decision || (acted && `Acted on ${acted}`) || 'Awaiting a controller decision';
-  const goal = objective || 'Starting';
+  const goal = objective || dojoGoals[identity.drill] || 'Starting';
   const context = { ...identity, objective: goal, progress, decision, advice, thinking,
     acted, discarded, player, mushroom, driver };
   const fields = run.stage ? [
@@ -126,9 +134,11 @@ async function publish(report, deadline = Infinity) {
   let lastContext = '';
   const seed = process.env.MUSHROOM_EXPEDITION_SEED;
   const anonymous = process.env.MUSHROOM_EXPEDITION_PRIVATE_RUN === '1';
+  const stage = process.env.MUSHROOM_EXPEDITION_SEGMENT || process.env.MUSHROOM_EXPEDITION_STAGE;
   const reportLabel = basename(report).replace(/^expedition-survival\./, '');
   const run = {
-    stage: process.env.MUSHROOM_EXPEDITION_SEGMENT || process.env.MUSHROOM_EXPEDITION_STAGE,
+    stage,
+    ...(stage === 'dojo' && { drill: process.env.MUSHROOM_DOJO_DRILL || 'walk' }),
     lane: process.env.MUSHROOM_EXPEDITION_LANE ?? ({ darwin: 'Mac', win32: 'Windows', linux: 'Linux' })[process.platform],
     label: anonymous ? `held-out-${createHash('sha256').update(reportLabel).digest('hex').slice(0, 8)}` : reportLabel,
     ...(anonymous ? { privateSeed: seed } : seed && { seedLabel: `seed ${seed}` }),
