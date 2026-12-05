@@ -1,7 +1,10 @@
 """Submit short curriculum batches through the existing Java benchmark admission."""
 from argparse import ArgumentParser, Namespace
+from contextlib import closing
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -154,7 +157,8 @@ def queue_practice(qa, pins, busy, db, as_of):
                 continue
             seed = hour * 1_000 + (500 if lane == 'linux' else 0)
             write_json(scheduled, {'revision': revision, 'lane': lane, 'count': count,
-                                   'profiles': profiles_for(sessions, seed), 'preview': False})
+                                   'profiles': profiles_for(sessions, seed), 'preview': False,
+                                   'hour': hour, 'seed': seed, 'seats': slots, 'wave_limit': 4 if allocation else 1})
             with (directory / 'job.log').open('ab') as log:
                 subprocess.Popen([sys.executable, '-B', str(Path(__file__)), 'cohort', str(qa), str(directory)],
                                  cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
@@ -172,6 +176,36 @@ def append_receipts(target, rows):
                     existing.add(key(row))
 
 
+def import_sessions(qa, directory, plan, profiles, result):
+    evidence = []
+    for name, profile in profiles.items():
+        drill = profile['drill']
+        for item in result['segments'][name]['runs']:
+            try:
+                rows = native_rows(result, item, drill, profile['level'], plan['count'])
+            except ValueError as failure:
+                evidence.append({'drill': drill, 'seed': item['seed'], 'error': str(failure),
+                                 'report': item['report']})
+                continue
+            destination = directory / drill / 'results.jsonl' if plan['preview'] else qa / 'dojo' / drill / 'results.jsonl'
+            append_receipts(destination, rows)
+            evidence.append({'drill': drill, 'seed': item['seed'], 'tries': len(rows), 'report': item['report']})
+    return evidence
+
+
+def following_wave(qa, lane, revision, plan, index):
+    from kb import KNOWLEDGE_DATABASE
+
+    ratings = board(qa / 'dojo', {lane: revision})
+    db_uri = (qa / KNOWLEDGE_DATABASE).resolve().as_uri() + '?mode=ro'
+    with closing(sqlite3.connect(db_uri, uri=True)) as db:
+        focus = [item['drill'] for item in recommend(db, datetime.now(timezone.utc),
+                                                    ratings=ratings, pins=(revision,))]
+    known = {row['drill']: row for row in ratings}
+    sessions = wave(DRILLS, known, focus, plan['seats'], MINIMUM, plan['count'], plan['hour'])
+    return profiles_for(sessions, plan['seed'] + 40 * index)
+
+
 def cohort(qa, directory):
     from bench import production_pin
 
@@ -183,21 +217,26 @@ def cohort(qa, directory):
         done = directory / 'imported.json'
         if done.exists() or not preview and production_pin(qa, lane) != revision:
             return
-        result = run_sessions(qa, revision, lane, plan['profiles'], plan['count'])
-        evidence = []
-        for name, profile in plan['profiles'].items():
-            drill = profile['drill']
-            for item in result['segments'][name]['runs']:
-                try:
-                    rows = native_rows(result, item, drill, profile['level'], plan['count'])
-                except ValueError as failure:
-                    evidence.append({'drill': drill, 'seed': item['seed'], 'error': str(failure),
-                                     'report': item['report']})
-                    continue
-                destination = directory / drill / 'results.jsonl' if preview else qa / 'dojo' / drill / 'results.jsonl'
-                append_receipts(destination, rows)
-                evidence.append({'drill': drill, 'seed': item['seed'], 'tries': len(rows), 'report': item['report']})
-        write_json(done, {'revision': revision, 'lane': lane, 'preview': preview, 'sessions': evidence})
+        profiles = plan['profiles']
+        history = []
+        for index in range(plan.get('wave_limit', 1)):
+            if not profiles:
+                break
+            checkpoint = directory / f'wave-{index}.json'
+            if checkpoint.exists():
+                evidence = read_json(checkpoint)
+            else:
+                result = run_sessions(qa, revision, lane, profiles, plan['count'])
+                evidence = import_sessions(qa, directory, plan, profiles, result)
+                write_json(checkpoint, evidence)
+            history.extend(evidence)
+            if (index + 1 >= plan.get('wave_limit', 1)
+                    or not any(item.get('tries') for item in evidence)
+                    or int(datetime.now(timezone.utc).timestamp() // 3600) != plan['hour']
+                    or production_pin(qa, lane) != revision):
+                break
+            profiles = following_wave(qa, lane, revision, plan, index + 1)
+        write_json(done, {'revision': revision, 'lane': lane, 'preview': preview, 'sessions': history})
 
 
 def practice(qa, directory, lane, revision, drill, level, seed):
