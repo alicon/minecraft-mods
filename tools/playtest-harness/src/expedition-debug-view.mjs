@@ -9,6 +9,8 @@ const starting = new Set(['defense-config', 'starting']);
 const benchmarkReport = /^expedition-survival\.(?:[A-Za-z0-9]{6,32}|win-[0-9]{8}-[0-9]{6}-[a-f0-9]{8})$/;
 const dropped = new Set(['rules-only', 'expired', 'unsuitable-at-boundary', 'no-safe-task-boundary']);
 const playerActions = new Set(['go_to', 'move', 'interact_block', 'break_block', 'use_item', 'attack', 'craft']);
+import { dojoIdentity } from './dojo-identity.mjs';
+
 const dojoGoals = { walk: 'Reach the drill target', log: 'Collect wood in the drill', survive: 'Survive the drill', parkour: 'Run the parkour course' };
 const dogType = 'mushroom_yorkie:mushroom_yorkie';
 
@@ -138,7 +140,7 @@ async function publish(report, deadline = Infinity) {
   const reportLabel = basename(report).replace(/^expedition-survival\./, '');
   const run = {
     stage,
-    ...(stage === 'dojo' && { drill: process.env.MUSHROOM_DOJO_DRILL || 'walk' }),
+    ...(stage === 'dojo' && { drill: dojoIdentity(process.env).drill }),
     lane: process.env.MUSHROOM_EXPEDITION_LANE ?? ({ darwin: 'Mac', win32: 'Windows', linux: 'Linux' })[process.platform],
     label: anonymous ? `held-out-${createHash('sha256').update(reportLabel).digest('hex').slice(0, 8)}` : reportLabel,
     ...(anonymous ? { privateSeed: seed } : seed && { seedLabel: `seed ${seed}` }),

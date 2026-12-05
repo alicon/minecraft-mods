@@ -6,6 +6,9 @@ from pathlib import Path
 import subprocess
 import sys
 
+from bench_mix import mix, partition
+from dojo_order import wave
+
 from file_violations import filing_lock
 from fixtures import read_json, write_json
 from world_variety import seed_case
@@ -20,43 +23,60 @@ def installed(revision):
                           cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
-def batch(qa, revision, lane, drill, level, seed, count, directory, *, priority=False, bridge_source=None):
+def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_source=None):
     from bench import run
     from gate_runtime import prepare_linux_revisions
 
-    directory.mkdir(parents=True, exist_ok=True)
-    output = directory / 'results.jsonl'
-    if output.is_file():
-        return output
     if not installed(revision):
         raise ValueError('The revision does not contain the curriculum runtime')
     if lane == 'linux':
         prepare_linux_revisions(qa, bridge_source or revision, [revision])
-    segment_id = f'dojo-{drill}'
-    marker = f'Dojo {drill} finished '
-    segment = {'id': segment_id, 'stage': 'dojo', 'start': {'kind': 'fresh', 'origin': 'assisted'},
-               'max_ticks': count * 1_500 + 400,
-               'pass': {'status': 'finished', 'native_markers': [marker], 'log_markers': ['Benchmark native | ' + marker]},
-               'environment': {'MUSHROOM_DOJO_DRILL': drill, 'MUSHROOM_DOJO_LEVEL': str(level),
-                               'MUSHROOM_DOJO_TRIES': str(count), 'MUSHROOM_DOJO_SEED': str(seed)}}
-    result = run(Namespace(revision=revision, segments=[segment_id], k=1, host=lane, baseline=False,
-                           tick_rate=20, slot_wait=3600 if priority else 300, hud_debug=None, chat_debug=False,
-                           baritone_jar=None, gate_preview=True, gate_priority=priority,
-                           world_roster={segment_id: [seed_case(seed)]}, world_pool={'purpose': 'Dojo curriculum'},
-                           resume=[], reattach=[], reattach_mac=[]), qa, {segment_id: segment})
-    run_row, = result['segments'][segment_id]['runs']
-    if run_row['outcome'] != 'pass':
-        raise RuntimeError(f"Dojo {drill} batch has no complete native receipt ({run_row['outcome']})")
-    report = Path(run_row['report'])
+    segments = {}
+    roster = {}
+    for name, profile in profiles.items():
+        marker = f"Dojo {profile['drill']} finished "
+        launch_id = f"dojo-{profile['drill']}-level-{profile['level']}-tries-{count}"
+        segments[name] = {'id': launch_id, 'stage': 'dojo', 'start': {'kind': 'fresh', 'origin': 'assisted'},
+                          'max_ticks': count * 1_500 + 400,
+                          'pass': {'status': 'finished', 'native_markers': [marker],
+                                   'log_markers': ['Benchmark native | ' + marker]},
+                          'environment': {'MUSHROOM_DOJO_DRILL': profile['drill'],
+                                          'MUSHROOM_DOJO_LEVEL': str(profile['level']),
+                                          'MUSHROOM_DOJO_TRIES': str(count)}}
+        roster[name] = [seed_case(seed) for seed in profile['seeds']]
+    return run(Namespace(revision=revision, segments=list(profiles), k=max(map(len, roster.values())), host=lane,
+                         baseline=False, tick_rate=20, slot_wait=3600 if priority else 600,
+                         hud_debug=None, chat_debug=False, baritone_jar=None, gate_preview=True,
+                         gate_priority=priority, world_roster=roster, world_pool={'purpose': 'Dojo curriculum'},
+                         resume=[], reattach=[], reattach_mac=[]), qa, segments)
+
+
+def native_rows(result, item, drill, level, count):
+    if item['outcome'] != 'pass':
+        raise ValueError(f"Dojo {drill} batch has no complete native receipt ({item['outcome']})")
+    report = Path(item['report'])
     rows = list(rows_in(report / 'dojo-results.jsonl'))
     if len(rows) != count or any(row.get('drill') != drill or row.get('level') != level
-                                 or not row.get('committed_profile') for row in rows):
-        raise RuntimeError('Incomplete or non-production Dojo tries')
-    fps = run_row.get('fps_cap', 120)
+                                 or not row.get('committed_profile') or row.get('session_seed') != item['seed']
+                                 for row in rows):
+        raise ValueError(f'Incomplete or non-production Dojo tries for {drill}')
     for row in rows:
-        row.update(source_revision=revision, platform=lane, fps_cap=fps, tick_rate=20,
-                   bridge_sha256=result['bridge_sha256'], hud_debug=result['hud_debug'],
-                   session_seed=seed, origin='assisted', report=str(report))
+        row.update(source_revision=result['revision'], platform=item['host'], fps_cap=item.get('fps_cap', 120),
+                   tick_rate=20, bridge_sha256=result['bridge_sha256'], hud_debug=result['hud_debug'],
+                   origin='assisted', report=str(report), slot=item['slot'])
+    return rows
+
+
+def batch(qa, revision, lane, drill, level, seed, count, directory, *, priority=False, bridge_source=None):
+    directory.mkdir(parents=True, exist_ok=True)
+    output = directory / 'results.jsonl'
+    if output.is_file():
+        return output
+    name = f'dojo-{drill}'
+    result = run_sessions(qa, revision, lane, {name: {'drill': drill, 'level': level, 'seeds': [seed]}},
+                          count, priority=priority, bridge_source=bridge_source)
+    item, = result['segments'][name]['runs']
+    rows = native_rows(result, item, drill, level, count)
     staging = output.with_suffix('.tmp')
     staging.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
     staging.replace(output)
@@ -100,69 +120,107 @@ def matched_drills(qa, row, candidate, directory):
     return args
 
 
+def profiles_for(sessions, seed):
+    profiles = {}
+    for index, (drill, level) in enumerate(sessions):
+        key = f'dojo-{drill}-L{level}'
+        profile = profiles.setdefault(key, {'drill': drill, 'level': level, 'seeds': []})
+        profile['seeds'].append(seed + index)
+    return profiles
+
+
 def queue_practice(qa, pins, busy, db, as_of):
+    config = read_json(qa / 'dads-beast' / 'pool-config.json')
     for lane, revision in pins.items():
-        if lane in busy or not installed(revision):
+        allocation = mix(config, lane)
+        if not installed(revision) or lane in busy and not allocation:
             continue
         ratings = board(qa / 'dojo', {lane: revision})
         known = {row['drill']: row for row in ratings}
         hour = int(as_of.timestamp() // 3600)
-        focus = recommend(db, as_of, ratings=ratings, pins=(revision,))
-        available = [item['drill'] for item in focus
-                     if known.get(item['drill'], {}).get('mastered', 0) < DRILLS[item['drill']]['max_level']
-                     and not (known.get(item['drill'], {}).get('n', 0) >= MINIMUM
-                              and known[item['drill']]['rate'] == 0)]
-        if not available:
-            available = [skill for skill in DRILLS if skill not in known]
-        if not available and hour % 4 == 0 and focus:
-            available = [focus[0]['drill']]
-        if not available:
+        focus = [item['drill'] for item in recommend(db, as_of, ratings=ratings, pins=(revision,))]
+        slots = partition(config['bench_slots'][lane], allocation).count('dojo') if allocation else 1
+        count = 4
+        sessions = wave(DRILLS, known, focus, slots, MINIMUM, count, hour)
+        if not sessions:
             continue
-        drill = available[0]
-        level = known.get(drill, {}).get('level', 1)
-        job = qa / 'dojo' / '.queue' / lane / str(hour)
-        job.mkdir(parents=True, exist_ok=True)
-        scheduled = job / 'scheduled.json'
-        with filing_lock(job / 'dispatch.lock'):
+        if not allocation:
+            sessions = sessions[:1]
+        directory = qa / 'dojo' / '.queue' / lane / str(hour)
+        directory.mkdir(parents=True, exist_ok=True)
+        scheduled = directory / 'scheduled.json'
+        with filing_lock(directory / 'dispatch.lock'):
             if scheduled.exists():
                 continue
-            write_json(scheduled, {'revision': revision, 'drill': drill, 'level': level})
-        # An hourly burst is bounded and competes for an ordinary slot behind queued gates.
-        with (job / 'job.log').open('ab') as log:
-            subprocess.Popen([sys.executable, '-B', str(Path(__file__)), str(qa), str(job), lane, revision, drill,
-                              str(level), str(hour * 100 + int(sha256(lane.encode()).hexdigest()[:2], 16))],
-                             cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+            seed = hour * 1_000 + (500 if lane == 'linux' else 0)
+            write_json(scheduled, {'revision': revision, 'lane': lane, 'count': count,
+                                   'profiles': profiles_for(sessions, seed), 'preview': False})
+            with (directory / 'job.log').open('ab') as log:
+                subprocess.Popen([sys.executable, '-B', str(Path(__file__)), 'cohort', str(qa), str(directory)],
+                                 cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+
+
+def append_receipts(target, rows):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with filing_lock(target.with_suffix('.lock')):
+        key = lambda row: (row['source_revision'], row['platform'], row['session_seed'], row['arena'])
+        existing = {key(row) for row in rows_in(target)}
+        with target.open('a', encoding='utf-8') as evidence:
+            for row in rows:
+                if key(row) not in existing:
+                    evidence.write(json.dumps(row) + '\n')
+                    existing.add(key(row))
+
+
+def cohort(qa, directory):
+    from bench import production_pin
+
+    plan = read_json(directory / 'scheduled.json')
+    lane = plan['lane']
+    revision = plan['revision']
+    preview = plan['preview']
+    with filing_lock(qa / 'dojo' / '.queue' / lane / 'lane.lock'):
+        done = directory / 'imported.json'
+        if done.exists() or not preview and production_pin(qa, lane) != revision:
+            return
+        result = run_sessions(qa, revision, lane, plan['profiles'], plan['count'])
+        evidence = []
+        for name, profile in plan['profiles'].items():
+            drill = profile['drill']
+            for item in result['segments'][name]['runs']:
+                try:
+                    rows = native_rows(result, item, drill, profile['level'], plan['count'])
+                except ValueError as failure:
+                    evidence.append({'drill': drill, 'seed': item['seed'], 'error': str(failure),
+                                     'report': item['report']})
+                    continue
+                destination = directory / drill / 'results.jsonl' if preview else qa / 'dojo' / drill / 'results.jsonl'
+                append_receipts(destination, rows)
+                evidence.append({'drill': drill, 'seed': item['seed'], 'tries': len(rows), 'report': item['report']})
+        write_json(done, {'revision': revision, 'lane': lane, 'preview': preview, 'sessions': evidence})
 
 
 def practice(qa, directory, lane, revision, drill, level, seed):
-    from bench import production_pin
-
-    with filing_lock(qa / 'dojo' / '.queue' / lane / 'lane.lock'):
-        done = directory / 'imported.json'
-        if done.exists() or production_pin(qa, lane) != revision:
-            return
-        report = batch(qa, revision, lane, drill, level, seed, 8, directory)
-        target = qa / 'dojo' / drill / 'results.jsonl'
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with filing_lock(target.with_suffix('.lock')):
-            counted = {(r.get('source_revision'), r.get('platform'), r.get('session_seed'), r.get('arena'))
-                       for r in rows_in(target)}
-            with target.open('a', encoding='utf-8') as output:
-                for row in rows_in(report):
-                    key = (row['source_revision'], row['platform'], row['session_seed'], row['arena'])
-                    if key not in counted:
-                        output.write(json.dumps(row) + '\n')
-        write_json(done, {'drill': drill, 'level': level, 'seed': seed})
+    # Finish schedules written by the previous runner during a coordinator rollout.
+    write_json(directory / 'scheduled.json', {'lane': lane, 'revision': revision, 'count': 8,
+                                               'profiles': profiles_for([(drill, level)], seed), 'preview': False})
+    cohort(qa, directory)
 
 
 if __name__ == '__main__':
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument('qa', type=Path)
-    parser.add_argument('directory', type=Path)
-    parser.add_argument('lane', choices=('mac', 'linux'))
-    parser.add_argument('revision')
-    parser.add_argument('drill', choices=tuple(DRILLS))
-    parser.add_argument('level', type=int)
-    parser.add_argument('seed', type=int)
-    args = parser.parse_args()
-    practice(**vars(args))
+    if len(sys.argv) > 1 and sys.argv[1] == 'cohort':
+        parser.add_argument('qa', type=Path)
+        parser.add_argument('directory', type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        cohort(**vars(args))
+    else:
+        parser.add_argument('qa', type=Path)
+        parser.add_argument('directory', type=Path)
+        parser.add_argument('lane', choices=('mac', 'linux'))
+        parser.add_argument('revision')
+        parser.add_argument('drill', choices=tuple(DRILLS))
+        parser.add_argument('level', type=int)
+        parser.add_argument('seed', type=int)
+        args = parser.parse_args()
+        practice(**vars(args))

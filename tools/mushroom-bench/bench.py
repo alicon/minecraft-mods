@@ -21,6 +21,7 @@ import sys
 import tempfile
 from threading import Event, Lock
 
+from bench_mix import mix, request_work
 from display_profile import checkout_blobs, display_runtime, runtime_groups as display_runtime_groups
 from fixture_adapters import assisted_comparison
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
@@ -506,9 +507,17 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
 
     stop = Event()
     gate_priority = getattr(args, 'gate_priority', False)
+    work_type = ('dojo' if selected and all(segment.get('stage') == 'dojo' for segment in selected.values())
+                 else 'exam' if gate_priority or args.baseline else 'exploration')
+    allocation = mix(read_json(pool / 'pool-config.json'), args.host) if (pool / 'pool-config.json').is_file() else None
     gate_queue = (queue_gate_trials(pool, args.host, args.slot_wait, stop)
-                  if pending and gate_priority else nullcontext())
-    gate_request = None
+                  if pending and (work_type == 'exam' and allocation or gate_priority and not allocation)
+                  else nullcontext())
+    work_queue = request_work(pool, args.host, work_type, bool(pending and allocation))
+    gate_request = seat_request = None
+    output['work_type'] = work_type
+    for segment in selected.values():
+        segment['work_type'] = work_type
 
     def checkpoint(finished=False):
         if finished:
@@ -545,8 +554,10 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                     if not pending and gate_request is not None:
                         # The last waiting trial owns a slot. Standing work can fill any other slots.
                         gate_request.close()
+                    if not pending and seat_request is not None:
+                        seat_request.close()
                 case_root = evidence / 'runs' / revision / name / case[0] / trial_id
-                track_gate = gate_priority and not private and (qa_home / DATABASE).is_file()
+                track_gate = work_type == 'exam' and gate_priority and not private and (qa_home / DATABASE).is_file()
                 native_source = adapted_revision if host == 'linux' and adapter and name in adapter['segments'] else native_revision
                 identity = f'{host}-{trial_id}-{name}-{case[0]}'
                 if track_gate:
@@ -571,7 +582,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                 else:
                     result = launch_trial(runtime, jar, native_source, source, case_root, selected[name],
                                           case, slot, handle, args.tick_rate, stop)
-                result = record_hud_condition(result, hud_debug)
+                result = record_hud_condition({**result, 'work_type': work_type, 'slot': slot}, hud_debug)
                 result = record_world(result, case[1])
                 if (getattr(args, 'world_pool', None) or {}).get('focus') == 'terrain-traversal' and name in (
                         'S1-stone', 'S2-iron'):
@@ -583,7 +594,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                     except (OSError, ValueError, sqlite3.Error) as error:
                         print(f'Public gate telemetry could not record an outcome: {error}', file=sys.stderr)
                 finish_case(host, name, case, trial_id, case_root, result)
-                if host in ('windows', 'linux'):
+                if allocation or host in ('windows', 'linux'):
+                    # Recheck memory and any loan before reusing an allocated seat.
                     # A remote lease admits one startup. The next trial needs
                     # a new memory check because the host can change during play.
                     return
@@ -639,7 +651,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         mac_recovery_jobs = set()
         admission_started = datetime.now(timezone.utc)
         try:
-            with gate_queue as gate_request, ThreadPoolExecutor() as executor:
+            with gate_queue as gate_request, work_queue as seat_request, ThreadPoolExecutor() as executor:
                 try:
                     if reattach:
                         with pool_lock(pool):
@@ -680,7 +692,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                             if not waiting:
                                 continue
                             try:
-                                claims = admit_workers(pool, waiting, 0, host, defer_to_gate=not gate_priority)
+                                endowment = {'work_type': work_type} if allocation else {}
+                                claims = admit_workers(pool, waiting, 0, host, defer_to_gate=not gate_priority,
+                                                       **endowment)
                             except TimeoutError:
                                 continue
                             for slot, handle in claims:

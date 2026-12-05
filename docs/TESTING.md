@@ -2016,3 +2016,17 @@ The gate requires a Dojo gain, rejects measured guard-drill regressions, and
 still requires a declared improvement and the full natural S0–S8 guard suite
 before promotion. The Multiverse Dojo chart shows every skill, and the memo
 highlights the current focus and its belts.
+
+### Skills-first capacity
+
+When the Mac and Linux pool config sets `bench_work_mix` to 60% Dojo, 25%
+exams, and 15% exploration, admissions use the same host leases and disk and
+memory checks. With eight Mac leases and eleven Linux leases that rounds to
+5/2/1 and 6/3/2. A role can borrow an idle seat with no waiting owner. A loan
+is reconsidered after the admitted trial. Running trials finish normally.
+
+Each practice wave fills the Dojo seats in curriculum order. Core movement
+comes first, then gathering and crafting, combat, and survival habits. The
+phase changes after each skill has native baseline coverage. Higher levels
+still require mastery, and deterministic failures feed candidate work. A
+matched Dojo gain makes a candidate eligible for the separate full S0–S8 exam.
