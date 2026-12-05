@@ -24,6 +24,7 @@ from information_value import samples
 from java_information import java_build
 from java_priority import ROOT, JavaEvidence, gate_omissions
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION
+from ladders import available_roster, baseline_scores, rung_specs
 from plateau import LAST_REVIEW, SEGMENTS, utc
 
 
@@ -237,6 +238,40 @@ def score_lines(score, previous):
     return [' · '.join(tokens[i:i + 3]) for i in range(0, len(tokens), 3)], before
 
 
+def ladder_facts(qa_home, host, pin, at, core_score):
+    core = {segment['id']: segment for segment in read_json(SEGMENTS)}
+    _, rungs = rung_specs(core)
+    measured = {}
+    calibration = {}
+    calibration_revision = None
+    try:
+        roster = available_roster(qa_home, host, core)
+        if roster:
+            bridge = core_score['cohort'][3] if core_score['cohort'] else None
+            measured = baseline_scores(roster, pin, at, bridge=bridge)
+            calibration_revision = roster.calibration_revision
+            if calibration_revision and calibration_revision != pin:
+                calibration = baseline_scores(roster, calibration_revision, at, bridge=bridge)
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        print(f'Ladder scoreboard unavailable for {host}. {error}', file=sys.stderr)
+    return [{'parent': rung['parent'], 'level': rung['level'], 'label': rung['label'],
+             'score': measured.get(name) or calibration.get(name),
+             'calibration': calibration_revision if name not in measured and name in calibration else None}
+            for name, rung in rungs.items()]
+
+
+def ladder_line(host, rows):
+    scores = []
+    for rung in rows:
+        segment = rung['parent'].split('-', 1)[0]
+        score = rung['score']
+        count = f'{score["pass"]}/{score["scored"]}' if score else 'unmeasured'
+        if rung.get('calibration'):
+            count += f' (calibration `{rung["calibration"][:8]}`)'
+        scores.append(f'{segment}.{rung["level"]} {rung["label"]} {count}')
+    return f'**{host} ladders** ' + ' · '.join(scores)
+
+
 def relative_image(root, value):
     try:
         path = Path(value).resolve().relative_to(root.resolve())
@@ -270,7 +305,8 @@ def render(qa_home, facts):
              + (f' · measured {this["measurement_at"][:10]}' if this['measurement_at'] else ''),
              *scoreboard,
              (f'{"Active-stage" if omitted else "Headline"} product {float(product):.2%}'
-              if product is not None else 'Headline product unavailable'), '',
+              if product is not None else 'Headline product unavailable'),
+             *(ladder_line(host, rows) for host, rows in facts.get('ladders', {}).items()), '',
              '**What shipped** ' + ((f'`{facts["promotion"]["revision"][:12]}` · ' + preview(facts['promotion']['effect']))
                                       if facts['promotion']
                                       else 'No gated Mac promotion recorded this week.'), '', '**What’s stuck**']
@@ -372,6 +408,7 @@ def owner_memo(qa_home, *, at, stall=None, publish=False):
                                          for row in dojo_reel(qa_home / 'dojo', at.date())],
                      'java_weights': weekly_java_weights(qa_home, pin, at),
                      **knowledge_facts(qa_home / KNOWLEDGE_DATABASE, pin, since, at)}
+            facts['ladders'] = {'Mac': ladder_facts(qa_home, 'mac', pin, at, facts['score'])}
             if facts.get('improvement'):
                 try:
                     linux = production_pin(qa_home, 'linux')
@@ -379,6 +416,7 @@ def owner_memo(qa_home, *, at, stall=None, publish=False):
                     linux = None
                 if linux:
                     facts['linux_score'] = {'pin': linux, 'score': frozen_score(qa_home, linux, at, 'linux')}
+                    facts['ladders']['Linux'] = ladder_facts(qa_home, 'linux', linux, at, facts['linux_score']['score'])
                     previous_linux = read_json(prior).get('linux_score') if prior.is_file() else None
                     facts['previous_linux_score'] = previous_linux['score'] if previous_linux else None
             write_json(evidence, facts)

@@ -72,6 +72,29 @@ The public gate receipt records aggregate scores and the roster digest.
 New promotions require the matching digest and a passing held-out result.
 The standing visible roster and test fixtures keep their existing cadence.
 
+### Difficulty ladder measurements
+
+`ladders.json` defines each rung, its frozen parent and the native witness
+that qualifies a pass. A sealed roster at `bench/ladders/HOST/v1/roster.json`
+contains `version`, `host`, `core_sha256` (from `segments.json`),
+`definitions_sha256` (from `ladders.json`) and a `rungs` object. Each included
+rung has exactly ten ordered starts. Staged starts contain `seed`. Archived
+starts also contain `sha256_of_tar` and `restore_sha256`, with the existing
+fixture layout under `v1/fixtures/RUNG`.
+Set `calibration_revision` to an exact commit SHA when a rung is first measured
+on a fixture build. The memo labels those scores with their calibration source.
+Gate comparisons still look up only the exact revisions being compared.
+
+Run a qualified rung with `bench.py run --host linux --revision SHA
+--ladder-version 1 --segments RUNG`. The exact revision needs the rung’s
+native verifier. The Mac, Linux and Windows lanes use their existing admission
+checks at 20 TPS. HUD and chat are enabled, and the evidence stays out of the
+live feed. The gate and weekly memo read a rung after all ten trials have a
+scorable native receipt. Ladder measurements are supplemental to the frozen
+headline and promotion decision.
+Use `--k 1` to verify a rung on the first frozen start. A full run can reuse that
+trial by passing its attempt JSON to `--resume`.
+
 ## Profile resource-poor starts
 
 Use the `java:resource-start` adapter for the desert or island variation

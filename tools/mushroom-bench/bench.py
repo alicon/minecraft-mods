@@ -31,6 +31,7 @@ from gate import (BARITONE_OVERLAY, FIRST_LOOK, compare_gate, decisive_gate, gat
                   tick_rate_mismatches, trial_roster)
 from gate_runtime import prepare_linux_revisions
 from heldout import configured_holdout
+from ladders import available_roster, gate_scoreboard, load_roster
 from information_value import DATABASE, samples
 from java_information import hud_supported, java_build, record_gate_start, record_native_sample, world_identity
 from java_priority import JavaEvidence, affects, changed_lines, gate_omissions, gate_scope
@@ -43,7 +44,7 @@ from regression_guards import END_ENTRY, end_entry_gate_trigger, regression_guar
 from resource_starts import STAGES as RESOURCE_STAGES, configured_cases, read_roster, score_report
 from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, record_chat_condition, record_hud_condition, summarize,
                      violation_category, violation_counts, violation_events)
-from worker import REPO, admit_workers, clean_source_build, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
+from worker import LinuxBenchmark, REPO, admit_workers, clean_source_build, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
 from pool_supervisor import benchmark_host_receipts, recorded_java_pin
 from world_variety import FOCUS_GROUPS, gate_roster, record_traversal, record_world
 from windows_worker import collect_windows_trial, launch_windows_trial
@@ -114,15 +115,17 @@ def reclassify_trial(path, trial, case, revision, definition, *, verify_source=F
 def import_trials(paths, expected, roster, definitions, *, linux_settings=None, baseline=False):
     """Resume only settled cases with the same source, bridge, rate and fixture."""
     collected = {}
+    scorable_only = baseline or expected.get('scope') == 'ladder'
     key_fields = ('revision', 'tick_rate', 'bridge_sha256', 'suite_sha256', 'snapshot_sha256',
                   'resource_roster', 'held_out_roster', 'baritone_sha256', 'walk_driver', 'native_revision', 'hud_fps_sampled',
-                  'world_pool')
+                  'world_pool', 'ladder_roster')
     for path in paths:
         previous = read_json(path)
         if (any(previous.get(key) != expected.get(key) for key in key_fields)
                 or previous.get('live_view', True) != expected.get('live_view', True)
                 or any(previous.get(key, False) != expected.get(key, False)
                        for key in ('chat_debug', 'hud_debug', 'observer_handoff'))
+                or expected.get('scope') == 'ladder' and previous.get('hosts') != expected['hosts']
                 or expected.get('baritone_sha256') and previous.get('baritone_overlay') != BARITONE_OVERLAY):
             raise ValueError(f'Prior attempt does not match this revision, runtime and suite: {path}')
         for name, segment in previous['segments'].items():
@@ -134,7 +137,7 @@ def import_trials(paths, expected, roster, definitions, *, linux_settings=None, 
                 if match is None:
                     continue
                 revision = case_revision(expected, name)
-                if baseline and trial['outcome'] == 'fail-harness' and not (Path(trial['report']) / 'source-build.txt').is_file():
+                if scorable_only and trial['outcome'] == 'fail-harness' and not (Path(trial['report']) / 'source-build.txt').is_file():
                     continue
                 if linux_settings:
                     if (trial.get('revision') != revision or trial.get('host') != 'linux'
@@ -142,9 +145,10 @@ def import_trials(paths, expected, roster, definitions, *, linux_settings=None, 
                             or not linux_evidence_matches(trial, linux_settings)):
                         continue
                 item = reclassify_trial(path, trial, match, revision, definitions[name],
-                                        verify_source=linux_settings is not None or bool(expected.get('fixture_adapter')),
+                                        verify_source=(linux_settings is not None or bool(expected.get('fixture_adapter'))
+                                                       or expected.get('scope') == 'ladder'),
                                         baritone_sha256=expected.get('baritone_sha256'))
-                if item is None or baseline and item['outcome'] == 'fail-harness':
+                if item is None or scorable_only and item['outcome'] == 'fail-harness':
                     continue
                 fixture_id = trial['fixture']
                 key = name, fixture_id
@@ -313,7 +317,7 @@ def native_bridge(qa_home, expected=None):
         return next((jar for jar in jars if sha256(jar) == expected), None)
     return jars[0] if jars else None
 
-def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
+def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=None):
     if args.slot_wait <= 0:
         raise ValueError('--slot-wait must be positive')
     unknown = (set(args.segments) if args.segments else set()) - definitions.keys()
@@ -335,6 +339,11 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if resource_selection and resource_path is None:
         raise ValueError('--resource-case requires --resource-roster')
     resource = read_roster(resource_path, definitions, resource_selection) if resource_path else None
+    if ladder and (resource or held_out or replay_case or args.baseline or observer_thread or baritone_jar
+                   or resume_standing or args.host != ladder.host or args.tick_rate != 20
+                   or requested_hud is not True or not chat_debug or getattr(args, 'sample_hud_fps', False)
+                   or getattr(args, 'watch', False) or args.reattach or getattr(args, 'reattach_mac', ())):
+        raise ValueError('Ladders require their frozen host roster, HUD and chat, and 20 TPS')
     private_resume = held_out and getattr(args, 'gate_priority', False) and all(
         path.resolve().is_relative_to((held_out.evidence / 'results').resolve()) for path in args.resume)
     if held_out and (resource or replay_case or args.baseline or args.host == 'mixed'
@@ -352,7 +361,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                         or getattr(args, 'gate_private_view', False)):
         raise ValueError('--watch requires a public Linux trial outside the production baseline')
     live_view = ((args.host != 'linux' or linux_watch) and not private
-                 and not getattr(args, 'gate_private_view', False))
+                 and not ladder and not getattr(args, 'gate_private_view', False))
     if not live_view and observer_thread:
         raise ValueError('Observer handoff requires a visible disposable trial')
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
@@ -378,6 +387,14 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                                                'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0',
                                                'MUSHROOM_POSTMORTEM_BENCH': '1'}}
                 for name, item in definitions.items() if name in names_to_run}
+    if ladder:
+        for name, segment in selected.items():
+            try:
+                git('grep', '-F', '-l', '-e', segment['native_marker'], native_revision, '--', CLIENT_GAME_TEST)
+            except subprocess.CalledProcessError as error:
+                if error.returncode != 1:
+                    raise
+                raise ValueError(f'{revision} lacks the native rung verifier for {name}') from error
     if baritone_jar:
         for segment in selected.values():
             segment['baritone_sha256'] = baritone_sha256
@@ -410,7 +427,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if replay and (args.baseline or len(selected) != 1):
         raise ValueError('A category replay needs exactly one start outside the frozen suite')
     evidence = qa_home / 'knowledge/replays' if replay else bench
-    if held_out:
+    if ladder:
+        evidence = ladder.root
+    elif held_out:
         evidence = held_out.evidence
         if evidence.is_symlink():
             raise ValueError('Held-out evidence must stay in its private lane')
@@ -420,13 +439,13 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
             evidence.mkdir(parents=True, exist_ok=True, mode=0o700)
             if evidence.stat().st_mode & 0o077:
                 raise ValueError('Keep the held-out evidence directory readable only by its operator')
-    linux_baseline = None
+    linux_settings = None
     adapter = None
     if args.baseline:
         config = read_json(pool / 'pool-config.json')
         if args.host == 'linux':
             pin_host, pin = 'Linux', production_pin(qa_home, 'linux')
-            linux_baseline = config['linux_benchmark']
+            linux_settings = config['linux_benchmark']
         else:
             pin_host = 'Mac'
             mac_pin = config.get('fleet_campaign_rollout', {}).get('mac', {})
@@ -436,7 +455,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
             raise ValueError(f'{revision} is not the {pin_host} production pin {pin}')
         if args.host in ('mac', 'linux'):
             adapter = assisted_comparison(REPO, args.host, revision, revision, selected, definitions)
-    if resource:
+    if ladder:
+        roster = {name: ladder.starts[name][:args.k] for name in selected}
+    elif resource:
         if resource['profiles'].keys() & configured_cases(fixtures, definitions):
             raise ValueError('A resource start reuses a frozen archive seed')
         resource_cases = [(f'seed-{seed}', seed, None) for seed in list(resource['profiles'])[:args.k]]
@@ -454,9 +475,13 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         adapted_revision = display_runtime(REPO, adapted_revision, hud=hud_debug, chat=chat_debug)
         adapter['runtime_revisions']['base'] = adapted_revision
         adapted_archive, adapted_digest = snapshot(adapted_revision, bench / 'snapshots')
-    if args.host == 'linux' and (native_revision != revision or adapter):
-        prepare_linux_revisions(qa_home, revision, [native_revision, *([adapted_revision] if adapter else [])])
+    if args.host == 'linux' and (ladder or native_revision != revision or adapter):
+        bridge_source = production_pin(qa_home, 'linux') if ladder else revision
+        prepare_linux_revisions(qa_home, bridge_source, [native_revision, *([adapted_revision] if adapter else [])])
     bridge_digest = getattr(args, 'bridge_sha256', None)
+    if ladder and args.host == 'linux':
+        linux_settings = read_json(pool / 'pool-config.json')['linux_benchmark']
+        bridge_digest = LinuxBenchmark(linux_settings).worker('runtime', native_revision)['bridge_sha256']
     if baritone_jar and args.baseline:
         installed = installed_walk_profile(qa_home, args.host)
         if installed.get('baritone_sha256') != baritone_sha256:
@@ -509,7 +534,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if resource:
         output['scope'] = 'resource-start'
         output['resource_roster'] = {key: resource[key] for key in ('version', 'cohort', 'sha256', 'selection')}
-    collected = import_trials(args.resume, output, roster, definitions, linux_settings=linux_baseline,
+    if ladder:
+        output.update(scope='ladder', ladder_roster=ladder.identity)
+    collected = import_trials(args.resume, output, roster, definitions, linux_settings=linux_settings,
                               baseline=args.baseline)
     if resource:
         for item in collected.values():
@@ -567,7 +594,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
             for name, segment in selected.items()
         }
         output['headline'] = {'product_of_pass_rates': (
-            headline(output['segments'].values()) if not replay and finished and len(selected) == len(definitions) else None)}
+            headline(output['segments'].values())
+            if not (replay or ladder) and finished and len(selected) == len(definitions) else None)}
         if omitted:
             output['unmeasured_starts'] = omitted
         write_json(attempt, output)
@@ -619,7 +647,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                     native_digest = adapted_digest if adapted else digest
                     result = launch_linux_trial(pool, native_digest, output['bridge_sha256'], native_source, case_root,
                                                 selected[name], case, slot, args.tick_rate, stop,
-                                                settings=linux_baseline, watch=linux_watch)
+                                                settings=linux_settings, watch=linux_watch)
                 else:
                     if adapted and not assisted_source.exists():
                         assisted_source.mkdir()
@@ -766,8 +794,12 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
             drain()
     if stop.is_set() or len(collected) != planned:
         raise RuntimeError(f'Benchmark interrupted, partial results are in {attempt}')
+    if ladder and sha256(ladder.root / 'roster.json') != ladder.digest:
+        raise ValueError('The frozen ladder roster changed during the measurement')
     checkpoint(finished=True)
-    if replay or resource or held_out or getattr(args, 'gate_preview', False):
+    if ladder and any(row['k'] != args.k or row['fail-harness'] for row in output['segments'].values()):
+        raise ValueError(f'The ladder needs {args.k} scorable trials per rung. Resume from {attempt}')
+    if replay or resource or held_out or ladder or getattr(args, 'gate_preview', False):
         return output
     if args.baseline and any(row['k'] != K or row['fail-harness'] for row in output['segments'].values()):
         raise ValueError(f'The production baseline needs all {K} scorable trials per segment. Resume from {attempt}')
@@ -1276,6 +1308,16 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         if name in guards:
             row['regression_guard'] = guards[name]
     table = gate_table(decision)
+    if selected and args.tick_rate == 20:
+        try:
+            ladder = available_roster(qa_home, args.host, definitions)
+            if ladder:
+                metadata['ladders'], rung_table = gate_scoreboard(
+                    ladder, {'base': base, 'candidate': candidate}, datetime.now(timezone.utc),
+                    bridge=decision.get('bridge_sha256'))
+                table += rung_table
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            print(f'Ladder scoreboard unavailable. {error}', file=sys.stderr)
     for drill, row in metadata.get('dojo_transfer', {}).items():
         table += f"\nDojo {drill} matched {row['pairs']} courses with a {row['mean_gain']:+.1f}-point change."
     if parkour := metadata.get('parkour_transfer'):
@@ -1337,6 +1379,7 @@ def parse_args():
     execute.add_argument('--reattach-mac', action='append', default=[], type=Path, metavar='MAC_LAUNCH_JSON')
     execute.add_argument('--resource-roster', type=Path, help='use a versioned private or creative fresh-start roster')
     execute.add_argument('--resource-case', help='run the named profile from a creative roster')
+    execute.add_argument('--ladder-version', type=int, help='measure the named frozen ladder roster version')
     report = cmds.add_parser('report', description=(
         'Compare two results by file or revision SHA. Use linux-<SHA> for a Linux result '
         'and baseline-linux-<SHA> for a frozen Linux baseline.'))
@@ -1387,7 +1430,9 @@ def main():
     bench = qa_home / 'bench'
     try:
         if args.command == 'run':
-            run(args, qa_home, definitions)
+            ladder = (load_roster(qa_home, args.host, args.ladder_version, definitions)
+                      if args.ladder_version is not None else None)
+            run(args, qa_home, ladder.definitions if ladder else definitions, ladder=ladder)
         elif args.command == 'report':
             before, after = (read_json(result_path(bench / 'results', value))
                              for value in (args.before, args.after))
