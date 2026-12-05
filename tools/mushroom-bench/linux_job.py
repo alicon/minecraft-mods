@@ -107,8 +107,10 @@ def run_job(bench, job_id):
         'MUSHROOM_EXPEDITION_CHAT_DEBUG': request.get('environment', {}).get('MUSHROOM_EXPEDITION_CHAT_DEBUG', '1'),
         'MUSHROOM_EXPEDITION_LANE': 'Linux',
         'MUSHROOM_EXPEDITION_HUD_DEBUG': request.get('environment', {}).get('MUSHROOM_EXPEDITION_HUD_DEBUG', '1'),
-        'MUSHROOM_EXPEDITION_LIVE_VIEW': '1' if request.get('owner_live_view') is True else '0',
+        'MUSHROOM_EXPEDITION_LIVE_VIEW': '1',
     }
+    if request.get('owner_live_view') is not True or env.get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1':
+        env['MUSHROOM_EXPEDITION_WATCHER'] = '0'
     if request['stage'] == 'dojo':
         options = request.get('environment', {})
         for name in ('MUSHROOM_DOJO_DRILL', 'MUSHROOM_DOJO_LEVEL', 'MUSHROOM_DOJO_TRIES', 'MUSHROOM_DOJO_SEED'):
@@ -218,7 +220,12 @@ def inspect_job(bench, job_id):
         marker = report / 'status' if report else None
         native = marker.read_text().strip() if marker and marker.is_file() else None
         view = watched_report(job, report) if native == 'ready' else None
-        return {'state': 'running', 'native': native, **({'owner_view': owner_view(view)} if view else {})}
+        if view is None:
+            return {'state': 'running', 'native': native}
+        projection = owner_view(view)
+        request = read_json(job / 'request.json')
+        projection['frame_available'] = projection['frame_available'] and request.get('owner_live_view') is True
+        return {'state': 'running', 'native': native, 'owner_view': projection}
     return {'state': 'staged' if not (job / 'launcher.log').exists() else 'interrupted'}
 
 

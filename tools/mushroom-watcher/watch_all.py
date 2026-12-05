@@ -3,7 +3,7 @@
 Every --scan seconds it looks for client reports whose status is 'ready' and starts one watch.py per report
 that isn't already watched. A watcher exits by itself when its run finishes.
 
-  watch_all.py [--scan 20] [--max 12] [--every 12] [--model gpt-5-mini]
+  watch_all.py [--scan 3] [--max 12] [--every 12] [--model gpt-5-mini]
 """
 
 import argparse
@@ -29,7 +29,8 @@ def status_paths(qa_home):
                 request = json.loads((job / 'request.json').read_text())
             except (OSError, ValueError):
                 continue
-            if request.get('environment', {}).get('MUSHROOM_EXPEDITION_PRIVATE_RUN') != '1':
+            env = request.get('environment', {})
+            if env.get('MUSHROOM_EXPEDITION_PRIVATE_RUN') != '1' and env.get('MUSHROOM_EXPEDITION_WATCHER') != '0':
                 yield from job.glob('reports/expedition-survival.*/status')
     else:
         for root in ('bench/runs', 'mac-java-reports', 'dojo'):
@@ -42,15 +43,19 @@ def running_reports(qa_home=QA_HOME, max_age=86400):
         try:
             if now - status.stat().st_mtime > max_age:
                 continue
-            if status.read_text().strip() in ('ready', 'starting'):
-                yield status.parent
+            report = status.parent
+            if ((report / 'watcher-disabled').exists() or not (report / 'live-view-enabled').is_file()
+                    or not (report / 'bridge.json').is_file()):
+                continue
+            if status.read_text().strip() == 'ready':
+                yield report
         except OSError:
             continue
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--scan', type=float, default=20)
+    parser.add_argument('--scan', type=float, default=3)
     parser.add_argument('--qa-home', type=Path, default=QA_HOME)
     parser.add_argument('--max', type=int, default=12, help='most watchers at once')
     parser.add_argument('--every', default='12')
