@@ -20,6 +20,10 @@ SCHEMA = '''CREATE TABLE IF NOT EXISTS qa_sample (
     inputs TEXT NOT NULL, intent TEXT NOT NULL, purpose TEXT, started REAL NOT NULL,
     settled_at_start INTEGER NOT NULL, outcome TEXT, finished TEXT, category TEXT, report TEXT
 );
+CREATE TABLE IF NOT EXISTS qa_sample_world (
+    run_id TEXT PRIMARY KEY REFERENCES qa_sample(run_id),
+    identity TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS qa_sample_fingerprint ON qa_sample(fingerprint, started);
 CREATE INDEX IF NOT EXISTS qa_sample_lane ON qa_sample(lane, intent, started);
 '''
@@ -86,7 +90,7 @@ def heartbeat_ready(db, lane, at):
     return last is None or at >= last + HEARTBEAT_SECONDS
 
 
-def reserve(db, run, inputs, intent, at, *, purpose=None, budget=None):
+def reserve(db, run, inputs, intent, at, *, purpose=None, budget=None, world=None):
     """Check the policy and account for the run before committing a slot."""
     if intent not in ('routine', 'heartbeat', 'soak', 'gate'):
         raise ValueError('Unknown QA run intent')
@@ -107,6 +111,8 @@ def reserve(db, run, inputs, intent, at, *, purpose=None, budget=None):
     changed = db.execute('INSERT INTO qa_sample VALUES (?,?,?,?,?,?,?,?,NULL,NULL,NULL,NULL) ON CONFLICT DO NOTHING',
                          (run, key, inputs['lane'], json.dumps(inputs, sort_keys=True), intent, purpose, at,
                           int(stats['settled']))).rowcount
+    if changed and world:
+        db.execute('INSERT INTO qa_sample_world VALUES (?, ?)', (run, world))
     return changed == 1
 
 

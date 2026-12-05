@@ -129,9 +129,26 @@ def knowledge_facts(database, pin, since, until):
                     FROM qa_sample WHERE settled_at_start=1 AND started BETWEEN ? AND ?''',
                                            (since.timestamp(), until.timestamp())).fetchone()
             scheduling = {'settled_runs': spent, 'declared_exceptions': exceptions, 'waste': spent - exceptions}
+        improvement = None
+        if 'improvement_cycle' in tables:
+            cycle = db.execute('SELECT snapshot FROM improvement_cycle ORDER BY hour DESC LIMIT 1').fetchone()
+            if cycle:
+                import json
+                from bet_queue import PENDING
+
+                improvement = json.loads(cycle[0])
+                count = db.execute("""SELECT count(*) FROM candidate_bet WHERE state='promoted'
+                    AND julianday(updated_at) BETWEEN julianday(?) AND julianday(?)""", window).fetchone()[0]
+                improvement['weekly_promotions'] = count
+                labels = ','.join('?' for _ in PENDING)
+                improvement['bets'] = [dict(row) for row in db.execute(
+                    f'SELECT issue, mechanism, lens, state FROM candidate_bet WHERE state IN ({labels}) ORDER BY issue',
+                    PENDING)]
     facts = {'failures': failures, 'bets': bets, 'highlights': highlights}
     if scheduling is not None:
         facts['scheduling'] = scheduling
+    if improvement:
+        facts['improvement'] = improvement
     return facts
 
 
@@ -211,6 +228,10 @@ def render(qa_home, facts):
              '**What shipped** ' + ((f'`{facts["promotion"]["revision"][:12]}` · ' + preview(facts['promotion']['effect']))
                                       if facts['promotion']
                                       else 'No gated Mac promotion recorded this week.'), '', '**What’s stuck**']
+    if improvement := facts.get('improvement'):
+        lines[2:2] = [f'**Gated promotions this week** {improvement["weekly_promotions"]}',
+                      f'**Target temperature / measured exploration** {improvement["temperature"]:.0%} / '
+                      f'{improvement["entropy"]:.0%}']
     lines.extend(f'- {preview(row["kind"], 95)} · {row["count"]} · '
                  f'{"patching" if row["patching"] else "triage"}' for row in facts['failures'])
     if not facts['failures']:
@@ -221,14 +242,20 @@ def render(qa_home, facts):
         lines.append(f'Runs spent on settled scenarios {scheduling["settled_runs"]} · '
                      f'{scheduling["declared_exceptions"]} declared · {scheduling["waste"]} unplanned')
     lines += ['', '**Structural bets**']
-    for row in facts['bets'][:5]:
+    if improvement:
+        for row in improvement['bets']:
+            lines.append(f'- [#{row["issue"]}](https://github.com/alicon/minecraft-mods/issues/{row["issue"]}) '
+                         f'· {row["lens"]} · {row["state"]} · {preview(row["mechanism"], 90)}')
+        if not improvement['bets']:
+            lines.append('None in flight.')
+    for row in ([] if improvement else facts['bets'][:5]):
         lines.append(f'- [#{row["issue"]}](https://github.com/alicon/minecraft-mods/issues/{row["issue"]}) · '
                      f'{preview(row["claim"], 105)} · {row["status"]}')
         lines.append(f'  Test {preview(row["experiment"], 110)}')
         lines.append(f'  Exit {preview(row["success"], 110)}')
-    if len(facts['bets']) > 5:
+    if not improvement and len(facts['bets']) > 5:
         lines.append(f'{len(facts["bets"]) - 5} more open in the evidence receipt.')
-    elif not facts['bets']:
+    elif not improvement and not facts['bets']:
         lines.append('None open.')
     lines += ['', '**Taste check**']
     lines.extend(f'- {row["kind"]} ({row["score"]}/3) · {preview(row["what"], 100)} · '
@@ -272,6 +299,27 @@ def owner_memo(qa_home, *, at, stall=None, publish=False):
             raise ValueError('Memo text differs from its frozen facts')
         receipt = post_memo(github_client(qa_home), archive, key, body, marker_namespace='mushroom-owner-memo') if publish else None
         return output, receipt
+
+
+def publish_improvement_card(qa_home, snapshot):
+    if snapshot['empty_cycles'] < 2:
+        return
+    key = f'improvement-stall-{snapshot["stalled_since"]}'
+    archive = qa_home / 'knowledge' / 'memos' / '.receipts' / key
+    with filing_lock(archive / 'memo.lock'):
+        card = archive / 'card.md'
+        if not card.is_file():
+            states = ', '.join(f'{count} {state}' for state, count in sorted(snapshot['states'].items()))
+            card.write_text('## Mushroom QA decision card\n\n'
+                            f'Two consecutive hourly checks recorded no completed candidate gate or promotion. '
+                            f'Current candidates are {states or "absent"}. '
+                            f'Target temperature is {snapshot["temperature"]:.0%}, with '
+                            f'{snapshot["entropy"]:.0%} measured exploration.\n\n'
+                            'The next convergence review is looking for a structural bet. '
+                            'Send a priority change through the existing owner channel if you want a different '
+                            'failure addressed first.\n', encoding='utf-8')
+        return post_memo(github_client(qa_home), archive, key, card.read_text(encoding='utf-8'),
+                         marker_namespace='mushroom-owner-memo')
 
 
 def publish_due_memos(qa_home, at):
