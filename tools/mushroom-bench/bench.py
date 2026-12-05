@@ -24,6 +24,7 @@ from fixture_adapters import assisted_comparison
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
 from gate import compare_gate, gate_conditions, gate_table, post_gate_comment, tick_rate_mismatches, trial_roster
 from heldout import configured_holdout
+from ladders import available_roster, gate_scoreboard, load_roster
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room
 from regression_guards import regression_guards
 from resource_starts import STAGES as RESOURCE_STAGES, configured_cases, read_roster, score_report
@@ -94,7 +95,8 @@ def reclassify_trial(path, trial, case, revision, definition, *, verify_source=F
 def import_trials(paths, expected, roster, definitions):
     """Resume only settled cases with the same source, bridge, rate and fixture."""
     collected = {}
-    key_fields = ('revision', 'tick_rate', 'bridge_sha256', 'suite_sha256', 'snapshot_sha256', 'resource_roster')
+    key_fields = ('revision', 'tick_rate', 'bridge_sha256', 'suite_sha256', 'snapshot_sha256',
+                  'resource_roster', 'ladder_roster')
     for path in paths:
         previous = read_json(path)
         if (any(previous.get(key) != expected.get(key) for key in key_fields)
@@ -108,7 +110,8 @@ def import_trials(paths, expected, roster, definitions):
                 match = by_fixture.get(trial['fixture'])
                 if match is None:
                     continue
-                item = reclassify_trial(path, trial, match, expected['revision'], definitions[name])
+                item = reclassify_trial(path, trial, match, expected['revision'], definitions[name],
+                                        verify_source=expected.get('scope') == 'ladder')
                 if item is None:
                     continue
                 fixture_id = trial['fixture']
@@ -232,7 +235,7 @@ def mac_reattach_requests(paths, bench, output, roster, definitions, collected, 
     return requests
 
 
-def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
+def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=None):
     if args.slot_wait <= 0:
         raise ValueError('--slot-wait must be positive')
     unknown = (set(args.segments) if args.segments else set()) - definitions.keys()
@@ -246,6 +249,10 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if resource_selection and resource_path is None:
         raise ValueError('--resource-case requires --resource-roster')
     resource = read_roster(resource_path, definitions, resource_selection) if resource_path else None
+    if ladder and (resource or held_out or replay_case or args.baseline or hud_debug or resume_standing
+                   or args.host != ladder.host or args.tick_rate != 20 or args.k != K
+                   or args.reattach or getattr(args, 'reattach_mac', ())):
+        raise ValueError('Ladder runs require a frozen host roster at 20 TPS with complete rung samples')
     if held_out and (resource or replay_case or args.baseline or args.host == 'mixed' or hud_debug
                      or resume_standing or args.resume or args.reattach or getattr(args, 'reattach_mac', ())):
         raise ValueError('Held-out gate runs require an isolated native host and its frozen roster')
@@ -255,7 +262,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         raise ValueError('Resource rosters use isolated Mac S0/S1 runs at 20 TPS')
     private_resource = bool(resource and resource['cohort'] == 'held-out')
     private = bool(held_out or private_resource)
-    live_view = not private and not getattr(args, 'gate_private_view', False)
+    live_view = not (private or ladder or getattr(args, 'gate_private_view', False))
     if private and hud_debug:
         raise ValueError('Keep the live HUD off in held-out runs')
     names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
@@ -275,6 +282,14 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
     if hud_debug and not git('ls-tree', '-r', '--name-only', revision, '--', HUD_SOURCE):
         raise ValueError('The pinned revision has no expedition HUD support')
+    if ladder:
+        for name, segment in selected.items():
+            try:
+                git('grep', '-F', '-l', '-e', segment['native_marker'], revision, '--', CLIENT_GAME_TEST)
+            except subprocess.CalledProcessError as error:
+                if error.returncode != 1:
+                    raise
+                raise ValueError(f'{revision} lacks the native rung verifier for {name}') from error
     status = git('status', '--short', '--untracked-files=all')
     pool = qa_home / 'dads-beast'
     fixtures = bench / 'fixtures'
@@ -283,7 +298,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if replay and (args.baseline or len(selected) != 1):
         raise ValueError('A category replay needs exactly one start outside the frozen suite')
     evidence = qa_home / 'knowledge/replays' if replay else bench
-    if held_out:
+    if ladder:
+        evidence = ladder.root
+    elif held_out:
         evidence = held_out.evidence
         if evidence.is_symlink():
             raise ValueError('Held-out evidence must stay in its private lane')
@@ -300,7 +317,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         pin = pin or read_json(pool / 'pool-state.json')['mac']['latest_revision']
         if git('rev-parse', '--verify', pin + '^{commit}') != revision:
             raise ValueError(f'{revision} is not the Mac production pin {pin}')
-    if resource:
+    if ladder:
+        roster = {name: ladder.starts[name] for name in selected}
+    elif resource:
         if resource['profiles'].keys() & configured_cases(fixtures, definitions):
             raise ValueError('A resource start reuses a frozen archive seed')
         resource_cases = [(f'seed-{seed}', seed, None) for seed in list(resource['profiles'])[:args.k]]
@@ -342,6 +361,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if resource:
         output['scope'] = 'resource-start'
         output['resource_roster'] = {key: resource[key] for key in ('version', 'cohort', 'sha256', 'selection')}
+    if ladder:
+        output['scope'] = 'ladder'
+        output['ladder_roster'] = ladder.identity
     collected = import_trials(args.resume, output, roster, definitions)
     if resource:
         for item in collected.values():
@@ -375,6 +397,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                 pending.append((name, case, run_id, requires_mac))
 
     stop = Event()
+    admit = partial(admit_workers, defer_to_gate=True) if ladder else admit_workers
     gate_queue = (queue_gate_trials(pool, args.host, args.slot_wait, stop)
                   if pending and getattr(args, 'gate_priority', False) else nullcontext())
     gate_request = None
@@ -388,7 +411,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
             for name, segment in selected.items()
         }
         output['headline'] = {'product_of_pass_rates': (
-            headline(output['segments'].values()) if not replay and finished and len(selected) == len(definitions) else None)}
+            headline(output['segments'].values())
+            if not (replay or ladder) and finished and len(selected) == len(definitions) else None)}
         if omitted:
             output['unmeasured_starts'] = omitted
         write_json(attempt, output)
@@ -520,7 +544,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                             if not waiting:
                                 continue
                             try:
-                                claims = admit_workers(pool, waiting, 0, host)
+                                claims = admit(pool, waiting, 0, host)
                             except TimeoutError:
                                 continue
                             for slot, handle in claims:
@@ -543,8 +567,10 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
             drain()
     if stop.is_set() or len(collected) != planned:
         raise RuntimeError(f'Benchmark interrupted, partial results are in {attempt}')
+    if ladder and sha256(ladder.root / 'roster.json') != ladder.digest:
+        raise ValueError('The frozen ladder roster changed during the measurement')
     checkpoint(finished=True)
-    if replay or resource or held_out:
+    if replay or resource or held_out or ladder:
         return output
     canonical = results / f'{revision}.json'
     # The full result stays the revision's default after a segment rerun.
@@ -837,6 +863,16 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         if name in guards:
             row['regression_guard'] = guards[name]
     table = gate_table(decision)
+    if selected and args.tick_rate == 20:
+        stamp = datetime.now(timezone.utc)
+        try:
+            ladder = available_roster(qa_home, args.host, definitions)
+            if ladder:
+                metadata['ladders'], rung_table = gate_scoreboard(
+                    ladder, {'base': base, 'candidate': candidate}, stamp, bridge=decision.get('bridge_sha256'))
+                table += rung_table
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            print(f'Ladder scoreboard unavailable. {error}', file=sys.stderr)
     if metadata.get('passive_categories_comparable') is False:
         table += '\nPassive categories require matching native monitors. Terminal failure counts are comparable.'
     print(table)
@@ -880,6 +916,7 @@ def parse_args():
     execute.add_argument('--reattach-mac', action='append', default=[], type=Path, metavar='MAC_LAUNCH_JSON')
     execute.add_argument('--resource-roster', type=Path, help='use a versioned private or creative fresh-start roster')
     execute.add_argument('--resource-case', help='run the named profile from a creative roster')
+    execute.add_argument('--ladder-version', type=int, help='measure rungs from the named frozen ladder roster version')
     report = cmds.add_parser('report')
     report.add_argument('before')
     report.add_argument('after')
@@ -917,7 +954,9 @@ def main():
     bench = qa_home / 'bench'
     try:
         if args.command == 'run':
-            run(args, qa_home, definitions)
+            ladder = (load_roster(qa_home, args.host, args.ladder_version, definitions)
+                      if args.ladder_version is not None else None)
+            run(args, qa_home, ladder.definitions if ladder else definitions, ladder=ladder)
         elif args.command == 'report':
             before, after = (read_json(result_path(bench / 'results', value))
                              for value in (args.before, args.after))

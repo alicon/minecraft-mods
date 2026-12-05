@@ -1,0 +1,170 @@
+"""Versioned ladder rosters and comparable native results for the gate and memo."""
+
+from dataclasses import dataclass
+from datetime import datetime
+from hashlib import sha256 as hash_bytes
+import json
+from pathlib import Path
+import re
+
+from fixtures import K, cases, read_json, sha256
+from results import OUTCOMES, read_log, summarize
+
+
+SPEC = Path(__file__).with_suffix('.json')
+CORE = Path(__file__).with_name('segments.json')
+HASH = re.compile(r'[a-f0-9]{64}\Z')
+
+
+@dataclass(frozen=True)
+class LadderRoster:
+    root: Path
+    host: str
+    version: int
+    digest: str
+    core_digest: str
+    definitions_digest: str
+    definitions: dict
+    starts: dict
+
+    @property
+    def identity(self):
+        return {'version': self.version, 'sha256': self.digest, 'core_sha256': self.core_digest,
+                'definitions_sha256': self.definitions_digest}
+
+
+def rung_specs(definitions):
+    spec = read_json(SPEC)
+    rungs = {rung['id']: rung for rung in spec['rungs']}
+    if len(rungs) != len(spec['rungs']) or any(rung['parent'] not in definitions for rung in rungs.values()):
+        raise ValueError('Every ladder rung needs its own ID and a frozen core parent')
+    return spec['version'], rungs
+
+
+def load_roster(qa_home, host, version, core):
+    spec_version, rungs = rung_specs(core)
+    if type(version) is not int or version != spec_version or host not in ('mac', 'windows'):
+        raise ValueError('Unknown ladder roster version or host')
+    root = qa_home / 'bench/ladders' / host / f'v{version}'
+    manifest = root / 'roster.json'
+    body = manifest.read_bytes()
+    data = json.loads(body)
+    core_digest = sha256(CORE)
+    definitions_digest = sha256(SPEC)
+    if (data.get('version') != version or data.get('host') != host
+            or data.get('core_sha256') != core_digest or data.get('definitions_sha256') != definitions_digest):
+        raise ValueError('The ladder roster does not match the frozen rung definitions')
+    entries = data['rungs']
+    if not isinstance(entries, dict) or not entries or not entries.keys() <= rungs.keys():
+        raise ValueError('The roster must identify known rungs')
+    definitions, starts, paired = {}, {}, {}
+    for name, rows in entries.items():
+        spec = rungs[name]
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise ValueError(f'{name} has invalid start entries')
+        seeds = [row['seed'] for row in rows]
+        if (len(seeds) != K or any(type(seed) is not int or not -(2**63) <= seed < 2**63 for seed in seeds)
+                or len(set(seeds)) != K):
+            raise ValueError(f'{name} requires {K} distinct frozen Java seeds')
+        profile = [(row['seed'], row.get('sha256_of_tar'), row.get('restore_sha256')) for row in rows]
+        if profile != paired.setdefault(spec['parent'], profile):
+            raise ValueError(f'{name} must use the same ordered starting worlds as the other rungs of its parent')
+        start = {**spec['start']}
+        if start['kind'] == 'staged':
+            if any(row.keys() != {'seed'} for row in rows):
+                raise ValueError(f'{name} expects staged seed starts')
+            start['seeds'] = seeds
+        else:
+            start['fixture'] = f'{name}/fixtures.json'
+        proof = spec['native_marker']
+        definition = {**spec, 'start': start, 'pass': {'status': 'finished', 'native_markers': [proof],
+                                                       'log_markers': ['Benchmark native | ' + proof]}}
+        cases_for_rung = cases(root / 'fixtures', definition, K)
+        for row, (_, actual_seed, fixture) in zip(rows, cases_for_rung):
+            if fixture is not None:
+                hashes = ('sha256_of_tar', 'restore_sha256')
+                pinned = read_json(fixture / 'fixture.json')
+                if (row['seed'] != actual_seed or any(not HASH.fullmatch(str(row.get(key))) or row[key] != pinned[key]
+                                                      for key in hashes)
+                        or sha256(fixture / 'restore.json') != row['restore_sha256']):
+                    raise ValueError(f'The saved start does not match the frozen ladder roster for {name}')
+        definitions[name] = definition
+        starts[name] = cases_for_rung
+    return LadderRoster(root, host, version, hash_bytes(body).hexdigest(), core_digest,
+                        definitions_digest, definitions, starts)
+
+
+def verified_trials(ladder, revision, name, trials):
+    expected = {fixture_id: (seed, read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None)
+                for fixture_id, seed, fixture in ladder.starts[name]}
+    observed = {trial['fixture']: (trial['seed'], trial.get('fixture_sha256')) for trial in trials}
+    if len(trials) != K or observed != expected:
+        return False
+    reports_root = (ladder.root / 'runs').resolve()
+    for trial in trials:
+        if trial.get('host') != ladder.host or trial.get('outcome') not in OUTCOMES:
+            return False
+        if trial['outcome'] == 'fail-harness':
+            continue
+        report = Path(trial['report']).resolve()
+        if not report.is_relative_to(reports_root) or read_log(report, 'source-build.txt').strip() != f'Revision {revision}':
+            return False
+        if trial['outcome'] == 'pass':
+            proof = ladder.definitions[name]['pass']['log_markers'][0]
+            if (trial.get('returncode') != 0 or read_log(report, 'status').strip() != 'finished'
+                    or not any(line.startswith(proof) for line in read_log(report, 'playtest.log').splitlines())):
+                return False
+    return True
+
+
+def baseline_scores(ladder, revision, at, *, bridge=None, live_view=False):
+    """Select the latest complete score per rung at matching native conditions."""
+    results = ladder.root / 'results' / revision
+    identity = ladder.identity
+    newest = {}
+    for path in sorted(results.glob('*.json')):
+        attempt = read_json(path)
+        stamp = attempt.get('finished_at')
+        if (attempt.get('revision') != revision or attempt.get('scope') != 'ladder'
+                or attempt.get('ladder_roster') != identity or attempt.get('suite_sha256') != ladder.core_digest
+                or attempt.get('hosts') != [ladder.host]
+                or attempt.get('hud_debug') is not False or attempt.get('live_view') != live_view
+                or attempt.get('chat_debug') is not False or attempt.get('tick_rate') != 20
+                or not attempt.get('bridge_sha256') or (bridge and attempt['bridge_sha256'] != bridge) or not stamp):
+            continue
+        when = datetime.fromisoformat(stamp.replace('Z', '+00:00'))
+        if when > at:
+            continue
+        for name, segment in attempt['segments'].items():
+            if name not in ladder.starts or (name in newest and when <= newest[name][0]):
+                continue
+            trials = segment['runs']
+            if not verified_trials(ladder, revision, name, trials):
+                continue
+            summary = summarize(trials)
+            if not summary['invalid'] and summary['pass_rate'] is not None:
+                newest[name] = when, {'pass': summary['pass'], 'scored': K - summary['fail-harness'],
+                                      'attempt': path.name, 'sha256': sha256(path),
+                                      'bridge_sha256': attempt['bridge_sha256']}
+    return {name: result for name, (_, result) in newest.items()}
+
+
+def available_roster(qa_home, host, core):
+    version = read_json(SPEC)['version']
+    manifest = qa_home / 'bench/ladders' / host / f'v{version}' / 'roster.json'
+    return load_roster(qa_home, host, version, core) if manifest.is_file() else None
+
+
+def gate_scoreboard(ladder, revisions, at, *, bridge):
+    scores = {side: baseline_scores(ladder, revision, at, bridge=bridge)
+              for side, revision in revisions.items()}
+    rows = []
+    for name, rung in ladder.definitions.items():
+        base, candidate = (scores[side].get(name) for side in ('base', 'candidate'))
+        if base and candidate and base['bridge_sha256'] != candidate['bridge_sha256']:
+            count = 'Different bridge conditions'
+        else:
+            count = ' → '.join(f'{item["pass"]}/{item["scored"]}' if item else 'Unmeasured'
+                               for item in (base, candidate))
+        rows.append(f'- {rung["parent"]} rung {rung["level"]}, {rung["label"]} · {count}')
+    return {'roster': ladder.identity, 'scores': scores}, '\n\n**Ladder scores**\n' + '\n'.join(rows)

@@ -1,0 +1,121 @@
+from argparse import Namespace
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from bench import run
+from fixtures import K, read_json, sha256, write_json
+from kb import KNOWLEDGE_DATABASE, writer
+from ladders import CORE, SPEC, baseline_scores, gate_scoreboard, load_roster
+from memo import owner_memo
+
+
+REVISION = 'a' * 40
+RUNG = 's3-portal-lava-bank'
+AT = datetime(2026, 12, 4, 23, tzinfo=timezone.utc)
+
+
+class LadderScoreboardTests(unittest.TestCase):
+    def setUp(self):
+        scratch = TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.home = Path(scratch.name).resolve()
+        self.root = self.home / 'bench/ladders/mac/v1'
+        self.core = {row['id']: row for row in read_json(CORE)}
+        self.roster = {'version': 1, 'host': 'mac', 'core_sha256': sha256(CORE),
+                       'definitions_sha256': sha256(SPEC), 'rungs': {RUNG: [{'seed': seed} for seed in range(K)]}}
+        write_json(self.root / 'roster.json', self.roster)
+        self.ladder = load_roster(self.home, 'mac', 1, self.core)
+
+    def receipt(self, name, *, stamp=AT, bridge='bridge', wins=4):
+        trials = []
+        for index, (fixture, seed, _) in enumerate(self.ladder.starts[RUNG]):
+            report = self.root / 'runs' / name / str(index)
+            report.mkdir(parents=True, exist_ok=True)
+            (report / 'source-build.txt').write_text(f'Revision {REVISION}\n')
+            if index < wins:
+                (report / 'status').write_text('finished\n')
+                (report / 'playtest.log').write_text(self.ladder.definitions[RUNG]['pass']['log_markers'][0] + '\n')
+            trials.append({'fixture': fixture, 'seed': seed, 'host': 'mac', 'fixture_sha256': None,
+                           'report': str(report), 'returncode': 0 if index < wins else 1,
+                           'outcome': 'pass' if index < wins else 'fail-bot', 'category': None})
+        path = self.root / 'results' / REVISION / f'{name}.json'
+        write_json(path, {'revision': REVISION, 'finished_at': stamp.isoformat(), 'scope': 'ladder',
+                          'suite_sha256': sha256(CORE), 'bridge_sha256': bridge, 'hosts': ['mac'],
+                          'ladder_roster': self.ladder.identity, 'tick_rate': 20,
+                          'live_view': False, 'hud_debug': False, 'chat_debug': False,
+                          'segments': {RUNG: {'runs': trials}}})
+        return path
+
+    def test_scores_require_frozen_starts_and_native_exact_source(self):
+        valid = self.receipt('valid')
+        self.receipt('unmatched-bridge', stamp=AT + timedelta(seconds=2), bridge='other', wins=10)
+        self.receipt('future', stamp=AT + timedelta(minutes=2), wins=10)
+        altered = self.receipt('duplicate', stamp=AT + timedelta(seconds=1), wins=10)
+        body = read_json(altered)
+        trials = body['segments'][RUNG]['runs']
+        trials[-1] = trials[0]
+        write_json(altered, body)
+        loaded = baseline_scores(self.ladder, REVISION, AT + timedelta(seconds=4), bridge='bridge')
+        self.assertEqual(loaded[RUNG], {'pass': 4, 'scored': 10, 'attempt': valid.name,
+                                      'sha256': sha256(valid), 'bridge_sha256': 'bridge'})
+        result = read_json(valid)
+        native = Path(result['segments'][RUNG]['runs'][0]['report']) / 'source-build.txt'
+        native.write_text(f'Revision {"b" * 40}\n')
+        self.assertEqual(baseline_scores(self.ladder, REVISION, AT, bridge='bridge'), {})
+
+    def test_memo_shows_native_rung_counts_and_keeps_pending_explicit(self):
+        self.receipt('complete')
+        with writer(self.home / KNOWLEDGE_DATABASE):
+            pass
+        with patch('memo.production_pin', return_value=REVISION):
+            path, _ = owner_memo(self.home, at=AT)
+        text = path.read_text()
+        self.assertIn('S3.2 Cast from lava bank 4/10', text)
+        self.assertIn('S8.1 Quarter health unmeasured', text)
+        self.assertIn('Headline product unavailable', text)
+        self.assertLessEqual(len(text.splitlines()), 40)
+
+    def test_gate_reports_the_rung_and_the_unmeasured_candidate(self):
+        self.receipt('known-base')
+        scores, text = gate_scoreboard(self.ladder, {'base': REVISION, 'candidate': 'b' * 40}, AT,
+                                       bridge='bridge')
+        self.assertEqual(scores['scores']['base'][RUNG]['pass'], 4)
+        self.assertFalse(scores['scores']['candidate'])
+        self.assertIn('S3-portal rung 2, Cast from lava bank · 4/10 → Unmeasured', text)
+
+    def test_paired_rungs_refuse_different_starting_worlds(self):
+        self.roster['rungs']['s3-portal-prebuilt-frame'] = [{'seed': seed} for seed in range(1, K + 1)]
+        write_json(self.root / 'roster.json', self.roster)
+        with self.assertRaisesRegex(ValueError, 'same ordered starting worlds'):
+            load_roster(self.home, 'mac', 1, self.core)
+
+    def test_ladder_runner_sets_scope_and_yields_to_production_gate(self):
+        runtime = self.home / 'mac-runtime'
+        runtime.mkdir()
+        jar = runtime / 'mc-agent-mcp-test.jar'
+        jar.touch()
+        archive = runtime / 'fixture.zip'
+        archive.touch()
+        lease_path = self.home / 'test-slot'
+        args = Namespace(revision=REVISION, segments=[RUNG], k=K, tick_rate=20, slot_wait=15,
+                         baseline=False, host='mac', resume=[], reattach=[], reattach_mac=[])
+
+        def finish(runtime, jar, revision, source, root, segment, case, slot, lease, rate, stop):
+            self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_LIVE_VIEW'], '0')
+            self.assertEqual(segment['stage'], 'portal-cast')
+            return {'fixture': case[0], 'seed': case[1], 'host': 'mac', 'outcome': 'pass',
+                    'category': None, 'report': str(root), 'returncode': 0}
+
+        with (patch('bench.git', return_value=REVISION), patch('bench.snapshot', return_value=(archive, 'digest')),
+              patch('bench.unpack'), patch('bench.mac_trial_disk_has_room', return_value=True),
+              patch('bench.launch_trial', side_effect=finish),
+              patch('bench.admit_workers', side_effect=lambda *_args, **_kw: [(0, lease_path.open('a'))]) as admit):
+            result = run(args, self.home, self.ladder.definitions, ladder=self.ladder)
+        self.assertTrue(all(call.kwargs == {'defer_to_gate': True} for call in admit.call_args_list))
+        self.assertEqual(result['scope'], 'ladder')
+        self.assertEqual(result['segments'][RUNG]['pass'], K)
+        self.assertIsNone(result['headline']['product_of_pass_rates'])
+        self.assertFalse((self.home / 'bench/results' / f'{REVISION}.json').exists())

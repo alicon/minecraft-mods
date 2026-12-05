@@ -17,6 +17,7 @@ from convergence_filing import github_client, post_memo
 from file_violations import filing_lock
 from fixtures import read_json, sha256, write_json
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION
+from ladders import available_roster, baseline_scores, rung_specs
 from plateau import LAST_REVIEW, SEGMENTS, utc
 
 
@@ -168,6 +169,32 @@ def score_lines(score, previous):
     return [' · '.join(tokens[i:i + 3]) for i in range(0, len(tokens), 3)], before
 
 
+def ladder_facts(qa_home, pin, at, core_score):
+    core = {segment['id']: segment for segment in read_json(SEGMENTS)}
+    _, rungs = rung_specs(core)
+    measured = {}
+    try:
+        roster = available_roster(qa_home, 'mac', core)
+        if roster:
+            bridge = core_score['cohort'][3] if core_score['cohort'] else None
+            measured = baseline_scores(roster, pin, at, bridge=bridge)
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        print(f'Ladder scoreboard unavailable. {error}', file=sys.stderr)
+    return [{'parent': rung['parent'], 'level': rung['level'], 'label': rung['label'], 'score': measured.get(name)}
+            for name, rung in rungs.items()]
+
+
+def ladder_lines(facts):
+    groups = {}
+    for rung in facts:
+        segment = rung['parent'].split('-', 1)[0]
+        score = rung['score']
+        count = f'{score["pass"]}/{score["scored"]}' if score else 'unmeasured'
+        groups.setdefault(segment, []).append(f'{segment}.{rung["level"]} {rung["label"]} {count}')
+    return ['**Ladders** ' + text if index == 0 else text
+            for index, text in enumerate(' · '.join(rows) for rows in groups.values())]
+
+
 def relative_image(root, value):
     try:
         path = Path(value).resolve().relative_to(root.resolve())
@@ -197,7 +224,8 @@ def render(qa_home, facts):
              f'**Scoreboard** Mac production `{facts["pin"][:12]}`'
              + (f' · measured {this["measurement_at"][:10]}' if this['measurement_at'] else ''),
              *scoreboard,
-             f'Headline product {float(product):.2%}' if product is not None else 'Headline product unavailable', '',
+             f'Headline product {float(product):.2%}' if product is not None else 'Headline product unavailable',
+             *ladder_lines(facts.get('ladders', ())), '',
              '**What shipped** ' + ((f'`{facts["promotion"]["revision"][:12]}` · ' + preview(facts['promotion']['effect']))
                                       if facts['promotion']
                                       else 'No gated Mac promotion recorded this week.'), '', '**What’s stuck**']
@@ -208,21 +236,26 @@ def render(qa_home, facts):
     if facts.get('stall_signals'):
         lines.append('Stall signals ' + ', '.join(facts['stall_signals']) + '.')
     lines += ['', '**Structural bets**']
-    for row in facts['bets'][:5]:
+    tail = ['', '**Taste check**']
+    tail.extend(f'- {row["kind"]} ({row["score"]}/3) · {preview(row["what"], 100)} · '
+                f'{relative_image(qa_home, row["screenshot"])}' for row in facts['highlights'])
+    if not facts['highlights']:
+        tail.append('No live observer examples this week.')
+    tail += ['', '**Decision needed** None.']
+    capacity = 40 - len(lines) - len(tail)
+    bet_count = min(5, len(facts['bets']), capacity // 3)
+    if bet_count < len(facts['bets']):
+        bet_count = min(bet_count, (capacity - 1) // 3)
+    for row in facts['bets'][:bet_count]:
         lines.append(f'- [#{row["issue"]}](https://github.com/alicon/minecraft-mods/issues/{row["issue"]}) · '
                      f'{preview(row["claim"], 105)} · {row["status"]}')
         lines.append(f'  Test {preview(row["experiment"], 110)}')
         lines.append(f'  Exit {preview(row["success"], 110)}')
-    if len(facts['bets']) > 5:
-        lines.append(f'{len(facts["bets"]) - 5} more open in the evidence receipt.')
+    if len(facts['bets']) > bet_count:
+        lines.append(f'{len(facts["bets"]) - bet_count} more open in the evidence receipt.')
     elif not facts['bets']:
         lines.append('None open.')
-    lines += ['', '**Taste check**']
-    lines.extend(f'- {row["kind"]} ({row["score"]}/3) · {preview(row["what"], 100)} · '
-                 f'{relative_image(qa_home, row["screenshot"])}' for row in facts['highlights'])
-    if not facts['highlights']:
-        lines.append('No live observer examples this week.')
-    lines += ['', '**Decision needed** None.']
+    lines += tail
     if len(lines) > 40:
         raise ValueError('Memo exceeds the one-screen line budget')
     return '\n'.join(lines) + '\n'
@@ -246,8 +279,9 @@ def owner_memo(qa_home, *, at, stall=None, publish=False):
                 if document['request']['id'] != stall:
                     raise ValueError('Stall memo requires evidence for the matching convergence request')
                 signals = list(dict.fromkeys(item['kind'] for item in document['request']['triggers']))
+            score = frozen_score(qa_home, pin, at)
             facts = {'week': str(week), 'at': at.isoformat(), 'stall': stall, 'stall_signals': signals, 'pin': pin,
-                     'score': frozen_score(qa_home, pin, at),
+                     'score': score, 'ladders': ladder_facts(qa_home, pin, at, score),
                      'previous_score': read_json(prior)['score'] if prior.is_file() else None,
                      'promotion': promotion(qa_home, pin, since, at),
                      **knowledge_facts(qa_home / KNOWLEDGE_DATABASE, pin, since, at)}

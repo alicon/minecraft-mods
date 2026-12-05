@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "rungs": [
+    {
+      "id": "s3-portal-prebuilt-frame",
+      "parent": "S3-portal",
+      "level": 1,
+      "label": "Prebuilt frame",
+      "stage": "portal",
+      "start": {"kind": "staged", "origin": "assisted"},
+      "max_ticks": 1600,
+      "environment": {"MUSHROOM_EXPEDITION_PORTAL_LADDER": "prebuilt"},
+      "native_marker": "Expedition ladder prebuilt portal round trip passed:"
+    },
+    {
+      "id": "s3-portal-lava-bank",
+      "parent": "S3-portal",
+      "level": 2,
+      "label": "Cast from lava bank",
+      "stage": "portal-cast",
+      "start": {"kind": "staged", "origin": "assisted"},
+      "max_ticks": 28000,
+      "environment": {"MUSHROOM_EXPEDITION_OPEN_BANK": "1", "MUSHROOM_EXPEDITION_CAST_ROUND_TRIP": "1"},
+      "native_marker": "Native cast portal round trip reopened:"
+    },
+    {
+      "id": "s8-dragon-reduced-health",
+      "parent": "S8-dragon",
+      "level": 1,
+      "label": "Quarter health",
+      "stage": "end-return",
+      "start": {"kind": "archive", "origin": "assisted"},
+      "max_ticks": 36000,
+      "environment": {"MUSHROOM_EXPEDITION_END_LADDER_HEALTH": "quarter", "MUSHROOM_EXPEDITION_END_CAMP_CALIBRATION": "enclosed"},
+      "native_marker": "Expedition ladder native dragon victory passed:"
+    },
+    {
+      "id": "s8-dragon-full-health-cleared-crystals",
+      "parent": "S8-dragon",
+      "level": 2,
+      "label": "Full health, crystals cleared",
+      "stage": "end-return",
+      "start": {"kind": "archive", "origin": "assisted"},
+      "max_ticks": 36000,
+      "environment": {"MUSHROOM_EXPEDITION_END_LADDER_HEALTH": "full", "MUSHROOM_EXPEDITION_END_CAMP_CALIBRATION": "enclosed"},
+      "native_marker": "Expedition ladder native dragon victory passed:"
+    }
+  ]
+}
