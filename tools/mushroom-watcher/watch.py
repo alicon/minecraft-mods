@@ -34,7 +34,8 @@ BLOCK_AT = re.compile(r'blocked by (minecraft:[a-z0-9_]+) at (-?\d+,-?\d+,-?\d+)
 PROMPT = """You are watching a Minecraft bot play, live, like a friend on the couch. The bot is the player;
 Mushroom is its Yorkie companion. You get the last few frames (oldest first) and its recent actions.
 
-Notice what it is ACTUALLY doing, especially anything dumb or stuck: walking into the same block or log,
+Notice what it is ACTUALLY doing, especially anything dumb or stuck (players rarely stand still; standing
+around doing nothing is itself worth calling out, sarcastically): walking into the same block or log,
 staring at a wall, pacing, walking sideways, ignoring a mob, standing in the dark, losing Mushroom,
 digging itself into a hole. Also notice genuinely good moves.
 
@@ -169,6 +170,12 @@ def main():
                    'frames': len(frames), 'trigger': 'bumping' if new_bumps else 'periodic', **verdict}
             with open(report / 'watcher.jsonl', 'a') as out:
                 out.write(json.dumps(row) + '\n')
+            line = ' '.join(str(verdict.get('line', '')).split())[:160]
+            if line:
+                # The in-game HUD and chat bridge show recent "[time] Avatar | text" lines from playtest.log.
+                stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+                with open(report / 'playtest.log', 'a') as log:
+                    log.write(f'[{stamp}] Avatar | {line}\n')
             stuck = ' [STUCK]' if any(n.get('stuck') for n in verdict.get('noticed', [])) else ''
             print(f"{row['at'][11:19]} ({seconds}s){stuck} {verdict.get('line', '')}", flush=True)
             for noticing in verdict.get('noticed', []):
