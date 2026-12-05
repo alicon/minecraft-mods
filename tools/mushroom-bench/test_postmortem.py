@@ -4,7 +4,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from kb import KNOWLEDGE_DATABASE, writer
 from postmortem import review
+from postmortem_metrics import collect_recent, record_trial
+from thermostat import cycle
 
 START = datetime(2026, 12, 5, 11, 0, tzinfo=timezone.utc)
 
@@ -40,6 +43,37 @@ def kinds(report):
 
 
 class PostmortemTests(unittest.TestCase):
+    def test_finished_public_report_is_deduped_and_can_choose_the_dojo_focus(self):
+        with TemporaryDirectory() as directory:
+            qa = Path(directory)
+            report = qa / 'mac-java-reports' / 'expedition-survival.public'
+            report.mkdir(parents=True)
+            (report / 'source-build.txt').write_text('Revision ' + 'a' * 40 + '\n')
+            (report / 'status').write_text('finished')
+            (report / 'actions.jsonl').write_text(''.join(json.dumps(observe(t, 0)) + '\n' for t in (0, 30)))
+            now = datetime.now(timezone.utc)
+            private = qa / 'private'
+            private.mkdir()
+            (private / 'actions.jsonl').write_bytes((report / 'actions.jsonl').read_bytes())
+            sample = {'host': 'mac', 'outcome': 'pass', 'report': str(private)}
+            record_trial(qa, 'a' * 40, 'S0-adopt', sample, now.isoformat(), private=True)
+            self.assertTrue((private / 'postmortem.json').is_file())
+            with writer(qa / KNOWLEDGE_DATABASE) as db:
+                for _ in range(2):
+                    collect_recent(db, qa, now.timestamp() - 60)
+                self.assertEqual(db.execute('SELECT report FROM run_postmortem').fetchall(), [(str(report.resolve()),)])
+                snapshot = cycle(db, now)
+                self.assertEqual(snapshot['postmortem_kinds'], {'idle': 1})
+                self.assertEqual(snapshot['dojo_focus'], 'survive')
+
+    def test_sleep_is_exempt_without_hiding_the_wait_before_bed(self):
+        rows = [observe(t, 5.0) for t in (0, 15, 25, 30, 60, 90, 101)]
+        for row in rows[3:6]:
+            row['observation']['screen'] = 'InBedChatScreen'
+        report = run(rows)
+        self.assertEqual(kinds(report), ['idle'])
+        self.assertEqual(report['dumb_seconds'], 25)
+
     def test_standing_still_while_only_watching_is_idle(self):
         rows = [observe(t, 5.0) for t in range(0, 40, 2)] + [go_to(41, (9, 64, 0), 9.0)]
         report = run(rows)

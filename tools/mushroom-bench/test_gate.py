@@ -47,6 +47,22 @@ def cohort(before, after, *, offset=0, category='route'):
 
 
 class GateTests(unittest.TestCase):
+    def test_natural_postmortem_checks_matching_starts_only(self):
+        base, candidate = attempt(10), attempt(10)
+        for arm, seconds in ((base, 5), (candidate, 12)):
+            trials = arm['segments']['S4-blaze']['runs']
+            for trial in trials:
+                trial['postmortem'] = {'span_seconds': 60, 'dumb_seconds': seconds}
+            arm['segments']['S0-adopt'] = summarize([
+                {**trial, 'origin': 'natural'} for trial in trials])
+        decision = compare_gate(base, candidate, ('S0-adopt', 'S4-blaze'), require_postmortem=True)
+        self.assertEqual(decision['verdict'], 'REJECT')
+        self.assertEqual(decision['regressions'], ['S0-adopt'])
+        self.assertEqual(decision['segments']['S0-adopt']['dumb_seconds_per_hour']['candidate'], 720)
+        candidate['segments']['S0-adopt']['runs'][0].pop('postmortem')
+        decision = compare_gate(base, candidate, ('S0-adopt',), require_postmortem=True)
+        self.assertEqual(decision['invalid_segments'], ['S0-adopt'])
+
     def evaluate(self, base, candidate, claims=(), **kwargs):
         return compare_gate(base, candidate, ('S4-blaze',), claims, **kwargs)
 
@@ -396,6 +412,7 @@ class GateTests(unittest.TestCase):
             trials = result['segments'][assisted]['runs']
             for trial in trials:
                 trial['origin'] = definitions[segment]['start']['origin']
+                trial['postmortem'] = {'span_seconds': 60, 'dumb_seconds': 0}
             result['segments'] = {segment: summarize(trials)}
             return {**result, 'run_id': options.revision}
 

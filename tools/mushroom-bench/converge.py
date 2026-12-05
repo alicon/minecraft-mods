@@ -3,7 +3,7 @@
 import argparse
 from collections import Counter, defaultdict
 from contextlib import closing
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from math import prod
@@ -27,6 +27,7 @@ from fixtures import now, read_json, write_json
 from java_priority import gate_omissions
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION, brief, writer
 from plateau import REQUEST, SEGMENTS, check, utc
+from postmortem_metrics import recent_kinds
 
 
 DEFAULT_TIMEOUT = 45 * 60
@@ -170,8 +171,10 @@ def knowledge_evidence(database):
                         COUNT(DISTINCT CASE WHEN score >= 2 THEN run END) AS flagged_runs
                     FROM wtf WHERE purpose = 'live'
                     GROUP BY kind, revision ORDER BY flagged_runs DESC, kind, revision''')]
+            current = datetime.now(timezone.utc)
+            postmortems = dict(recent_kinds(db, (current - timedelta(days=7)).isoformat(), current.isoformat()))
     return {'rates': list(grouped.values()), 'category_examples': examples, 'fix_attempts': fixes,
-            'observer_verdicts': verdicts,
+            'observer_verdicts': verdicts, 'postmortem_kinds': postmortems,
             'rate_scope': 'Rates describe imported runs within each revision, source and TPS. Gate receipts own paired conclusions.'}
 
 
@@ -308,6 +311,7 @@ def review_request(qa_home, repo, config, source=None):
                     f'`{packet["source_revision"]}`. Leave other reviewer outputs unread. '
                     'Propose up to two distinct natural-survival mechanisms that could turn a 0/10 or near-zero segment '
                     'into one that passes most seeds. Give the expected pass counts and a paired test that can refute them. '
+                    'Use the most frequent postmortem_kinds to choose which repeated behaviors to target. '
                     'In target, name the failure in your own words. In category, choose an exact evidence key '
                     'offered by the schema or use the empty string. Never paraphrase a category key. '
                     'Specify the mechanism as a short concrete phrase. A structural bet changes the decision mechanism. '

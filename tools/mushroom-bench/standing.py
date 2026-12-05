@@ -33,6 +33,7 @@ from thermostat import heat_requests_variety
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
 from linux_worker import launch_linux_trial, recover_linux_trial
 from mac_retention import discard_mac_fixture_copy
+from postmortem_metrics import record_trial
 from regression_guards import END_ENTRY, GUARDS, regression_guards
 from results import record_hud_condition, summarize
 from windows_worker import collect_windows_trial, launch_windows_trial
@@ -231,12 +232,15 @@ class Backlog:
         chat_debug = chat_debug_value(definition) != '0'
         hud_debug = hud_debug_value(trial.revision, definition) == '1'
         result = record_world(record_hud_condition(result, hud_debug), trial.case[1])
+        finished = now()
+        qa_home = self.bench.parent
+        record_trial(qa_home, trial.revision, trial.name, result, finished)
         native_rev = getattr(self, 'native_revisions', {}).get(trial.revision, trial.revision)
         write_json(self.receipt_path(trial, run_id), {
             'revision': trial.revision, 'run_id': run_id, 'tick_rate': trial.rate,
             **({'native_revision': native_rev} if native_rev != trial.revision else {}),
             'chat_debug': chat_debug, 'hud_debug': hud_debug,
-            'started_at': began, 'finished_at': now(), 'launcher_policy': 'rules',
+            'started_at': began, 'finished_at': finished, 'launcher_policy': 'rules',
             'snapshot_sha256': self.archives[trial.revision][1], 'bridge_sha256': self.bridge_digest,
             'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,
             **({'live_view': False, 'platform': 'linux'} if host == 'linux' else {}),

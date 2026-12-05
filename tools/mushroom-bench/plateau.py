@@ -21,6 +21,7 @@ from fixtures import read_json, write_json
 from gate import SIGNIFICANCE
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION, record_gate_generation, writer
 from java_priority import gate_omissions
+from postmortem_metrics import collect_recent
 import thermostat
 
 
@@ -194,6 +195,7 @@ def check(qa_home, db, *, as_of, started=None, dry_run=False, historical=False, 
     if autonomous and not historical:
         if not dry_run:
             thermostat.reconcile_gates(qa_home, db, record_gate_generation)
+            collect_recent(db, qa_home, as_of.timestamp() - 7200)
         improvement = thermostat.cycle(db, as_of, dry_run=dry_run)
         covered = set(last_review.get('covered_triggers', ()))
         current_bets = [row['issue'] for row in bet_queue.inventory(db) if row['state'] in bet_queue.PENDING]
