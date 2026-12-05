@@ -84,6 +84,21 @@ test('tracks Baritone handoff and prioritizes a newer dropped decision', async (
   assert.equal(interrupted.context.driver, 'Rules');
 });
 
+test('shows the Avatar as driver with its intent while it holds the wheel', async () => {
+  const { project } = await import('./expedition-debug-view.mjs');
+  const run = { stage: 'S1-stone', label: 'opaque' };
+  const taken = project([], [
+    { action: 'watcher_wheel', state: 'yielded', intent: 'Hop down, find Mushroom.' },
+    { action: 'go_to', ok: true, by: 'watcher' },
+    { action: 'path-started', status: { state: 'pathing' } },
+  ].map(JSON.stringify), [], {}, run);
+  assert.equal(taken.context.driver, 'Avatar driving');
+  assert.ok(taken.lines.includes('Avatar driving · Hop down, find Mushroom.'));
+  const back = project([], [JSON.stringify({ action: 'watcher_wheel', state: 'resumed' })], [], taken, run);
+  assert.equal(back.context.driver, 'Rules');
+  assert.ok(back.lines.includes('Rules · opaque'));
+});
+
 test('a held-out snapshot omits its seed and replaces seed mentions in controller text', async t => {
   const root = await mkdtemp(join(tmpdir(), 'mushroom-private-thought-'));
   t.after(() => rm(root, { recursive: true, force: true }));
