@@ -2,7 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
-import { boundedDojoWalk, createScoutingPath } from './expedition-path-handoff.mjs';
+import { boundedDojoWalk, craftPassageTorch, createScoutingPath } from './expedition-path-handoff.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -11,7 +11,7 @@ import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
-  descendExpeditionCanopy, ensurePlanks, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
+  descendExpeditionCanopy, ensurePlanks, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lightOverworldShelter, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
   quarryMealNeedsCamp, quarryMealRetryAllowed, recoverDroppedLoadout,
@@ -151,7 +151,12 @@ const scoutingPath = baritonePort && createScoutingPath({
   report: (action, evidence) => console.log(JSON.stringify({ at: new Date().toISOString(), action, ...evidence })),
 });
 const pathWalk = scoutingPath && ((pos, ticks, scope) =>
-  scoutingPath(pos, ticks, { ...scope, companion, defend: companion ? checkCompanion : undefined }));
+  scoutingPath(pos, ticks, { ...scope, companion, defend: companion ? checkCompanion : undefined,
+    lightPassage: scope?.allowTerrainChanges
+      ? () => lightOverworldShelter(playerAction, async (item, count) => item === 'minecraft:torch'
+        ? craftPassageTorch(playerAction) : Boolean((await playerAction('craft', { item, count }))?.success),
+      { useFurnace: false })
+      : undefined }));
 const dojoWalk = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone';
 assert.ok(!dojoWalk || pathWalk, 'The Baritone walk driver needs the pinned native path bridge');
 let transferringWalk = false;
@@ -241,20 +246,36 @@ function confirmReplacement(uuid) {
     });
 }
 
+async function transferTerrainWalk(plan) {
+  transferringWalk = true;
+  try {
+    return await pathWalk(plan.pos, plan.maxTicks, { allowTerrainChanges: true });
+  } finally {
+    transferringWalk = false;
+  }
+}
+
+async function knownRidgeExit(pos) {
+  const view = await playerAction('get_blocks', { center: pos, size: [1, 5, 1], format: 'json' });
+  if (!view?.cells || view.stats?.unloadedChunks) return false;
+  const [x, y, z] = pos;
+  const at = dy => view.cells.find(cell => cell.x === x && cell.y === y + dy && cell.z === z)?.b;
+  const empty = block => !block || /^minecraft:(?:air|cave_air|void_air)$/.test(block);
+  return hasDrySupport(at(-1)) && empty(at(0)) && empty(at(1));
+}
+
 async function action(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
-  if (dojoWalk && !transferringWalk && name === 'go_to') {
-    const plan = boundedDojoWalk(lastPlayer, args.pos, args.maxTicks);
-    if (plan) {
-      transferringWalk = true;
-      try {
-        return await pathWalk(plan.pos, plan.maxTicks, { allowTerrainChanges: true });
-      } finally {
-        transferringWalk = false;
-      }
-    }
-  }
+  const canTransfer = dojoWalk && !transferringWalk && name === 'go_to' && !args.entityId;
+  const plan = canTransfer && boundedDojoWalk(lastPlayer, args.pos, args.maxTicks);
+  if (plan) return transferTerrainWalk(plan);
   const result = await playerAction(name, args);
+  if (canTransfer && result?.arrived === false
+      && /blocked by|stuck|drop of more than|no path/i.test(result.reason ?? '')) {
+    const player = await playerAction('observe');
+    const recovery = boundedDojoWalk(player, args.pos, args.maxTicks, { blocked: true });
+    if (recovery && await knownRidgeExit(recovery.pos)) return transferTerrainWalk(recovery);
+  }
   if (name === 'get_entities' && result?.entities) await rememberSurfaceScent(result.entities);
   if (name === 'observe' && result?.dimension === OVERWORLD && companion
       && ['stone', 'iron'].includes(expeditionCheckpoint?.phase)) {
@@ -811,6 +832,11 @@ async function runPathHandoffFixture() {
   const report = dirname(statusFile);
   const fixture = JSON.parse(await readFile(join(report, 'path-handoff-fixture.json'), 'utf8'));
   companion = fixture.dog;
+  if (fixture.ridge) {
+    const ranged = await pathWalk(fixture.goal, 920, { allowTerrainChanges: true });
+    assert.ok(ranged.arrived, `Could not finish the native ridge route: ${ranged.reason}`);
+    return;
+  }
   const declined = await pathWalk(fixture.goal, 260, {});
   assert.equal(declined.reason, 'companion_needs_care', 'A long path took Mushroom away from his stay or meal');
   await writeFile(join(report, 'path-care-checked'), companion);

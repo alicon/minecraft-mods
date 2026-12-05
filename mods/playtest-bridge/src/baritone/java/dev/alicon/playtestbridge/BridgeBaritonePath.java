@@ -27,6 +27,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
 
 /** A single client-thread lease over Baritone's goal and input overrides in a disposable world. */
@@ -236,9 +237,25 @@ public final class BridgeBaritonePath implements Runnable {
 			position.addProperty("x", block.getX());
 			position.addProperty("y", block.getY());
 			position.addProperty("z", block.getZ());
+			if (active != null && active.request().action() == BridgePathRequest.Action.PATH) {
+				if (active.request().allowBreak()) addPassageStatus(response, block);
+				active.baritone().getPathingBehavior().estimatedTicksToGoal()
+						.filter(value -> Double.isFinite(value) && value >= 0)
+						.ifPresent(value -> response.addProperty("estimatedTicksRemaining", value));
+			}
 		}
 		response.add("pos", position);
 		return response;
+	}
+
+	private void addPassageStatus(JsonObject response, BlockPos block) {
+		BlockPos roof = block.above(2);
+		if (client.level.canSeeSky(block.above()) || client.level.getBlockState(roof)
+				.getCollisionShape(client.level, roof).isEmpty()) return;
+		var passage = new JsonObject();
+		passage.addProperty("blockLight", client.level.getBrightness(LightLayer.BLOCK, block));
+		passage.addProperty("skyLight", client.level.getBrightness(LightLayer.SKY, block));
+		response.add("passage", passage);
 	}
 
 	private record Work(Runnable start, BooleanSupplier reached, BooleanSupplier running) {}
