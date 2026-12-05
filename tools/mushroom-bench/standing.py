@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 from threading import Event
 import time
+from uuid import UUID
 
 from bench import DEFAULT_QA_HOME, DEFINITIONS, git
 from creative_rotation import CreativeRotation, NATIVE_PROOF
@@ -129,6 +130,7 @@ class Backlog:
         self.plan_digest = sha256(plan_path)
         self.definitions = {entry['id']: entry for entry in read_json(DEFINITIONS)}
         plan = read_json(plan_path)
+        self.observer_thread = UUID(plan['mac_observer_thread']) if 'mac_observer_thread' in plan else None
         self.information_value = plan.get('information_value', False)
         if type(self.information_value) is not bool:
             raise ValueError('information_value must be true or false')
@@ -204,8 +206,9 @@ class Backlog:
         with tempfile.TemporaryDirectory(prefix='mushroom-bench-', dir='/private/tmp') as scratch:
             source = Path(scratch)
             unpack(archive, digest, source, revision)
+            observer = {'observer_thread': self.observer_thread} if self.observer_thread else {}
             return launch_trial(self.runtime, self.jar, revision, source, root, segment, trial.case,
-                                slot, lease, trial.rate, self.native_stop)
+                                slot, lease, trial.rate, self.native_stop, **observer)
 
     def recover(self, host, trial, run_id):
         root = self.trial_path(trial, run_id)
@@ -241,6 +244,7 @@ class Backlog:
             **({'native_revision': native_rev} if native_rev != trial.revision else {}),
             'chat_debug': chat_debug, 'hud_debug': hud_debug,
             'started_at': began, 'finished_at': finished, 'launcher_policy': 'rules',
+            'observer_handoff': result.get('observer_handoff', False),
             'snapshot_sha256': self.archives[trial.revision][1], 'bridge_sha256': self.bridge_digest,
             'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,
             **({'live_view': False, 'platform': 'linux'} if host == 'linux' else {}),
@@ -301,12 +305,15 @@ class Backlog:
                 yield trials[index % len(trials)], {'index': index}
 
         def candidates():
+            observer_handoff = host == 'mac' and self.observer_thread is not None
             for trial, entry in candidate_entries():
                 if 'seed' in entry:
-                    inputs = java_inputs(trial, self.definition(trial), host, self.bridge_digest)
+                    inputs = java_inputs(trial, self.definition(trial), host, self.bridge_digest,
+                                         observer_handoff=observer_handoff)
                 else:
                     if trial not in inputs_cache:
-                        inputs_cache[trial] = java_inputs(trial, self.definition(trial), host, self.bridge_digest)
+                        inputs_cache[trial] = java_inputs(trial, self.definition(trial), host, self.bridge_digest,
+                                                         observer_handoff=observer_handoff)
                     inputs = inputs_cache[trial]
                 yield trial, entry, inputs
 

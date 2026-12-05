@@ -65,6 +65,8 @@ def one_sided(a_count, a_total, b_count, b_total, alternative):
 
 
 def compare_cohort(base, candidate, segments, claims, change_kind, category_evidence, *, private=False, require_postmortem=False):
+    if any(arm.get('observer_handoff', False) for arm in (base, candidate)):
+        raise ValueError('Promotion requires evidence without observer intervention')
     for key in ('suite_sha256', 'bridge_sha256', 'tick_rate', 'hosts'):
         if not base.get(key) or base[key] != candidate.get(key):
             raise ValueError(f'Benchmark evidence differs in {key}')
@@ -91,6 +93,8 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
     for name in segments:
         before = base['segments'][name]['runs']
         after = candidate['segments'][name]['runs']
+        if any(run.get('observer_handoff', False) for side in (before, after) for run in side):
+            raise ValueError('Promotion requires evidence without observer intervention')
         if any(run.get('host') != host for side in (before, after) for run in side):
             raise ValueError(f'Benchmark evidence includes another host for {name}')
         roster = trial_roster(before)

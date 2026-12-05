@@ -129,6 +129,13 @@ Archived scores go to `wtf` as calibration records with frame and prompt
 hashes. Live capture, routing and the 20-good/20-bad calibration are separate
 acceptance checks.
 
+Disposable Mac runs can use `bench.py run --observer-thread THREAD_UUID`.
+A Mac standing plan accepts the same implementer UUID in
+`mac_observer_thread`. The observer starts when the launcher has a native
+viewport and the controller has opened its safe-stop inbox. It checks the
+current calibration and follows the verified launcher PID. Receipts record
+the opt-in so the promotion gate keeps its original run conditions.
+
 ## Keep reserved slots filled
 
 While traditional Java dispatch is paused, run `standing.py` with a roster

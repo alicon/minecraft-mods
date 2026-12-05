@@ -47,6 +47,16 @@ def cohort(before, after, *, offset=0, category='route'):
 
 
 class GateTests(unittest.TestCase):
+    def test_observer_evidence_cannot_grant_promotion(self):
+        base, candidate = attempt(0), attempt(10)
+        candidate['observer_handoff'] = True
+        with self.assertRaisesRegex(ValueError, 'observer intervention'):
+            compare_gate(base, candidate, ('S4-blaze',), ('S4-blaze',))
+        candidate.pop('observer_handoff')
+        candidate['segments']['S4-blaze']['runs'][0]['observer_handoff'] = True
+        with self.assertRaisesRegex(ValueError, 'observer intervention'):
+            compare_gate(base, candidate, ('S4-blaze',), ('S4-blaze',))
+
     def test_natural_postmortem_checks_matching_starts_only(self):
         base, candidate = attempt(10), attempt(10)
         for arm, seconds in ((base, 5), (candidate, 12)):

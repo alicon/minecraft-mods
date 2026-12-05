@@ -59,12 +59,14 @@ def hud_debug_value(revision, segment):
     return explicit if explicit is not None else ('1' if hud_supported(revision) else '0')
 
 
-def java_inputs(trial, segment, host, bridge_digest):
+def java_inputs(trial, segment, host, bridge_digest, *, observer_handoff=False):
     mod, harness, version = java_build(trial.revision, bridge_digest)
     identity, seed, archive = trial.case
     environment = {'MUSHROOM_EXPEDITION_HUD_DEBUG': hud_debug_value(trial.revision, segment),
                    'MUSHROOM_EXPEDITION_LIVE_VIEW': '1', **segment.get('environment', {})}
     environment['MUSHROOM_EXPEDITION_CHAT_DEBUG'] = chat_debug_value(segment)
+    if observer_handoff:
+        environment['MUSHROOM_EXPEDITION_OBSERVER_HANDOFF'] = '1'
     if host == 'linux':
         environment['MUSHROOM_EXPEDITION_LIVE_VIEW'] = '0'
     fixture = {'id': identity, 'seed': seed, 'stage': segment['stage'], 'origin': segment['start']['origin'],

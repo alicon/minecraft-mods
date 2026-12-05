@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 from threading import Event, Lock
+from uuid import UUID
 
 from display_profile import checkout_blobs, display_runtime, runtime_groups as display_runtime_groups
 from fixture_adapters import assisted_comparison
@@ -118,12 +119,14 @@ def import_trials(paths, expected, roster, definitions, *, linux_settings=None):
         if (any(previous.get(key) != expected.get(key) for key in key_fields)
                 or previous.get('live_view', True) != expected.get('live_view', True)
                 or any(previous.get(key, False) != expected.get(key, False)
-                       for key in ('chat_debug', 'hud_debug'))
+                       for key in ('chat_debug', 'hud_debug', 'observer_handoff'))
                 or expected.get('baritone_sha256') and previous.get('baritone_overlay') != BARITONE_OVERLAY):
             raise ValueError(f'Prior attempt does not match this revision, runtime and suite: {path}')
         for name, segment in previous['segments'].items():
             by_fixture = {case[0]: case for case in roster.get(name, ())}
             for trial in segment['runs']:
+                if trial.get('observer_handoff', False) and not expected.get('observer_handoff', False):
+                    raise ValueError(f'Prior attempt contains an observer-enabled trial: {path}')
                 match = by_fixture.get(trial['fixture'])
                 if match is None:
                     continue
@@ -167,6 +170,7 @@ def import_standing_trials(bench, expected, roster, definitions, already):
         try:
             receipt = read_json(path)
             if (not receipt.get('standing_backlog') or not receipt.get('finished_at')
+                    or receipt.get('observer_handoff', False)
                     or receipt.get('run_id') != path.stem
                     or any(receipt.get(key, False) != expected.get(key, False)
                            for key in ('chat_debug', 'hud_debug'))
@@ -256,6 +260,7 @@ def mac_reattach_requests(paths, bench, output, roster, definitions, collected, 
                 or request.get('revision') != output.get('native_revision', revision) or request.get('seed') != case[1]
                 or request.get('stage') != definitions[name]['stage'] or type(request.get('pid')) is not int
                 or request.get('hud_debug', False) != output.get('hud_debug', False)
+                or request.get('observer_handoff', False) and not output.get('observer_handoff', False)
                 or request['pid'] < 2 or output['tick_rate'] != 20):
             raise ValueError(f'Incompatible Mac launch receipt: {path}')
         if case[2]:
@@ -307,6 +312,10 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         raise ValueError(f'Unknown segments: {", ".join(sorted(unknown))}')
     requested_hud = getattr(args, 'hud_debug', None)
     chat_debug = getattr(args, 'chat_debug', args.host == 'linux')
+    observer_thread = getattr(args, 'observer_thread', None)
+    if observer_thread and (args.host != 'mac' or args.baseline or getattr(args, 'gate_priority', False)
+                            or getattr(args, 'resume_standing', False)):
+        raise ValueError('Observer handoff uses isolated Mac trials outside the promotion gate')
     resume_standing = getattr(args, 'resume_standing', False)
     baritone_jar, baritone_sha256 = walking_profile(getattr(args, 'baritone_jar', None), args.host)
     if baritone_jar and (resume_standing or getattr(args, 'reattach_mac', ())):
@@ -335,6 +344,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         raise ValueError('--watch requires a public Linux trial outside the production baseline')
     live_view = ((args.host != 'linux' or linux_watch) and not private
                  and not getattr(args, 'gate_private_view', False))
+    if not live_view and observer_thread:
+        raise ValueError('Observer handoff requires a visible disposable trial')
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
         raise ValueError('--revision must identify an immutable commit by SHA')
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
@@ -454,6 +465,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         'tick_rate': args.tick_rate,
         'chat_debug': chat_debug,
         'hud_debug': hud_debug,
+        'observer_handoff': bool(observer_thread),
         'postmortem_sampled': True,
         'baritone_overlay': BARITONE_OVERLAY,
         **({'hud_fps_sampled': True} if getattr(args, 'sample_hud_fps', False) else {}),
@@ -587,8 +599,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                                                 selected[name], case, slot, args.tick_rate, stop,
                                                 settings=linux_baseline, watch=linux_watch)
                 else:
+                    observer = {'observer_thread': observer_thread} if observer_thread else {}
                     result = launch_trial(runtime, jar, native_source, source, case_root, selected[name],
-                                          case, slot, handle, args.tick_rate, stop)
+                                          case, slot, handle, args.tick_rate, stop, **observer)
                 result = record_hud_condition(result, hud_debug)
                 result = record_world(result, case[1])
                 if (getattr(args, 'world_pool', None) or {}).get('focus') == 'terrain-traversal' and name in (
@@ -729,7 +742,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     canonical = results / f'{prefix}{revision}.json'
     # The full result stays the revision's default after a segment rerun.
     existing = read_json(canonical) if canonical.exists() else None
-    if (hud_debug == supports_hud and not getattr(args, 'sample_hud_fps', False)
+    if (hud_debug == supports_hud and not observer_thread and not getattr(args, 'sample_hud_fps', False)
             and (args.baseline or args.segments is None and args.k == K or not existing)):
         write_json(canonical, output)
     if args.baseline:
@@ -780,6 +793,7 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
             continue
         result = read_json(path)
         if (not result.get('finished_at') or any(result.get(key) != value for key, value in identity.items())
+                or result.get('observer_handoff', False)
                 or result.get('chat_debug', False) != getattr(args, 'chat_debug', args.host == 'linux')
                 or result.get('hud_fps_sampled')
                 or result.get('hud_debug', False) != hud_debug
@@ -794,7 +808,7 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
             if name in sections or not section or section.get('invalid'):
                 continue
             runs = section.get('runs', [])
-            if any(trial.get('host') != args.host for trial in runs):
+            if any(trial.get('host') != args.host or trial.get('observer_handoff', False) for trial in runs):
                 continue
             if linux_settings and any(not linux_evidence_matches(row, linux_settings) for row in runs):
                 continue
@@ -1252,6 +1266,8 @@ def parse_args():
     execute.add_argument('--watch', action='store_true',
                          help='share a public Linux QA trial in the existing Multiverse live views')
     execute.add_argument('--host', choices=('mac', 'windows', 'linux', 'mixed'), default='mac')
+    execute.add_argument('--observer-thread', type=UUID,
+                         help='observe eligible disposable Mac trials and route calibrated findings')
     execute.add_argument('--resume', action='append', default=[], type=Path, metavar='ATTEMPT_JSON')
     execute.add_argument('--resume-standing', action='store_true',
                          help='reuse matching native trial receipts from the standing backlog')
