@@ -277,8 +277,9 @@ def installed_walk_profile(qa_home, host):
     config = qa_home / 'dads-beast/pool-config.json'
     if not config.is_file():
         return {}
-    profile = read_json(config).get('fleet_campaign_rollout', {}).get('mac', {}).get('walking_profile')
-    return profile or {}
+    rollout = read_json(config).get('fleet_campaign_rollout') or {}
+    mac = rollout.get('mac') or {}
+    return mac.get('walking_profile') or {}
 
 
 def native_bridge(qa_home, expected=None):
@@ -835,21 +836,22 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             raise ValueError('The production walking artifact changed before the gate')
     bridge_digest = deployed.get('bridge_sha256')
     baritone_jar, baritone_sha256 = walking_profile(getattr(args, 'candidate_baritone_jar', None) or base_jar, args.host)
+    profile_change = baritone_sha256 != base_digest
     changed = git('diff', '--no-renames', '--name-only', base, candidate, '--').splitlines()
     if args.issue is not None and args.issue <= 0:
         raise ValueError('--issue must identify a positive GitHub issue number')
-    if args.override is not None and (baritone_jar or not args.override.strip() or args.change_kind != 'infrastructure'
+    if args.override is not None and (profile_change or not args.override.strip() or args.change_kind != 'infrastructure'
                                       or args.claims or any(p.startswith('mods/') for p in changed)):
         raise ValueError('An override requires a reason and an infrastructure fix without mod changes or claims')
     selected = list(definitions)
     if args.override is not None or (
-            not args.claims and not baritone_jar and all(path.startswith('docs/') and path.endswith('.md') for path in changed)):
+            not args.claims and not profile_change and all(path.startswith('docs/') and path.endswith('.md') for path in changed)):
         selected = []
     # Leave an interrupted or inconclusive evaluation on the rejecting side.
     metadata = {'version': 1, 'candidate': candidate, 'base': base, 'host': args.host,
                 'tick_rate': args.tick_rate, 'at': now(), 'scope': selected,
                 'changed_paths': changed, 'change_kind': args.change_kind}
-    if baritone_jar:
+    if baritone_jar and selected:
         metadata['baritone_sha256'] = {'base': base_digest, 'candidate': baritone_sha256}
         metadata['walk_driver'] = {'base': 'baritone' if base_jar else 'rules', 'candidate': 'baritone'}
     try:
