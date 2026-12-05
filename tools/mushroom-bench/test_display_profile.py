@@ -28,6 +28,9 @@ class ThoughtDisplayTests(unittest.TestCase):
                 ))
                 for path, digest in checkout_blobs(REPO).items():
                     self.assertEqual(git(REPO, 'rev-parse', f'{runtime}:{path}'), digest)
+                scenario = git(REPO, 'show', f'{runtime}:{SCENARIO}')
+                self.assertIn('live-view-enabled', scenario)
+                self.assertIn('campaignCheckpoints == null && "ready".equals(result)', scenario)
                 self.assertEqual(display_runtime(REPO, runtime), runtime)
 
     def test_candidate_display_code_survives_the_gate_runtime(self):

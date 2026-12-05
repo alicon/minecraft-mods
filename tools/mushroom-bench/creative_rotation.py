@@ -63,7 +63,7 @@ class CreativeRotation:
         if preset:
             environment['MUSHROOM_EXPEDITION_CREATIVE_START'] = preset
         return {
-            'stage': stage, 'start': {'origin': 'assisted'}, 'max_ticks': 38000 if stage == 'stone' else 12000,
+            'id': scenario or stage, 'stage': stage, 'start': {'origin': 'assisted'}, 'max_ticks': 38000 if stage == 'stone' else 12000,
             'environment': environment,
             'pass': {'status': 'finished', 'native_markers': [proof],
                      'log_markers': ['Benchmark native | ' + proof]},

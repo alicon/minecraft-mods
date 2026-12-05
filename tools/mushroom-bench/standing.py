@@ -179,7 +179,8 @@ class Backlog:
                      (f'seed-{seed}', seed, None), creative=scenario, exploration=True)
 
     def definition(self, trial):
-        definition = self.creative.definition(trial.name, trial.creative) if trial.creative else self.definitions[trial.name]
+        definition = (self.creative.definition(trial.name, trial.creative) if trial.creative
+                      else self.definitions[trial.name])
         if trial.revision not in getattr(self, 'native_revisions', {}):
             return definition
         return {**definition, 'environment': {**definition.get('environment', {}), 'MUSHROOM_EXPEDITION_HUD_DEBUG': '1'}}
@@ -289,7 +290,8 @@ class Backlog:
                 if natural:
                     index = min(natural, key=lambda index: scenarios[trials[index % len(trials)].name])
                     seed = fresh_seed(seen, biomes)
-                    yield replace(trials[index % len(trials)], case=seed_case(seed), heartbeat_only=False, exploration=True), {'index': index, 'seed': seed}
+                    yield replace(trials[index % len(trials)], label='world-exploration', case=seed_case(seed),
+                                  heartbeat_only=False, exploration=True), {'index': index, 'seed': seed}
             for index in positions:
                 yield trials[index % len(trials)], {'index': index}
 
@@ -365,7 +367,7 @@ class Backlog:
                 seed = entry.get('seed')
                 trial = self.creative_trial(scenario, seed) if scenario else trials[entry['index'] % len(trials)]
                 if seed is not None and not scenario:
-                    trial = replace(trial, case=seed_case(seed), heartbeat_only=False, exploration=True)
+                    trial = replace(trial, label='world-exploration', case=seed_case(seed), heartbeat_only=False, exploration=True)
                 receipt = self.receipt_path(trial, run_id)
                 if receipt.is_file():
                     if host == 'mac':

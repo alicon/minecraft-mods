@@ -18,6 +18,9 @@ WORLD_VARIETY = f'{ENTITY}/ExpeditionWorldVariety.java'
 WORLD_HOOK = '\t\t\t\tExpeditionWorldVariety.prepare(owner);\n'
 READY_MARKER = '\t\t\t\tSystem.out.printf("Expedition Survival ready:'
 INSTALL = 'ExpeditionDebugHud.install({report}, !"0".equals(System.getenv("MUSHROOM_EXPEDITION_HUD_DEBUG")));'
+LIVE_VIEW = '"1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE_VIEW"))'
+READY_STATUS = '\t\t\t\tFiles.writeString(status, "ready", StandardOpenOption.CREATE_NEW);'
+LEGACY_CAPTURE = '\t\t\t\t\tif (campaignCheckpoints != null && "ready".equals(result)) {'
 FRAMERATE = '\t\t\tclient.options.framerateLimit().set(framerate);'
 AUTHOR = {'GIT_AUTHOR_NAME': 'Mushroom QA', 'GIT_COMMITTER_NAME': 'Mushroom QA',
           'GIT_AUTHOR_EMAIL': 'qa@invalid', 'GIT_COMMITTER_EMAIL': 'qa@invalid',
@@ -58,8 +61,18 @@ def display_runtime(repo, revision):
             raise ValueError('The pinned native client lacks a verified QA display hook')
         new = old.replace(FRAMERATE, FRAMERATE + '\n\t\t\t' + install, 1)
     scenario = new if hook_path == SCENARIO else body(repo, revision, SCENARIO)
+    previous_scenario = scenario
     if WORLD_HOOK not in scenario and READY_MARKER in scenario:
         scenario = scenario.replace(READY_MARKER, WORLD_HOOK + READY_MARKER, 1)
+    if 'live-view-enabled' not in scenario and READY_STATUS in scenario and LEGACY_CAPTURE in scenario:
+        scenario = scenario.replace(
+            READY_STATUS, f'\t\t\t\tif ({LIVE_VIEW}) Files.writeString(status.resolveSibling("live-view-enabled"), "1");\n'
+            + READY_STATUS, 1)
+        scenario = scenario.replace(
+            LEGACY_CAPTURE, f'\t\t\t\t\tif (campaignCheckpoints == null && "ready".equals(result) && {LIVE_VIEW}) {{\n'
+            '\t\t\t\t\t\tExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());\n'
+            '\t\t\t\t\t}\n' + LEGACY_CAPTURE, 1)
+    if scenario != previous_scenario:
         if hook_path == SCENARIO:
             new = scenario
         else:
