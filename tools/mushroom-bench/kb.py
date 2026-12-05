@@ -17,6 +17,7 @@ import time
 import fix_attempts
 from fixtures import now, read_json, sha256
 from history import Run, historical_reports, mac_report
+from information_value import SCHEMA as INFORMATION_SCHEMA
 from replay import freeze_replay, run_replay
 from results import OUTCOMES, normalize_category
 
@@ -58,7 +59,7 @@ CREATE TABLE IF NOT EXISTS wtf (
     observed_at TEXT NOT NULL, prompt_sha256 TEXT NOT NULL, frame_sha256 TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS wtf_kind_revision ON wtf(kind, revision);
-""" + fix_attempts.SCHEMA
+""" + fix_attempts.SCHEMA + INFORMATION_SCHEMA
 
 CATEGORY_KIND = {'fail-bot': 'bot', 'fail-mushroom': 'mushroom', 'fail-harness': 'harness'}
 HYPOTHESIS_STATES = ('open', 'confirmed', 'refuted', 'shelved')
@@ -271,7 +272,7 @@ def category_replay(database, category, *, checkpoint_path=None, use_seed=False,
 
 def categories(database, source, limit):
     scopes = {'historical': ('pool', 'manual'), 'bench': ('bench',),
-              'all': ('pool', 'manual', 'bench', 'creative')}
+              'all': ('pool', 'manual', 'bench', 'creative', 'scheduled-qa')}
     selected = scopes[source]
     placeholders = ','.join('?' for _ in selected)
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
