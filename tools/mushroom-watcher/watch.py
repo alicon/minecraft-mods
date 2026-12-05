@@ -80,16 +80,23 @@ def small_jpeg(png):
 def recent_actions(report, limit=25):
     lines = deque(maxlen=limit)
     try:
-        with open(report / 'actions.jsonl') as handle:
+        with (report / 'actions.jsonl').open('rb') as handle:
+            offset = max(0, handle.seek(0, os.SEEK_END) - 65_536)
+            handle.seek(offset)
+            if offset:
+                handle.readline()
             for line in handle:
-                lines.append(line)
+                if line.endswith(b'\n'):
+                    lines.append(line)
     except OSError:
         return []
     out = []
     for line in lines:
         try:
             row = json.loads(line)
-        except json.JSONDecodeError:
+        except (UnicodeError, ValueError):
+            continue
+        if not isinstance(row, dict):
             continue
         obs = row.get('observation') if isinstance(row.get('observation'), dict) else {}
         brief = {'action': row.get('action'), 'reason': obs.get('reason'), 'arrived': obs.get('arrived'),
@@ -142,6 +149,7 @@ def main():
     capture = live_views.LiveCapture(timeout=2.5)
     last_look = 0.0
     seen_bumps = set()
+    delivered_lines = set()
     while (report / 'status').exists() and (report / 'status').read_text().strip() in ('ready', 'starting'):
         png = live_views.capture_native_frame(report, capture.timeout)
         if png:
@@ -171,11 +179,13 @@ def main():
             with open(report / 'watcher.jsonl', 'a') as out:
                 out.write(json.dumps(row) + '\n')
             line = ' '.join(str(verdict.get('line', '')).split())[:160]
-            if line:
+            line_key = line.casefold()
+            if line and line_key not in delivered_lines:
                 # The in-game HUD and chat bridge show recent "[time] Avatar | text" lines from playtest.log.
                 stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
                 with open(report / 'playtest.log', 'a') as log:
                     log.write(f'[{stamp}] Avatar | {line}\n')
+                delivered_lines.add(line_key)
             stuck = ' [STUCK]' if any(n.get('stuck') for n in verdict.get('noticed', [])) else ''
             print(f"{row['at'][11:19]} ({seconds}s){stuck} {verdict.get('line', '')}", flush=True)
             for noticing in verdict.get('noticed', []):

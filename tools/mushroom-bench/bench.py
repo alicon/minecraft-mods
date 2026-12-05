@@ -41,6 +41,7 @@ DEFINITIONS = Path(__file__).resolve().with_name('segments.json')
 CLIENT_GAME_TEST = ('mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/'
                     'dev/alicon/mushroomyorkie/entity')
 HUD_SOURCE = f'{CLIENT_GAME_TEST}/ExpeditionDebugHud.java'
+WATCHER_SOURCE = 'tools/mushroom-watcher/watch.py'
 PASSIVE_MONITOR_SOURCES = tuple(f'{CLIENT_GAME_TEST}/{file}.java' for file in (
     'MushroomInvariantMonitor', 'ExpeditionSurvivalClientGameTest',
     'ExpeditionReunionClientScenario', 'ExpeditionEndReturnClientScenario',
@@ -103,7 +104,7 @@ def import_trials(paths, expected, roster, definitions, *, linux_settings=None):
         if (any(previous.get(key) != expected.get(key) for key in key_fields)
                 or previous.get('live_view', True) != expected.get('live_view', True)
                 or any(previous.get(key, False) != expected.get(key, False)
-                       for key in ('chat_debug', 'hud_debug'))):
+                       for key in ('chat_debug', 'hud_debug', 'watcher'))):
             raise ValueError(f'Prior attempt does not match this revision, runtime and suite: {path}')
         for name, segment in previous['segments'].items():
             by_fixture = {case[0]: case for case in roster.get(name, ())}
@@ -259,6 +260,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         raise ValueError(f'Unknown segments: {", ".join(sorted(unknown))}')
     hud_debug = getattr(args, 'hud_debug', False)
     chat_debug = getattr(args, 'chat_debug', args.host == 'linux')
+    watcher = getattr(args, 'watcher', False)
     resume_standing = getattr(args, 'resume_standing', False)
     bench = qa_home / 'bench'
     resource_path = getattr(args, 'resource_roster', None)
@@ -284,6 +286,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         raise ValueError('--watch requires a public Linux trial outside the production baseline')
     live_view = ((args.host != 'linux' or linux_watch) and not private
                  and not getattr(args, 'gate_private_view', False))
+    if watcher and (args.host != 'mac' or not live_view or args.baseline or replay_case
+                    or resume_standing or args.reattach or getattr(args, 'reattach_mac', ())):
+        raise ValueError('--watcher requires a public Mac trial outside the production baseline')
     if args.host == 'linux' and hud_debug:
         raise ValueError('The Linux benchmark lane uses an uninstrumented native display for scoring')
     if private and hud_debug:
@@ -291,7 +296,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
     selected = {name: {**item, 'environment': {**item.get('environment', {}),
                                                'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1' if chat_debug else '0',
-                                               'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0'}}
+                                               'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0',
+                                               'MUSHROOM_EXPEDITION_WATCHER': '1' if watcher else '0'}}
                 for name, item in definitions.items() if name in names_to_run}
     if not live_view:
         for segment in selected.values():
@@ -306,6 +312,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
     if hud_debug and not git('ls-tree', '-r', '--name-only', revision, '--', HUD_SOURCE):
         raise ValueError('The pinned revision has no expedition HUD support')
+    if watcher and not git('ls-tree', '-r', '--name-only', revision, '--', WATCHER_SOURCE):
+        raise ValueError('The pinned revision has no expedition watcher support')
     status = git('status', '--short', '--untracked-files=all')
     pool = qa_home / 'dads-beast'
     fixtures = bench / 'fixtures'
@@ -367,6 +375,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         'tick_rate': args.tick_rate,
         'chat_debug': chat_debug,
         'hud_debug': hud_debug,
+        **({'watcher': True} if watcher else {}),
         'live_view': live_view,
         'started_at': now(),
         'finished_at': None,
@@ -603,7 +612,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     canonical = results / f'{prefix}{revision}.json'
     # The full result stays the revision's default after a segment rerun.
     existing = read_json(canonical) if canonical.exists() else None
-    if not hud_debug and (args.baseline or args.segments is None and args.k == K or not existing):
+    if not (hud_debug or watcher) and (args.baseline or args.segments is None and args.k == K or not existing):
         write_json(canonical, output)
     if args.baseline:
         write_json(results / f'baseline-{prefix}{revision}.json', output)
@@ -652,7 +661,7 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
         result = read_json(path)
         if (not result.get('finished_at') or any(result.get(key) != value for key, value in identity.items())
                 or result.get('chat_debug', False) != getattr(args, 'chat_debug', args.host == 'linux')
-                or result.get('hud_debug', False)
+                or result.get('hud_debug', False) or result.get('watcher', False)
                 or result.get('live_view', True) != live_view):
             continue
         accepted = False
@@ -980,6 +989,8 @@ def parse_args():
     execute.add_argument('--slot-wait', type=int, default=240, metavar='SECONDS')
     execute.add_argument('--baseline', action='store_true')
     execute.add_argument('--hud-debug', action='store_true')
+    execute.add_argument('--watcher', action='store_true',
+                         help='enable the vision watcher for a public Mac trial')
     execute.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=True)
     execute.add_argument('--watch', action='store_true',
                          help='share a public Linux QA trial in the existing Multiverse live views')
