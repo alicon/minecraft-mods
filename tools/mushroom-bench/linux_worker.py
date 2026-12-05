@@ -1,7 +1,10 @@
 """Submit and collect a Linux trial through the pool's native benchmark lease."""
 
 import hashlib
+from contextlib import suppress
 from pathlib import Path
+import shutil
+import subprocess
 import tarfile
 import tempfile
 import time
@@ -10,6 +13,26 @@ from fixtures import read_json, write_json
 from linux_job import fixture_key
 from results import read_log, violation_counts, wall_timeout_seconds
 from worker import LinuxBenchmark
+
+
+def publish_owner_view(worker, job_id, root, view, last_request):
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    write_json(root / 'linux-debug-view.json', {'run': job_id, **view})
+    request = root / 'linux-live-view-request'
+    if not view.get('frame_available') or not request.is_file() or request.is_symlink():
+        return last_request
+    new_request = request.stat().st_mtime_ns
+    if new_request == last_request or time.time_ns() - new_request > 25_000_000_000:
+        return last_request
+    with suppress(OSError, subprocess.SubprocessError):
+        frame = worker.command('/usr/bin/python3', '-B', worker.runner, worker.root, 'owner-frame', job_id, timeout=3)
+        if (0 < len(frame) <= 4 * 1024 * 1024 and frame.startswith(b'\x89PNG\r\n\x1a\n')
+                and frame.endswith(b'IEND\xaeB\x60\x82')):
+            pending = root / '.linux-live-frame.pending'
+            pending.write_bytes(frame)
+            pending.replace(root / 'linux-live-frame.png')
+            return new_request
+    return last_request
 
 
 def fetch_report(worker, job_id, root):
@@ -26,7 +49,7 @@ def fetch_report(worker, job_id, root):
 
 
 def launch_linux_trial(pool, archive_digest, bridge_digest, revision, root, segment, case, slot, tick_rate, stop,
-                       *, settings=None):
+                       *, settings=None, watch=False):
     if settings is None:
         settings = read_json(pool / 'pool-config.json')['linux_benchmark']
     worker = LinuxBenchmark(settings)
@@ -54,6 +77,8 @@ def launch_linux_trial(pool, archive_digest, bridge_digest, revision, root, segm
         'environment': segment.get('environment', {}), 'origin': segment['start']['origin'],
         'fixture_sha256': manifest.get('sha256_of_tar'), 'restore_sha256': manifest.get('restore_sha256'),
     }
+    if watch:
+        request['owner_live_view'] = True
     job_id = 'linux-' + hashlib.sha256(str(root).encode()).hexdigest()[:24]
     unit = f'mushroom-qa-{job_id}.service'
     root.mkdir(parents=True, exist_ok=False)
@@ -66,18 +91,25 @@ def launch_linux_trial(pool, archive_digest, bridge_digest, revision, root, segm
         worker.command('sudo', '-n', 'systemd-run', '--quiet', '--collect', f'--unit={unit}',
                        f'--uid={worker.user}', '--property=UMask=0077', '--property=KillMode=control-group',
                        *environment, '/usr/bin/python3', '-B', worker.runner, worker.root, job_id)
-    return collect_linux_trial(worker, job_id, request, root, stop)
+    return collect_linux_trial(worker, job_id, request, root, stop, pool.parent / 'bench/linux-live')
 
 
-def collect_linux_trial(worker, job_id, request, root, stop):
+def collect_linux_trial(worker, job_id, request, root, stop, live_root):
     unit = f'mushroom-qa-{job_id}.service'
     deadline = time.monotonic() + wall_timeout_seconds(request['max_ticks'], request['tick_rate'], startup_seconds=185)
-    state = worker.worker('inspect', job_id)
-    while state['state'] not in ('scored', 'interrupted') and time.monotonic() < deadline and not stop.is_set():
+    view_root = live_root / job_id if request.get('owner_live_view') is True else None
+    last_request = None
+    try:
         state = worker.worker('inspect', job_id)
-        if state['state'] in ('scored', 'interrupted'):
-            break
-        stop.wait(3)
+        while state['state'] not in ('scored', 'interrupted') and time.monotonic() < deadline and not stop.is_set():
+            if view_root is not None and 'owner_view' in state:
+                with suppress(OSError):
+                    last_request = publish_owner_view(worker, job_id, view_root, state['owner_view'], last_request)
+            stop.wait(3)
+            state = worker.worker('inspect', job_id)
+    finally:
+        if view_root is not None:
+            shutil.rmtree(view_root, ignore_errors=True)
     if state['state'] != 'scored':
         worker.command('sudo', '-n', 'systemctl', 'stop', unit, timeout=60)
         state = worker.worker('inspect', job_id)
@@ -101,4 +133,4 @@ def collect_linux_trial(worker, job_id, request, root, stop):
 def recover_linux_trial(pool, root, stop):
     identity = read_json(root / 'linux-job.json')
     worker = LinuxBenchmark(read_json(pool / 'pool-config.json')['linux_benchmark'])
-    return collect_linux_trial(worker, identity['job'], identity['request'], root, stop)
+    return collect_linux_trial(worker, identity['job'], identity['request'], root, stop, pool.parent / 'bench/linux-live')

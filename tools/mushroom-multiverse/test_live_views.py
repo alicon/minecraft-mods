@@ -110,6 +110,21 @@ class LiveViewsTest(unittest.TestCase):
         os.utime(projection, (stale, stale))
         self.assertEqual(list_views(self.qa, self.temp), [])
 
+    def test_linux_watched_trial_publishes_its_own_lines_and_accepts_a_frame_request(self):
+        run = 'linux-' + 'a' * 24
+        root = self.qa / 'bench/linux-live' / run
+        root.mkdir(parents=True)
+        lines = ['Objective · Find iron', 'Mushroom last seen · 14 HP']
+        (root / 'linux-debug-view.json').write_text(json.dumps({'run': run, 'lines': lines, 'frame_available': True}))
+        view, = list_views(self.qa, self.temp)
+        self.assertEqual(view.summary(), {'id': run, 'platform': 'Linux · Java', 'title': 'Survival benchmark',
+                                         'frame_available': True, 'debug_lines': lines})
+        capture = LiveCapture()
+        self.assertIsNone(capture.frame(view))
+        self.assertRegex((root / 'linux-live-view-request').read_text(), r'^99-live-multiverse-[a-f0-9]{16}$')
+        (root / 'linux-live-frame.png').write_bytes(FRAME)
+        self.assertEqual(capture.frame(view), FRAME)
+
     def test_mac_frozen_benchmark_shows_lines_when_it_cannot_capture(self):
         report = self.qa / "bench/runs" / ("a" * 40) / "S2-iron/seed-1/attempt/expedition-survival.abcdef"
         report.mkdir(parents=True)

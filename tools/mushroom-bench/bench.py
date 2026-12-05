@@ -277,7 +277,12 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         raise ValueError('Resource rosters use isolated Mac S0/S1 runs at 20 TPS')
     private_resource = bool(resource and resource['cohort'] == 'held-out')
     private = bool(held_out or private_resource)
-    live_view = args.host != 'linux' and not private and not getattr(args, 'gate_private_view', False)
+    linux_watch = getattr(args, 'watch', False)
+    if linux_watch and (args.host != 'linux' or private or args.baseline or replay_case
+                        or getattr(args, 'gate_private_view', False)):
+        raise ValueError('--watch requires a public Linux trial outside the production baseline')
+    live_view = ((args.host != 'linux' or linux_watch) and not private
+                 and not getattr(args, 'gate_private_view', False))
     if args.host == 'linux' and hud_debug:
         raise ValueError('The Linux benchmark lane uses an uninstrumented native display for scoring')
     if private and hud_debug:
@@ -464,7 +469,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                     native_digest = adapted_digest if adapted else digest
                     result = launch_linux_trial(pool, native_digest, output['bridge_sha256'], native_revision, case_root,
                                                 selected[name], case, slot, args.tick_rate, stop,
-                                                settings=linux_baseline)
+                                                settings=linux_baseline, watch=linux_watch)
                 else:
                     result = launch_trial(runtime, jar, revision, source, case_root, selected[name],
                                           case, slot, handle, args.tick_rate, stop)
@@ -970,6 +975,8 @@ def parse_args():
     execute.add_argument('--slot-wait', type=int, default=240, metavar='SECONDS')
     execute.add_argument('--baseline', action='store_true')
     execute.add_argument('--hud-debug', action='store_true')
+    execute.add_argument('--watch', action='store_true',
+                         help='share a public Linux QA trial in the existing Multiverse live views')
     execute.add_argument('--host', choices=('mac', 'windows', 'linux', 'mixed'), default='mac')
     execute.add_argument('--resume', action='append', default=[], type=Path, metavar='ATTEMPT_JSON')
     execute.add_argument('--resume-standing', action='store_true',

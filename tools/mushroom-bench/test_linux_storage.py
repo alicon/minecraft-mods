@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from fixtures import write_json
+from linux_job import inspect_job, owner_frame
 from linux_storage import linux_disk_has_room, sweep
 
 
@@ -38,3 +39,25 @@ class LinuxRetentionTests(unittest.TestCase):
             self.assertTrue((jobs / 'old/reports/native.log').is_file())
             self.assertTrue((jobs / 'old/reports/saved-world/level.dat').is_file())
             self.assertIn('"logical_bytes": 4096', (bench / 'linux-retention.jsonl').read_text())
+
+
+class LinuxOwnerViewTests(unittest.TestCase):
+    def test_private_active_trial_never_exposes_debug_or_a_frame_request(self):
+        with TemporaryDirectory() as folder:
+            bench = Path(folder)
+            job_id = 'linux-' + 'a' * 24
+            job = bench / 'jobs' / job_id
+            report = job / 'reports/expedition-survival.abcdef'
+            report.mkdir(parents=True)
+            (report / 'status').write_text('ready')
+            (report / 'live-view-enabled').touch()
+            write_json(report / 'debug-view.json', ['Objective · Find iron'])
+            with patch('linux_job.subprocess.run', return_value=SimpleNamespace(stdout='active\n')):
+                write_json(job / 'request.json', {})
+                self.assertNotIn('owner_view', inspect_job(bench, job_id))
+                self.assertIsNone(owner_frame(bench, job_id))
+                self.assertFalse((report / 'campaign-progress-view').exists())
+                write_json(job / 'request.json', {'owner_live_view': True})
+                self.assertEqual(inspect_job(bench, job_id)['owner_view'], {
+                    'frame_available': True, 'lines': ['Objective · Find iron'],
+                })
