@@ -4,6 +4,9 @@
   dojo.py run --state DIR [--mode anneal|fixed] [--tries 120] [--sessions 1] [--port 47301] [--params JSON]
   dojo.py summary --state DIR
 
+On the Linux bench, build a runtime for the revision with linux_prepare.py (from a `git archive --format=zip`
+of it), then run `linux-dojo.sh REVISION DRILL TRIES [dojo.py args]`; it stages the job like linux_job.py.
+
 A session is one client launch of the `dojo` stage. In anneal mode the optimizer state lives in
 DIR/state.json, so later sessions (on any host that can read it) continue the same search.
 Every try is appended to DIR/results.jsonl.
