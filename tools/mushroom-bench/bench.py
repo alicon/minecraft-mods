@@ -509,8 +509,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
 
     stop = Event()
     gate_priority = getattr(args, 'gate_priority', False)
+    reserve_exam_slots = gate_priority or args.baseline
     gate_queue = (queue_gate_trials(pool, args.host, args.slot_wait, stop)
-                  if pending and gate_priority else nullcontext())
+                  if pending and reserve_exam_slots else nullcontext())
     gate_request = None
 
     def checkpoint(finished=False):
@@ -688,7 +689,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                             if not waiting:
                                 continue
                             try:
-                                claims = admit_workers(pool, waiting, 0, host, defer_to_gate=not gate_priority)
+                                claims = admit_workers(pool, waiting, 0, host, defer_to_gate=not reserve_exam_slots)
                             except TimeoutError:
                                 continue
                             for slot, handle in claims:
