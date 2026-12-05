@@ -174,6 +174,7 @@ done
 expedition_controller=0
 expedition_debug_view=
 expedition_chat=
+expedition_watcher=
 if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
   "$expedition_node" tools/playtest-harness/src/expedition-debug-view.mjs "$expedition_report" \
     > "$expedition_report/debug-view.log" 2>&1 &
@@ -183,9 +184,16 @@ if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
       > "$expedition_report/chat-debug.log" 2>&1 &
     expedition_chat=$!
   fi
+  if [ "${MUSHROOM_EXPEDITION_WATCHER:-0}" = 1 ] && [ "$(uname -s)" = Darwin ] \
+    && [ "${MUSHROOM_EXPEDITION_LIVE_VIEW:-1}" = 1 ] && [ "${MUSHROOM_EXPEDITION_PRIVATE_RUN:-0}" != 1 ]; then
+    export MUSHROOM_EXPEDITION_WATCHER_ACTIVE=1
+    python3 -B tools/mushroom-watcher/watch.py --report "$expedition_report" \
+      > "$expedition_report/watcher.log" 2>&1 &
+    expedition_watcher=$!
+  fi
   if [ "$MUSHROOM_EXPEDITION_STAGE" = dojo ]; then
     "$expedition_node" tools/playtest-harness/src/dojo.mjs \
-      > "$expedition_report/actions.jsonl" 2> "$expedition_report/controller.log" || expedition_controller=$?
+      >> "$expedition_report/actions.jsonl" 2> "$expedition_report/controller.log" || expedition_controller=$?
   elif [ "$MUSHROOM_EXPEDITION_STAGE" = assisted ] || [ "${MUSHROOM_EXPEDITION_LIVE:-0}" = 1 ] \
     || [ "${MUSHROOM_EXPEDITION_RECOVER_OWNER:-0}" = 1 ]; then
     MUSHROOM_EXPEDITION_CONTROLLER_OWNER="$expedition_owner" \
@@ -193,7 +201,7 @@ if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
   else
     MUSHROOM_EXPEDITION_CONTROLLER_OWNER="$expedition_owner" \
       "$expedition_node" tools/playtest-harness/src/expedition-supplies.mjs \
-      > "$expedition_report/actions.jsonl" 2> "$expedition_report/controller.log" || expedition_controller=$?
+      >> "$expedition_report/actions.jsonl" 2> "$expedition_report/controller.log" || expedition_controller=$?
   fi
   if [ "$expedition_controller" -ne 0 ] && [ "$(cat "$MUSHROOM_EXPEDITION_STATUS")" = ready ] \
     && [ "$(cat "$expedition_owner_file")" = "$expedition_owner" ]; then
@@ -204,7 +212,7 @@ if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
 fi
 expedition_result=0
 wait "$expedition_client" || expedition_result=$?
-for child in "$expedition_debug_view" "$expedition_chat"; do
+for child in "$expedition_watcher" "$expedition_debug_view" "$expedition_chat"; do
   if [ -n "$child" ]; then
     kill "$child" 2>/dev/null || true
     wait "$child" 2>/dev/null || true

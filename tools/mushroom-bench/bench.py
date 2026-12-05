@@ -46,6 +46,8 @@ DEFAULT_QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 DEFINITIONS = Path(__file__).resolve().with_name('segments.json')
 CLIENT_GAME_TEST = ('mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/'
                     'dev/alicon/mushroomyorkie/entity')
+WATCHER_SOURCE = 'tools/mushroom-watcher/watch.py'
+WATCHER_REACTION_SOURCE = 'tools/playtest-harness/src/expedition-watcher-response.mjs'
 PASSIVE_MONITOR_SOURCES = tuple(f'{CLIENT_GAME_TEST}/{file}.java' for file in (
     'MushroomInvariantMonitor', 'ExpeditionSurvivalClientGameTest',
     'ExpeditionReunionClientScenario', 'ExpeditionEndReturnClientScenario',
@@ -115,7 +117,7 @@ def import_trials(paths, expected, roster, definitions, *, linux_settings=None):
         if (any(previous.get(key) != expected.get(key) for key in key_fields)
                 or previous.get('live_view', True) != expected.get('live_view', True)
                 or any(previous.get(key, False) != expected.get(key, False)
-                       for key in ('chat_debug', 'hud_debug'))
+                       for key in ('chat_debug', 'hud_debug', 'watcher', 'watcher_reaction'))
                 or expected.get('baritone_sha256') and previous.get('baritone_overlay') != BARITONE_OVERLAY):
             raise ValueError(f'Prior attempt does not match this revision, runtime and suite: {path}')
         for name, segment in previous['segments'].items():
@@ -304,6 +306,10 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         raise ValueError(f'Unknown segments: {", ".join(sorted(unknown))}')
     requested_hud = getattr(args, 'hud_debug', None)
     chat_debug = getattr(args, 'chat_debug', args.host == 'linux')
+    watcher = getattr(args, 'watcher', False)
+    watcher_reaction = getattr(args, 'watcher_reaction', False)
+    if watcher_reaction and not watcher:
+        raise ValueError('--watcher-reaction requires --watcher')
     resume_standing = getattr(args, 'resume_standing', False)
     baritone_jar, baritone_sha256 = walking_profile(getattr(args, 'baritone_jar', None), args.host)
     if baritone_jar and (resume_standing or getattr(args, 'reattach_mac', ())):
@@ -335,6 +341,13 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
         raise ValueError('--revision must identify an immutable commit by SHA')
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
+    if watcher and (args.host != 'mac' or not live_view or args.baseline or replay_case
+                    or resume_standing or args.reattach or getattr(args, 'reattach_mac', ())):
+        raise ValueError('--watcher requires a public Mac trial outside the production baseline')
+    if watcher and not git('ls-tree', '-r', '--name-only', revision, '--', WATCHER_SOURCE):
+        raise ValueError('The pinned revision has no expedition watcher support')
+    if watcher_reaction and not git('ls-tree', '-r', '--name-only', revision, '--', WATCHER_REACTION_SOURCE):
+        raise ValueError('The pinned revision has no watcher reaction support')
     native_revision = display_runtime(REPO, revision) if requested_hud is True else revision
     supports_hud = hud_supported(native_revision)
     hud_debug = supports_hud and requested_hud is not False
@@ -343,6 +356,10 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                                                'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1' if chat_debug else '0',
                                                'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0'}}
                 for name, item in definitions.items() if name in names_to_run}
+    if watcher:
+        for segment in selected.values():
+            segment['environment'].update(MUSHROOM_EXPEDITION_WATCHER='1',
+                                          MUSHROOM_EXPEDITION_WATCHER_REACTION='1' if watcher_reaction else '0')
     if baritone_jar:
         for segment in selected.values():
             segment['baritone_sha256'] = baritone_sha256
@@ -440,6 +457,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         'chat_debug': chat_debug,
         'hud_debug': hud_debug,
         'baritone_overlay': BARITONE_OVERLAY,
+        **({'watcher': True, 'watcher_reaction': watcher_reaction} if watcher else {}),
         **({'hud_fps_sampled': True} if getattr(args, 'sample_hud_fps', False) else {}),
         'live_view': live_view,
         'started_at': now(),
@@ -708,7 +726,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     canonical = results / f'{prefix}{revision}.json'
     # The full result stays the revision's default after a segment rerun.
     existing = read_json(canonical) if canonical.exists() else None
-    if (hud_debug == supports_hud and not getattr(args, 'sample_hud_fps', False)
+    if (not watcher and hud_debug == supports_hud and not getattr(args, 'sample_hud_fps', False)
             and (args.baseline or args.segments is None and args.k == K or not existing)):
         write_json(canonical, output)
     if args.baseline:
@@ -760,7 +778,7 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
         result = read_json(path)
         if (not result.get('finished_at') or any(result.get(key) != value for key, value in identity.items())
                 or result.get('chat_debug', False) != getattr(args, 'chat_debug', args.host == 'linux')
-                or result.get('hud_fps_sampled')
+                or result.get('hud_fps_sampled') or result.get('watcher')
                 or result.get('hud_debug', False) != hud_debug
                 or result.get('baritone_sha256') != baritone_sha256
                 or baritone_sha256 and result.get('baritone_overlay') != BARITONE_OVERLAY
@@ -1157,6 +1175,9 @@ def parse_args():
                          metavar='TPS')
     execute.add_argument('--slot-wait', type=int, default=240, metavar='SECONDS')
     execute.add_argument('--baseline', action='store_true')
+    execute.add_argument('--watcher', action='store_true', help='Enable vision captions on a public Mac trial')
+    execute.add_argument('--watcher-reaction', action='store_true',
+                         help='Try the opt-in controller response to consecutive vision stalls')
     execute.add_argument('--baritone-jar', type=Path)
     execute.add_argument('--hud-debug', action=argparse.BooleanOptionalAction, default=True,
                          help='Render the local thought HUD. Turn it off for matched display diagnostics.')

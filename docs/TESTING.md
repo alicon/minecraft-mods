@@ -721,11 +721,34 @@ command. A read-only call reports the trigger and whether the player reached
 cover. A `stop` cancels the guard. Run the assisted client with
 `MUSHROOM_EXPEDITION_SPECTATE=1` to service live screenshot requests every tick.
 
-The Java Survival launchers show Rules decisions, adviser summaries,
-and watchdog outcomes in Minecraft chat by default for disposable campaigns.
-Press T to review the campaign ID and recent messages. The relay reads the
-same run reports as the harness and sends a short update at most every six
-seconds. Set `MUSHROOM_EXPEDITION_CHAT_DEBUG=0` for a quiet run.
+The Java Survival launchers show the short report code, stage, and lane in the
+window title. Chat reserves at least 90 seconds between notable messages,
+such as milestones or Avatar dialogue. Routine Rules and adviser updates
+remain in the run log. Set `MUSHROOM_EXPEDITION_CHAT_DEBUG=0` for a quiet run.
+
+The Rules controller writes one `noticed` event to `actions.jsonl` when
+three movement attempts hit the same block within 30 seconds. The chat relay
+uses typed notices for Avatar quips and archives the delivered line with its
+notice kind in `narration.jsonl`. The relay uses a local line bank when it has
+no OpenRouter key or the configured model cannot supply a fresh line. Set
+`MUSHROOM_EXPEDITION_NARRATOR_MODEL` to override the default model when
+`OPENROUTER_API_KEY` is present in the relay environment.
+
+On a visible Mac run, `bench.py run --watcher` enables frame-based Avatar
+captions. For a direct launcher, set `MUSHROOM_EXPEDITION_WATCHER=1`.
+The watcher uses the `mushroom-watcher` Keychain item. It looks every eight
+seconds and shows one caption on the HUD, at least 30 seconds apart and 90
+seconds apart for the same trouble. Vision captions and their structured
+notices stay out of chat. Three consecutive idle or stuck looks
+write a boredom episode to `watcher.jsonl` and the knowledge store. #290
+counts each episode once, adds a temperature step, and requests variety in
+the next selection cycle.
+
+For the controller experiment, add `--watcher-reaction` (direct launcher
+`MUSHROOM_EXPEDITION_WATCHER_REACTION=1`). It tries one bounded side step
+on checked ground while the player is in a safe daylight Overworld state.
+The watcher and reaction remain opt-in, and their receipts are separate
+from the production baseline.
 
 An assisted campaign with an independent watchdog can read
 `campaign-priority.txt` in its report directory. The watchdog reads edits

@@ -3,36 +3,14 @@ import { appendFile, open, readFile } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { latestNotice, noticeQuip } from './expedition-noticing.mjs';
 
 const historyBytes = 32_768;
-const recentMillis = 90_000;
+const recentMillis = 120_000;
 const intervalMillis = 6_000;
-const avatarInterval = 42_000;
-const rulesEvents = new Set(['Objective', 'Run', 'Decision', 'Action', 'Result', 'Fortress', 'Status', 'Scouting']);
+const chatInterval = 90_000;
 
-const captions = [
-  [/creeper/i, ["Creeper. Nope, nope, nope.", "I’m taking a few very confident steps backward.", "That green thing can keep the path."]],
-  [/lava|f(ell|all)|died/i, ["I meant to test the floor. It failed.", "I would like to undo the last five seconds.", "Mushroom, please tell them I planned that."]],
-  [/tunnel|quarry|mine|pickaxe/i, ["I’m going in. If the mountain objects, I’ll dig a suggestion box.", "I came for ore. The mountain seems to have other plans.", "I’m calling this tunnel a renovation."]],
-  [/mushroom|companion|dog/i, ["Come on, Mushroom. You’re the sensible one.", "Mushroom, I’m very glad you’re on my team.", "I checked with Mushroom. The official answer was a tail wag."]],
-  [/record|belt|success|completed/i, ["I did it. Mushroom is available for autographs.", "New best. I’m going to pretend that was easy.", "I’m putting that one on the highlight reel."]],
-];
-
-export function avatarCaption(log, now, previous) {
-  for (let index = log.length - 1; index >= 0; index--) {
-    const match = /^\[([^\]]+)\] (Objective|Decision|Result|Action) \| (.+)$/.exec(log[index]);
-    const at = Date.parse(match?.[1]);
-    if (!(now >= at && now - at < recentMillis)) continue;
-    const bank = captions.find(([pattern]) => pattern.test(match[3]))?.[1];
-    if (bank) {
-      const start = Math.floor(at / 1000) % bank.length;
-      return [...bank.slice(start), ...bank.slice(0, start)].find(line => line !== previous);
-    }
-  }
-  return null;
-}
-
-async function tail(path) {
+async function tail(path, limit = historyBytes) {
   const file = await open(path, 'r').catch(error => {
     if (error.code !== 'ENOENT') throw error;
     return null;
@@ -40,7 +18,7 @@ async function tail(path) {
   if (!file) return [];
   try {
     const { size } = await file.stat();
-    const bytes = Buffer.alloc(Math.min(size, historyBytes));
+    const bytes = Buffer.alloc(Math.min(size, limit));
     const { bytesRead } = await file.read(bytes, 0, bytes.length, size - bytes.length);
     const lines = bytes.toString('utf8', 0, bytesRead).split('\n');
     if (size > bytes.length) lines.shift();
@@ -57,40 +35,20 @@ function chatLine(source, message) {
   return `[${source}] ${plain.length > max ? plain.slice(0, max - 1).trimEnd() + '…' : plain}`;
 }
 
-export function latestDebugMessages(log, reviews, now) {
+export function latestDebugMessages(log, now) {
   const messages = new Map();
-  const recent = timestamp => {
-    const age = now - Date.parse(timestamp);
-    return age >= 0 && age < recentMillis;
-  };
   for (const line of log) {
     const match = /^\[([^\]]+)\] (\w+) \| (.+)$/.exec(line);
-    if (!match || !recent(match[1])) continue;
-    const [, , kind, body] = match;
-    if (['Avatar', 'Companion', 'Design'].includes(kind)) messages.set(kind, chatLine(kind, body));
-    if (kind === 'Decision' && body.startsWith('Campaign coach chose ')) {
-      messages.set('Adviser', chatLine('Adviser', body.replace('Campaign coach chose ', '')));
-    } else if (rulesEvents.has(kind)) {
-      messages.set('Rules', chatLine('Rules', body));
+    if (!match) continue;
+    const [, stamp, kind, body] = match;
+    const age = now - Date.parse(stamp);
+    if (!(age >= 0 && age < recentMillis)) continue;
+    if (['Avatar', 'Companion', 'Design', 'Milestone', 'Failure'].includes(kind)) {
+      messages.set(kind, chatLine(kind, body));
     }
   }
-  for (const line of reviews) {
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (row?.event !== 'outcome' || !recent(row.at) || typeof row.goal !== 'string' || typeof row.result !== 'string') continue;
-    const evidence = row.evidence ?? {};
-    const details = [
-      Number.isFinite(evidence.healthNow) ? `health ${Math.round(evidence.healthNow)}/20` : null,
-      Number.isFinite(evidence.foodNow) ? `food ${evidence.foodNow}/20` : null,
-      Number.isFinite(evidence.to) ? `${evidence.to} blocks from bed` : null,
-    ].filter(Boolean).join(', ');
-    messages.set('Watchdog', chatLine('Watchdog', `${row.goal.replaceAll('-', ' ')} → ${row.result.replaceAll('-', ' ')}${details ? ` (${details})` : ''}.`));
-  }
-  return ['Avatar', 'Companion', 'Design', 'Adviser', 'Watchdog', 'Rules'].flatMap(source => messages.has(source) ? [[source, messages.get(source)]] : []);
+  return ['Failure', 'Milestone', 'Avatar', 'Companion', 'Design'].flatMap(source =>
+    messages.has(source) ? [[source, messages.get(source)]] : []);
 }
 
 async function connect(configPath, gameLog) {
@@ -100,11 +58,17 @@ async function connect(configPath, gameLog) {
   const url = `http://127.0.0.1:${config.port}/mcp`;
   const startup = await open(gameLog, 'r');
   try {
-    const buffer = Buffer.alloc(65_536);
-    const { bytesRead } = await startup.read(buffer, 0, buffer.length, 0);
-    const log = buffer.toString('utf8', 0, bytesRead);
-    assert.ok(log.includes(`MCP server listening on ${url} (`)
-      && log.includes('Starting integrated minecraft server'), 'Expected the expedition single-player world on this bridge');
+    const { size } = await startup.stat();
+    const window = Math.min(size, 131_072);
+    const buffer = Buffer.alloc(window);
+    const logs = [];
+    for (const offset of new Set([0, size - window])) {
+      const { bytesRead } = await startup.read(buffer, 0, window, offset);
+      logs.push(buffer.toString('utf8', 0, bytesRead));
+    }
+    const has = marker => logs.some(log => log.includes(marker));
+    assert.ok(has(`MCP server listening on ${url} (`)
+      && has('Starting integrated minecraft server'), 'Expected the expedition single-player world on this bridge');
   } finally {
     await startup.close();
   }
@@ -150,38 +114,55 @@ async function run(report, configPath) {
   if (!await active()) return;
   const send = await connect(configPath, join(report, 'game.log'));
   const sent = new Map();
-  let welcome = true;
-  let lastAvatarAt = 0;
-  let lastCaption = null;
+  const narrationPath = join(report, 'narration.jsonl');
+  const handledNotices = new Set();
+  const spoken = new Set();
+  const avatarPrefix = '[Avatar] ';
+  let lastChatAt = 0;
+  const voice = { model: process.env.MUSHROOM_EXPEDITION_NARRATOR_MODEL || 'openai/gpt-4o-mini',
+    key: process.env.OPENROUTER_API_KEY };
+  const history = await readFile(narrationPath, 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return '';
+  });
+  for (const line of history.split('\n')) {
+    let row;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (typeof row?.source !== 'string' || typeof row.line !== 'string') continue;
+    if (typeof row.notice === 'string') handledNotices.add(row.notice);
+    if (row.source === 'Avatar') spoken.add(row.line.slice(avatarPrefix.length));
+    const at = Date.parse(row.at);
+    if (at >= 0 && at <= Date.now()) lastChatAt = Math.max(lastChatAt, at);
+    sent.set(row.source, row.line);
+  }
   while (await active()) {
-    const [log, reviews] = await Promise.all([
-      tail(join(report, 'playtest.log')), tail(join(report, 'expedition-review-decisions.jsonl')),
-    ]);
     const now = Date.now();
-    const relay = latestDebugMessages(log, reviews, now);
-    const avatarDue = now - lastAvatarAt >= avatarInterval;
-    const fallback = avatarDue && !relay.some(([source]) => source === 'Avatar')
-      ? avatarCaption(log, now, lastCaption) : null;
-    if (fallback) relay.unshift(['Avatar', chatLine('Avatar', fallback)]);
-    const message = welcome ? ['QA', `[QA] ${basename(report)}. Press T for the debug chat history.`]
-      : relay.find(([source, line]) => (source !== 'Avatar' || avatarDue) && sent.get(source) !== line);
-    if (message) {
-      const [source, line] = message;
-      if (!await active()) break;
-      // Record the attempt before I/O so a delayed receipt cannot cause duplicate chat.
-      sent.set(source, line);
-      welcome = false;
-      if (source === 'Avatar') {
-        lastAvatarAt = now;
-        if (fallback) lastCaption = fallback;
-      }
-      try {
-        await send(line);
-        if (source === 'Avatar' || source === 'Companion') {
-          await appendFile(join(report, 'narration.jsonl'), JSON.stringify({ at: new Date(now).toISOString(), source, line }) + '\n');
+    if (now - lastChatAt >= chatInterval) {
+      const log = await tail(join(report, 'playtest.log'));
+      const notable = latestDebugMessages(log, now).find(([source, line]) =>
+        sent.get(source) !== line && (source !== 'Avatar' || !spoken.has(line.slice(avatarPrefix.length))));
+      const actions = notable ? [] : await tail(join(report, 'actions.jsonl'), 262_144);
+      const notice = latestNotice(actions, now, recentMillis, handledNotices);
+      const quip = notice ? await noticeQuip(notice, spoken, voice) : null;
+      if (notice) handledNotices.add(notice.id);
+      const message = notable ?? (quip && ['Avatar', chatLine('Avatar', quip.line)]);
+      if (message) {
+        const [source, line] = message;
+        if (!await active()) break;
+        sent.set(source, line);
+        lastChatAt = now;
+        if (source === 'Avatar') spoken.add(line.slice(avatarPrefix.length));
+        try {
+          await send(line);
+          await appendFile(narrationPath, JSON.stringify({ at: new Date(now).toISOString(), source, line,
+            ...(quip && { notice: notice.id, kind: notice.kind, provider: quip.provider }) }) + '\n');
+        } catch (error) {
+          console.error(`[expedition chat] ${error.message}`);
         }
-      } catch (error) {
-        console.error(`[expedition chat] ${error.message}`);
       }
     }
     await setTimeout(intervalMillis);

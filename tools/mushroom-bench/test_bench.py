@@ -715,6 +715,14 @@ class WindowsTransportTests(unittest.TestCase):
 
 
 class AttemptImportTests(unittest.TestCase):
+    def test_watcher_attempts_require_matching_resume_conditions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prior = Path(directory) / 'prior.json'
+            write_json(prior, {'watcher': True, 'segments': {}})
+            with self.assertRaisesRegex(ValueError, 'does not match'):
+                import_trials([prior], {}, {}, {})
+            self.assertEqual(import_trials([prior], {'watcher': True}, {}, {}), {})
+
     def test_linux_baseline_reuses_only_native_scores_with_the_matching_fixture_runtime(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

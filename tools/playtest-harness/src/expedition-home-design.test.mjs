@@ -95,5 +95,5 @@ test('player dialogue is opt-in and the debug chat renders it as avatar speech',
   const voice = parseCampaignAdvice(answer, undefined, undefined, { avatarVoice: true });
   const now = Date.now();
   const log = [`[${new Date(now).toISOString()}] Avatar | ${voice.say}`];
-  assert.deepEqual(latestDebugMessages(log, [], now), [['Avatar', '[Avatar] ' + line]]);
+  assert.deepEqual(latestDebugMessages(log, now), [['Avatar', '[Avatar] ' + line]]);
 });
