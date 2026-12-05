@@ -3,6 +3,7 @@ from contextlib import ExitStack, redirect_stdout
 import io
 from pathlib import Path
 import sqlite3
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -11,6 +12,7 @@ from unittest.mock import patch
 from bench import (DEFINITIONS, cached_gate_results, evaluate_gate, gate_category_evidence, main,
                    import_standing_trials, parse_args)
 from fixtures import read_json, sha256, write_json
+from fixture_adapters import git as fixture_git, prepared_comparison
 from gate import FIRST_LOOK, compare_gate, decisive_gate, gate_conditions, gate_table
 from heldout import HeldOut
 from pool_supervisor import require_benchmark_pass
@@ -48,6 +50,57 @@ def cohort(before, after, *, offset=0, category='route'):
 
 
 class GateTests(unittest.TestCase):
+    def test_fixture_runtime_keeps_the_different_walking_code_in_each_arm(self):
+        with tempfile.TemporaryDirectory() as location:
+            repo = Path(location)
+            fixture_git(repo, 'init', '-q')
+            fixture_git(repo, 'config', 'user.email', 'qa@invalid')
+            fixture_git(repo, 'config', 'user.name', 'QA Test')
+            path = 'tools/playtest-harness/src/expedition-supplies.mjs'
+            script = repo / path
+            script.parent.mkdir(parents=True)
+
+            def commit(walk, fixture):
+                script.write_text(f'{walk}\n' + 'common\n' * 12 + f'{fixture}\n')
+                fixture_git(repo, 'add', path)
+                fixture_git(repo, '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Test revision')
+                return fixture_git(repo, 'rev-parse', 'HEAD')
+
+            base = commit('rules', 'legacy')
+            reference = commit('rules', 'restored')
+            subprocess.run(['git', 'checkout', '--detach', '-q', base], cwd=repo, check=True)
+            candidate = commit('baritone', 'legacy')
+            adapter = prepared_comparison(repo, base, candidate, reference, ['find-exposed-iron'])
+            runtimes = adapter['runtime_revisions']
+            for side, revision, walking in (('base', base, 'rules'), ('candidate', candidate, 'baritone')):
+                self.assertEqual(fixture_git(repo, 'rev-parse', runtimes[side] + '^'), revision)
+                content = fixture_git(repo, 'show', f'{runtimes[side]}:{path}').splitlines()
+                self.assertEqual((content[0], content[-1]), (walking, 'restored'))
+
+    def test_scoped_release_requires_both_exact_rosters(self):
+        with tempfile.TemporaryDirectory() as location:
+            home = Path(location)
+            base, candidate = 'a' * 40, 'b' * 40
+            name = 'roster-0123456789abcdef.json'
+            public = home / 'bench/ladders/mac/v3' / name
+            sealed = home / 'bench/held-out/mac/prepared-v3' / name
+            rungs = ['find-exposed-iron']
+            write_json(public, {'rungs': dict.fromkeys(rungs)})
+            write_json(sealed, {'version': 3})
+            sealed.parent.parent.chmod(0o700)
+            sealed.parent.chmod(0o700)
+            sealed.chmod(0o600)
+            receipt = {'version': 1, 'candidate': candidate, 'base': base, 'host': 'mac', 'verdict': 'PASS',
+                       'full_suite': True, 'scope': rungs, 'measured_scope': rungs,
+                       'prepared_ladder': {'version': 3, 'manifest': name, 'sha256': sha256(public)},
+                       'held_out': {'verdict': 'PASS', 'segments': rungs}, 'overfit_suspect': [],
+                       'held_out_roster': {'sha256': sha256(sealed)}}
+            write_json(home / 'bench/gates' / f'{candidate}.json', receipt)
+            self.assertEqual(require_benchmark_pass(home, candidate, host='mac', base=base), receipt)
+            sealed.chmod(0o644)
+            with self.assertRaisesRegex(RuntimeError, 'held-out comparison'):
+                require_benchmark_pass(home, candidate, host='mac', base=base)
+
     def test_prepared_gate_keeps_every_rung_in_both_sealed_comparison_arms(self):
         names = ('mine-iron', 'light-portal')
         definitions = {name: {'start': {'origin': 'assisted'}, 'parent': parent}

@@ -1017,11 +1017,11 @@ def run_gate(args, qa_home, definitions):
         require_prepared_route(ladder, definitions, scope=scope)
     path = qa_home / 'bench/gates' / f'{candidate}.json'
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.with_suffix('.lock').open('a') as lock:
+    with path.with_suffix(f'.{args.host}.lock').open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise RuntimeError(f'A benchmark comparison is already running for {candidate}') from error
+            raise RuntimeError(f'A benchmark comparison is already running for {candidate} on {args.host}') from error
         if ladder:
             return evaluate_gate(args, qa_home, ladder.definitions, candidate, base, path, ladder=ladder)
         return evaluate_gate(args, qa_home, definitions, candidate, base, path)
@@ -1135,8 +1135,12 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
         metadata['walk_driver'] = {'base': 'baritone' if base_digest else 'rules', 'candidate': 'baritone'}
 
     def publish(receipt):
-        host_receipts[args.host] = receipt
-        write_json(path, {'version': 2, 'candidate': candidate, 'hosts': host_receipts})
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.with_suffix('.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            current = benchmark_host_receipts(path, candidate) if path.is_file() else {}
+            current[args.host] = receipt
+            write_json(path, {'version': 2, 'candidate': candidate, 'hosts': current})
 
     parkour_proof = getattr(args, 'parkour_evidence', None)
     dojo_proof = getattr(args, 'dojo_evidence', None)
