@@ -431,10 +431,10 @@ class Backlog:
                 seed = fresh_seed(seen, biomes)
                 trial = self.natural_trial(trials, seed)
                 inputs = java_inputs(trial, self.definition(trial, host), host, self.bridge_digest)
-                if reserve(db, run_id, inputs, 'exploration', at,
+                if reserve(db, run_id, inputs, 'routine', at,
                            world=world_identity(trial.name, trial.case, self.definition(trial))):
                     return trial, {'index': state['next'], 'seed': seed, 'natural_route': True,
-                                   'natural_at_rung': len(rows), 'qa_intent': 'exploration',
+                                   'natural_at_rung': len(rows), 'qa_intent': 'routine',
                                    'input_fingerprint': fingerprint(inputs)}
             if not eligible:
                 return None
