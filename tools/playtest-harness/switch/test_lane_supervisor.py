@@ -1359,6 +1359,32 @@ class SwitchSupervisor(unittest.TestCase):
             self.assertNotIn('"outcomes"', result)
             self.assertIn("HDMI not ready", (root / "status.json").read_text())
 
+    @patch("lane_supervisor.time.time")
+    @patch("lane_supervisor.run_case")
+    @patch("lane_supervisor.rig_lock")
+    def test_information_rig_backoff_persists_across_alternating_blockers(self, lock, run, clock):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "switch-supervisor"
+            root.mkdir()
+            example = {"id": "local", "kind": "local", "scenario": "Local smoke"}
+            config = {"scenarios": [example], "evidence": str(root), "client_version": "1.21.130",
+                      "information_value": True}
+            for at, reason, retry_at, attempts in (
+                (100, "Title not visible", 400, 1),
+                (400, "Controller not ready", 1000, 2),
+                (1000, "Title not visible", 2200, 3),
+            ):
+                clock.return_value = at
+                run.return_value = {"run": example["id"], "status": "blocked", "reason": reason,
+                                    "failure_scope": "rig", "finished_utc": "2026-12-05T00:00:00Z"}
+                tick(config, root)
+                self.assertEqual(json.loads((root / "rotation.json").read_text())["rig"],
+                                 {"reason": reason, "retry_at": retry_at, "attempts": attempts})
+                clock.return_value = retry_at - 1
+                tick(config, root)
+                self.assertEqual(run.call_count, attempts)
+                self.assertEqual(lock.call_count, attempts)
+
     @patch("realm_smoke._OCR_STARTUP_TIMEOUT", .35)
     @patch("realm_smoke._OCR_TIMEOUT", .35)
     def test_screen_reader_restarts_after_a_stalled_request(self):

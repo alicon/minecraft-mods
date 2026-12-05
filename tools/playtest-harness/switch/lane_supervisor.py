@@ -551,9 +551,13 @@ def tick(config, runtime):
         if result.get("lan_transport_exhausted"):
             state["local_after_lan_exhaustion"] = True
         if result.get("failure_scope") == "rig":
-            attempts = rig.get("attempts", 0) + 1 if rig.get("reason") == result["reason"] else 1
-            max_rig_backoff = 3600 if learning else 900
-            delay = min(max_rig_backoff, 60 * 2 ** min(attempts - 1, 6 if learning else 4))
+            if learning:
+                # The same unavailable rig can surface different symptoms on successive probes.
+                attempts = rig.get("attempts", 0) + 1
+                delay = min(3600, 300 * 2 ** min(attempts - 1, 4))
+            else:
+                attempts = rig.get("attempts", 0) + 1 if rig.get("reason") == result["reason"] else 1
+                delay = min(900, 60 * 2 ** min(attempts - 1, 4))
             state["rig"] = {"reason": result["reason"], "retry_at": time.time() + delay, "attempts": attempts}
             atomic_json(scheduler_path, state)
             report_state("cooldown", result["reason"], run=result["run"],
