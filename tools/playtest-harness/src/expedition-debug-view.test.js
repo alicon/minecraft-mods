@@ -122,3 +122,25 @@ test('projects native Dojo watch state and the record announcement to both views
   assert.equal(voiced.context.thinking, 'NEW RECORD · New best! Mushroom is available for autographs.');
   assert.equal(voiced.lines[2], 'Decision · Trying: pillar up');
 });
+
+test('a watcher thought replaces the fallback briefly and clears when its reading window ends', async () => {
+  const { project, selectNarration } = await import('./expedition-debug-view.mjs');
+  const started = Date.parse('2026-12-05T20:00:00Z');
+  const run = { stage: 'S1-stone' };
+  const watched = { at: new Date(started).toISOString(), source: 'Avatar', line: 'That birch is winning.' };
+  const fallback = { ...watched, at: new Date(started + 5_000).toISOString(), line: 'On to the next one.' };
+  const at = elapsed => {
+    const now = started + elapsed;
+    return project([], [], [], {}, run, null, selectNarration(watched, fallback, now), now);
+  };
+  const live = at(5999);
+  assert.match(live.lines.at(-1), /^Avatar · That birch is winning\.$/);
+  assert.equal(live.context.narration.expiresAt, started + 6000);
+  const expired = at(6000);
+  assert.equal(expired.context.narration, undefined);
+  assert.equal(expired.context.thinking, 'Awaiting a controller decision');
+  assert.ok(!expired.lines.some(line => line.startsWith('Avatar · ')));
+  assert.equal(at(-1).context.narration, undefined);
+  const next = { ...fallback, at: new Date(started + 30_000).toISOString() };
+  assert.equal(selectNarration(watched, next, started + 31_000), next);
+});
