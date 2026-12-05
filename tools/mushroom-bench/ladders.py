@@ -7,11 +7,11 @@ import json
 import os
 from pathlib import Path
 import re
-from runpy import run_path
 from tempfile import TemporaryDirectory
 from typing import Optional
 
-from fixtures import K, cases, read_json, sha256, verify_prepared_manifest, write_json
+from fixtures import (K, cases, multiverse_route, practice_cases, read_json, sha256,
+                      verify_prepared_manifest, write_json)
 from results import OUTCOMES, classify, read_log, summarize
 
 
@@ -45,13 +45,15 @@ def rung_progress(outcomes):
             'rate': wins / len(recent) if recent else 0.0}
 
 
-def rung_weights(progress, dispatched):
+def rung_weights(progress, dispatched, priorities=None):
     parked = {name: state for name, state in progress.items() if state['parked']}
     active = {name: state for name, state in progress.items() if not state['parked']}
     maintenance = bool(parked) and (not active or (dispatched + 1) % MAINTENANCE_INTERVAL == 0)
     if maintenance:
         return 'rung-maintenance', dict.fromkeys(parked, 1.0)
-    return 'rung', {name: 1 - state['wins'] / WINDOW for name, state in active.items()}
+    priorities = priorities or {}
+    return 'rung', {name: (1 - state['wins'] / WINDOW) * priorities.get(name, 1.0)
+                    for name, state in active.items()}
 
 
 @dataclass(frozen=True)
@@ -76,30 +78,56 @@ def definition_file(version):
     return SPEC if version == 1 else SPEC.with_name(f'ladders-v{version}.json')
 
 
+def expedition_milestones():
+    return tuple(name for name, _ in multiverse_route()['MILESTONES'])
+
+
 def expedition_transitions():
-    quests = SPEC.parents[1] / 'mushroom-multiverse' / 'quests.py'
-    phases = [name for name, _ in run_path(str(quests))['MILESTONES']]
+    phases = expedition_milestones()
     return set(zip(phases, phases[1:]))
+
+
+def rung_priorities(definitions):
+    # Later work gets more room, while the rolling outcomes still drive variation.
+    phases = expedition_milestones()[:-1]
+    parents = [row['id'] for row in read_json(CORE)]
+    priorities = {}
+    for name, definition in definitions.items():
+        if edge := definition.get('transition'):
+            fraction = phases.index(edge[0]) / (len(phases) - 1)
+        else:
+            fraction = parents.index(definition['parent']) / (len(parents) - 1)
+        priorities[name] = 0.5 + 1.5 * fraction
+    return priorities
 
 
 def require_prepared_route(ladder, core):
     _, required = rung_specs(core, ladder.version)
     if ladder.definitions.keys() != required.keys():
         raise ValueError('The promotion roster must contain every registered rung')
-    covered = set()
-    route = expedition_transitions()
+    validate_route_rungs(ladder.definitions)
     for name, definition in ladder.definitions.items():
         if (definition['start']['origin'] != 'assisted' or definition['start']['kind'] != 'archive'
-                or any(fixture is None for _, _, fixture in ladder.starts[name])):
+                or not ladder.starts.get(name) or any(fixture is None for _, _, fixture in ladder.starts[name])):
             raise ValueError(f'The promotion roster needs a prepared save for every start of {name}')
+
+
+def validate_route_rungs(definitions):
+    covered = set()
+    route = expedition_transitions()
+    for name, definition in definitions.items():
         edge = definition.get('transition')
         if (not isinstance(edge, (list, tuple)) or len(edge) != 2
                 or not all(isinstance(phase, str) for phase in edge) or tuple(edge) not in route):
             raise ValueError(f'{name} must identify the route transition it measures')
-        covered.add(tuple(edge))
+        if definition.get('milestone_pass') is True:
+            edge = tuple(edge)
+            if edge in covered:
+                raise ValueError(f'Duplicate milestone pass check for {edge[0]} → {edge[1]}')
+            covered.add(edge)
     missing = route - covered
     if missing:
-        raise ValueError('The promotion roster is missing route transitions: '
+        raise ValueError('The promotion roster is missing milestone pass checks: '
                          + ', '.join(f'{start} → {finish}' for start, finish in sorted(missing)))
 
 
@@ -123,7 +151,25 @@ def rung_specs(definitions, version=1):
     rungs = {rung['id']: rung for rung in spec['rungs']}
     if len(rungs) != len(spec['rungs']) or any(rung['parent'] not in definitions for rung in rungs.values()):
         raise ValueError('Every ladder rung needs its own ID and a frozen core parent')
+    if version >= 3:
+        validate_route_rungs(rungs)
     return spec['version'], rungs
+
+
+def native_rung(spec, start):
+    proof = spec['native_marker']
+    return {**spec, 'rung': spec['id'], 'start': start, 'pass': {'status': 'finished', 'native_markers': [proof],
+                                                             'log_markers': ['Benchmark native | ' + proof]}}
+
+
+def load_practice_catalog(home, host, version, core):
+    if version < 3 or host not in HOSTS:
+        raise ValueError('Public practice pools require a prepared route and a native lane')
+    _, specs = rung_specs(core, version)
+    root = home / 'bench/ladders' / host / f'v{version}'
+    definitions = {name: native_rung(spec, spec['start']) for name, spec in specs.items()}
+    digest = sha256(definition_file(version))
+    return LadderRoster(root, host, version, digest, sha256(CORE), digest, definitions, {})
 
 
 def publish_prepared_roster(home, host, version, core, *, sealed=False, fixture_revision=None):
@@ -153,6 +199,12 @@ def publish_prepared_roster(home, host, version, core, *, sealed=False, fixture_
     visible_seeds = {seed for rows in public.starts.values() for _, seed, _ in rows} if public else set()
     visible_worlds = {read_json(path / 'fixture.json')['sha256_of_tar']
                       for rows in public.starts.values() for _, _, path in rows} if public else set()
+    if sealed:
+        for pool in (home / 'bench/ladders').glob(f'*/v{version}/practice'):
+            for definition in rungs.values():
+                for _, seed, archive in practice_cases(pool, definition):
+                    visible_seeds.add(seed)
+                    visible_worlds.add(read_json(archive / 'fixture.json')['sha256_of_tar'])
     for name, rung in rungs.items():
         definition = {**rung, 'start': {**rung['start'], 'fixture': f'{name}/fixtures.json'}}
         rows = []
@@ -231,9 +283,7 @@ def load_roster(qa_home, host, version, core):
             start['seeds'] = seeds
         else:
             start['fixture'] = f'{name}/fixtures.json'
-        proof = spec['native_marker']
-        definition = {**spec, 'rung': name, 'start': start, 'pass': {'status': 'finished', 'native_markers': [proof],
-                                                       'log_markers': ['Benchmark native | ' + proof]}}
+        definition = native_rung(spec, start)
         cases_for_rung = cases(root / 'fixtures', definition, K)
         for row, (_, actual_seed, fixture) in zip(rows, cases_for_rung):
             if fixture is not None:

@@ -113,10 +113,13 @@ final class ExpeditionPortalClientScenario {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);
 					var level = owner.level();
 					boolean goal = start == ExpeditionBenchmarkStart.NETHER_RETURN
-							? level.dimension() == Level.OVERWORLD && owner.getInventory().countItem(Items.BLAZE_ROD) == 1
+							? level.dimension() == Level.OVERWORLD
+								&& owner.getInventory().countItem(Items.BLAZE_ROD) >= ExpeditionSurvivalVictory.STRONGHOLD_EYES / 2
 							: cross ? level.dimension() == Level.NETHER
 							: level.dimension() == Level.OVERWORLD
 								&& level.getBlockState(opening).is(Blocks.NETHER_PORTAL)
+								&& level.getEntity(recovery.dog()) instanceof MushroomYorkieEntity dog
+								&& ExpeditionCampaignCheckpoint.readyForNether(owner, dog)
 								&& owner.getStats().getValue(Stats.ITEM_USED.get(Items.FLINT_AND_STEEL)) > 0;
 					if (!goal || !owner.isAlive() || !validDog(owner, level.getEntity(recovery.dog()), true)) {
 						throw new AssertionError("Expected the portal goal and the same living equipped Mushroom");

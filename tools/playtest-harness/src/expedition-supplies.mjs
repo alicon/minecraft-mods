@@ -643,9 +643,11 @@ try {
     } else {
       const camp = await markExpeditionCamp(action);
       const cageOnly = rung === 'clear-caged-crystals';
-      await narrate('Objective', cageOnly ? 'Clear the caged End crystals.' : 'Clear the exposed End crystals.');
+      const exposedOnly = rung === 'clear-open-crystals';
+      const target = cageOnly ? 'the caged' : exposedOnly ? 'the exposed' : 'all ten';
+      await narrate('Objective', `Clear ${target} End crystals.`);
       await clearGeneratedCrystals(action, companion, entry => reportGeneratedCrystal(entry, camp),
-        { cageOnly, targetCount: cageOnly ? 2 : 8 });
+        { cageOnly, ...(cageOnly || exposedOnly ? { targetCount: cageOnly ? 2 : 8 } : {}) });
     }
   } else if (stage === 'prepared-stronghold') {
     const { benchmark_start: rung, campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
@@ -719,7 +721,7 @@ try {
     const restored = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
     companion = (await readFile(join(dirname(statusFile), 'portal-companion'), 'utf8')).trim();
     if (restored.benchmark_start === 'return-with-blaze-rod') {
-      await narrate('Objective', 'Bring the blaze rod and Mushroom back to the Overworld.');
+      await narrate('Objective', 'Bring the blaze rods and Mushroom back to the Overworld.');
       await netherRoundTrip(action, companion, hold, undefined, NETHER);
     } else {
       const cross = restored.benchmark_start === 'cross-nether-portal';

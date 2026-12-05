@@ -53,6 +53,7 @@ final class ExpeditionEndCrystalClientScenario {
 						|| !(end.getEntity(fight.getDragonUUID()) instanceof EnderDragon dragon)
 						|| crystals.size() != SpikeFeature.NUMBER_OF_SPIKES) return false;
 				var guarded = SpikeFeature.getSpikesForLevel(end).stream().filter(SpikeFeature.EndSpike::isGuarded).toList();
+				if (start == ExpeditionBenchmarkStart.END_ALL_CRYSTALS) return true;
 				for (var crystal : crystals) {
 					boolean caged = guarded.stream().anyMatch(spike -> spike.getCenterX() == crystal.getBlockX()
 							&& spike.getCenterZ() == crystal.getBlockZ());
@@ -72,8 +73,12 @@ final class ExpeditionEndCrystalClientScenario {
 		var end = owner.level();
 		var fight = end.getDragonFight();
 		boolean home = start == ExpeditionBenchmarkStart.END_HOME;
-		int wanted = start == ExpeditionBenchmarkStart.END_DRAGON || home ? 0
-				: start == ExpeditionBenchmarkStart.END_CAGED_CRYSTALS ? 2 : SpikeFeature.NUMBER_OF_SPIKES - 2;
+		int wanted = switch (start) {
+			case END_HOME, END_DRAGON -> 0;
+			case END_CAGED_CRYSTALS -> 2;
+			case END_OPEN_CRYSTALS -> SpikeFeature.NUMBER_OF_SPIKES - 2;
+			default -> SpikeFeature.NUMBER_OF_SPIKES;
+		};
 		boolean fightReady = home ? ExpeditionSurvivalVictory.hasOpenExit(end)
 				: fight != null && fight.getDragonUUID() != null && !fight.saveData().dragonKilled()
 					&& end.getEntity(fight.getDragonUUID()) instanceof EnderDragon dragon && dragon.getHealth() == 200;

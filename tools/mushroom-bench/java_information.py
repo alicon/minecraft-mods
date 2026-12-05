@@ -94,7 +94,7 @@ def public_spawn_biomes(home):
 
 
 def world_identity(name, case, definition, *, home=None, revision=None, tick_rate=None):
-    identity, seed, _ = case
+    identity, seed, archive = case
     origin = definition['start']['origin']
     environment = definition.get('environment', {})
     kit = environment.get('MUSHROOM_EXPEDITION_KIT_ID')
@@ -104,7 +104,10 @@ def world_identity(name, case, definition, *, home=None, revision=None, tick_rat
     key = canonical_digest(inputs)
     biome = public_spawn_biomes(home).get(str(seed)) if home and origin == 'natural' else None
     profile = seed_profiles().get(seed)
-    return json.dumps({'identity': key, 'seed': seed, 'spawn_biome': biome,
+    if archive is not None:
+        practice = read_json(archive / 'fixture.json').get('practice', {})
+        biome = practice.get('biome', biome)
+    return json.dumps({'identity': key, 'fixture': identity, 'seed': seed, 'spawn_biome': biome,
                        'screened_biome': profile['biome'] if profile else None,
                        'scenario': name, 'rung': definition.get('rung'), 'revision': revision,
                        'tick_rate': tick_rate, **({'kit_id': kit} if kit else {})}, separators=(',', ':'))

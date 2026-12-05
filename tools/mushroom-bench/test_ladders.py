@@ -11,7 +11,7 @@ from heldout import configured_holdout
 from kb import KNOWLEDGE_DATABASE, writer
 from ladders import (CORE, SPEC, LadderRoster, baseline_scores, expedition_transitions, from_scratch_ready,
                      gate_scoreboard, load_roster, publish_prepared_roster, require_prepared_route, rung_progress,
-                     rung_specs, rung_weights)
+                     rung_priorities, rung_specs, rung_weights, validate_route_rungs)
 from memo import owner_memo
 
 
@@ -27,13 +27,16 @@ class RungSchedulingTests(unittest.TestCase):
         stages = next(line for line in launcher.splitlines() if line.startswith('  assisted|'))
         allowed = set(stages.partition(')')[0].strip().split('|'))
         _, rungs = rung_specs({row['id']: row for row in read_json(CORE)}, 3)
-        self.assertEqual({tuple(rung['transition']) for rung in rungs.values()}, expedition_transitions())
+        milestones = [tuple(rung['transition']) for rung in rungs.values() if rung.get('milestone_pass')]
+        self.assertEqual(len(milestones), 19)
+        self.assertEqual(set(milestones), expedition_transitions())
+        self.assertEqual({rung['id'] for rung in rungs.values() if rung.get('before_bed')}, {'craft-bed'})
         self.assertTrue(all(rung['start'] == {'kind': 'archive', 'origin': 'assisted'} for rung in rungs.values()))
         self.assertLessEqual({rung['stage'] for rung in rungs.values()}, allowed)
 
     def test_full_route_waits_for_every_prepared_rung_to_pass(self):
         definitions = {
-            name: {'start': {'origin': 'assisted', 'kind': 'archive'}, 'transition': edge}
+            name: {'start': {'origin': 'assisted', 'kind': 'archive'}, 'transition': edge, 'milestone_pass': True}
             for name, edge in (('bed', ['starter', 'stone']), ('pick', ['stone', 'iron']))
         }
         with TemporaryDirectory() as directory:
@@ -61,6 +64,12 @@ class RungSchedulingTests(unittest.TestCase):
             path = Path(directory) / 'restore.json'
             write_json(path, manifest)
             self.assertEqual(verify_prepared_manifest(path, rung, 14721), manifest)
+            primary = {**rung, 'milestone_pass': True, 'transition': ['iron-home', 'iron-pickaxe']}
+            write_json(path, {**manifest, 'campaign': {'stage': rung['stage'], 'phase': 'iron'}})
+            with self.assertRaisesRegex(ValueError, 'starting milestone'):
+                verify_prepared_manifest(path, primary, 14721)
+            write_json(path, {**manifest, 'campaign': {'stage': rung['stage'], 'phase': 'iron', 'firstIronHome': True}})
+            verify_prepared_manifest(path, primary, 14721)
             with self.assertRaisesRegex(ValueError, 'exact stage and seed'):
                 verify_prepared_manifest(path, rung, 14722)
             write_json(path, {**manifest, 'benchmark_start': 'craft-iron-pickaxe'})
@@ -85,6 +94,23 @@ class RungSchedulingTests(unittest.TestCase):
                     'portal': rung_progress(['pass'] * 10)}
         self.assertEqual(rung_weights(progress, 18), ('rung', {'stronghold': 1, 'end': .6}))
         self.assertEqual(rung_weights(progress, 19), ('rung-maintenance', {'portal': 1}))
+
+    def test_later_rungs_get_more_dispatch_weight_at_equal_outcomes(self):
+        definitions = {'bed': {'transition': ['starter', 'stone']},
+                       'home': {'transition': ['end-return', 'home']}}
+        progress = {name: rung_progress([]) for name in definitions}
+        self.assertEqual(rung_weights(progress, 0, rung_priorities(definitions)),
+                         ('rung', {'bed': 0.5, 'home': 2.0}))
+
+    def test_subskill_alone_cannot_cover_a_milestone(self):
+        _, rungs = rung_specs({row['id']: row for row in read_json(CORE)}, 3)
+        rungs['clear-end-crystals']['milestone_pass'] = False
+        with self.assertRaisesRegex(ValueError, 'missing milestone pass checks: end-crystals'):
+            validate_route_rungs(rungs)
+        rungs['clear-end-crystals']['milestone_pass'] = True
+        rungs['clear-open-crystals']['milestone_pass'] = True
+        with self.assertRaisesRegex(ValueError, 'Duplicate milestone pass check'):
+            validate_route_rungs(rungs)
 
 
 class LadderScoreboardTests(unittest.TestCase):
@@ -118,7 +144,7 @@ class LadderScoreboardTests(unittest.TestCase):
 
     def test_publishing_prepared_archives_binds_the_sealed_restore_manifest(self):
         rung = {'id': RUNG, 'parent': 'S3-portal', 'transition': ['portal-site', 'nether'],
-                'stage': 'prepared-portal-bank', 'native_marker': 'Native prepared frame passed:',
+                'stage': 'prepared-portal-bank', 'milestone_pass': True, 'native_marker': 'Native prepared frame passed:',
                 'start': {'kind': 'archive', 'origin': 'assisted'}}
         catalog = self.home / 'catalog.json'
         write_json(catalog, {'version': 3, 'rungs': [rung]})
@@ -136,7 +162,7 @@ class LadderScoreboardTests(unittest.TestCase):
                 region.parent.mkdir(parents=True)
                 region.write_bytes(b'test region')
                 (world / 'level.dat').write_text(name)
-                data = {'seed': str(seed), 'origin': 'assisted', 'campaign': {'stage': rung['stage']},
+                data = {'seed': str(seed), 'origin': 'assisted', 'campaign': {'stage': rung['stage'], 'phase': 'portal-site'},
                         'inventory': {'slots': [{'id': 'minecraft:white_bed'}]}}
                 write_json(source, data)
                 copy_fixture(source, target / name, data, 'assisted', {})

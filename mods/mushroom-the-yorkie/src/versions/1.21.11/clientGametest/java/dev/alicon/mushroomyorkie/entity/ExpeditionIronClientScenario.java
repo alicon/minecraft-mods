@@ -99,7 +99,9 @@ final class ExpeditionIronClientScenario {
 		Files.writeString(status.resolveSibling("prepared-recipe.json"), request.toString());
 		ExpeditionClientLifecycle.awaitPreparedGoal(context, server, ownerId, status, recovery, 1200,
 				"Expedition native prepared crafting passed: " + start.id, (owner, dog) ->
-					owner.getInventory().countItem(recipe.result()) == recipe.count() && start.crafted(owner) == recipe.count());
+					start.retainsRecipePrerequisites(owner)
+							&& owner.getInventory().countItem(recipe.result()) == recipe.count()
+							&& start.crafted(owner) == recipe.count());
 	}
 
 	static void runPreparedSmelt(ClientGameTestContext context, TestServerContext server, UUID ownerId,

@@ -49,16 +49,21 @@ enum ExpeditionBenchmarkStart {
 			List.of(new ItemStack(Items.IRON_INGOT, 3)))),
 	SHIELD("craft-shield", "iron", new Recipe(Items.SHIELD, 1, true,
 			List.of(new ItemStack(Items.IRON_INGOT), new ItemStack(Items.OAK_PLANKS, 6)))),
-	BLAZE_POWDER("craft-blaze-powder", "nether-returned", new Recipe(Items.BLAZE_POWDER, 2, false,
-			List.of(new ItemStack(Items.BLAZE_ROD)))),
-	ENDER_EYES("craft-ender-eyes", "gather-eyes", new Recipe(Items.ENDER_EYE, 2, false,
-			List.of(new ItemStack(Items.BLAZE_POWDER, 2), new ItemStack(Items.ENDER_PEARL, 2)))),
+	BLAZE_POWDER("craft-blaze-powder", "nether-returned", new Recipe(Items.BLAZE_POWDER,
+			ExpeditionSurvivalVictory.STRONGHOLD_EYES, false,
+			List.of(new ItemStack(Items.BLAZE_ROD, ExpeditionSurvivalVictory.STRONGHOLD_EYES / 2)))),
+	ENDER_EYES("craft-ender-eyes", "gather-eyes", new Recipe(Items.ENDER_EYE,
+			ExpeditionSurvivalVictory.STRONGHOLD_EYES, false,
+			List.of(new ItemStack(Items.BLAZE_POWDER, ExpeditionSurvivalVictory.STRONGHOLD_EYES),
+					new ItemStack(Items.ENDER_PEARL, 16),
+					new ItemStack(Items.ENDER_PEARL, ExpeditionSurvivalVictory.STRONGHOLD_EYES - 16)))),
 	END_ACTIVATE("activate-end-portal", "prepared-end-portal", "cross-end", Level.OVERWORLD),
 	END_CROSS("enter-end-together", "prepared-end-portal", "cross-end", Level.OVERWORLD),
 	STRONGHOLD_FIND("locate-stronghold", "prepared-stronghold", "follow-eyes", Level.OVERWORLD),
 	STRONGHOLD_ROOM("reach-portal-room", "prepared-stronghold", "descend-stronghold", Level.OVERWORLD),
 	END_OPEN_CRYSTALS("clear-open-crystals", "prepared-end-arena", "end-crystals", Level.END),
 	END_CAGED_CRYSTALS("clear-caged-crystals", "prepared-end-arena", "end-crystals", Level.END),
+	END_ALL_CRYSTALS("clear-end-crystals", "prepared-end-arena", "end-crystals", Level.END),
 	END_DRAGON("defeat-ender-dragon", "prepared-end-arena", "end-dragon", Level.END),
 	END_HOME("return-home-with-mushroom", "prepared-end-arena", "end-return", Level.END),
 	END_SHELTER("shelter-mushroom-in-end", "prepared-end-camp", "end-camp", Level.END),
@@ -189,7 +194,8 @@ enum ExpeditionBenchmarkStart {
 			}
 			var inventory = owner.getInventory();
 			if (inventory.countItem(Items.WHITE_BED) != 1 || dog.isOrderedToSit()
-					|| inventory.countItem(Items.FLINT_AND_STEEL) != (this == PORTAL_LIGHT ? 1 : 0)) {
+					|| inventory.countItem(Items.FLINT_AND_STEEL) != (this == PORTAL_LIGHT ? 1 : 0)
+					|| !ExpeditionCampaignCheckpoint.readyForNether(owner, dog)) {
 				throw new AssertionError("Expected portal supplies and the original following Mushroom");
 			}
 			return;
@@ -215,8 +221,10 @@ enum ExpeditionBenchmarkStart {
 		if (recipe != null) {
 			var inventory = owner.getInventory();
 			if (inventory.countItem(recipe.result()) != 0 || inventory.countItem(Items.WHITE_BED) != (this == BED ? 0 : 1)
-					|| crafted(owner) != 0 || recipe.ingredients().stream()
-							.anyMatch(stack -> inventory.countItem(stack.getItem()) != stack.getCount())) {
+					|| !retainsRecipePrerequisites(owner)
+					|| crafted(owner) != 0 || recipe.ingredients().stream().map(ItemStack::getItem).distinct()
+							.anyMatch(item -> inventory.countItem(item) != recipe.ingredients().stream()
+									.filter(stack -> stack.is(item)).mapToInt(ItemStack::getCount).sum())) {
 				throw new AssertionError("Expected exactly the ingredients, a bed, and no crafted result for " + id);
 			}
 			return;
@@ -237,9 +245,9 @@ enum ExpeditionBenchmarkStart {
 		}
 		var stats = owner.getStats();
 		var inventory = owner.getInventory();
-		if (this == NETHER_RETURN && (inventory.countItem(Items.BLAZE_ROD) != 1
+		if (this == NETHER_RETURN && (inventory.countItem(Items.BLAZE_ROD) != ExpeditionSurvivalVictory.STRONGHOLD_EYES / 2
 				|| inventory.countItem(Items.WHITE_BED) != 1)) {
-			throw new AssertionError("Expected a blaze rod and carried bed before returning to the Overworld");
+			throw new AssertionError("Expected the full supply of blaze rods and a bed before returning to the Overworld");
 		}
 		if ((this == NETHER_ENTRY || fortressRung()) && (inventory.countItem(Items.BLAZE_ROD) != 0
 				|| inventory.countItem(Items.BLAZE_POWDER) != 0
@@ -266,7 +274,8 @@ enum ExpeditionBenchmarkStart {
 	}
 
 	boolean endArenaRung() {
-		return this == END_OPEN_CRYSTALS || this == END_CAGED_CRYSTALS || this == END_DRAGON || this == END_HOME;
+		return this == END_OPEN_CRYSTALS || this == END_CAGED_CRYSTALS || this == END_ALL_CRYSTALS
+				|| this == END_DRAGON || this == END_HOME;
 	}
 
 	boolean endCampRung() {
@@ -299,6 +308,10 @@ enum ExpeditionBenchmarkStart {
 
 	boolean ironFieldRung() {
 		return this == RETURN_IRON || this == FILL_BUCKET;
+	}
+
+	boolean retainsRecipePrerequisites(ServerPlayer owner) {
+		return this != STONE_PICKAXE || owner.getInventory().countItem(Items.FURNACE) > 0;
 	}
 
 	int crafted(ServerPlayer owner) {

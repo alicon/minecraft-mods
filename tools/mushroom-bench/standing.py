@@ -2,6 +2,7 @@
 """Refill the reserved native Java slots from a continuous benchmark roster."""
 
 import argparse
+from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -9,7 +10,7 @@ from datetime import datetime, timezone
 import fcntl
 from itertools import zip_longest
 import json
-from math import lcm
+from math import ceil, lcm
 from pathlib import Path
 from random import Random
 import re
@@ -26,7 +27,7 @@ from bench import DEFAULT_QA_HOME, DEFINITIONS, git
 from creative_rotation import CreativeRotation, NATIVE_PROOF
 from display_profile import display_runtime
 from gate_runtime import prepare_linux_revisions
-from fixtures import K, cases, now, read_json, sha256, write_json
+from fixtures import K, cases, now, practice_cases, read_json, sha256, write_json
 from history import mac_report
 from information_value import fingerprint, heartbeat_ready, history, reserve, samples
 from java_information import (chat_debug_value, choose_trial, hud_debug_value, java_inputs, needs_rig_review,
@@ -34,7 +35,8 @@ from java_information import (chat_debug_value, choose_trial, hud_debug_value, j
 from java_priority import JavaEvidence
 from thermostat import heat_requests_variety
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
-from ladders import MAINTENANCE_INTERVAL, from_scratch_ready, load_roster, rung_progress, rung_weights
+from ladders import (MAINTENANCE_INTERVAL, from_scratch_ready, load_practice_catalog, load_roster, rung_priorities,
+                     rung_progress, rung_weights)
 from linux_worker import launch_linux_trial, recover_linux_trial
 from mac_retention import discard_mac_fixture_copy
 from postmortem_metrics import record_trial
@@ -42,7 +44,7 @@ from regression_guards import END_ENTRY, GUARDS, regression_guards
 from results import record_chat_condition, record_hud_condition, summarize
 from windows_worker import collect_windows_trial, launch_windows_trial
 from world_variety import fresh_seed, recent_worlds, record_world, seed_case
-from worker import REPO, admit_workers, collect_mac_trial, launch_trial, snapshot, unpack
+from worker import REPO, admit_workers, benchmark_slots, collect_mac_trial, launch_trial, snapshot, unpack
 from bench_mix import request_work
 
 
@@ -160,19 +162,42 @@ class Backlog:
         self.guard_digest = sha256(GUARDS) if reduce_guards else None
         self.pins = read_json(self.pool / 'pool-config.json').get('fleet_campaign_rollout', {})
         self.ladders = {}
+        self.practice_hosts = set()
+        self.ladder_priorities = {}
         for host in HOSTS:
             if plan.get('ladder_version') is not None and plan.get(host):
-                ladder = load_roster(qa, host, plan['ladder_version'], self.definitions)
+                if plan.get('practice_pools'):
+                    ladder = load_practice_catalog(qa, host, plan['ladder_version'], self.definitions)
+                    if len(plan[host]) != 1 or plan[host][0]['segments'] != ['all']:
+                        raise ValueError('Public practice needs one exact lane pin and every prepared rung')
+                    self.practice_hosts.add(host)
+                else:
+                    ladder = load_roster(qa, host, plan['ladder_version'], self.definitions)
                 if any(definition['start']['origin'] != 'assisted' for definition in ladder.definitions.values()):
                     raise ValueError('Standing ladder practice needs prepared starts throughout')
                 self.ladders[host] = ladder
+                self.ladder_priorities[host] = rung_priorities(ladder.definitions)
         for ladder in self.ladders.values():
             self.definitions.update(ladder.definitions)
-        self.rosters = {host: roster(plan.get(host, []), self.definitions, self.bench / 'fixtures',
-                                     host=host, reduce_regression_guards=reduce_guards, ladder=self.ladders.get(host))
-                        for host in HOSTS}
-        if not self.information_value and any(trial.heartbeat_only for trials in self.rosters.values() for trial in trials):
-            raise ValueError('Heartbeat-only groups require information-value scheduling')
+        self.rosters = {}
+        for host in HOSTS:
+            groups = plan.get(host, [])
+            ladder = self.ladders.get(host)
+            if host in self.practice_hosts:
+                group, = groups
+                rate = group['tick_rate']
+                if type(rate) is not int or not 1 <= rate <= 1000:
+                    raise ValueError('Expected a valid tick rate for prepared practice')
+                self.rosters[host] = [Trial(group['label'], group['revision'], rate, name, (None, None, None))
+                                      for name in ladder.definitions]
+            else:
+                self.rosters[host] = roster(groups, self.definitions, self.bench / 'fixtures',
+                                            host=host, reduce_regression_guards=reduce_guards, ladder=ladder)
+        if not self.information_value:
+            if self.practice_hosts:
+                raise ValueError('Public practice needs information-value scheduling')
+            if any(trial.heartbeat_only for trials in self.rosters.values() for trial in trials):
+                raise ValueError('Heartbeat-only groups require information-value scheduling')
         self.creative = CreativeRotation(qa, plan['mac_creative']) if 'mac_creative' in plan else None
         if self.creative and not self.rosters['mac']:
             raise ValueError('Creative scout dispatch needs a Mac standing roster')
@@ -329,7 +354,8 @@ class Backlog:
 
     def information_trial(self, host, state, trials, selected, run_id, inputs_cache):
         if host in getattr(self, 'ladders', {}):
-            return self.rung_trial(host, state, trials, run_id, inputs_cache)
+            return self.rung_trial(host, state, trials, run_id, inputs_cache,
+                                   benchmark_slots(read_json(self.pool / 'pool-config.json'), host))
 
         def candidate_entries():
             if selected:
@@ -388,14 +414,30 @@ class Backlog:
         entry.update(input_fingerprint=fingerprint(inputs), qa_intent=intent, information_weight=weight.weight)
         return trial, entry
 
-    def rung_trial(self, host, state, trials, run_id, inputs_cache):
+    def recover_rung_start(self, host, template, entry):
+        fixture_id = entry.get('prepared_start')
+        if fixture_id is None:
+            return template
+        pool = self.ladders[host].root / 'practice'
+        for case in practice_cases(pool, self.ladders[host].definitions[template.name]):
+            if case[0] == fixture_id:
+                return replace(template, case=case)
+        raise ValueError(f'Missing archived practice start for {template.name}: {fixture_id}')
+
+    def rung_trial(self, host, state, trials, run_id, inputs_cache, seat_count):
         from java_information import JAVA_LANES
 
         ladder = self.ladders[host]
         purpose = f'prepared-ladder/v{ladder.version}'
         at = time.time()
         active = {entry.get('input_fingerprint') for entry in state['live'].values()}
+        rotating = host in getattr(self, 'practice_hosts', set())
         positions = range(state['next'], state['next'] + len(trials))
+        live = [(trials[entry['index'] % len(trials)], entry) for entry in state['live'].values()
+                if not entry.get('natural_route')]
+        live_rungs = Counter(trial.name for trial, _ in live)
+        live_seeds = {(trial.name, entry.get('practice_seed', trial.case[1])) for trial, entry in live}
+        cap = max(1, ceil(seat_count / 3))
         with samples(self.qa, write=True) as db:
             counts = {trial.name: [] for trial in trials}
             rows = db.execute(
@@ -407,19 +449,36 @@ class Backlog:
                 if finished is None:
                     active.add(key)
             progress = {name: rung_progress(outcomes) for name, outcomes in counts.items()}
-            intent, weights = rung_weights(progress, len(rows))
-            eligible = {}
+            intent, weights = rung_weights(progress, len(rows), self.ladder_priorities[host])
+            eligible = defaultdict(list)
+            pools = {}
             for index in positions:
-                trial = trials[index % len(trials)]
-                if trial.name not in weights or trial.name in eligible:
+                template = trials[index % len(trials)]
+                if rotating:
+                    starts = list(practice_cases(ladder.root / 'practice', ladder.definitions[template.name]))
+                    pools[template.name] = len(starts)
+                else:
+                    starts = [template.case]
+                if template.name not in weights or live_rungs[template.name] >= cap:
                     continue
-                if trial not in inputs_cache:
-                    inputs_cache[trial] = java_inputs(trial, self.definition(trial, host), host, self.bridge_digest)
-                inputs = inputs_cache[trial]
-                key = fingerprint(inputs)
-                if key not in active and not needs_rig_review(db, key):
-                    eligible[trial.name] = (trial, index, inputs, key)
-            public = {name: {**score, 'label': ladder.definitions[name]['label']} for name, score in progress.items()}
+                for case in starts:
+                    trial = replace(template, case=case) if rotating else template
+                    if (trial.name, trial.case[1]) in live_seeds:
+                        continue
+                    if trial not in inputs_cache:
+                        inputs_cache[trial] = java_inputs(trial, self.definition(trial, host), host, self.bridge_digest)
+                    inputs = inputs_cache[trial]
+                    key = fingerprint(inputs)
+                    if key not in active and not needs_rig_review(db, key):
+                        eligible[trial.name].append((trial, index, inputs, key))
+            public = {}
+            for name, score in progress.items():
+                definition = ladder.definitions[name]
+                public[name] = {**score, 'label': definition['label']}
+                if rotating:
+                    public[name]['start_count'] = pools[name]
+                if edge := definition.get('transition'):
+                    public[name].update(transition=edge, milestone_pass=definition.get('milestone_pass', False))
             write_json(self.bench / 'ladders' / f'progress-{host}.json',
                        {'version': ladder.version, 'host': host, 'rungs': public, 'updated_at': now()})
             last_natural = state.get('natural_at_rung')
@@ -439,14 +498,18 @@ class Backlog:
             if not eligible:
                 return None
             names = list(eligible)
-            selected = Random(run_id).choices(names, weights=[weights[name] for name in names], k=1)[0]
-            trial, index, inputs, key = eligible[selected]
+            rng = Random(run_id)
+            selected = rng.choices(names, weights=[weights[name] for name in names], k=1)[0]
+            trial, index, inputs, key = rng.choice(eligible[selected])
             if not reserve(db, run_id, inputs, intent, at, purpose=purpose,
                            world=world_identity(trial.name, trial.case, self.definition(trial),
                                                 home=self.qa, revision=trial.revision, tick_rate=trial.rate)):
                 return None
-        return trial, {'index': index, 'input_fingerprint': key, 'qa_intent': intent,
-                       'information_weight': weights[selected]}
+        entry = {'index': index, 'input_fingerprint': key, 'qa_intent': intent,
+                 'information_weight': weights[selected]}
+        if rotating:
+            entry.update(prepared_start=trial.case[0], practice_seed=trial.case[1])
+        return trial, entry
 
     @staticmethod
     def natural_trial(trials, seed):
@@ -472,6 +535,8 @@ class Backlog:
         state_path = self.state_dir / f'{host}-trials.json'
         identity = {'bridge_sha256': self.bridge_digest, 'suite_sha256': self.suite_digest,
                     'archives': {revision: digest for revision, (_, digest) in self.archives.items()}}
+        if host in getattr(self, 'practice_hosts', set()):
+            identity['practice_catalog'] = self.ladders[host].definitions_digest
         creative = self.creative if host == 'mac' else None
         if creative:
             identity['creative_catalog_sha256'] = sha256(SCENARIO_CATALOG)
@@ -501,7 +566,7 @@ class Backlog:
                 elif scenario:
                     trial = self.creative_trial(scenario, seed, entry.get('kit_cycle'))
                 else:
-                    trial = trials[entry['index'] % len(trials)]
+                    trial = self.recover_rung_start(host, trials[entry['index'] % len(trials)], entry)
                 if seed is not None and not scenario and not entry.get('natural_route'):
                     trial = replace(trial, label='world-exploration', case=seed_case(seed), heartbeat_only=False, exploration=True)
                 receipt = self.receipt_path(trial, run_id)

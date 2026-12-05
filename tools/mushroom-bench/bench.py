@@ -26,7 +26,7 @@ from uuid import UUID
 from bench_mix import mix, request_work
 from display_profile import checkout_blobs, display_runtime, runtime_groups as display_runtime_groups
 from fixture_adapters import assisted_comparison, prepared_comparison
-from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
+from fixtures import K, add_practice_fixtures, cases, freeze_segment, now, read_json, sha256, write_json
 from gate import (BARITONE_OVERLAY, FIRST_LOOK, METRICS, compare_gate, decisive_gate, gate_conditions, gate_table, post_gate_comment,
                   tick_rate_mismatches, trial_roster)
 from gate_runtime import prepare_linux_revisions
@@ -1482,7 +1482,9 @@ def parse_args():
     freeze.add_argument('--provenance', type=Path)
     freeze.add_argument('--ladder-version', type=int, help='freeze a prepared archived rung in the specified roster version')
     freeze.add_argument('--host', choices=('mac', 'windows', 'linux'), default='mac')
-    freeze.add_argument('--sealed', action='store_true', help='freeze into the private prepared cohort')
+    visibility = freeze.add_mutually_exclusive_group()
+    visibility.add_argument('--sealed', action='store_true', help='freeze into the private prepared cohort')
+    visibility.add_argument('--practice', action='store_true', help='add reopened starts for public practice')
     roster = cmds.add_parser('publish-prepared-roster', help='publish a completed immutable prepared route')
     roster.add_argument('--host', choices=('mac', 'windows', 'linux'), required=True)
     roster.add_argument('--ladder-version', type=int, required=True)
@@ -1553,13 +1555,18 @@ def main():
         else:
             provenance = read_json(args.provenance) if args.provenance else None
             if args.ladder_version is None:
-                if args.sealed:
-                    raise ValueError('--sealed requires a prepared ladder version')
+                if args.sealed or args.practice:
+                    raise ValueError('--sealed and --practice require a prepared ladder version')
                 print(freeze_segment(bench / 'fixtures', definitions[args.segment], args.manifests, provenance))
             else:
                 version, rungs = rung_specs(definitions, args.ladder_version)
                 if version < 3 or version != args.ladder_version:
                     raise ValueError('Expected the archived prepared rung suite')
+                if args.practice:
+                    root = bench / 'ladders' / args.host / f'v{version}' / 'practice'
+                    for path in add_practice_fixtures(qa_home, root, rungs[args.segment], args.manifests):
+                        print(path)
+                    return 0
                 if args.sealed:
                     private_root = bench / 'held-out' / args.host / f'prepared-v{version}'
                     private_root.mkdir(mode=0o700, parents=True, exist_ok=True)

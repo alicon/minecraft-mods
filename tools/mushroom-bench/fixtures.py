@@ -1,9 +1,12 @@
 """Freeze closed Java saves and prepare independent restores."""
 
+from functools import lru_cache
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
+from runpy import run_path
 import shutil
 import stat
 import tarfile
@@ -120,6 +123,12 @@ def protect_fixture(path):
         entry.chmod(0o555 if entry.is_dir() else 0o444)
 
 
+@lru_cache(maxsize=1)
+def multiverse_route():
+    quests = Path(__file__).parents[1] / 'mushroom-multiverse' / 'quests.py'
+    return run_path(str(quests))
+
+
 def verify_prepared_manifest(path, segment, seed):
     manifest = read_json(path)
     campaign = manifest.get('campaign') or {}
@@ -128,11 +137,73 @@ def verify_prepared_manifest(path, segment, seed):
         raise ValueError(f'{segment["id"]} requires a closed assisted save for its exact stage and seed')
     if segment.get('benchmark_start') is not None and manifest.get('benchmark_start') != segment['benchmark_start']:
         raise ValueError(f'{segment["id"]} requires its own prepared starting state')
+    if segment.get('milestone_pass') is True:
+        phase = multiverse_route()['checkpoint_milestone'](campaign)
+        if phase != segment['transition'][0]:
+            raise ValueError(f'{segment["id"]} requires the campaign checkpoint at its starting milestone')
     if not segment.get('before_bed'):
         slots = (manifest.get('inventory') or {}).get('slots') or []
         if not any(isinstance(slot, dict) and str(slot.get('id', '')).endswith('_bed') for slot in slots):
             raise ValueError(f'{segment["id"]} requires a bed in its prepared inventory')
     return manifest
+
+
+PRACTICE_START = re.compile(r'seed-(-?[0-9]+)-[a-f0-9]{16}\Z')
+
+
+def practice_cases(root, segment):
+    directory = root / segment['id']
+    if directory.is_symlink():
+        raise ValueError('Practice pools must use local public fixture directories')
+    for archive in sorted(directory.glob('seed-*')):
+        match = PRACTICE_START.fullmatch(archive.name)
+        if not match or archive.is_symlink() or not archive.is_dir():
+            continue
+        seed = int(match[1])
+        fixture = read_json(archive / 'fixture.json')
+        if (fixture['seed'] != seed or fixture['origin'] != 'assisted'
+                or sha256(archive / 'restore.json') != fixture['restore_sha256']):
+            raise ValueError(f'Practice fixture identity disagrees with its archive: {archive.name}')
+        yield archive.name, seed, archive
+
+
+def add_practice_fixtures(home, root, segment, sources):
+    private = home / 'bench/held-out'
+    installed = []
+    for source in sources:
+        if source.resolve().is_relative_to(private.resolve()):
+            raise ValueError('A sealed fixture cannot be added to public practice')
+        data = read_json(source)
+        seed = int(data['seed'])
+        verify_prepared_manifest(source, segment, seed)
+        world = source.parent / 'world'
+        reopened = source.with_name('restored-checkpoint.json')
+        if (world.is_symlink() or (world / 'session.lock').exists() or not reopened.is_file()
+                or read_json(reopened).get('campaign') != data['campaign']):
+            raise ValueError('Public practice requires a closed save verified by a native reopen')
+        reserved = any(isinstance(row, dict) and row.get('seed') == seed
+                       for path in private.glob('*/prepared-v*/roster.json')
+                       for rows in read_json(path).get('segments', {}).values() for row in rows)
+        if reserved or any(private.glob(f'**/seed-{seed}/restore.json')):
+            raise ValueError('The practice start is reserved for the sealed cohort')
+        pool = root / segment['id']
+        pool.mkdir(parents=True, exist_ok=True)
+        if pool.is_symlink() or not pool.resolve().is_relative_to(root.resolve()):
+            raise ValueError('Practice pools must use local public fixture directories')
+        with tempfile.TemporaryDirectory(dir=pool, prefix='.practice-') as temporary:
+            pending = Path(temporary) / 'fixture'
+            copy_fixture(source, pending, data, 'assisted', {'practice': data.get('practice', {})})
+            record = read_json(pending / 'fixture.json')
+            tag = hashlib.sha256((record['restore_sha256'] + record['sha256_of_tar']).encode()).hexdigest()[:16]
+            target = pool / f'seed-{seed}-{tag}'
+            if not target.exists():
+                try:
+                    pending.rename(target)
+                except FileExistsError:
+                    pass
+                protect_fixture(target)
+            installed.append(target)
+    return installed
 
 
 def freeze_segment(root, segment, sources, provenance=None):

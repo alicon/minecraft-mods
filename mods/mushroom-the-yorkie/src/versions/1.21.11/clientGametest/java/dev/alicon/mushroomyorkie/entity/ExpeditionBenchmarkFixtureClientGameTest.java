@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -115,8 +116,14 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 						|| !start.beforeAdoption() && (dog == null || !dog.isAlive() || !dog.belongsTo(owner))) {
 					throw new AssertionError("Expected the assisted owner and original dog at the starting site");
 				}
+				JsonObject practice = null;
+				if ("1".equals(System.getenv("MUSHROOM_BENCH_FIXTURE_PRACTICE"))) {
+					practice = varyPracticeStart(owner, seed, start);
+				}
 				start.verify(owner, dog);
-				return manifest(seed, start, owner, dog, fixture);
+				var result = manifest(seed, start, owner, dog, fixture);
+				if (practice != null) result.add("practice", practice);
+				return result;
 			});
 		}
 		var pending = Files.createTempDirectory(Files.createDirectories(folder), ".fixture-");
@@ -369,7 +376,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		if (start.portalBankRung()) {
 			for (int i = 0; i < 3; i++) inventory.add(new ItemStack(Items.COBBLESTONE, 64));
 			inventory.add(new ItemStack(Items.WATER_BUCKET));
-			inventory.add(new ItemStack(Items.STONE_PICKAXE));
+			inventory.add(new ItemStack(start == ExpeditionBenchmarkStart.PORTAL_SITE ? Items.IRON_PICKAXE : Items.STONE_PICKAXE));
 			inventory.add(new ItemStack(Items.FLINT_AND_STEEL));
 			inventory.add(new ItemStack(Items.COOKED_BEEF, 4));
 			inventory.add(new ItemStack(Items.WHITE_BED));
@@ -386,6 +393,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 					: new ItemStack(Items.BUCKET));
 			inventory.add(new ItemStack(Items.WHITE_BED));
 			inventory.add(new ItemStack(Items.COOKED_BEEF, 4));
+			inventory.add(new ItemStack(start == ExpeditionBenchmarkStart.RETURN_IRON ? Items.STONE_PICKAXE : Items.IRON_PICKAXE));
 			return;
 		}
 		if (start.ironVeinRung()) {
@@ -394,14 +402,9 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			inventory.add(new ItemStack(Items.COOKED_BEEF, 4));
 			return;
 		}
-		if (start.portalRung()) {
-			if (start == ExpeditionBenchmarkStart.PORTAL_LIGHT) inventory.add(new ItemStack(Items.FLINT_AND_STEEL));
-			inventory.add(new ItemStack(Items.WHITE_BED));
-			inventory.add(new ItemStack(Items.COOKED_BEEF, 4));
-			return;
-		}
 		if (start.recipe != null) {
 			start.recipe.ingredients().forEach(stack -> inventory.add(stack.copy()));
+			if (start == ExpeditionBenchmarkStart.STONE_PICKAXE) inventory.add(new ItemStack(Items.FURNACE));
 			if (start != ExpeditionBenchmarkStart.BED) inventory.add(new ItemStack(Items.WHITE_BED));
 			inventory.add(new ItemStack(Items.COOKED_BEEF, 4));
 			return;
@@ -428,11 +431,14 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 				new ItemStack(Items.COOKED_BEEF, 24), new ItemStack(ModItems.FIELD_GUIDE), new ItemStack(ModItems.CAMP_MAT))) {
 			inventory.add(item);
 		}
-		if (start == ExpeditionBenchmarkStart.NETHER_RETURN || start.fortressRung()
+		if (start.portalRung() || start == ExpeditionBenchmarkStart.NETHER_RETURN || start.fortressRung()
 				|| "1".equals(System.getenv("MUSHROOM_BENCH_FIXTURE_PACK_BED"))) {
 			inventory.add(new ItemStack(Items.WHITE_BED));
 		}
-		if (start == ExpeditionBenchmarkStart.NETHER_RETURN) inventory.add(new ItemStack(Items.BLAZE_ROD));
+		if (start == ExpeditionBenchmarkStart.PORTAL_LIGHT) inventory.add(new ItemStack(Items.FLINT_AND_STEEL));
+		if (start == ExpeditionBenchmarkStart.NETHER_RETURN) {
+			inventory.add(new ItemStack(Items.BLAZE_ROD, ExpeditionSurvivalVictory.STRONGHOLD_EYES / 2));
+		}
 		if (start == ExpeditionBenchmarkStart.POST_BLAZE) {
 			inventory.add(new ItemStack(Items.BLAZE_POWDER, ExpeditionSurvivalVictory.STRONGHOLD_EYES));
 			inventory.add(new ItemStack(Items.ENDER_PEARL, 16));
@@ -460,6 +466,29 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		return (seed & 1) == 0 ? Direction.EAST : Direction.WEST;
 	}
 
+	private static JsonObject varyPracticeStart(ServerPlayer owner, long seed,
+			ExpeditionBenchmarkStart start) {
+		var random = new Random(seed ^ start.id.hashCode());
+		var level = owner.level();
+		var profile = new JsonObject();
+		profile.addProperty("kind", "generated");
+		profile.addProperty("biome", level.getBiome(owner.blockPosition()).unwrapKey()
+				.map(key -> key.identifier().toString()).orElse("unknown"));
+		if (level.dimension() == Level.OVERWORLD) {
+			long dayTime = start == ExpeditionBenchmarkStart.ADOPT ? 13_000 + random.nextInt(600)
+					: 24_000 + random.nextInt(12_001);
+			level.setDayTime(dayTime);
+			int weather = random.nextInt(4);
+			level.setWeatherParameters(weather < 2 ? 6_000 : 0, weather < 2 ? 0 : 6_000, weather >= 2, weather == 3);
+			profile.addProperty("time_of_day", dayTime % 24_000);
+			profile.addProperty("weather", weather < 2 ? "clear" : weather == 2 ? "rain" : "thunderstorm");
+		}
+		int spareFood = random.nextInt(4);
+		if (spareFood > 0) owner.getInventory().add(new ItemStack(Items.BAKED_POTATO, spareFood));
+		profile.addProperty("spare_food", spareFood);
+		return profile;
+	}
+
 	private static JsonObject manifest(long seed, ExpeditionBenchmarkStart start, ServerPlayer owner,
 			MushroomYorkieEntity dog, Fixture fixture) {
 		var camp = new JsonObject();
@@ -478,9 +507,13 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			endCamp.add("mat", coordinates(dog.blockPosition().east()));
 			campaign.add("endCamp", endCamp);
 		}
-		if (start == ExpeditionBenchmarkStart.IRON_SMELT) {
+		if (start == ExpeditionBenchmarkStart.IRON_SMELT || start == ExpeditionBenchmarkStart.IRON_PICKAXE) {
 			campaign.addProperty("firstIronHome", true);
 		}
+		if (start == ExpeditionBenchmarkStart.FILL_BUCKET || start == ExpeditionBenchmarkStart.PORTAL_SITE) {
+			campaign.addProperty("earnedIronPickaxe", true);
+		}
+		if (start == ExpeditionBenchmarkStart.PORTAL_SITE) campaign.addProperty("hasWaterBucket", true);
 		var manifest = new JsonObject();
 		manifest.addProperty("seed", Long.toString(seed));
 		manifest.addProperty("origin", "assisted");

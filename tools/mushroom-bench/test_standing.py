@@ -25,19 +25,41 @@ class StandingBacklogTests(unittest.TestCase):
             backlog.bridge_digest = 'bridge'
             backlog.definitions = {name: {'stage': 'prepared-smelt', 'start': {'origin': 'assisted'}}}
             backlog.ladders = {'linux': SimpleNamespace(version=3, definitions={name: {'label': 'Smelt iron'}})}
+            backlog.ladder_priorities = {'linux': {}}
             trials = [Trial('rung', 'a' * 40, 20, name, (f'seed-{seed}', seed, None)) for seed in (1, 2)]
             state = {'next': 0, 'live': {}}
             with (patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')),
                   patch('standing.from_scratch_ready', side_effect=[False, True]),
                   patch('standing.fresh_seed', return_value=55)):
-                practice, practice_entry = backlog.rung_trial('linux', state, trials, 'practice', {})
+                practice, practice_entry = backlog.rung_trial('linux', state, trials, 'practice', {}, 3)
                 self.assertEqual(practice.name, name)
                 self.assertNotIn('natural_route', practice_entry)
-                full, entry = backlog.rung_trial('linux', state, trials, 'natural', {})
+                full, entry = backlog.rung_trial('linux', state, trials, 'natural', {}, 3)
                 self.assertEqual((full.name, full.case), (NATURAL_ROUTE, ('seed-55', 55, None)))
                 state['live']['natural'] = entry
-                spare, _ = backlog.rung_trial('linux', state, trials, 'spare', {})
+                spare, _ = backlog.rung_trial('linux', state, trials, 'spare', {}, 3)
                 self.assertEqual(spare.name, name)
+
+    def test_prepared_rung_caps_live_seats_and_uses_distinct_seeds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            backlog = Backlog.__new__(Backlog)
+            backlog.qa = backlog.bench = root
+            backlog.bridge_digest = 'bridge'
+            names = ('iron', 'portal')
+            backlog.definitions = {name: {'stage': name, 'start': {'origin': 'assisted'}} for name in names}
+            backlog.ladders = {'linux': SimpleNamespace(version=2, definitions={name: {'label': name} for name in names})}
+            backlog.ladder_priorities = {'linux': {'iron': 1_000, 'portal': 1}}
+            trials = [Trial('rung', 'a' * 40, 20, name, (f'seed-{seed}', seed, None))
+                      for name in names for seed in (1, 2, 3)]
+            state = {'next': 0, 'live': {'first': {'index': 0}}}
+            with patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')):
+                trial, entry = backlog.rung_trial('linux', state, trials, 'second', {}, 6)
+                self.assertEqual(trial.name, 'iron')
+                self.assertNotEqual(trial.case[1], 1)
+                state['live']['second'] = entry
+                trial, _ = backlog.rung_trial('linux', state, trials, 'third', {}, 6)
+                self.assertEqual(trial.name, 'portal')
 
     def test_linux_receipt_and_fingerprint_match_native_chat_condition(self):
         with tempfile.TemporaryDirectory() as directory:

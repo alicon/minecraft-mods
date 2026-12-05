@@ -97,8 +97,12 @@ trial by passing its attempt JSON to `--resume`.
 
 ### Prepared promotion route
 
-The prepared route follows the milestones in Multiverse's `quests.py`.
-Rungs split a milestone transition into independently witnessed skills.
+The prepared route follows the 20 milestones in Multiverse's `quests.py`,
+from the first spawn through the return home. There are 19 scored transitions
+and home is the finish. Each transition has exactly one prepared rung whose
+native score witnesses the next milestone. Bundled transitions also have
+independently scored skill rungs. Those scores cannot stand in for the
+milestone pass. A prepared start can supply the earlier steps in its bundle.
 Freeze each rung from ten distinct, closed, natively reopened saves with
 `bench.py freeze --host HOST --ladder-version 3 RUNG RESTORE.json ...`.
 Add `--sealed` for the private cohort and use fresh seeds. After the bed
@@ -121,6 +125,8 @@ promotion requires a native verifier for every rung on both revisions, the
 complete public comparison, and a passing sealed comparison. Standing
 dispatch resumes natural full expeditions after every prepared rung has
 recorded a native pass. Until that point it dispatches prepared practice.
+Practice weights favor later milestones at equal results. Parked rungs keep
+their maintenance cadence.
 
 ## Profile resource-poor starts
 

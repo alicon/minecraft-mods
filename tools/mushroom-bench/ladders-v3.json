@@ -36,7 +36,8 @@
       "stage": "prepared-adoption",
       "benchmark_start": "adopt-mushroom",
       "max_ticks": 4400,
-      "native_marker": "Expedition native prepared adoption passed: Mushroom adopted and fed"
+      "native_marker": "Expedition native prepared adoption passed: Mushroom adopted and fed",
+      "milestone_pass": true
     },
     {
       "id": "gather-wood",
@@ -108,7 +109,8 @@
       "stage": "prepared-craft",
       "benchmark_start": "craft-stone-pickaxe",
       "max_ticks": 1600,
-      "native_marker": "Expedition native prepared crafting passed: craft-stone-pickaxe"
+      "native_marker": "Expedition native prepared crafting passed: craft-stone-pickaxe",
+      "milestone_pass": true
     },
     {
       "id": "craft-stone-axe",
@@ -135,8 +137,8 @@
       "label": "Smelt three raw iron at camp",
       "stage": "prepared-smelt",
       "transition": [
-        "iron",
-        "iron-home"
+        "iron-home",
+        "iron-pickaxe"
       ],
       "start": {
         "kind": "archive",
@@ -162,7 +164,8 @@
       },
       "benchmark_start": "craft-iron-pickaxe",
       "max_ticks": 1600,
-      "native_marker": "Expedition native prepared crafting passed: craft-iron-pickaxe"
+      "native_marker": "Expedition native prepared crafting passed: craft-iron-pickaxe",
+      "milestone_pass": true
     },
     {
       "id": "craft-bucket",
@@ -252,7 +255,8 @@
       "stage": "prepared-iron-field",
       "benchmark_start": "return-iron-to-camp",
       "max_ticks": 2400,
-      "native_marker": "Expedition native prepared iron field passed: return-iron-to-camp"
+      "native_marker": "Expedition native prepared iron field passed: return-iron-to-camp",
+      "milestone_pass": true
     },
     {
       "id": "fill-water-bucket",
@@ -270,7 +274,8 @@
       "stage": "prepared-iron-field",
       "benchmark_start": "fill-water-bucket",
       "max_ticks": 2400,
-      "native_marker": "Expedition native prepared iron field passed: fill-water-bucket"
+      "native_marker": "Expedition native prepared iron field passed: fill-water-bucket",
+      "milestone_pass": true
     },
     {
       "id": "light-nether-portal",
@@ -288,7 +293,8 @@
       },
       "benchmark_start": "light-nether-portal",
       "max_ticks": 2000,
-      "native_marker": "Expedition native prepared Nether portal passed: light-nether-portal"
+      "native_marker": "Expedition native prepared Nether portal passed: light-nether-portal",
+      "milestone_pass": true
     },
     {
       "id": "cross-nether-portal",
@@ -324,7 +330,8 @@
       "stage": "prepared-portal-bank",
       "benchmark_start": "find-dry-portal-site",
       "max_ticks": 1800,
-      "native_marker": "Expedition native prepared lava bank passed: find-dry-portal-site"
+      "native_marker": "Expedition native prepared lava bank passed: find-dry-portal-site",
+      "milestone_pass": true
     },
     {
       "id": "gather-portal-obsidian",
@@ -414,13 +421,14 @@
       "stage": "prepared-nether-portal",
       "benchmark_start": "return-with-blaze-rod",
       "max_ticks": 2200,
-      "native_marker": "Expedition native prepared Nether portal passed: return-with-blaze-rod"
+      "native_marker": "Expedition native prepared Nether portal passed: return-with-blaze-rod",
+      "milestone_pass": true
     },
     {
       "id": "craft-blaze-powder",
       "parent": "S5-eyes",
       "level": 1,
-      "label": "Craft blaze powder from a rod",
+      "label": "Craft twenty blaze powder",
       "stage": "prepared-craft",
       "transition": [
         "nether-returned",
@@ -432,13 +440,14 @@
       },
       "benchmark_start": "craft-blaze-powder",
       "max_ticks": 1600,
-      "native_marker": "Expedition native prepared crafting passed: craft-blaze-powder"
+      "native_marker": "Expedition native prepared crafting passed: craft-blaze-powder",
+      "milestone_pass": true
     },
     {
       "id": "craft-ender-eyes",
       "parent": "S5-eyes",
       "level": 2,
-      "label": "Craft two Eyes of Ender",
+      "label": "Craft twenty Eyes of Ender",
       "stage": "prepared-craft",
       "transition": [
         "gather-eyes",
@@ -450,7 +459,8 @@
       },
       "benchmark_start": "craft-ender-eyes",
       "max_ticks": 1600,
-      "native_marker": "Expedition native prepared crafting passed: craft-ender-eyes"
+      "native_marker": "Expedition native prepared crafting passed: craft-ender-eyes",
+      "milestone_pass": true
     },
     {
       "id": "prepare-end-kit",
@@ -468,7 +478,8 @@
       "stage": "prepared-end-kit",
       "benchmark_start": "prepare-end-kit",
       "max_ticks": 3000,
-      "native_marker": "Expedition native prepared End kit passed:"
+      "native_marker": "Expedition native prepared End kit passed:",
+      "milestone_pass": true
     },
     {
       "id": "locate-stronghold",
@@ -486,7 +497,8 @@
       "stage": "prepared-stronghold",
       "benchmark_start": "locate-stronghold",
       "max_ticks": 17000,
-      "native_marker": "Expedition native prepared stronghold passed: locate-stronghold"
+      "native_marker": "Expedition native prepared stronghold passed: locate-stronghold",
+      "milestone_pass": true
     },
     {
       "id": "reach-portal-room",
@@ -504,7 +516,8 @@
       "stage": "prepared-stronghold",
       "benchmark_start": "reach-portal-room",
       "max_ticks": 17000,
-      "native_marker": "Expedition native prepared stronghold passed: reach-portal-room"
+      "native_marker": "Expedition native prepared stronghold passed: reach-portal-room",
+      "milestone_pass": true
     },
     {
       "id": "activate-end-portal",
@@ -540,7 +553,8 @@
       "stage": "prepared-end-portal",
       "benchmark_start": "enter-end-together",
       "max_ticks": 2800,
-      "native_marker": "Expedition native prepared End portal passed: enter-end-together"
+      "native_marker": "Expedition native prepared End portal passed: enter-end-together",
+      "milestone_pass": true
     },
     {
       "id": "shelter-mushroom-in-end",
@@ -558,7 +572,8 @@
       "stage": "prepared-end-camp",
       "benchmark_start": "shelter-mushroom-in-end",
       "max_ticks": 7500,
-      "native_marker": "Expedition native prepared End camp passed: shelter-mushroom-in-end"
+      "native_marker": "Expedition native prepared End camp passed: shelter-mushroom-in-end",
+      "milestone_pass": true
     },
     {
       "id": "reach-end-island-surface",
@@ -576,7 +591,8 @@
       "stage": "prepared-end-camp",
       "benchmark_start": "reach-end-island-surface",
       "max_ticks": 7500,
-      "native_marker": "Expedition native prepared End camp passed: reach-end-island-surface"
+      "native_marker": "Expedition native prepared End camp passed: reach-end-island-surface",
+      "milestone_pass": true
     },
     {
       "id": "clear-open-crystals",
@@ -615,6 +631,25 @@
       "native_marker": "Expedition native prepared End arena passed: clear-caged-crystals"
     },
     {
+      "id": "clear-end-crystals",
+      "parent": "S7-crystals",
+      "level": 3,
+      "label": "Clear all ten End crystals",
+      "transition": [
+        "end-crystals",
+        "end-dragon"
+      ],
+      "start": {
+        "kind": "archive",
+        "origin": "assisted"
+      },
+      "stage": "prepared-end-arena",
+      "benchmark_start": "clear-end-crystals",
+      "max_ticks": 13000,
+      "native_marker": "Expedition native prepared End arena passed: clear-end-crystals",
+      "milestone_pass": true
+    },
+    {
       "id": "defeat-ender-dragon",
       "parent": "S8-dragon",
       "level": 1,
@@ -630,7 +665,8 @@
       "stage": "prepared-end-arena",
       "benchmark_start": "defeat-ender-dragon",
       "max_ticks": 25000,
-      "native_marker": "Expedition native prepared End arena passed: defeat-ender-dragon"
+      "native_marker": "Expedition native prepared End arena passed: defeat-ender-dragon",
+      "milestone_pass": true
     },
     {
       "id": "return-home-with-mushroom",
@@ -648,7 +684,8 @@
       "stage": "prepared-end-arena",
       "benchmark_start": "return-home-with-mushroom",
       "max_ticks": 13000,
-      "native_marker": "Expedition native prepared End arena passed: return-home-with-mushroom"
+      "native_marker": "Expedition native prepared End arena passed: return-home-with-mushroom",
+      "milestone_pass": true
     }
   ]
 }
