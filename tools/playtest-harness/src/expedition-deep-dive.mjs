@@ -52,7 +52,7 @@ export async function runDeepDive(action, report, narrate, mark) {
       lastHud = goal;
       await narrate('Objective', goal);
     }
-    return player;
+    return { ...player, waterBreathing: sample?.water_breathing === true };
   }
 
   async function breathe() {
@@ -70,7 +70,7 @@ export async function runDeepDive(action, report, narrate, mark) {
       const player = await observe();
       const { dx, dy, dz } = towards(target, player);
       if (Math.hypot(dx, dz) <= 0.8 && (horizontalOnly || Math.abs(dy) <= 1.15)) return true;
-      if (player.inWater && player.air <= minimumAir && !await breathe() && player.air <= 45) return false;
+      if (player.inWater && !player.waterBreathing && player.air <= minimumAir && !await breathe() && player.air <= 45) return false;
       await swimPulse(action, target, player, horizontalOnly);
     }
     return false;
@@ -106,7 +106,7 @@ export async function runDeepDive(action, report, narrate, mark) {
       await reach([up[0], floor + 2, up[2]], { horizontalOnly: true, pulses: 14 });
     }
     const player = await observe();
-    if (player.inWater && player.air <= 100) await breathe();
+    if (player.inWater && !player.waterBreathing && player.air <= 100) await breathe();
     if (!await swimToDryGround(action, player, false, deck)) return false;
     const dry = await observe();
     return dry.onGround && !dry.inWater;
@@ -129,6 +129,7 @@ export async function runDeepDive(action, report, narrate, mark) {
     if (profile === 'wreck') {
       assert.ok(await tryProbe(door), 'The Java door did not place underwater');
       // Open the door so the diver can swim into the air cells.
+      await hold(action, 'minecraft:iron_pickaxe');
       await action('interact_block', { pos: door.target });
       for (let sample = 0; sample < 25 && (await observe()).air > 265; sample++) await setTimeout(300);
       await reach(door.target, { minimumAir: 50, pulses: 14 });
