@@ -24,13 +24,13 @@ def installed(revision):
 
 
 def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_source=None):
-    from bench import run
+    from bench import production_pin, run
     from gate_runtime import prepare_linux_revisions
 
     if not installed(revision):
         raise ValueError('The revision does not contain the curriculum runtime')
     if lane == 'linux':
-        prepare_linux_revisions(qa, bridge_source or revision, [revision])
+        prepare_linux_revisions(qa, bridge_source or production_pin(qa, lane), [revision])
     segments = {}
     roster = {}
     for name, profile in profiles.items():
