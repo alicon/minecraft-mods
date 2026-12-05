@@ -92,6 +92,12 @@ def start_workers(home, repo):
             subprocess.Popen([sys.executable, '-B', str(Path(__file__)), str(home), str(repo), str(row['issue'])],
                              cwd=repo, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
         started.append(row['issue'])
+    from datetime import datetime, timezone
+    from dojo_jobs import queue_practice
+
+    busy = {row['lane'] for row in rows if row['state'] in ('building', 'gating', 'passed')}
+    with writer(home / KNOWLEDGE_DATABASE) as db:
+        queue_practice(home, pins, busy, db, datetime.now(timezone.utc))
     return started
 
 
@@ -239,6 +245,9 @@ def worker(home, repo, issue):
                                "WHERE issue=? AND state='passed'", (now(), issue))
             if row['lane'] == 'linux':
                 prepare_linux(home, repo, row['base'], candidate)
+            from dojo_jobs import matched_drills
+
+            dojo_proof = matched_drills(home, row, candidate, directory)
             walking = []
             if row.get('profile_path'):
                 artifact = Path(row['profile_path'])
@@ -247,7 +256,7 @@ def worker(home, repo, issue):
                 walking = ['--candidate-baritone-jar', str(artifact)]
             args = [sys.executable, str(ROOT / 'tools/mushroom-bench/bench.py'), '--qa-home', str(home),
                     'gate', '--host', row['lane'], '--candidate', candidate, '--base', row['base'],
-                    '--slot-wait', '3600', '--issue', str(issue), *declared, *walking]
+                    '--slot-wait', '3600', '--issue', str(issue), *declared, *walking, *dojo_proof]
             env = {**os.environ, 'GH_TOKEN': github_client(home).token}
             subprocess.run(args, cwd=repo, check=False, stdin=subprocess.DEVNULL, env=env)
             state = current(home, issue)

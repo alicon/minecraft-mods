@@ -1,0 +1,385 @@
+{
+  "mastery": {
+    "minimum": 12,
+    "rate": 0.9
+  },
+  "belts": [
+    [
+      "white",
+      0
+    ],
+    [
+      "yellow",
+      50
+    ],
+    [
+      "orange",
+      60
+    ],
+    [
+      "green",
+      70
+    ],
+    [
+      "blue",
+      80
+    ],
+    [
+      "brown",
+      88
+    ],
+    [
+      "black",
+      95
+    ]
+  ],
+  "drills": {
+    "parkour": {
+      "title": "Parkour",
+      "group": "movement",
+      "max_level": 10,
+      "failure": [
+        "crab walk",
+        "crab-walk",
+        "ledge",
+        "gap",
+        "parkour"
+      ],
+      "arena": "parkour"
+    },
+    "walk": {
+      "title": "Turn while walking",
+      "group": "movement",
+      "max_level": 5,
+      "failure": [
+        "crab walk",
+        "crab-walk",
+        "facing",
+        "stuck",
+        "unreachable",
+        "path"
+      ],
+      "arena": "walk"
+    },
+    "climb": {
+      "title": "Climb, stairs and pillars",
+      "group": "movement",
+      "max_level": 5,
+      "failure": [
+        "ledge",
+        "climb",
+        "mountain",
+        "terrain traversal",
+        "stuck"
+      ],
+      "arena": "lesson"
+    },
+    "tunnel": {
+      "title": "Tunnel through a ridge",
+      "group": "movement",
+      "max_level": 5,
+      "failure": [
+        "tunnel",
+        "ridge",
+        "movement stall"
+      ],
+      "arena": "lesson"
+    },
+    "swim": {
+      "title": "Swim and surface",
+      "group": "movement",
+      "max_level": 5,
+      "failure": [
+        "drown",
+        "swim",
+        "shore",
+        "water traversal"
+      ],
+      "arena": "lesson"
+    },
+    "row": {
+      "title": "Row a boat",
+      "group": "movement",
+      "max_level": 5,
+      "failure": [
+        "boat",
+        "island",
+        "open water"
+      ],
+      "arena": "lesson"
+    },
+    "clutch": {
+      "title": "Water-bucket clutch",
+      "group": "movement",
+      "max_level": 5,
+      "failure": [
+        "cliff",
+        "fall damage",
+        "fell"
+      ],
+      "arena": "lesson"
+    },
+    "log": {
+      "title": "Collect a log",
+      "group": "gathering",
+      "max_level": 5,
+      "failure": [
+        "planks-log",
+        "log shortage",
+        "tree"
+      ],
+      "arena": "log"
+    },
+    "tree": {
+      "title": "Fell a whole tree",
+      "group": "gathering",
+      "max_level": 5,
+      "failure": [
+        "planks-log",
+        "fell tree",
+        "log shortage"
+      ],
+      "arena": "lesson"
+    },
+    "nearest-tree": {
+      "title": "Find the nearest tree",
+      "group": "gathering",
+      "max_level": 5,
+      "failure": [
+        "treeless",
+        "no tree",
+        "planks-log",
+        "scouting"
+      ],
+      "arena": "lesson"
+    },
+    "vein": {
+      "title": "Mine a vein",
+      "group": "gathering",
+      "max_level": 5,
+      "failure": [
+        "iron ore",
+        "quarry supply",
+        "vein"
+      ],
+      "arena": "lesson"
+    },
+    "strip-branch": {
+      "title": "Strip-mine a branch",
+      "group": "gathering",
+      "max_level": 5,
+      "failure": [
+        "strip-min",
+        "ore supply",
+        "mine route"
+      ],
+      "arena": "lesson"
+    },
+    "lava-dig": {
+      "title": "Dig beside lava",
+      "group": "gathering",
+      "max_level": 5,
+      "failure": [
+        "lava",
+        "burned",
+        "magma"
+      ],
+      "arena": "lesson"
+    },
+    "stone-tools": {
+      "title": "Logs to a stone pick",
+      "group": "crafting",
+      "max_level": 5,
+      "failure": [
+        "stone pick",
+        "tool chain",
+        "planks-log",
+        "craft"
+      ],
+      "arena": "lesson"
+    },
+    "torches": {
+      "title": "Craft torches",
+      "group": "crafting",
+      "max_level": 5,
+      "failure": [
+        "torch",
+        "dark",
+        "charcoal"
+      ],
+      "arena": "lesson"
+    },
+    "smelt": {
+      "title": "Smelt iron",
+      "group": "crafting",
+      "max_level": 5,
+      "failure": [
+        "smelt",
+        "furnace",
+        "raw iron"
+      ],
+      "arena": "lesson"
+    },
+    "zombie": {
+      "title": "Fight one zombie",
+      "group": "combat",
+      "max_level": 5,
+      "failure": [
+        "zombie",
+        "owner death",
+        "player died"
+      ],
+      "arena": "lesson"
+    },
+    "skeleton": {
+      "title": "Fight a ranged skeleton",
+      "group": "combat",
+      "max_level": 5,
+      "failure": [
+        "skeleton",
+        "arrow",
+        "ranged"
+      ],
+      "arena": "lesson"
+    },
+    "creeper": {
+      "title": "Back away from a creeper",
+      "group": "combat",
+      "max_level": 5,
+      "failure": [
+        "creeper",
+        "explosion",
+        "crystal-unsafe"
+      ],
+      "arena": "lesson"
+    },
+    "night-group": {
+      "title": "Fight a group at night",
+      "group": "combat",
+      "max_level": 5,
+      "failure": [
+        "owner death",
+        "player died",
+        "night mob"
+      ],
+      "arena": "lesson"
+    },
+    "shield": {
+      "title": "Block with a shield",
+      "group": "combat",
+      "max_level": 5,
+      "failure": [
+        "shield",
+        "skeleton",
+        "damage"
+      ],
+      "arena": "lesson"
+    },
+    "survive": {
+      "title": "Eat and retreat under pressure",
+      "group": "survival",
+      "max_level": 5,
+      "failure": [
+        "owner death",
+        "player died",
+        "low hp",
+        "starv"
+      ],
+      "arena": "survive"
+    },
+    "eat": {
+      "title": "Eat on time",
+      "group": "survival",
+      "max_level": 5,
+      "failure": [
+        "starv",
+        "hungry",
+        "hunger",
+        "advice dropped",
+        "advice-dropped"
+      ],
+      "arena": "lesson"
+    },
+    "light": {
+      "title": "Light a dark space",
+      "group": "survival",
+      "max_level": 5,
+      "failure": [
+        "dark",
+        "torch",
+        "mob spawn"
+      ],
+      "arena": "lesson"
+    },
+    "shelter": {
+      "title": "Build a night shelter",
+      "group": "survival",
+      "max_level": 5,
+      "failure": [
+        "night",
+        "shelter",
+        "exposure"
+      ],
+      "arena": "lesson"
+    },
+    "retreat": {
+      "title": "Retreat at low health",
+      "group": "survival",
+      "max_level": 5,
+      "failure": [
+        "owner death",
+        "player died",
+        "low hp",
+        "crystal-unsafe"
+      ],
+      "arena": "lesson"
+    },
+    "pet-terrain": {
+      "title": "Mushroom follows over terrain",
+      "group": "pet",
+      "max_level": 5,
+      "failure": [
+        "companion lost",
+        "dog lost",
+        "dog stuck",
+        "leash"
+      ],
+      "arena": "lesson"
+    },
+    "pet-water": {
+      "title": "Mushroom follows through water",
+      "group": "pet",
+      "max_level": 5,
+      "failure": [
+        "companion-drowning",
+        "mushroom drown",
+        "dog water",
+        "dog drown"
+      ],
+      "arena": "lesson"
+    },
+    "pet-fire": {
+      "title": "Mushroom avoids fire",
+      "group": "pet",
+      "max_level": 5,
+      "failure": [
+        "forest-fire",
+        "mushroom burned",
+        "dog fire"
+      ],
+      "arena": "lesson"
+    },
+    "regroup": {
+      "title": "Regroup with Mushroom",
+      "group": "pet",
+      "max_level": 5,
+      "failure": [
+        "regroup",
+        "pet missing",
+        "companion lost",
+        "dog lost"
+      ],
+      "arena": "lesson"
+    }
+  }
+}

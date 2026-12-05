@@ -5,13 +5,14 @@ set -eu
 REV=$1; DRILL=$2; TRIES=$3; shift 3
 case "$REV" in ''|*[!0-9a-f]*) exit 2 ;; esac
 [ "$(printf '%s' "$REV" | wc -c)" -eq 40 ] || exit 2
-case "$DRILL" in walk|log|survive|parkour) ;; *) exit 2 ;; esac
+case "$DRILL" in ''|*[!a-z-]*) exit 2 ;; esac
 case "$TRIES" in ''|*[!0-9]*) exit 2 ;; esac
 [ "$TRIES" -gt 0 ] || exit 2
 Q="${MUSHROOM_QA_HOME:-$HOME/.local/share/MushroomQA}"
 B=$Q/bench
 SRC=$B/runtime/$REV/source
 MANIFEST=$B/runtime/$REV/runtime.json
+python3 -c 'import json,sys; assert sys.argv[2] in json.load(open(sys.argv[1]))["drills"]'   "$SRC/tools/mushroom-dojo/curriculum.json" "$DRILL"
 mkdir -p "$Q/dojo-work"
 WORK=$(mktemp -d "$Q/dojo-work/$DRILL.XXXXXXXX")
 mkdir -p "$WORK/scripts" "$WORK/tools" "$WORK/run" "$Q/dojo/$DRILL"

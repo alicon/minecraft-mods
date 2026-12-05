@@ -244,6 +244,14 @@ def render(qa_home, facts):
         lines[2:2] = [f'**Gated promotions this week** {improvement["weekly_promotions"]}',
                       f'**Target temperature / measured exploration** {improvement["temperature"]:.0%} / '
                       f'{improvement["entropy"]:.0%}']
+        if curriculum := improvement.get('dojo_focus'):
+            belts = {row['drill']: row for row in improvement.get('dojo_belts', []) if row['platform'] == 'mac'}
+            skills = []
+            for item in curriculum[:4]:
+                grade = belts.get(item['drill'])
+                title = item['drill'].replace('-', ' ')
+                skills.append(f'{title} L{grade["level"]} {grade["belt"]}' if grade else f'{title} unmeasured')
+            lines.insert(4, '**Dojo focus** ' + ' · '.join(skills))
         if 'world_biomes_per_hour' in improvement:
             lines.insert(4, f'**World variety, last hour** {improvement["world_biomes_per_hour"]} biomes · '
                          f'{improvement["world_scenarios_per_hour"]} scenarios')
@@ -278,6 +286,8 @@ def render(qa_home, facts):
     if not facts['highlights']:
         lines.append('No live observer examples this week.')
     lines += ['', '**Decision needed** None.']
+    if len(lines) == 41 and improvement and improvement.get('dojo_focus'):
+        lines.remove('')
     if len(lines) > 40:
         raise ValueError('Memo exceeds the one-screen line budget')
     return '\n'.join(lines) + '\n'

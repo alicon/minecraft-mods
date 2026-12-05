@@ -96,7 +96,7 @@ def reconcile_gates(qa_home, db, record):
             record(db, path, receipt)
 
 
-def cycle(db, as_of, *, dry_run=False):
+def cycle(db, as_of, *, dry_run=False, qa_home=None):
     hour = int(as_of.timestamp() // 3600)
     latest = db.execute('SELECT hour, snapshot FROM improvement_cycle ORDER BY hour DESC LIMIT 1').fetchone()
     if latest and latest[0] == hour:
@@ -126,6 +126,24 @@ def cycle(db, as_of, *, dry_run=False):
                 'world_biomes_per_hour': hourly['biomes_sampled'], 'world_scenarios_per_hour': hourly['scenarios_sampled'],
                 'states': dict(Counter(row['state'] for row in bets)), 'in_flight': len(active),
                 'gates_completed': gates, 'promotions': promotions, 'empty_cycles': empty, 'stalled_since': stalled_since}
+    if qa_home is not None:
+        from dojo_jobs import board, recommend
+        from pool_supervisor import recorded_java_pin
+
+        pins = {}
+        try:
+            config = read_json(qa_home / 'dads-beast/pool-config.json')
+        except (OSError, ValueError):
+            config = {}
+        for lane in ('mac', 'linux'):
+            try:
+                pin = recorded_java_pin(qa_home, config, lane)
+                if pin:
+                    pins[lane] = pin
+            except (OSError, ValueError, TypeError):
+                continue
+        snapshot['dojo_belts'] = board(qa_home / 'dojo', pins)
+        snapshot['dojo_focus'] = recommend(db, as_of, ratings=snapshot['dojo_belts'], pins=tuple(pins.values()))
     if not dry_run:
         db.execute('INSERT INTO improvement_cycle VALUES (?, ?)', (hour, json.dumps(snapshot, sort_keys=True)))
     return snapshot
@@ -142,7 +160,8 @@ def review_triggers(snapshot):
     if snapshot['entropy'] < snapshot['temperature'] or snapshot['empty_cycles'] >= 2:
         triggers.append({'key': f'exploration-thermostat:{hour}', 'kind': 'exploration-thermostat',
                          'structural': True, 'temperature': snapshot['temperature'],
-                         'entropy': snapshot['entropy'], 'empty_cycles': snapshot['empty_cycles']})
+                         'entropy': snapshot['entropy'], 'empty_cycles': snapshot['empty_cycles'],
+                         **({'dojo_focus': snapshot['dojo_focus']} if snapshot.get('dojo_focus') else {})})
     return triggers
 
 

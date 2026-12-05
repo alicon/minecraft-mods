@@ -1,0 +1,41 @@
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import unittest
+
+from curriculum import DRILLS, board, recommend
+
+
+class CurriculumTest(unittest.TestCase):
+    def test_mastery_uses_distinct_current_production_courses(self):
+        with TemporaryDirectory() as path:
+            root = Path(path)
+            folder = root / 'eat'
+            folder.mkdir()
+            revision = 'a' * 40
+            native = [dict(drill='eat', platform='mac', origin='assisted', source_revision=revision,
+                           level=1, score=95, completed=n < 11, fingerprint=f'{n:016x}', arm='fixed',
+                           committed_profile=True)
+                      for n in range(12)]
+            file = folder / 'results.jsonl'
+            file.write_text(''.join(json.dumps(row) + '\n' for row in native[:11] * 3))
+            self.assertEqual(board(root, {'mac': revision})[0]['level'], 1)
+            file.write_text(''.join(json.dumps(row) + '\n' for row in native))
+            grade, = board(root, {'mac': revision})
+            self.assertEqual((grade['level'], grade['mastered']), (2, 1))
+            self.assertEqual(board(root, {'mac': 'b' * 40}), [])
+
+    def test_real_failures_route_to_lessons_by_pin(self):
+        db = sqlite3.connect(':memory:')
+        with db:
+            db.execute('CREATE TABLE run (id, revision, source, outcome, category, finished_at, segment)')
+            for n, (pin, category) in enumerate([('base', 'companion-drowning'), ('old', 'crab-walk')]):
+                db.execute('INSERT INTO run VALUES (?, ?, ?, ?, ?, ?, ?)',
+                           (n, pin, 'bench', 'fail-mushroom', category, '2026-12-05T08:00:00+00:00', 'S2-iron'))
+        as_of = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
+        focus = recommend(db, as_of, pins=('base',))
+        self.assertEqual(focus[0]['drill'], 'pet-water')
+        self.assertEqual(focus[0]['failure_kinds'], ['companion-drowning'])
+        self.assertEqual(len(DRILLS), 30)

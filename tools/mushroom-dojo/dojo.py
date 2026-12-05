@@ -19,13 +19,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+from curriculum import BELTS, DRILLS
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 QA_HOME = Path.home() / 'Library' / 'Application Support' / 'MushroomQA'
 DEFAULT_JAR = QA_HOME / 'mac-runtime' / 'mc-agent-mcp-combat-response-dev.jar'
 BARITONE_JAR = QA_HOME / 'feature-evidence' / 'epic-191-190' / 'baritone-fabric-pin-20261204T174014Z' / 'baritone-api-fabric-1.17.0.jar'
-BELTS = [('white', 0), ('yellow', 50), ('orange', 60), ('green', 70), ('blue', 80), ('brown', 88), ('black', 95)]
 
 
 def belt(score):
@@ -138,7 +139,7 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
     r = sub.add_parser('run')
     r.add_argument('--state', required=True)
-    r.add_argument('--drill', choices=('walk', 'log', 'survive', 'parkour'), default='walk')
+    r.add_argument('--drill', choices=tuple(DRILLS), default='walk')
     r.add_argument('--level', type=int, choices=range(1, 11), help='fixed or confirmation arena level')
     r.add_argument('--dog', action='store_true', help='parkour with an owned Mushroom')
     r.add_argument('--mode', choices=['anneal', 'fixed', 'confirm'], default='anneal')

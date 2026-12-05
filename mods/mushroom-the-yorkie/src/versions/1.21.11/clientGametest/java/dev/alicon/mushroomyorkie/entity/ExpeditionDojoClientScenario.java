@@ -50,7 +50,8 @@ final class ExpeditionDojoClientScenario {
 
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
 		String drill = env("MUSHROOM_DOJO_DRILL", "walk");
-		if (!List.of("walk", "log", "survive", "parkour").contains(drill)) throw new AssertionError("Unknown dojo drill " + drill);
+		if (!drill.matches("[a-z][a-z-]{1,23}")) throw new AssertionError("Unknown dojo drill " + drill);
+		boolean nativeLesson = !List.of("walk", "log", "survive", "parkour").contains(drill);
 		int tries = Integer.parseInt(env("MUSHROOM_DOJO_TRIES", "30"));
 		int distance = Integer.parseInt(env("MUSHROOM_DOJO_DISTANCE", "20"));
 		long seed = Long.parseLong(env("MUSHROOM_DOJO_SEED", "301"));
@@ -60,7 +61,7 @@ final class ExpeditionDojoClientScenario {
 			var level = minecraft.overworld();
 			level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
 			level.getGameRules().set(GameRules.ADVANCE_TIME, false, minecraft);
-			level.setDayTime("survive".equals(drill) ? 14_000 : 1_000);
+			level.setDayTime(List.of("survive", "zombie", "skeleton", "creeper", "night-group", "shield", "retreat", "light", "shelter").contains(drill) ? 14_000 : 1_000);
 		});
 		BlockPos center = server.computeOnServer(minecraft -> minecraft.getPlayerList().getPlayer(ownerId).blockPosition());
 		Files.writeString(status, "ready");
@@ -87,8 +88,8 @@ final class ExpeditionDojoClientScenario {
 			int attempt = n;
 			int arenaKey = key;
 			int drillLevel = level;
-			if ("parkour".equals(drill)) {
-				runParkour(context, server, ownerId, status, center, random, attempt, arenaKey, drillLevel);
+			if ("parkour".equals(drill) || nativeLesson) {
+				runScored(context, server, ownerId, status, center, random, attempt, arenaKey, drillLevel, drill);
 				continue;
 			}
 			String snapshotKey = arenaKey + "|" + drillLevel;
@@ -143,34 +144,46 @@ final class ExpeditionDojoClientScenario {
 		System.out.printf("Dojo %s finished %d tries%n", drill, tries);
 	}
 
-	private static void runParkour(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
-			BlockPos center, Random random, int attempt, int key, int difficulty) throws IOException {
+	private static void runScored(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
+			BlockPos center, Random random, int attempt, int key, int difficulty, String drill) throws IOException {
 		int level = Math.min(10, difficulty);
 		boolean companion = "1".equals(env("MUSHROOM_DOJO_PARKOUR_DOG", "0"));
-		var course = server.computeOnServer(minecraft ->
-				new ExpeditionParkourCourse(minecraft, ownerId, center, random, level, companion));
+		boolean parkour = "parkour".equals(drill);
+		var course = parkour ? server.computeOnServer(minecraft ->
+				new ExpeditionParkourCourse(minecraft, ownerId, center, random, level, companion)) : null;
+		var lesson = parkour ? null : server.computeOnServer(minecraft ->
+				new ExpeditionDojoLesson(minecraft.overworld(), minecraft.getPlayerList().getPlayer(ownerId),
+						center, random, drill, Math.min(5, level)));
+		java.util.function.Function<MinecraftServer, com.google.gson.JsonObject> observe = minecraft ->
+				parkour ? course.observe(minecraft.overworld(), minecraft.getPlayerList().getPlayer(ownerId)) : lesson.observe();
 		try {
 			context.waitTicks(10);
-			server.runOnServer(minecraft -> course.start(minecraft.overworld().getGameTime()));
+			server.runOnServer(minecraft -> {
+				if (parkour) course.start(minecraft.overworld().getGameTime());
+				else lesson.start();
+			});
 			Path dir = status.getParent();
-			Path live = dir.resolve("dojo-parkour-" + attempt + ".json");
-			atomicWrite(live, server.computeOnServer(minecraft ->
-					course.observe(minecraft.overworld(), minecraft.getPlayerList().getPlayer(ownerId))).toString());
-			atomicWrite(dir.resolve("dojo-arena-" + attempt + ".json"), course.layout(attempt, key, level).toString());
+			Path live = dir.resolve("dojo-" + (parkour ? "parkour" : "lesson") + "-" + attempt + ".json");
+			atomicWrite(live, server.computeOnServer(observe::apply).toString());
+			var layout = parkour ? course.layout(attempt, key, level)
+					: server.computeOnServer(minecraft -> lesson.layout(attempt, key));
+			atomicWrite(dir.resolve("dojo-arena-" + attempt + ".json"), layout.toString());
 			Path done = dir.resolve("dojo-done-" + attempt);
 			for (int tick = 0; !Files.exists(done); tick++) {
 				if ("failed".equals(Files.readString(status).trim()) || tick > TRY_TIMEOUT_TICKS) {
-					throw new AssertionError("The parkour controller did not finish try " + attempt);
+					throw new AssertionError("The scored dojo controller did not finish try " + attempt);
 				}
 				if (tick % 5 == 0) ExpeditionCampaignCheckpoint.captureProgress(context, dir);
 				context.waitTicks(1);
-				var state = server.computeOnServer(minecraft ->
-						course.observe(minecraft.overworld(), minecraft.getPlayerList().getPlayer(ownerId)));
+				var state = server.computeOnServer(observe::apply);
 				if (tick % 3 == 0 || state.get("completed").getAsBoolean()) atomicWrite(live, state.toString());
 			}
-			if (attempt % 10 == 1) context.takeScreenshot("dojo-parkour-" + attempt);
+			if (attempt % 10 == 1) context.takeScreenshot("dojo-" + drill + "-" + attempt);
 		} finally {
-			server.runOnServer(minecraft -> course.clear(minecraft.overworld()));
+			server.runOnServer(minecraft -> {
+				if (parkour) course.clear(minecraft.overworld());
+				else lesson.clear();
+			});
 		}
 	}
 

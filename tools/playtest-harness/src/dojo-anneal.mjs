@@ -170,7 +170,7 @@ export const LEVEL_UP_SCORE = 90;
 /** Mastery raises the drill level: a harder arena for everyone, and the chains reheat to explore it. */
 export function maybeLevelUp(state) {
   const best = state.best;
-  if (!(best?.samples >= MIN_SAMPLES) || best.level !== (state.level ?? 1) || best.score < LEVEL_UP_SCORE) return false;
+  if ((state.level ?? 1) >= (state.maxLevel ?? Infinity) || !(best?.samples >= MIN_SAMPLES) || best.level !== (state.level ?? 1) || best.score < LEVEL_UP_SCORE) return false;
   state.level = (state.level ?? 1) + 1;
   state.levels ??= [];
   state.levels.push({ level: state.level, round: state.round, from: best });

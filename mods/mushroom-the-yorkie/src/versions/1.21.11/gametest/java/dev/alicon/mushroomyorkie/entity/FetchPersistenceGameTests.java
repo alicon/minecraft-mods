@@ -295,6 +295,39 @@ public final class FetchPersistenceGameTests {
 		helper.succeed();
 	}
 
+	@GameTest(maxTicks = 120)
+	public void dojoLessonsGenerateAndScoreNativeWitnesses(GameTestHelper helper) {
+		var world = helper.getLevel();
+		var player = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		var center = helper.absolutePos(net.minecraft.core.BlockPos.ZERO);
+		var drills = java.util.List.of("climb", "tunnel", "swim", "row", "clutch", "tree", "nearest-tree",
+				"vein", "strip-branch", "lava-dig", "stone-tools", "torches", "smelt", "zombie", "skeleton",
+				"creeper", "night-group", "shield", "eat", "light", "shelter", "retreat", "pet-terrain",
+				"pet-water", "pet-fire", "regroup");
+		for (String drill : drills) {
+			var lesson = new ExpeditionDojoLesson(world, player, center, new java.util.Random(301), drill, 5);
+			try {
+				lesson.start();
+				var layout = lesson.layout(1, 1);
+				var first = lesson.observe();
+				helper.assertTrue(layout.get("drill").getAsString().equals(drill)
+						&& layout.get("required").getAsInt() > 0
+						&& !first.get("completed").getAsBoolean(), "Invalid starting state for " + drill);
+				if (drill.equals("eat")) {
+					player.getFoodData().setFoodLevel(20);
+					helper.assertTrue(!lesson.observe().get("completed").getAsBoolean(),
+							"Food supplied without consuming the meal counted as eating");
+					player.getInventory().getItem(0).shrink(1);
+					helper.assertTrue(lesson.observe().get("completed").getAsBoolean(),
+							"The server did not recognize the consumed meal");
+				}
+			} finally {
+				lesson.clear();
+			}
+		}
+		helper.succeed();
+	}
+
 	private static MushroomYorkieEntity roundTrip(GameTestHelper helper, MushroomYorkieEntity yorkie) {
 		TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, helper.getLevel().registryAccess());
 		yorkie.saveWithoutId(output);

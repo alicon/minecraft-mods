@@ -1,6 +1,7 @@
 """Skill dojo (#301) summary for Multiverse: belts, levels, annealing temperature and recent tries."""
 import json
 import re
+import sys
 from collections import deque
 from pathlib import Path
 
@@ -123,4 +124,19 @@ def clip_frame(qa_home, drill, frame):
 def summary(qa_home):
     root = Path(qa_home) / 'dojo'
     drills = [drill_summary(folder) for folder in sorted(root.iterdir()) if folder.is_dir() and not folder.is_symlink()] if root.is_dir() else []
-    return {'drills': drills, 'belts': [name for name, _ in BELTS]}
+    result = {'drills': drills, 'belts': [name for name, _ in BELTS]}
+    module = Path(__file__).resolve().parents[1] / 'mushroom-dojo'
+    if (module / 'curriculum.json').is_file():
+        if str(module) not in sys.path:
+            sys.path.insert(0, str(module))
+        from curriculum import DRILLS, board
+
+        latest = {}
+        for grade in sorted(board(root), key=lambda row: row['last_at']):
+            latest[grade['drill'], grade['platform']] = grade
+        result['curriculum'] = [
+            {'drill': key, 'title': lesson['title'], 'group': lesson['group'], 'max_level': lesson['max_level'],
+             'lanes': [grade for (name, _), grade in latest.items() if name == key]}
+            for key, lesson in DRILLS.items()
+        ]
+    return result
