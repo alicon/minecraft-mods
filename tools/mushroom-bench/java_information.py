@@ -92,12 +92,17 @@ def public_spawn_biomes(home):
 def world_identity(name, case, definition, *, home=None):
     identity, seed, _ = case
     origin = definition['start']['origin']
-    key = canonical_digest([seed, name, identity, origin])
+    environment = definition.get('environment', {})
+    kit = environment.get('MUSHROOM_EXPEDITION_KIT_ID')
+    inputs = [seed, name, identity, origin]
+    if kit:
+        inputs.extend((kit, environment.get('MUSHROOM_EXPEDITION_KIT_ROLL')))
+    key = canonical_digest(inputs)
     biome = public_spawn_biomes(home).get(str(seed)) if home and origin == 'natural' else None
     profile = seed_profiles().get(seed)
     return json.dumps({'identity': key, 'seed': seed, 'spawn_biome': biome,
                        'screened_biome': profile['biome'] if profile else None,
-                       'scenario': name, 'rung': definition.get('rung')}, separators=(',', ':'))
+                       'scenario': name, 'rung': definition.get('rung'), **({'kit_id': kit} if kit else {})}, separators=(',', ':'))
 
 
 def record_gate_start(home, run_id, *, name, case, revision, rate, definition, host, bridge, purpose, budget):

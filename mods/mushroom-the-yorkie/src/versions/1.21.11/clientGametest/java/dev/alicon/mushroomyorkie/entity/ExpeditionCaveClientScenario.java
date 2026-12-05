@@ -40,7 +40,7 @@ final class ExpeditionCaveClientScenario {
 	private ExpeditionCaveClientScenario() {}
 
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
-			Consumer<UUID> identifyDog) throws IOException {
+			Consumer<UUID> identifyDog, ExpeditionCreativeKit kit) throws IOException {
 		String profile = System.getenv().getOrDefault("MUSHROOM_EXPEDITION_CAVE_PROFILE", "cave-entrance");
 		boolean ravine = switch (profile) {
 			case "cave-entrance" -> false;
@@ -48,10 +48,9 @@ final class ExpeditionCaveClientScenario {
 			default -> throw new IllegalArgumentException("Unknown cave expedition profile " + profile);
 		};
 		var fixture = server.computeOnServer(minecraft -> build(minecraft.overworld(),
-				minecraft.getPlayerList().getPlayer(ownerId), ravine));
+				minecraft.getPlayerList().getPlayer(ownerId), ravine, kit));
 		identifyDog.accept(fixture.dog());
-		context.waitFor(client -> client.player.onGround() && client.player.blockPosition().equals(fixture.camp())
-				&& client.player.getInventory().contains(stack -> stack.is(Items.IRON_PICKAXE)));
+		context.waitFor(client -> client.player.onGround() && client.player.blockPosition().equals(fixture.camp()));
 		Files.writeString(status.resolveSibling("cave-expedition-fixture.json"),
 				"""
 				{"camp":[%s],"dog":"%s","targetY":%d}
@@ -96,7 +95,7 @@ final class ExpeditionCaveClientScenario {
 		}
 	}
 
-	private static Fixture build(ServerLevel level, ServerPlayer owner, boolean ravine) {
+	private static Fixture build(ServerLevel level, ServerPlayer owner, boolean ravine, ExpeditionCreativeKit kit) {
 		var spawn = owner.blockPosition();
 		int surface = Math.max(owner.blockPosition().getY(),
 				level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, spawn.getX(), spawn.getZ()));
@@ -159,17 +158,16 @@ final class ExpeditionCaveClientScenario {
 			level.addFreshEntity(hostile);
 		}
 		owner.teleportTo(camp.getX() + 0.5, camp.getY(), camp.getZ() + 0.5);
-		for (var stack : List.of(new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.IRON_SHOVEL),
+		String kitId = kit.id() != null ? kit.id() : ravine ? "ravine-adventurer" : "cave-explorer";
+		kit.supply(owner, kitId, List.of(new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.IRON_SHOVEL),
 				new ItemStack(Items.IRON_SWORD), new ItemStack(Items.SHIELD), new ItemStack(Items.WATER_BUCKET),
 				new ItemStack(Items.COBBLESTONE, 16), new ItemStack(Items.COOKED_BEEF, 12), new ItemStack(Items.STICK, 16),
-				new ItemStack(Items.TORCH, ravine ? 12 : 8), new ItemStack(ravine ? Items.CHARCOAL : Items.COAL, 9))) {
-			owner.getInventory().add(stack);
-		}
+				new ItemStack(Items.TORCH, ravine ? 12 : 8), new ItemStack(ravine ? Items.CHARCOAL : Items.COAL, 9)));
 		var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
 		dog.claimFor(owner);
 		dog.setPos(Vec3.atBottomCenterOf(camp.north()));
 		level.addFreshEntity(dog);
-		return new Fixture(camp, route, dog.getUUID(), ravine ? -53 : -47, ravine ? "adventurer" : "explorer",
+		return new Fixture(camp, route, dog.getUUID(), ravine ? -53 : -47, kitId,
 				owner.getStats().getValue(Stats.CUSTOM.get(Stats.DEATHS)), lava);
 	}
 

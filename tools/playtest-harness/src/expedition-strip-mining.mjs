@@ -168,16 +168,22 @@ export async function runStripMining(action, fixture, announce, capture) {
     assert.ok(stockAmount(loot, 'raw_iron') >= 3, 'Bring back at least three raw iron');
     return;
   }
-  assert.ok(stockAmount(loot, 'diamond') >= 3 && stockAmount(loot, 'redstone') > 0, 'Bring back diamonds and redstone from the branches');
-  await announce('Objective', 'Use the mined diamonds to make a pickaxe for obsidian');
-  const table = await action('interact_block', { pos: workbench });
-  assert.equal(table?.screenOpened, 'CraftingScreen', 'Could not reach the camp workbench');
-  try {
-    assert.ok((await action('craft', { item: 'minecraft:diamond_pickaxe', count: 1 }))?.success,
-      'Could not craft a diamond pickaxe from the mined diamonds');
-    diamondsSpent = 3;
-  } finally {
-    await action('stop', { closeScreen: true });
+  const starterPick = stockAmount(kit, 'diamond_pickaxe') > 0;
+  assert.ok(stockAmount(loot, 'diamond') >= (starterPick ? 2 : 3) && stockAmount(loot, 'redstone') > 0,
+    'Bring back diamonds and redstone from the branches');
+  if (!starterPick) {
+    await announce('Objective', 'Use the mined diamonds to make a pickaxe for obsidian');
+    const table = await action('interact_block', { pos: workbench });
+    assert.equal(table?.screenOpened, 'CraftingScreen', 'Could not reach the camp workbench');
+    try {
+      assert.ok((await action('craft', { item: 'minecraft:diamond_pickaxe', count: 1 }))?.success,
+        'Could not craft a diamond pickaxe from the mined diamonds');
+      diamondsSpent = 3;
+    } finally {
+      await action('stop', { closeScreen: true });
+    }
+  } else {
+    await announce('Objective', 'Use the starter diamond pickaxe to collect obsidian');
   }
   assert.ok((await breakVisible(action, obsidian))?.broken, 'Could not mine the camp obsidian with the new diamond pick');
   assert.ok(await walkFlat(action, obsidian) && await walkFlat(action, camp), 'Could not collect the obsidian and return to camp');

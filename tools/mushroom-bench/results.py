@@ -56,6 +56,30 @@ def mining_score(report, stage):
     return {key: score} if isinstance(score, dict) else {}
 
 
+def record_creative_kit(result, report, stage, environment):
+    expected = environment.get('MUSHROOM_EXPEDITION_KIT_ID')
+    raw = read_log(report, 'creative-kit.json')
+    if not raw and not expected:
+        return result
+
+    try:
+        receipt = json.loads(raw) if raw else None
+    except ValueError:
+        receipt = None
+    kit = receipt.get('kit_id') if isinstance(receipt, dict) else None
+    defaults = {'cave-expedition': ('cave-explorer', 'ravine-adventurer'), 'strip-mining': ('strip-miner',)}
+    if expected:
+        valid = (kit == expected and receipt.get('scenario') == environment.get('MUSHROOM_EXPEDITION_KIT_SCENARIO')
+                 and receipt.get('kit_roll') == environment.get('MUSHROOM_EXPEDITION_KIT_ROLL'))
+    else:
+        valid = kit in defaults.get(stage, ())
+    if (result.get('origin') == 'assisted' and valid and receipt.get('origin') == 'assisted'
+            and receipt.get('delivery') in ('inventory', 'chest') and receipt.get('items')):
+        return {**result, 'kit_id': kit, 'creative_kit': receipt}
+    return {**result, 'outcome': 'fail-harness', 'category': 'Native Survival kit attestation does not match the assisted start',
+            **({'requested_kit_id': expected} if expected else {})}
+
+
 def record_hud_condition(result, requested):
     if result is None or result['outcome'] == 'fail-harness':
         return result

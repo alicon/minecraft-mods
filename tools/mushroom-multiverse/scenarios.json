@@ -5,7 +5,7 @@
     {
       "id": "creative-cave-expedition",
       "suite": "creative",
-      "creative": {"capability": "deep cave exploration and safe exit", "failure_kind": "mine-return"},
+      "creative": {"capability": "deep cave exploration and safe exit", "failure_kind": "mine-return", "kits": ["explorer", "deep-miner", "adventurer", "random-loot"]},
       "title": "Deep cave expedition",
       "player_goal": "Find a surface cave, mark the right wall while descending, mine visible ores, and come back to Mushroom.",
       "checks": ["Record the deepest Y, ore yield, right-wall torches, deaths, and the return to the surface."],
@@ -15,7 +15,7 @@
     {
       "id": "creative-ravine-expedition",
       "suite": "creative",
-      "creative": {"capability": "deep cave exploration and safe exit", "failure_kind": "mine-return"},
+      "creative": {"capability": "deep cave exploration and safe exit", "failure_kind": "mine-return", "kits": ["explorer", "deep-miner", "adventurer", "random-loot"]},
       "title": "Ravine expedition",
       "player_goal": "Use the ravine ledge to enter a deep cave, bring back ores, and turn around at the first shrieker.",
       "checks": ["Record the deepest Y, ore yield, the deep-dark turnback, deaths, and the return to the original Mushroom."],
@@ -24,7 +24,7 @@
     },
     {
       "id": "strip-mining-iron",
-      "creative": {"capability": "safe quarrying", "failure_kind": "mine-return", "rung": "S2-iron"},
+      "creative": {"capability": "safe quarrying", "failure_kind": "mine-return", "rung": "S2-iron", "kits": ["explorer", "adventurer", "random-loot"]},
       "title": "Iron mining with a marked exit",
       "player_goal": "Cut and light a staircase to the iron seam, collect three raw iron, and return to Mushroom at the camp chest.",
       "checks": ["Score torches, iron yield, deaths, and the safe return of the owner to the original Mushroom."],
@@ -33,7 +33,7 @@
     },
     {
       "id": "strip-mining-deep-ores",
-      "creative": {"capability": "lit deep mining", "failure_kind": "mine-return", "rung": "S3-portal"},
+      "creative": {"capability": "lit deep mining", "failure_kind": "mine-return", "rung": "S3-portal", "kits": ["deep-miner", "explorer", "random-loot"]},
       "title": "Strip mine for diamonds and redstone",
       "player_goal": "Dig a safe staircase to Y=-54 and branch every three blocks. Light the passages, mine visible ores, and come back to camp to make a diamond pick and collect obsidian.",
       "checks": ["Score diamonds and redstone per hour, torches placed, deaths, lava avoidance, the obsidian drop, and the return to the original Mushroom."],
@@ -178,13 +178,23 @@
     {"id": "creative-near-village", "title": "Village outskirts", "player_goal": "Use a nearby village for shelter or tools", "checks": ["The selected world start is recorded in its run receipt.", "Score normal Survival progress from that start."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["near-village"]}}, "creative": {"capability": "survival from varied starts", "failure_kind": "creative-near-village"}, "suite": "creative", "variations": [{"id": "near-village", "terrain": "Village outskirts", "equipment": "starting inventory", "training": "survival"}]},
     {"id": "creative-cave", "title": "Cave start", "player_goal": "Find a way out of a prepared cave chamber and reach daylight", "checks": ["The selected world start is recorded in its run receipt.", "Score normal Survival progress from that start."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["cave"]}}, "creative": {"capability": "survival from varied starts", "failure_kind": "creative-cave"}, "suite": "creative", "variations": [{"id": "cave", "terrain": "Cave start", "equipment": "starting inventory", "training": "survival"}]},
     {"id": "creative-low-food", "title": "Low-food start", "player_goal": "Find food before hunger blocks survival progress", "checks": ["The selected world start is recorded in its run receipt.", "Score normal Survival progress from that start."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["low-food"]}}, "creative": {"capability": "survival from varied starts", "failure_kind": "creative-low-food"}, "suite": "creative", "variations": [{"id": "low-food", "terrain": "Low-food start", "equipment": "starting inventory", "training": "survival"}]},
-    {"id": "creative-mobs-nearby", "title": "Mobs near spawn", "player_goal": "Get clear of nearby hostile mobs and resume gathering", "checks": ["The selected world start is recorded in its run receipt.", "Score normal Survival progress from that start."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["mobs-nearby"]}}, "creative": {"capability": "survival from varied starts", "failure_kind": "creative-mobs-nearby"}, "suite": "creative", "variations": [{"id": "mobs-nearby", "terrain": "Mobs near spawn", "equipment": "starting inventory", "training": "survival"}]},
+    {"id": "creative-mobs-nearby", "title": "Mobs near spawn", "player_goal": "Get clear of nearby hostile mobs and resume gathering", "checks": ["The selected world start is recorded in its run receipt.", "Score normal Survival progress from that start."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["mobs-nearby"]}}, "creative": {"kits": ["adventurer", "explorer"], "capability": "survival from varied starts", "failure_kind": "creative-mobs-nearby"}, "suite": "creative", "variations": [{"id": "mobs-nearby", "terrain": "Mobs near spawn", "equipment": "starting inventory", "training": "survival"}]},
     {"id": "creative-hole", "title": "Stuck in a hole", "player_goal": "Escape a prepared hole with the starting inventory", "checks": ["The selected world start is recorded in its run receipt.", "Score normal Survival progress from that start."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["hole"]}}, "creative": {"capability": "survival from varied starts", "failure_kind": "creative-hole"}, "suite": "creative", "variations": [{"id": "hole", "terrain": "Stuck in a hole", "equipment": "starting inventory", "training": "survival"}]},
-    {"id": "creative-river-crossing", "title": "River crossing", "player_goal": "Find a safe way across a prepared water channel", "checks": ["The selected world start is recorded in its run receipt.", "Score normal Survival progress from that start."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["river-crossing"]}}, "creative": {"capability": "survival from varied starts", "failure_kind": "creative-river-crossing"}, "suite": "creative", "variations": [{"id": "river-crossing", "terrain": "River crossing", "equipment": "starting inventory", "training": "survival"}]},
-    {"id": "creative-mountain-climb", "title": "Mountain start", "player_goal": "Navigate steep generated terrain to reach usable resources", "checks": ["The selected world start is recorded in its run receipt.", "Score normal Survival progress from that start."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["mountain-climb"]}}, "creative": {"capability": "survival from varied starts", "failure_kind": "creative-mountain-climb"}, "suite": "creative", "variations": [{"id": "mountain-climb", "terrain": "Mountain start", "equipment": "starting inventory", "training": "survival"}]},
+    {"id": "creative-river-crossing", "title": "River crossing", "player_goal": "Find a safe way across a prepared water channel", "checks": ["The selected world start is recorded in its run receipt.", "Score normal Survival progress from that start."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["river-crossing"]}}, "creative": {"kits": ["explorer", "adventurer"], "capability": "survival from varied starts", "failure_kind": "creative-river-crossing"}, "suite": "creative", "variations": [{"id": "river-crossing", "terrain": "River crossing", "equipment": "starting inventory", "training": "survival"}]},
+    {"id": "creative-mountain-climb", "title": "Mountain start", "player_goal": "Navigate steep generated terrain to reach usable resources", "checks": ["The selected world start is recorded in its run receipt.", "Score normal Survival progress from that start."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["mountain-climb"]}}, "creative": {"kits": ["explorer", "deep-miner", "adventurer"], "capability": "survival from varied starts", "failure_kind": "creative-mountain-climb"}, "suite": "creative", "variations": [{"id": "mountain-climb", "terrain": "Mountain start", "equipment": "starting inventory", "training": "survival"}]},
+    {
+      "id": "creative-archipelago-equipped",
+      "suite": "creative",
+      "title": "Island expedition with a boat",
+      "player_goal": "Start on a screened archipelago with a boat, food and tools. Reach another shore while keeping Mushroom safe.",
+      "checks": ["Record the assigned starter kit, the native starting biome, Survival progress and companion safety."],
+      "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["archipelago-equipped"]}},
+      "creative": {"capability": "water traversal", "failure_kind": "resource-poor-start", "world_group": "archipelago", "kits": ["explorer", "adventurer"]},
+      "variations": [{"id": "archipelago-equipped", "terrain": "Generated islands and ocean", "equipment": "Rotating assisted boat kit", "training": "survival"}]
+    },
     {"id": "creative-archipelago", "title": "Archipelago crossing", "player_goal": "Reach resources on another island by swimming or sailing", "checks": ["Start on a screened archipelago seed.", "Record the native biome, Survival stone outcome and original Mushroom's safety."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["archipelago"]}}, "creative": {"capability": "water traversal", "failure_kind": "resource-poor-start", "world_group": "archipelago"}, "suite": "creative", "variations": [{"id": "archipelago", "terrain": "Generated islands and ocean", "equipment": "empty hands", "training": "survival"}]},
     {"id": "creative-mushroom-fields-crossing", "title": "Mushroom fields coast", "player_goal": "Scout beyond a coast near mushroom fields for usable resources", "checks": ["Start on a screened seed with nearby mushroom fields.", "Record the native biome, Survival stone outcome and original Mushroom's safety."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["mushroom-fields-crossing"]}}, "creative": {"capability": "water traversal", "failure_kind": "resource-poor-start", "world_group": "near-mushroom-fields"}, "suite": "creative", "variations": [{"id": "mushroom-fields-crossing", "terrain": "Generated coast with nearby mushroom fields", "equipment": "empty hands", "training": "survival"}]},
     {"id": "creative-ravine", "title": "Ravine escape", "player_goal": "Climb out of a prepared ravine using Survival movement", "checks": ["Confirm the ravine setup in the native log.", "Record whether the player gets out, whether Mushroom can follow, and whether S1 stone completes."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["ravine"]}}, "creative": {"capability": "vertical terrain traversal", "failure_kind": "unreachable-terrain"}, "suite": "creative", "variations": [{"id": "ravine", "terrain": "Prepared uneven ravine with raised banks", "equipment": "empty hands", "training": "survival"}]},
-    {"id": "creative-stony-peaks", "title": "Stony peaks", "player_goal": "Traverse steep rock toward resources", "checks": ["Record the native starting biome and S1 stone outcome.", "Record unsafe falls and whether Mushroom follows."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["stony-peaks"]}}, "creative": {"capability": "vertical terrain traversal", "failure_kind": "unreachable-terrain", "world_group": "stony-peaks"}, "suite": "creative", "variations": [{"id": "stony-peaks", "terrain": "Natural seed screened for stony peaks", "equipment": "empty hands", "training": "survival"}]}
+    {"id": "creative-stony-peaks", "title": "Stony peaks", "player_goal": "Traverse steep rock toward resources", "checks": ["Record the native starting biome and S1 stone outcome.", "Record unsafe falls and whether Mushroom follows."], "lanes": {"Mac · Java": {"adapter": "java:stone", "variants": ["stony-peaks"]}}, "creative": {"kits": ["deep-miner", "explorer"], "capability": "vertical terrain traversal", "failure_kind": "unreachable-terrain", "world_group": "stony-peaks"}, "suite": "creative", "variations": [{"id": "stony-peaks", "terrain": "Natural seed screened for stony peaks", "equipment": "empty hands", "training": "survival"}]}
   ]
 }

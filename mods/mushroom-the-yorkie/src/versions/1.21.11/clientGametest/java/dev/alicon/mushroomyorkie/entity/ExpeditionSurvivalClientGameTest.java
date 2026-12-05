@@ -66,6 +66,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		boolean reunion = "reunion".equals(stage);
 		boolean visitsNether = "nether".equals(stage) || powderTrip || strongholdTrip || full;
 		var recovery = ExpeditionSaveRecovery.fromManifest(status, stage);
+		var kit = ExpeditionCreativeKit.read(stage, status.getParent(), recovery != null || live || checkpoints);
 		boolean assistedPostBlaze = recovery != null && recovery.benchmarkStart() == ExpeditionBenchmarkStart.POST_BLAZE;
 		boolean adaptiveTrip = "1".equals(System.getenv("MUSHROOM_EXPEDITION_SIDE_TRIP"));
 		int standardWindow = switch (stage) {
@@ -159,16 +160,17 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 					throw new AssertionError("Expected a Normal Survival player with commands disabled");
 				}
 				ExpeditionWorldVariety.prepare(owner);
+				if (!"strip-mining".equals(stage) && !"cave-expedition".equals(stage)) kit.optional(owner);
 				System.out.printf("Expedition Survival ready: seed=%s world=%s owner=%s%n",
 						minecraft.overworld().getSeed(), minecraft.getWorldData().getLevelName(), ownerId);
 			});
 			try {
 				if ("cave-expedition".equals(stage)) {
-					ExpeditionCaveClientScenario.run(context, server, ownerId, status, originalDog::set);
+					ExpeditionCaveClientScenario.run(context, server, ownerId, status, originalDog::set, kit);
 					return;
 				}
 				if ("strip-mining".equals(stage)) {
-					ExpeditionStripMiningClientScenario.run(context, server, ownerId, status, originalDog::set);
+					ExpeditionStripMiningClientScenario.run(context, server, ownerId, status, originalDog::set, kit);
 					return;
 				}
 				if ("dojo".equals(stage)) {

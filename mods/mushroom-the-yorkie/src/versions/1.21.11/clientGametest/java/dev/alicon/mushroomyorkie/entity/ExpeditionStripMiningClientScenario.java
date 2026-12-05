@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -32,7 +33,7 @@ final class ExpeditionStripMiningClientScenario {
 	private ExpeditionStripMiningClientScenario() {}
 
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
-			Consumer<UUID> identifyDog) throws IOException {
+			Consumer<UUID> identifyDog, ExpeditionCreativeKit kit) throws IOException {
 		String profile = System.getenv().getOrDefault("MUSHROOM_EXPEDITION_STRIP_PROFILE", "diamond-level");
 		boolean ironRung = switch (profile) {
 			case "iron-rung" -> true;
@@ -45,11 +46,10 @@ final class ExpeditionStripMiningClientScenario {
 			// Light-dependent spawning is measured by the ordinary survival suite.
 			// This assisted course isolates digging, lighting, lava, and the return.
 			level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
-			return build(level, owner, ironRung);
+			return build(level, owner, ironRung, kit);
 		});
 		identifyDog.accept(fixture.dog());
-		context.waitFor(client -> client.player.onGround() && client.player.blockPosition().equals(fixture.camp())
-				&& client.player.getInventory().contains(stack -> stack.is(Items.IRON_PICKAXE)));
+		context.waitFor(client -> client.player.onGround() && client.player.blockPosition().equals(fixture.camp()));
 		Files.writeString(status.resolveSibling("strip-mining-fixture.json"),
 				"""
 				{"camp":[%s],"dog":"%s","targetY":%d,"profile":"%s","workbench":[%s],"obsidian":[%s]}
@@ -91,7 +91,7 @@ final class ExpeditionStripMiningClientScenario {
 		}
 	}
 
-	private static Fixture build(ServerLevel level, ServerPlayer owner, boolean ironRung) {
+	private static Fixture build(ServerLevel level, ServerPlayer owner, boolean ironRung, ExpeditionCreativeKit kit) {
 		var spawn = owner.blockPosition();
 		var camp = new BlockPos(spawn.getX(), CAMP_Y, spawn.getZ());
 		int descent = ironRung ? 4 : 10;
@@ -131,18 +131,16 @@ final class ExpeditionStripMiningClientScenario {
 		level.setBlockAndUpdate(lava, Blocks.LAVA.defaultBlockState());
 		level.setBlockAndUpdate(bottom.offset(6, 0, 1), Blocks.GRAVEL.defaultBlockState());
 		owner.teleportTo(camp.getX() + 0.5, camp.getY(), camp.getZ() + 0.5);
-		for (ItemStack stack : new ItemStack[] {new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.IRON_PICKAXE),
+		kit.supply(owner, "strip-miner", List.of(new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.IRON_PICKAXE),
 				new ItemStack(Items.IRON_SHOVEL), new ItemStack(Items.WATER_BUCKET), new ItemStack(Items.COBBLESTONE, 16),
 				new ItemStack(Items.FURNACE), new ItemStack(Items.OAK_LOG, 4), new ItemStack(Items.OAK_PLANKS, 8),
-				new ItemStack(Items.STICK, 12), new ItemStack(Items.COOKED_BEEF, 8)}) {
-			owner.getInventory().add(stack);
-		}
+				new ItemStack(Items.STICK, 12), new ItemStack(Items.COOKED_BEEF, 8)));
 		var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(level, EntitySpawnReason.TRIGGERED));
 		dog.claimFor(owner);
 		dog.setPos(Vec3.atBottomCenterOf(camp.north()));
 		level.addFreshEntity(dog);
 		return new Fixture(camp, workbench, chest, obsidian, lava, targetY, dog.getUUID(),
-				owner.getStats().getValue(Stats.CUSTOM.get(Stats.DEATHS)));
+				owner.getStats().getValue(Stats.CUSTOM.get(Stats.DEATHS)), "deep-miner".equals(kit.id()));
 	}
 
 	private static JsonObject score(ServerLevel level, ServerPlayer owner, Fixture fixture, String profile,
@@ -156,7 +154,7 @@ final class ExpeditionStripMiningClientScenario {
 		}
 		var counts = new JsonObject();
 		var rates = new JsonObject();
-		boolean craftedPick = inventory.countItem(Items.DIAMOND_PICKAXE) > 0;
+		boolean craftedPick = !fixture.startedWithDiamondPick() && inventory.countItem(Items.DIAMOND_PICKAXE) > 0;
 		boolean diamondPick = inventory.contains(stack -> stack.is(Items.DIAMOND_PICKAXE) && stack.getDamageValue() > 0);
 		for (var ore : LOOT.entrySet()) {
 			int count = inventory.countItem(ore.getValue()) + (ore.getValue() == Items.DIAMOND && craftedPick ? 3 : 0);
@@ -173,7 +171,7 @@ final class ExpeditionStripMiningClientScenario {
 		boolean chestReady = level.getBlockState(fixture.chest()).is(Blocks.CHEST);
 		int obsidian = inventory.countItem(Items.OBSIDIAN);
 		boolean earned = "iron-rung".equals(profile) ? counts.get("iron").getAsInt() >= 3
-				: diamondPick && obsidian > 0 && counts.get("diamond").getAsInt() >= 3
+				: diamondPick && obsidian > 0 && counts.get("diamond").getAsInt() >= (fixture.startedWithDiamondPick() ? 2 : 3)
 						&& counts.get("redstone").getAsInt() > 0;
 		var report = new JsonObject();
 		report.addProperty("profile", profile);
@@ -188,6 +186,7 @@ final class ExpeditionStripMiningClientScenario {
 		report.addProperty("chest_at_camp", chestReady);
 		report.addProperty("lava_left_intact", lavaIntact);
 		report.addProperty("diamond_pick_used", diamondPick);
+		report.addProperty("diamond_pick_crafted", craftedPick);
 		report.addProperty("obsidian", obsidian);
 		report.add("ore_yield", counts);
 		report.add("ores_per_hour", rates);
@@ -197,5 +196,5 @@ final class ExpeditionStripMiningClientScenario {
 	}
 
 	private record Fixture(BlockPos camp, BlockPos workbench, BlockPos chest, BlockPos obsidian,
-			BlockPos lava, int targetY, UUID dog, int startDeaths) {}
+			BlockPos lava, int targetY, UUID dog, int startDeaths, boolean startedWithDiamondPick) {}
 }
