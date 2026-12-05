@@ -10,15 +10,19 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 
 final class ExpeditionBaritoneBridgeScenario {
 	static final String SAVE_NAME = "Codex Baritone Smoke";
@@ -31,6 +35,22 @@ final class ExpeditionBaritoneBridgeScenario {
 	}
 
 	void run(TestSingleplayerContext world) {
+		String mode = System.getenv().getOrDefault("MUSHROOM_EXPEDITION_BARITONE_HEADING_PROBE", "default");
+		boolean freeLook = switch (mode) {
+			case "silent", "default" -> true;
+			case "visible" -> false;
+			default -> throw new AssertionError("Unknown Baritone heading probe mode: " + mode);
+		};
+		boolean previous = context.computeOnClient(client -> ExpeditionBaritoneClientGameTest.freeLook());
+		try {
+			context.runOnClient(client -> ExpeditionBaritoneClientGameTest.setFreeLook(freeLook));
+			runRouteAndQuarry(world, mode);
+		} finally {
+			context.runOnClient(client -> ExpeditionBaritoneClientGameTest.setFreeLook(previous));
+		}
+	}
+
+	private void runRouteAndQuarry(TestSingleplayerContext world, String headingMode) {
 		BlockPos start = context.computeOnClient(client -> client.player.blockPosition());
 		BlockPos distant = start.east(40);
 		var stale = moveTo(distant, 140);
@@ -48,9 +68,16 @@ final class ExpeditionBaritoneBridgeScenario {
 		requireState(expiration, "failed", "tick_timeout");
 		if (expiration.get("ticks").getAsInt() != 1) throw new AssertionError(expiration);
 
-		BlockPos goal = context.computeOnClient(client -> client.player.blockPosition()).east(8);
+		HeadingSamples heading = headingMode == null ? null : new HeadingSamples();
+		if (heading != null) {
+			// Match both arms at a south-facing start before asking Baritone to travel east.
+			context.runOnClient(client -> client.player.setYRot(0F));
+			heading.sample(currentLook());
+		}
+		BlockPos routeStart = context.computeOnClient(client -> client.player.blockPosition());
+		BlockPos goal = routeStart.east(8);
 		requireState(post("/path_to", moveTo(goal, 180), 200), "pathing", "accepted");
-		JsonObject arrived = awaitTerminal(200);
+		JsonObject arrived = awaitTerminal(200, heading == null ? null : () -> heading.sample(currentLook()));
 		requireState(arrived, "arrived", "goal_reached");
 		if (!arrived.getAsJsonObject("pos").equals(jsonPosition(goal))) {
 			throw new AssertionError("Bridge reported arrival outside the requested block: " + arrived);
@@ -89,6 +116,25 @@ final class ExpeditionBaritoneBridgeScenario {
 		}
 		verifyBreakableShortcut(world, ownerId, goal.east(18));
 		System.out.println("Expedition Baritone bridge | wrong save rejected | cancel and deadline | path arrived | mined diamond");
+		if (heading != null) {
+			var result = new JsonObject();
+			result.addProperty("mode", headingMode);
+			boolean freeLook = context.computeOnClient(client -> ExpeditionBaritoneClientGameTest.freeLook());
+			result.addProperty("freeLook", freeLook);
+			double cameraGap = median(heading.cameraGaps);
+			if ("default".equals(headingMode) && (!freeLook || cameraGap > 15)) {
+				throw new AssertionError("Expected visible pathing and restoration of the preceding free-look setting");
+			}
+			result.add("start", jsonPosition(routeStart));
+			result.add("goal", jsonPosition(goal));
+			result.add("ore", jsonPosition(ore));
+			result.addProperty("samples", heading.cameraGaps.size());
+			result.addProperty("medianViewGapDegrees", cameraGap);
+			result.addProperty("medianBodyGapDegrees", median(heading.bodyGaps));
+			result.addProperty("pathTicks", arrived.get("ticks").getAsInt());
+			result.addProperty("mineTicks", miningResult.get("ticks").getAsInt());
+			System.out.println("Expedition Baritone heading probe " + result);
+		}
 	}
 
 	private void verifyBreakableShortcut(TestSingleplayerContext world, UUID ownerId, BlockPos start) {
@@ -151,12 +197,47 @@ final class ExpeditionBaritoneBridgeScenario {
 	}
 
 	private JsonObject awaitTerminal(int ticks) {
+		return awaitTerminal(ticks, null);
+	}
+
+	private JsonObject awaitTerminal(int ticks, Runnable observe) {
 		for (int waited = 0; waited < ticks; waited += 4) {
 			JsonObject current = call("/path_status");
 			if (!"pathing".equals(current.get("state").getAsString())) return current;
+			if (observe != null) observe.run();
 			context.waitTicks(4);
 		}
 		throw new AssertionError("Path bridge produced no terminal result");
+	}
+
+	private LookSample currentLook() {
+		return context.computeOnClient(client -> new LookSample(client.player.position(), client.player.getYRot(),
+				client.player.yBodyRot));
+	}
+
+	private static double median(List<Double> gaps) {
+		double[] sorted = gaps.stream().mapToDouble(Double::doubleValue).sorted().toArray();
+		if (sorted.length < 3) throw new AssertionError("Baritone heading probe recorded fewer than three movement samples");
+		return (sorted[(sorted.length - 1) / 2] + sorted[sorted.length / 2]) / 2;
+	}
+
+	private record LookSample(Vec3 position, float yaw, float bodyYaw) {}
+
+	private static final class HeadingSamples {
+		private final List<Double> cameraGaps = new ArrayList<>();
+		private final List<Double> bodyGaps = new ArrayList<>();
+		private LookSample previous;
+
+		void sample(LookSample current) {
+			LookSample prior = previous;
+			previous = current;
+			if (prior == null) return;
+			Vec3 delta = current.position().subtract(prior.position());
+			if (delta.horizontalDistance() < 0.5) return;
+			double travelYaw = Math.toDegrees(Math.atan2(-delta.x, delta.z));
+			cameraGaps.add(Math.abs(Mth.wrapDegrees(current.yaw() - travelYaw)));
+			bodyGaps.add(Math.abs(Mth.wrapDegrees(current.bodyYaw() - travelYaw)));
+		}
 	}
 
 	private static void requireState(JsonObject response, String state, String reason) {

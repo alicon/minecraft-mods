@@ -4,6 +4,7 @@ import { createIdleController, waitForIdleReply } from './expedition-idle-contro
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import { shareBridge, watcherWheel } from './expedition-wheel.mjs';
 import assert from 'node:assert/strict';
+import { baritoneClient, blockedWalkRecovery } from './baritone-walk.mjs';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { buildStarterHouse } from './expedition-house.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
@@ -158,6 +159,11 @@ const yieldToWatcher = watcherWheel(dirname(statusFile));
 let id = 0;
 let lastPlayer;
 let companion;
+const recoverBlockedWalk = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone'
+  ? blockedWalkRecovery(playerAction, baritoneClient('Codex Expedition Survival'),
+    (action, evidence) => console.log(JSON.stringify({ at: new Date().toISOString(), action, ...evidence })))
+  : null;
+let recoveringWalk = false;
 let lastScentSample = -Infinity;
 let checkedCompanionAt = -Infinity;
 let companionEmergency = false;
@@ -291,7 +297,15 @@ async function lightAtWaypoint() {
 
 async function action(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
-  const result = await playerAction(name, args);
+  let result = await playerAction(name, args);
+  if (name === 'go_to' && recoverBlockedWalk && !result?.arrived) {
+    recoveringWalk = true;
+    try {
+      result = await recoverBlockedWalk(args, result);
+    } finally {
+      recoveringWalk = false;
+    }
+  }
   if (name === 'get_entities' && result?.entities) await rememberSurfaceScent(result.entities);
   if (name === 'observe' && result?.dimension === OVERWORLD && companion
       && ['stone', 'iron'].includes(expeditionCheckpoint?.phase)) {
@@ -389,7 +403,7 @@ const playerAction = smoothCamera ? withSmoothLook(sendPlayerAction, {
 }) : sendPlayerAction;
 
 async function sendPlayerAction(name, args = {}) {
-  await yieldToWatcher();
+  if (!recoveringWalk) await yieldToWatcher();
   // Native walking adjusts yaw and preserves pitch from the previous input.
   if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
   let result;
