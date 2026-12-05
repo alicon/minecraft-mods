@@ -2,10 +2,13 @@ package dev.alicon.mushroomyorkie.entity;
 
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -14,6 +17,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.CameraType;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
@@ -27,6 +32,14 @@ final class ExpeditionDebugHud {
 				System.getProperty("os.name").startsWith("Mac") ? "Mac" : System.getProperty("os.name"));
 		String stage = System.getenv().getOrDefault("MUSHROOM_EXPEDITION_SEGMENT",
 				System.getenv().getOrDefault("MUSHROOM_EXPEDITION_STAGE", "Expedition"));
+		boolean dojo = stage.equals("dojo") || stage.startsWith("dojo-");
+		boolean dojoWatch = dojo && !"0".equals(System.getenv("MUSHROOM_DOJO_WATCH"));
+		if (dojoWatch && System.getProperty("os.name").startsWith("Mac")
+				&& "follow".equals(System.getenv("MUSHROOM_DOJO_CAMERA"))) {
+			Minecraft.getInstance().options.setCameraType(CameraType.THIRD_PERSON_BACK);
+			System.out.println("Dojo spectator camera: follow");
+		}
+		var splash = new AtomicReference<DojoSplash>();
 		var title = new AtomicReference<>(title(lane, stage, "Starting"));
 		Minecraft.getInstance().getWindow().setTitle(title.get());
 		var reader = Executors.newSingleThreadScheduledExecutor(task -> {
@@ -36,8 +49,12 @@ final class ExpeditionDebugHud {
 		});
 		reader.scheduleWithFixedDelay(() -> {
 			read(report.resolve("debug-view.json"), view);
-			readTitle(report.resolve("thought-view.json"), title);
-		}, 0, 2, TimeUnit.SECONDS);
+			if (dojoWatch) {
+				readDojo(report.resolve("dojo-watch.json"), lane, title, splash);
+			} else {
+				readTitle(report.resolve("thought-view.json"), title);
+			}
+		}, 0, dojoWatch ? 400 : 2000, TimeUnit.MILLISECONDS);
 		var layout = new Layout();
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("mushroom_yorkie", "expedition_debug"), (graphics, ticks) -> {
 			var client = Minecraft.getInstance();
@@ -47,7 +64,7 @@ final class ExpeditionDebugHud {
 				layout.title = currentTitle;
 				layout.level = client.level;
 			}
-			if (!showOverlay) return;
+			if (!showOverlay || dojo && !dojoWatch) return;
 			if (client.level == null || client.options.hideGui) return;
 			int width = Math.max(1, Math.min(300, client.getWindow().getGuiScaledWidth() - 16));
 			var source = view.get();
@@ -66,6 +83,7 @@ final class ExpeditionDebugHud {
 				graphics.drawString(client.font, line, 8, y, 0xfffaf4df, true);
 				y += 12;
 			}
+			if (dojoWatch && splash.get() != null) splash.get().draw(client, graphics);
 		});
 		System.out.println("Expedition debug HUD setting: " + (showOverlay ? "on" : "off"));
 		if (showOverlay) System.out.println("Expedition debug HUD enabled");
@@ -95,6 +113,49 @@ final class ExpeditionDebugHud {
 		List<FormattedCharSequence> lines = List.of();
 	}
 
+	private record DojoSplash(String text, long at) {
+		private static final int DURATION_MS = 2400;
+		private static final int[] COLORS = {0xffffd54f, 0xffff78a4, 0xff7cdfff, 0xffb1ff7c};
+
+		void draw(Minecraft client, GuiGraphics graphics) {
+			long elapsed = System.currentTimeMillis() - at;
+			if (elapsed < 0 || elapsed > DURATION_MS) return;
+			float phase = elapsed / (float) DURATION_MS;
+			int x = client.getWindow().getGuiScaledWidth() / 2;
+			int y = client.getWindow().getGuiScaledHeight() / 4;
+			int half = Math.max(65, client.font.width(text) / 2 + 14);
+			graphics.fill(x - half, y - 7, x + half, y + 17, 0xe624172c);
+			graphics.drawCenteredString(client.font, text, x, y, 0xffffec86);
+			// Screen-space fireworks keep the celebration off the server and out of world physics.
+			for (int spark = 0; spark < 18; spark++) {
+				double angle = spark * Math.PI * 2 / 18;
+				float radius = (22 + 64 * phase) * (spark % 2 == 0 ? 1 : 0.72f);
+				int sx = x + (int) (Math.cos(angle) * radius);
+				int sy = y + (int) (Math.sin(angle) * radius + phase * phase * 23);
+				int color = COLORS[spark % COLORS.length];
+				graphics.fill(sx, sy, sx + 3, sy + 3, color);
+			}
+		}
+	}
+
+	private static void readDojo(Path path, String lane, AtomicReference<String> title,
+			AtomicReference<DojoSplash> splash) {
+		try (var input = Files.newInputStream(path)) {
+			byte[] bytes = input.readNBytes(MAX_BYTES + 1);
+			if (bytes.length > MAX_BYTES) return;
+			JsonObject dojo = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+			title.set(title(lane, dojo.get("title").getAsString(), dojo.get("belt").getAsString() + " belt"));
+			if (dojo.get("award") != null && dojo.get("award").isJsonObject()) {
+				var award = dojo.getAsJsonObject("award");
+				String text = award.get("text").getAsString();
+				if (text.length() <= 36) splash.set(new DojoSplash(text, Instant.parse(award.get("at").getAsString()).toEpochMilli()));
+			}
+		} catch (IOException | JsonParseException | IllegalStateException | UnsupportedOperationException
+				| NullPointerException | DateTimeParseException ignored) {
+			// A try can start before its first presentation record.
+		}
+	}
+
 	private static void readTitle(Path path, AtomicReference<String> title) {
 		try (var input = Files.newInputStream(path)) {
 			byte[] bytes = input.readNBytes(MAX_BYTES + 1);
@@ -120,7 +181,7 @@ final class ExpeditionDebugHud {
 			byte[] bytes = input.readNBytes(MAX_BYTES + 1);
 			if (bytes.length > MAX_BYTES) return;
 			var value = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8));
-			if (!value.isJsonArray() || value.getAsJsonArray().size() > 4) return;
+			if (!value.isJsonArray() || value.getAsJsonArray().size() > 5) return;
 			var lines = new ArrayList<String>();
 			for (var line : value.getAsJsonArray()) {
 				if (!line.isJsonPrimitive() || !line.getAsJsonPrimitive().isString()) return;

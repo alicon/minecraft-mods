@@ -195,10 +195,11 @@ class AuditHTTP(BaseHTTPRequestHandler):
                 self.json({"error": "Awaiting a fresh game frame."}, 503)
             return
         if route == "api/qa/dojo":
-            self.json(dojo.summary(QA_HOME))
+            self.json(dojo.summary(QA_HOME, highlight_key=query.get('highlight', [None])[0]))
             return
         if route == "api/qa/dojo/clip-frame":
-            pixels = dojo.clip_frame(QA_HOME, query.get('drill', [''])[0], query.get('frame', [''])[0])
+            pixels = dojo.clip_frame(QA_HOME, query.get('drill', [''])[0], query.get('frame', [''])[0],
+                                     query.get('day', [None])[0], query.get('kind', [None])[0])
             if pixels is None:
                 self.json({"error": "No such clip frame."}, 404)
             else:

@@ -45,6 +45,17 @@ def read_log(report, name):
     return path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
 
 
+def record_chat_condition(result, requested):
+    if result is None or result['outcome'] == 'fail-harness':
+        return result
+    modes = set(re.findall(r'^chat_debug=([01])\s*$', read_log(Path(result['report']), 'campaign-launch'), re.M))
+    if not modes:
+        return result  # Older pinned launchers did not publish a native setting marker.
+    if modes == {'1' if requested else '0'}:
+        return {**result, 'chat_debug': requested}
+    return {**result, 'outcome': 'fail-harness', 'category': 'Native launcher set a different chat condition'}
+
+
 def record_hud_condition(result, requested):
     if result is None or result['outcome'] == 'fail-harness':
         return result

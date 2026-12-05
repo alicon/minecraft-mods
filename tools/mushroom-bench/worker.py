@@ -428,6 +428,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
                 'pid': process.pid, 'revision': revision, 'slot': slot, 'port': port, 'seed': seed,
                 'stage': segment['stage'], 'wall_timeout_seconds': wall_timeout,
                 'work_type': segment.get('work_type'),
+                'chat_debug': env.get('MUSHROOM_EXPEDITION_CHAT_DEBUG') != '0',
                 'hud_debug': env.get('MUSHROOM_EXPEDITION_HUD_DEBUG') == '1',
                 'observer_handoff': armed,
             })

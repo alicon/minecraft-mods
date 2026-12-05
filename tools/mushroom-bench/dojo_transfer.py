@@ -23,12 +23,14 @@ def read_arm(path, revision, platform):
         fingerprint = row.get('fingerprint')
         score = row.get('score')
         identity = (row.get('session_seed'), row.get('arena'), row.get('level'))
-        conditions = (fingerprint, row.get('fps_cap'), row.get('hud_debug'), row.get('bridge_sha256'), row.get('tick_rate'))
+        fps, hud, chat = (row.get(key) for key in ('fps_cap', 'hud_debug', 'chat_debug'))
+        bridge, tick_rate = row.get('bridge_sha256'), row.get('tick_rate')
+        conditions = (fingerprint, fps, hud, chat, bridge, tick_rate)
         if (identity in rows or not all(type(part) is int for part in identity)
                 or not re.fullmatch(r'[a-z][a-z-]{1,23}', drill)
                 or not re.fullmatch(r'[a-f0-9]{16}', str(fingerprint))
-                or not re.fullmatch(r'[a-f0-9]{64}', str(conditions[3]))
-                or type(conditions[1]) is not int or type(conditions[2]) is not bool or conditions[4] != 20
+                or not re.fullmatch(r'[a-f0-9]{64}', str(bridge))
+                or type(fps) is not int or type(hud) is not bool or type(chat) is not bool or tick_rate != 20
                 or type(score) not in (float, int) or not isfinite(score) or not 0 <= score <= 100):
             raise ValueError('Dojo evidence has a repeated course or invalid run conditions')
         drills.add(drill)
@@ -54,7 +56,7 @@ def compare_dojo(pairs, base, candidate, host):
         for key, (conditions, score) in a.items():
             next_conditions, next_score = b[key]
             if conditions != next_conditions:
-                raise ValueError(f'{drill} fingerprints, bridge, FPS, and HUD settings must match')
+                raise ValueError(f'{drill} fingerprints, bridge, FPS, tick rate, HUD, and chat settings must match')
             differences.setdefault(conditions[0], next_score - score)
         if len(differences) < MIN_PAIRS:
             raise ValueError(f'{drill} needs at least {MIN_PAIRS} distinct matched arenas')

@@ -22,7 +22,8 @@ export function createLiveViews({el, api}) {
     const decision = view?.thinking ?? "";
     if (thinking.textContent !== decision) thinking.textContent = decision;
     thinking.hidden = !decision;
-    const lines = (view?.debug_lines ?? []).filter(line => line !== `Decision · ${decision}`);
+    const lines = (view?.debug_lines ?? []).filter(line => line !== `Decision · ${decision}` && line !== decision
+      && !(line.match(/^(Avatar|Mushroom) · /) && decision.endsWith(line)));
     debug.replaceChildren(...lines.map(line => el("li", {}, line)));
     debug.hidden = lines.length === 0;
   }

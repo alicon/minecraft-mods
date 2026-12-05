@@ -666,14 +666,14 @@ class GateTests(unittest.TestCase):
                     (report / 'playtest.log').write_text('[time] Result | Run stopped. fetch failed\n')
                 trial.update(fixture_sha256=None, report=str(report), returncode=int(terminal))
             data.update(revision=revision, run_id='cached', finished_at='finished',
-                        suite_sha256=sha256(DEFINITIONS), bridge_sha256=sha256(bridge))
+                        suite_sha256=sha256(DEFINITIONS), bridge_sha256=sha256(bridge), chat_debug=True)
             write_json(root / 'bench/results' / f'{revision}.json', data)
             definitions = {'S4-blaze': {'start': {'origin': 'assisted'},
                                        'pass': {'status': 'finished', 'log_markers': []}}}
             starts = [(trial['fixture'], trial['seed'], None) for trial in runs]
             with patch('bench.cases', return_value=starts):
                 result, receipts = cached_gate_results(
-                    root, revision, Namespace(host='mac', tick_rate=20), definitions, ['S4-blaze'])
+                    root, revision, Namespace(host='mac', tick_rate=20, chat_debug=True), definitions, ['S4-blaze'])
             self.assertEqual(receipts, ['cached'])
             scored = result['segments']['S4-blaze']
             self.assertEqual(scored['pass_rate'], 0.9)
@@ -683,7 +683,7 @@ class GateTests(unittest.TestCase):
         revision, name = 'a' * 40, 'S1-stone'
         definitions = {name: {'start': {'origin': 'natural'}, 'stage': 'stone',
                               'pass': {'status': 'finished', 'log_markers': ['Native win']}}}
-        args = Namespace(host='windows', tick_rate=20)
+        args = Namespace(host='windows', tick_rate=20, chat_debug=True)
         with tempfile.TemporaryDirectory() as tmp, patch('bench.cases', return_value=[('seed-1', 1, None)]):
             root = Path(tmp)
             bridge = root / 'mac-runtime/mc-agent-mcp-proof.jar'
@@ -703,6 +703,7 @@ class GateTests(unittest.TestCase):
             write_json(root / 'bench/results' / f'{revision}.json',
                        {'revision': revision, 'run_id': 'cached', 'finished_at': 'done', 'tick_rate': 20,
                         'hosts': ['windows'], 'suite_sha256': sha256(DEFINITIONS), 'bridge_sha256': sha256(bridge),
+                        'chat_debug': True,
                         'segments': {name: summarize([trial])}})
             write_json(ready_path, ready)
             result, receipts = cached_gate_results(root, revision, args, definitions, [name])

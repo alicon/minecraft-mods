@@ -6,8 +6,8 @@ import unittest
 from unittest.mock import patch
 
 from bench_mix import TRAINING_FIRST, demand_path, mix, partition, request_work
-from dojo_jobs import DRILLS
-from dojo_order import PRIMARY_MOVEMENT, wave
+from dojo_jobs import DRILLS, SCHEDULES, portfolio_profiles, profiles_for, store_portfolio
+from dojo_order import FIRST_DRILLS, FOUNDATIONS, wave
 from fixtures import now, write_json
 from worker import admit_workers
 
@@ -18,11 +18,30 @@ class WorkMixTest(unittest.TestCase):
         self.assertEqual(Counter(partition(11, TRAINING_FIRST)), {'dojo': 6, 'exam': 3, 'exploration': 2})
         self.assertIsNone(mix({'bench_work_mix': TRAINING_FIRST}, 'windows'))
         first = wave(DRILLS, {}, ['eat'], 5, 12, 4, 0)
-        self.assertEqual(tuple(name for name, _ in first[:5]), PRIMARY_MOVEMENT)
-        self.assertEqual(len(first), 15)
-        known = {name: {'baseline_count': 12} for name in PRIMARY_MOVEMENT}
+        self.assertEqual(tuple(name for name, _ in first[:3]), FOUNDATIONS)
+        self.assertEqual(len(first), 9)
+        known = {name: {'baseline_count': 12} for name in FOUNDATIONS}
         next_phase = wave(DRILLS, known, ['zombie'], 5, 12, 4, 0)
-        self.assertEqual({DRILLS[name]['group'] for name, _ in next_phase}, {'gathering', 'crafting'})
+        self.assertEqual(tuple(name for name, _ in next_phase[:len(FIRST_DRILLS)]), FIRST_DRILLS)
+
+    def test_annealing_workers_have_independent_seeds_and_adaptive_budgets(self):
+        with TemporaryDirectory() as folder:
+            qa = Path(folder)
+            plan = {'lane': 'linux', 'revision': 'a' * 40, 'preview': True}
+            profiles = profiles_for([('walk', 1), ('log', 1)], 20)
+            first = portfolio_profiles(qa, plan, profiles)
+            self.assertEqual(len(first), 6)
+            self.assertEqual([row['drill'] for row in list(first.values())[:2]], ['walk', 'log'])
+            self.assertEqual(len({row['seeds'][0] for row in first.values()}), 6)
+            self.assertEqual({row['tries'] for row in first.values()}, {16})
+            for index, name in enumerate(SCHEDULES):
+                chain = {'name': name, 'pairs': 6, 'reward': index / 2}
+                state = {'chains': [chain], 'round': 1, 'level': 1, 'best': {'score': 72 + index}}
+                store_portfolio(qa, plan, 'walk', {name: state})
+            next_wave = portfolio_profiles(qa, plan, profiles)
+            self.assertEqual(next_wave['dojo-walk-L1-high-reheat']['tries'], 22)
+            self.assertEqual(next_wave['dojo-walk-L1-fast-cool']['tries'], 12)
+            self.assertEqual(next_wave['dojo-log-L1-fast-cool']['tries'], 16)
 
     def test_training_admits_own_seats_while_an_exam_waits(self):
         with TemporaryDirectory() as folder:

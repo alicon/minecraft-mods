@@ -42,4 +42,4 @@ class CurriculumTest(unittest.TestCase):
         focus = recommend(db, as_of, pins=('base',))
         self.assertEqual(focus[0]['drill'], 'pet-water')
         self.assertEqual(focus[0]['failure_kinds'], ['companion-drowning'])
-        self.assertEqual(len(DRILLS), 30)
+        self.assertTrue({'walk', 'log', 'survive', 'ledge', 'hole', 'safe-descent', 'gap'} <= DRILLS.keys())

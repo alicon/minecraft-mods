@@ -31,7 +31,7 @@ function gaussian(random) {
 }
 
 /** Mutates params. T in [0, 1]: probability and size of each change grow with temperature. */
-export function propose(params, space, temperature, random) {
+export function propose(params, space, temperature, random, singleKnob = false) {
   const keys = Object.keys(space);
   const rate = 0.15 + 0.6 * temperature;
   const next = { ...params };
@@ -43,15 +43,24 @@ export function propose(params, space, temperature, random) {
       return others[Math.floor(random() * others.length)];
     }
     const span = dim.max - dim.min;
-    const step = gaussian(random) * span * (0.05 + 0.45 * temperature);
+    const step = gaussian(random) * span * (0.05 + 0.85 * temperature ** 2);
     const value = Math.min(dim.max, Math.max(dim.min, params[key] + step));
     return dim.type === 'int' ? Math.round(value) : Math.round(value * 100) / 100;
   };
-  for (const key of keys) if (random() < rate) next[key] = mutate(key);
+  if (!singleKnob) for (const key of keys) if (random() < rate) next[key] = mutate(key);
   // Always move somewhere: a no-op proposal would waste a paired round.
   for (let guard = 0; keys.every(key => next[key] === params[key]) && guard < 20; guard++) {
     const key = keys[Math.floor(random() * keys.length)];
     next[key] = mutate(key);
+  }
+  if (keys.every(key => next[key] === params[key])) {
+    const key = keys.find(key => Number.isFinite(space[key].min) && space[key].min < space[key].max);
+    if (key) {
+      const dim = space[key];
+      const unit = dim.type === 'int' ? 1 : 0.01;
+      const value = params[key] + unit <= dim.max ? params[key] + unit : params[key] - unit;
+      next[key] = Math.max(dim.min, Math.min(dim.max, value));
+    }
   }
   return next;
 }
@@ -64,16 +73,28 @@ export function accept(delta, temperature, random, scale = 8) {
 }
 
 export const DEFAULT_SCHEDULES = [
-  { name: 'fast-cool', start: 1.0, cooling: 0.7, reheat: 1.6, patience: 3 },
-  { name: 'slow-cool', start: 1.0, cooling: 0.9, reheat: 1.3, patience: 5 },
-  { name: 'restless', start: 0.8, cooling: 0.8, reheat: 2.5, patience: 2 },
+  { name: 'fast-cool', start: 1.0, cooling: 0.7, reheat: 1.6, patience: 3, batchScale: 2 / 3 },
+  { name: 'slow-cool', start: 1.0, cooling: 0.9, reheat: 1.3, patience: 5, batchScale: 1 },
+  { name: 'high-reheat', start: 1.0, cooling: 0.8, reheat: 2.5, patience: 2, batchScale: 1 / 2 },
 ];
 
 export const MIN_SAMPLES = 12;
+const CLEAR_WIN_POINTS = 4;
+const CLEAR_WIN_PAIRS = 3;
 
-export function newState({ drill, production, schedules = DEFAULT_SCHEDULES, seed = 301, batch = 4 }) {
+export function applyHotStart(state) {
+  if (state.hotStart) return;
+  for (const chain of state.chains) {
+    chain.start = 1;
+    chain.temperature = 1;
+    chain.stale = 0;
+  }
+  state.hotStart = true;
+}
+
+export function newState({ drill, production, schedules = DEFAULT_SCHEDULES, seed = 301, batch = 6, optimizer }) {
   return {
-    drill, seed, batch, round: 0, nextArena: 1, level: 1, stats: {},
+    drill, seed, batch, ...(optimizer ? { optimizer, elites: {}, hotStart: schedules.every(schedule => schedule.start === 1) } : {}), round: 0, nextArena: 1, level: 1, stats: {},
     production: { params: production },
     best: { params: production, score: null, samples: 0, chain: 'production' },
     chains: schedules.map(schedule => ({
@@ -84,14 +105,55 @@ export function newState({ drill, production, schedules = DEFAULT_SCHEDULES, see
   };
 }
 
+/** Forget scores earned with parameters the current drill cannot execute. */
+export function discardRetiredScores(state, production, space) {
+  const current = params => params && typeof params === 'object'
+    && Object.keys(production).every(key => Object.hasOwn(params, key))
+    && Object.entries(params).every(([key, value]) => {
+      const knob = Object.hasOwn(space, key) ? space[key] : null;
+      if (!knob) return Object.hasOwn(production, key) && Object.is(value, production[key]);
+      if (knob.type === 'enum') return knob.values.includes(value);
+      if (knob.type === 'bool') return typeof value === 'boolean';
+      return Number.isFinite(value) && value >= knob.min && value <= knob.max
+        && (knob.type !== 'int' || Number.isInteger(value));
+    });
+  const keep = records => Object.fromEntries(Object.entries(records ?? {}).filter(([, record]) => current(record?.params)));
+  const stats = keep(state.stats);
+  const elites = keep(state.elites);
+  let removed = Object.keys(state.stats ?? {}).length - Object.keys(stats).length
+    + Object.keys(state.elites ?? {}).length - Object.keys(elites).length;
+  state.stats = stats;
+  state.production = { ...state.production, params: production };
+  if (state.optimizer === 'portfolio' || state.elites) state.elites = elites;
+  if (state.provisional && !current(state.provisional.params)) {
+    delete state.provisional;
+    removed++;
+  }
+  if (!current(state.best?.params)) {
+    state.best = elites[state.level] ?? { params: production, score: null, samples: 0, level: state.level, chain: 'production' };
+    removed++;
+  }
+  for (const chain of state.chains) {
+    if (current(chain.incumbent)) continue;
+    Object.assign(chain, { incumbent: production, incumbentScore: null, temperature: chain.start,
+      rounds: 0, accepted: 0, improvements: 0, stale: 0, gain: 0, pairs: 0, reward: 0, clearWins: 0, voidRounds: 0 });
+    removed++;
+  }
+  return removed;
+}
+
 /** UCB over chains: favor recent gain per round, keep exploring rarely-used chains. */
 export function pickChain(state) {
   const total = state.chains.reduce((sum, chain) => sum + chain.rounds, 0) + 1;
   let pick = 0;
   let bestValue = -Infinity;
+  const observedPairs = state.chains.reduce((sum, chain) => sum + (chain.pairs ?? 0), 1);
   state.chains.forEach((chain, index) => {
-    const value = chain.rounds === 0 ? Infinity
+    const exploration = state.optimizer === 'portfolio'
+      ? (chain.reward ?? 0) + 1.5 * Math.sqrt(Math.log(observedPairs) / Math.max(1, chain.pairs ?? 0))
       : chain.gain / chain.rounds + 4 * Math.sqrt(Math.log(total) / chain.rounds);
+    const value = chain.rounds + (chain.voidRounds ?? 0) === 0 ? Infinity
+      : exploration;
     if (value > bestValue) {
       bestValue = value;
       pick = index;
@@ -101,13 +163,25 @@ export function pickChain(state) {
 }
 
 /** Plans the next round: which chain, the proposal, and the arena keys both arms run on. */
-export function planRound(state, space) {
+export function planRound(state, space, availablePairs = Infinity) {
   const random = rng(state.seed * 7919 + state.round);
   const index = pickChain(state);
   const chain = state.chains[index];
-  const candidate = propose(chain.incumbent, space, chain.temperature, random);
-  const arenas = Array.from({ length: state.batch }, (_, i) => state.nextArena + i);
-  return { round: state.round, chain: index, incumbent: chain.incumbent, candidate, arenas };
+  const structural = Object.keys(space).filter(key => space[key].structural);
+  const numeric = Object.keys(space).filter(key => !space[key].structural);
+  const structuralChance = Math.min(0.9, 1.1 * chain.temperature ** 2);
+  const hot = structural.length > 0 && (!numeric.length || (chain.temperature >= 0.35
+    && ((chain.rounds === 0 && chain.temperature === 1) || random() < structuralChance)));
+  const keys = hot ? structural : numeric;
+  const mutationSpace = state.optimizer === 'portfolio' && keys.length
+    ? Object.fromEntries(keys.map(key => [key, space[key]])) : space;
+  const candidate = propose(chain.incumbent, mutationSpace, chain.temperature, random,
+    state.singleKnob || state.optimizer === 'portfolio');
+  const pairs = state.optimizer === 'portfolio'
+    ? Math.min(availablePairs, Math.max(2, Math.round((chain.batchScale ?? 1) * state.batch))) : state.batch;
+  const arenas = Array.from({ length: pairs }, (_, i) => state.nextArena + i);
+  return { round: state.round, chain: index, incumbent: chain.incumbent, candidate, arenas,
+    mutation: state.optimizer === 'portfolio' && hot ? 'structural' : 'parameter' };
 }
 
 const mean = values => values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -119,9 +193,23 @@ export function finishRound(state, plan, incumbentScores, candidateScores) {
   const incumbent = mean(incumbentScores);
   const candidate = mean(candidateScores);
   const delta = candidate - incumbent;
-  const accepted = accept(delta, chain.temperature, random);
+  const evidence = state.singleKnob ? pairedSummary(incumbentScores, candidateScores) : null;
+  const portfolio = state.optimizer === 'portfolio';
+  const lossScale = portfolio ? 8 + 48 * chain.temperature ** 2 : 8;
+  const accepted = state.singleKnob
+    ? evidence.n === state.batch && evidence.ci95?.[0] > 0
+    : accept(delta, chain.temperature, random, lossScale);
+  const clearWin = accepted && (portfolio
+    ? delta >= CLEAR_WIN_POINTS && incumbentScores.length >= CLEAR_WIN_PAIRS
+      && pairedSummary(incumbentScores, candidateScores).ci95?.[0] > 0
+    : delta > 0);
   const before = chain.temperature;
   chain.rounds++;
+  if (state.optimizer === 'portfolio') {
+    chain.pairs = (chain.pairs ?? 0) + incumbentScores.length;
+    const gainPerTry = (accepted ? delta : 0) / (2 * incumbentScores.length);
+    chain.reward = (chain.reward ?? 0) * 0.75 + 0.25 * gainPerTry;
+  }
   if (accepted) {
     chain.incumbent = plan.candidate;
     chain.incumbentScore = candidate;
@@ -130,6 +218,9 @@ export function finishRound(state, plan, incumbentScores, candidateScores) {
   if (delta > 0 && accepted) {
     chain.improvements++;
     chain.gain += delta;
+  }
+  if (clearWin) {
+    chain.clearWins = (chain.clearWins ?? 0) + 1;
     chain.stale = 0;
     chain.temperature = Math.max(0.02, chain.temperature * chain.cooling);
   } else if (++chain.stale >= chain.patience) {
@@ -147,22 +238,46 @@ export function finishRound(state, plan, incumbentScores, candidateScores) {
       record.sumSq += score * score;
     }
   }
-  const ranked = Object.values(state.stats)
-    .filter(record => record.level === (state.level ?? 1) && record.n >= MIN_SAMPLES)
+  const score = record => ({ params: record.params, score: record.sum / record.n, samples: record.n,
+    level: record.level, chain: chain.name });
+  const ranked = Object.values(state.stats).filter(record => record.level === (state.level ?? 1))
     .sort((a, b) => b.sum / b.n - a.sum / a.n);
-  if (ranked.length) {
-    const top = ranked[0];
-    state.best = { params: top.params, score: top.sum / top.n, samples: top.n, level: top.level, chain: chain.name };
+  if (state.optimizer === 'portfolio') state.provisional = score(ranked[0]);
+  const qualified = ranked.find(record => record.n >= MIN_SAMPLES);
+  if (state.singleKnob) {
+    state.best = { params: accepted ? plan.candidate : plan.incumbent, score: accepted ? candidate : incumbent,
+      samples: incumbentScores.length, level: state.level, chain: chain.name };
+  } else if (qualified) {
+    const candidateElite = score(qualified);
+    if (state.optimizer === 'portfolio') {
+      const prior = state.elites[qualified.level];
+      if (!prior || candidateElite.score > prior.score
+          || (candidateElite.score === prior.score && candidateElite.samples > prior.samples)) {
+        state.elites[qualified.level] = candidateElite;
+      }
+      state.best = state.elites[qualified.level];
+    } else state.best = candidateElite;
   }
   state.history.push({
     round: plan.round, chain: chain.name, temperatureBefore: Math.round(before * 1000) / 1000,
-    temperatureAfter: Math.round(chain.temperature * 1000) / 1000, incumbent, candidate, delta, accepted,
-    arenas: plan.arenas, candidateParams: plan.candidate,
+    temperatureAfter: Math.round(chain.temperature * 1000) / 1000, incumbent, candidate, delta, accepted, clearWin,
+    arenas: plan.arenas, level: state.level, mutation: plan.mutation, candidateParams: plan.candidate, ...(evidence ? { evidence } : {}),
   });
   state.round++;
   state.nextArena += plan.arenas.length;
   const leveled = maybeLevelUp(state);
-  return { delta, accepted, temperature: chain.temperature, belt: belt(state.best.score ?? 0), leveled };
+  return { delta, accepted, clearWin, temperature: chain.temperature, belt: belt(state.best.score ?? 0), leveled };
+}
+
+/** A transfer verdict reheats the portfolio once without discarding its elites. */
+export function reheatFromTransfer(state, receipt) {
+  if (!receipt || receipt === state.lastTransferReject) return false;
+  for (const chain of state.chains) {
+    chain.temperature = Math.max(chain.start, Math.min(1, chain.temperature * chain.reheat));
+    chain.stale = 0;
+  }
+  state.lastTransferReject = receipt;
+  return true;
 }
 
 export const LEVEL_UP_SCORE = 90;

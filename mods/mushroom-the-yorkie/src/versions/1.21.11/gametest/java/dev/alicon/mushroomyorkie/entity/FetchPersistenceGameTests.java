@@ -303,7 +303,7 @@ public final class FetchPersistenceGameTests {
 		var drills = java.util.List.of("climb", "tunnel", "swim", "row", "clutch", "tree", "nearest-tree",
 				"vein", "strip-branch", "lava-dig", "stone-tools", "torches", "smelt", "zombie", "skeleton",
 				"creeper", "night-group", "shield", "eat", "light", "shelter", "retreat", "pet-terrain",
-				"pet-water", "pet-fire", "regroup");
+				"pet-water", "pet-fire", "regroup", "reach-log", "ledge", "hole", "safe-descent");
 		for (String drill : drills) {
 			var lesson = new ExpeditionDojoLesson(world, player, center, new java.util.Random(301), drill, 5);
 			try {
@@ -320,6 +320,18 @@ public final class FetchPersistenceGameTests {
 					player.getInventory().getItem(0).shrink(1);
 					helper.assertTrue(lesson.observe().get("completed").getAsBoolean(),
 							"The server did not recognize the consumed meal");
+				}
+				if (drill.equals("log")) {
+					player.getInventory().add(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.OAK_LOG));
+					helper.assertTrue(!lesson.observe().get("completed").getAsBoolean(),
+							"A log in inventory does not prove the player reached the target");
+				}
+				if (drill.equals("safe-descent")) {
+					int surface = player.blockPosition().getY();
+					player.teleportTo(player.getX(), surface - 8, player.getZ());
+					player.setOnGround(true);
+					helper.assertTrue(lesson.observe().get("progress").getAsInt() == 0,
+							"A bulk drop must not earn safe descent progress");
 				}
 			} finally {
 				lesson.clear();

@@ -160,6 +160,9 @@ else
     > "$expedition_report/campaign-launch"
 fi
 
+expedition_chat_debug="${MUSHROOM_EXPEDITION_CHAT_DEBUG:-1}"
+printf 'chat_debug=%s\n' "$expedition_chat_debug" >> "$expedition_report/campaign-launch"
+
 expedition_owner="launcher-$$"
 expedition_owner_file="$expedition_report/controller-owner"
 printf '%s' "$expedition_owner" > "$expedition_owner_file"
@@ -178,7 +181,7 @@ if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
   "$expedition_node" tools/playtest-harness/src/expedition-debug-view.mjs "$expedition_report" \
     > "$expedition_report/debug-view.log" 2>&1 &
   expedition_debug_view=$!
-  if [ "${MUSHROOM_EXPEDITION_CHAT_DEBUG:-1}" = 1 ]; then
+  if [ "$expedition_chat_debug" != 0 ]; then
     "$expedition_node" tools/playtest-harness/src/expedition-chat-debug.mjs "$expedition_report" \
       > "$expedition_report/chat-debug.log" 2>&1 &
     expedition_chat=$!

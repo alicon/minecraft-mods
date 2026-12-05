@@ -185,7 +185,7 @@ def owner_view(report):
         try:
             with projection.open('rb') as stream:
                 value = json.loads(stream.read(2049))
-            if isinstance(value, list) and len(value) <= 4 and all(
+            if isinstance(value, list) and len(value) <= 5 and all(
                     isinstance(line, str) and len(line) <= 220 for line in value):
                 lines = value
         except (OSError, ValueError):

@@ -10,17 +10,19 @@ import java.util.Random;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** Small, disposable arenas. The server witnesses the task while the client plays through ordinary inputs. */
@@ -37,19 +39,10 @@ final class ExpeditionDojoLesson {
 	private BlockPos start;
 	private BlockPos target;
 	private MushroomYorkieEntity dog;
-	private Vec3 lastDog;
-	private long started;
-	private int baselineFood;
-	private float hp;
-	private boolean submerged;
-	private boolean dogWet;
-	private boolean boarded;
-	private boolean ignited;
-	private boolean completed;
-	private int progress;
+	private final ExpeditionDojoLessonProgress progress;
 	private int required = 1;
-	private int ticks;
-	private int teleports;
+	private String variant;
+	private BlockPos bypass;
 
 	ExpeditionDojoLesson(ServerLevel world, ServerPlayer owner, BlockPos center, Random random, String drill, int level) {
 		this.world = world;
@@ -62,6 +55,7 @@ final class ExpeditionDojoLesson {
 		this.start = at(0, 0, 0);
 		this.target = at(6 + level, 0, 0);
 		owner.getInventory().clearContent();
+		owner.getInventory().setSelectedSlot(0);
 		for (int x = -8; x <= 17; x++) for (int y = 0; y <= 4; y++) for (int z = -6; z <= 6; z++) {
 			BlockPos pos = at(x, y, z);
 			before.put(pos, world.getBlockState(pos));
@@ -74,6 +68,10 @@ final class ExpeditionDojoLesson {
 		}
 		switch (drill) {
 			case "climb", "pet-terrain" -> buildClimb(random);
+			case "reach-log" -> buildLogAccess(random);
+			case "ledge" -> buildLedge(random);
+			case "hole" -> buildHole(random);
+			case "safe-descent" -> buildDescent(random);
 			case "tunnel", "strip-branch", "lava-dig", "vein" -> buildMine(random);
 			case "swim", "row", "pet-water" -> buildPool(random);
 			case "clutch" -> buildDrop();
@@ -125,6 +123,8 @@ final class ExpeditionDojoLesson {
 		}
 		owner.teleportTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
 		owner.setDeltaMovement(Vec3.ZERO);
+		owner.setYRot(side > 0 ? -90 : 90);
+		owner.setXRot(0);
 		owner.resetFallDistance();
 		owner.setHealth(drill.equals("retreat") ? 5 + (6 - level) : owner.getMaxHealth());
 		owner.clearFire();
@@ -132,13 +132,12 @@ final class ExpeditionDojoLesson {
 		owner.getFoodData().setFoodLevel(drill.equals("eat") ? 6 + level + random.nextInt(3) : 20);
 		owner.getFoodData().setSaturation(0);
 		owner.setAirSupply(owner.getMaxAirSupply());
-		hp = owner.getHealth();
-		baselineFood = owner.getFoodData().getFoodLevel();
 		if (drill.startsWith("pet-") || drill.equals("regroup")) {
 			dog = spawn(ModEntities.MUSHROOM_YORKIE, drill.equals("regroup") ? target : at(-2, 0, 0));
 			dog.claimFor(owner);
-			lastDog = dog.position();
 		}
+		progress = new ExpeditionDojoLessonProgress(world, owner, drill, level, origin,
+				start, target, required, work, actors, dog);
 	}
 
 	private void buildClimb(Random random) {
@@ -156,6 +155,76 @@ final class ExpeditionDojoLesson {
 			kit(Items.STONE_SHOVEL, 1);
 			kit(Items.DIRT, 12);
 		}
+	}
+
+	private void buildLogAccess(Random random) {
+		variant = List.of("uphill", "water", "leaves").get(random.nextInt(3));
+		int length = 4 + level + random.nextInt(3);
+		if ("water".equals(variant)) {
+			floor(1, length - 2, -6, 6, -1, Blocks.WATER);
+			floor(1, length - 2, -6, 6, -2, Blocks.STONE);
+		} else if ("uphill".equals(variant)) {
+			floor(length - 3, length + 2, -2, 2, 0, Blocks.DIRT);
+			floor(length - 2, length + 2, -2, 2, 1, Blocks.DIRT);
+		} else {
+			for (int y = 0; y <= 2; y++) floor(length - 2, length - 1, -2, 2, y, Blocks.OAK_LEAVES);
+		}
+		int height = "uphill".equals(variant) ? 2 : 0;
+		target = at(length, height, 0);
+		for (int y = height; y < height + 3; y++) put(length, y, 0, Blocks.OAK_LOG);
+		bypass = at("uphill".equals(variant) ? length - 3 : 0, "uphill".equals(variant) ? 1 : 0, 3);
+		kit(Items.STONE_SHOVEL, 1);
+		kit(Items.STONE_HOE, 1);
+	}
+
+	private void buildLedge(Random random) {
+		int lip = 2 + random.nextInt(3);
+		int width = 1 + random.nextInt(Math.min(3, level + 1));
+		floor(lip, lip + 5, -width, width, 0, Blocks.DIRT);
+		floor(lip, lip + 5, -width, width, 1, Blocks.DIRT);
+		int rampLane = (width + 1) * (random.nextBoolean() ? 1 : -1);
+		put(lip + 1, 0, rampLane, Blocks.DIRT);
+		bypass = at(lip + 1, 1, rampLane);
+		target = at(lip + 3, 2, 0);
+		kit(Items.STONE_SHOVEL, 1);
+		kit(Items.DIRT, 12);
+	}
+
+	private void buildHole(Random random) {
+		int radius = 2 + random.nextInt(2);
+		for (int y = 0; y < 3; y++) {
+			for (int z = -radius; z <= radius; z++) {
+				put(-radius, y, z, Blocks.DIRT);
+				put(radius, y, z, Blocks.DIRT);
+				put(z, y, -radius, Blocks.DIRT);
+				put(z, y, radius, Blocks.DIRT);
+			}
+		}
+		put(radius - 2, 0, 0, Blocks.DIRT);
+		put(radius - 1, 0, 0, Blocks.DIRT);
+		put(radius - 1, 1, 0, Blocks.DIRT);
+		if (radius == 2) start = at(0, 0, -1);
+		target = at(radius, 3, 0);
+		bypass = at(radius - 2, 1, 0);
+		kit(Items.DIRT, 8);
+	}
+
+	private void buildDescent(Random random) {
+		required = 40;
+		for (int y = -required - 2; y < 0; y++) {
+			floor(-5, 5, -5, 5, y, y > -5 ? Blocks.DIRT : Blocks.STONE);
+		}
+		put(3, -5 - random.nextInt(3), 3, Blocks.GRAVEL);
+		put(random.nextInt(2), -11 - random.nextInt(4), 1, Blocks.AIR);
+		put(1, -19 - random.nextInt(5), random.nextInt(2), Blocks.LAVA);
+		put(1, -7 - level, 0, Blocks.GRAVEL);
+		// The owner never needs to dig through a platform material other than the terrain itself.
+		floor(-5, 5, -5, 5, -1, Blocks.DIRT);
+		target = at(0, -required, 0);
+		kit(Items.IRON_PICKAXE, 1);
+		kit(Items.IRON_SHOVEL, 1);
+		kit(Items.WATER_BUCKET, 1);
+		kit(Items.COBBLESTONE, 32);
 	}
 
 	private void buildMine(Random random) {
@@ -212,7 +281,7 @@ final class ExpeditionDojoLesson {
 	private void buildTrees(Random random) {
 		int near = 4 + level;
 		target = at(near, 0, 0);
-		int height = Math.min(5, 2 + level + random.nextInt(2));
+		int height = Math.min(7, 2 + level + random.nextInt(2));
 		for (int y = 0; y < height; y++) work.add(put(near, y, 0, Blocks.OAK_LOG));
 		if (drill.equals("nearest-tree")) {
 			for (int x : new int[]{near + 3, near + 6}) {
@@ -220,12 +289,16 @@ final class ExpeditionDojoLesson {
 			}
 		} else {
 			kit(Items.STONE_AXE, 1);
+			kit(Items.DIRT, 8);
 			required = height;
 		}
 	}
 
 	private void buildCombat(Random random) {
 		kit(Items.STONE_SWORD, 1);
+		if (List.of("zombie", "skeleton").contains(drill)) {
+			owner.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+		}
 		int range = drill.equals("skeleton") ? 7 + level : 4 + random.nextInt(3);
 		target = at(range, 0, 0);
 		switch (drill) {
@@ -248,7 +321,7 @@ final class ExpeditionDojoLesson {
 	}
 
 	void start() {
-		started = world.getGameTime();
+		progress.start();
 	}
 
 	JsonObject layout(int attempt, int key) {
@@ -256,15 +329,22 @@ final class ExpeditionDojoLesson {
 		row.addProperty("try", attempt);
 		row.addProperty("arena", key);
 		row.addProperty("level", level);
+		row.addProperty("biome", world.getBiome(origin).unwrapKey()
+				.map(biome -> biome.identifier().toString()).orElse("unknown"));
 		row.addProperty("drill", drill);
 		row.addProperty("origin", "assisted");
 		row.addProperty("required", required);
 		row.addProperty("max_ticks", switch (drill) {
 			case "smelt" -> 1_250;
+			case "safe-descent" -> 2_000;
+			case "reach-log", "ledge", "hole", "creeper" -> 260;
+			case "zombie", "skeleton", "tree", "pet-terrain" -> 360;
 			case "shelter", "night-group", "strip-branch" -> 1_000;
 			default -> 650;
 		});
 		row.add("start", coords(start));
+		if (variant != null) row.addProperty("variant", variant);
+		if (bypass != null) row.add("bypass", coords(bypass));
 		if (!drill.equals("nearest-tree")) {
 			row.add("target", coords(target));
 			var blocks = new JsonArray();
@@ -278,100 +358,14 @@ final class ExpeditionDojoLesson {
 	}
 
 	JsonObject observe() {
-		if (!completed && owner.isAlive()) {
-			ticks = (int) Math.max(0L, world.getGameTime() - started);
-			hp = Math.min(hp, owner.getHealth());
-			ignited |= owner.isOnFire();
-			submerged |= owner.isEyeInFluid(FluidTags.WATER);
-			boarded |= owner.isPassenger() && !actors.isEmpty() && owner.getVehicle() == actors.getFirst();
-			if (dog != null && dog.isAlive()) {
-				if (lastDog.distanceTo(dog.position()) > 3) teleports++;
-				lastDog = dog.position();
-				dogWet |= dog.isInWater();
-			}
-			progress = measure();
-			completed = progress >= required;
-		}
-		var row = new JsonObject();
-		row.addProperty("progress", progress);
-		row.addProperty("required", required);
-		row.addProperty("ticks", ticks);
-		row.addProperty("completed", completed);
-		row.addProperty("health", owner.isAlive() ? hp : 0);
-		row.addProperty("dead", !owner.isAlive());
-		row.addProperty("submerged", submerged);
-		row.addProperty("boarded", boarded);
-		if (dog != null) {
-			row.addProperty("dog_alive", dog.isAlive());
-			row.addProperty("dog_regrouped", dog.isAlive() && dog.distanceTo(owner) <= 3);
-			row.addProperty("dog_teleports", teleports);
-		}
-		return row;
-	}
-
-	private int measure() {
-		int mined = count(Items.RAW_IRON);
-		return switch (drill) {
-			case "tree" -> Math.min(remaining(Blocks.OAK_LOG), count(Items.OAK_LOG));
-			case "nearest-tree" -> yes(near(target, 2.75));
-			case "climb" -> yes(near(target, 1.8) && owner.getY() >= target.getY() - 0.1 && owner.onGround());
-			case "tunnel" -> near(target, 3) ? Math.min(required, count(Items.COBBLESTONE) / 2) : 0;
-			case "vein", "strip-branch" -> mined;
-			case "lava-dig" -> !ignited && hp == owner.getMaxHealth() ? mined : 0;
-			case "swim" -> yes(submerged && near(target, 3) && owner.onGround() && !owner.isInWater());
-			case "row" -> yes(boarded && owner.isPassenger() && near(target, 2.75));
-			case "clutch" -> yes(owner.getY() < origin.getY() + 2 && owner.isInWater()
-					&& count(Items.BUCKET) >= 1 && hp == owner.getMaxHealth());
-			case "torches" -> count(Items.TORCH);
-			case "smelt" -> count(Items.IRON_INGOT);
-			case "stone-tools" -> count(Items.STONE_PICKAXE);
-			case "eat" -> yes(owner.getFoodData().getFoodLevel() >= baselineFood + 5 && count(Items.COOKED_BEEF) < 4);
-			case "light" -> (int) work.stream().filter(pos -> world.getBlockState(pos).is(Blocks.TORCH)).count();
-			case "shelter" -> yes(near(target, 1.25) && ownerInShelter());
-			case "shield" -> yes(owner.getOffhandItem().is(Items.SHIELD) && owner.getOffhandItem().getDamageValue() > 0 && hp > 0);
-			case "retreat", "creeper" -> yes(actors.getFirst().isAlive() && owner.distanceTo(actors.getFirst()) >= 8 + level
-					&& owner.position().distanceTo(Vec3.atBottomCenterOf(start)) >= 3);
-			case "zombie", "skeleton", "night-group" -> yes(actors.stream().allMatch(actor -> !actor.isAlive()));
-			case "pet-terrain" -> yes(near(target, 2) && dogAtGoal() && dog.getY() >= target.getY() - 0.2);
-			case "pet-water" -> yes(near(target, 3) && dogAtGoal() && dogWet);
-			case "pet-fire" -> yes(near(target, 2) && dogAtGoal() && !dog.isOnFire());
-			case "regroup" -> yes(near(target, 3) && dogAtGoal());
-			default -> throw new IllegalStateException(drill);
-		};
-	}
-
-	private boolean ownerInShelter() {
-		if (!world.getBlockState(target.above(2)).is(Blocks.OAK_PLANKS)) return false;
-		int walls = 0;
-		for (var direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
-			var wall = target.relative(direction);
-			if (world.getBlockState(wall).is(Blocks.OAK_PLANKS) && world.getBlockState(wall.above()).is(Blocks.OAK_PLANKS)) walls++;
-		}
-		return walls >= 3;
-	}
-
-	private boolean dogAtGoal() {
-		return dog != null && dog.isAlive() && dog.distanceTo(owner) <= 3 && teleports == 0;
-	}
-
-	private int remaining(Block block) {
-		return (int) work.stream().filter(pos -> !world.getBlockState(pos).is(block)).count();
-	}
-
-	private int count(Item item) {
-		return owner.getInventory().countItem(item);
-	}
-
-	private boolean near(BlockPos pos, double distance) {
-		return owner.position().distanceTo(Vec3.atBottomCenterOf(pos)) <= distance;
-	}
-
-	private static int yes(boolean value) {
-		return value ? 1 : 0;
+		return progress.observe();
 	}
 
 	void clear() {
 		for (var actor : actors) actor.discard();
+		var drops = new AABB(origin).inflate(24, drill.equals("safe-descent") ? 46 : 25, 24);
+		for (var item : world.getEntitiesOfClass(ItemEntity.class, drops)) item.discard();
+		for (var xp : world.getEntitiesOfClass(ExperienceOrb.class, drops)) xp.discard();
 		for (var entry : before.entrySet()) {
 			if (world.getBlockState(entry.getKey()) != entry.getValue()) {
 				world.setBlock(entry.getKey(), entry.getValue(), Block.UPDATE_CLIENTS);

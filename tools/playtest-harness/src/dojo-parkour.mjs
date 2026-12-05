@@ -2,6 +2,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { AGILITY, steerToward } from './expedition-agility.mjs';
 
 export const PARKOUR_SPACE = Object.freeze({
+  sprintLead: { type: 'float', min: 0.75, max: 5 },
   jumpAt: { type: 'float', min: 0.12, max: 0.48 },
   jumpPulse: { type: 'int', min: 1, max: 5 },
   airPulse: { type: 'int', min: 1, max: 4 },
@@ -14,9 +15,9 @@ const point = ([x, y, z]) => ({ x, y, z });
 const MAX_TICKS = 1_500;
 const DOG_WAIT = 100;
 
-export function parkourScore({ cleared, falls, ticks, completed }, total) {
+export function parkourScore({ cleared, falls, ticks, completed }, total, maxTicks = MAX_TICKS) {
   const progress = 70 * cleared / total;
-  const speed = completed ? 30 * Math.max(0, 1 - ticks / MAX_TICKS) : 0;
+  const speed = completed ? 30 * Math.max(0, 1 - ticks / maxTicks) : 0;
   return Math.max(0, Math.round((progress + speed - 3 * falls) * 10) / 10);
 }
 
@@ -30,7 +31,8 @@ export function parkourPulse(pose, station, params) {
   const [ax, az] = Math.abs(dx) >= Math.abs(dz) ? [Math.sign(dx), 0] : [0, Math.sign(dz)];
   const toLip = (launch.x - here.x) * ax + (launch.z - here.z) * az + 0.5;
   const toLand = (land.x - here.x) * ax + (land.z - here.z) * az;
-  const sprint = ['gap', 'sprint', 'ice', 'soul-sand', 'head-hitter'].includes(station.kind);
+  const sprint = ['gap', 'sprint', 'ice', 'soul-sand', 'head-hitter'].includes(station.kind)
+    && (!onGround || toLip <= (params.sprintLead ?? 5));
   const base = { look: params.turnWithTravel, ticks: params.cruiseTicks };
   if (['ladder', 'vines'].includes(station.kind)) {
     return { target: land, gait: { ...base, jump: true } };
@@ -56,10 +58,11 @@ export function parkourPulse(pose, station, params) {
 export async function parkourTry(action, arena, overrides, { readState, say }) {
   const params = { ...AGILITY, ...overrides };
   const total = arena.stations.length;
+  const maxTicks = arena.drill === 'gap' ? 150 : MAX_TICKS;
   let finishTick;
   let lastDisplay;
   let state = await readState();
-  while (state.ticks < MAX_TICKS) {
+  while (state.ticks < maxTicks) {
     const display = `PARKOUR lvl ${arena.level} · ${state.cleared}/${total} obstacles · ${state.falls} falls · ${Math.floor(state.ticks / 20)}s`
       + (arena.dog_variant ? ` · Mushroom ${state.dog_cleared}/${total}` : '');
     if (display !== lastDisplay) {

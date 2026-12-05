@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Skill dojo (#301) session runner and summary.
 
-  dojo.py run --state DIR [--mode anneal|fixed] [--tries 120] [--sessions 1] [--port 47301] [--params JSON]
+  dojo.py run --state DIR [--mode anneal|fixed] [--tries 44] [--sessions 1] [--port 47301] [--params JSON]
   dojo.py summary --state DIR
 
 On the Linux bench, build a runtime for the revision with linux_prepare.py (from a `git archive --format=zip`
@@ -67,6 +67,8 @@ def run(args):
         'MUSHROOM_EXPEDITION_CLIENT_FPS': str(args.fps),
         'MUSHROOM_EXPEDITION_HUD_DEBUG': os.environ.get('MUSHROOM_EXPEDITION_HUD_DEBUG', '1'),
         'MUSHROOM_DOJO_DRILL': args.drill,
+        **({'MUSHROOM_DOJO_CAMERA': 'follow'} if getattr(args, 'follow_cam', False) else {}),
+        **({'MUSHROOM_DOJO_VARIETY': '1'} if args.mode == 'anneal' else {}),
         'MUSHROOM_DOJO_MODE': args.mode,
         'MUSHROOM_DOJO_TRIES': str(args.tries),
         'MUSHROOM_DOJO_STATE': str(state_dir / 'state.json'),
@@ -159,10 +161,11 @@ def main():
     r.add_argument('--state', help='state directory, defaulting to the selected drill under MushroomQA/dojo')
     r.add_argument('--drill', choices=tuple(DRILLS), help='drill name, defaulting to the thermostat focus for the standard state directory')
     r.add_argument('--level', type=int, choices=range(1, 11), help='fixed or confirmation arena level')
+    r.add_argument('--follow-cam', action='store_true', help='show a third-person follow camera on Mac')
     r.add_argument('--dog', action='store_true', help='parkour with an owned Mushroom')
     r.add_argument('--mode', choices=['anneal', 'fixed', 'confirm'], default='anneal')
-    r.add_argument('--tries', type=int, default=120)
-    r.add_argument('--batch', type=int, default=4)
+    r.add_argument('--tries', type=int, default=44)
+    r.add_argument('--batch', type=int, default=6)
     r.add_argument('--sessions', type=int, default=1)
     r.add_argument('--port', type=int, default=47301)
     r.add_argument('--fps', type=int, default=60)

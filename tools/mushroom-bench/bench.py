@@ -41,7 +41,7 @@ from dojo_transfer import NATURAL_SUITE, compare_dojo
 from postmortem_metrics import record_trial
 from regression_guards import END_ENTRY, end_entry_gate_trigger, regression_guards
 from resource_starts import STAGES as RESOURCE_STAGES, configured_cases, read_roster, score_report
-from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, record_hud_condition, summarize,
+from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, record_chat_condition, record_hud_condition, summarize,
                      violation_category, violation_counts, violation_events)
 from worker import REPO, admit_workers, clean_source_build, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
 from pool_supervisor import benchmark_host_receipts, recorded_java_pin
@@ -352,7 +352,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
         raise ValueError('--revision must identify an immutable commit by SHA')
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
-    native_revision = display_runtime(REPO, revision) if requested_hud is True else revision
+    native_revision = display_runtime(REPO, revision, hud=requested_hud is True, chat=chat_debug)
     supports_hud = hud_supported(native_revision)
     hud_debug = supports_hud and requested_hud is not False
     names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
@@ -444,11 +444,10 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     archive, digest = snapshot(native_revision, bench / 'snapshots')
     if adapter:
         adapted_revision = adapter['runtime_revisions']['base']
-        if hud_debug:
-            adapted_revision = display_runtime(REPO, adapted_revision)
-            adapter['runtime_revisions']['base'] = adapted_revision
+        adapted_revision = display_runtime(REPO, adapted_revision, hud=hud_debug, chat=chat_debug)
+        adapter['runtime_revisions']['base'] = adapted_revision
         _, adapted_digest = snapshot(adapted_revision, bench / 'snapshots')
-    if args.host == 'linux' and (native_revision != revision or adapter and hud_debug):
+    if args.host == 'linux' and (native_revision != revision or adapter and (hud_debug or chat_debug)):
         prepare_linux_revisions(qa_home, revision, [native_revision, *([adapted_revision] if adapter else [])])
     bridge_digest = getattr(args, 'bridge_sha256', None)
     if baritone_jar and args.baseline:
@@ -615,7 +614,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                     observer = {'observer_thread': observer_thread} if observer_thread else {}
                     result = launch_trial(runtime, jar, native_source, source, case_root, selected[name],
                                           case, slot, handle, args.tick_rate, stop, **observer)
-                result = record_hud_condition({**result, 'work_type': work_type, 'slot': slot}, hud_debug)
+                result = record_chat_condition(record_hud_condition({**result, 'work_type': work_type, 'slot': slot}, hud_debug), chat_debug)
                 result = record_world(result, case[1])
                 if (getattr(args, 'world_pool', None) or {}).get('focus') == 'terrain-traversal' and name in (
                         'S1-stone', 'S2-iron'):
@@ -643,16 +642,18 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
 
     def recover(name, root, request, case):
         item = collect_windows_trial(root, selected[name], case, request, stop)
-        finish_case('windows', name, case, run_id, root, record_hud_condition(item, hud_debug))
+        finish_case('windows', name, case, run_id, root, record_chat_condition(record_hud_condition(item, hud_debug), chat_debug))
 
     def recover_mac(name, root, request, case):
         item = collect_mac_trial(root, request, selected[name], case, stop)
         if item is not None:
-            finish_case('mac', name, case, run_id, root, record_hud_condition(item, hud_debug))
+            finish_case('mac', name, case, run_id, root, record_chat_condition(record_hud_condition(item, hud_debug), chat_debug))
         elif not stop.is_set():
             print(f'Retry Mac fixture {name}/{case[0]} after missing its native exit marker: {root}', flush=True)
             with pending_lock:
                 pending.insert(0, (name, case, run_id, True))
+
+    on_native_receipt = getattr(args, 'on_native_receipt', None)
 
     def drain():
         while True:
@@ -674,6 +675,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
             else:
                 print(f'{name} {item["fixture"]} {item["outcome"]} {item["report"]}', flush=True)
             checkpoint()
+            if on_native_receipt is not None:
+                on_native_receipt(name, item)
             discard_mac_fixture_copy(root, item, bench / 'retention.jsonl')
 
     checkpoint()
@@ -1073,7 +1076,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     sides = {base: 'base', candidate: 'candidate'}
 
     def runtime_groups(revision, names):
-        return display_runtime_groups(REPO, revision, names, adapter, sides[revision], hud=gate_hud)
+        return display_runtime_groups(REPO, revision, names, adapter, sides[revision], hud=gate_hud,
+                                      chat=getattr(args, 'chat_debug', args.host == 'linux'))
 
     if selected and gate_hud:
         metadata['hud_profile'] = {'blobs': checkout_blobs(REPO),
@@ -1306,7 +1310,7 @@ def parse_args():
                          help='Render the local thought HUD. Turn it off for matched display diagnostics.')
     execute.add_argument('--sample-hud-fps', action='store_true',
                          help='Record native in-world FPS samples for a paired HUD measurement')
-    execute.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=True)
+    execute.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
     execute.add_argument('--watch', action='store_true',
                          help='share a public Linux QA trial in the existing Multiverse live views')
     execute.add_argument('--host', choices=('mac', 'windows', 'linux', 'mixed'), default='mac')
@@ -1352,7 +1356,7 @@ def parse_args():
                       help='require parkour improvement on the exact SHAs before natural guard runs')
     gate.add_argument('--world-focus', choices=tuple(FOCUS_GROUPS),
                       help='match the selected start geographies in S1')
-    gate.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=True)
+    gate.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
     gate.set_defaults(hud_debug=True, rotating_worlds=True)
     gate.add_argument('--host', choices=('mac', 'windows', 'linux'), default='mac')
     gate.add_argument('--tick-rate', type=int, choices=range(1, 1001), default=20, metavar='TPS')
