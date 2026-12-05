@@ -3,6 +3,7 @@ package dev.alicon.mushroomyorkie.entity;
 import dev.alicon.mushroomyorkie.block.ModBlocks;
 import dev.alicon.mushroomyorkie.item.ModItems;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
@@ -139,7 +140,18 @@ final class ExpeditionPortalCastingClientScenario {
 		System.out.println("Native ten-block single-bucket frame and paired Nether crossing passed");
 	}
 
-	static void runRoundTrip(ClientGameTestContext ctx, TestWorldBuilder builder, Path status,
+	static boolean runRoundTripIfRequested(String stage, ClientGameTestContext context, TestWorldBuilder builder,
+			Path status, AtomicReference<UUID> originalDog) {
+		if (!"portal-cast".equals(stage) || !"1".equals(System.getenv("MUSHROOM_EXPEDITION_CAST_ROUND_TRIP"))) return false;
+		try {
+			runRoundTrip(context, builder, status, originalDog);
+		} catch (IOException failure) {
+			throw new UncheckedIOException(failure);
+		}
+		return true;
+	}
+
+	private static void runRoundTrip(ClientGameTestContext ctx, TestWorldBuilder builder, Path status,
 			AtomicReference<UUID> originalDog) throws IOException {
 		if (!"1".equals(System.getenv("MUSHROOM_EXPEDITION_OPEN_BANK"))) {
 			throw new AssertionError("The cast round trip requires the open-bank fixture");
