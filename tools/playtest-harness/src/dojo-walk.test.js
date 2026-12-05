@@ -133,3 +133,17 @@ test('carve a step: mine the top block and head room with the right tool, then h
   assert.equal(await carveStep(bare, { reason: 'blocked by minecraft:stone at 4,65,2' }, 64, 90), false);
   assert.equal(await carveStep(bare, { reason: 'blocked by minecraft:dirt at 4,65,2' }, 64, 90), true);
 });
+
+test('a closed door is opened, not treated as a wall', async () => {
+  const { openDoorway } = await import('./dojo-walk.mjs');
+  const calls = [];
+  const action = async (name, args) => {
+    calls.push(name);
+    if (name === 'observe') return { position: { x: 0.5, y: 64, z: 0.5 }, crosshair: { pos: [3, 64, 0] } };
+    if (name === 'interact_block') return { success: true };
+    return {};
+  };
+  assert.equal(await openDoorway(action, { reason: 'blocked by minecraft:oak_door at 3,64,0 (feet)' }), true);
+  assert.ok(calls.includes('interact_block'));
+  assert.equal(await openDoorway(action, { reason: 'blocked by minecraft:stone at 3,64,0' }), false);
+});
