@@ -19,7 +19,7 @@ command -v "$expedition_node" >/dev/null
 export MUSHROOM_EXPEDITION_STAGE="${MUSHROOM_EXPEDITION_STAGE:-adoption}"
 export MUSHROOM_EXPEDITION_SMOOTH_LOOK="${MUSHROOM_EXPEDITION_SMOOTH_LOOK:-1}"
 case "$MUSHROOM_EXPEDITION_STAGE" in
-  assisted|adoption|stone|iron|nether|nether-powder|stronghold|expedition|reunion|end-kit|defense|feeding|portal|portal-cast|nether-supplies|nether-distant-supplies|ender-supplies|shelter|field-sleep|camp-return|scouted-trail|equipment|end-entry|generated-end-entry|end-camp|end-camp-route|end-crystal|generated-end-crystals|end-return|eye-route|stronghold-approach|quarry-tools|quarry-iron|quarry-care|quarry-wake|dojo|strip-mining|cave-expedition|forest-fire|deep-dive|prepared-smelt|prepared-craft|prepared-nether-portal|prepared-iron-vein|prepared-iron-field|prepared-adoption|prepared-starter-gather|prepared-portal-bank|prepared-fortress) ;;
+  assisted|adoption|stone|iron|nether|nether-powder|stronghold|expedition|reunion|end-kit|defense|feeding|portal|portal-cast|nether-supplies|nether-distant-supplies|ender-supplies|shelter|field-sleep|camp-return|scouted-trail|equipment|end-entry|generated-end-entry|end-camp|end-camp-route|end-crystal|generated-end-crystals|end-return|eye-route|stronghold-approach|quarry-tools|quarry-iron|quarry-care|quarry-wake|dojo|strip-mining|cave-expedition|forest-fire|deep-dive|prepared-smelt|prepared-craft|prepared-nether-portal|prepared-iron-vein|prepared-iron-field|prepared-adoption|prepared-starter-gather|prepared-portal-bank|prepared-fortress|prepared-end-kit|prepared-stronghold|prepared-end-portal|prepared-end-camp|prepared-end-arena) ;;
   *) echo "Unknown MUSHROOM_EXPEDITION_STAGE: $MUSHROOM_EXPEDITION_STAGE" >&2; exit 2 ;;
 esac
 

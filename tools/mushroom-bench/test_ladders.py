@@ -9,8 +9,8 @@ from bench import run
 from fixtures import K, read_json, sha256, verify_prepared_manifest, write_json
 from heldout import configured_holdout
 from kb import KNOWLEDGE_DATABASE, writer
-from ladders import (CORE, SPEC, LadderRoster, baseline_scores, from_scratch_ready, gate_scoreboard, load_roster,
-                     require_prepared_route, rung_progress, rung_weights)
+from ladders import (CORE, SPEC, LadderRoster, baseline_scores, expedition_transitions, from_scratch_ready,
+                     gate_scoreboard, load_roster, require_prepared_route, rung_progress, rung_specs, rung_weights)
 from memo import owner_memo
 
 
@@ -20,6 +20,16 @@ AT = datetime(2026, 12, 4, 23, tzinfo=timezone.utc)
 
 
 class RungSchedulingTests(unittest.TestCase):
+    def test_prepared_catalog_covers_the_route_and_uses_native_launcher_stages(self):
+        repo = CORE.parents[2]
+        launcher = (repo / 'scripts/run-mushroom-java-survival.sh').read_text()
+        stages = next(line for line in launcher.splitlines() if line.startswith('  assisted|'))
+        allowed = set(stages.partition(')')[0].strip().split('|'))
+        _, rungs = rung_specs({row['id']: row for row in read_json(CORE)}, 3)
+        self.assertEqual({tuple(rung['transition']) for rung in rungs.values()}, expedition_transitions())
+        self.assertTrue(all(rung['start'] == {'kind': 'archive', 'origin': 'assisted'} for rung in rungs.values()))
+        self.assertLessEqual({rung['stage'] for rung in rungs.values()}, allowed)
+
     def test_full_route_waits_for_every_prepared_rung_to_pass(self):
         definitions = {
             name: {'start': {'origin': 'assisted', 'kind': 'archive'}, 'transition': edge}
