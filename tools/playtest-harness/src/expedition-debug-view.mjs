@@ -83,7 +83,7 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
     }
     return plain(value);
   };
-  let { objective, acted, discarded, dog, companion, decision, decisionAt, advice, progress, player, mushroom, driver } = previous;
+  let { objective, acted, discarded, dog, companion, decision, decisionAt, advice, progress, player, mushroom, driver, wheel } = previous;
   driver ??= identity.driver ?? 'Rules';
   const cave = ['cave-expedition', 'creative-cave-expedition', 'creative-ravine-expedition'].includes(identity.stage);
   for (const line of log) {
@@ -108,10 +108,19 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
     if (identity.stage === 'dojo' && row.action === 'dojo_try' && Number.isInteger(row.try)) {
       progress = `Try ${row.try} scored`;
     }
-    if (row.action === 'path-started' && row.status?.state === 'pathing') driver = 'Baritone';
-    if (row.action === 'path-started' && row.status?.state !== 'pathing'
-        || ['path-interrupted', 'path-terminal', 'path-released'].includes(row.action)
-        || row.ok && playerActions.has(row.action)) driver = 'Rules';
+    // Whoever holds the controls: the live watcher (Avatar) while it has the wheel, else Baritone or Rules.
+    if (row.action === 'watcher_wheel' && row.state === 'yielded' || row.action === 'watcher_drive') {
+      driver = 'Avatar driving';
+      wheel = clean(String(row.intent ?? '')) || wheel || 'its own idea';
+    } else if (row.action === 'watcher_wheel' && row.state === 'resumed' || row.action === 'watcher_hand_back') {
+      driver = 'Rules';
+      wheel = undefined;
+    } else if (driver !== 'Avatar driving') {
+      if (row.action === 'path-started' && row.status?.state === 'pathing') driver = 'Baritone';
+      if (row.action === 'path-started' && row.status?.state !== 'pathing'
+          || ['path-interrupted', 'path-terminal', 'path-released'].includes(row.action)
+          || row.ok && playerActions.has(row.action)) driver = 'Rules';
+    }
     if (row.action === 'controller_restored_save' && typeof row.dog === 'string') companion = row.dog;
     if (row.ok && playerActions.has(row.action)) acted = row.action.replaceAll('_', ' ');
     const actor = row.observation?.player ?? row.observation;
@@ -150,7 +159,7 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
   const voiced = voice?.line;
   const voiceLine = voiced ? `${voice.source === 'Avatar' ? 'Avatar' : 'Mushroom'} · ${voiced}` : null;
   const context = { ...identity, objective: goal, progress, decision, advice, thinking,
-    acted, discarded, player, mushroom, driver,
+    acted, discarded, player, mushroom, driver, wheel,
     ...(voiced ? { narration: voice, thinking: voiced } : {}) };
   if (identity.stage === 'dojo' && dojo?.drill === identity.drill) {
     const recentRecord = dojo.award?.text && Date.now() - Date.parse(dojo.award.at) < 30_000;
@@ -169,17 +178,17 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
     ].filter(Boolean).map(line => line.slice(0, 220));
     Object.assign(context, { dojo: { ...dojo, award: recentRecord ? dojo.award : null },
       thinking: [recentRecord && clean(dojo.award.text), voiced || `Trying: ${strategy}`].filter(Boolean).join(' · ') });
-    return { objective, acted, discarded, dog, companion, decision, decisionAt, advice, progress, player, mushroom, driver, context, lines };
+    return { objective, acted, discarded, dog, companion, decision, decisionAt, advice, progress, player, mushroom, driver, wheel, context, lines };
   }
   const fields = run.stage ? [
     [run.stage, [goal, progress].filter(Boolean).join(' · ')],
     ['Decision', thinking],
     ['Player', `${player ? `${player.health}/${player.maxHealth} HP · food ${player.food}/20` : 'vitals pending'} · Mushroom ${dog || 'unseen'}`],
-    [driver, [run.label, run.seedLabel].filter(Boolean).join(' · ')],
+    [driver, driver === 'Avatar driving' ? wheel : [run.label, run.seedLabel].filter(Boolean).join(' · ')],
   ] : [['Objective', objective], ['Acted on', acted], ['Dropped', discarded], ['Mushroom last seen', dog]];
   const lines = fields.flatMap(([label, value]) => value ? [`${label} · ${value}`.slice(0, 220)] : []);
   if (voiceLine) lines.push(voiceLine);
-  return { objective, acted, discarded, dog, companion, decision, decisionAt, advice, progress, player, mushroom, driver, context, lines };
+  return { objective, acted, discarded, dog, companion, decision, decisionAt, advice, progress, player, mushroom, driver, wheel, context, lines };
 }
 
 async function publish(report, deadline = Infinity) {
