@@ -44,7 +44,7 @@ function stallSpotPenalty([tx, , tz]) {
 const HEADROOM = /:(?:air|cave_air|void_air|short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_button|torch|wall_torch)$/;
 // Flowers have no collision, but wither roses and berry bushes can hurt a traveller.
 const WALKABLE_FLOWERS = /:(?:allium|azure_bluet|blue_orchid|cornflower|lily_of_the_valley|oxeye_daisy|(?:white|red|orange|pink)_tulip|rose_bush|lilac|peony|sunflower|pink_petals|torchflower)$/;
-const SUPPORT = /:(?:grass_block|dirt|dirt_path|coarse_dirt|podzol|stone|granite|andesite|diorite|deepslate|tuff|(?:deepslate_)?(?:coal|iron|copper|gold|redstone|lapis|diamond|emerald)_ore|cobblestone|cobbled_deepslate|(?:mossy_|cracked_)?stone_bricks|end_stone|end_stone_bricks|obsidian|bedrock|netherrack|nether_(?:quartz|gold)_ore|(?:(?:chiseled_)?polished_|gilded_)?blackstone|(?:cracked_)?polished_blackstone_bricks|basalt|smooth_basalt|soul_soil|soul_sand|crimson_nylium|warped_nylium|nether_bricks|(?:(?:cut|smooth|chiseled)_)?(?:red_)?sandstone|(?:[a-z_]+_)?terracotta|sand|gravel|snow_block|ice|packed_ice|blue_ice|\w+_(?:leaves|log|wood|planks))$/;
+const SUPPORT = /:(?:grass_block|dirt|dirt_path|coarse_dirt|podzol|mycelium|stone|granite|andesite|diorite|deepslate|tuff|(?:deepslate_)?(?:coal|iron|copper|gold|redstone|lapis|diamond|emerald)_ore|cobblestone|cobbled_deepslate|(?:mossy_|cracked_)?stone_bricks|end_stone|end_stone_bricks|obsidian|bedrock|netherrack|nether_(?:quartz|gold)_ore|(?:(?:chiseled_)?polished_|gilded_)?blackstone|(?:cracked_)?polished_blackstone_bricks|basalt|smooth_basalt|soul_soil|soul_sand|crimson_nylium|warped_nylium|nether_bricks|(?:(?:cut|smooth|chiseled)_)?(?:red_)?sandstone|(?:[a-z_]+_)?terracotta|sand|gravel|snow_block|ice|packed_ice|blue_ice|\w+_(?:leaves|log|wood|planks))$/;
 const LEAVES = /_leaves$/;
 const TABLE_COVER = /:(?:short_grass|tall_grass|fern|large_fern|dead_bush|dandelion|poppy|leaf_litter|wildflowers|\w+_leaves)$/;
 const QUARRY_BLOCK = /^minecraft:(?:grass_block|dirt|coarse_dirt|podzol|stone|andesite|diorite|granite|deepslate|smooth_basalt|(?:deepslate_)?(?:coal|copper|iron)_ore)$/;
@@ -71,7 +71,7 @@ export function isWaterColumnBlock(id) {
 }
 
 export function waterExitWaypoint(cells, [x, y, z], ceiling,
-  { fromShore = false, requireContinuation = fromShore, toward, bank } = {}) {
+  { fromShore = false, requireContinuation = fromShore, toward, bank, maxWaterTiles = Infinity } = {}) {
   const blocks = new Map(cells.map(({ x, y, z, b }) => [`${x},${y},${z}`, b]));
   const at = (a, b, c) => blocks.get(`${a},${b},${c}`);
   let surface = fromShore ? y - 1 : [y, y - 1, y + 1].find(height => isWaterColumnBlock(at(x, height, z)));
@@ -114,7 +114,9 @@ export function waterExitWaypoint(cells, [x, y, z], ceiling,
           isolatedBank ??= waypoint;
         }
       }
-      if (isWaterColumnBlock(support) && gap(at(tx, surface + 1, tz))) queue.push({ tile: [tx, tz], path: next });
+      if (next.length <= maxWaterTiles && isWaterColumnBlock(support)
+          && (maxWaterTiles === Infinity || !support.endsWith(':bubble_column'))
+          && gap(at(tx, surface + 1, tz))) queue.push({ tile: [tx, tz], path: next });
     }
   }
   if (toward || bank) {

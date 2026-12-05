@@ -427,6 +427,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 									status.getParent(), stage);
 						}
 					}
+					ExpeditionBoatView.sample(context, status);
 					context.waitTicks(10);
 				}
 				if (!passed) {

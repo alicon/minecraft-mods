@@ -776,10 +776,11 @@ async function surveyOpenWater(action, [x, y, z]) {
   return [...cells.values()];
 }
 
-export async function swimToDryGround(action, player, leaveShelf = false, toward, { openWaterYaw } = {}) {
+export async function swimToDryGround(action, player, leaveShelf = false, toward,
+  { openWaterYaw, plannedBank, waitForSwimmer, maxOpenPulses = 2_400 } = {}) {
   const shelf = leaveShelf ? String(feet(player)) : undefined;
-  const pulseLimit = Number.isFinite(openWaterYaw) ? 2_400 : 48;
-  let bank;
+  const pulseLimit = Number.isFinite(openWaterYaw) ? maxOpenPulses : 48;
+  let bank = plannedBank;
   let widerCells;
   let chartOrigin;
   let distanceInOpenWater = 0;
@@ -797,7 +798,12 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
       const cells = volume && !volume.stats?.unloadedChunks ? volume.cells : undefined;
       let route = cells && waterExitWaypoint(cells, center, center[1] + 6,
         { fromShore, requireContinuation: leaveShelf, toward, bank });
-      if ((fromShore || overWater) && !route?.waypoint) return false;
+      if ((fromShore || overWater) && !route?.waypoint) {
+        if (!Number.isFinite(openWaterYaw) || !fromShore || pulse > 4) return false;
+        await action('move', { yaw: openWaterYaw, forward: true, ticks: 8 });
+        player = await action('observe');
+        continue;
+      }
       if (player.inWater && bank && !route?.waypoint && cells) {
         route = waterExitWaypoint(cells, center, center[1] + 6);
       }
@@ -820,6 +826,11 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
       const waypoint = route?.waypoint && player.air >= 270 && player.position.y >= route.surface - 0.6
         ? route.waypoint : null;
       if (waypoint) {
+        if (waitForSwimmer && player.inWater && player.health >= 12 && !await waitForSwimmer()) {
+          await action('move', { jump: true, ticks: 14 });
+          player = await action('observe');
+          continue;
+        }
         const dx = waypoint[0] + 0.5 - player.position.x;
         const dz = waypoint[1] + 0.5 - player.position.z;
         const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
@@ -847,8 +858,51 @@ export async function swimToDryGround(action, player, leaveShelf = false, toward
   }
 }
 
+export async function crossToResourceBank(action, player, toward, companion, attempted) {
+  if (!toward || !safeCompanionWait(player) || isBedtime(player) || player.air < 270) return false;
+  const here = feet(player);
+  if (attempted.some(point => Math.hypot(point[0] - here[0], point[2] - here[2]) < 5)) return false;
+  const terrain = await action('get_blocks', { center: here, size: [35, 13, 35], format: 'json' });
+  if (!terrain?.cells || terrain.stats?.unloadedChunks) return false;
+  const crossing = waterExitWaypoint(terrain.cells, here, here[1] + 6,
+    { fromShore: true, toward, maxWaterTiles: 10 });
+  if (!crossing?.bank) return false;
+  const original = async () => (await action('get_entities', { type: DOG, radius: 24 }))?.entities
+    .find(entity => entity.uuid === companion);
+  if (companion) {
+    const dog = await original();
+    if (!dog || dog.sitting !== false || dog.health < 9 || dog.recentlyHurt || dog.distance > 4
+        || await companionWaterAtFeet(action, dog.pos) !== false) return false;
+  }
+  attempted.push(here);
+  const follow = companion ? async () => {
+    const dog = await original();
+    return dog?.health >= 9 && !dog.recentlyHurt && dog.distance <= 7;
+  } : undefined;
+  const reachedBank = await swimToDryGround(action, player, true, toward,
+    { plannedBank: crossing.bank, waitForSwimmer: follow });
+  let owner = await action('observe');
+  if (!reachedBank && owner?.inWater) {
+    await swimToDryGround(action, owner, false, here);
+    owner = await action('observe');
+  }
+  if (companion && !await waitForForagingCompanion(action, owner, await original(), 6,
+    { arrivalHeight: 3, waitForBank: true, stableBank: true })) {
+    const found = await regroupExpeditionCompanion(action, companion, here, [here], { waitForBank: true });
+    if (!found || await companionWaterAtFeet(action, found.pos) !== false) {
+      throw new Error('Could not reach a dry bank with the original Mushroom after the resource crossing');
+    }
+    owner = await action('observe');
+  }
+  return {
+    player: owner,
+    landed: reachedBank && owner?.onGround && !owner.inWater
+      && Math.hypot(owner.position.x - crossing.bank[0] - 0.5, owner.position.z - crossing.bank[2] - 0.5) <= 3,
+  };
+}
+
 export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail = [],
-    { tendShelter, tendSupplies } = {}) {
+    { tendShelter, tendSupplies, scoutWater } = {}) {
   const visited = [];
   const rejectedSteps = new Set();
   const triedAnimals = new Map();
@@ -1058,6 +1112,13 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       if (!target || (target.distance > 6 && (target === sheep || BACKUP_MEAT[target.type]))) {
         detour = scoutingDetour(scoutingTrail);
         if (detour) {
+          const crossed = await scoutWater?.(here, target?.pos);
+          if (crossed) {
+            detour = undefined;
+            scoutingTrail.length = 0;
+            stalls = 0;
+            continue;
+          }
           if (target) deferredAnimals.set(target.id, { pos: target.pos, distance: target.distance });
           sheepSighting = undefined;
           scoutingTrail.length = 0;
@@ -1091,6 +1152,11 @@ export async function gatherWool(action, descendFromCanopy, chooseRoute, craft, 
       stalls = 0;
     } else {
       stalls++;
+      if (stalls === 2 && await scoutWater?.(await action('observe'), target?.pos ?? lastSeen)) {
+        stalls = 0;
+        scoutingTrail.length = 0;
+        continue;
+      }
       if (stalls === 2 && here.onGround && await swimToDryGround(action, here, true)) {
         await reportScouting?.('Swam around the cliff to a bank with a dry walking route.');
         stalls = 0;
@@ -2313,9 +2379,9 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
 }
 
 export async function prepareAdoptionCamp(action, craft, descendFromCanopy,
-  { chooseRoute, reportScouting, timberSite, observedTrail, tendShelter, tendSupplies } = {}) {
+  { chooseRoute, reportScouting, timberSite, observedTrail, tendShelter, tendSupplies, scoutWater } = {}) {
   const bedding = await gatherWool(action, descendFromCanopy, chooseRoute, craft, reportScouting, observedTrail,
-    { tendShelter, tendSupplies });
+    { tendShelter, tendSupplies, scoutWater });
   if (typeof bedding !== 'string') {
     return { bed: bedding.bed, door: bedding.door, entrance: bedding.entrance };
   }
