@@ -93,5 +93,44 @@ class WheelTests(unittest.TestCase):
         self.assertEqual(wheel.image_part(('image/png', b'abc'))['image_url']['url'], 'data:image/png;base64,YWJj')
 
 
+class BrainstemTests(unittest.TestCase):
+    def test_low_air_in_water_swims_up_without_waiting_for_the_slow_brain(self):
+        calls = []
+
+        class Underwater(FakeBridge):
+            def do_POST(self):
+                message = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                result = {}
+                if message['method'] == 'tools/call':
+                    calls.append(message['params']['name'])
+                    if message['params']['name'] == 'observe':
+                        result = {'structuredContent': {'inWater': True, 'air': 90}}
+                body = json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Underwater)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        finished = threading.Event()
+        try:
+            with TemporaryDirectory() as folder:
+                report = Path(folder)
+                (report / wheel.BRIDGE).write_text(json.dumps({'port': server.server_address[1], 'token': 'secret'}))
+                reflexes = threading.Thread(target=wheel.brainstem, args=(report, finished, report / 'actions.jsonl'))
+                reflexes.start()
+                time.sleep(1.3)
+                finished.set()
+                reflexes.join()
+                rows = [json.loads(line) for line in (report / 'actions.jsonl').read_text().splitlines()]
+        finally:
+            server.shutdown()
+        self.assertIn('move', calls)
+        self.assertEqual(rows[0]['by'], 'brainstem')
+        self.assertTrue(rows[0]['args']['jump'])
+
+
 if __name__ == '__main__':
     unittest.main()
