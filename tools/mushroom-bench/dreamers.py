@@ -17,7 +17,7 @@ LENSES = {
                   '(https://arxiv.org/abs/2610.22319). Name the relevant primitive and source.',
 }
 FIELDS = ('title', 'hypothesis', 'segment', 'category', 'experiment', 'expected_change', 'success', 'refuted',
-          'mechanism', 'novelty')
+          'mechanism', 'novelty', 'lineage_issue')
 
 
 def run_lenses(root, run, prompt, schema, config):

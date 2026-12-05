@@ -1,0 +1,130 @@
+"""Promote exact native passes through the existing release coordinator."""
+
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+import subprocess
+import sys
+
+from fixtures import cases, read_json, sha256, unpack
+from kb import KNOWLEDGE_DATABASE, writer
+from pool_supervisor import require_benchmark_pass
+from worker import admit_workers, launch_trial, snapshot
+
+
+def mac_canary(home, root, revision, gate, definition):
+    runtime = home / 'mac-runtime'
+    bridge = next((jar for jar in runtime.glob('mc-agent-mcp-*.jar') if sha256(jar) == gate['bridge_sha256']), None)
+    if bridge is None:
+        raise ValueError('The exact bridge from the Mac gate is unavailable for the canary')
+    archive, digest = snapshot(revision, home / 'bench/snapshots')
+    case, = cases(home / 'bench/fixtures', definition, 1)
+    definition = {**definition, 'environment': {**definition.get('environment', {}),
+                                                'MUSHROOM_EXPEDITION_POLICY': 'fleet-hybrid',
+                                                'MUSHROOM_EXPEDITION_LIVE_VIEW': '0'}}
+    with TemporaryDirectory(prefix='mushroom-release-canary-', dir='/private/tmp') as source:
+        work = Path(source)
+        unpack(archive, digest, work, revision)
+        (slot, lease), = admit_workers(home / 'dads-beast', 1, 3600, 'mac', defer_to_gate=True)
+        with lease:
+            result = launch_trial(runtime, bridge, revision, work, root, definition, case, slot, 20, Event())
+    if result['outcome'] != 'pass':
+        raise RuntimeError(f'The release canary needs a scored native pass. Evidence {result["report"]}')
+    return Path(result['report'])
+
+
+def linux_canary(home, revision, gate):
+    for attempt in gate['attempts'].get(revision, []):
+        for path in (home / 'bench/results').glob(f'*/{attempt}.json'):
+            receipt = read_json(path)
+            if (receipt.get('revision') != revision or receipt.get('hosts') != ['linux']
+                    or receipt.get('bridge_sha256') != gate['bridge_sha256']):
+                continue
+            for segment in receipt.get('segments', {}).values():
+                for case in segment.get('runs', []):
+                    if (case.get('origin') != 'natural' or case.get('outcome') != 'pass'
+                            or case.get('returncode') != 0):
+                        continue
+                    report = Path(case['report'])
+                    if (report / 'source-build.txt').read_text().strip() == f'Revision {revision}':
+                        return report
+    raise RuntimeError('The Linux pass needs an exact natural Survival canary from the same bridge')
+
+
+def confirmed_pass(home, row):
+    gate = require_benchmark_pass(home, row['candidate'], host=row['lane'], base=row['base'])
+    digest = hashlib.sha256(json.dumps(gate, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    with writer(home / KNOWLEDGE_DATABASE) as db:
+        expected = db.execute('SELECT receipt_sha256 FROM gate_generation WHERE generation=? AND verdict=?',
+                              (row['generation'], 'PASS')).fetchone()
+    if expected != (digest,) or gate.get('override') or not gate.get('measured_scope'):
+        raise ValueError('Autonomous release requires the same measured PASS recorded for this generation')
+    return gate
+
+
+class StalePass(ValueError):
+    pass
+
+
+def deploy(home, repo, directory, row, definitions):
+    from bench import production_pin
+
+    revision, lane = row['candidate'], row['lane']
+    release = home / 'releases' / f'production-{lane}-java.json'
+    pin = read_json(release) if release.is_file() else {}
+    live = production_pin(home, lane)
+    if live not in (revision, row['base']):
+        raise StalePass('Production advanced after the exact gate comparison')
+    if pin.get('revision') == revision:
+        gate = confirmed_pass(home, row)
+        if pin.get('benchmark_gate') != gate:
+            raise ValueError('The installed pin uses a different gate decision')
+    else:
+        gate = confirmed_pass(home, row)
+        tool = [sys.executable, str(repo / 'tools/mushroom-release/release.py'), '--qa-home', str(home)]
+
+        def coordinate(*args):
+            return subprocess.check_output([*tool, *args], cwd=repo, stdin=subprocess.DEVNULL, text=True).strip()
+
+        existing = home / 'releases' / f'{lane}-java-{revision}' / 'release.json'
+        release_id = f'{lane}-java-{revision}'
+        if not existing.exists():
+            release_id = coordinate('submit', f'{lane}-java', revision, '--owner', '#290 autonomous selection',
+                                    '--issue', f'#{row["issue"]}')
+        if read_json(existing)['status'] in ('queued', 'staging', 'staging-failed'):
+            coordinate('stage', release_id)
+        if lane == 'mac':
+            attempt = next((index for index in range(1, 3)
+                            if not (directory / f'native-canary-{index}').exists()), None)
+            if attempt is None:
+                raise RuntimeError('Release canary retries exhausted')
+            report = mac_canary(home, directory / f'native-canary-{attempt}', revision, gate, definitions['S0-adopt'])
+        else:
+            report = linux_canary(home, revision, gate)
+        coordinate(f'promote-{lane}-java', release_id, '--native-report', str(report))
+        pin = read_json(release)
+        if pin.get('revision') != revision or pin.get('benchmark_gate') != gate:
+            raise RuntimeError('The release coordinator did not confirm the exact production pin')
+    if production_pin(home, lane) != revision:
+        raise RuntimeError('The configured pool pin and the release receipt disagree')
+    with writer(home / KNOWLEDGE_DATABASE) as db:
+        db.execute("""UPDATE candidate_bet SET state='promoted', updated_at=?
+            WHERE issue=? AND state='passed' AND candidate=? AND generation=?""",
+                   (pin['at'], row['issue'], revision, row['generation']))
+
+
+def rebaseline(home, repo, row):
+    from bench import production_pin
+
+    lane, revision = row['lane'], row['candidate']
+    start = 'linux-' if lane == 'linux' else ''
+    path = home / 'bench/results' / f'baseline-{start}{revision}.json'
+    if path.is_file() or production_pin(home, lane) != revision:
+        return
+    subprocess.run([sys.executable, str(repo / 'tools/mushroom-bench/bench.py'), '--qa-home', str(home),
+                    'run', '--host', lane, '--revision', revision, '--baseline', '--slot-wait', '3600'],
+                   cwd=repo, check=True, stdin=subprocess.DEVNULL)
+    if not path.is_file():
+        raise RuntimeError('The production re-baseline ended without a baseline receipt')

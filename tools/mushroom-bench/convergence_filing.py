@@ -53,6 +53,8 @@ def issue_item(bet, request_id):
     if 'lens' in bet:
         body += (f'\n\n**Lens** {bet["lens"]} · {bet["novelty"]}\n\n'
                  f'**Mechanism** {bet["mechanism"]}')
+        if lineage := bet.get('lineage_issue'):
+            body += f'\n\n**Lineage** #{lineage}'
     fingerprint = sha256(body.encode()).hexdigest()
     return {'marker': marker, 'evidence_marker': f'<!-- mushroom-bet-proof:{fingerprint} -->',
             'title': f'Structural bet · {bet["title"]} [{identity[:8]}]', 'evidence': body}

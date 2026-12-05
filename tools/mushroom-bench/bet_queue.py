@@ -26,6 +26,13 @@ CREATE TABLE IF NOT EXISTS candidate_bet (
     generation INTEGER REFERENCES gate_generation(generation),
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS candidate_job (
+    issue INTEGER PRIMARY KEY REFERENCES candidate_bet(issue),
+    segment TEXT,
+    category TEXT,
+    lineage INTEGER REFERENCES candidate_bet(issue),
+    reason TEXT
+);
 CREATE UNIQUE INDEX IF NOT EXISTS candidate_bet_gates ON candidate_bet(candidate, base, lane)
     WHERE candidate IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS candidate_bet_active_tweak ON candidate_bet(target)
@@ -52,6 +59,9 @@ def rejection_reason(db, bet):
     target, identity = proposal_key(bet)
     if db.execute('SELECT 1 FROM candidate_bet WHERE identity = ?', (identity,)).fetchone():
         return 'mechanism already proposed for this target'
+    if (lineage := bet.get('lineage_issue')) and not db.execute(
+            "SELECT 1 FROM candidate_bet WHERE issue = ? AND state = 'retired'", (lineage,)).fetchone():
+        return 'the cited lineage is not a scored retired candidate'
     if bet.get('novelty') != 'tweak':
         return None
     if db.execute("""SELECT 1 FROM candidate_bet WHERE target = ? AND novelty = 'tweak'
@@ -81,6 +91,8 @@ def register(db, bet, issue):
                (issue, identity, target, bet.get('mechanism') or bet['hypothesis'],
                 bet.get('lens', 'convergence'), bet.get('novelty', 'structural'),
                 bet['success'], bet['refuted'], now()))
+    db.execute('INSERT INTO candidate_job (issue, segment, category, lineage) VALUES (?, ?, ?, ?)',
+               (issue, bet.get('segment'), bet.get('category'), bet.get('lineage_issue') or None))
 
 
 def begin_gate(db, issue, candidate, base, lane):
@@ -92,6 +104,8 @@ def begin_gate(db, issue, candidate, base, lane):
         raise ValueError('A bet needs distinct exact commits and a Java lane')
     if row == ('gating', candidate, base, lane):
         return True
+    if row[0] == 'building' and (row[2], row[3]) != (base, lane):
+        raise ValueError(f'Bet #{issue} is assigned to another base or lane')
     if row[0] not in ('queued', 'building'):
         raise ValueError(f'Bet #{issue} is already {row[0]}')
     db.execute("""UPDATE candidate_bet SET state = 'gating', candidate = ?, base = ?, lane = ?, updated_at = ?
@@ -115,6 +129,6 @@ def apply_gate(db, digest, receipt):
 def inventory(db):
     with closing(db.cursor()) as cursor:
         cursor.row_factory = sqlite3.Row
-        cursor.execute("""SELECT b.*, g.reason AS gate_reason, g.receipt AS gate_receipt
-            FROM candidate_bet b LEFT JOIN gate_generation g USING (generation) ORDER BY b.issue""")
+        cursor.execute("""SELECT b.*, g.reason AS gate_reason, g.receipt AS gate_receipt,\n                   j.segment, j.category, j.lineage, j.reason AS worker_reason
+            FROM candidate_bet b LEFT JOIN gate_generation g USING (generation)\n                LEFT JOIN candidate_job j USING (issue) ORDER BY b.issue""")
         return [dict(row) for row in cursor.fetchall()]

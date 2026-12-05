@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 from urllib.error import URLError
 from uuid import UUID
 
+import bet_queue
 import dreamers
 
 from convergence_filing import github_client, publish_review
@@ -178,7 +179,8 @@ def settings(qa_home, config_path):
     if type(seconds) is not int or seconds < DEFAULT_TIMEOUT:
         raise ValueError('The independent reviewer needs at least 2700 seconds')
     return {'timeout_seconds': seconds, 'codex': data.get('codex') or shutil.which('codex') or CODEX_APP,
-            'model': data.get('model'), 'autonomous': data.get('autonomous') is True, 'history_start': date.fromisoformat(data.get('history_start', HISTORY_START)).isoformat()}
+            'model': data.get('model'), 'autonomous': data.get('autonomous') is True,
+            'autonomous_selection': data.get('autonomous_selection') is True, 'history_start': date.fromisoformat(data.get('history_start', HISTORY_START)).isoformat()}
 
 
 def run_read_only(root, key, prompt, schema, config):
@@ -236,8 +238,10 @@ def validate_bet(bet, segments, categories):
     fields = set(dreamers.FIELDS) if is_dreamer else set(BET_FIELDS)
     if is_dreamer:
         fields.add('lens')
-    if (set(bet) != fields or any(not isinstance(bet[key], str) for key in fields)
-            or any(not bet[key].strip() for key in fields if key != 'category')
+    strings = fields - {'lineage_issue'}
+    if (set(bet) != fields or any(not isinstance(bet[key], str) for key in strings)
+            or any(not bet[key].strip() for key in strings if key != 'category')
+            or is_dreamer and (type(bet['lineage_issue']) is not int or bet['lineage_issue'] < 0)
             or bet['segment'] not in segments or bet['category'] and bet['category'] not in categories
             or len(bet['title']) > 180 or bet['success'] == bet['refuted']
             or is_dreamer and (bet['lens'] not in dreamers.LENSES or bet['novelty'] not in ('structural', 'tweak'))):
@@ -274,6 +278,14 @@ def review_request(qa_home, repo, config, source=None):
         if config.get('autonomous') and any(t['kind'] in ('candidate-floor', 'exploration-thermostat') for t in triggers):
             fields = dict.fromkeys(dreamers.FIELDS, STRING)
             fields['novelty'] = {'type': 'string', 'enum': ['tweak', 'structural']}
+            fields['lineage_issue'] = {'type': 'integer', 'minimum': 0}
+            candidate_path = root / 'visible-candidate-history.json'
+            if not candidate_path.is_file():
+                with writer(database) as db:
+                    history = [{key: row[key] for key in ('issue', 'target', 'mechanism', 'state', 'gate_reason',
+                                                          'novelty', 'lens', 'candidate', 'lineage')}
+                               for row in bet_queue.inventory(db)]
+                write_json(candidate_path, history)
             fields['segment'] = review_schema()['properties']['bets']['items']['properties']['segment']
             schema = object_schema({'bets': {'type': 'array', 'maxItems': 2, 'items': object_schema(fields)}})
             categories = {item['key'] for item in packet['category_examples']}
@@ -284,7 +296,10 @@ def review_request(qa_home, repo, config, source=None):
                     'Propose up to two distinct natural-survival mechanisms, with criteria that can refute them. '
                     'Specify the mechanism as a short concrete phrase. A structural bet changes the decision mechanism. '
                     'A tweak changes a parameter. Use the visible suite and keep assisted starts separate. '
-                    'Retired hypotheses can inspire a different mechanism with evidence that distinguishes it.'),
+                    f'Consult the visible candidate history {candidate_path} for deduplication and lineage ideas. '
+                    'Use a nonzero lineage issue only when a retired candidate visibly improved a component '
+                    'and you can name the different mechanism that preserves the improvement. '
+                    'Set lineage_issue to zero when starting a new lineage.'),
                 schema, config, lambda bet: validate_bet(bet, fields['segment']['enum'], categories),
                 structural=any(t.get('structural') for t in triggers))
             write_json(root / 'review.json', {'bets': accepted})
@@ -352,10 +367,17 @@ def main():
             with writer(root / KNOWLEDGE_DATABASE) as db:
                 status = check(root, db, as_of=datetime.now(timezone.utc), started=utc(config['history_start']),
                                autonomous=config['autonomous'])
+            if args.publish and config['autonomous_selection']:
+                from bet_factory import start_workers
+
+                start_workers(root, args.repo.resolve())
             if args.publish and status['improvement']:
                 from memo import publish_improvement_card
 
-                publish_improvement_card(root, status['improvement'])
+                try:
+                    publish_improvement_card(root, status['improvement'])
+                except (OSError, ValueError, URLError) as error:
+                    print(f'Improvement decision card is pending: {error}', file=sys.stderr)
             if status['pending'] and source is None:
                 from bench import production_pin
 
@@ -364,6 +386,8 @@ def main():
         if receipt and args.publish:
             receipt['publication'] = publish_review(root, Path(receipt['root']), receipt, HEADINGS,
                                                     github_client(root), args.bet)
+            if args.check and config['autonomous_selection']:
+                start_workers(root, args.repo.resolve())
         if args.check and args.publish:
             from memo import publish_due_memos
             publish_due_memos(root, datetime.now(timezone.utc))
