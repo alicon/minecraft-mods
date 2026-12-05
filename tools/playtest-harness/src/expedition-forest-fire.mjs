@@ -19,7 +19,7 @@ async function useOnFloor(action, item, target) {
 
 export async function runForestFire(action, report, narrate, writeMarker) {
   const config = JSON.parse(await readFile(join(report, 'forest-fire-fixture.json'), 'utf8'));
-  const { ignitions, pattern, assembly, rescue } = config;
+  const { ignitions, pattern, assembly, rescue, obstruction } = config;
   const statusPath = join(report, 'forest-fire-live.json');
   const readLive = async () => {
     const raw = await readFile(statusPath, 'utf8').catch(error => {
@@ -63,9 +63,10 @@ export async function runForestFire(action, report, narrate, writeMarker) {
     await narrate('Decision', 'Mushroom is still in danger. Try the water bucket from the dry lookout.');
     await writeMarker('forest-fire-rescue');
     await useOnFloor(action, 'minecraft:water_bucket', rescue);
-    const passage = [rescue[0] - 1, rescue[1] + 1, rescue[2]];
-    if (/_leaves$/.test(await blockAt(action, passage) ?? '')) await breakVisible(action, passage);
-    await setTimeout(650);
+    await setTimeout(300);
+    if (await blockAt(action, rescue) === 'minecraft:water') await writeMarker('forest-fire-rescue-water');
+    if (obstruction && /_(?:log|leaves)$/.test(await blockAt(action, obstruction) ?? '')
+        && (await breakVisible(action, obstruction))?.broken) await writeMarker('forest-fire-rescue-cleared');
   }
   if (state.health > 0) {
     await narrate('Decision', 'Wait on the open west path for Mushroom to regroup.');

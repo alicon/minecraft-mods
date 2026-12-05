@@ -47,6 +47,7 @@ final class ExpeditionForestFireClientScenario {
 		configuration.addProperty("pattern", pattern.id);
 		configuration.add("assembly", coordinates(fixture.assembly()));
 		configuration.add("rescue", coordinates(fixture.rescue()));
+		if (fixture.obstruction() != null) configuration.add("obstruction", coordinates(fixture.obstruction()));
 		var ignitions = new JsonArray();
 		for (var ignition : fixture.ignitions()) {
 			var site = new JsonObject();
@@ -66,9 +67,11 @@ final class ExpeditionForestFireClientScenario {
 			String state = Files.readString(status);
 			boolean regroup = Files.isRegularFile(status.resolveSibling("forest-fire-regroup"));
 			boolean rescue = Files.isRegularFile(status.resolveSibling("forest-fire-rescue"));
+			boolean water = Files.isRegularFile(status.resolveSibling("forest-fire-rescue-water"));
+			boolean cleared = Files.isRegularFile(status.resolveSibling("forest-fire-rescue-cleared"));
 			final int elapsed = tick;
 			var snapshot = server.computeOnServer(minecraft -> monitor.sample(minecraft.overworld(),
-					minecraft.getPlayerList().getPlayer(ownerId), elapsed, regroup, rescue));
+					minecraft.getPlayerList().getPlayer(ownerId), elapsed, regroup, rescue, water, cleared));
 			writeLive(liveFile, snapshot);
 			if (!initialPicture && monitor.ignitedAt >= 0) {
 				context.takeScreenshot("expedition-survival-forest-fire-ignition");
@@ -149,6 +152,13 @@ final class ExpeditionForestFireClientScenario {
 			}
 		}
 		for (var ignition : ignitions) buildFuel(level, ignition);
+		BlockPos obstruction = null;
+		if (pattern == Pattern.RING) {
+			// Leave a dry approach on either side. The player can also widen the
+			// route beside the rescue water by cutting a visible fallen log.
+			obstruction = center.offset(-2, 0, -1);
+			level.setBlockAndUpdate(obstruction, Blocks.BIRCH_LOG.defaultBlockState());
+		}
 		if (pattern == Pattern.CREEP) {
 			for (int x = 1; x <= 3; x++) {
 				level.setBlockAndUpdate(center.offset(x, -1, 0), Blocks.OAK_PLANKS.defaultBlockState());
@@ -161,7 +171,7 @@ final class ExpeditionForestFireClientScenario {
 		dog.claimFor(owner);
 		dog.setPos(Vec3.atBottomCenterOf(center));
 		level.addFreshEntity(dog);
-		return new Fixture(center, lookout, assembly, rescue, dog, ignitions);
+		return new Fixture(center, lookout, assembly, rescue, obstruction, dog, ignitions);
 	}
 
 	private static void plantTree(ServerLevel level, BlockPos trunk, int species) {
@@ -221,7 +231,7 @@ final class ExpeditionForestFireClientScenario {
 		}
 	}
 
-	private record Fixture(BlockPos center, BlockPos lookout, BlockPos assembly, BlockPos rescue,
+	private record Fixture(BlockPos center, BlockPos lookout, BlockPos assembly, BlockPos rescue, BlockPos obstruction,
 			MushroomYorkieEntity dog, List<Ignition> ignitions) {}
 
 	private static final class Monitor {
@@ -248,6 +258,8 @@ final class ExpeditionForestFireClientScenario {
 		private boolean autonomousWaterExtinguished;
 		private boolean helpReleased;
 		private boolean playerRescue;
+		private boolean playerPlacedWater;
+		private boolean playerClearedEscape;
 		private boolean ownerReachedAssembly;
 		private boolean wasBurning;
 		private boolean alive;
@@ -262,7 +274,7 @@ final class ExpeditionForestFireClientScenario {
 			this.autonomousMinimumHealth = startingHealth;
 		}
 
-		private JsonObject sample(ServerLevel level, ServerPlayer owner, int tick, boolean regroup, boolean rescue) {
+		private JsonObject sample(ServerLevel level, ServerPlayer owner, int tick, boolean regroup, boolean rescue, boolean water, boolean cleared) {
 			var dog = fixture.dog();
 			alive = dog.isAlive();
 			minimumHealth = Math.min(minimumHealth, alive ? dog.getHealth() : 0);
@@ -308,6 +320,8 @@ final class ExpeditionForestFireClientScenario {
 			waterExtinguished |= extinguishedInWater;
 			wasBurning = dog.isOnFire();
 			playerRescue |= rescue;
+			playerPlacedWater |= water;
+			playerClearedEscape |= cleared;
 			if (regroup && followAt < 0) followAt = tick;
 			if (followAt >= 0) {
 				boolean atAssembly = Vec3.atBottomCenterOf(fixture.assembly()).distanceTo(owner.position()) <= 1.5;
@@ -355,6 +369,8 @@ final class ExpeditionForestFireClientScenario {
 			score.addProperty("water_extinguished", waterExtinguished);
 			score.addProperty("autonomous_water_extinguished", autonomousWaterExtinguished);
 			score.addProperty("player_rescue_attempted", playerRescue);
+			score.addProperty("player_placed_rescue_water", playerPlacedWater);
+			score.addProperty("player_cleared_escape_path", playerClearedEscape);
 			score.addProperty("regroup_ticks", regroupAt >= 0 ? regroupAt - followAt : -1);
 			score.addProperty("owner_reached_regroup_point", ownerReachedAssembly);
 			score.addProperty("regrouped", regroupAt >= 0);
