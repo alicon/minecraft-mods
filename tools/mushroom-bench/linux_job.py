@@ -217,17 +217,21 @@ def host_capacity(bench):
     available = next(int(line.split()[1]) * 1024 for line in Path('/proc/meminfo').read_text().splitlines()
                      if line.startswith('MemAvailable:'))
     active, starting = 0, 0
+    native_jobs = []
     for job in (bench / 'jobs').glob('*'):
         if not JOB_ID.fullmatch(job.name) or (job / 'scored.json').is_file():
             continue
         status = inspect_job(bench, job.name)
         if status['state'] == 'running':
-            if status.get('native') in ('ready', 'resuming', 'held', 'victory'):
+            native = status.get('native')
+            if native in ('ready', 'resuming', 'held', 'victory'):
                 active += 1
             else:
                 starting += 1
+            if LIVE_JOB.fullmatch(job.name):
+                native_jobs.append({'job': job.name, 'native': native})
     return {'available_bytes': available, 'bench_active_count': active, 'starting_count': starting,
-            'disk_admission': linux_disk_has_room(bench)}
+            'disk_admission': linux_disk_has_room(bench), 'native_jobs': sorted(native_jobs, key=lambda row: row['job'])}
 
 
 def runtime_receipt(bench, revision):

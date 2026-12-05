@@ -38,6 +38,24 @@ SIDE_OBJECTIVES = {
     "stronghold": "Find the stronghold and open the End portal",
 }
 
+BENCHMARK_OBJECTIVES = {
+    "S0-adopt": "Adopt and feed Mushroom",
+    "S1-stone": "Craft stone tools during Survival",
+    "S2-iron": "Mine and smelt iron for the expedition kit",
+    "S3-portal": "Build, light, and enter a Nether portal",
+    "S4-blaze": "Earn a blaze rod with Mushroom",
+    "S5-eyes": "Craft Eyes of Ender",
+    "S6-end-entry": "Enter the End with Mushroom",
+    "S7-crystals": "Clear the End crystals with Mushroom sheltered",
+    "S8-dragon": "Defeat the Ender Dragon and return with Mushroom",
+}
+
+
+def benchmark_quest(segment, stage):
+    if isinstance(segment, str) and segment in BENCHMARK_OBJECTIVES:
+        return {"kind": "side", "objective": BENCHMARK_OBJECTIVES[segment]}
+    return describe({"stage": stage})
+
 
 def milestone(campaign):
     if not isinstance(campaign, dict) or campaign.get("stage") != "expedition":

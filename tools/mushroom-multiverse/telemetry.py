@@ -18,7 +18,7 @@ import urllib.request
 
 from audit import QA_HOME, ROOT, connect, identity, initialize, put
 from ingest import GITHUB, STAMP, add_image, clean, read, read_json, tail
-from quests import campaign_quest, describe, local_quest, store_quest, worker_quest
+from quests import benchmark_quest, campaign_quest, describe, local_quest, store_quest, worker_quest
 from timeline_data import SAMPLE_TTL, epoch
 
 PLAY_IDLE = 120
@@ -34,7 +34,7 @@ STATIONARY_ACTIVITY = {
     "charcoal": "Making charcoal",
     "smelting": "Smelting iron",
 }
-MAC, WINDOWS = "Mac · Java", "Windows · Java"
+MAC, WINDOWS, LINUX = "Mac · Java", "Windows · Java", "Linux · Java"
 MAC_BEDROCK, SWITCH_BEDROCK = "Mac · Bedrock", "Switch · Bedrock"
 BEDROCK_SERVER = "Bedrock server"
 SWITCH_ESP32_URL = "http://192.168.0.106/api/status"
@@ -314,7 +314,7 @@ def latest_mac_report(root):
 
 def mac_benchmark_reports(roots, sampled):
     """Match benchmark clients to the report roots written by the worker."""
-    reports, stages, unresolved = {}, {}, set()
+    reports, quests, unresolved = {}, {}, set()
     bench = (QA_HOME / "bench").resolve()
     for root in roots:
         if not root.name.startswith("mushroom-bench-") or (root / ".mushroom-private-benchmark").is_file():
@@ -329,7 +329,7 @@ def mac_benchmark_reports(roots, sampled):
             continue
         stage = launch.get("stage")
         if isinstance(stage, str) and re.fullmatch(r"[a-z0-9-]{1,40}", stage):
-            stages[root] = stage
+            quests[root] = benchmark_quest(launch.get("segment"), stage)
         report = next(report_root.glob("expedition-survival.*"), None)
         if report is not None:
             reports[root.resolve()] = report
@@ -349,7 +349,7 @@ def mac_benchmark_reports(roots, sampled):
                     previous = reports.get(root)
                     if previous is None or observed.st_mtime_ns > (previous / "source-root").stat().st_mtime_ns:
                         reports[root] = report
-    return reports, stages
+    return reports, quests
 
 
 def mac_java_commands():
@@ -394,7 +394,7 @@ def mac_clients(sampled):
                 roots[root].add(line.split()[0][0])
     results = assisted_java_client(commands, sampled)
     private = 0
-    benchmark_reports, benchmark_stages = mac_benchmark_reports(roots, sampled)
+    benchmark_reports, benchmark_quests = mac_benchmark_reports(roots, sampled)
     for root, states in roots.items():
         report = benchmark_reports.get(root.resolve()) or latest_mac_report(root)
         if private_mac_benchmark(root, report):
@@ -403,8 +403,8 @@ def mac_clients(sampled):
         if report is None:
             state = "held" if states == {"T"} else "starting"
             reason = "Java client detected · awaiting its Survival report"
-            if root in benchmark_stages:
-                results[root.name] = (sampled, state, reason, describe({"stage": benchmark_stages[root]}))
+            if root in benchmark_quests:
+                results[root.name] = (sampled, state, reason, benchmark_quests[root])
             else:
                 results[root.name] = (sampled, state, reason)
             continue
@@ -434,7 +434,53 @@ def mac_clients(sampled):
         results[f"private-benchmark-{index}"] = (sampled, "active", "Private benchmark capacity")
     return results, True
 
+def linux_clients(sampled):
+    snapshot = read_json(QA_HOME / "dads-beast/pool-state.json")
+    if not isinstance(snapshot, dict) or not 0 <= sampled - epoch(snapshot.get("at_utc")) <= SAMPLE_TTL:
+        return {}, False
+    host = snapshot.get("linux") or {}
+    if host.get("status") != "online" or not isinstance(host.get("native_jobs"), list):
+        return {}, False
+    pending = {row["job"]: row.get("native") for row in host["native_jobs"] if isinstance(row, dict)
+               and isinstance(row.get("job"), str) and re.fullmatch(r"linux-[0-9a-f]{24}", row["job"])}
+    results = {}
+    if pending:
+        public = (QA_HOME / "bench/runs").resolve()
+        for receipt in public.glob("*/*/*/*/linux-job.json"):
+            with suppress(OSError):
+                started = receipt.stat().st_mtime
+                if not -1 <= sampled - started <= 8 * 3600:
+                    continue
+                if receipt.is_symlink() or not receipt.resolve().is_relative_to(public):
+                    continue
+                data = read_json(receipt)
+                if not isinstance(data, dict) or data.get("job") not in pending:
+                    continue
+                watch = data["job"]
+                native = pending.pop(watch)
+                stage = (data.get("request") or {}).get("stage")
+                quest = benchmark_quest(receipt.parents[2].name, stage) if isinstance(stage, str) else {}
+                if native == "held":
+                    state, reason = "held", "Linux Java client on hold"
+                elif native in {"ready", "victory"}:
+                    state, reason = "in_game", "Linux Java benchmark ready on its fixture"
+                else:
+                    state, reason = "starting", "Starting the Linux Java benchmark client"
+                observed = (int(started), state, reason)
+                results[watch] = (*observed, quest) if quest else observed
+                if not pending:
+                    break
+    for index, native in enumerate(pending.values(), start=1):
+        state = "in_game" if native in {"ready", "victory"} else "starting"
+        results[f"anonymous-linux-benchmark-{index}"] = (sampled, state, "Linux Java benchmark capacity")
+    return results, True
+
+
 def windows_clients(sampled):
+    pool = read_json(QA_HOME / "dads-beast/pool-state.json")
+    if (isinstance(pool, dict) and 0 <= sampled - epoch(pool.get("at_utc")) <= SAMPLE_TTL
+            and (pool.get("windows") or {}).get("reason") == "booted on demand"):
+        return {}, True
     reporter = (QA_HOME/"dads-beast/worker-report.ps1").read_text(encoding="utf-8")
     quests = Path(__file__).with_name("windows_quests.ps1").read_text(encoding="utf-8")
     command = ["/usr/bin/python3", str(QA_HOME/"dads-beast/windows-qa-ssh.py")]
@@ -714,6 +760,7 @@ def main():
     initialize()
     samplers = (
         (MAC, mac_clients),
+        (LINUX, linux_clients),
         (WINDOWS, windows_clients),
         (MAC_BEDROCK, mac_bedrock_clients),
         (SWITCH_BEDROCK, switch_clients),
