@@ -16,6 +16,7 @@ if [ ! -f "$expedition_jar" ]; then
 fi
 expedition_node=${MUSHROOM_EXPEDITION_NODE:-node}
 command -v "$expedition_node" >/dev/null
+export MUSHROOM_EXPEDITION_LIVE_VIEW="${MUSHROOM_EXPEDITION_LIVE_VIEW:-1}"
 export MUSHROOM_EXPEDITION_STAGE="${MUSHROOM_EXPEDITION_STAGE:-adoption}"
 export MUSHROOM_EXPEDITION_SMOOTH_LOOK="${MUSHROOM_EXPEDITION_SMOOTH_LOOK:-1}"
 case "$MUSHROOM_EXPEDITION_STAGE" in

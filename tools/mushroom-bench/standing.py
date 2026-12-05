@@ -208,7 +208,7 @@ class Backlog:
             if revision != trial.revision:
                 prepare_linux_revisions(self.qa, trial.revision, [revision])
             return launch_linux_trial(self.pool, digest, self.bridge_digest, revision, root,
-                                      segment, trial.case, slot, trial.rate, self.native_stop, watch=trial.exploration)
+                                      segment, trial.case, slot, trial.rate, self.native_stop, watch=segment.get('environment', {}).get('MUSHROOM_EXPEDITION_LIVE_VIEW') != '0')
         pin = (read_json(self.pool / 'pool-config.json').get('fleet_campaign_rollout') or {}).get('mac', {})
         profile = pin.get('walking_profile') or {}
         if pin.get('exact_revision') == trial.revision and profile.get('driver') == 'baritone':

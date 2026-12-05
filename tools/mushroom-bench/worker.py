@@ -402,6 +402,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
             env['MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG'] = '1'
         live_view = env['MUSHROOM_EXPEDITION_LIVE_VIEW'] != '0'
         if not live_view:
+            env['MUSHROOM_EXPEDITION_WATCHER'] = '0'
             (source / '.mushroom-private-benchmark').touch()
             if env.get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1' or env.get('MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW') != '1':
                 (root / '.mushroom-private-benchmark').touch()
@@ -410,6 +411,8 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         else:
             write_json(source / 'benchmark-view.json',
                        {'stage': segment['stage'], 'segment': segment.get('id'), 'report_root': str(root)})
+        # Local frame capture is independent of Multiverse publication or the watcher.
+        env['MUSHROOM_EXPEDITION_LIVE_VIEW'] = '1'
         armed = bool(observer_thread and live_view and (source / OBSERVER_HANDOFF).is_file())
         if armed:
             env['MUSHROOM_EXPEDITION_OBSERVER_HANDOFF'] = '1'
