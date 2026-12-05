@@ -146,8 +146,10 @@ def cycle(db, as_of, *, dry_run=False, qa_home=None):
             except (OSError, ValueError, TypeError):
                 continue
         snapshot['dojo_belts'] = board(qa_home / 'dojo', pins)
-        if not snapshot['dojo_focus']:
-            snapshot['dojo_focus'] = recommend(db, as_of, ratings=snapshot['dojo_belts'], pins=tuple(pins.values()))
+        recommendations = recommend(db, as_of, ratings=snapshot['dojo_belts'], pins=tuple(pins.values()))
+        snapshot['dojo_recommendations'] = recommendations
+        if not findings and recommendations:
+            snapshot['dojo_focus'] = recommendations[0]['drill']
     if not dry_run:
         db.execute('INSERT INTO improvement_cycle VALUES (?, ?)', (hour, json.dumps(snapshot, sort_keys=True)))
     return snapshot

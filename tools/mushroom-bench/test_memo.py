@@ -8,6 +8,7 @@ from fixtures import read_json, write_json
 from kb import KNOWLEDGE_DATABASE, writer
 from memo import owner_memo, publish_due_memos
 from plateau import SEGMENTS, check, finish_review, utc
+from thermostat import cycle
 
 
 PIN = 'a' * 40
@@ -97,6 +98,13 @@ class MemoTests(unittest.TestCase):
         self.assertIn('S0 4/9', report)
         self.assertIn('S6 regression guard', report)
         self.assertIn('Active-stage product', report)
+
+    def test_memo_displays_thermostat_focus_with_the_single_drill_id(self):
+        with writer(self.database) as db:
+            snapshot = cycle(db, AT, qa_home=self.qa)
+        self.assertEqual(snapshot['dojo_focus'], 'walk')
+        memo, _ = owner_memo(self.qa, at=AT)
+        self.assertIn('**Dojo focus** walk unmeasured', memo.read_text())
 
     def test_replayed_plateau_review_creates_one_stall_memo_with_its_bets(self):
         with writer(self.database) as db:
