@@ -128,6 +128,20 @@ def _remote_benchmark(projection, now, run_pattern, host):
     return None
 
 
+def _benchmark_entries(folder, depth=4):
+    """Visit each attempt once for native reports and Windows projections."""
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if depth:
+                    if entry.is_dir(follow_symlinks=False):
+                        yield from _benchmark_entries(entry.path, depth - 1)
+                elif entry.name.startswith('expedition-survival.') or entry.name == 'windows-debug-view.json':
+                    yield Path(entry.path)
+    except OSError:
+        return
+
+
 def list_views(qa_home, temp_root=Path("/private/tmp")):
     """Return eligible native clients without taking a screenshot."""
     now = time.time()
@@ -146,16 +160,14 @@ def list_views(qa_home, temp_root=Path("/private/tmp")):
                 existing = feeds.get(view.run)
                 if existing is None or view.activity > existing.activity:
                     feeds[view.run] = view
-    runs = qa_home / "bench" / "runs"
-    for report in runs.glob("*/*/*/*/expedition-survival.*"):
-        if view := _fresh_report(report, now, False, benchmark=True):
-            feeds.setdefault(view.run, view)
-    for report in (qa_home / "bench" / "creative").glob("*/*/*/*/expedition-survival.*"):
-        if view := _fresh_report(report, now, False, benchmark=True, creative=True):
-            feeds.setdefault(view.run, view)
-    for projection in runs.glob("*/*/*/*/windows-debug-view.json"):
-        if view := _remote_benchmark(projection, now, WINDOWS_RUN, "Windows"):
-            feeds.setdefault(view.run, view)
+    for directory in ('runs', 'creative'):
+        for entry in _benchmark_entries(qa_home / 'bench' / directory):
+            if entry.name == 'windows-debug-view.json':
+                view = _remote_benchmark(entry, now, WINDOWS_RUN, 'Windows') if directory == 'runs' else None
+            else:
+                view = _fresh_report(entry, now, False, benchmark=True, creative=directory == 'creative')
+            if view:
+                feeds.setdefault(view.run, view)
     for projection in (qa_home / "bench/linux-live").glob("*/linux-debug-view.json"):
         if not projection.parent.is_symlink() and (view := _remote_benchmark(projection, now, LINUX_RUN, "Linux")):
             feeds.setdefault(view.run, view)

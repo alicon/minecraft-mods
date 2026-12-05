@@ -1,4 +1,5 @@
 from pathlib import Path
+import socket
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -24,6 +25,12 @@ class ReleaseTests(unittest.TestCase):
             'before': release.fingerprints(self.live, ['server.py']),
             'staged_files': release.fingerprints(self.source, ['server.py']),
         }
+
+    def test_web_startup_retries_socket_read_timeout(self):
+        with patch.object(release, 'request_check', side_effect=[socket.timeout('timed out'), None]) as request, \
+                patch.object(release.time, 'sleep'):
+            release.wait_for_web(8764, self.live, self.source)
+        self.assertEqual(request.call_count, 2)
 
     def test_new_production_drift_cannot_overwrite_a_release(self):
         (self.live / 'server.py').write_text('other thread')

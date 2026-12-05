@@ -105,7 +105,8 @@ def request_check(port, state, source):
                 raise RuntimeError(f'The HTTP response differs from the staged {expected.name}.')
     # Cold API reads can scan report directories or load the live audit database.
     for endpoint in ('overview', 'live-views', 'qa/jobs', 'qa/agent-browser'):
-        with urlopen(root + 'api/' + endpoint, timeout=12) as reply:
+        timeout = 25 if endpoint == 'live-views' else 12
+        with urlopen(root + 'api/' + endpoint, timeout=timeout) as reply:
             if not isinstance(json.load(reply), (dict, list)):
                 raise RuntimeError(f'Multiverse returned invalid JSON for {endpoint}.')
     if (source / 'dojo_curriculum.py').is_file():
@@ -148,7 +149,7 @@ def wait_for_web(port, state, source):
         try:
             request_check(port, state, source)
             return
-        except (URLError, FileNotFoundError, ConnectionError, TimeoutError):
+        except (URLError, FileNotFoundError, ConnectionError, TimeoutError, socket.timeout):
             if time.monotonic() >= deadline:
                 raise RuntimeError('The Multiverse HTTP smoke timed out.')
             time.sleep(0.5)
