@@ -28,8 +28,10 @@ METRICS = {'dumb-share'}
 PERMUTATION_SAMPLES = 20000
 APPLIED_TICK_RATE = re.compile(r'^\ufeff?\[[^\n]+\] Tick rate \| (\d+)$', re.MULTILINE)
 GATE_CONDITIONS = ('revision', 'snapshot_sha256', 'suite_sha256', 'bridge_sha256', 'hosts', 'tick_rate',
-                   'launcher_policy', 'chat_debug', 'hud_debug', 'baritone_sha256', 'walk_driver', 'live_view', 'baritone_overlay')
-DEFAULT_CONDITIONS = {'chat_debug': False, 'hud_debug': False, 'live_view': True, 'baritone_overlay': BARITONE_OVERLAY}
+                   'launcher_policy', 'chat_debug', 'hud_debug', 'baritone_sha256', 'walk_driver', 'live_view',
+                   'baritone_overlay', 'watcher_enabled')
+DEFAULT_CONDITIONS = {'chat_debug': False, 'hud_debug': False, 'live_view': True,
+                      'baritone_overlay': BARITONE_OVERLAY, 'watcher_enabled': False}
 
 
 def gate_conditions(result):
@@ -138,6 +140,8 @@ def sign_flip_p(differences, alternative='less'):
 def compare_cohort(base, candidate, segments, claims, change_kind, category_evidence, *, private=False, require_postmortem=False):
     if any(arm.get('observer_handoff', False) for arm in (base, candidate)):
         raise ValueError('Promotion requires evidence without observer intervention')
+    if any(arm.get('watcher_enabled') is True for arm in (base, candidate)):
+        raise ValueError('Promotion requires evidence with the watcher disabled')
     for key in ('suite_sha256', 'bridge_sha256', 'tick_rate', 'hosts'):
         if not base.get(key) or base[key] != candidate.get(key):
             raise ValueError(f'Benchmark evidence differs in {key}')
@@ -167,6 +171,8 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
         after = candidate['segments'][name]['runs']
         if any(run.get('observer_handoff', False) for side in (before, after) for run in side):
             raise ValueError('Promotion requires evidence without observer intervention')
+        if any(run.get('watcher_enabled') is True for side in (before, after) for run in side):
+            raise ValueError('Promotion requires evidence with the watcher disabled')
         if any(run.get('host') != host for side in (before, after) for run in side):
             raise ValueError(f'Benchmark evidence includes another host for {name}')
         roster = trial_roster(before)
