@@ -10,11 +10,11 @@ import sys
 
 from fixtures import cases, read_json, sha256, unpack
 from kb import KNOWLEDGE_DATABASE, writer
-from pool_supervisor import benchmark_host_receipts, require_benchmark_pass
 from worker import admit_workers, launch_trial, snapshot
+from pool_supervisor import benchmark_host_receipts, require_benchmark_pass
 
 
-def mac_canary(home, root, revision, gate, definition):
+def mac_canary(home, root, revision, gate, definition, profile_path=None):
     runtime = home / 'mac-runtime'
     bridge = next((jar for jar in runtime.glob('mc-agent-mcp-*.jar') if sha256(jar) == gate['bridge_sha256']), None)
     if bridge is None:
@@ -24,6 +24,14 @@ def mac_canary(home, root, revision, gate, definition):
     definition = {**definition, 'environment': {**definition.get('environment', {}),
                                                 'MUSHROOM_EXPEDITION_POLICY': 'fleet-hybrid',
                                                 'MUSHROOM_EXPEDITION_LIVE_VIEW': '0'}}
+    if profile_path:
+        digest = gate['baritone_sha256']['candidate']
+        if sha256(profile_path) != digest:
+            raise ValueError('The Baritone canary needs the exact gated pathfinder artifact')
+        definition['baritone_sha256'] = digest
+        definition['environment'].update(MUSHROOM_EXPEDITION_BARITONE_JAR=str(profile_path),
+                                          MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG='0',
+                                          MUSHROOM_EXPEDITION_WALK_DRIVER='baritone')
     with TemporaryDirectory(prefix='mushroom-release-canary-', dir='/private/tmp') as source:
         work = Path(source)
         unpack(archive, digest, work, revision)
@@ -74,6 +82,11 @@ def confirmed_pass(home, row):
     with writer(home / KNOWLEDGE_DATABASE) as db:
         expected = db.execute('SELECT receipt_sha256 FROM gate_generation WHERE generation=? AND verdict=?',
                               (row['generation'], 'PASS')).fetchone()
+    from bench import installed_walk_profile
+
+    declared = row.get('profile_sha256') or installed_walk_profile(home, row['lane']).get('baritone_sha256')
+    if (gate.get('baritone_sha256') or {}).get('candidate') != declared:
+        raise ValueError('The promoted walk driver differs from the exact tracked candidate profile')
     if expected != (digest,) or gate.get('override') or not gate.get('measured_scope'):
         raise ValueError('Autonomous release requires the same measured PASS recorded for this generation')
     return gate
@@ -84,7 +97,7 @@ class StalePass(ValueError):
 
 
 def deploy(home, repo, directory, row, definitions):
-    from bench import production_pin
+    from bench import installed_walk_profile, production_pin
 
     revision, lane = row['candidate'], row['lane']
     release = home / 'releases' / f'production-{lane}-java.json'
@@ -115,15 +128,26 @@ def deploy(home, repo, directory, row, definitions):
                             if not (directory / f'native-canary-{index}').exists()), None)
             if attempt is None:
                 raise RuntimeError('Release canary retries exhausted')
-            report = mac_canary(home, directory / f'native-canary-{attempt}', revision, gate, definitions['S0-adopt'])
+            digest = (gate.get('baritone_sha256') or {}).get('candidate')
+            profile = None
+            if digest:
+                profile = (Path(row['profile_path']) if row.get('profile_path') else
+                           home / 'mac-runtime' / f'baritone-{digest}.jar')
+            report = mac_canary(home, directory / f'native-canary-{attempt}', revision, gate,
+                                definitions['S0-adopt'], profile)
+            profile_args = ['--baritone-jar', str(profile)] if profile else []
         else:
             report = linux_canary(home, revision, gate)
-        coordinate(f'promote-{lane}-java', release_id, '--native-report', str(report))
+            profile_args = []
+        coordinate(f'promote-{lane}-java', release_id, '--native-report', str(report), *profile_args)
         pin = read_json(release)
         if pin.get('revision') != revision or pin.get('benchmark_gate') != gate:
             raise RuntimeError('The release coordinator did not confirm the exact production pin')
     if production_pin(home, lane) != revision:
         raise RuntimeError('The configured pool pin and the release receipt disagree')
+    expected_walking = (gate.get('baritone_sha256') or {}).get('candidate')
+    if installed_walk_profile(home, lane).get('baritone_sha256') != expected_walking:
+        raise RuntimeError('The configured walking profile and the native release receipt disagree')
     with writer(home / KNOWLEDGE_DATABASE) as db:
         db.execute("""UPDATE candidate_bet SET state='promoted', updated_at=?
             WHERE issue=? AND state='passed' AND candidate=? AND generation=?""",
@@ -131,15 +155,20 @@ def deploy(home, repo, directory, row, definitions):
 
 
 def rebaseline(home, repo, row):
-    from bench import production_pin
+    from bench import installed_walk_profile, production_pin
 
     lane, revision = row['lane'], row['candidate']
     start = 'linux-' if lane == 'linux' else ''
     path = home / 'bench/results' / f'baseline-{start}{revision}.json'
     if path.is_file() or production_pin(home, lane) != revision:
         return
+    profile_args = []
+    if digest := installed_walk_profile(home, lane).get('baritone_sha256'):
+        artifact = home / 'mac-runtime' / f'baritone-{digest}.jar'
+        profile_args = ['--baritone-jar', str(artifact)]
     subprocess.run([sys.executable, str(repo / 'tools/mushroom-bench/bench.py'), '--qa-home', str(home),
-                    'run', '--host', lane, '--revision', revision, '--baseline', '--slot-wait', '3600'],
+                    'run', '--host', lane, '--revision', revision, '--baseline', '--slot-wait', '3600',
+                    *profile_args],
                    cwd=repo, check=True, stdin=subprocess.DEVNULL)
     if not path.is_file():
         raise RuntimeError('The production re-baseline ended without a baseline receipt')

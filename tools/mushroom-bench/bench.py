@@ -270,6 +270,25 @@ def walking_profile(path, host):
     return jar, sha256(jar)
 
 
+
+def installed_walk_profile(qa_home, host):
+    if host != 'mac':
+        return {}
+    config = qa_home / 'dads-beast/pool-config.json'
+    if not config.is_file():
+        return {}
+    rollout = read_json(config).get('fleet_campaign_rollout') or {}
+    mac = rollout.get('mac') or {}
+    return mac.get('walking_profile') or {}
+
+
+def native_bridge(qa_home, expected=None):
+    jars = sorted((qa_home / 'mac-runtime').glob('mc-agent-mcp-*.jar'),
+                  key=lambda path: path.stat().st_mtime_ns, reverse=True)
+    if expected:
+        return next((jar for jar in jars if sha256(jar) == expected), None)
+    return jars[0] if jars else None
+
 def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if args.slot_wait <= 0:
         raise ValueError('--slot-wait must be positive')
@@ -280,7 +299,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     chat_debug = getattr(args, 'chat_debug', args.host == 'linux')
     resume_standing = getattr(args, 'resume_standing', False)
     baritone_jar, baritone_sha256 = walking_profile(getattr(args, 'baritone_jar', None), args.host)
-    if baritone_jar and (args.baseline or resume_standing or getattr(args, 'reattach_mac', ())):
+    if baritone_jar and (resume_standing or getattr(args, 'reattach_mac', ())):
         raise ValueError('The Baritone candidate needs its own exact native benchmark results')
     bench = qa_home / 'bench'
     resource_path = getattr(args, 'resource_roster', None)
@@ -332,6 +351,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
         raise ValueError('--revision must identify an immutable commit by SHA')
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
+    if baritone_jar and args.baseline and revision != production_pin(qa_home, args.host):
+        raise ValueError('Only the live Mac walking profile can write a production baseline')
     if hud_debug and not git('ls-tree', '-r', '--name-only', revision, '--', HUD_SOURCE):
         raise ValueError('The pinned revision has no expedition HUD support')
     status = git('status', '--short', '--untracked-files=all')
@@ -382,10 +403,15 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if adapter:
         adapted_revision = adapter['runtime_revisions']['base']
         _, adapted_digest = snapshot(adapted_revision, bench / 'snapshots')
-    jars = sorted(runtime.glob('mc-agent-mcp-*.jar'), key=lambda p: p.stat().st_mtime_ns)
-    if not jars:
-        raise ValueError(f'Missing native bridge jar in {runtime}')
-    jar = jars[-1]
+    bridge_digest = getattr(args, 'bridge_sha256', None)
+    if baritone_jar and args.baseline:
+        installed = installed_walk_profile(qa_home, args.host)
+        if installed.get('baritone_sha256') != baritone_sha256:
+            raise ValueError('The baseline must use the installed walking artifact')
+        bridge_digest = installed['bridge_sha256']
+    jar = native_bridge(qa_home, bridge_digest)
+    if jar is None:
+        raise ValueError(f'Missing the selected native bridge in {runtime}')
     run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
     results = evidence / 'results'
     attempt = results / revision / f'{run_id}.json'
@@ -677,13 +703,13 @@ def production_pin(qa_home, host):
     return git('rev-parse', '--verify', selected + '^{commit}')
 
 
-def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_out=None, private_view=False, baritone_sha256=None):
+def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_out=None, private_view=False, baritone_sha256=None,
+                        bridge_sha256=None):
     root = (held_out.evidence if held_out else qa_home / 'bench') / 'results'
     live_view = args.host != 'linux' and not private_view and not held_out
     prefix = 'linux-' if args.host == 'linux' else ''
     paths = [root / f'{prefix}{revision}.json', *sorted((root / revision).glob('*.json'), reverse=True)]
-    bridge = max((qa_home / 'mac-runtime').glob('mc-agent-mcp-*.jar'),
-                 key=lambda p: p.stat().st_mtime_ns, default=None)
+    bridge = native_bridge(qa_home, bridge_sha256)
     sections, conditions, attempts = {}, {}, []
     combined = {'segments': sections, 'conditions_by_segment': conditions}
     if bridge is None:
@@ -801,24 +827,33 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             raise ValueError(f'Unknown benchmark claim: {claim!r}. Use --claim for category keys containing commas.')
     if base != production_pin(qa_home, args.host):
         raise ValueError('The gate base differs from the current Java production pin')
-    baritone_jar, baritone_sha256 = walking_profile(getattr(args, 'candidate_baritone_jar', None), args.host)
+    deployed = installed_walk_profile(qa_home, args.host)
+    base_jar, base_digest = None, None
+    if deployed:
+        digest = deployed['baritone_sha256']
+        base_jar, base_digest = walking_profile(qa_home / 'mac-runtime' / f'baritone-{digest}.jar', args.host)
+        if base_digest != digest:
+            raise ValueError('The production walking artifact changed before the gate')
+    bridge_digest = deployed.get('bridge_sha256')
+    baritone_jar, baritone_sha256 = walking_profile(getattr(args, 'candidate_baritone_jar', None) or base_jar, args.host)
+    profile_change = baritone_sha256 != base_digest
     changed = git('diff', '--no-renames', '--name-only', base, candidate, '--').splitlines()
     if args.issue is not None and args.issue <= 0:
         raise ValueError('--issue must identify a positive GitHub issue number')
-    if args.override is not None and (baritone_jar or not args.override.strip() or args.change_kind != 'infrastructure'
+    if args.override is not None and (profile_change or not args.override.strip() or args.change_kind != 'infrastructure'
                                       or args.claims or any(p.startswith('mods/') for p in changed)):
         raise ValueError('An override requires a reason and an infrastructure fix without mod changes or claims')
     selected = list(definitions)
     if args.override is not None or (
-            not args.claims and not baritone_jar and all(path.startswith('docs/') and path.endswith('.md') for path in changed)):
+            not args.claims and not profile_change and all(path.startswith('docs/') and path.endswith('.md') for path in changed)):
         selected = []
     # Leave an interrupted or inconclusive evaluation on the rejecting side.
     metadata = {'version': 1, 'candidate': candidate, 'base': base, 'host': args.host,
                 'tick_rate': args.tick_rate, 'at': now(), 'scope': selected,
                 'changed_paths': changed, 'change_kind': args.change_kind}
-    if baritone_jar:
-        metadata['baritone_sha256'] = {'base': None, 'candidate': baritone_sha256}
-        metadata['walk_driver'] = {'base': 'rules', 'candidate': 'baritone'}
+    if baritone_jar and selected:
+        metadata['baritone_sha256'] = {'base': base_digest, 'candidate': baritone_sha256}
+        metadata['walk_driver'] = {'base': 'baritone' if base_jar else 'rules', 'candidate': 'baritone'}
     try:
         host_receipts = benchmark_host_receipts(path, candidate)
     except FileNotFoundError:
@@ -870,10 +905,10 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         for runtime, scope in runtime_groups(revision, names).items():
             scopes = None if scope == list(definitions) else scope
             resume = list(prior[runtime]) if k == K and resume_preview else []
-            arm_jar = baritone_jar if revision == candidate else None
+            arm_jar = baritone_jar if revision == candidate else base_jar
             options = argparse.Namespace(revision=runtime, segments=scopes, k=k, tick_rate=args.tick_rate,
                                          baseline=False, host=args.host, slot_wait=args.slot_wait, resume=resume,
-                                         reattach=[], reattach_mac=[], baritone_jar=arm_jar,
+                                         reattach=[], reattach_mac=[], baritone_jar=arm_jar, bridge_sha256=bridge_digest,
                                          resume_standing=resume_standing and not holdout and not arm_jar,
                                          chat_debug=getattr(args, 'chat_debug', args.host == 'linux'),
                                          gate_priority=True, gate_private_view=bool(holdout), gate_preview=k < K)
@@ -894,8 +929,11 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             combined = {'segments': {}}
             for runtime, scope in runtime_groups(revision, selected).items():
                 options = {'held_out': held_out, 'private_view': True} if holdout else {}
-                if baritone_sha256 and revision == candidate:
-                    options['baritone_sha256'] = baritone_sha256
+                digest = baritone_sha256 if revision == candidate else base_digest
+                if digest:
+                    options['baritone_sha256'] = digest
+                if bridge_digest:
+                    options['bridge_sha256'] = bridge_digest
                 cached, run_ids = cached_gate_results(qa_home, runtime, args, definitions, scope, **options)
                 (private_attempts if held_out else attempts)[revision].extend(run_ids)
                 if cached['segments']:

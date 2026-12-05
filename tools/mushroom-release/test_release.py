@@ -136,5 +136,45 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(release.load(self.production)['benchmark_gate'], gate)
 
 
+    def test_mac_walking_promotion_retains_the_exact_winning_native_profile(self):
+        revision, base = 'a' * 40, 'b' * 40
+        config = release.pool_config(self.home)
+        previous = {'enabled': True, 'revision': base[:8], 'exact_revision': base}
+        release.save(config, {'fleet_campaign_rollout': {'mac': previous}})
+        jar = self.work / 'baritone.jar'
+        jar.write_bytes(b'candidate route library')
+        digest = release.sha(jar)
+        private = self.home / 'bench/held-out/mac/roster.json'
+        release.save(private, {'version': 1})
+        private.parent.chmod(0o700)
+        private.chmod(0o600)
+        gate = {'version': 1, 'verdict': 'PASS', 'base': base, 'candidate': revision, 'host': 'mac',
+                'scope': ['S1-stone'], 'overfit_suspect': [],
+                'walk_driver': {'base': 'rules', 'candidate': 'baritone'},
+                'baritone_sha256': {'base': None, 'candidate': digest}, 'bridge_sha256': 'c' * 64,
+                'held_out': {'verdict': 'PASS', 'segments': ['S1-stone']},
+                'held_out_roster': {'sha256': release.sha(private)}}
+        release.save(self.home / 'bench/gates' / f'{revision}.json', gate)
+        archive = self.work / 'candidate.zip'
+        archive.write_bytes(b'exact package')
+        report = self.work / 'canary'
+        report.mkdir()
+        (report / 'campaign-launch').write_text('walk_driver=baritone\n')
+        (report / 'source-build.txt').write_text(f'Revision {revision}\nBaritone 1.17.0 SHA-256 {digest}\n')
+        (report / 'game.log').write_text('World loading finished\n')
+        (report / 'playtest.log').write_text('[time] Run | policy fleet-hybrid.\n[time] Result | Completed Survival.\n')
+        candidate = {'id': 'mac-candidate', 'before_pin': previous, 'revision': revision,
+                     'artifact': archive.name, 'sha256': release.sha(archive)}
+        with self.assertRaisesRegex(RuntimeError, 'exact Baritone artifact'):
+            release.promote_mac_java(candidate, self.work, self.home, self.production, report)
+        if self.production.exists():
+            self.fail('The release proceeded without the winning Baritone artifact')
+        release.promote_mac_java(candidate, self.work, self.home, self.production, report, jar)
+        profile = release.load(config)['fleet_campaign_rollout']['mac']['walking_profile']
+        self.assertEqual(profile, {'driver': 'baritone', 'baritone_sha256': digest, 'bridge_sha256': 'c' * 64})
+        self.assertEqual(release.sha(self.home / 'mac-runtime' / f'baritone-{digest}.jar'), digest)
+        self.assertEqual(release.load(self.production)['benchmark_gate'], gate)
+
+
 if __name__ == '__main__':
     unittest.main()
