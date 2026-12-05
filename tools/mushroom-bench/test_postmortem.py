@@ -92,6 +92,20 @@ class PostmortemTests(unittest.TestCase):
         report = run(rows)
         self.assertLessEqual(report['dumb_seconds'], report['span_seconds'])
 
+    def test_partial_or_non_object_observations_do_not_abort_the_report(self):
+        rows = [{'at': 'truncated', 'action': 'observe'},
+                {'at': at(0), 'action': 'get_inventory', 'observation': []},
+                {'at': at(2), 'action': 'go_to', 'observation': {'arrived': True}, 'args': {'pos': [0, None, 0]}},
+                observe(4, 0), observe(27, 0)]
+        self.assertEqual(kinds(run(rows)), ['idle'])
+
+    def test_arrival_groups_on_one_target_do_not_claim_the_gap_between_them(self):
+        target = (1, 64, 0)
+        rows = [go_to(t, target, 1) for t in (0, 9, 18, 120, 129, 138)]
+        report = run(rows)
+        self.assertEqual(kinds(report), ['hollow-arrival', 'hollow-arrival'])
+        self.assertEqual(report['dumb_seconds'], 36)
+
 
 if __name__ == '__main__':
     unittest.main()
