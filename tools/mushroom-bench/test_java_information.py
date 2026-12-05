@@ -1,12 +1,15 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from contextlib import redirect_stdout
+from io import StringIO
+import json
 import unittest
 from unittest.mock import patch
 
 from fixtures import write_json
 from information_value import fingerprint, finish, reserve, samples
 from java_information import choose_trial, java_inputs, record_java_result
-from standing import Trial
+from standing import Trial, main
 
 
 class JavaInformationTests(unittest.TestCase):
@@ -56,3 +59,17 @@ class JavaInformationTests(unittest.TestCase):
                                                                  'outcome': 'fail-harness', 'category': 'transport'}]}}})
                 record_java_result(db, 'one', path)
                 self.assertIsNone(db.execute("SELECT outcome FROM qa_sample WHERE run_id='one'").fetchone()[0])
+
+    def test_scout_cli_emits_json_without_starting_the_dispatcher(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            plan = root / 'plan.json'
+            write_json(plan, {})
+            expected = {'managed': ['feed'], 'eligible': [], 'fingerprints': {'feed': 'previous'}}
+            args = ['standing.py', '--qa-home', str(root), '--state-dir', str(root), '--plan', str(plan),
+                    '--creative-eligibility']
+            with patch('sys.argv', args), patch('standing.creative_eligibility', return_value=expected), \
+                    patch('standing.Backlog') as backlog, redirect_stdout(StringIO()) as output:
+                main()
+            self.assertEqual(json.loads(output.getvalue()), expected)
+            backlog.assert_not_called()
