@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 
+from display_profile import runtime_groups
 from fixture_adapters import assisted_comparison
 from fixtures import read_json
 from worker import LinuxBenchmark, snapshot
@@ -31,12 +32,18 @@ DEFINITIONS = Path(__file__).with_name('segments.json')
 
 
 def prepare_linux(qa_home, repo, base, candidate):
-    config = read_json(qa_home / 'dads-beast/pool-config.json')['linux_benchmark']
-    worker = LinuxBenchmark(config)
-    manifest = json.loads(worker.command('cat', worker.root / 'runtime' / base / 'runtime.json'))
     definitions = {entry['id']: entry for entry in read_json(DEFINITIONS)}
     adapter = assisted_comparison(repo, 'linux', base, candidate, definitions, definitions)
-    revisions = [candidate, *(adapter['runtime_revisions'].values() if adapter else ())]
+    revisions = [candidate]
+    for side, revision in (('base', base), ('candidate', candidate)):
+        revisions.extend(runtime_groups(repo, revision, definitions, adapter, side))
+    prepare_linux_revisions(qa_home, base, revisions)
+
+
+def prepare_linux_revisions(qa_home, bridge_source, revisions):
+    config = read_json(qa_home / 'dads-beast/pool-config.json')['linux_benchmark']
+    worker = LinuxBenchmark(config)
+    manifest = json.loads(worker.command('cat', worker.root / 'runtime' / bridge_source / 'runtime.json'))
     upload = worker.root.parent / 'qa-bootstrap' / 'selection-snapshots'
     worker.command('mkdir', '-p', upload)
     for revision in dict.fromkeys(revisions):

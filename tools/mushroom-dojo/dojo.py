@@ -45,6 +45,7 @@ def run(args):
         # Keep dojo sessions away from the live repair inbox.
         'MUSHROOM_EXPEDITION_RECOVERY_INBOX': str(inbox),
         'MUSHROOM_EXPEDITION_CLIENT_FPS': str(args.fps),
+        'MUSHROOM_EXPEDITION_HUD_DEBUG': os.environ.get('MUSHROOM_EXPEDITION_HUD_DEBUG', '1'),
         'MUSHROOM_DOJO_DRILL': args.drill,
         'MUSHROOM_DOJO_MODE': args.mode,
         'MUSHROOM_DOJO_TRIES': str(args.tries),
@@ -70,13 +71,14 @@ def run(args):
         print(f'dojo session {session + 1}/{args.sessions} seed={seed} mode={args.mode}', flush=True)
         before = set(reports.iterdir())
         code = subprocess.call(['/bin/sh', 'scripts/run-mushroom-java-survival.sh', str(args.jar)], cwd=ROOT, env=env)
+        hud_debug = env.get('MUSHROOM_EXPEDITION_HUD_DEBUG', '1') != '0'
         for report in sorted(set(reports.iterdir()) - before):
             results = report / 'dojo-results.jsonl'
             if results.exists():
                 with open(state_dir / 'results.jsonl', 'a') as out:
                     for line in results.read_text().splitlines():
                         row = json.loads(line)
-                        row.update(session_seed=seed, report=report.name)
+                        row.update(session_seed=seed, report=report.name, hud_debug=hud_debug)
                         out.write(json.dumps(row) + '\n')
         if code != 0:
             failures += 1

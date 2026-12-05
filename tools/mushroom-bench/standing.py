@@ -21,18 +21,21 @@ import time
 
 from bench import DEFAULT_QA_HOME, DEFINITIONS, git
 from creative_rotation import CreativeRotation, NATIVE_PROOF
+from display_profile import display_runtime
+from gate_runtime import prepare_linux_revisions
 from fixtures import K, cases, now, read_json, sha256, write_json
 from history import mac_report
 from information_value import fingerprint, heartbeat_ready, history, reserve, samples
-from java_information import chat_debug_value, choose_trial, java_inputs, needs_rig_review, record_java_result, world_identity
+from java_information import (chat_debug_value, choose_trial, hud_debug_value, java_inputs, needs_rig_review,
+                              record_java_result, world_identity)
 from thermostat import heat_requests_variety
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
 from linux_worker import launch_linux_trial, recover_linux_trial
 from mac_retention import discard_mac_fixture_copy
 from regression_guards import GUARDS, regression_guards
-from results import summarize
+from results import record_hud_condition, summarize
 from windows_worker import collect_windows_trial, launch_windows_trial
-from worker import admit_workers, collect_mac_trial, launch_trial, snapshot, unpack
+from worker import REPO, admit_workers, collect_mac_trial, launch_trial, snapshot, unpack
 
 
 HOSTS = ('mac', 'windows', 'linux')
@@ -92,7 +95,11 @@ def creative_eligibility(qa, plan):
         for name, stage in managed.items():
             trial = Trial('creative-scout', rotation.revision, 20, stage,
                           (f'seed-{rotation.seed}', rotation.seed, None), creative=name)
-            key = fingerprint(java_inputs(trial, rotation.definition(stage), 'mac', bridge))
+            definition = rotation.definition(stage)
+            definition = {**definition, 'environment': {
+                **definition.get('environment', {}), 'MUSHROOM_EXPEDITION_HUD_DEBUG': '1',
+            }}
+            key = fingerprint(java_inputs(trial, definition, 'mac', bridge))
             inputs[name] = key
             if needs_rig_review(db, key):
                 continue
@@ -139,11 +146,14 @@ class Backlog:
         if self.creative:
             revisions.add(self.creative.revision)
         self.archives = {}
+        self.native_revisions = {}
         for revision in sorted(revisions):
             if (not re.fullmatch(r'[a-f0-9]{40}', revision)
                     or git('rev-parse', '--verify', f'{revision}^{{commit}}') != revision):
                 raise ValueError(f'Unknown exact commit {revision}')
-            self.archives[revision] = snapshot(revision, self.bench / 'snapshots')
+            native_revision = display_runtime(REPO, revision)
+            self.native_revisions[revision] = native_revision
+            self.archives[revision] = snapshot(native_revision, self.bench / 'snapshots')
         self.draining = Event()
         # Graceful shutdown stops claims. Native trials keep their original buffers and deadlines.
         self.native_stop = Event()
@@ -165,22 +175,29 @@ class Backlog:
                      (f'seed-{seed}', seed, None), creative=scenario)
 
     def definition(self, trial):
-        return self.creative.definition(trial.name) if trial.creative else self.definitions[trial.name]
+        definition = self.creative.definition(trial.name) if trial.creative else self.definitions[trial.name]
+        if trial.revision not in getattr(self, 'native_revisions', {}):
+            return definition
+        return {**definition, 'environment': {**definition.get('environment', {}), 'MUSHROOM_EXPEDITION_HUD_DEBUG': '1'}}
+
 
     def native_trial(self, host, slot, lease, trial, run_id):
         archive, digest = self.archives[trial.revision]
         root = self.trial_path(trial, run_id)
         segment = self.definition(trial)
+        revision = self.native_revisions[trial.revision]
         if host == 'windows':
-            return launch_windows_trial(archive, digest, self.jar, self.bridge_digest, trial.revision, root,
+            return launch_windows_trial(archive, digest, self.jar, self.bridge_digest, revision, root,
                                         segment, trial.case, slot, trial.rate, self.native_stop)
         if host == 'linux':
-            return launch_linux_trial(self.pool, digest, self.bridge_digest, trial.revision, root,
+            if revision != trial.revision:
+                prepare_linux_revisions(self.qa, trial.revision, [revision])
+            return launch_linux_trial(self.pool, digest, self.bridge_digest, revision, root,
                                       segment, trial.case, slot, trial.rate, self.native_stop)
         with tempfile.TemporaryDirectory(prefix='mushroom-bench-', dir='/private/tmp') as scratch:
             source = Path(scratch)
-            unpack(archive, digest, source, trial.revision)
-            return launch_trial(self.runtime, self.jar, trial.revision, source, root, segment, trial.case,
+            unpack(archive, digest, source, revision)
+            return launch_trial(self.runtime, self.jar, revision, source, root, segment, trial.case,
                                 slot, lease, trial.rate, self.native_stop)
 
     def recover(self, host, trial, run_id):
@@ -204,10 +221,15 @@ class Backlog:
                       'fixture_sha256': read_json(path / 'fixture.json')['sha256_of_tar'] if path else None,
                       'outcome': 'fail-harness', 'category': error or 'Standing trial lost its launcher receipt',
                       'report': str(self.trial_path(trial, run_id)), 'returncode': None, 'timed_out': False}
-        chat_debug = chat_debug_value(self.definition(trial)) != '0'
+        definition = self.definition(trial)
+        chat_debug = chat_debug_value(definition) != '0'
+        hud_debug = hud_debug_value(trial.revision, definition) == '1'
+        result = record_hud_condition(result, hud_debug)
+        native_rev = getattr(self, 'native_revisions', {}).get(trial.revision, trial.revision)
         write_json(self.receipt_path(trial, run_id), {
             'revision': trial.revision, 'run_id': run_id, 'tick_rate': trial.rate,
-            'chat_debug': chat_debug, 'hud_debug': False,
+            **({'native_revision': native_rev} if native_rev != trial.revision else {}),
+            'chat_debug': chat_debug, 'hud_debug': hud_debug,
             'started_at': began, 'finished_at': now(), 'launcher_policy': 'rules',
             'snapshot_sha256': self.archives[trial.revision][1], 'bridge_sha256': self.bridge_digest,
             'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,

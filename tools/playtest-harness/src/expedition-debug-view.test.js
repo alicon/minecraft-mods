@@ -67,3 +67,39 @@ test('projects a stage goal, decision reason, player vitals and anonymous run la
   assert.equal(view.context.label, 'anon-123');
   assert.equal(view.context.seed, undefined);
 });
+
+test('tracks Baritone handoff and prioritizes a newer dropped decision', async () => {
+  const { project } = await import('./expedition-debug-view.mjs');
+  const run = { stage: 'S2-iron', label: 'opaque' };
+  const decision = '[2026-12-05T04:01:00.000Z] Decision | Mine iron because the quarry is safe.';
+  const actions = [{ action: 'path-started', status: { state: 'pathing' } }, { action: 'observe', ok: true }].map(JSON.stringify);
+  const reviews = [JSON.stringify({
+    at: '2026-12-05T04:01:02.000Z', event: 'outcome', goal: 'try-another-route', result: 'unsafe-boundary',
+    evidence: { attempted: false },
+  })];
+  const view = project([decision], actions, reviews, {}, run);
+  assert.equal(view.context.driver, 'Baritone');
+  assert.equal(view.context.thinking, 'Dropped try another route: unsafe boundary');
+  const interrupted = project([], [JSON.stringify({ action: 'path-interrupted' })], [], view, run);
+  assert.equal(interrupted.context.driver, 'Rules');
+});
+
+test('a held-out snapshot omits its seed and replaces seed mentions in controller text', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'mushroom-private-thought-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const report = join(root, 'expedition-survival.zz1111');
+  const seed = '-876543210';
+  await mkdir(report);
+  await writeFile(join(report, 'status'), 'ready');
+  await writeFile(join(report, 'playtest.log'), `[2026-12-05T04:01:00.000Z] Objective | Explore seed ${seed}.\n`);
+  await promisify(execFile)(process.execPath, [join(__dirname, 'expedition-debug-view.mjs'), '--benchmark-root', root, '0.5'], {
+    env: { ...process.env, MUSHROOM_EXPEDITION_PRIVATE_RUN: '1', MUSHROOM_EXPEDITION_SEED: seed,
+      MUSHROOM_EXPEDITION_SEGMENT: 'S2-iron' },
+  });
+  for (const name of ['debug-view.json', 'thought-view.json']) {
+    const text = await readFile(join(report, name), 'utf8');
+    assert.ok(!text.includes(seed));
+    assert.ok(!text.includes('zz1111'));
+    assert.match(text, /held-out/);
+  }
+});

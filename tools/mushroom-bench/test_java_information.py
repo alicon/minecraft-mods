@@ -16,15 +16,16 @@ class JavaInformationTests(unittest.TestCase):
     def test_case_conditions_wake_existing_fixture_and_bind_both_java_platforms(self):
         trial = Trial('rules', 'a' * 40, 20, 'S2-iron', ('seed-7', 7, None))
         segment = {'stage': 'iron', 'start': {'origin': 'natural'}}
-        with patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')):
+        with patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')), \
+                patch('java_information.hud_supported', return_value=True):
             mac = java_inputs(trial, segment, 'mac', 'bridge')
             windows = java_inputs(trial, segment, 'windows', 'bridge')
             explicit_defaults = java_inputs(
                 trial, {**segment, 'environment': {'MUSHROOM_EXPEDITION_HUD_DEBUG': '0'}}, 'mac', 'bridge')
             visible = java_inputs(trial, {**segment, 'environment': {'MUSHROOM_EXPEDITION_HUD_DEBUG': '1'}}, 'mac', 'bridge')
-        self.assertEqual(fingerprint(mac), fingerprint(explicit_defaults))
+        self.assertNotEqual(fingerprint(mac), fingerprint(explicit_defaults))
         self.assertNotEqual(fingerprint(mac), fingerprint(windows))
-        self.assertNotEqual(fingerprint(mac), fingerprint(visible))
+        self.assertEqual(fingerprint(mac), fingerprint(visible))
 
     def test_standing_uses_unsettled_inputs_before_the_lane_heartbeat(self):
         with TemporaryDirectory() as directory:

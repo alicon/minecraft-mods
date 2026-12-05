@@ -14,6 +14,8 @@ from results import read_log
 
 REPO = Path(__file__).resolve().parents[2]
 JAVA_LANES = {'mac': 'Mac · Java', 'windows': 'Windows · Java', 'linux': 'Linux · Java'}
+HUD_SOURCE = ('mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/'
+              'dev/alicon/mushroomyorkie/entity/ExpeditionDebugHud.java')
 HARNESS_PATHS = ('tools/playtest-harness', 'scripts/run-mushroom-java-survival.sh',
                  'gradle/fabric-mod.gradle', 'mods/mushroom-the-yorkie/src/gametest')
 
@@ -43,10 +45,21 @@ def chat_debug_value(segment):
     return segment.get('environment', {}).get('MUSHROOM_EXPEDITION_CHAT_DEBUG', '1')
 
 
+@lru_cache(maxsize=128)
+def hud_supported(revision):
+    return subprocess.run(['git', 'cat-file', '-e', f'{revision}:{HUD_SOURCE}'], cwd=REPO,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def hud_debug_value(revision, segment):
+    explicit = segment.get('environment', {}).get('MUSHROOM_EXPEDITION_HUD_DEBUG')
+    return explicit if explicit is not None else ('1' if hud_supported(revision) else '0')
+
+
 def java_inputs(trial, segment, host, bridge_digest):
     mod, harness, version = java_build(trial.revision, bridge_digest)
     identity, seed, archive = trial.case
-    environment = {'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
+    environment = {'MUSHROOM_EXPEDITION_HUD_DEBUG': hud_debug_value(trial.revision, segment),
                    'MUSHROOM_EXPEDITION_LIVE_VIEW': '1', **segment.get('environment', {})}
     environment['MUSHROOM_EXPEDITION_CHAT_DEBUG'] = chat_debug_value(segment)
     if host == 'linux':
@@ -141,7 +154,7 @@ def record_java_result(db, run_id, receipt_path):
         raise ValueError('The admitted Java run and receipt do not match')
     segment, = result['segments'].values()
     case, = segment['runs']
-    record_native_sample(db, run_id, result['revision'], case, result['finished_at'])
+    record_native_sample(db, run_id, result.get('native_revision', result['revision']), case, result['finished_at'])
 
 
 def record_native_sample(db, run_id, revision, case, finished_at):

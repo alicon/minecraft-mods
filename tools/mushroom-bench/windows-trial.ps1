@@ -144,7 +144,8 @@ try {
     $env:MUSHROOM_EXPEDITION_TICK_RATE = [string]$request.tick_rate
     $env:MUSHROOM_EXPEDITION_CHAT_DEBUG = '1'
     $env:MUSHROOM_EXPEDITION_LANE = 'Windows'
-    $env:MUSHROOM_EXPEDITION_HUD_DEBUG = '0'
+    $env:MUSHROOM_EXPEDITION_SEGMENT = $request.segment
+    $env:MUSHROOM_EXPEDITION_HUD_DEBUG = '1'
     $env:MUSHROOM_EXPEDITION_LIVE_VIEW = '1'
     $env:MUSHROOM_EXPEDITION_RECOVERY_INBOX = Join-Path $Job 'recovery-inbox'
     foreach ($entry in $request.environment.PSObject.Properties) {
@@ -161,8 +162,7 @@ try {
     $client = Start-Process powershell.exe @nativeArgs
     $null = $client.Handle
     $deadline = [DateTime]::UtcNow.AddSeconds($request.wall_timeout_seconds)
-    if ($env:MUSHROOM_EXPEDITION_LIVE_VIEW -ne '0' -and
-        !(Test-Path -LiteralPath (Join-Path $source 'tools\playtest-harness\src\expedition-debug-view.mjs'))) {
+    if (!(Select-String -LiteralPath $launcher -SimpleMatch 'tools/playtest-harness/src/expedition-debug-view.mjs' -Quiet)) {
         $projector = Join-Path $Job 'expedition-debug-view.mjs'
         $viewSeconds = [int][Math]::Ceiling($request.wall_timeout_seconds)
         try {
