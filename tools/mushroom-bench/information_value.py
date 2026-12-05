@@ -7,6 +7,7 @@ from math import log2
 from pathlib import Path
 import sqlite3
 
+from regression_guards import END_ENTRY, END_ENTRY_SPOT_CHECK_SECONDS
 from results import normalize_category, wilson95
 
 
@@ -90,7 +91,15 @@ def heartbeat_ready(db, lane, at):
     return last is None or at >= last + HEARTBEAT_SECONDS
 
 
-def reserve(db, run, inputs, intent, at, *, purpose=None, budget=None, world=None):
+def end_entry_spot_check_ready(db, lane, at):
+    last = db.execute(
+        """SELECT max(started) FROM qa_sample WHERE lane=?
+           AND json_extract(inputs, '$.scenario')=?""", (lane, END_ENTRY)
+    ).fetchone()[0]
+    return last is None or at >= last + END_ENTRY_SPOT_CHECK_SECONDS
+
+
+def reserve(db, run, inputs, intent, at, *, purpose=None, budget=None, world=None, priority=None):
     """Check the policy and account for the run before committing a slot."""
     if intent not in ('routine', 'heartbeat', 'soak', 'gate'):
         raise ValueError('Unknown QA run intent')
@@ -103,14 +112,21 @@ def reserve(db, run, inputs, intent, at, *, purpose=None, budget=None, world=Non
             return False
     key = fingerprint(inputs)
     stats = history(db, key)
-    if intent == 'routine' and stats['settled']:
+    end_entry = inputs['scenario'] == END_ENTRY
+    faded = priority is not None and priority.faded
+    if intent == 'routine' and (stats['settled'] or faded or end_entry and not (priority and priority.churn)):
         return False
-    if intent == 'heartbeat' and (not stats['settled'] or stats['known_failure']
-                                  or not heartbeat_ready(db, inputs['lane'], at)):
-        return False
+    if intent == 'heartbeat':
+        lane = inputs['lane']
+        if stats['known_failure'] or not heartbeat_ready(db, lane, at):
+            return False
+        if end_entry and not end_entry_spot_check_ready(db, lane, at):
+            return False
+        if not end_entry and not stats['settled'] and not (faded and priority.spot_due):
+            return False
     changed = db.execute('INSERT INTO qa_sample VALUES (?,?,?,?,?,?,?,?,NULL,NULL,NULL,NULL) ON CONFLICT DO NOTHING',
                          (run, key, inputs['lane'], json.dumps(inputs, sort_keys=True), intent, purpose, at,
-                          int(stats['settled']))).rowcount
+                         int(stats['settled'] or faded))).rowcount
     if changed and world:
         db.execute('INSERT INTO qa_sample_world VALUES (?, ?)', (run, world))
     return changed == 1

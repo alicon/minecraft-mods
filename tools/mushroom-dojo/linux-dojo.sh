@@ -19,6 +19,10 @@ mkdir -p "$WORK/scripts" "$WORK/tools" "$WORK/run" "$Q/dojo/$DRILL"
 cp "$SRC/scripts/run-mushroom-java-survival.sh" "$WORK/scripts/"
 cp -a "$SRC/tools/playtest-harness" "$WORK/tools/"
 cp -a "$SRC/tools/mushroom-dojo" "$WORK/tools/"
+if [ -f "$SRC/tools/mushroom-bench/postmortem.py" ]; then
+  mkdir -p "$WORK/tools/mushroom-bench"
+  cp "$SRC/tools/mushroom-bench/postmortem.py" "$SRC/tools/mushroom-bench/fixtures.py" "$WORK/tools/mushroom-bench/"
+fi
 printf '#!/bin/sh\nexec /usr/bin/python3 "$MUSHROOM_LINUX_RUNNER" "$MUSHROOM_LINUX_MANIFEST" "$@"\n' > "$WORK/gradlew"
 chmod 700 "$WORK/gradlew"
 RUNDIR=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import linux_job; print(linux_job.RUN_DIRECTORY)' \
