@@ -19,6 +19,7 @@ from file_violations import filing_lock
 from fixtures import read_json, sha256, write_json
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION
 from plateau import LAST_REVIEW, SEGMENTS, utc
+from regression_guards import END_ENTRY
 
 
 def reference(root, path):
@@ -85,13 +86,17 @@ def frozen_score(qa_home, pin, at, host='mac'):
         result = read_json(path)
         stamp = result.get('finished_at')
         segments = result.get('segments', {})
+        omitted = result.get('omitted_regression_guards', [])
+        if omitted not in ([], [END_ENTRY]):
+            continue
+        expected = set(names) - set(omitted)
         linux = result.get('platform') == 'linux' or 'linux' in (result.get('hosts') or ())
         if (result.get('revision') != pin or result.get('scope') or not stamp or utc(stamp) > at
-                or linux != (host == 'linux') or set(segments) != set(names) or result.get('tick_rate') != 20):
+                or linux != (host == 'linux') or set(segments) != expected or result.get('tick_rate') != 20):
             continue
-        scores = {name: tally(segments[name]) for name in names}
+        scores = {name: tally(segments[name]) if name in segments else None for name in names}
         available = sum(score is not None for score in scores.values())
-        if measured and (path != baseline or available != len(names) or utc(stamp) <= utc(measured['measurement_at'])):
+        if measured and (path != baseline or available != len(expected) or utc(stamp) <= utc(measured['measurement_at'])):
             continue
         # A recorded ten-trial baseline outranks a short full-suite retry.
         complete_size = all(segments[name]['k'] >= 10 for name in names if scores[name] is not None)
@@ -99,7 +104,7 @@ def frozen_score(qa_home, pin, at, host='mac'):
             continue
         rank = (available, utc(stamp))
         if newest is None or rank > newest[0]:
-            newest = rank, {'segments': scores, 'measurement_at': stamp,
+            newest = rank, {'segments': scores, 'measurement_at': stamp, 'omitted_regression_guards': omitted,
                             'cohort': [result.get(key) for key in
                                        ('hosts', 'tick_rate', 'suite_sha256', 'bridge_sha256', 'baritone_sha256')],
                             'result': reference(qa_home, path)}
@@ -194,6 +199,8 @@ def score_lines(score, previous):
     for segment, pair in score['segments'].items():
         old = before.get(segment)
         count = '/'.join(map(str, pair)) if pair else 'unavailable'
+        if segment in score.get('omitted_regression_guards', []):
+            count = 'regression guard'
         if pair and old:
             difference = Fraction(*pair) - Fraction(*old)
             direction = '▲' if difference > 0 else '▼' if difference < 0 else '='
@@ -213,13 +220,16 @@ def relative_image(root, value):
 def render(qa_home, facts):
     this = facts['score']
     scoreboard, previous = score_lines(this, facts['previous_score'])
-    new = list(this['segments'].values())
-    old = [previous.get(key) for key in this['segments']]
+    omitted = this.get('omitted_regression_guards', [])
+    scored_names = [key for key in this['segments'] if key not in omitted]
+    new = [this['segments'][key] for key in scored_names]
+    old = [previous.get(key) for key in scored_names]
+    headline_label = 'active-stage product' if omitted else 'frozen-suite headline'
     product = prod(Fraction(*pair) for pair in new) if all(new) else None
     if product is not None and all(old):
         delta = product - prod(Fraction(*pair) for pair in old)
         direction = 'better' if delta > 0 else 'worse' if delta < 0 else 'flat'
-        bottom = f'{direction.capitalize()} on the comparable frozen-suite headline.'
+        bottom = f'{direction.capitalize()} on the comparable {headline_label}.'
     elif this['measurement_at']:
         zero = [key.split('-', 1)[0] for key, pair in this['segments'].items() if pair and pair[0] == 0]
         signal = f'{", ".join(zero)} have zero passes' if zero else 'the current pin has a measured baseline'
@@ -231,7 +241,8 @@ def render(qa_home, facts):
              f'**Scoreboard** Mac production `{facts["pin"][:12]}`'
              + (f' · measured {this["measurement_at"][:10]}' if this['measurement_at'] else ''),
              *scoreboard,
-             f'Headline product {float(product):.2%}' if product is not None else 'Headline product unavailable', '',
+             (f'{"Active-stage" if omitted else "Headline"} product {float(product):.2%}'
+              if product is not None else 'Headline product unavailable'), '',
              '**What shipped** ' + ((f'`{facts["promotion"]["revision"][:12]}` · ' + preview(facts['promotion']['effect']))
                                       if facts['promotion']
                                       else 'No gated Mac promotion recorded this week.'), '', '**What’s stuck**']

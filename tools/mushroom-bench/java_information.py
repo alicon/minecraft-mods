@@ -8,7 +8,8 @@ import re
 import subprocess
 
 from fixtures import read_json
-from information_value import fingerprint, finish, heartbeat_ready, history, reserve, samples
+from information_value import end_entry_spot_check_ready, fingerprint, finish, heartbeat_ready, history, reserve, samples
+from regression_guards import END_ENTRY
 from results import read_log
 from world_variety import seed_profiles
 
@@ -123,6 +124,7 @@ def needs_rig_review(db, key):
 def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False, explore=False):
     """Prefer an unsettled input. A settled pass can use the lane heartbeat."""
     heartbeat = None
+    spot_check = None
     novel = None
     due = heartbeat_ready(db, JAVA_LANES[host], at)
     recent = set()
@@ -134,6 +136,10 @@ def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False, exp
         if needs_rig_review(db, key):
             continue
         score = history(db, key)
+        if inputs['scenario'] == END_ENTRY:
+            if due and spot_check is None and not score['known_failure']:
+                spot_check = trial, position, inputs, 'heartbeat'
+            continue
         if (not getattr(trial, 'heartbeat_only', False)
                 and not score['settled'] and (not new_inputs_only or not score['n'])):
             if not explore:
@@ -148,6 +154,8 @@ def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False, exp
                 heartbeat = last, (trial, position, inputs, 'heartbeat')
     if novel is not None:
         return novel[1]
+    if spot_check and end_entry_spot_check_ready(db, JAVA_LANES[host], at):
+        return spot_check
     return heartbeat[1] if heartbeat is not None else None
 
 

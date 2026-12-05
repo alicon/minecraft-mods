@@ -32,7 +32,7 @@ from thermostat import heat_requests_variety
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
 from linux_worker import launch_linux_trial, recover_linux_trial
 from mac_retention import discard_mac_fixture_copy
-from regression_guards import GUARDS, regression_guards
+from regression_guards import END_ENTRY, GUARDS, regression_guards
 from results import record_hud_condition, summarize
 from windows_worker import collect_windows_trial, launch_windows_trial
 from world_variety import fresh_seed, recent_worlds, record_world, seed_case
@@ -360,6 +360,7 @@ class Backlog:
         next_information_import = 0
         information_retry_at = 0
         information = getattr(self, 'information_value', False)
+        ordinary = [index for index, trial in enumerate(trials) if trial.name != END_ENTRY]
         inputs_cache = {}
         with ThreadPoolExecutor() as executor:
             for run_id, entry in list(state['live'].items()):
@@ -439,6 +440,11 @@ class Backlog:
                             trial = self.creative_trial(scenario)
                             entry = {'creative': scenario, 'cycle': cycle}
                         else:
+                            if not ordinary:
+                                lease.close()
+                                continue
+                            # Keep original roster indices so old live trials can still reattach.
+                            index += min((position - index) % len(trials) for position in ordinary)
                             trial = trials[index % len(trials)]
                             entry = {'index': index}
                         if 'cycle' in entry:

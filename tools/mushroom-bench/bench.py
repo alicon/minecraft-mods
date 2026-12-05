@@ -32,7 +32,7 @@ from information_value import DATABASE, samples
 from java_information import hud_supported, record_gate_start, record_native_sample
 from linux_worker import launch_linux_trial
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room
-from regression_guards import regression_guards
+from regression_guards import END_ENTRY, end_entry_gate_trigger, regression_guards
 from resource_starts import STAGES as RESOURCE_STAGES, configured_cases, read_roster, score_report
 from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, record_hud_condition, summarize,
                      violation_category, violation_counts, violation_events)
@@ -339,6 +339,12 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     supports_hud = hud_supported(native_revision)
     hud_debug = supports_hud and requested_hud is not False
     names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
+    after_promotion = getattr(args, 'after_promotion', False)
+    if after_promotion and not args.baseline:
+        raise ValueError('--after-promotion requires --baseline')
+    omit_end_entry = after_promotion and END_ENTRY in names_to_run
+    if omit_end_entry:
+        names_to_run = [name for name in names_to_run if name != END_ENTRY]
     selected = {name: {**item, 'environment': {**item.get('environment', {}),
                                                'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1' if chat_debug else '0',
                                                'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0'}}
@@ -454,6 +460,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     }
     if baritone_jar:
         output.update(baritone_sha256=baritone_sha256, walk_driver='baritone')
+    if omit_end_entry:
+        output['omitted_regression_guards'] = [END_ENTRY]
     if replay:
         output['scope'] = 'category-replay'
     if getattr(args, 'world_pool', None) and not held_out:
@@ -882,11 +890,21 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     if args.override is not None or (
             not args.claims and not profile_change and all(path.startswith('docs/') and path.endswith('.md') for path in changed)):
         selected = []
+    end_entry_check = None
+    if END_ENTRY in selected:
+        reason = end_entry_gate_trigger(git, base, candidate, changed, args.claims)
+        if reason:
+            end_entry_check = {'decision': 'measure', 'reason': reason}
+        else:
+            selected.remove(END_ENTRY)
+            end_entry_check = {'decision': 'skip', 'reason': 'no portal-related change or claim'}
     # Leave an interrupted or inconclusive evaluation on the rejecting side.
     metadata = {'version': 1, 'candidate': candidate, 'base': base, 'host': args.host,
                 'tick_rate': args.tick_rate, 'at': now(), 'scope': selected,
                 'changed_paths': changed, 'change_kind': args.change_kind,
                 'baritone_overlay': BARITONE_OVERLAY}
+    if end_entry_check:
+        metadata['end_entry_regression'] = end_entry_check
     if args.host == 'linux':
         metadata['platform'] = 'linux'
     if baritone_jar and selected:
@@ -1157,6 +1175,8 @@ def parse_args():
                          metavar='TPS')
     execute.add_argument('--slot-wait', type=int, default=240, metavar='SECONDS')
     execute.add_argument('--baseline', action='store_true')
+    execute.add_argument('--after-promotion', action='store_true',
+                         help='refresh the fixed baseline without repeating End-entry guard coverage')
     execute.add_argument('--baritone-jar', type=Path)
     execute.add_argument('--hud-debug', action=argparse.BooleanOptionalAction, default=True,
                          help='Render the local thought HUD. Turn it off for matched display diagnostics.')
