@@ -205,7 +205,8 @@ def portfolio_profiles(qa, plan, profiles):
             tries = (22, 16, 12)[leaders.index(schedule)] if len(chains) == len(SCHEDULES) else 16
             expanded[f'{name}-{schedule}'] = {**profile, 'chain': schedule, 'tries': tries,
                                               'seeds': [profile['seeds'][0] * len(SCHEDULES) + index]}
-    return expanded
+    # Give every drill its first schedule before sending a second schedule to the same drill.
+    return dict(sorted(expanded.items(), key=lambda entry: SCHEDULES.index(entry[1]['chain'])))
 
 
 def store_portfolio(qa, plan, drill, learned):

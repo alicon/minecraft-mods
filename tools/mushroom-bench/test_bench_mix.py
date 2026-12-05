@@ -31,6 +31,7 @@ class WorkMixTest(unittest.TestCase):
             profiles = profiles_for([('walk', 1), ('log', 1)], 20)
             first = portfolio_profiles(qa, plan, profiles)
             self.assertEqual(len(first), 6)
+            self.assertEqual([row['drill'] for row in list(first.values())[:2]], ['walk', 'log'])
             self.assertEqual(len({row['seeds'][0] for row in first.values()}), 6)
             self.assertEqual({row['tries'] for row in first.values()}, {16})
             for index, name in enumerate(SCHEDULES):
