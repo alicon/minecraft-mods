@@ -11,7 +11,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
-  approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
+  approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, crossToResourceBank, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
   descendExpeditionCanopy, ensurePlanks, hold, ironOreAlreadyEarned, isBedtime, joinCompanionOnForagingFooting, lookAlongWalk,
   packCampChestMeals, packRecoveryMeal,
   placeBeside, placeCampWorkbench, provisionDroppedLoadout, prepareQuarryCareMeal, prepareQuarryCraftingAtCamp, prepareShelteredCamp,
@@ -2489,6 +2489,7 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
   const visited = [];
   const rejected = new Set();
   const rejectedTrunks = new Set();
+  const attemptedCrossings = [];
   const alternate = { allowAlternate: true };
   const trunkColumn = ([x, , z]) => `${x},${z}`;
   const underRock = async (x, y, z) => {
@@ -2560,6 +2561,15 @@ async function collectStarterLogs(start, toward, chooseTimberRoute) {
       const recent = visited.slice(-8);
       if (target && !ascent && recent.length === 8
           && recent.every(tile => Math.hypot(tile[0] - x, tile[2] - z) <= 6)) {
+        const crossing = await crossToResourceBank(action, positionAtStart, target, companion, attemptedCrossings);
+        if (crossing) {
+          positionAtStart = crossing.player;
+          if (crossing.landed) {
+            await narrate('Decision', 'Crossed to a dry bank closer to the trees.');
+            visited.length = 0;
+          }
+          continue;
+        }
         rejectedTrunks.add(trunkColumn(target));
         lookElsewhereUntil = step + 10;
         walksWithoutTimber = Math.max(walksWithoutTimber, 12);

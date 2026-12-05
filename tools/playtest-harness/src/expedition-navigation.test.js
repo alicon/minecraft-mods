@@ -364,6 +364,62 @@ test('a water exit follows the surface around a cliff to a dry supporting block'
   assert.deepEqual(waterExitWaypoint(basin.slice(0, -1), [0, 59, 0], 65), { surface: 62, waypoint: null });
 });
 
+test('a short resource crossing needs a connected swim and a bank with dry continuation', async () => {
+  const { waterExitWaypoint } = await import('./expedition-navigation.mjs');
+  const shore = [0, 63, 0];
+  const channel = [cell(0, 62, 0, 'grass_block'), ...Array.from({ length: 8 }, (_, i) =>
+    cell(i + 1, 62, 0, 'water')), cell(9, 62, 0, 'gravel'), cell(10, 62, 0, 'grass_block')];
+  const plan = (cells, maxWaterTiles) => waterExitWaypoint(cells, shore, 69,
+    { fromShore: true, toward: [16, 63, 0], maxWaterTiles })?.bank;
+  assert.deepEqual(plan(channel, 10), [9, 63, 0]);
+  assert.equal(plan(channel, 7), undefined);
+  assert.equal(plan(channel.slice(0, -1), 10), undefined);
+  assert.equal(plan(channel.map(block => block.x === 4 ? cell(4, 62, 0, 'bubble_column') : block), 10), undefined);
+});
+
+test('resource swimming waits for the original Mushroom and arrives with him on dry ground', async () => {
+  const { crossToResourceBank } = await import('./expedition-home.mjs');
+  const player = { inWorld: true, onGround: true, inWater: false, health: 20, air: 300, timeOfDay: 1200,
+    dimension: 'minecraft:overworld', position: { x: 0.5, y: 63, z: 0.5 } };
+  const channel = [cell(0, 62, 0), ...Array.from({ length: 6 }, (_, i) => cell(1 + i, 62, 0, 'water')),
+    cell(7, 62, 0), cell(8, 62, 0)];
+  const original = { uuid: 'mushroom', sitting: false, health: 14, distance: 1, pos: [0.5, 63, 0.5] };
+  const moves = [];
+  let owner = player;
+  let dog = { ...original, uuid: 'different-dog' };
+  let companionReads = 0;
+  const action = async (name, args) => {
+    if (name === 'get_blocks') return { cells: channel };
+    if (name === 'get_entities') {
+      companionReads++;
+      if (moves.length === 1) return { entities: [{ ...dog, distance: 8 }] };
+      if (moves.length > 1) return { entities: [{ ...dog, pos: owner.onGround ? [7.5, 63, 0.5] : [2.5, 62, 0.5] }] };
+      return { entities: [dog] };
+    }
+    if (name === 'observe') return owner;
+    if (name === 'move') {
+      moves.push(args);
+      if (moves.length === 1) {
+        owner = { ...player, onGround: false, inWater: true, position: { x: 2.5, y: 62.7, z: 0.5 } };
+      } else if (args.forward) {
+        owner = { ...player, position: { x: 7.5, y: 63, z: 0.5 } };
+      }
+      return {};
+    }
+    assert.fail(name);
+  };
+  const attempts = [];
+  const target = [15, 63, 0];
+  assert.equal(await crossToResourceBank(action, player, target, original.uuid, attempts), false);
+  assert.equal(moves.length, 0);
+  dog = original;
+  const crossed = await crossToResourceBank(action, player, target, original.uuid, attempts);
+  assert.equal(crossed.landed, true);
+  assert.equal(crossed.player, owner);
+  assert.equal(companionReads >= 6, true);
+  assert.deepEqual(moves.map(move => Boolean(move.forward)), [true, false, true]);
+});
+
 test('a submerged wool scout rises for air before aiming and returning to dry ground', async () => {
   const { swimToDryGround } = await import('./expedition-home.mjs');
   const start = { inWorld: true, health: 10, onGround: false, air: 214, inWater: true,
