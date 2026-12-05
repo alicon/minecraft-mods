@@ -7,13 +7,17 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.UUID;
+import java.util.function.BiPredicate;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldBuilder;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.gui.screens.DeathScreen;
+import net.minecraft.client.gui.screens.WinScreen;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Difficulty;
+import org.lwjgl.glfw.GLFW;
 
 final class ExpeditionClientLifecycle {
 	private ExpeditionClientLifecycle() {
@@ -40,6 +44,40 @@ final class ExpeditionClientLifecycle {
 			throw new AssertionError("The native launcher did not answer its frame request");
 		}
 		System.out.println("Expedition launcher answered the native frame request");
+	}
+
+	static void awaitPreparedGoal(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status, ExpeditionSaveRecovery recovery, int maxTicks, String proof,
+			BiPredicate<ServerPlayer, MushroomYorkieEntity> passes) throws IOException {
+		var label = recovery.benchmarkStart().id;
+		boolean liveView = enableLiveView(status);
+		Files.writeString(status, "ready");
+		for (int tick = 0; tick < maxTicks; tick += 5) {
+			if (recovery.benchmarkStart() == ExpeditionBenchmarkStart.END_HOME
+					&& context.computeOnClient(client -> client.screen instanceof WinScreen)) {
+				context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+			}
+			String state = Files.readString(status);
+			if ("finished".equals(state)) {
+				server.runOnServer(minecraft -> {
+					var owner = minecraft.getPlayerList().getPlayer(ownerId);
+					var animal = recovery.dog() == null ? null : owner.level().getEntity(recovery.dog());
+					var dog = animal instanceof MushroomYorkieEntity mushroom ? mushroom : null;
+					if (!owner.isAlive() || !recovery.benchmarkStart().beforeAdoption()
+								&& (dog == null || !dog.isAlive() || !dog.isOwnedBy(owner))
+							|| !passes.test(owner, dog)) {
+						throw new AssertionError("Expected the " + label + " goal and the same living Mushroom");
+					}
+				});
+				context.takeScreenshot("expedition-survival-" + label);
+				System.out.println(proof);
+				return;
+			}
+			if ("failed".equals(state)) break;
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
+			context.waitTicks(5);
+		}
+		throw new AssertionError("The prepared rung did not finish: " + label);
 	}
 
 	static void configureClient(ClientGameTestContext context, Path report) {

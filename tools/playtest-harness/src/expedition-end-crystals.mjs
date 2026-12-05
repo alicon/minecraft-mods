@@ -199,7 +199,8 @@ export async function observeMissingCrystal(action, player, crystal, observation
   return false;
 }
 
-export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = false, tallestOnly = false, progress } = {}) {
+export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = false, tallestOnly = false, progress,
+  targetCount = cageOnly || tallestOnly ? 1 : SPIKE_COUNT } = {}) {
   // The bridge classifies neutral Endermen as enemies even before they attack.
   await action('set_reflexes', { autoDefend: false });
   const dogs = await action('get_entities', { type: DOG, radius: progress ? 128 : 32 });
@@ -227,7 +228,7 @@ export async function clearGeneratedCrystals(action, uuid, report, { cageOnly = 
   let refugeUntil = 0;
   let usedRefuge = false;
   let started = progress?.started;
-  const goal = cageOnly || tallestOnly ? 1 : SPIKE_COUNT;
+  const goal = targetCount;
 
   // A recovery observation is much cheaper than a shot or a cage climb.
   // Keep the native time limit independent of the number of brief waits.

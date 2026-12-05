@@ -25,6 +25,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.storage.LevelResource;
 
@@ -40,7 +41,15 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 		String manifest = System.getenv("MUSHROOM_EXPEDITION_RESTORE_MANIFEST");
 		if (manifest == null) return null;
 		if (!"adoption".equals(stage) && !"stone".equals(stage) && !"iron".equals(stage) && !"nether".equals(stage) && !"nether-powder".equals(stage)
-				&& !"stronghold".equals(stage) && !"assisted".equals(stage) && !"expedition".equals(stage) && !"end-return".equals(stage) && !"reunion".equals(stage)) {
+				&& !"stronghold".equals(stage) && !"assisted".equals(stage) && !"expedition".equals(stage)
+				&& !"end-return".equals(stage) && !"reunion".equals(stage) && !"prepared-smelt".equals(stage)
+				&& !"prepared-craft".equals(stage) && !"prepared-nether-portal".equals(stage)
+				&& !"prepared-iron-vein".equals(stage) && !"prepared-iron-field".equals(stage)
+				&& !"prepared-adoption".equals(stage) && !"prepared-starter-gather".equals(stage)
+				&& !"prepared-portal-bank".equals(stage) && !"prepared-fortress".equals(stage)
+				&& !"prepared-end-kit".equals(stage) && !"prepared-end-portal".equals(stage)
+				&& !"prepared-stronghold".equals(stage) && !"prepared-end-arena".equals(stage)
+				&& !"prepared-end-camp".equals(stage)) {
 			throw new AssertionError("The selected stage does not accept an archived save");
 		}
 		try {
@@ -80,13 +89,15 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 		if (dogPosition != null && dogPosition.size() != 3) throw new IOException("Invalid archived dog position");
 		ChunkPos dogChunk = dogPosition == null ? null : new ChunkPos(new BlockPos(
 				dogPosition.get(0).getAsInt(), dogPosition.get(1).getAsInt(), dogPosition.get(2).getAsInt()));
+		var benchmarkStart = ExpeditionBenchmarkStart.read(json);
+		boolean noDog = provision != null || benchmarkStart != null && benchmarkStart.beforeAdoption();
 		return new ExpeditionSaveRecovery(source, json.get("seed").getAsLong(),
 				UUID.fromString(json.get("owner").getAsString()),
-				provision == null ? UUID.fromString(json.get("dog").getAsString()) : null,
+				noDog ? null : UUID.fromString(json.get("dog").getAsString()),
 				json.getAsJsonObject("camp"), json.getAsJsonObject("ironProgress"), json.getAsJsonObject("reunion"), provision,
 				json.getAsJsonObject("campaign"), json.getAsJsonObject("inventory"), dogChunk,
 				json.getAsJsonObject("continuation"), json.has("lastDogMealAt") ? json.get("lastDogMealAt").getAsLong() : null,
-				ExpeditionBenchmarkStart.read(json));
+				benchmarkStart);
 	}
 
 	TestSingleplayerContext openCopy(TestWorldBuilder builder) throws IOException {
@@ -253,14 +264,27 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 				return;
 			}
 			if (campaign != null) {
+				if (benchmarkStart != null && benchmarkStart.beforeAdoption()) {
+					if (!player.getGameProfile().name().equals(campaign.get("owner").getAsString())
+							|| !ExpeditionCampaignCheckpoint.inventory(player).equals(inventory)
+							|| !level.getEntities(EntityTypeTest.forClass(MushroomYorkieEntity.class),
+									dog -> dog.isAlive() && dog.belongsTo(player)).isEmpty()
+							|| !overworld.getGameRules().get(GameRules.BLOCK_DROPS)) {
+						throw new AssertionError("Expected the exact starter inventory before adopting Mushroom");
+					}
+					benchmarkStart.verify(player, null);
+					return;
+				}
 				String phase = campaign.get("phase").getAsString();
-				if (!ExpeditionCampaignCheckpoint.PHASES.contains(phase)
+				if (benchmarkStart == null && !ExpeditionCampaignCheckpoint.PHASES.contains(phase)
 						|| !dog.toString().equals(campaign.get("dog").getAsString())
 						|| !player.getGameProfile().name().equals(campaign.get("owner").getAsString())
 						|| level.getGameTime() < campaign.get("gameTime").getAsLong()
 						|| !(level.getEntity(dog) instanceof MushroomYorkieEntity mushroom)
 						|| !mushroom.isAlive() || !mushroom.isTame() || !mushroom.isOwnedBy(player)
-						|| "portal-site".equals(phase) && !ExpeditionCampaignCheckpoint.readyAtPortalSite(player, mushroom, campaign)
+						|| "portal-site".equals(phase) && (benchmarkStart == null
+								|| !benchmarkStart.portalRung() && !benchmarkStart.portalBankRung())
+								&& !ExpeditionCampaignCheckpoint.readyAtPortalSite(player, mushroom, campaign)
 						|| "nether".equals(phase) && !ExpeditionCampaignCheckpoint.readyForNether(player, mushroom)
 						|| !ExpeditionCampaignCheckpoint.inventory(player).equals(inventory)) {
 					throw new AssertionError("Expected the campaign phase, original living Mushroom, and exact saved inventory");
