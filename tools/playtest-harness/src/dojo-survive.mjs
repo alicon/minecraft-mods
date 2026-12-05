@@ -27,6 +27,8 @@ export const SURVIVE_SPACE = Object.freeze({
 
 const TRY_TICKS = 600;
 const MEAL = 'minecraft:cooked_beef';
+const mealCount = inventory => inventory?.slots?.filter(stack => stack.id === MEAL)
+  .reduce((sum, stack) => sum + (stack.count ?? 0), 0);
 
 export function surviveScore({ survived, health, aliveTicks, durationTicks = TRY_TICKS }) {
   if (!survived) return Math.round(40 * Math.min(1, aliveTicks / durationTicks) * 10) / 10;
@@ -40,6 +42,7 @@ export async function surviveTry(action, arena, params) {
     const slot = inventory?.slots?.find(stack => stack.id === 'minecraft:stone_sword')?.slot;
     if (Number.isInteger(slot) && slot < 9) await action('select_slot', { slot });
   }
+  const initialMeals = mealCount(await action('get_inventory'));
   let player = await action('observe');
   const begin = player.gameTime;
   const durationTicks = arena.duration_ticks ?? TRY_TICKS;
@@ -62,8 +65,12 @@ export async function surviveTry(action, arena, params) {
     player = await action('observe');
   }
   const survived = Boolean(player.inWorld && !player.dead);
+  const remainingMeals = survived ? mealCount(await action('get_inventory')) : undefined;
+  if (Number.isFinite(initialMeals) && Number.isFinite(remainingMeals)) {
+    meals = Math.max(meals, initialMeals - remainingMeals);
+  }
   const outcome = {
-    survived, health: survived ? player.health : 0, startHealth, lowest: Math.min(lowest, player.health ?? 0),
+    survived, health: survived ? player.health : 0, endFood: player.food, startHealth, lowest: Math.min(lowest, player.health ?? 0),
     durationTicks, aliveTicks: Math.min(durationTicks, (player.gameTime ?? begin) - begin),
     healthLost: startHealth - (survived ? Math.min(lowest, player.health) : 0), retreats, meals,
   };

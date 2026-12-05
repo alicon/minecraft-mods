@@ -261,7 +261,7 @@ def cohort(qa, directory):
     lane = plan['lane']
     revision = plan['revision']
     preview = plan['preview']
-    with filing_lock(qa / 'dojo' / '.queue' / lane / 'lane.lock'):
+    with filing_lock(qa / 'dojo' / '.queue' / lane / 'lane.lock', blocking=True):
         done = directory / 'imported.json'
         if done.exists() or not preview and production_pin(qa, lane) != revision:
             return

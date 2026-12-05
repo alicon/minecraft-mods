@@ -308,10 +308,10 @@ final class ExpeditionDojoClientScenario {
 			List<Mob> mobs = new ArrayList<>();
 			for (int i = 0; i < count; i++) {
 				double angle = random.nextDouble() * Math.PI * 2;
-				int d = i == 0 ? 3 + random.nextInt(3) : 7 + random.nextInt(5);
+				int d = i == 0 ? 2 + random.nextInt(2) : 7 + random.nextInt(5);
 				BlockPos at = dryFeet(level, start.getX() + (int) Math.round(Math.cos(angle) * d),
 						start.getZ() + (int) Math.round(Math.sin(angle) * d));
-				if (at == null) continue;
+				if (at == null || (i == 0 && Math.abs(at.getY() - start.getY()) > 1)) continue;
 				var type = i == 0 ? EntityType.ZOMBIE : NIGHT_MOBS.get(random.nextInt(NIGHT_MOBS.size()));
 				Mob mob = Objects.requireNonNull(type.create(level, EntitySpawnReason.TRIGGERED));
 				if (type == EntityType.SKELETON) mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
@@ -320,7 +320,7 @@ final class ExpeditionDojoClientScenario {
 				mobs.add(mob);
 				placed.add(EntityType.getKey(type).toString());
 			}
-			if (placed.isEmpty()) continue;
+			if (mobs.isEmpty() || mobs.getFirst().getType() != EntityType.ZOMBIE) continue;
 			owner.getInventory().clearContent();
 			owner.getInventory().setSelectedSlot(0);
 			owner.getInventory().add(new ItemStack(Items.STONE_SWORD));
@@ -329,7 +329,10 @@ final class ExpeditionDojoClientScenario {
 			owner.setHealth(Math.max(6, 14 - 2 * (difficulty - 1)));
 			owner.getFoodData().setFoodLevel(9 + random.nextInt(4));
 			owner.getFoodData().setSaturation(0);
-			for (var mob : mobs) level.addFreshEntity(mob);
+			for (var mob : mobs) {
+				level.addFreshEntity(mob);
+				mob.setTarget(owner);
+			}
 			String biome = level.getBiome(start).unwrapKey().map(key -> key.identifier().toString()).orElse("unknown");
 			return ("{\"try\":%d,\"arena\":%d,\"drill\":\"survive\",\"start\":[%d,%d,%d],\"mobs\":[%s],\"duration_ticks\":%d,\"level\":%d,\"biome\":\"%s\"}")
 					.formatted(attempt, arenaKey, start.getX(), start.getY(), start.getZ(),
