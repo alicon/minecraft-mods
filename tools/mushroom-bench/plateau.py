@@ -20,7 +20,7 @@ from fix_attempts import ARCHITECTURE_LABEL, repeated_patching
 from fixtures import read_json, write_json
 from gate import SIGNIFICANCE
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION, record_gate_generation, writer
-from regression_guards import END_ENTRY
+from java_priority import gate_omissions
 import thermostat
 
 
@@ -63,13 +63,12 @@ def measured_gates(root, segment_names, as_of):
         records = bundle.get('hosts', {}) if bundle.get('version') == 2 else {bundle.get('host'): bundle}
         for host, record in records.items():
             rows = record.get('segments', {})
-            names = tuple(segment_names)
-            if record.get('end_entry_regression', {}).get('decision') == 'skip':
-                names = tuple(name for name in names if name != END_ENTRY)
+            omitted = gate_omissions(record)
+            names = tuple(name for name in segment_names if name not in omitted)
             if (host not in ('mac', 'linux', 'windows') or record.get('host') != host
                     or record.get('candidate') != path.stem or record.get('verdict') != 'PASS'
                     or record.get('override') or record.get('invalid_segments')
-                    or set(rows) != set(names) or not record.get('suite_sha256')
+                    or not names or set(rows) != set(names) or not record.get('suite_sha256')
                     or not record.get('bridge_sha256') or not record.get('tick_rate')):
                 continue
             at = utc(record['at'])

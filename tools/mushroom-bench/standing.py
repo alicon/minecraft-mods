@@ -28,6 +28,7 @@ from history import mac_report
 from information_value import fingerprint, heartbeat_ready, history, reserve, samples
 from java_information import (chat_debug_value, choose_trial, hud_debug_value, java_inputs, needs_rig_review,
                               record_java_result, world_identity)
+from java_priority import JavaEvidence
 from thermostat import heat_requests_variety
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
 from linux_worker import launch_linux_trial, recover_linux_trial
@@ -311,15 +312,19 @@ class Backlog:
             variety = getattr(self, 'world_variety', False)
             if variety:
                 seen, biomes, scenarios = recent_worlds(db, at)
+            evidence = JavaEvidence(db, host, at)
             target = choose_trial(db, candidates(), active, host, at, new_inputs_only=self.new_inputs_only,
-                                  explore=heat_requests_variety(db, at))
+                                  explore=heat_requests_variety(db, at), evidence=evidence)
             if target is None:
                 return None
             trial, entry, inputs, intent = target
+            weight = evidence.fixture(trial.revision, inputs)
             if not reserve(db, run_id, inputs, intent, at,
-                           world=world_identity(trial.creative or trial.name, trial.case, self.definition(trial), home=self.qa)):
+                           world=world_identity(trial.creative or trial.name, trial.case, self.definition(trial),
+                                                home=self.qa, revision=trial.revision, tick_rate=trial.rate),
+                           priority=weight):
                 return None
-        entry.update(input_fingerprint=fingerprint(inputs), qa_intent=intent)
+        entry.update(input_fingerprint=fingerprint(inputs), qa_intent=intent, information_weight=weight.weight)
         return trial, entry
 
     def sync_information(self, state):

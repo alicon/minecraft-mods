@@ -24,6 +24,7 @@ import dreamers
 from convergence_filing import github_client, publish_review
 from file_violations import filing_lock
 from fixtures import now, read_json, write_json
+from java_priority import gate_omissions
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION, brief, writer
 from plateau import REQUEST, SEGMENTS, check, utc
 
@@ -130,7 +131,8 @@ def gate_history(qa_home):
             if not row.get('attempts') or row.get('candidate') != path.stem:
                 continue
             segments = row.get('segments', {})
-            valid = (set(segments) == scope and not row.get('invalid_segments')
+            valid = (bool(segments) and set(segments) == scope - gate_omissions(row)
+                     and not row.get('invalid_segments')
                      and all(section.get(f'{side}_rate') is not None for section in segments.values()
                              for side in ('base', 'candidate')))
             head = {side: prod(section[f'{side}_rate'] for section in segments.values()) if valid else None
@@ -138,6 +140,7 @@ def gate_history(qa_home):
             entries.append({key: row.get(key) for key in (
                 'at', 'host', 'candidate', 'base', 'tick_rate', 'verdict', 'reason', 'suite_sha256',
                 'roster_sha256', 'bridge_sha256', 'attempts', 'segments', 'fixture_adapter', 'category_counts',
+                'information_selection', 'end_entry_regression',
             )} | {'headline': head, 'receipt': str(path), 'receipt_sha256': sha256(content).hexdigest()})
     return sorted(entries, key=lambda row: (row['at'], row['host'], row['candidate']))
 
