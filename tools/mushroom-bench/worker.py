@@ -12,9 +12,8 @@ import subprocess
 import sys
 import tempfile
 import time
-import zipfile
 
-from fixtures import prepare_restore, read_json, sha256, write_json
+from fixtures import prepare_restore, read_json, sha256, unpack, write_json
 from mac_retention import mac_launcher_alive, mac_trial_disk_has_room, make_room_for_mac_trial
 from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts, wall_timeout_seconds
 
@@ -182,23 +181,6 @@ def snapshot(revision, target):
         if sha256(archive) != digest:
             raise ValueError(f'Worker archive SHA-256 mismatch: {archive}')
         return archive, digest
-
-
-def unpack(archive, digest, source, revision):
-    if sha256(archive) != digest:
-        raise ValueError(f'Worker archive SHA-256 mismatch: {archive}')
-    with zipfile.ZipFile(archive) as repo:
-        # Git-created ZIPs contain only files from the selected commit.
-        for name in repo.namelist():
-            path = Path(name)
-            if path.is_absolute() or '..' in path.parts:
-                raise ValueError(f'Unsafe archive member: {name}')
-        repo.extractall(source)
-    wrapper = source / 'gradlew'
-    wrapper.chmod(0o755)
-    launcher = source / 'scripts/run-mushroom-java-survival.sh'
-    if f"expedition_archive_revision='{revision}'" not in launcher.read_text(encoding='utf-8'):
-        raise ValueError(f'Worker launcher has no archive receipt for {revision}')
 
 
 def environment(runtime, revision, root, segment, seed, port, restore, tick_rate):

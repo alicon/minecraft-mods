@@ -1,6 +1,7 @@
 """Run one native benchmark job using the pinned Linux client runtime."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -8,6 +9,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 
 from fixtures import now, prepare_restore, read_json, sha256, write_json
 from linux_client import RUN_DIRECTORY
@@ -123,9 +125,68 @@ def run_job(bench, job_id):
     return score
 
 
+def inspect_job(bench, job_id):
+    job = bench / 'jobs' / job_id
+    if not job.is_dir():
+        return {'state': 'missing'}
+    score = job / 'scored.json'
+    if score.is_file():
+        return {'state': 'scored', 'receipt': read_json(score)}
+    result = subprocess.run(['systemctl', 'is-active', f'mushroom-qa-{job_id}.service'],
+                            capture_output=True, text=True, check=False)
+    state = result.stdout.strip()
+    if state in ('active', 'activating'):
+        report = next((job / 'reports').glob('expedition-survival.*'), None)
+        marker = report / 'status' if report else None
+        return {'state': 'running', 'native': marker.read_text().strip() if marker and marker.is_file() else None}
+    return {'state': 'staged' if not (job / 'launcher.log').exists() else 'interrupted'}
+
+
+def stage_job(bench, job_id, request):
+    with storage_lock(bench):
+        if not linux_disk_has_room(bench):
+            raise ValueError('Linux benchmark admission is paused at 85% disk usage')
+        directory = bench / 'jobs' / job_id
+        directory.mkdir(exist_ok=True)
+        path = directory / 'request.json'
+        if path.exists() and read_json(path) != request:
+            raise ValueError('A different request already exists for this Linux job ID')
+        if not path.exists():
+            write_json(path, request)
+        return inspect_job(bench, job_id)
+
+
+def host_capacity(bench):
+    available = next(int(line.split()[1]) * 1024 for line in Path('/proc/meminfo').read_text().splitlines()
+                     if line.startswith('MemAvailable:'))
+    active, starting = 0, 0
+    for job in (bench / 'jobs').glob('*'):
+        if not JOB_ID.fullmatch(job.name) or (job / 'scored.json').is_file():
+            continue
+        status = inspect_job(bench, job.name)
+        if status['state'] == 'running':
+            if status.get('native') in ('ready', 'resuming', 'held', 'victory'):
+                active += 1
+            else:
+                starting += 1
+    return {'available_bytes': available, 'bench_active_count': active, 'starting_count': starting,
+            'disk_admission': linux_disk_has_room(bench)}
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('bench', type=Path)
-    parser.add_argument('job')
+    parser.add_argument('operation', help='Run a job by ID, stage, inspect, or capacity')
+    parser.add_argument('job', nargs='?')
     argv = parser.parse_args()
-    run_job(argv.bench.resolve(), argv.job)
+    bench = argv.bench.resolve()
+    if argv.operation == 'capacity' and argv.job is None:
+        print(json.dumps(host_capacity(bench)))
+    elif argv.operation in ('stage', 'inspect') and argv.job and JOB_ID.fullmatch(argv.job):
+        result = (stage_job(bench, argv.job, json.load(sys.stdin)) if argv.operation == 'stage'
+                  else inspect_job(bench, argv.job))
+        print(json.dumps(result))
+    elif argv.job is None:
+        run_job(bench, argv.operation)
+    else:
+        parser.error('A Linux benchmark operation needs a valid job ID')

@@ -7,9 +7,8 @@ from pathlib import Path
 import re
 import subprocess
 
-from fixtures import read_json, sha256, write_json
+from fixtures import read_json, sha256, unpack, write_json
 from linux_storage import linux_disk_has_room
-from worker import unpack
 
 
 def prepare(bench, archive, revision, archive_digest, bridge, bridge_digest, node, node_digest):
