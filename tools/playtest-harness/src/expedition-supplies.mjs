@@ -50,6 +50,7 @@ import { expeditionPolicy } from './expedition-policy.mjs';
 import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
 import { createSurvivalSupervisor } from './expedition-supervisor-handoff.mjs';
 import { collectCreativeKit } from './expedition-creative-kit.mjs';
+import { runDeepDive } from './expedition-deep-dive.mjs';
 import { runForestFire } from './expedition-forest-fire.mjs';
 import { runCaveExpedition } from './expedition-cave.mjs';
 import { runStripMining } from './expedition-strip-mining.mjs';
@@ -482,7 +483,10 @@ try {
   if (defenseVisibility) await runDefenseVisibility();
   else if (stage === 'defense') await runCompanionDrill(start);
   else if (stage === 'reunion') await runReunion(start);
-  else if (stage === 'forest-fire') {
+  else if (stage === 'deep-dive') {
+    const report = dirname(statusFile);
+    await runDeepDive(playerAction, report, narrate, marker => replaceFile(join(report, marker), 'ready'));
+  } else if (stage === 'forest-fire') {
     const report = dirname(statusFile);
     await runForestFire(playerAction, report, narrate, marker => replaceFile(join(report, marker), 'ready'));
   } else if (stage === 'cave-expedition') {
