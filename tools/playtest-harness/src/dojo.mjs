@@ -23,7 +23,7 @@ import { PARKOUR_SPACE, parkourTry } from './dojo-parkour.mjs';
 import { LESSON_SPACE, PRODUCTION_LESSON, lessonTry } from './dojo-lesson.mjs';
 import { dojoIdentity } from './dojo-identity.mjs';
 
-const curriculum = JSON.parse(await readFile(new URL('../../mushroom-dojo/curriculum.json', import.meta.url)));
+const curriculum = JSON.parse(await readFile(new URL('./dojo-curriculum.json', import.meta.url)));
 const lessons = Object.entries(curriculum.drills).filter(([, entry]) => entry.arena === 'lesson');
 
 const DRILLS = {

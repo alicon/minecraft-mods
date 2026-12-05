@@ -22,8 +22,9 @@ from curriculum import DRILLS, MINIMUM, board, matching, recommend, rows_in  # n
 
 
 def installed(revision):
-    return subprocess.run(['git', 'cat-file', '-e', f'{revision}:tools/mushroom-dojo/curriculum.json'],
-                          cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    paths = ['tools/playtest-harness/src/dojo-curriculum.json', 'tools/mushroom-dojo/curriculum.json']
+    return bool(subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', revision, '--', *paths],
+                                        cwd=ROOT, text=True).strip())
 
 
 def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_source=None):

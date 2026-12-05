@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 
-CONFIG = json.loads(Path(__file__).with_suffix('.json').read_text())
+CONFIG = json.loads((Path(__file__).resolve().parents[1] / 'playtest-harness/src/dojo-curriculum.json').read_text())
 DRILLS = CONFIG['drills']
 BELTS = CONFIG['belts']
 MINIMUM = CONFIG['mastery']['minimum']
