@@ -513,6 +513,8 @@ class Backlog:
                 if rotating:
                     starts = list(practice_cases(ladder.root / 'practice', ladder.definitions[template.name]))
                     pools[template.name] = starts
+                    if len(starts) < 2:
+                        continue
                 else:
                     starts = [template.case]
                 if starts and not progress[template.name]['parked']:
