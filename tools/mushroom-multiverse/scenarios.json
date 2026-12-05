@@ -1,16 +1,36 @@
 {
-  "version": 4,
+  "version": 5,
   "selection_version": 1,
   "cases": [
     {
       "id": "creative-deep-dive-wreck",
       "suite": "creative",
-      "title": "Deep dive · wreck and air pockets",
+      "title": "Deep dive · wreck · untrained",
       "player_goal": "Wear a turtle shell, make a doorway air pocket, test other underwater placements, and bring wreck loot back to the pier.",
       "checks": ["Witness air refilling, record the native fluid state of each probe, and score Mushroom's depth, HP, survival and reunion."],
       "lanes": {"Mac · Java": {"adapter": "java:deep-dive", "variants": ["wreck"]}},
-      "creative": {"capability": "underwater survival and companion safety", "failure_kind": "companion-drowning", "kits": ["diver-shell"]},
-      "variations": [{"id": "wreck", "terrain": "Prepared deep ocean basin with a wreck chest and door practice station", "equipment": "Turtle shell and diving kit", "training": "owned"}]
+      "creative": {"capability": "underwater survival and companion safety", "failure_kind": "companion-drowning", "kits": ["diver-shell"], "dive_tier": "untrained"},
+      "variations": [{"id": "wreck", "terrain": "Prepared deep ocean basin with a wreck chest and door practice station", "equipment": "Turtle shell and diving kit", "training": "untrained"}]
+    },
+    {
+      "id": "creative-deep-dive-wreck-trained",
+      "suite": "creative",
+      "title": "Deep dive · wreck · trained",
+      "player_goal": "Wear a turtle shell, make a doorway air pocket, test other underwater placements, and bring wreck loot back to the pier.",
+      "checks": ["Witness air refilling, record the native fluid state of each probe, and score Mushroom's depth, HP, survival and reunion."],
+      "lanes": {"Mac · Java": {"adapter": "java:deep-dive", "variants": ["wreck"]}},
+      "creative": {"capability": "underwater survival and companion safety", "failure_kind": "companion-drowning", "kits": ["diver-shell"], "dive_tier": "trained"},
+      "variations": [{"id": "wreck", "terrain": "Prepared deep ocean basin with a wreck chest and door practice station", "equipment": "Turtle shell and diving kit", "training": "trained"}]
+    },
+    {
+      "id": "creative-deep-dive-wreck-master",
+      "suite": "creative",
+      "title": "Deep dive · wreck · master diver",
+      "player_goal": "Wear a turtle shell, make a doorway air pocket, test other underwater placements, and bring wreck loot back to the pier.",
+      "checks": ["Witness air refilling, record the native fluid state of each probe, and score Mushroom's depth, HP, survival and reunion."],
+      "lanes": {"Mac · Java": {"adapter": "java:deep-dive", "variants": ["wreck"]}},
+      "creative": {"capability": "underwater survival and companion safety", "failure_kind": "companion-drowning", "kits": ["diver-shell"], "dive_tier": "master"},
+      "variations": [{"id": "wreck", "terrain": "Prepared deep ocean basin with a wreck chest and door practice station", "equipment": "Turtle shell and diving kit", "training": "master"}]
     },
     {
       "id": "creative-deep-dive-ruin",

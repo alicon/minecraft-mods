@@ -47,7 +47,7 @@ export async function runDeepDive(action, report, narrate, mark) {
     });
     const bubbles = Math.max(0, Math.min(10, Math.ceil(10 * player.air / (sample?.max_air ?? 300))));
     const goal = [`DIVE Y=${Math.floor(player.position.y)}`, `air ${bubbles}/10`,
-      sample?.door_pocket && 'door pocket refilled air', sample?.dog_state].filter(Boolean).join(' · ');
+      sample?.door_pocket && 'door pocket refilled air', sample?.dog_state, config.dog_training_tier].filter(Boolean).join(' · ');
     if (goal !== lastHud) {
       lastHud = goal;
       await narrate('Objective', goal);
