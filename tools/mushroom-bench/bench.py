@@ -99,12 +99,12 @@ def reclassify_trial(path, trial, case, revision, definition, *, verify_source=F
                     or receipt.get('dog') != expected_dog):
                 raise ValueError(f'Prior attempt paired a different Windows readiness receipt with {report}')
     outcome, category = classify(report, definition['pass'], trial['returncode'], timed_out)
-    if trial.get('kit_id') and definition['start']['origin'] != 'assisted':
+    if trial.get('kit_id') and definition.get('start', {}).get('origin') != 'assisted':
         return None
     reclassified = {**trial, 'outcome': outcome, 'category': category, 'host': trial.get('host', 'mac'),
                     'mushroom_violations': violation_counts(report), 'player_violations': violation_counts(report, subject='player'),
                     'timed_out': timed_out, 'imported_from': str(path), 'reclassified': True}
-    return record_creative_kit(reclassified, report, definition['stage'], definition.get('environment', {}))
+    return record_creative_kit(reclassified, report, definition.get('stage'), definition.get('environment', {}))
 
 
 def import_trials(paths, expected, roster, definitions, *, linux_settings=None):

@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerPlayer;
@@ -107,7 +108,7 @@ record ExpeditionCreativeKit(String id, String scenario, long roll, Path report)
 				new ItemStack(Items.WATER_BUCKET), new ItemStack(Items.COBBLESTONE, 16), new ItemStack(Items.STICK, 12),
 				new ItemStack(Items.OAK_BOAT), new ItemStack(Items.COAL, 8)));
 		items.add("deep-miner".equals(id) ? miningPick(owner) : new ItemStack(Items.IRON_PICKAXE));
-		var random = RandomSource.create(roll);
+		var random = RandomSource.create(roll ^ Long.rotateLeft(owner.level().getSeed(), 17) ^ scenario.hashCode());
 		switch (id) {
 			case "explorer" -> items.addAll(List.of(new ItemStack(Items.IRON_AXE), new ItemStack(Items.TORCH, 64),
 					new ItemStack(Items.COOKED_BEEF, 64), new ItemStack(Items.RED_BED)));
@@ -143,9 +144,9 @@ record ExpeditionCreativeKit(String id, String scenario, long roll, Path report)
 	private static BlockPos placeChest(ServerPlayer owner, List<ItemStack> loadout) {
 		var level = owner.level();
 		BlockPos feet = owner.blockPosition();
-		for (var pos : BlockPos.spiralAround(feet, 3, net.minecraft.core.Direction.EAST, net.minecraft.core.Direction.SOUTH)) {
+		for (var pos : BlockPos.spiralAround(feet, 3, Direction.EAST, Direction.SOUTH)) {
 			if (pos.equals(feet) || !level.getBlockState(pos).isAir() || !level.getBlockState(pos.above()).isAir()
-					|| !level.getBlockState(pos.below()).isFaceSturdy(level, pos.below(), net.minecraft.core.Direction.UP)) continue;
+					|| !level.getBlockState(pos.below()).isFaceSturdy(level, pos.below(), Direction.UP)) continue;
 			level.setBlockAndUpdate(pos, Blocks.CHEST.defaultBlockState());
 			if (!(level.getBlockEntity(pos) instanceof ChestBlockEntity chest)) {
 				throw new IllegalStateException("Creative kit chest was not created");

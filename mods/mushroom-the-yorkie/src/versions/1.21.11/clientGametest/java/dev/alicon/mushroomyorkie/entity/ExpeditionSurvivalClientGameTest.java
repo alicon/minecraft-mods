@@ -66,7 +66,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		boolean reunion = "reunion".equals(stage);
 		boolean visitsNether = "nether".equals(stage) || powderTrip || strongholdTrip || full;
 		var recovery = ExpeditionSaveRecovery.fromManifest(status, stage);
-		var kit = ExpeditionCreativeKit.read(stage, status.getParent(), recovery != null || live || checkpoints);
+		var kit = ExpeditionCreativeKit.read(stage, status.getParent(), recovery != null || recoverOwner || checkpoints);
 		boolean assistedPostBlaze = recovery != null && recovery.benchmarkStart() == ExpeditionBenchmarkStart.POST_BLAZE;
 		boolean adaptiveTrip = "1".equals(System.getenv("MUSHROOM_EXPEDITION_SIDE_TRIP"));
 		int standardWindow = switch (stage) {
