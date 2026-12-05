@@ -203,9 +203,13 @@
         "iron-home"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-iron-field",
+      "benchmark_start": "return-iron-to-camp",
+      "max_ticks": 2400,
+      "native_marker": "Expedition native prepared iron field passed: return-iron-to-camp"
     },
     {
       "id": "fill-water-bucket",
@@ -217,9 +221,13 @@
         "filled-bucket"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-iron-field",
+      "benchmark_start": "fill-water-bucket",
+      "max_ticks": 2400,
+      "native_marker": "Expedition native prepared iron field passed: fill-water-bucket"
     },
     {
       "id": "light-nether-portal",

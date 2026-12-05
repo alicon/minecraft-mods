@@ -7,12 +7,14 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.BiPredicate;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.item.ItemStack;
@@ -29,39 +31,37 @@ final class ExpeditionIronClientScenario {
 	private ExpeditionIronClientScenario() {
 	}
 
+	static void runPreparedField(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status, ExpeditionSaveRecovery recovery) throws IOException {
+		var start = recovery == null ? null : recovery.benchmarkStart();
+		if (start == null || !start.ironFieldRung()) {
+			throw new AssertionError("The iron field rung requires its closed prepared save");
+		}
+		var savedBed = recovery.campaign().getAsJsonObject("camp").getAsJsonArray("bed");
+		var bed = Vec3.atBottomCenterOf(new BlockPos(savedBed.get(0).getAsInt(), savedBed.get(1).getAsInt(), savedBed.get(2).getAsInt()));
+		awaitPreparedGoal(context, server, ownerId, status, recovery, 2200,
+				"Expedition native prepared iron field passed: " + start.id, (owner, dog) ->
+					start == ExpeditionBenchmarkStart.RETURN_IRON
+						? owner.getInventory().countItem(Items.RAW_IRON) == 3
+							&& owner.position().distanceTo(bed) <= 3.5 && dog.position().distanceTo(bed) <= 6
+						: owner.getInventory().countItem(Items.WATER_BUCKET) == 1
+							&& owner.getInventory().countItem(Items.BUCKET) == 0);
+	}
+
 	static void runPreparedVein(ClientGameTestContext context, TestServerContext server, UUID ownerId,
 			Path status, ExpeditionSaveRecovery recovery) throws IOException {
 		var start = recovery == null ? null : recovery.benchmarkStart();
 		if (start == null || !start.ironVeinRung()) {
 			throw new AssertionError("The iron vein rung requires its closed prepared save");
 		}
-		boolean search = start == ExpeditionBenchmarkStart.FIND_IRON;
-		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
-		Files.writeString(status, "ready");
-		for (int tick = 0; tick < 2200; tick += 5) {
-			String state = Files.readString(status);
-			if ("finished".equals(state)) {
-				server.runOnServer(minecraft -> {
-					var owner = minecraft.getPlayerList().getPlayer(ownerId);
-					var level = owner.level();
-					int mined = owner.getStats().getValue(Stats.BLOCK_MINED.get(Blocks.IRON_ORE));
-					boolean goal = search ? mined == 0 && owner.pick(4.15, 1.0F, false) instanceof BlockHitResult hit
-							&& hit.getType() == HitResult.Type.BLOCK && level.getBlockState(hit.getBlockPos()).is(Blocks.IRON_ORE)
-							: mined >= 3 && owner.getInventory().countItem(Items.RAW_IRON) == 3;
-					if (!goal || !owner.isAlive() || !(level.getEntity(recovery.dog()) instanceof MushroomYorkieEntity dog)
-							|| !dog.isAlive() || !dog.isOwnedBy(owner)) {
-						throw new AssertionError("Expected the vein goal and the same living Mushroom");
-					}
-				});
-				context.takeScreenshot("expedition-survival-" + start.id);
-				System.out.println("Expedition native prepared iron vein passed: " + start.id);
-				return;
-			}
-			if ("failed".equals(state)) break;
-			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
-			context.waitTicks(5);
-		}
-		throw new AssertionError("The prepared iron vein rung did not finish");
+		awaitPreparedGoal(context, server, ownerId, status, recovery, 2200,
+				"Expedition native prepared iron vein passed: " + start.id, (owner, dog) -> {
+			int mined = owner.getStats().getValue(Stats.BLOCK_MINED.get(Blocks.IRON_ORE));
+			return start == ExpeditionBenchmarkStart.FIND_IRON
+					? mined == 0 && owner.pick(4.15, 1.0F, false) instanceof BlockHitResult hit
+						&& hit.getType() == HitResult.Type.BLOCK && owner.level().getBlockState(hit.getBlockPos()).is(Blocks.IRON_ORE)
+					: mined >= 3 && owner.getInventory().countItem(Items.RAW_IRON) == 3;
+		});
 	}
 
 	static void runPreparedCraft(ClientGameTestContext context, TestServerContext server, UUID ownerId,
@@ -76,29 +76,9 @@ final class ExpeditionIronClientScenario {
 		request.addProperty("count", recipe.count());
 		if (recipe.table()) request.add("table", recovery.campaign().getAsJsonObject("camp").get("table"));
 		Files.writeString(status.resolveSibling("prepared-recipe.json"), request.toString());
-		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
-		Files.writeString(status, "ready");
-		for (int tick = 0; tick < 1200; tick += 5) {
-			String state = Files.readString(status);
-			if ("finished".equals(state)) {
-				server.runOnServer(minecraft -> {
-					var owner = minecraft.getPlayerList().getPlayer(ownerId);
-					if (!owner.isAlive() || owner.getInventory().countItem(recipe.result()) != recipe.count()
-							|| start.crafted(owner) != recipe.count()
-							|| !(owner.level().getEntity(recovery.dog()) instanceof MushroomYorkieEntity dog)
-							|| !dog.isAlive() || !dog.isOwnedBy(owner)) {
-						throw new AssertionError("Expected the recipe result and the same living Mushroom");
-					}
-				});
-				context.takeScreenshot("expedition-survival-prepared-craft");
-				System.out.println("Expedition native prepared crafting passed: " + start.id);
-				return;
-			}
-			if ("failed".equals(state)) break;
-			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
-			context.waitTicks(5);
-		}
-		throw new AssertionError("The prepared recipe did not finish");
+		awaitPreparedGoal(context, server, ownerId, status, recovery, 1200,
+				"Expedition native prepared crafting passed: " + start.id, (owner, dog) ->
+					owner.getInventory().countItem(recipe.result()) == recipe.count() && start.crafted(owner) == recipe.count());
 	}
 
 	static void runPreparedSmelt(ClientGameTestContext context, TestServerContext server, UUID ownerId,
@@ -109,30 +89,38 @@ final class ExpeditionIronClientScenario {
 				&& client.player.getInventory().countItem(Items.RAW_IRON) == 3
 				&& client.player.getInventory().countItem(Items.WHITE_BED) == 1);
 		Files.writeString(status.resolveSibling("prepared-smelt-furnace.json"), "[" + furnace.toShortString() + "]");
+		awaitPreparedGoal(context, server, ownerId, status, recovery, 2200,
+				"Expedition native prepared iron smelt passed: three ingots", (owner, dog) ->
+					owner.level().getBlockState(furnace).is(Blocks.FURNACE)
+						&& owner.getInventory().countItem(Items.IRON_INGOT) == 3
+						&& owner.getInventory().countItem(Items.RAW_IRON) == 0);
+	}
+
+	private static void awaitPreparedGoal(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status, ExpeditionSaveRecovery recovery, int maxTicks, String proof,
+			BiPredicate<ServerPlayer, MushroomYorkieEntity> passes) throws IOException {
+		var label = recovery.benchmarkStart().id;
 		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
-		for (int tick = 0; tick < 2200; tick += 5) {
+		for (int tick = 0; tick < maxTicks; tick += 5) {
 			String state = Files.readString(status);
 			if ("finished".equals(state)) {
 				server.runOnServer(minecraft -> {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);
-					if (!owner.isAlive() || !owner.level().getBlockState(furnace).is(Blocks.FURNACE)
-							|| owner.getInventory().countItem(Items.IRON_INGOT) != 3
-							|| owner.getInventory().countItem(Items.RAW_IRON) != 0
-							|| !(owner.level().getEntity(recovery.dog()) instanceof MushroomYorkieEntity dog)
-							|| !dog.isAlive() || !dog.isOwnedBy(owner)) {
-						throw new AssertionError("Expected three smelted ingots and the same living Mushroom");
+					if (!owner.isAlive() || !(owner.level().getEntity(recovery.dog()) instanceof MushroomYorkieEntity dog)
+							|| !dog.isAlive() || !dog.isOwnedBy(owner) || !passes.test(owner, dog)) {
+						throw new AssertionError("Expected the " + label + " goal and the same living Mushroom");
 					}
 				});
-				context.takeScreenshot("expedition-survival-prepared-smelt");
-				System.out.println("Expedition native prepared iron smelt passed: three ingots");
+				context.takeScreenshot("expedition-survival-" + label);
+				System.out.println(proof);
 				return;
 			}
 			if ("failed".equals(state)) break;
 			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			context.waitTicks(5);
 		}
-		throw new AssertionError("The native prepared iron smelt did not finish");
+		throw new AssertionError("The prepared rung did not finish: " + label);
 	}
 
 	static void runCareReturn(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {

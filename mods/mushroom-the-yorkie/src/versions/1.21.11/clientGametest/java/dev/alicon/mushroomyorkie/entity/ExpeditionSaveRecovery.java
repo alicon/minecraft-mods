@@ -43,7 +43,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 				&& !"stronghold".equals(stage) && !"assisted".equals(stage) && !"expedition".equals(stage)
 				&& !"end-return".equals(stage) && !"reunion".equals(stage) && !"prepared-smelt".equals(stage)
 				&& !"prepared-craft".equals(stage) && !"prepared-nether-portal".equals(stage)
-				&& !"prepared-iron-vein".equals(stage)) {
+				&& !"prepared-iron-vein".equals(stage) && !"prepared-iron-field".equals(stage)) {
 			throw new AssertionError("The selected stage does not accept an archived save");
 		}
 		try {

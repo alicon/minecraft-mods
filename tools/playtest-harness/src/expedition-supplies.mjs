@@ -550,6 +550,16 @@ try {
     await runCaveExpedition(playerAction, fixture, narrate,
       label => replaceFile(join(report, 'cave-expedition-screenshot'), `${label}-${randomUUID()}`),
       result => replaceFile(join(report, 'cave-expedition-return.json'), JSON.stringify(result)));
+  } else if (stage === 'prepared-iron-field') {
+    const { benchmark_start: rung, campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
+    companion = campaign.dog;
+    if (rung === 'fill-water-bucket') {
+      await narrate('Objective', 'Fill the empty bucket with water.');
+      assert.ok(await fillExpeditionBuckets(action, 1), 'Could not fill the bucket');
+    } else {
+      await narrate('Objective', 'Carry the raw iron back to camp with Mushroom.');
+      await returnToCampWithCompanion(action, companion, campaign.camp.bed);
+    }
   } else if (stage === 'prepared-iron-vein') {
     const { benchmark_start: rung, campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
     const iron = new Set(['minecraft:iron_ore']);

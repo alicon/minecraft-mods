@@ -146,6 +146,15 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		if (start.ironVeinRung()) {
 			landing = prepareExposedVein(home, camp, start, home.getSeed());
 		}
+		if (start == ExpeditionBenchmarkStart.RETURN_IRON) {
+			landing = camp.north(8);
+			for (var pos : BlockPos.betweenClosed(landing.offset(-2, -1, -1), camp.offset(2, 2, 1))) {
+				home.setBlockAndUpdate(pos, (pos.getY() < camp.getY() ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+			}
+		}
+		if (start == ExpeditionBenchmarkStart.FILL_BUCKET) {
+			home.setBlockAndUpdate(landing.west().below(), Blocks.WATER.defaultBlockState());
+		}
 		if (start.portalRung()) {
 			var opening = camp.north(3);
 			ExpeditionPortalClientScenario.preparePortal(home, opening, start == ExpeditionBenchmarkStart.PORTAL_CROSS);
@@ -260,6 +269,13 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 
 	private static void equip(ServerPlayer owner, ExpeditionBenchmarkStart start) {
 		var inventory = owner.getInventory();
+		if (start.ironFieldRung()) {
+			inventory.add(start == ExpeditionBenchmarkStart.RETURN_IRON ? new ItemStack(Items.RAW_IRON, 3)
+					: new ItemStack(Items.BUCKET));
+			inventory.add(new ItemStack(Items.WHITE_BED));
+			inventory.add(new ItemStack(Items.COOKED_BEEF, 4));
+			return;
+		}
 		if (start.ironVeinRung()) {
 			inventory.add(new ItemStack(Items.STONE_PICKAXE));
 			inventory.add(new ItemStack(Items.WHITE_BED));
@@ -314,8 +330,8 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		for (var pos : BlockPos.betweenClosed(vein.north().below(), vein.south().above(2))) {
 			level.setBlockAndUpdate(pos, (pos.getY() == entrance.getY() ? Blocks.IRON_ORE : Blocks.STONE).defaultBlockState());
 		}
-		return entrance.relative(facing.getOpposite(), start == ExpeditionBenchmarkStart.FIND_IRON ? 3 : 0)
-				.relative(facing, start == ExpeditionBenchmarkStart.MINE_IRON ? 1 : 0);
+		return start == ExpeditionBenchmarkStart.FIND_IRON ? entrance.relative(facing.getOpposite(), 3)
+				: entrance.relative(facing);
 	}
 
 	private static JsonObject manifest(long seed, ExpeditionBenchmarkStart start, ServerPlayer owner,

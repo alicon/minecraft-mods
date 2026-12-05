@@ -20,6 +20,8 @@ enum ExpeditionBenchmarkStart {
 	POST_BLAZE("post-blaze", "stronghold", "gather-eyes", Level.OVERWORLD),
 	FIND_IRON("find-exposed-iron", "prepared-iron-vein", "iron", Level.OVERWORLD),
 	MINE_IRON("mine-three-iron", "prepared-iron-vein", "iron", Level.OVERWORLD),
+	RETURN_IRON("return-iron-to-camp", "prepared-iron-field", "iron", Level.OVERWORLD),
+	FILL_BUCKET("fill-water-bucket", "prepared-iron-field", "iron", Level.OVERWORLD),
 	IRON_SMELT("iron-smelt", "prepared-smelt", "iron", Level.OVERWORLD),
 	PORTAL_LIGHT("light-nether-portal", "prepared-nether-portal", "portal-site", Level.OVERWORLD),
 	PORTAL_CROSS("cross-nether-portal", "prepared-nether-portal", "portal-site", Level.OVERWORLD),
@@ -107,6 +109,15 @@ enum ExpeditionBenchmarkStart {
 			}
 			return;
 		}
+		if (ironFieldRung()) {
+			var inventory = owner.getInventory();
+			if (inventory.countItem(Items.WHITE_BED) != 1
+					|| (this == RETURN_IRON ? inventory.countItem(Items.RAW_IRON) != 3
+						: inventory.countItem(Items.BUCKET) != 1 || inventory.countItem(Items.WATER_BUCKET) != 0)) {
+				throw new AssertionError("The prepared field rung is missing its starting supplies");
+			}
+			return;
+		}
 		if (recipe != null) {
 			var inventory = owner.getInventory();
 			if (inventory.countItem(recipe.result()) != 0 || inventory.countItem(Items.WHITE_BED) != 1
@@ -153,6 +164,10 @@ enum ExpeditionBenchmarkStart {
 
 	boolean ironVeinRung() {
 		return this == FIND_IRON || this == MINE_IRON;
+	}
+
+	boolean ironFieldRung() {
+		return this == RETURN_IRON || this == FILL_BUCKET;
 	}
 
 	int crafted(ServerPlayer owner) {
