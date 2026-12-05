@@ -40,7 +40,7 @@ final class ExpeditionBaritoneBridgeScenario {
 			return;
 		}
 		boolean freeLook = switch (mode) {
-			case "silent" -> true;
+			case "silent", "default" -> true;
 			case "visible" -> false;
 			default -> throw new AssertionError("Unknown Baritone heading probe mode: " + mode);
 		};
@@ -123,11 +123,15 @@ final class ExpeditionBaritoneBridgeScenario {
 			result.addProperty("mode", headingMode);
 			boolean freeLook = context.computeOnClient(client -> ExpeditionBaritoneClientGameTest.freeLook());
 			result.addProperty("freeLook", freeLook);
+			double cameraGap = median(heading.cameraGaps);
+			if ("default".equals(headingMode) && (!freeLook || cameraGap > 15)) {
+				throw new AssertionError("Expected a visible path and the original free-look setting after both jobs");
+			}
 			result.add("start", jsonPosition(routeStart));
 			result.add("goal", jsonPosition(goal));
 			result.add("ore", jsonPosition(ore));
 			result.addProperty("samples", heading.cameraGaps.size());
-			result.addProperty("medianViewGapDegrees", median(heading.cameraGaps));
+			result.addProperty("medianViewGapDegrees", cameraGap);
 			result.addProperty("medianBodyGapDegrees", median(heading.bodyGaps));
 			result.addProperty("pathTicks", arrived.get("ticks").getAsInt());
 			result.addProperty("mineTicks", miningResult.get("ticks").getAsInt());
