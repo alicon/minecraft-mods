@@ -34,6 +34,7 @@ from java_information import hud_supported, java_build, record_gate_start, recor
 from java_priority import JavaEvidence, affects, changed_lines, gate_omissions, gate_scope
 from linux_worker import launch_linux_trial
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room
+from postmortem_metrics import record_trial
 from regression_guards import END_ENTRY, end_entry_gate_trigger, regression_guards
 from resource_starts import STAGES as RESOURCE_STAGES, configured_cases, read_roster, score_report
 from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, record_hud_condition, summarize,
@@ -354,7 +355,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         names_to_run = [name for name in names_to_run if name not in omitted_guards]
     selected = {name: {**item, 'environment': {**item.get('environment', {}),
                                                'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1' if chat_debug else '0',
-                                               'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0'}}
+                                               'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0',
+                                               'MUSHROOM_POSTMORTEM_BENCH': '1'}}
                 for name, item in definitions.items() if name in names_to_run}
     if baritone_jar:
         for segment in selected.values():
@@ -452,6 +454,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         'tick_rate': args.tick_rate,
         'chat_debug': chat_debug,
         'hud_debug': hud_debug,
+        'postmortem_sampled': True,
         'baritone_overlay': BARITONE_OVERLAY,
         **({'hud_fps_sampled': True} if getattr(args, 'sample_hud_fps', False) else {}),
         'live_view': live_view,
@@ -634,6 +637,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                 omitted.append(item)
             else:
                 collected[(name, item['fixture'])] = item
+                record_trial(qa_home, revision, name, item, now(), private=private)
             if resource:
                 item['resource_escape'] = score_report(item['report'], resource['profiles'][item['seed']], item['outcome'])
             if private_resource:
@@ -1160,14 +1164,14 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
 
         results = collect_cohort()
         matched = [name for name in selected if all(name in result['segments'] for result in results)]
-        early = compare_gate(*results, matched) if matched and category_evidence is None else None
+        early = compare_gate(*results, matched, require_postmortem=True) if matched and category_evidence is None else None
         if early and early['regressions']:
             # A measured regression is enough to reject. Only a complete
             # comparison can grant permission to promote.
             decision = early
         else:
             comparison = partial(compare_gate, segments=selected, claims=args.claims, change_kind=args.change_kind,
-                                 category_evidence=category_evidence)
+                                 category_evidence=category_evidence, require_postmortem=True)
             try:
                 decision = first_look(results, comparison) if getattr(args, 'sequential', False) else None
                 if decision is None:
