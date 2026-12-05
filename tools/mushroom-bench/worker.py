@@ -17,7 +17,8 @@ from fixtures import prepare_restore, read_json, sha256, unpack, write_json
 from gate import BARITONE_OVERLAY
 from java_information import hud_debug_value
 from mac_retention import mac_launcher_alive, mac_trial_disk_has_room, make_room_for_mac_trial
-from results import LAUNCH_PASS, classify, read_log, record_native_proof, mining_score, violation_counts, wall_timeout_seconds
+from results import (LAUNCH_PASS, classify, mining_score, read_log, record_creative_kit, record_native_proof,
+                     violation_counts, wall_timeout_seconds)
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -465,7 +466,7 @@ def mac_trial_result(report, segment, case, returncode, timed_out, *, observer_h
         result['baritone_settings'] = observed or None
         if outcome != 'fail-harness' and any(observed.get(key) is not value for key, value in BARITONE_OVERLAY.items()):
             result.update(outcome='fail-harness', category='Native Baritone goal and path overlay setting differs')
-    return result
+    return record_creative_kit(result, report, segment.get('stage'), segment.get('environment', {}))
 
 
 def collect_mac_trial(root, request, segment, case, stop):
