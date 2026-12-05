@@ -311,7 +311,7 @@ def publish_improvement_card(qa_home, snapshot):
         if not card.is_file():
             states = ', '.join(f'{count} {state}' for state, count in sorted(snapshot['states'].items()))
             card.write_text('## Mushroom QA decision card\n\n'
-                            f'Two consecutive hourly checks recorded no completed candidate gate or promotion. '
+                            f'Two consecutive hourly checks recorded no gated promotion. '
                             f'Current candidates are {states or "absent"}. '
                             f'Target temperature is {snapshot["temperature"]:.0%}, with '
                             f'{snapshot["entropy"]:.0%} measured exploration.\n\n'

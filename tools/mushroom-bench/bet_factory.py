@@ -230,16 +230,42 @@ def worker(home, repo, issue):
             select(state)
 
 
+
+def wake_after_disposition(home, repo, issue):
+    from converge import settings
+    from thermostat import FLOOR
+
+    if not settings(home)['autonomous_selection']:
+        return
+    row = current(home, issue)
+    if row['state'] not in ('passed', 'retired', 'promoted', 'blocked'):
+        return
+    with writer(home / KNOWLEDGE_DATABASE) as db:
+        inventory = bet_queue.inventory(db)
+    if sum(row['state'] in bet_queue.PENDING for row in inventory) >= FLOOR:
+        start_workers(home, repo)
+        return
+    log_path = home / 'knowledge/candidate-jobs/on-demand-convergence.log'
+    with log_path.open('ab') as log:
+        subprocess.Popen([sys.executable, '-B', str(ROOT / 'tools/mushroom-bench/converge.py'),
+                          '--qa-home', str(home), '--repo', str(repo), '--check', '--publish'],
+                         cwd=repo, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('home', type=Path)
     parser.add_argument('repo', type=Path)
     parser.add_argument('issue', type=int)
     args = parser.parse_args()
+    before = current(args.home, args.issue)['state']
     try:
         worker(args.home, args.repo, args.issue)
     except TimeoutError as error:
         print(error, file=sys.stderr)
+        return
+    finally:
+        if before != current(args.home, args.issue)['state']:
+            wake_after_disposition(args.home, args.repo, args.issue)
 
 
 if __name__ == '__main__':

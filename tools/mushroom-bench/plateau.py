@@ -14,6 +14,8 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
+import bet_queue
+
 from fix_attempts import ARCHITECTURE_LABEL, repeated_patching
 from fixtures import read_json, write_json
 from gate import SIGNIFICANCE
@@ -191,7 +193,9 @@ def check(qa_home, db, *, as_of, started=None, dry_run=False, historical=False, 
             thermostat.reconcile_gates(qa_home, db, record_gate_generation)
         improvement = thermostat.cycle(db, as_of, dry_run=dry_run)
         covered = set(last_review.get('covered_triggers', ()))
-        signals.extend(signal for signal in thermostat.review_triggers(improvement) if signal['key'] not in covered)
+        current_bets = [row['issue'] for row in bet_queue.inventory(db) if row['state'] in bet_queue.PENDING]
+        inputs = {**improvement, 'in_flight': len(current_bets), 'active_issues': current_bets}
+        signals.extend(signal for signal in thermostat.review_triggers(inputs) if signal['key'] not in covered)
     if not dry_run:
         for grade in grades:
             message = f'Convergence window {grade["key"]}'

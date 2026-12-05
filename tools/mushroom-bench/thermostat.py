@@ -103,7 +103,7 @@ def cycle(db, as_of, *, dry_run=False):
     diversity = min(1, mechanisms / CAP)
     world_diversity = min(1, samples['worlds_sampled'] / 6)
     entropy = (samples['uncertain_share'] + diversity + world_diversity) / 3
-    empty = previous.get('empty_cycles', 0) + 1 if gates == promotions == 0 else 0
+    empty = previous.get('empty_cycles', 0) + 1 if promotions == 0 else 0
     stalled_since = previous.get('stalled_since', hour) if empty > 1 else hour
     snapshot = {**samples, 'hour': hour, 'measured_at': end, 'temperature': round(temperature, 3), 'entropy': round(entropy, 3),
                 'active_mechanisms': mechanisms, 'world_diversity': world_diversity,
@@ -118,7 +118,9 @@ def review_triggers(snapshot):
     triggers = []
     hour, count = snapshot['hour'], snapshot['in_flight']
     if count < FLOOR:
-        triggers.append({'key': f'candidate-floor:{hour}', 'kind': 'candidate-floor',
+        active_issues = ','.join(map(str, snapshot.get('active_issues', ())))
+        key = f'candidate-floor:{hour}:{active_issues}'
+        triggers.append({'key': key, 'kind': 'candidate-floor',
                          'minimum': FLOOR, 'in_flight': count})
     if snapshot['entropy'] < snapshot['temperature'] or snapshot['empty_cycles'] >= 2:
         triggers.append({'key': f'exploration-thermostat:{hour}', 'kind': 'exploration-thermostat',
