@@ -525,3 +525,5 @@ dialog::backdrop { background:#060806c9; }
 .dojo-tries li { font-size: .9rem; }
 .dojo-score { display: inline-block; min-width: 2.6rem; font-variant-numeric: tabular-nums; font-weight: 600; }
 .dojo-confirm { font-weight: 600; }
+.dojo-clip-figure { margin: .5rem 0; }
+.dojo-clip { width: 100%; max-width: 480px; border-radius: 8px; display: block; image-rendering: auto; }

@@ -37,5 +37,21 @@ class DojoSummaryTest(unittest.TestCase):
             self.assertEqual(dojo.summary(home)['drills'], [])
 
 
+class ClipTest(unittest.TestCase):
+    def test_clip_is_listed_and_frames_are_served_only_by_valid_name(self):
+        with tempfile.TemporaryDirectory() as home:
+            clip = Path(home, 'dojo', 'walk', 'best-clip')
+            clip.mkdir(parents=True)
+            png = b'\x89PNG\r\n\x1a\nrest'
+            (clip / 'frame-000.png').write_bytes(png)
+            (clip / 'clip.json').write_text(json.dumps({'score': 91, 'frames': ['frame-000.png', '../x.png'], 'frameMs': 400}))
+            Path(home, 'dojo', 'walk', 'secret.png').write_bytes(png)
+            summary = dojo.summary(home)['drills'][0]
+            self.assertEqual(summary['clip']['frames'], ['frame-000.png'])
+            self.assertEqual(dojo.clip_frame(home, 'walk', 'frame-000.png'), png)
+            for drill, frame in (('walk', '../secret.png'), ('../walk', 'frame-000.png'), ('walk', 'frame-1.png')):
+                self.assertIsNone(dojo.clip_frame(home, drill, frame))
+
+
 if __name__ == '__main__':
     unittest.main()
