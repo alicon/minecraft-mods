@@ -12,6 +12,9 @@ from results import fisher_exact, read_log, summarize
 
 
 SIGNIFICANCE = 0.10
+FIRST_LOOK = 5
+FIRST_LOOK_SIGNIFICANCE = 0.01
+DECISIVE_RATE_CHANGE = 0.60
 APPLIED_TICK_RATE = re.compile(r'^\ufeff?\[[^\n]+\] Tick rate \| (\d+)$', re.MULTILINE)
 GATE_CONDITIONS = ('revision', 'snapshot_sha256', 'suite_sha256', 'bridge_sha256', 'hosts', 'tick_rate',
                    'launcher_policy', 'chat_debug', 'hud_debug', 'baritone_sha256', 'live_view')
@@ -219,6 +222,29 @@ def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', cat
         elif blind['verdict'] != 'PASS':
             decision.update(verdict='REJECT', reason='Held-out gate did not pass')
     return decision
+
+
+def decisive_gate(decision):
+    """Allow a first-look decision only for a large, clearly measured change."""
+    cohorts = (decision, decision['held_out']) if 'held_out' in decision else (decision,)
+    for cohort in cohorts:
+        for row in cohort['segments'].values():
+            if (row['regression_p'] is not None and row['regression_p'] <= FIRST_LOOK_SIGNIFICANCE
+                    and row['base_rate'] - row['candidate_rate'] >= DECISIVE_RATE_CHANGE):
+                return 'REJECT'
+    if decision['verdict'] != 'PASS' or not decision['claims']:
+        return None
+    for cohort in cohorts:
+        if any(value is None or value > FIRST_LOOK_SIGNIFICANCE for value in cohort['claims'].values()):
+            return None
+        segment_gain = any(name in cohort['segments']
+                           and cohort['segments'][name]['candidate_rate'] - cohort['segments'][name]['base_rate']
+                           >= DECISIVE_RATE_CHANGE for name in cohort['claims'])
+        category_gain = any(row['base'] >= 4 and row['candidate'] <= row['base'] * 0.35
+                            for row in cohort['category_counts'].values())
+        if not segment_gain and not category_gain:
+            return None
+    return 'PASS'
 
 
 def cohort_table(decision):
