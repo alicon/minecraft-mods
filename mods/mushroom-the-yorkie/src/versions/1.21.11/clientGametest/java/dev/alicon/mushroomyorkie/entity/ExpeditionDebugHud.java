@@ -40,6 +40,7 @@ final class ExpeditionDebugHud {
 			System.out.println("Dojo spectator camera: follow");
 		}
 		var splash = new AtomicReference<DojoSplash>();
+		var caption = new AtomicReference<Caption>();
 		var title = new AtomicReference<>(title(lane, stage, "Starting"));
 		Minecraft.getInstance().getWindow().setTitle(title.get());
 		var reader = Executors.newSingleThreadScheduledExecutor(task -> {
@@ -49,12 +50,11 @@ final class ExpeditionDebugHud {
 		});
 		reader.scheduleWithFixedDelay(() -> {
 			read(report.resolve("debug-view.json"), view);
+			readThought(report.resolve("thought-view.json"), dojoWatch ? null : title, caption);
 			if (dojoWatch) {
 				readDojo(report.resolve("dojo-watch.json"), lane, title, splash);
-			} else {
-				readTitle(report.resolve("thought-view.json"), title);
 			}
-		}, 0, dojoWatch ? 400 : 2000, TimeUnit.MILLISECONDS);
+		}, 0, dojoWatch ? 400 : 1000, TimeUnit.MILLISECONDS);
 		var layout = new Layout();
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("mushroom_yorkie", "expedition_debug"), (graphics, ticks) -> {
 			var client = Minecraft.getInstance();
@@ -83,6 +83,20 @@ final class ExpeditionDebugHud {
 				graphics.drawString(client.font, line, 8, y, 0xfffaf4df, true);
 				y += 12;
 			}
+			var thought = caption.get();
+			if (thought != null && System.currentTimeMillis() < thought.expiresAt()) {
+				int captionWidth = Math.max(1, Math.min(280, client.getWindow().getGuiScaledWidth() * 3 / 5 - 16));
+				if (!thought.equals(layout.caption) || captionWidth != layout.captionWidth) {
+					layout.caption = thought;
+					layout.captionWidth = captionWidth;
+					layout.captionLines = client.font.split(Component.literal(thought.text()), captionWidth)
+							.stream().limit(2).toList();
+				}
+				for (var line : layout.captionLines) {
+					graphics.drawString(client.font, line, 8, y, 0xffffe3a6, true);
+					y += 11;
+				}
+			}
 			if (dojoWatch && splash.get() != null) splash.get().draw(client, graphics);
 		});
 		System.out.println("Expedition debug HUD setting: " + (showOverlay ? "on" : "off"));
@@ -107,11 +121,16 @@ final class ExpeditionDebugHud {
 
 	private static final class Layout {
 		int width;
+		int captionWidth;
 		String title = "";
 		net.minecraft.client.multiplayer.ClientLevel level;
 		List<String> source = List.of();
 		List<FormattedCharSequence> lines = List.of();
+		Caption caption;
+		List<FormattedCharSequence> captionLines = List.of();
 	}
+
+	private record Caption(String text, long expiresAt) {}
 
 	private record DojoSplash(String text, long at) {
 		private static final int DURATION_MS = 2400;
@@ -156,17 +175,27 @@ final class ExpeditionDebugHud {
 		}
 	}
 
-	private static void readTitle(Path path, AtomicReference<String> title) {
+	private static void readThought(Path path, AtomicReference<String> title, AtomicReference<Caption> caption) {
 		try (var input = Files.newInputStream(path)) {
 			byte[] bytes = input.readNBytes(MAX_BYTES + 1);
 			if (bytes.length > MAX_BYTES) return;
 			var value = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8));
 			if (!value.isJsonObject()) return;
 			var object = value.getAsJsonObject();
-			if (!object.has("lane") || !object.has("stage") || !object.has("objective")) return;
-			var goal = object.get("objective").getAsString();
-			title.set(title(object.get("lane").getAsString(), object.get("stage").getAsString(), goal));
-		} catch (IOException | JsonParseException | IllegalStateException | UnsupportedOperationException ignored) {
+			var narration = object.get("narration");
+			JsonObject info = narration != null && narration.isJsonObject() ? narration.getAsJsonObject() : null;
+			if (info != null && info.has("source") && info.has("line") && info.has("expiresAt")) {
+				String label = "Avatar".equals(info.get("source").getAsString()) ? "Says · " : "Mushroom · ";
+				caption.set(new Caption(label + info.get("line").getAsString(), info.get("expiresAt").getAsLong()));
+			} else {
+				caption.set(null);
+			}
+			if (title != null && object.has("lane") && object.has("stage") && object.has("objective")) {
+				var goal = object.get("objective").getAsString();
+				title.set(title(object.get("lane").getAsString(), object.get("stage").getAsString(), goal));
+			}
+		} catch (IOException | JsonParseException | IllegalStateException | UnsupportedOperationException
+				| NumberFormatException ignored) {
 			// A report can exist before the controller publishes its first goal.
 		}
 	}
@@ -185,7 +214,8 @@ final class ExpeditionDebugHud {
 			var lines = new ArrayList<String>();
 			for (var line : value.getAsJsonArray()) {
 				if (!line.isJsonPrimitive() || !line.getAsJsonPrimitive().isString()) return;
-				lines.add(line.getAsString());
+				String text = line.getAsString();
+				if (!text.startsWith("Avatar · ") && !text.startsWith("Mushroom · ")) lines.add(text);
 			}
 			view.set(List.copyOf(lines));
 		} catch (IOException | JsonParseException ignored) {

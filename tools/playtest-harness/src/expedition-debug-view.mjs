@@ -53,7 +53,26 @@ function records(lines) {
   });
 }
 
-export function project(log, actions, reviews, previous = {}, run = {}, dojo = null, narration = null) {
+function caption(narration, now, clean = plain) {
+  if (!['Avatar', 'Mushroom', 'Companion'].includes(narration?.source) || typeof narration.line !== 'string') return null;
+  const line = clean(narration.line.replace(/^\[(?:Avatar|Mushroom|Companion)\]\s*/, ''));
+  if (!line) return null;
+  const compact = line.length <= 96 ? line : `${line.slice(0, 95).replace(/\s+\S*$/, '')}…`;
+  const started = Date.parse(narration.at);
+  const expiresAt = started + Math.max(6000, Math.min(10000, 2500 + compact.split(' ').length * 450));
+  return now >= started && now < expiresAt
+    ? { at: narration.at, expiresAt, source: narration.source, line: compact } : null;
+}
+
+export function selectNarration(watched, fallback, now) {
+  if (caption(watched, now)) return watched;
+  const lastWatch = Date.parse(watched?.at);
+  // Leave a gap after an observation instead of replacing it with an older canned line.
+  if (now >= lastWatch && now - lastWatch < 27_000) return null;
+  return fallback;
+}
+
+export function project(log, actions, reviews, previous = {}, run = {}, dojo = null, narration = null, now = Date.now()) {
   const { privateSeed, ...identity } = run;
   const clean = value => {
     if (privateSeed && /^[+-]?\d+$/.test(privateSeed)) {
@@ -127,13 +146,12 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
     ? `${advice.status === 'dropped' ? 'Dropped' : 'Acted on'} ${advice.goal}: ${advice.reason}`
     : decision || (acted && `Acted on ${acted}`) || 'Awaiting a controller decision';
   const goal = dojo?.strategy ? clean(`Trying: ${dojo.strategy}`) : objective || dojoGoals[identity.drill] || 'Starting';
-  const voiced = ['Avatar', 'Mushroom', 'Companion'].includes(narration?.source) && typeof narration.line === 'string'
-    && Date.now() - Date.parse(narration.at) < 90_000
-    ? clean(narration.line.replace(/^\[(?:Avatar|Mushroom|Companion)\]\s*/, '')) : null;
-  const voiceLine = voiced ? `${narration.source === 'Avatar' ? 'Avatar' : 'Mushroom'} · ${voiced}` : null;
+  const voice = caption(narration, now, clean);
+  const voiced = voice?.line;
+  const voiceLine = voiced ? `${voice.source === 'Avatar' ? 'Avatar' : 'Mushroom'} · ${voiced}` : null;
   const context = { ...identity, objective: goal, progress, decision, advice, thinking,
     acted, discarded, player, mushroom, driver,
-    ...(voiced ? { narration: { at: narration.at, source: narration.source, line: voiced }, thinking: voiced } : {}) };
+    ...(voiced ? { narration: voice, thinking: voiced } : {}) };
   if (identity.stage === 'dojo' && dojo?.drill === identity.drill) {
     const recentRecord = dojo.award?.text && Date.now() - Date.parse(dojo.award.at) < 30_000;
     const title = clean(dojo.title);
@@ -186,28 +204,27 @@ async function publish(report, deadline = Infinity) {
   const pendingContext = join(report, `thought-view-${process.pid}.tmp`);
   let logsAt = 0;
   let streams = [[], [], []];
-  let voice = null;
   try {
     while (Date.now() < deadline) {
       const status = (await readFile(join(report, 'status'), 'utf8')).trim();
       if (status && !running.has(status) && !starting.has(status)) break;
-      if (Date.now() - logsAt >= 6000) {
-        const [log, actions, reviews, spoken, watched] = await Promise.all([
+      const now = Date.now();
+      const [spoken, watched] = await Promise.all([
+        tail(join(report, 'narration.jsonl'), 2048),
+        tail(join(report, 'watcher-narration.jsonl'), 2048),
+      ]);
+      if (now - logsAt >= 6000) {
+        streams = await Promise.all([
           tail(join(report, 'playtest.log'), 32_768),
           tail(join(report, 'actions.jsonl'), 65_536),
           tail(join(report, 'expedition-review-decisions.jsonl'), 32_768),
-          tail(join(report, 'narration.jsonl'), 2048),
-          tail(join(report, 'watcher-narration.jsonl'), 2048),
         ]);
-        streams = [log, actions, reviews];
-        const latestObservation = records(watched).at(-1);
-        voice = latestObservation?.line && Date.now() - Date.parse(latestObservation.at) < 90_000
-          ? latestObservation : records(spoken).at(-1) ?? null;
-        logsAt = Date.now();
+        logsAt = now;
       }
       const dojo = stage === 'dojo'
         ? await readFile(join(report, 'dojo-watch.json'), 'utf8').then(JSON.parse).catch(() => null) : null;
-      current = project(...streams, current, run, dojo, voice);
+      const voice = selectNarration(records(watched).at(-1), records(spoken).at(-1), now);
+      current = project(...streams, current, run, dojo, voice, now);
       const thought = JSON.stringify(current.context);
       if (thought !== lastContext) {
         await writeFile(pendingContext, thought, { mode: 0o600 });
@@ -228,7 +245,7 @@ async function publish(report, deadline = Infinity) {
           if (!['EACCES', 'EPERM', 'EBUSY'].includes(error.code)) throw error;
         }
       }
-      await setTimeout(Math.min(stage === 'dojo' ? 1000 : 6000, Math.max(0, deadline - Date.now())));
+      await setTimeout(Math.min(1000, Math.max(0, deadline - Date.now())));
     }
   } finally {
     for (const path of [pending, pendingContext]) {
