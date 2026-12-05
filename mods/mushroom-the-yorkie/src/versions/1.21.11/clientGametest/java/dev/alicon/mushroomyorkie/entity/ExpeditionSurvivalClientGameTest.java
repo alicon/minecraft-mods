@@ -10,8 +10,10 @@ import java.nio.file.StandardOpenOption;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.minecraft.client.gui.screens.DeathScreen;
@@ -66,6 +68,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 		boolean reunion = "reunion".equals(stage);
 		boolean visitsNether = "nether".equals(stage) || powderTrip || strongholdTrip || full;
 		var recovery = ExpeditionSaveRecovery.fromManifest(status, stage);
+		var kit = ExpeditionCreativeKit.read(stage, status.getParent(), recovery != null || recoverOwner || checkpoints);
 		boolean assistedPostBlaze = recovery != null && recovery.benchmarkStart() == ExpeditionBenchmarkStart.POST_BLAZE;
 		boolean adaptiveTrip = "1".equals(System.getenv("MUSHROOM_EXPEDITION_SIDE_TRIP"));
 		int standardWindow = switch (stage) {
@@ -77,7 +80,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			case "stronghold" -> STRONGHOLD_WINDOW_TICKS;
 			case "expedition" -> COMPLETE_WINDOW_TICKS;
 			case "end-kit", "defense", "feeding", "portal", "portal-cast", "nether-supplies", "nether-distant-supplies", "shelter", "field-sleep", "equipment", "end-entry", "end-camp", "end-camp-route", "end-crystal", "generated-end-crystals",
-					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "quarry-care", "quarry-wake", "camp-return", "scouted-trail", "end-return", "reunion", "handoff-safety", "assisted", "dojo" -> 0;
+					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "quarry-care", "quarry-wake", "camp-return", "scouted-trail", "end-return", "reunion", "handoff-safety", "assisted", "dojo", "strip-mining", "cave-expedition", "forest-fire", "deep-dive" -> 0;
 			default -> throw new AssertionError("Unknown expedition stage " + stage);
 		};
 		// Allow hour-scale Survival work at the earlier scopes while keeping their native success checks.
@@ -149,6 +152,9 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			}
 			var server = world.getServer();
 			MushroomInvariantMonitor.install(server, ownerId, originalDog::get, status.getParent());
+			if (!"0".equals(System.getenv("MUSHROOM_EXPEDITION_PASSAGE_LIGHTING"))) {
+				ExpeditionPassageLight.install(server, ownerId, status.getParent());
+			}
 			server.runOnServer(minecraft -> {
 				var owner = minecraft.getPlayerList().getPlayer(ownerId);
 				if (owner == null || owner.isCreative() || owner.isSpectator() || (recovery == null && !owner.getInventory().isEmpty())
@@ -157,10 +163,28 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 					throw new AssertionError("Expected a Normal Survival player with commands disabled");
 				}
 				ExpeditionWorldVariety.prepare(owner);
+				if (!"strip-mining".equals(stage) && !"cave-expedition".equals(stage)
+						&& !"forest-fire".equals(stage) && !"deep-dive".equals(stage)) kit.optional(owner);
 				System.out.printf("Expedition Survival ready: seed=%s world=%s owner=%s%n",
 						minecraft.overworld().getSeed(), minecraft.getWorldData().getLevelName(), ownerId);
 			});
 			try {
+				if ("deep-dive".equals(stage)) {
+					ExpeditionDeepDiveClientScenario.run(context, server, ownerId, status, originalDog::set, kit);
+					return;
+				}
+				if ("forest-fire".equals(stage)) {
+					ExpeditionForestFireClientScenario.run(context, server, ownerId, status, originalDog::set, kit);
+					return;
+				}
+				if ("cave-expedition".equals(stage)) {
+					ExpeditionCaveClientScenario.run(context, server, ownerId, status, originalDog::set, kit);
+					return;
+				}
+				if ("strip-mining".equals(stage)) {
+					ExpeditionStripMiningClientScenario.run(context, server, ownerId, status, originalDog::set, kit);
+					return;
+				}
 				if ("dojo".equals(stage)) {
 					ExpeditionDojoClientScenario.run(context, server, ownerId, status);
 					return;
@@ -181,86 +205,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 								: recovery.provision() == null ? "iron" : "provision", recovery.dog(), ownerId);
 				}
 				ExpeditionTickRate.apply(server, status);
-				if ("defense".equals(stage)) {
-					ExpeditionCompanionClientScenario.run(context, server, ownerId, status);
-					return;
-				}
-				if ("feeding".equals(stage)) {
-					ExpeditionFeedingClientScenario.run(context, server, ownerId, status);
-					return;
-				}
-				if ("portal-cast".equals(stage)) {
-					ExpeditionPortalCastingClientScenario.run(context, server, ownerId, status);
-					return;
-				}
-				if ("portal".equals(stage) || "nether-supplies".equals(stage) || "nether-distant-supplies".equals(stage)) {
-					ExpeditionPortalClientScenario.run(context, server, ownerId, status, !"portal".equals(stage),
-							"nether-distant-supplies".equals(stage), originalDog);
-					return;
-				}
-				if ("shelter".equals(stage)) {
-					ExpeditionShelterClientScenario.run(context, server, ownerId, status);
-					return;
-				}
-				if ("field-sleep".equals(stage)) {
-					ExpeditionShelterClientScenario.runFieldSleep(context, server, ownerId, status);
-					return;
-				}
-				if ("scouted-trail".equals(stage)) {
-					ExpeditionScoutedTrailClientScenario.run(context, server, ownerId, status);
-					return;
-				}
-				if ("camp-return".equals(stage)) {
-					ExpeditionCampReturnClientScenario.run(context, server, ownerId, status);
-					return;
-				}
-				if ("equipment".equals(stage)) {
-					ExpeditionGearClientScenario.run(context, server, ownerId, status);
-					return;
-				}
-				if ("ender-supplies".equals(stage)) {
-					ExpeditionPearlClientScenario.run(context, server, ownerId, status);
-					return;
-				}
-				if ("end-kit".equals(stage)) {
-					ExpeditionEndKitClientScenario.run(context, server, ownerId, status);
-					return;
-				}
-				if ("end-entry".equals(stage) || "generated-end-entry".equals(stage)
-						|| "end-camp".equals(stage) || "end-camp-route".equals(stage)) {
-					ExpeditionEndEntryClientScenario.run(context, server, ownerId, status, originalDog::set,
-							!"end-entry".equals(stage), "end-camp".equals(stage) || "end-camp-route".equals(stage),
-							"end-camp-route".equals(stage));
-					return;
-				}
-				if ("end-crystal".equals(stage)) {
-					ExpeditionEndCrystalClientScenario.run(context, server, ownerId, status, originalDog::set);
-					return;
-				}
-				if ("generated-end-crystals".equals(stage)) {
-					ExpeditionEndCrystalClientScenario.runGenerated(context, server, ownerId, status, originalDog::set);
-					return;
-				}
-				if ("eye-route".equals(stage) || "stronghold-approach".equals(stage)) {
-					ExpeditionEyeRouteClientScenario.run(context, server, ownerId, status, "stronghold-approach".equals(stage));
-					return;
-				}
-				if ("quarry-tools".equals(stage)) {
-					ExpeditionQuarryToolsClientScenario.run(context, server, ownerId, status);
-					return;
-				}
-				if ("quarry-iron".equals(stage)) {
-					ExpeditionIronClientScenario.run(context, server, ownerId, status);
-					return;
-				}
-				if ("quarry-wake".equals(stage)) {
-					ExpeditionIronClientScenario.runWakeReturn(context, server, ownerId, status);
-					return;
-				}
-				if ("quarry-care".equals(stage)) {
-					ExpeditionIronClientScenario.runCareReturn(context, server, ownerId, status);
-					return;
-				}
+				if (runFixture(stage, context, server, ownerId, status, originalDog)) return;
 				if (adaptiveTrip && recovery == null && "village".equals(System.getenv("MUSHROOM_EXPEDITION_SIDE_TRIP_ORIGIN"))) {
 					ExpeditionSideTripStart.nearVillage(context, server, ownerId, status);
 					world.getClientWorld().waitForChunksRender();
@@ -493,5 +438,41 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 
 	private static boolean equipped(MushroomYorkieEntity dog) {
 		return dog.hasHarness() && dog.hasExpeditionVest();
+	}
+
+	/** Dispatches the dedicated fixture after native restore and tick setup. */
+	private static boolean runFixture(String stage, ClientGameTestContext context, TestServerContext server,
+			UUID ownerId, Path status, AtomicReference<UUID> originalDog) throws IOException {
+		Consumer<UUID> watchCompanion = originalDog::set;
+		switch (stage) {
+			case "defense" -> ExpeditionCompanionClientScenario.run(context, server, ownerId, status);
+			case "feeding" -> ExpeditionFeedingClientScenario.run(context, server, ownerId, status);
+			case "portal-cast" -> ExpeditionPortalCastingClientScenario.run(context, server, ownerId, status);
+			case "portal", "nether-supplies", "nether-distant-supplies" ->
+				ExpeditionPortalClientScenario.run(context, server, ownerId, status, !"portal".equals(stage),
+					"nether-distant-supplies".equals(stage), originalDog);
+			case "shelter" -> ExpeditionShelterClientScenario.run(context, server, ownerId, status);
+			case "field-sleep" -> ExpeditionShelterClientScenario.runFieldSleep(context, server, ownerId, status);
+			case "scouted-trail" -> ExpeditionScoutedTrailClientScenario.run(context, server, ownerId, status);
+			case "camp-return" -> ExpeditionCampReturnClientScenario.run(context, server, ownerId, status);
+			case "equipment" -> ExpeditionGearClientScenario.run(context, server, ownerId, status);
+			case "ender-supplies" -> ExpeditionPearlClientScenario.run(context, server, ownerId, status);
+			case "end-kit" -> ExpeditionEndKitClientScenario.run(context, server, ownerId, status);
+			case "end-entry", "generated-end-entry", "end-camp", "end-camp-route" ->
+				ExpeditionEndEntryClientScenario.run(context, server, ownerId, status, watchCompanion,
+					!"end-entry".equals(stage), "end-camp".equals(stage) || "end-camp-route".equals(stage),
+					"end-camp-route".equals(stage));
+			case "end-crystal" -> ExpeditionEndCrystalClientScenario.run(context, server, ownerId, status, watchCompanion);
+			case "generated-end-crystals" ->
+				ExpeditionEndCrystalClientScenario.runGenerated(context, server, ownerId, status, watchCompanion);
+			case "eye-route", "stronghold-approach" ->
+				ExpeditionEyeRouteClientScenario.run(context, server, ownerId, status, "stronghold-approach".equals(stage));
+			case "quarry-tools" -> ExpeditionQuarryToolsClientScenario.run(context, server, ownerId, status);
+			case "quarry-iron" -> ExpeditionIronClientScenario.run(context, server, ownerId, status);
+			case "quarry-wake" -> ExpeditionIronClientScenario.runWakeReturn(context, server, ownerId, status);
+			case "quarry-care" -> ExpeditionIronClientScenario.runCareReturn(context, server, ownerId, status);
+			default -> { return false; }
+		}
+		return true;
 	}
 }

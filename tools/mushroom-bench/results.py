@@ -58,6 +58,74 @@ def record_chat_condition(result, requested):
     return {**result, 'outcome': 'fail-harness', 'category': 'Native launcher set a different chat condition'}
 
 
+def native_scenario_score(report, stage):
+    key = {'strip-mining': 'strip_mining', 'cave-expedition': 'cave_expedition',
+           'forest-fire': 'forest_fire', 'deep-dive': 'deep_dive'}.get(stage)
+    if not key:
+        return {}
+    try:
+        score = json.loads(read_log(report, f'{stage}-native.json'))
+    except ValueError:
+        return {}
+    return {key: score} if isinstance(score, dict) else {}
+
+
+def deep_dive_failure(report):
+    score = native_scenario_score(report, 'deep-dive').get('deep_dive')
+    if not score or score.get('passed') is True:
+        return None
+    if score.get('measurement_valid') is not True:
+        return 'fail-harness', 'Deep dive did not witness a completed underwater task'
+    if score.get('dog_drowned') is True and score.get('dog_deaths') == 1:
+        return 'fail-mushroom', 'companion-drowning: Mushroom drowned during the deep dive'
+    if score.get('dog_deaths') == 1:
+        return 'fail-mushroom', 'deep-dive: Mushroom died during the dive'
+    if score.get('dog_regrouped') is False:
+        return 'fail-mushroom', 'deep-dive: Mushroom did not regroup at the pier'
+    return 'fail-bot', 'Deep dive missed the required native air trick'
+
+
+def forest_fire_failure(report):
+    score = native_scenario_score(report, 'forest-fire').get('forest_fire')
+    if not score or score.get('passed') is True:
+        return None
+    fields = ('passed', 'measurement_valid', 'survived', 'autonomous_escape', 'regrouped')
+    if any(type(score.get(field)) is not bool for field in fields) or score['measurement_valid'] is not True:
+        return 'fail-harness', 'Forest fire did not produce a valid autonomous observation'
+    if not score.get('survived'):
+        return 'fail-mushroom', 'forest-fire-escape: Mushroom died'
+    if not score.get('autonomous_escape'):
+        return 'fail-mushroom', 'forest-fire-escape: Mushroom stayed within the fire hazard'
+    if not score.get('regrouped'):
+        return 'fail-mushroom', 'forest-fire-escape: Mushroom did not regroup'
+    return 'fail-mushroom', 'forest-fire-escape: Mushroom crossed fire without extinguishing himself'
+
+
+def record_creative_kit(result, report, stage, environment):
+    expected = environment.get('MUSHROOM_EXPEDITION_KIT_ID')
+    raw = read_log(report, 'creative-kit.json')
+    if not raw and not expected:
+        return result
+
+    try:
+        receipt = json.loads(raw) if raw else None
+    except ValueError:
+        receipt = None
+    kit = receipt.get('kit_id') if isinstance(receipt, dict) else None
+    defaults = {'cave-expedition': ('cave-explorer', 'ravine-adventurer'), 'strip-mining': ('strip-miner',), 'forest-fire': ('pyro',),
+                'deep-dive': ('dive-standard',)}
+    if expected:
+        valid = (kit == expected and receipt.get('scenario') == environment.get('MUSHROOM_EXPEDITION_KIT_SCENARIO')
+                 and receipt.get('kit_roll') == environment.get('MUSHROOM_EXPEDITION_KIT_ROLL'))
+    else:
+        valid = kit in defaults.get(stage, ())
+    if (result.get('origin') == 'assisted' and valid and receipt.get('origin') == 'assisted'
+            and receipt.get('delivery') in ('inventory', 'chest') and receipt.get('items')):
+        return {**result, 'kit_id': kit, 'creative_kit': receipt}
+    return {**result, 'outcome': 'fail-harness', 'category': 'Native Survival kit attestation does not match the assisted start',
+            **({'requested_kit_id': expected} if expected else {})}
+
+
 def record_hud_condition(result, requested):
     if result is None or result['outcome'] == 'fail-harness':
         return result
@@ -151,6 +219,10 @@ def classify(report, criteria, returncode, timed_out=False, *, include_passive=T
         for marker in criteria['log_markers']
     ):
         return 'pass', None
+    if not timed_out and returncode:
+        scenario_failure = deep_dive_failure(report) or forest_fire_failure(report)
+        if scenario_failure:
+            return scenario_failure
     events = violation_events(report, subject='mushroom') if include_passive else []
     monitor = read_log(report, 'mushroom-invariant-violation').strip()
     if events:

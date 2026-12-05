@@ -7,6 +7,7 @@ from kb import SCENARIO_CATALOG
 
 
 PLATFORM = 'Mac · Java'
+KIT_IDS = frozenset(('explorer', 'deep-miner', 'adventurer', 'random-loot', 'pyro', 'diver-shell', 'diver-respiration'))
 NATIVE_PROOF = {
     'feeding': 'Expedition native feeding passed:',
     'portal': 'Expedition Nether round trip passed:',
@@ -14,6 +15,10 @@ NATIVE_PROOF = {
     'defense': 'Expedition companion defense passed:',
     'field-sleep': 'Expedition native field sleep passed:',
     'camp-return': 'Expedition native camp return and reserve passed:',
+    'deep-dive': 'Expedition native deep dive passed:',
+    'forest-fire': 'Expedition native forest fire escape passed:',
+    'cave-expedition': 'Expedition native cave round trip passed:',
+    'strip-mining': 'Expedition native strip mining passed:',
     'stone': 'Expedition Survival stone passed:',
 }
 
@@ -31,6 +36,13 @@ class CreativeRotation:
         self.version = catalog['version']
         self.variants = {row['id']: row['lanes'][PLATFORM]['variants'][0]
                          for row in catalog['cases'] if 'creative' in row and PLATFORM in row['lanes']}
+        self.kits = {row['id']: tuple(row['creative']['kits']) for row in catalog['cases']
+                     if row.get('creative', {}).get('kits') and PLATFORM in row['lanes']}
+        if any(options and (set(options) - KIT_IDS or len(options) != len(set(options)))
+               for options in self.kits.values()):
+            raise ValueError('The creative catalog contains an invalid starter kit rotation')
+        self.rungs = {row['id']: row['creative']['rung']
+                      for row in catalog['cases'] if row.get('creative', {}).get('rung')}
         self.natural_groups = {row['id']: row['creative']['world_group']
                                for row in catalog['cases'] if row.get('creative', {}).get('world_group')}
         self.adapters = {
@@ -57,16 +69,43 @@ class CreativeRotation:
     def preset(self, scenario):
         return self.variants.get(scenario) if self.stage(scenario) == 'stone' and scenario not in self.natural_groups else None
 
-    def definition(self, stage, scenario=None):
+    def kit_conditions(self, scenario, cycle):
+        choices = self.kits.get(scenario, ())
+        if not choices or cycle is None:
+            return {}
+        if type(cycle) is not int or cycle < 0:
+            raise ValueError('A creative kit cycle must be a nonnegative integer')
+        kit = choices[cycle % len(choices)]
+        # Fixed kits stay settled when revisited. Random loot is a genuinely
+        # new input, and the deep pick rotates among three enchantment states.
+        roll = 0
+        if kit == 'random-loot':
+            roll = cycle
+        elif kit == 'deep-miner':
+            roll = cycle // len(choices) % 3
+        return {'MUSHROOM_EXPEDITION_KIT_ID': kit, 'MUSHROOM_EXPEDITION_KIT_SCENARIO': scenario,
+                'MUSHROOM_EXPEDITION_KIT_ROLL': str(roll)}
+
+    def definition(self, stage, scenario=None, *, kit_cycle=None):
         proof = NATIVE_PROOF[stage]
         preset = self.preset(scenario) if scenario else None
-        environment = {'MUSHROOM_EXPEDITION_LIVE_VIEW': '1'}
-        origin = 'natural' if scenario in self.natural_groups else 'assisted'
+        kit = self.kit_conditions(scenario, kit_cycle)
+        environment = {'MUSHROOM_EXPEDITION_LIVE_VIEW': '1', **kit}
+        origin = 'natural' if scenario in self.natural_groups and not kit else 'assisted'
+        if stage == 'deep-dive':
+            environment['MUSHROOM_EXPEDITION_DIVE_PROFILE'] = self.variants[scenario]
+        if stage == 'forest-fire':
+            environment['MUSHROOM_EXPEDITION_FIRE_PATTERN'] = self.variants[scenario]
+        if stage == 'cave-expedition':
+            environment['MUSHROOM_EXPEDITION_CAVE_PROFILE'] = self.variants[scenario]
+        if stage == 'strip-mining':
+            environment['MUSHROOM_EXPEDITION_STRIP_PROFILE'] = self.variants[scenario]
         if preset:
             environment['MUSHROOM_EXPEDITION_CREATIVE_START'] = preset
         return {
-            'id': scenario or stage, 'stage': stage, 'start': {'origin': origin}, 'max_ticks': 38000 if stage == 'stone' else 12000,
+            'id': scenario or stage, 'stage': stage, 'start': {'origin': origin}, 'max_ticks': {'stone': 38000, 'cave-expedition': 24000, 'forest-fire': 2800, 'deep-dive': 4800}.get(stage, 12000),
             'environment': environment,
+            **({'rung': self.rungs[scenario]} if scenario in self.rungs else {}),
             'pass': {'status': 'finished', 'native_markers': [proof],
                      'log_markers': ['Benchmark native | ' + proof]},
         }
