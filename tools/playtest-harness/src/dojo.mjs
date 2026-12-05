@@ -73,8 +73,13 @@ async function rpc(method, args) {
 const smoothAction = withSmoothLook((name, args) => action(name, args));
 
 async function action(name, args = {}) {
-  const result = await rpc('tools/call', { name, arguments: args });
-  return result.structuredContent ?? result.content;
+  for (let attempt = 0; ; attempt++) {
+    const result = await rpc('tools/call', { name, arguments: args });
+    const observation = result.structuredContent ?? result.content;
+    const delay = observation?.retryAfterMs;
+    if (attempt === 1 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) return observation;
+    await sleep(delay + 20);
+  }
 }
 
 async function readIfPresent(path) {
