@@ -394,8 +394,13 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
                 for name, item in definitions.items() if name in names_to_run}
     if ladder:
         for name, segment in selected.items():
+            # Native verifiers can append structured evidence after the status text.
+            # Receipt scoring still checks the complete configured marker.
+            marker = segment['native_marker']
+            prefix, separator, _ = marker.partition(': ')
+            witness = prefix + ':' if separator else marker
             try:
-                git('grep', '-F', '-l', '-e', segment['native_marker'], native_revision,
+                git('grep', '-F', '-l', '-e', witness, native_revision,
                     '--', str(Path(CLIENT_GAME_TEST).parent))
             except subprocess.CalledProcessError as error:
                 if error.returncode != 1:
