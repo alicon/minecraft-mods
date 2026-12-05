@@ -239,5 +239,5 @@ export function createDojo({ el, api }) {
   }
 
   refresh();
-  return { element, dispose() { closed = true; clearTimeout(timer); stopPlayers(); } };
+  return { element, dispose() { closed = true; clearTimeout(timer); stopRemovedPlayers(); } };
 }

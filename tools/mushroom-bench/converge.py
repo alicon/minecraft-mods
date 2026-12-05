@@ -3,7 +3,7 @@
 import argparse
 from collections import Counter, defaultdict
 from contextlib import closing
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from math import prod
@@ -24,8 +24,10 @@ import dreamers
 from convergence_filing import github_client, publish_review
 from file_violations import filing_lock
 from fixtures import now, read_json, write_json
+from java_priority import gate_omissions
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION, brief, writer
 from plateau import REQUEST, SEGMENTS, check, utc
+from postmortem_metrics import collect_recent, recent_kinds
 
 
 DEFAULT_TIMEOUT = 45 * 60
@@ -130,7 +132,8 @@ def gate_history(qa_home):
             if not row.get('attempts') or row.get('candidate') != path.stem:
                 continue
             segments = row.get('segments', {})
-            valid = (set(segments) == scope and not row.get('invalid_segments')
+            valid = (bool(segments) and set(segments) == scope - gate_omissions(row)
+                     and not row.get('invalid_segments')
                      and all(section.get(f'{side}_rate') is not None for section in segments.values()
                              for side in ('base', 'candidate')))
             head = {side: prod(section[f'{side}_rate'] for section in segments.values()) if valid else None
@@ -138,6 +141,7 @@ def gate_history(qa_home):
             entries.append({key: row.get(key) for key in (
                 'at', 'host', 'candidate', 'base', 'tick_rate', 'verdict', 'reason', 'suite_sha256',
                 'roster_sha256', 'bridge_sha256', 'attempts', 'segments', 'fixture_adapter', 'category_counts',
+                'information_selection', 'end_entry_regression',
             )} | {'headline': head, 'receipt': str(path), 'receipt_sha256': sha256(content).hexdigest()})
     return sorted(entries, key=lambda row: (row['at'], row['host'], row['candidate']))
 
@@ -167,8 +171,10 @@ def knowledge_evidence(database):
                         COUNT(DISTINCT CASE WHEN score >= 2 THEN run END) AS flagged_runs
                     FROM wtf WHERE purpose = 'live'
                     GROUP BY kind, revision ORDER BY flagged_runs DESC, kind, revision''')]
+            current = datetime.now(timezone.utc)
+            postmortems = dict(recent_kinds(db, (current - timedelta(days=7)).isoformat(), current.isoformat()))
     return {'rates': list(grouped.values()), 'category_examples': examples, 'fix_attempts': fixes,
-            'observer_verdicts': verdicts,
+            'observer_verdicts': verdicts, 'postmortem_kinds': postmortems,
             'rate_scope': 'Rates describe imported runs within each revision, source and TPS. Gate receipts own paired conclusions.'}
 
 
@@ -305,6 +311,7 @@ def review_request(qa_home, repo, config, source=None):
                     f'`{packet["source_revision"]}`. Leave other reviewer outputs unread. '
                     'Propose up to two distinct natural-survival mechanisms that could turn a 0/10 or near-zero segment '
                     'into one that passes most seeds. Give the expected pass counts and a paired test that can refute them. '
+                    'Use the most frequent postmortem_kinds to choose which repeated behaviors to target. '
                     'In target, name the failure in your own words. In category, choose an exact evidence key '
                     'offered by the schema or use the empty string. Never paraphrase a category key. '
                     'Specify the mechanism as a short concrete phrase. A structural bet changes the decision mechanism. '
@@ -379,6 +386,11 @@ def main():
         config = settings(root, args.config)
         source = args.source
         if args.check:
+            if config['autonomous']:
+                try:
+                    collect_recent(root, datetime.now(timezone.utc).timestamp() - 7200)
+                except (OSError, sqlite3.Error) as error:
+                    print(f'Postmortem recovery is pending: {type(error).__name__}', file=sys.stderr)
             with writer(root / KNOWLEDGE_DATABASE) as db:
                 status = check(root, db, as_of=datetime.now(timezone.utc), started=utc(config['history_start']),
                                autonomous=config['autonomous'])
