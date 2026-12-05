@@ -167,8 +167,12 @@ def knowledge_evidence(database):
                         COUNT(DISTINCT CASE WHEN score >= 2 THEN run END) AS flagged_runs
                     FROM wtf WHERE purpose = 'live'
                     GROUP BY kind, revision ORDER BY flagged_runs DESC, kind, revision''')]
+            from datetime import timedelta
+            from postmortem_metrics import recent_kinds
+            current = datetime.now(timezone.utc)
+            postmortems = dict(recent_kinds(db, (current - timedelta(days=7)).isoformat(), current.isoformat()))
     return {'rates': list(grouped.values()), 'category_examples': examples, 'fix_attempts': fixes,
-            'observer_verdicts': verdicts,
+            'observer_verdicts': verdicts, 'postmortem_kinds': postmortems,
             'rate_scope': 'Rates describe imported runs within each revision, source and TPS. Gate receipts own paired conclusions.'}
 
 

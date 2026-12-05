@@ -341,6 +341,7 @@ class GateTests(unittest.TestCase):
             trials = result['segments'][assisted]['runs']
             for trial in trials:
                 trial['origin'] = definitions[segment]['start']['origin']
+                trial['postmortem'] = {'span_seconds': 60, 'dumb_seconds': 0}
             result['segments'] = {segment: summarize(trials)}
             return {**result, 'run_id': options.revision}
 
@@ -359,6 +360,21 @@ class GateTests(unittest.TestCase):
             receipt = read_json(path)['hosts']['windows']
             self.assertEqual((receipt['base'], receipt['candidate']), (base, candidate))
             self.assertEqual(receipt['fixture_adapter'], adapter)
+
+    def test_natural_postmortem_regression_blocks_a_pass(self):
+        base, candidate = attempt(10), attempt(10)
+        for arm, seconds in ((base, 5), (candidate, 12)):
+            trials = arm['segments'].pop('S4-blaze')['runs']
+            for trial in trials:
+                trial.update(origin='natural', postmortem={'span_seconds': 60, 'dumb_seconds': seconds})
+            arm['segments']['S0-adopt'] = summarize(trials)
+        decision = compare_gate(base, candidate, ('S0-adopt',), require_postmortem=True)
+        self.assertEqual(decision['verdict'], 'REJECT')
+        self.assertEqual(decision['regressions'], ['S0-adopt'])
+        self.assertEqual(decision['segments']['S0-adopt']['dumb_seconds_per_hour']['candidate'], 720)
+        candidate['segments']['S0-adopt']['runs'][0].pop('postmortem')
+        decision = compare_gate(base, candidate, ('S0-adopt',), require_postmortem=True)
+        self.assertEqual(decision['invalid_segments'], ['S0-adopt'])
 
     def test_one_sided_tail_follows_the_candidate_direction(self):
         lower = fisher_exact(9, 1, 4, 6, 'less')

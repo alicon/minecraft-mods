@@ -1,12 +1,14 @@
 """Owner-only Java live frames through the native playtest screenshot inbox."""
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 from threading import Lock
 import time
 from uuid import uuid4
@@ -175,6 +177,22 @@ def windows_on_demand(qa_home, pool=None, *, config=None):
     if pool is None:
         pool = _pool_document(qa_home, 'pool-state.json')
     return (pool.get('windows') or {}).get('reason') == 'booted on demand'
+
+
+def fleet_health(qa_home):
+    """Only expose aggregate measures. Held-out seeds and report paths stay in the knowledge store."""
+    database = (qa_home / 'knowledge/knowledge.sqlite3').resolve()
+    if not database.is_file():
+        return []
+    try:
+        with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=0.25)) as db:
+            rows = db.execute("""SELECT host, sum(dumb_seconds), sum(span_seconds), count(*)
+                FROM run_postmortem WHERE julianday(finished_at) >= julianday('now', '-1 hour')
+                    AND (segment GLOB 'S[0-8]-*' OR segment='expedition') GROUP BY host""")
+            return [{'host': host, 'dumb_seconds_per_hour': round(3600 * dumb / span), 'runs': runs}
+                    for host, dumb, span, runs in rows if span]
+    except sqlite3.Error:
+        return []
 
 
 def fleet_hosts(qa_home, now=None):

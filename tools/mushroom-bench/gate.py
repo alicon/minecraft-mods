@@ -9,6 +9,7 @@ import re
 from urllib.request import Request, urlopen
 
 from results import fisher_exact, read_log, summarize
+from postmortem_metrics import matched_rates
 
 
 SIGNIFICANCE = 0.10
@@ -63,7 +64,7 @@ def one_sided(a_count, a_total, b_count, b_total, alternative):
     return fisher_exact(a_count, a_total - a_count, b_count, b_total - b_count, alternative)
 
 
-def compare_cohort(base, candidate, segments, claims, change_kind, category_evidence, *, private=False):
+def compare_cohort(base, candidate, segments, claims, change_kind, category_evidence, *, private=False, require_postmortem=False):
     for key in ('suite_sha256', 'bridge_sha256', 'tick_rate', 'hosts'):
         if not base.get(key) or base[key] != candidate.get(key):
             raise ValueError(f'Benchmark evidence differs in {key}')
@@ -83,6 +84,7 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
     rosters = {}
     invalid = []
     regressions = []
+    stall_regressions = []
     categories = (Counter(), Counter())
     totals = [0, 0]
     measures_categories = any(claim.startswith('category:') for claim in claims)
@@ -124,6 +126,18 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
         )
         if row['regression_p'] < SIGNIFICANCE:
             regressions.append(name)
+        if re.match(r'^S[0-8]-', name) and (
+                require_postmortem or base.get('postmortem_sampled') or candidate.get('postmortem_sampled')):
+            natural = [[trial for trial in runs if trial.get('origin') != 'assisted'] for runs in (a_runs, b_runs)]
+            if any(natural):
+                rate = matched_rates(*natural)
+                row['dumb_seconds_per_hour'] = rate
+                if not rate['complete']:
+                    invalid.append(name)
+                elif rate['candidate'] > rate['base']:
+                    stall_regressions.append(name)
+                    if name not in regressions:
+                        regressions.append(name)
         if measures_categories:
             for side, runs in enumerate((a_runs, b_runs)):
                 totals[side] += len(runs)
@@ -152,6 +166,8 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
 
     if invalid:
         verdict, reason = 'REJECT', 'Invalid benchmark segments require a new run'
+    elif stall_regressions:
+        verdict, reason = 'REJECT', 'Dumb-seconds per logged hour increased on matched natural starts'
     elif regressions:
         verdict, reason = 'REJECT', 'Measured regression'
     elif missed and change_kind == 'fix':
@@ -203,14 +219,16 @@ def measured_gains(decision):
 
 
 def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', category_evidence=None,
-                 held_out=None):
+                 held_out=None, require_postmortem=False):
     """Apply promotion rules to matched visible and, when supplied, held-out evidence."""
-    decision = compare_cohort(base, candidate, segments, claims, change_kind, category_evidence)
+    decision = compare_cohort(base, candidate, segments, claims, change_kind, category_evidence,
+                              require_postmortem=require_postmortem)
     if held_out is None:
         return decision
     held_out_base, held_out_candidate = held_out
     validate_held_out((base, candidate), (held_out_base, held_out_candidate), segments)
-    blind = compare_cohort(held_out_base, held_out_candidate, segments, claims, change_kind, category_evidence, private=True)
+    blind = compare_cohort(held_out_base, held_out_candidate, segments, claims, change_kind, category_evidence,
+                           private=True, require_postmortem=require_postmortem)
     decision['held_out'] = blind
     if decision['invalid_segments'] or blind['invalid_segments']:
         decision['overfit_suspect'] = []
@@ -261,6 +279,12 @@ def cohort_table(decision):
         label = f'{name} (regression guard)' if segment.get('regression_guard') else name
         rows.append(f'| {label} | ' + ' | '.join(values) + ' |')
     for name, segment in decision['segments'].items():
+        if rate := segment.get('dumb_seconds_per_hour'):
+            if rate['complete']:
+                rows.append(f'\n{name} dumb-seconds per logged hour {rate["base"]} → {rate["candidate"]} '
+                            f'across {rate["pairs"]} matched starts.')
+            else:
+                rows.append(f'\n{name} has postmortems for {rate["pairs"]}/{rate["expected"]} matched starts.')
         if mismatches := segment.get('tick_rate_mismatches'):
             a, b = (value if isinstance(value, int) else len(value)
                     for value in (mismatches['base'], mismatches['candidate']))

@@ -222,6 +222,10 @@ expedition_native_status=
 if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
   expedition_native_status=$(cat "$MUSHROOM_EXPEDITION_STATUS")
 fi
+if [ "${MUSHROOM_POSTMORTEM_BENCH:-0}" != 1 ] && [ -s "$expedition_report/actions.jsonl" ] &&
+  [ -f tools/mushroom-bench/postmortem.py ] && command -v python3 >/dev/null 2>&1; then
+  python3 tools/mushroom-bench/postmortem.py "$expedition_report" --write     > "$expedition_report/postmortem.log" 2>&1 || true
+fi
 expedition_controller_failed=0
 if [ "$expedition_controller" -ne 0 ] && [ "${MUSHROOM_EXPEDITION_LIVE:-0}" != 1 ] \
   && [ "$(cat "$expedition_owner_file")" = "$expedition_owner" ]; then

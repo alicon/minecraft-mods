@@ -1,7 +1,7 @@
 """Measure exploration and request the next autonomous convergence review."""
 
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 from itertools import groupby
 import json
 
@@ -143,6 +143,11 @@ def cycle(db, as_of, *, dry_run=False, qa_home=None):
             except (OSError, ValueError, TypeError):
                 continue
         snapshot['dojo_belts'] = board(qa_home / 'dojo', pins)
+        from postmortem_metrics import collect_mac_campaigns, recent_kinds
+        if not dry_run:
+            collect_mac_campaigns(db, qa_home, end - 7200)
+        snapshot['postmortem_kinds'] = dict(recent_kinds(db, datetime.fromtimestamp(start, timezone.utc).isoformat(),
+                                                       as_of.isoformat(), tuple(pins.values())))
         snapshot['dojo_focus'] = recommend(db, as_of, ratings=snapshot['dojo_belts'], pins=tuple(pins.values()))
     if not dry_run:
         db.execute('INSERT INTO improvement_cycle VALUES (?, ?)', (hour, json.dumps(snapshot, sort_keys=True)))
@@ -161,7 +166,8 @@ def review_triggers(snapshot):
         triggers.append({'key': f'exploration-thermostat:{hour}', 'kind': 'exploration-thermostat',
                          'structural': True, 'temperature': snapshot['temperature'],
                          'entropy': snapshot['entropy'], 'empty_cycles': snapshot['empty_cycles'],
-                         **({'dojo_focus': snapshot['dojo_focus']} if snapshot.get('dojo_focus') else {})})
+                         **({'dojo_focus': snapshot['dojo_focus']} if snapshot.get('dojo_focus') else {}),
+                         **({'postmortem_kinds': snapshot['postmortem_kinds']} if snapshot.get('postmortem_kinds') else {})})
     return triggers
 
 

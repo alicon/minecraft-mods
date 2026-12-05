@@ -98,8 +98,14 @@ def recommend(db, as_of, *, ratings=(), pins=(), limit=6):
     points = Counter()
     contributors = defaultdict(dict)
     items = {row['drill']: row for row in ratings}
-    for category, count in sources:
-        drills = matching(category)
+    from postmortem_metrics import recent_kinds
+    watched = recent_kinds(db, since, as_of.isoformat(), pins)
+    targets = {'idle': ('walk', 'shelter'), 'cycle': ('walk', 'log', 'survive'),
+               'hollow-arrival': ('log', 'pet-terrain', 'regroup')}
+    for category, count in [*sources, *((f'postmortem: {kind}', n) for kind, n in watched.items())]:
+        drills = targets.get(category.removeprefix('postmortem: ')) if category.startswith('postmortem: ') else matching(category)
+        if not drills:
+            continue
         for drill in drills:
             known = items.get(drill, {})
             weakness = 1 - (known['rate'] if known.get('rate') is not None and known.get('n', 0) >= MINIMUM else 0)
