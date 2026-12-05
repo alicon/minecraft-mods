@@ -14,6 +14,7 @@ from results import read_log
 
 
 POOL = Path(__file__).with_name('world-seeds.json')
+WATER_GROUPS = ('river-crossing', 'ocean-island', 'near-mushroom-fields', 'archipelago')
 BIOME_ID = re.compile(r'[a-z0-9_.-]+:[a-z0-9_/.-]+\Z')
 
 
@@ -31,10 +32,12 @@ def seed_case(seed):
     return f'seed-{seed}', seed, None
 
 
-def gate_roster(fixtures, definitions, selected, host, base, candidate, *, manifest=None):
+def gate_roster(fixtures, definitions, selected, host, base, candidate, *, manifest=None, focus=None):
     """Pick one deterministic roster for both arms and every retry of an exact comparison."""
     if manifest and manifest.is_file():
         saved = read_json(manifest)
+        if saved['identity'].get('focus') != focus:
+            raise ValueError('A pinned rotating gate roster cannot change focus on retry')
         roster = {name: [(identity, seed, fixtures / archive if archive else None)
                          for identity, seed, archive in saved['starts'][name]] for name in selected}
         return roster, saved['identity']
@@ -51,23 +54,32 @@ def gate_roster(fixtures, definitions, selected, host, base, candidate, *, manif
             originals = cases(fixtures, definition, K)
             archive_pool = {seed: (identity, seed, path) for identity, seed, path in originals}
             directory = (fixtures / start['fixture']).parent
-            for manifest in directory.glob('seed-*/fixture.json'):
+            for fixture_manifest in directory.glob('seed-*/fixture.json'):
                 with suppress(OSError, TypeError, ValueError, KeyError):
-                    row = read_json(manifest)
-                    seed, path = row['seed'], manifest.parent
+                    row = read_json(fixture_manifest)
+                    seed, path = row['seed'], fixture_manifest.parent
                     if path.name == f'seed-{seed}' and row['origin'] == start['origin']:
                         archive_pool[seed] = (path.name, seed, path)
             choices = sorted(archive_pool.values())
             rng.shuffle(choices)
             roster[name] = choices[:K]
             continue
-        buckets = [sorted(seeds) for _, seeds in sorted(groups.items())]
-        rng.shuffle(buckets)
-        for bucket in buckets:
-            rng.shuffle(bucket)
-        starts = [seed_case(bucket.pop()) for bucket in buckets[:K]]
+        buckets = {group: sorted(seeds) for group, seeds in groups.items()}
+        order = sorted(buckets)
+        rng.shuffle(order)
+        for group in order:
+            rng.shuffle(buckets[group])
+        chosen = []
+        if focus == 'water-traversal' and name == 'S1-stone':
+            if any(len(buckets.get(group, ())) < 2 for group in WATER_GROUPS):
+                raise ValueError('Water traversal requires two screened starts per water group')
+            # Put each kind in the first look, then repeat specialties before filling the cohort.
+            chosen = [buckets[group].pop() for _ in range(2) for group in WATER_GROUPS]
+            order = [group for group in order if group not in WATER_GROUPS]
+        starts = [seed_case(seed) for seed in chosen]
+        starts.extend(seed_case(buckets[group].pop()) for group in order[:K-len(starts)])
         if len(starts) < K:
-            extras = [seed_case(seed) for bucket in buckets for seed in bucket]
+            extras = [seed_case(seed) for bucket in buckets.values() for seed in bucket]
             rng.shuffle(extras)
             starts.extend(extras[:K-len(starts)])
         if len(starts) != K:
@@ -78,6 +90,8 @@ def gate_roster(fixtures, definitions, selected, host, base, candidate, *, manif
         for label, seed, path in roster[name]]] for name in selected]
     digest = sha256(json.dumps(signature, separators=(',', ':')).encode()).hexdigest()
     identity = {'pool_version': pool['version'], 'sha256': digest}
+    if focus:
+        identity['focus'] = focus
     if manifest:
         starts = {name: [[label, seed, str(path.relative_to(fixtures)) if path else None]
                          for label, seed, path in roster[name]] for name in selected}

@@ -280,7 +280,7 @@ class Backlog:
                 entry = {'creative': scenario, 'cycle': cycle}
                 if variety:
                     preset = self.creative.preset(scenario)
-                    group = 'peaks' if preset == 'mountain-climb' else None
+                    group = self.creative.natural_groups.get(scenario) or ('peaks' if preset == 'mountain-climb' else None)
                     entry['seed'] = fresh_seed(seen, biomes, group=group, village=preset == 'near-village')
                 yield self.creative_trial(scenario, entry.get('seed')), entry
             positions = range(state['next'], state['next'] + len(trials))

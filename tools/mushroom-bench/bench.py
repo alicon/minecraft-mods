@@ -919,7 +919,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     if selected and getattr(args, 'rotating_worlds', False):
         manifest = qa_home / 'bench/selection/world-rosters' / args.host / f'{base}-{candidate}.json'
         visible_roster, world_pool = gate_roster(qa_home / 'bench/fixtures', definitions, selected, args.host,
-                                                base, candidate, manifest=manifest)
+                                                base, candidate, manifest=manifest,
+                                                focus=getattr(args, 'world_focus', None))
         metadata['world_pool'] = world_pool
     private_attempts = {base: [], candidate: []}
     preview_receipts = {False: defaultdict(list), True: defaultdict(list)}
@@ -1196,6 +1197,8 @@ def parse_args():
     gate.add_argument('--change-kind', choices=('fix', 'refactor', 'infrastructure'), default='fix')
     gate.add_argument('--issue', type=int, help='post the verdict to the owning GitHub issue')
     gate.add_argument('--override', help='reason for an emergency infrastructure repair, posted to #191')
+    gate.add_argument('--world-focus', choices=('water-traversal',),
+                      help='match river, island, mushroom-field coast and archipelago starts in S1')
     gate.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=True)
     gate.set_defaults(hud_debug=True, rotating_worlds=True)
     gate.add_argument('--host', choices=('mac', 'windows', 'linux'), default='mac')
