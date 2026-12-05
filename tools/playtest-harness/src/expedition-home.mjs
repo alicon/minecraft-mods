@@ -1469,7 +1469,7 @@ async function cookAtCamp(action, craft) {
   const furnace = await placeBeside(action, FURNACE);
   try {
     if ((await action('interact_block', { pos: furnace }))?.screenOpened === 'FurnaceScreen') {
-      await cookExpeditionMutton(action);
+      await cookExpeditionMutton(action, furnace);
     }
   } finally {
     await action('stop', { closeScreen: true });
@@ -2290,6 +2290,7 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
   // A ten-block swim can take nine seconds even with a clear path.
   let lastCheck = waitForBank ? 18 : 6;
   let drySamples = 0;
+  const idleJobs = new Set();
   for (let check = 0; check <= lastCheck; check++) {
     const owner = await action('observe');
     if (!safeCompanionWait(owner) || owner.dimension !== player.dimension || String(feet(owner)) !== stance) return false;
@@ -2306,6 +2307,7 @@ export async function waitForForagingCompanion(action, player, dog, targetDistan
     if (!waitForBank && check === 6 && original.distance <= dog.distance - 1.5) lastCheck = 12;
     if (check < lastCheck) {
       action.reportStationary?.('companion');
+      await action.idlePulse?.('companion', owner, { leash: 0, lookOnly: true, tried: idleJobs });
       await setTimeout(650);
     }
   }
@@ -2455,6 +2457,7 @@ export async function adoptAtNight(action, { bed, door, entrance }, craft,
   if (!door && !fallen) await provisionCampBeforeSleep(action, craft, bed);
   await action('look', { pitch: 4 });
 
+  const idleJobs = new Set();
   for (let attempt = 0; attempt < 180; attempt++) {
     const player = await action('observe');
     if (!player || player.screen === 'InBedChatScreen') {
@@ -2478,7 +2481,13 @@ export async function adoptAtNight(action, { bed, door, entrance }, craft,
       await setTimeout(500);
       continue;
     }
-    // Let the actual cycle advance. Using the bed is the only action that advances it to morning.
+    const job = await action.idlePulse?.('before-bed', player, {
+      ...(!door && { anchor: [bed[0] + 0.5, bed[1], bed[2] + 0.5] }),
+      leash: door ? 0 : 2.5, lookOnly: Boolean(door),
+      due: player.gameTime + Math.max(0, 11_500 - player.timeOfDay), tried: idleJobs,
+    });
+    if (job) continue;
+    // The next observation still owns sleeping or reacting to Mushroom.
     await setTimeout(player.timeOfDay >= 23_460 || !dogs ? 500 : 4500);
   }
   throw new Error('No native night sleep and adoption within the test window');
@@ -3421,7 +3430,7 @@ export async function lightOverworldShelter(action, craft) {
       let smelted = false;
       try {
         if ((await action('interact_block', { pos: furnace }))?.screenOpened === 'FurnaceScreen') {
-          smelted = await makeExpeditionCharcoal(action, { canContinue: async () => safeToLightShelter({ ...await action('observe'), screen: undefined }) });
+          smelted = await makeExpeditionCharcoal(action, { pos: furnace, canContinue: async () => safeToLightShelter({ ...await action('observe'), screen: undefined }) });
         }
       } finally {
         await action('stop', { closeScreen: true });
@@ -5063,8 +5072,8 @@ async function craftIronKit(action, craft, recipes, ore, inventory, visited, pac
   let furnace;
   if (ore) {
     furnace = await openIronFurnace(action, furnaceToward);
-    if (needsCharcoal) await makeExpeditionCharcoal(action);
-    await smeltExpeditionIron(action, ore, fuel ?? CHARCOAL);
+    if (needsCharcoal) await makeExpeditionCharcoal(action, { pos: furnace });
+    await smeltExpeditionIron(action, ore, fuel ?? CHARCOAL, furnace);
     await action('stop', { closeScreen: true });
     if (packFurnace && hasShieldRecipe) {
       assert.ok(await recoverPlacedFurnace(action, furnace), 'Could not pack the furnace after smelting the first iron');

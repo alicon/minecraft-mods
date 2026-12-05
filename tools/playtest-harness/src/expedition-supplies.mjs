@@ -1,5 +1,6 @@
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
+import { createIdleController, waitForIdleReply } from './expedition-idle-controller.mjs';
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import assert from 'node:assert/strict';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
@@ -89,6 +90,7 @@ const checkpointFile = join(dirname(statusFile), 'controller-checkpoint.json');
 const deathFile = join(dirname(statusFile), 'last-owner-death');
 const playtestLog = join(dirname(statusFile), 'playtest.log');
 const playerLoop = monitorPlayerLoop(dirname(statusFile));
+const idleHands = createIdleController(action, { report: dirname(statusFile) });
 const sideTrip = process.env.MUSHROOM_EXPEDITION_SIDE_TRIP === '1';
 const timingEnabled = process.env.MUSHROOM_EXPEDITION_TIMING === '1';
 const timingFile = join(dirname(statusFile), 'side-quest-timing.json');
@@ -272,6 +274,20 @@ async function rememberSurfaceScent(entities) {
     kind, dog: companion, from: [x, y, z].map(Math.floor), toward }));
 }
 
+action.idleCompanion = () => companion;
+action.idleObserve = idleHands.observe;
+action.idleRestart = idleHands.restart;
+action.idlePulse = idleHands.pulse;
+action.withIdleRead = (activity, operation, start) => waitForIdleReply(action, operation, {
+  activity, start, stop: playerAction,
+});
+action.reportIdleWork = async (activity, work, gameTime) => {
+  console.log(JSON.stringify({ at: new Date().toISOString(), action: 'idle_work', activity, ...work, gameTime }));
+  const line = work.job === 'gather-wood' && work.broken ? 'Used the wait to cut some nearby wood.'
+    : work.gathered > 0 ? 'Picked up some useful supplies while waiting.'
+      : work.job === 'scout' && work.arrived ? 'Checked the ground beside us while waiting.' : null;
+  if (line) await narrate('Decision', line, 15_000);
+};
 action.reportStationary = (activity, gameTime) => {
   console.log(JSON.stringify({ at: new Date().toISOString(), action: 'stationary_activity',
     activity, gameTime, ok: true }));
@@ -341,7 +357,10 @@ async function sendPlayerAction(name, args = {}) {
     if (attempt === 1 || !result.isError || !Number.isFinite(delay) || delay <= 0 || delay > 1_000) break;
     await setTimeout(delay + 20);
   }
-  if (!result.isError) playerLoop.observe(name, observation);
+  if (!result.isError) {
+    playerLoop.observe(name, observation);
+    idleHands.observe(name, observation);
+  }
   if (name === 'observe' && !result.isError) {
     lastPlayer = observation;
     if (observation?.dead || (recoverOwner && await readFile(deathFile, 'utf8').catch(() => '') !== deathAtStart)) {
@@ -1051,8 +1070,9 @@ async function playExpedition(start, stage, continued, takeover) {
     return fleetReview.reviewAtBoundary(action, player, checkpoint);
   };
   const reviewFleetJob = async () => {
-    if (!fleetReview) return;
-    if (await reviewFleetBoundary(await action('observe'))) return;
+    const pose = await action('observe');
+    if (fleetReview && await reviewFleetBoundary(pose)) return;
+    await action.idlePulse('between-objectives', pose, { leash: 3, due: pose?.gameTime + 22 });
     if (designHome && await fleetReview.portalCoach.isEnabled()) {
       await designHome(await action('observe'), checkpoint.camp);
     }
@@ -2484,15 +2504,16 @@ async function waitForCoaching(context) {
   console.log(JSON.stringify({ at: new Date().toISOString(), action: 'awaiting_coaching', ...context }));
   await narrate('Decision', 'The quarry exit is still blocked. Waiting for a different route in coach.txt.');
   await reportStatus('awaiting-coaching');
-  for (let second = 0; second < 180; second++) {
-    await setTimeout(1000);
-    const next = await readFile(coachingFile, 'utf8').catch(() => '');
-    if (next.trim() && next !== prior) {
-      await reportStatus('ready');
-      return true;
+  const resumed = await action.withIdleRead('coaching', async () => {
+    for (let second = 0; second < 180; second++) {
+      await setTimeout(1000);
+      const next = await readFile(coachingFile, 'utf8').catch(() => '');
+      if (next.trim() && next !== prior) return true;
     }
-  }
-  return false;
+    return false;
+  }, lastPlayer);
+  if (resumed) await reportStatus('ready');
+  return resumed;
 }
 
 async function collectStarterLogs(start, toward, chooseTimberRoute) {

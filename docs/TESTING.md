@@ -740,6 +740,25 @@ interacting with a block. The controller requests `fastAim` when defending
 Mushroom, on fire, or facing an immediate threat. Set
 `MUSHROOM_EXPEDITION_SMOOTH_LOOK=0` for a paired control with the same bridge JAR.
 
+Idle hands observes native movement and productive actions. After roughly four
+safe game seconds of stillness, the controller can offer a short job during
+a wait or at an objective boundary. Fresh watcher and noticer findings inform
+job choice. Waiting for a read-only adviser can yield a stationary look, with
+native input stopped when the reply arrives. Bedtime and companion waits
+have shorter movement limits. Sleeping, danger, and nighttime leave control
+with the current task.
+
+Furnace batches use the same controller with a native finish tick and a
+small leash. The runner closes the menu while it works, reopens the same
+furnace, and verifies the output. `actions.jsonl` records idle jobs and
+confirmed pickups. Set `MUSHROOM_EXPEDITION_IDLE_WORK=0` for a paired control.
+
+Production Java results record a play score out of 100 beside the native pass
+rate. A completed objective earns 100 before the idle deduction. After three
+seconds of stillness, each additional native second costs one point, up to
+30 per trial. Sleep and productive actions break the idle stretch. Older
+results without usable native observations leave the adjusted score unmeasured.
+
 An assisted campaign with an independent watchdog can read
 `campaign-priority.txt` in its report directory. The watchdog reads edits
 while the game is running and uses the priority when it ranks the tasks the
