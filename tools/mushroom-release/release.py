@@ -254,8 +254,8 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *, bar
         if owner_cutover is None:
             authority = {'benchmark_gate': require_benchmark_pass(qa_home, candidate['revision'], host=lane, base=base)}
         else:
-            if not owner_cutover.strip() or baritone_jar is not None:
-                raise ValueError('An owner cutover requires a reason and uses the ordinary Rules walking profile.')
+            if not owner_cutover.strip():
+                raise ValueError('An owner cutover requires a reason.')
             if subprocess.run(['git', '-C', str(REPO), 'merge-base', '--is-ancestor', candidate['revision'], 'origin/main'],
                               check=False).returncode:
                 raise ValueError('The owner cutover revision must already be on origin/main.')
@@ -265,6 +265,9 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *, bar
         if sha(archive) != candidate['sha256']:
             raise RuntimeError('The native package changed after staging.')
         walking_profile = {}
+        selected_digest = sha(baritone_jar) if owner_cutover and baritone_jar else None
+        if selected_digest:
+            walking_profile = {'driver': 'baritone', 'baritone_sha256': selected_digest}
         if lane == 'mac':
             driver = (gate_receipt.get('walk_driver') or {}).get('candidate')
             if driver == 'baritone':
@@ -276,11 +279,12 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *, bar
                     raise RuntimeError('The promoted walking profile requires the measured private PASS.')
                 bridge = gate_receipt['bridge_sha256']
                 walking_profile = {'driver': driver, 'baritone_sha256': digest, 'bridge_sha256': bridge}
-            elif baritone_jar is not None:
+            elif baritone_jar is not None and not selected_digest:
                 raise RuntimeError('The gate did not authorize a Baritone walk driver.')
             evidence = check_native_java(candidate, report, policy='rules' if owner_cutover else 'fleet-hybrid',
                                          baritone_sha256=walking_profile.get('baritone_sha256'))
             if walking_profile:
+                digest = walking_profile['baritone_sha256']
                 native_jar = qa_home / 'mac-runtime' / f'baritone-{digest}.jar'
                 if not native_jar.exists():
                     atomic(native_jar, baritone_jar.read_bytes())
@@ -292,7 +296,6 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *, bar
             if not live_archive.exists():
                 atomic(live_archive, archive.read_bytes())
         else:
-            evidence = check_native_java(candidate, report, policy='rules')
             runtime = LinuxBenchmark(state['linux_benchmark']).worker('runtime', candidate['revision'])
             request = load(report.parent.parent / 'linux-job.json', {}).get('request', {})
             expected_bridge = request.get('bridge_sha256') if owner_cutover else gate_receipt['bridge_sha256']
@@ -300,7 +303,13 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *, bar
                     or request.get('revision') != candidate['revision']
                     or request.get('runtime_sha256') != runtime['runtime_sha256']):
                 raise RuntimeError('The live Linux runtime does not match its exact native canary and tested bridge.')
+            if (runtime.get('baritone_sha256') != selected_digest
+                    or request.get('baritone_sha256') != selected_digest):
+                raise RuntimeError('The Linux runtime and canary need the exact Baritone artifact selected for release.')
+            evidence = check_native_java(candidate, report, policy='rules', baritone_sha256=selected_digest)
             evidence['runtime_sha256'] = runtime['runtime_sha256']
+            if walking_profile:
+                walking_profile['bridge_sha256'] = expected_bridge
         pin = {'enabled': previous.get('enabled', True) if previous else True,
                'revision': candidate['revision'][:8], 'exact_revision': candidate['revision']}
         if walking_profile:
@@ -419,8 +428,7 @@ def main():
         java.add_argument('candidate')
         java.add_argument('--native-report', type=Path, required=True)
         java.add_argument('--owner-cutover', metavar='REASON', help='record explicit owner approval for a native-verified cutover')
-        if lane == 'mac':
-            java.add_argument('--baritone-jar', type=Path)
+        java.add_argument('--baritone-jar', type=Path)
     for action in ('stage', 'promote-web', 'cancel'):
         commands.add_parser(action).add_argument('candidate')
     args = parser.parse_args()
@@ -479,7 +487,7 @@ def main():
         elif (args.action == 'promote-linux-java' and candidate['target'] == 'linux-java'
               and candidate['status'] == 'awaiting-native-canary'):
             promote_java(candidate, work, args.qa_home, production, args.native_report, 'linux',
-                         owner_cutover=args.owner_cutover)
+                         baritone_jar=args.baritone_jar, owner_cutover=args.owner_cutover)
             candidate['status'] = 'live'
         elif args.action == 'promote-web' and candidate['target'] == 'web' and candidate['status'] == 'staged':
             if production.with_suffix('.pending').exists():
