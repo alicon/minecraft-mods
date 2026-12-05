@@ -89,3 +89,29 @@ test('a ridge route releases Baritone before lighting, resumes and counts pickup
     'minecraft:coal': 1, 'minecraft:raw_iron': 2,
   });
 });
+
+test('a locked recipe book falls back to one coal and one stick in the native grid', async () => {
+  const { craftPassageTorch } = await handoff;
+  const operations = [];
+  let held, phase = 0;
+  const coal = { id: 'minecraft:coal', count: 2, section: 'player', slot: 23 };
+  const stick = { id: 'minecraft:stick', count: 8, section: 'player', slot: 24 };
+  const torch = { id: 'minecraft:torch', count: 4, section: 'result', slot: 0 };
+  const action = async (name, args) => {
+    switch (name) {
+      case 'craft': return null;
+      case 'get_inventory': return { slots: phase >= 3 ? [torch] : [coal, stick] };
+      case 'get_container': return { type: 'inventory', carried: held, slots: phase === 2 ? [coal, stick, torch] : [coal, stick] };
+      case 'click_slot':
+        operations.push([args.slot, args.action]);
+        if (args.action === 'left') held = held ? undefined : args.slot === 23 ? coal : stick;
+        else phase++;
+        return { carried: held };
+      default: assert.fail(name);
+    }
+  };
+  assert.ok(await craftPassageTorch(action));
+  assert.deepEqual(operations, [[23, 'left'],[1, 'right'],[23, 'left'],
+    [24, 'left'],[3, 'right'],[24, 'left'],[0, 'shift']]);
+  assert.equal(held, undefined);
+});

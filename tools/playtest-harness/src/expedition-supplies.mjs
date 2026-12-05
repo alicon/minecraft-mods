@@ -2,7 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import assert from 'node:assert/strict';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { enableRestoredReflexes } from './expedition-startup-reflexes.mjs';
-import { boundedDojoWalk, createScoutingPath } from './expedition-path-handoff.mjs';
+import { boundedDojoWalk, craftPassageTorch, createScoutingPath } from './expedition-path-handoff.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -153,7 +153,9 @@ const scoutingPath = baritonePort && createScoutingPath({
 const pathWalk = scoutingPath && ((pos, ticks, scope) =>
   scoutingPath(pos, ticks, { ...scope, companion, defend: companion ? checkCompanion : undefined,
     lightPassage: scope?.allowTerrainChanges
-      ? () => lightOverworldShelter(playerAction, craft, { useFurnace: false })
+      ? () => lightOverworldShelter(playerAction, async (item, count) => item === 'minecraft:torch'
+        ? craftPassageTorch(playerAction) : Boolean((await playerAction('craft', { item, count }))?.success),
+      { useFurnace: false })
       : undefined }));
 const dojoWalk = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone';
 assert.ok(!dojoWalk || pathWalk, 'The Baritone walk driver needs the pinned native path bridge');

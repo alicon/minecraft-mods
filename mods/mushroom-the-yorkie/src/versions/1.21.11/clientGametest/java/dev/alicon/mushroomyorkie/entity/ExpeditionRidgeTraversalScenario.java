@@ -108,6 +108,11 @@ final class ExpeditionRidgeTraversalScenario {
 				level.setBlockAndUpdate(block, Blocks.OBSIDIAN.defaultBlockState());
 			}
 		}
+		for (int step = 0; step < LENGTH; step++) {
+			BlockPos seam = ridge.east(step);
+			level.setBlockAndUpdate(seam.above(2), Blocks.OBSIDIAN.defaultBlockState());
+			level.setBlockAndUpdate(seam.below(), Blocks.OBSIDIAN.defaultBlockState());
+		}
 		level.setBlockAndUpdate(ridge.east(1), Blocks.COAL_ORE.defaultBlockState());
 		level.setBlockAndUpdate(ridge.east(3).above(), Blocks.COAL_ORE.defaultBlockState());
 		level.setBlockAndUpdate(ridge.east(5), Blocks.IRON_ORE.defaultBlockState());
@@ -126,8 +131,8 @@ final class ExpeditionRidgeTraversalScenario {
 				}
 				if (state.is(Blocks.TORCH) || state.is(Blocks.WALL_TORCH)) lit++;
 			}
-			if (!level.getBlockState(feet.above(2)).is(Blocks.STONE)
-					|| !level.getBlockState(feet.below()).is(Blocks.STONE)) {
+			if (!level.getBlockState(feet.above(2)).is(Blocks.OBSIDIAN)
+					|| !level.getBlockState(feet.below()).is(Blocks.OBSIDIAN)) {
 				throw new AssertionError("The ridge roof and floor must stay intact");
 			}
 		}

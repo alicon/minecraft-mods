@@ -10,6 +10,50 @@ const LIGHT_CHECK_SPACING = 4;
 const TUNNEL_DROPS = ['cobblestone', 'cobbled_deepslate', 'coal', 'raw_iron']
   .map(item => `minecraft:${item}`);
 
+export async function craftPassageTorch(action) {
+  const torch = 'minecraft:torch';
+  if ((await action('craft', { item: torch, count: 4 }))?.success) return true;
+  // The recipe book can be locked even though a Survival player can click
+  // the ordinary 2×2 grid. Leave any pre-existing inventory work alone.
+  const menu = await action('get_container');
+  if (menu?.type !== 'inventory' || menu.carried || !menu.slots?.every(slot =>
+    slot.section !== 'grid' && slot.section !== 'result')) return false;
+  const find = ids => menu.slots.find(slot => slot.section === 'player' && ids.includes(slot.id));
+  const fuel = find(['minecraft:coal', 'minecraft:charcoal']);
+  const stick = find(['minecraft:stick']);
+  if (!fuel || !stick) return false;
+  const place = async (source, target) => {
+    const picked = await action('click_slot', { slot: source.slot, action: 'left' });
+    if (picked?.carried?.id !== source.id) return false;
+    try {
+      return Boolean(await action('click_slot', { slot: target, action: 'right' }));
+    } finally {
+      const current = await action('get_container');
+      if (current?.carried?.id === source.id) await action('click_slot', { slot: source.slot, action: 'left' });
+    }
+  };
+  try {
+    if (!await place(fuel, 1) || !await place(stick, 3)) return false;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const current = await action('get_container');
+      const output = current?.slots.find(slot => slot.section === 'result' && slot.id === torch);
+      if (output) {
+        await action('click_slot', { slot: output.slot, action: 'shift' });
+        return (await action('get_inventory'))?.slots.some(slot => slot.id === torch && slot.count > 0);
+      }
+      await setTimeout(75);
+    }
+    return false;
+  } finally {
+    const current = await action('get_container');
+    if (current?.type === 'inventory' && !current.carried) {
+      for (const slot of current.slots.filter(entry => entry.section === 'grid')) {
+        await action('click_slot', { slot: slot.slot, action: 'shift' });
+      }
+    }
+  }
+}
+
 export function needsPassageLight(status, player, previous) {
   const light = status?.passage;
   if (!light || !Number.isFinite(light.blockLight) || !Number.isFinite(light.skyLight)
