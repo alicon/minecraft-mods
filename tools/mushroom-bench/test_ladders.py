@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from bench import run
 from fixtures import K, read_json, sha256, write_json
+from heldout import configured_holdout
 from kb import KNOWLEDGE_DATABASE, writer
 from ladders import CORE, SPEC, baseline_scores, gate_scoreboard, load_roster, rung_progress, rung_weights
 from memo import owner_memo
@@ -46,6 +47,23 @@ class LadderScoreboardTests(unittest.TestCase):
                        'definitions_sha256': sha256(SPEC), 'rungs': {RUNG: [{'seed': seed} for seed in range(K)]}}
         write_json(self.root / 'roster.json', self.roster)
         self.ladder = load_roster(self.home, 'mac', 1, self.core)
+
+    def test_prepared_private_roster_requires_separate_seeds_and_exact_public_roster(self):
+        root = self.home / 'bench/held-out/mac/prepared-v1'
+        root.mkdir(parents=True, mode=0o700)
+        manifest = root / 'roster.json'
+        payload = {'version': 1, 'host': 'mac', 'public_roster': self.ladder.identity,
+                   'segments': {RUNG: [{'seed': 100 + i} for i in range(K)]}}
+        write_json(manifest, payload)
+        manifest.chmod(0o600)
+        private = configured_holdout(self.home, 'mac', self.ladder.definitions, ladder=self.ladder)
+        self.assertEqual(private.root, root)
+        self.assertEqual(len(private.roster[RUNG]), K)
+        payload['segments'][RUNG][0]['seed'] = 0
+        write_json(manifest, payload)
+        manifest.chmod(0o600)
+        with self.assertRaisesRegex(ValueError, 'outside the visible roster'):
+            configured_holdout(self.home, 'mac', self.ladder.definitions, ladder=self.ladder)
 
     def receipt(self, name, *, stamp=AT, bridge='bridge', wins=4):
         trials = []

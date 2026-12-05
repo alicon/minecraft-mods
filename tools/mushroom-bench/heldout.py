@@ -25,8 +25,12 @@ class HeldOut:
         return self.root / f'v{self.version}'
 
 
-def configured_holdout(qa_home, host, definitions):
+def configured_holdout(qa_home, host, definitions, *, ladder=None):
     root = qa_home / 'bench' / 'held-out' / host
+    if ladder is not None:
+        if ladder.host != host or ladder.definitions.keys() != definitions.keys():
+            raise ValueError('The prepared private roster must cover the same native rung suite')
+        root = root / f'prepared-v{ladder.version}'
     manifest = root / 'roster.json'
     if not root.exists() and not root.is_symlink():
         return None
@@ -38,21 +42,26 @@ def configured_holdout(qa_home, host, definitions):
     version = data.get('version')
     if type(version) is not int or version <= 0 or data.get('host') != host:
         raise ValueError('Held-out roster has an invalid version or host')
+    if ladder is not None and (version != ladder.version or data.get('public_roster') != ladder.identity):
+        raise ValueError('The sealed roster must attest the exact public prepared rung definitions')
     entries = data.get('segments')
     if not isinstance(entries, dict) or entries.keys() != definitions.keys():
         raise ValueError('Held-out roster must cover every benchmark segment')
 
-    visible = [case for segment in definitions.values()
-               for case in cases(qa_home / 'bench/fixtures', segment, K)]
+    visible = ([case for starts in ladder.starts.values() for case in starts] if ladder is not None
+               else [case for segment in definitions.values() for case in cases(qa_home / 'bench/fixtures', segment, K)])
     visible_seeds = {seed for _, seed, _ in visible}
     visible_archives = {read_json(fixture / 'fixture.json')['sha256_of_tar']
                         for _, _, fixture in visible if fixture is not None}
     roster = {}
     for name, definition in definitions.items():
         start = definition['start']
-        if definition.get('held_out') != {'source': 'private-roster', 'count': K}:
+        if ladder is not None:
+            if start['origin'] != 'assisted' or start['kind'] not in ('staged', 'archive'):
+                raise ValueError(f'{name} is not an assisted prepared rung')
+        elif definition.get('held_out') != {'source': 'private-roster', 'count': K}:
             raise ValueError(f'{name} is missing its private cohort declaration')
-        if not re.fullmatch(r'S[0-9][a-z0-9-]*', name):
+        if not re.fullmatch(r'[a-z0-9][a-z0-9-]*' if ladder is not None else r'S[0-9][a-z0-9-]*', name):
             raise ValueError('Invalid segment in the held-out roster')
         rows = entries[name]
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
