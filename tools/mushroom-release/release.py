@@ -236,11 +236,12 @@ def check_native_java(candidate, report, *, policy='fleet-hybrid', baritone_sha2
     return {'run': report.name, 'verified_at': timestamp()}
 
 
-def promote_mac_java(candidate, work, qa_home, production_path, report, baritone_jar=None):
-    return promote_java(candidate, work, qa_home, production_path, report, 'mac', baritone_jar=baritone_jar)
+def promote_mac_java(candidate, work, qa_home, production_path, report, baritone_jar=None, *, owner_cutover=None):
+    return promote_java(candidate, work, qa_home, production_path, report, 'mac', baritone_jar=baritone_jar,
+                        owner_cutover=owner_cutover)
 
 
-def promote_java(candidate, work, qa_home, production_path, report, lane, *, baritone_jar=None):
+def promote_java(candidate, work, qa_home, production_path, report, lane, *, baritone_jar=None, owner_cutover=None):
     config = pool_config(qa_home)
     with lock(config.with_name('pool-supervisor.lock')):
         state = load(config)
@@ -250,7 +251,16 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *, bar
             raise RuntimeError(f'The {lane} Java pin changed since staging. Restage against the current configuration.')
         current = recorded_java_pin(qa_home, state, lane)
         base = current if len(current) == 40 else git('rev-parse', '--verify', current + '^{commit}', text=True).strip()
-        gate_receipt = require_benchmark_pass(qa_home, candidate['revision'], host=lane, base=base)
+        if owner_cutover is None:
+            authority = {'benchmark_gate': require_benchmark_pass(qa_home, candidate['revision'], host=lane, base=base)}
+        else:
+            if not owner_cutover.strip() or baritone_jar is not None:
+                raise ValueError('An owner cutover requires a reason and uses the ordinary Rules walking profile.')
+            if subprocess.run(['git', '-C', str(REPO), 'merge-base', '--is-ancestor', candidate['revision'], 'origin/main'],
+                              check=False).returncode:
+                raise ValueError('The owner cutover revision must already be on origin/main.')
+            authority = {'owner_cutover': {'reason': owner_cutover.strip(), 'base': base}}
+        gate_receipt = authority.get('benchmark_gate', {})
         archive = work / candidate['artifact']
         if sha(archive) != candidate['sha256']:
             raise RuntimeError('The native package changed after staging.')
@@ -268,7 +278,8 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *, bar
                 walking_profile = {'driver': driver, 'baritone_sha256': digest, 'bridge_sha256': bridge}
             elif baritone_jar is not None:
                 raise RuntimeError('The gate did not authorize a Baritone walk driver.')
-            evidence = check_native_java(candidate, report, baritone_sha256=walking_profile.get('baritone_sha256'))
+            evidence = check_native_java(candidate, report, policy='rules' if owner_cutover else 'fleet-hybrid',
+                                         baritone_sha256=walking_profile.get('baritone_sha256'))
             if walking_profile:
                 native_jar = qa_home / 'mac-runtime' / f'baritone-{digest}.jar'
                 if not native_jar.exists():
@@ -284,7 +295,8 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *, bar
             evidence = check_native_java(candidate, report, policy='rules')
             runtime = LinuxBenchmark(state['linux_benchmark']).worker('runtime', candidate['revision'])
             request = load(report.parent.parent / 'linux-job.json', {}).get('request', {})
-            if (not runtime or runtime['bridge_sha256'] != gate_receipt['bridge_sha256']
+            expected_bridge = request.get('bridge_sha256') if owner_cutover else gate_receipt['bridge_sha256']
+            if (not runtime or runtime['bridge_sha256'] != expected_bridge
                     or request.get('revision') != candidate['revision']
                     or request.get('runtime_sha256') != runtime['runtime_sha256']):
                 raise RuntimeError('The live Linux runtime does not match its exact native canary and tested bridge.')
@@ -299,7 +311,7 @@ def promote_java(candidate, work, qa_home, production_path, report, lane, *, bar
         try:
             save(production_path, {'revision': candidate['revision'], 'at': timestamp(),
                                    'candidate': candidate['id'], 'previous_pin': previous,
-                                   'pin': pin, 'native': evidence, 'benchmark_gate': gate_receipt})
+                                   'pin': pin, 'native': evidence, **authority})
         except BaseException:
             if previous is None:
                 lanes.pop(lane)
@@ -406,6 +418,7 @@ def main():
         java = commands.add_parser(f'promote-{lane}-java')
         java.add_argument('candidate')
         java.add_argument('--native-report', type=Path, required=True)
+        java.add_argument('--owner-cutover', metavar='REASON', help='record explicit owner approval for a native-verified cutover')
         if lane == 'mac':
             java.add_argument('--baritone-jar', type=Path)
     for action in ('stage', 'promote-web', 'cancel'):
@@ -460,11 +473,13 @@ def main():
                 save(path, candidate)
                 raise
         elif args.action == 'promote-mac-java' and candidate['target'] == 'mac-java' and candidate['status'] == 'awaiting-native-canary':
-            promote_mac_java(candidate, work, args.qa_home, production, args.native_report, args.baritone_jar)
+            promote_mac_java(candidate, work, args.qa_home, production, args.native_report, args.baritone_jar,
+                             owner_cutover=args.owner_cutover)
             candidate['status'] = 'live'
         elif (args.action == 'promote-linux-java' and candidate['target'] == 'linux-java'
               and candidate['status'] == 'awaiting-native-canary'):
-            promote_java(candidate, work, args.qa_home, production, args.native_report, 'linux')
+            promote_java(candidate, work, args.qa_home, production, args.native_report, 'linux',
+                         owner_cutover=args.owner_cutover)
             candidate['status'] = 'live'
         elif args.action == 'promote-web' and candidate['target'] == 'web' and candidate['status'] == 'staged':
             if production.with_suffix('.pending').exists():

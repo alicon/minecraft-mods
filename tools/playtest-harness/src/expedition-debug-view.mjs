@@ -189,14 +189,17 @@ async function publish(report, deadline = Infinity) {
       const status = (await readFile(join(report, 'status'), 'utf8')).trim();
       if (status && !running.has(status) && !starting.has(status)) break;
       if (Date.now() - logsAt >= 6000) {
-        const [log, actions, reviews, spoken] = await Promise.all([
+        const [log, actions, reviews, spoken, watched] = await Promise.all([
           tail(join(report, 'playtest.log'), 32_768),
           tail(join(report, 'actions.jsonl'), 65_536),
           tail(join(report, 'expedition-review-decisions.jsonl'), 32_768),
           tail(join(report, 'narration.jsonl'), 2048),
+          tail(join(report, 'watcher-narration.jsonl'), 2048),
         ]);
         streams = [log, actions, reviews];
-        voice = records(spoken).at(-1) ?? null;
+        const latestObservation = records(watched).at(-1);
+        voice = latestObservation?.line && Date.now() - Date.parse(latestObservation.at) < 90_000
+          ? latestObservation : records(spoken).at(-1) ?? null;
         logsAt = Date.now();
       }
       const dojo = stage === 'dojo'

@@ -147,7 +147,7 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
                 row['dumb_seconds_per_hour'] = rate
                 if not rate['complete']:
                     invalid.append(name)
-                elif rate['candidate'] > rate['base']:
+                elif rate['regression_p'] < 0.10:
                     stall_regressions.append(name)
                     if name not in regressions:
                         regressions.append(name)
@@ -298,7 +298,7 @@ def cohort_table(decision):
         if rate := segment.get('dumb_seconds_per_hour'):
             if rate['complete']:
                 rows.append(f'\n{name} dumb-seconds per logged hour {rate["base"]:.1f} → {rate["candidate"]:.1f} '
-                            f'across {rate["pairs"]} matched starts.')
+                            f'across {rate["pairs"]} matched starts (one-sided p={display(rate.get("regression_p"))}).')
             else:
                 rows.append(f'\n{name} has postmortems for {rate["pairs"]}/{rate["expected"]} matched starts.')
         if segment.get('idle_trace_missing'):

@@ -69,6 +69,12 @@ class GateTests(unittest.TestCase):
         self.assertEqual(decision['verdict'], 'REJECT')
         self.assertEqual(decision['regressions'], ['S0-adopt'])
         self.assertEqual(decision['segments']['S0-adopt']['dumb_seconds_per_hour']['candidate'], 720)
+        self.assertAlmostEqual(decision['segments']['S0-adopt']['dumb_seconds_per_hour']['regression_p'], 1 / 1024)
+        for trial in candidate['segments']['S0-adopt']['runs'][1:]:
+            trial['postmortem'] = {'span_seconds': 60, 'dumb_seconds': 5}
+        noise = compare_gate(base, candidate, ('S0-adopt',), require_postmortem=True)
+        self.assertEqual(noise['segments']['S0-adopt']['dumb_seconds_per_hour']['regression_p'], 0.5)
+        self.assertEqual(noise['regressions'], [])
         candidate['segments']['S0-adopt']['runs'][0].pop('postmortem')
         decision = compare_gate(base, candidate, ('S0-adopt',), require_postmortem=True)
         self.assertEqual(decision['invalid_segments'], ['S0-adopt'])

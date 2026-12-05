@@ -2,8 +2,8 @@
 from collections import Counter
 from contextlib import closing, suppress
 from datetime import datetime, timezone
-from itertools import chain
-from math import isfinite
+from itertools import chain, product
+from math import fsum, isfinite
 from pathlib import Path
 import json
 import sqlite3
@@ -138,7 +138,7 @@ def matched_rates(before, after):
     left = {(trial.get('fixture'), trial.get('seed')): trial for trial in before}
     right = {(trial.get('fixture'), trial.get('seed')): trial for trial in after}
     deltas = []
-    for key in left.keys() & right.keys():
+    for key in sorted(left.keys() & right.keys(), key=repr):
         rates = []
         for trial in (left[key], right[key]):
             try:
@@ -154,8 +154,20 @@ def matched_rates(before, after):
     result = {'pairs': len(deltas), 'expected': len(left.keys() | right.keys()), 'complete': bool(deltas) and len(deltas) == len(left.keys() | right.keys())}
     if deltas:
         result.update(base=sum(row[0] for row in deltas) / len(deltas),
-                      candidate=sum(row[1] for row in deltas) / len(deltas))
+                      candidate=sum(row[1] for row in deltas) / len(deltas),
+                      regression_p=paired_regression_p([after - before for before, after in deltas]))
     return result
+
+
+def paired_regression_p(deltas):
+    """Exact one-sided randomization test for a paired rate increase."""
+    differences = [delta for delta in deltas if delta]
+    observed = fsum(differences)
+    if observed <= 0:
+        return 1.0
+    cutoff = observed - 1e-9
+    extremes = sum(fsum(sample) >= cutoff for sample in product(*[(-delta, delta) for delta in differences]))
+    return extremes / 2**len(differences)
 
 
 def recent_kinds(db, since, until):

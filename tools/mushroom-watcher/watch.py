@@ -50,6 +50,8 @@ Reply with JSON only:
 def api_key():
     if os.environ.get('OPENAI_API_KEY'):
         return os.environ['OPENAI_API_KEY']
+    if sys.platform != 'darwin':
+        sys.exit('Set OPENAI_API_KEY to run the Linux watcher')
     found = subprocess.run(['security', 'find-generic-password', '-s', 'mushroom-watcher', '-w'],
                            capture_output=True, text=True)
     if found.returncode == 0 and found.stdout.strip():
@@ -183,10 +185,8 @@ def main():
             fresh = kinds and not (kinds & spoke_kinds)
             if line and (fresh and since >= args.min_gap or since >= args.reminder):
                 spoke_at, spoke_kinds = time.monotonic(), kinds or spoke_kinds
-                # The in-game HUD and chat bridge show recent "[time] Avatar | text" lines from playtest.log.
-                stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
-                with open(report / 'playtest.log', 'a') as log:
-                    log.write(f'[{stamp}] Avatar | {line}\n')
+                with open(report / 'watcher-narration.jsonl', 'a') as log:
+                    log.write(json.dumps({'at': row['at'], 'source': 'Avatar', 'line': line}) + '\n')
             stuck = ' [STUCK]' if any(n.get('stuck') for n in verdict.get('noticed', [])) else ''
             print(f"{row['at'][11:19]} ({seconds}s){stuck} {verdict.get('line', '')}", flush=True)
             for noticing in verdict.get('noticed', []):
