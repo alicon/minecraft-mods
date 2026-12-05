@@ -117,9 +117,18 @@ def collect_linux_trial(worker, job_id, request, root, stop, live_root):
     finally:
         if view_root is not None:
             shutil.rmtree(view_root, ignore_errors=True)
-    if state['state'] != 'scored':
-        worker.command('sudo', '-n', 'systemctl', 'stop', unit, timeout=60)
-        state = worker.worker('inspect', job_id)
+    if state['state'] == 'running':
+        try:
+            worker.command('sudo', '-n', 'systemctl', 'stop', unit, timeout=60)
+        except subprocess.CalledProcessError as error:
+            # --collect can remove the unit between the inspection and stop.
+            if error.returncode != 5:
+                raise
+            state = worker.worker('inspect', job_id)
+            if state['state'] not in ('scored', 'interrupted', 'staged'):
+                raise
+        else:
+            state = worker.worker('inspect', job_id)
     fetch_report(worker, job_id, root)
     if state['state'] != 'scored':
         return {**request, 'host': 'linux', 'platform': 'linux', 'outcome': 'fail-harness', 'returncode': None,
