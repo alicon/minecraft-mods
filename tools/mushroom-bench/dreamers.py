@@ -17,12 +17,12 @@ LENSES = {
                   '(https://arxiv.org/abs/2610.22319). Name the relevant primitive and source.',
 }
 FIELDS = ('title', 'hypothesis', 'segment', 'category', 'experiment', 'expected_change', 'success', 'refuted',
-          'mechanism', 'novelty', 'lineage_issue')
+          'target', 'mechanism', 'novelty', 'lineage_issue')
 
 
 def run_lenses(root, run, prompt, schema, config):
     def ask(lens):
-        response = run(root, f'dreamer-{lens}', f'{prompt}\nLens: {LENSES[lens]}', schema, config)
+        response = run(root, f'dreamer-v2-{lens}', f'{prompt}\nLens: {LENSES[lens]}', schema, config)
         if set(response) != {'bets'} or not isinstance(response['bets'], list) or len(response['bets']) > 2:
             raise ValueError(f'Invalid proposals from {lens}')
         return [{**bet, 'lens': lens} for bet in response['bets']]
@@ -60,11 +60,26 @@ def results(root, database, run, prompt, schema, config, validate, *, structural
     if receipt.is_file():
         return read_json(receipt)
     proposals = run_lenses(root, run, prompt, schema, config)
+    valid, admissions = [], []
     for bet in proposals:
-        validate(bet)
+        try:
+            validate(bet)
+        except ValueError as error:
+            admissions.append({'lens': bet['lens'], 'title': bet.get('title'), 'reason': str(error)})
+        else:
+            valid.append(bet)
     from kb import writer
 
     with writer(database) as db:
-        accepted = choose(db, proposals, structural=structural)
+        accepted = choose(db, valid, structural=structural)
+        for bet in valid:
+            if bet in accepted:
+                reason = 'accepted'
+            elif structural and bet['novelty'] != 'structural':
+                reason = 'this review requires a structural mechanism'
+            else:
+                reason = bet_queue.rejection_reason(db, bet) or 'duplicate in this review or lower priority'
+            admissions.append({'lens': bet['lens'], 'title': bet['title'], 'reason': reason})
+    write_json(root / 'dreamer-admission.json', admissions)
     write_json(receipt, accepted)
     return accepted

@@ -48,7 +48,7 @@ def normalized(value):
 
 
 def proposal_key(bet):
-    target = normalized(bet.get('target') or bet.get('category') or bet['segment'])
+    target = normalized(bet.get('category') or bet.get('target') or bet['segment'])
     mechanism = normalized(bet.get('mechanism') or bet['hypothesis'])
     if not target or not mechanism:
         raise ValueError('A bet requires a target and mechanism')

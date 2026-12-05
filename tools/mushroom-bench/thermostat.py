@@ -36,7 +36,7 @@ def sample_metrics(db, start, end):
     ORDER BY q.fingerprint, julianday(q.finished), q.run_id""",
                       (end, start, JAVA_LANES['mac'], JAVA_LANES['linux'], end))
     total = uncertain = unknown = 0.0
-    worlds = set()
+    worlds, seeds, biomes, rungs = set(), set(), set(), set()
     for _, group in groupby(rows, lambda row: row[0]):
         samples = list(group)
         outcomes = iter((datetime.fromisoformat(finished).timestamp(), outcome)
@@ -58,10 +58,20 @@ def sample_metrics(db, start, end):
             uncertain += seconds if entropy else 0
             unknown += seconds if entropy is None else 0
             identity = json.loads(inputs)
-            worlds.add(world or (identity['scenario'], identity['fixture']))
+            if world and world.startswith('{'):
+                profile = json.loads(world)
+                worlds.add(profile['identity'])
+                seeds.add(profile['seed'])
+                if profile['spawn_biome']:
+                    biomes.add(profile['spawn_biome'])
+                if profile['rung'] is not None:
+                    rungs.add(profile['rung'])
+            else:
+                worlds.add(world or (identity['scenario'], identity['fixture']))
     return {'slot_hours': total / 3600, 'uncertain_slot_hours': uncertain / 3600,
             'unknown_slot_hours': unknown / 3600, 'uncertain_share': uncertain / total if total else 0,
-            'worlds_sampled': len(worlds)}
+            'worlds_sampled': len(worlds), 'seeds_sampled': len(seeds),
+            'biomes_sampled': len(biomes), 'rungs_sampled': len(rungs)}
 
 
 def reconcile_gates(qa_home, db, record):
@@ -101,7 +111,11 @@ def cycle(db, as_of, *, dry_run=False):
     samples = sample_metrics(db, end - 24 * 3600, end)
     mechanisms = len({bet_queue.normalized(row['mechanism']) for row in on_bench})
     diversity = min(1, mechanisms / CAP)
-    world_diversity = min(1, samples['worlds_sampled'] / 6)
+    dimensions = [min(1, samples['worlds_sampled'] / 6)]
+    for field, target in [('seeds_sampled', 6), ('biomes_sampled', 4), ('rungs_sampled', 3)]:
+        if samples[field]:
+            dimensions.append(min(1, samples[field] / target))
+    world_diversity = sum(dimensions) / len(dimensions)
     entropy = (samples['uncertain_share'] + diversity + world_diversity) / 3
     empty = previous.get('empty_cycles', 0) + 1 if promotions == 0 else 0
     stalled_since = previous.get('stalled_since', hour) if empty > 1 else hour

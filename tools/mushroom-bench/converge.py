@@ -279,6 +279,13 @@ def review_request(qa_home, repo, config, source=None):
             fields = dict.fromkeys(dreamers.FIELDS, STRING)
             fields['novelty'] = {'type': 'string', 'enum': ['tweak', 'structural']}
             fields['lineage_issue'] = {'type': 'integer', 'minimum': 0}
+            counts = Counter()
+            for cohort in packet['rates']:
+                for category in cohort['categories']:
+                    counts[category['key']] += category['count']
+            categories = {item['key'] for item in packet['category_examples']}
+            keys = [key for key, _ in counts.most_common() if key in categories][:32]
+            fields['category'] = {'type': 'string', 'enum': ['', *keys]}
             candidate_path = root / 'visible-candidate-history.json'
             if not candidate_path.is_file():
                 with writer(database) as db:
@@ -288,12 +295,13 @@ def review_request(qa_home, repo, config, source=None):
                 write_json(candidate_path, history)
             fields['segment'] = review_schema()['properties']['bets']['items']['properties']['segment']
             schema = object_schema({'bets': {'type': 'array', 'maxItems': 2, 'items': object_schema(fields)}})
-            categories = {item['key'] for item in packet['category_examples']}
             accepted = dreamers.results(
                 root, database, run_read_only, common + (
                     f'Read the measured evidence at {packet_path} and relevant source at '
                     f'`{packet["source_revision"]}`. Leave other reviewer outputs unread. '
                     'Propose up to two distinct natural-survival mechanisms, with criteria that can refute them. '
+                    'In target, name the failure in your own words. In category, choose an exact evidence key '
+                    'offered by the schema or use the empty string. Never paraphrase a category key. '
                     'Specify the mechanism as a short concrete phrase. A structural bet changes the decision mechanism. '
                     'A tweak changes a parameter. Use the visible suite and keep assisted starts separate. '
                     f'Consult the visible candidate history {candidate_path} for deduplication and lineage ideas. '

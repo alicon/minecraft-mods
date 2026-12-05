@@ -61,9 +61,27 @@ def java_inputs(trial, segment, host, bridge_digest):
             'platform': host, 'lane': JAVA_LANES[host]}
 
 
-def world_identity(name, case, definition):
+@lru_cache(maxsize=8)
+def public_spawn_biomes(home):
+    audit = home / 'feature-evidence/epic-191-217-biome-coverage'
+    profiles = {}
+    for name, key in [('native-spawn-biomes.json', 'seeds'), ('creative-biome-starts-v2.json', 'profiles')]:
+        path = audit / name
+        if path.is_file():
+            public = read_json(path)
+            if public.get('cohort') not in (None, 'creative'):
+                continue
+            profiles.update({str(row['seed']): row['biome'] for row in public[key]})
+    return profiles
+
+
+def world_identity(name, case, definition, *, home=None):
     identity, seed, _ = case
-    return canonical_digest([seed, name, identity, definition['start']['origin']])
+    origin = definition['start']['origin']
+    key = canonical_digest([seed, name, identity, origin])
+    biome = public_spawn_biomes(home).get(str(seed)) if home and origin == 'natural' else None
+    return json.dumps({'identity': key, 'seed': seed, 'spawn_biome': biome,
+                       'rung': definition.get('rung')}, separators=(',', ':'))
 
 
 def record_gate_start(home, run_id, *, name, case, revision, rate, definition, host, bridge, purpose, budget):
@@ -74,7 +92,7 @@ def record_gate_start(home, run_id, *, name, case, revision, rate, definition, h
     inputs = java_inputs(trial, definition, host, bridge)
     with samples(home, write=True) as db:
         return reserve(db, run_id, inputs, 'gate', time.time(), purpose=purpose, budget=budget,
-                       world=world_identity(name, case, definition))
+                       world=world_identity(name, case, definition, home=home))
 
 
 def needs_rig_review(db, key):
