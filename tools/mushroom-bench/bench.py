@@ -1104,8 +1104,12 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         table += '\nPassive categories require matching native monitors. Terminal failure counts are comparable.'
     print(table)
     if args.issue is not None and not (args.issue == 191 and args.override is not None):
-        metadata['issue_comment'] = post_gate_comment(
-            args.issue, f'Benchmark `{candidate}` against `{base}` on {args.host} at {args.tick_rate} TPS.\n\n{table}')
+        try:
+            metadata['issue_comment'] = post_gate_comment(
+                args.issue, f'Benchmark `{candidate}` against `{base}` on {args.host} at {args.tick_rate} TPS.\n\n{table}')
+        except (OSError, ValueError) as error:
+            metadata['issue_comment_failed'] = True
+            print(f'Gate result could not post to issue #{args.issue}: {type(error).__name__}', file=sys.stderr)
     receipt = {**metadata, **decision, 'measured_scope': list(decision['segments']),
                'completed_at': now(), 'attempts': attempts}
     knowledge = [sys.executable, str(Path(__file__).with_name('kb.py')), '--qa-home', str(qa_home)]

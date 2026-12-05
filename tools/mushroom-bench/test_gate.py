@@ -121,7 +121,7 @@ class GateTests(unittest.TestCase):
                        if item['id'] in ('S4-blaze', 'S5-eyes')}
         visible = cohort(4, 0)
         base, candidate = [arm['revision'] for arm in visible]
-        options = Namespace(claims=['S4-blaze'], host='mac', tick_rate=20, issue=None, override=None,
+        options = Namespace(claims=['S4-blaze'], host='mac', tick_rate=20, issue=191, override=None,
                             change_kind='fix', slot_wait=5, sequential=True)
 
         def measure(args, *_):
@@ -139,12 +139,14 @@ class GateTests(unittest.TestCase):
                     patch('bench.assisted_comparison', return_value=None), \
                     patch('bench.configured_holdout', return_value=None), \
                     patch('bench.cached_gate_results', return_value=({'segments': {}}, [])), \
-                    patch('bench.run', side_effect=measure) as native:
+                    patch('bench.run', side_effect=measure) as native, \
+                    patch('bench.post_gate_comment', side_effect=OSError('network down')):
                 self.assertEqual(evaluate_gate(options, home, definitions, candidate, base, receipt), 1)
             self.assertEqual(native.call_count, 2)
             result = read_json(receipt)['hosts']['mac']
             self.assertEqual(result['measured_scope'], ['S4-blaze'])
             self.assertEqual(result['first_look']['verdict'], 'REJECT')
+            self.assertTrue(result['issue_comment_failed'])
 
     def test_gate_rejects_different_baritone_overlay_settings(self):
         base, candidate = cohort(0, 5)
