@@ -52,10 +52,11 @@ class CandidateQueueTests(unittest.TestCase):
             self.assertTrue(bet_queue.begin_gate(db, 10, CANDIDATE, BASE, 'mac'))
         self.gate(host='linux')
         self.gate(bet_issue=11)
-        self.gate(measured_scope=[])
+        self.gate(measured_scope=[], reason='Benchmark evaluation in progress')
         with writer(self.database) as db:
             self.assertTrue(bet_queue.begin_gate(db, 10, CANDIDATE, BASE, 'mac'))
             self.assertEqual(bet_queue.inventory(db)[0]['state'], 'gating')
+            self.assertEqual(db.execute('SELECT count(*) FROM gate_generation').fetchone()[0], 2)
         self.gate(bet_issue=10)
         self.gate(bet_issue=10)
         with writer(self.database) as db:

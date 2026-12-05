@@ -117,6 +117,8 @@ def record_gate_result(qa_home, path, receipt):
 
 
 def record_gate_generation(db, path, receipt):
+    if receipt['reason'] == 'Benchmark evaluation in progress':
+        return
     digest = hashlib.sha256(json.dumps(receipt, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     db.execute('''INSERT INTO gate_generation
         (receipt_sha256, at, candidate, base, host, verdict, reason, receipt)
