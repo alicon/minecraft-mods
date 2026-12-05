@@ -203,7 +203,7 @@ class Backlog:
             'started_at': began, 'finished_at': now(), 'launcher_policy': 'rules',
             'snapshot_sha256': self.archives[trial.revision][1], 'bridge_sha256': self.bridge_digest,
             'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,
-            **({'live_view': False} if host == 'linux' else {}),
+            **({'live_view': False, 'platform': 'linux'} if host == 'linux' else {}),
             **({'scenario': trial.creative} if trial.creative else {}),
             'segments': {trial.name: summarize([result])}, 'headline': {'product_of_pass_rates': None},
         })

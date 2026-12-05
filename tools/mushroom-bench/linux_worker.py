@@ -81,7 +81,7 @@ def collect_linux_trial(worker, job_id, request, root, stop):
         state = worker.worker('inspect', job_id)
     fetch_report(worker, job_id, root)
     if state['state'] != 'scored':
-        return {**request, 'host': 'linux', 'outcome': 'fail-harness', 'returncode': None,
+        return {**request, 'host': 'linux', 'platform': 'linux', 'outcome': 'fail-harness', 'returncode': None,
                 'category': 'Linux benchmark produced no scored native receipt', 'report': str(root)}
     result = read_json(root / 'scored.json')
     if result != state['receipt'] or any(result.get(key) != value for key, value in request.items()):

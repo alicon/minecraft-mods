@@ -17,7 +17,7 @@ from access_origin import Access
 from audit import QA_HOME, ROOT, SOURCE, bug_counts, connect, decode, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
 from control import ControlError, enqueue, status as control_status
 from incident_queue import incident_queue
-from live_views import LiveCapture, RUN as LIVE_RUN, WINDOWS_RUN as WINDOWS_LIVE_RUN, list_views
+from live_views import LiveCapture, RUN as LIVE_RUN, WINDOWS_RUN as WINDOWS_LIVE_RUN, fleet_hosts, list_views
 import pokes
 from poke_delivery import run_delivery
 from threading import Event, Thread
@@ -174,7 +174,7 @@ class AuditHTTP(BaseHTTPRequestHandler):
             self.json({"error":"Route unavailable"},404)
             return
         if route == "api/live-views":
-            self.json({"views": [view.summary() for view in list_views(QA_HOME)]})
+            self.json({"views": [view.summary() for view in list_views(QA_HOME)], "hosts": fleet_hosts(QA_HOME)})
             return
         if route.startswith("api/live-views/"):
             run = route.removeprefix("api/live-views/").removesuffix("/frame")

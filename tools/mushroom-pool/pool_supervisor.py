@@ -2068,17 +2068,19 @@ def main():
         dispatch_paused = (BEAST_DIR / "paused").exists()
         ledger = load_ledger()
         mac = observe_host(inspect_and_reap_mac, cfg)
-        win = observe_host(inspect_and_reap_windows, cfg)
+        windows_on_demand = cfg.get('dads_beast_os') == 'linux'
+        win = ({'status': 'offline', 'reason': 'booted on demand', 'active_count': 0, 'bench_active_count': 0}
+               if windows_on_demand else observe_host(inspect_and_reap_windows, cfg))
         linux_bench_reserved = benchmark_slots(cfg, 'linux')
         linux = (observe_host(lambda settings: LinuxBenchmark(settings.get('linux_benchmark')).worker('capacity'), cfg)
-                 if linux_bench_reserved else None)
+                 if linux_bench_reserved or windows_on_demand else None)
         win_checkpoints = win.get("checkpoints") or []
         mac_checkpoints = mac.get("checkpoints") or []
         synced = []
         if not java_dragon_lane:
             harvest_mac_rewind_memory(ledger, mac.get("latest_revision") or "")
             harvest_windows_rewind_memory(ledger, win.get("completed_promotions") or [])
-            if "inspection_error" not in win and "inspection_error" not in mac:
+            if not windows_on_demand and "inspection_error" not in win and "inspection_error" not in mac:
                 with suppress(OSError, ValueError, subprocess.SubprocessError):
                     synced = sync_frontier_across_machines(win_checkpoints, mac_checkpoints)
 
@@ -2087,9 +2089,9 @@ def main():
         excluded_promotions = set() if java_dragon_lane else set(cfg.get("excluded_promotion_keys", []))
 
         # 1. Windows worker pool ramp & frontier ratcheting
-        win_target = int(cfg.get("windows_target_active", 7))
+        win_target = 0 if windows_on_demand else int(cfg.get("windows_target_active", 7))
         win_ratchet_target = 0 if java_dragon_lane else int(cfg.get("ratchet_slots", 5))
-        win_bench_reserved = benchmark_slots(cfg, "windows")
+        win_bench_reserved = 0 if windows_on_demand else benchmark_slots(cfg, "windows")
         win_max_starting = int(cfg.get("windows_max_starting", 2))
         win_max_per_tick = int(cfg.get("windows_max_launches_per_tick", 2))
         win_min_free = float(cfg.get("windows_min_free_gib", 6.5))
@@ -2113,6 +2115,8 @@ def main():
         gate_errors = {}
         if not dispatch_paused:
             for host, revision in (("mac", mac_rev), ("windows", win_rev)):
+                if host == 'windows' and windows_on_demand:
+                    continue
                 error = campaign_gate_error(host, revision, cfg)
                 if error:
                     gate_errors[host] = error
@@ -2143,13 +2147,14 @@ def main():
             else:
                 advance_windows_side_quest_rotation(side_plan, side_quests)
             reserve_windows_side_quest_vacancy(side_plan, ledger, win, main_live - main_target)
-        if managed and win_in_flight >= win_target:
+        if managed and not windows_on_demand and win_in_flight >= win_target:
             reservation = reserve_windows_feeding_slot(managed, ledger, win.get("yieldable_campaigns") or [])
             if reservation:
                 win["yield_for_feeding"] = reservation
 
         if (
             not dispatch_paused
+            and not windows_on_demand
             and "inspection_error" not in win
             and (win_rev or java_dragon_lane and (managed or side_plan or cfg.get("windows_native_feeding_once")))
             and win_available >= win_min_free
@@ -2357,7 +2362,7 @@ def main():
                     ledger["mac_trip_turn_served"] = False
 
         save_ledger(ledger)
-        if "inspection_error" not in win:
+        if not windows_on_demand and "inspection_error" not in win:
             refresh_windows_checkpoint()
 
         all_cps = [*win_checkpoints, *mac_checkpoints]
@@ -2394,7 +2399,8 @@ def main():
                 "search_steering": "frozen",
             }
         if linux is not None:
-            summary['linux'] = linux
+            summary['linux'] = {'platform': 'linux', 'label': "Dad's Beast · Linux Java",
+                                'status': 'unreachable' if 'inspection_error' in linux else 'online', **linux}
             summary['bench_slots']['linux'] = linux_bench_reserved
         if side_plan:
             mac_managed = mac_in_flight - mac.get("external_active_count", 0)

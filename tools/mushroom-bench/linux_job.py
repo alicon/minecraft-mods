@@ -128,7 +128,7 @@ def run_job(bench, job_id):
     record_native_proof(report, request['pass'], returncode)
     outcome, category = classify(report, request['pass'], returncode, timed_out)
     finished = now()
-    score = {**request, 'job': job_id, 'host': 'linux', 'started_at': started, 'finished_at': finished,
+    score = {**request, 'job': job_id, 'host': 'linux', 'platform': 'linux', 'started_at': started, 'finished_at': finished,
              'report': str(report.relative_to(job)), 'returncode': returncode, 'timed_out': timed_out,
              'outcome': outcome, 'category': category}
     write_json(job / 'scored.json', score)

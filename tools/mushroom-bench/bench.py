@@ -338,6 +338,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         'snapshot_sha256': digest,
         'bridge_sha256': sha256(jar),
         'hosts': ['mac', 'windows'] if args.host == 'mixed' else [args.host],
+        **({'platform': 'linux'} if args.host == 'linux' else {}),
         'suite_sha256': None if replay else hashlib.sha256(DEFINITIONS.read_bytes()).hexdigest(),
         'git_status_short': status.splitlines(),
     }

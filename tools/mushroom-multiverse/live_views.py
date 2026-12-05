@@ -134,6 +134,27 @@ def list_views(qa_home, temp_root=Path("/private/tmp")):
     return sorted(feeds.values(), key=lambda view: (view.stage == "assisted", view.activity), reverse=True)
 
 
+def fleet_hosts(qa_home):
+    """Expose the pool's observed lane state without any transport credentials."""
+    try:
+        pool = json.loads((qa_home / 'dads-beast/pool-state.json').read_text(encoding='utf-8'))
+        slots = pool.get('bench_slots', {})
+        hosts = []
+        linux = pool.get('linux')
+        if isinstance(linux, dict):
+            available = linux.get('available_bytes')
+            hosts.append({'platform': 'linux', 'label': "Dad's Beast · Linux Java",
+                          'status': linux.get('status', 'unknown'), 'slots': slots.get('linux', 0),
+                          'active': linux.get('bench_active_count'), 'starting': linux.get('starting_count'),
+                          'available_gib': round(available / 1024**3, 1) if isinstance(available, int) else None})
+        if pool.get('windows', {}).get('reason') == 'booted on demand':
+            hosts.append({'platform': 'windows', 'label': "Dad's Beast · Windows",
+                          'status': 'offline', 'reason': 'booted on demand', 'slots': 0})
+        return hosts
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
 def capture_native_frame(report, timeout):
     """Request a frame through the same inbox used by the in-game watcher."""
     label = "99-live-multiverse-" + uuid4().hex[:16]
