@@ -12,6 +12,8 @@ Brain map (Kahneman's Thinking, Fast and Slow, with parts named after the human 
                      repeating, hunger) that sets how alert the mind is and when to think slowly
   anterior cingulate the fast brain, System 1 (gpt-5-mini): notices something is off, comments, may grab the wheel
   prefrontal cortex  the slow brain, System 2 (gpt-5): plans when stressed AND settled, then drives with the plan
+  hippocampus        hippocampus.py: short-term spatial and visual memory (trail, felt bumps, older frames)
+  efference copy     wheel.efference: expected vs felt movement, so pushing against something unseen is noticed
 
 Two brains share the player, like a person's. The fast brain (gpt-5-mini, minimal reasoning) glances at the
 game and may grab the wheel. Cortisol, a cheap stress score from the action log (see cortisol.py), decides how
@@ -44,6 +46,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-multiverse'))
 import cortisol  # noqa: E402
+import hippocampus  # noqa: E402
 import live_views  # noqa: E402
 import wheel  # noqa: E402
 
@@ -142,8 +145,10 @@ def bumping(actions):
 
 DEEP_PROMPT = """You are the slow, deliberate part of a Minecraft player's mind. The fast autopilot has been getting
 nowhere, and you've been called in to think it through. Mushroom is the player's Yorkie companion. You get the
-current goal, why the player feels stuck, the last couple of minutes of actions (oldest first), recent frames, and
-any plans you made before that didn't work.
+current goal, why the player feels stuck, what it remembers of the last few minutes (where it went, water, air,
+health, and bumps it felt against things it couldn't see), the last couple of minutes of actions (oldest first),
+frames from a minute ago up to now, and any plans you made before that didn't work. Use the memory: how it got
+here usually explains what is wrong.
 
 Work out what's really going wrong and a different approach that gets the goal done. Prefer plans the player can do
 with the items it has. Don't repeat a plan that already failed. Walking is muscle memory: plan destinations, not steps.
@@ -163,12 +168,18 @@ def objective(report):
     return next((line.split('Objective |', 1)[1].strip() for line in reversed(lines) if 'Objective |' in line), '')
 
 
-def think_deep(model, key, frames, report, why):
+def think_deep(model, key, frames, report, why, memory='', older=()):
     """One slow, careful look at the whole situation. Returns the plan dict."""
     tried = wheel.tail(report / 'avatar-plan.jsonl', 3)
     context = {'goal': objective(report), 'why_stuck': why, 'plans_that_did_not_work': tried,
-               'recent_actions': recent_actions(report, 80)}
+               'what_you_remember': memory, 'recent_actions': recent_actions(report, 80)}
     content = [{'type': 'text', 'text': DEEP_PROMPT + '\n\n' + json.dumps(context)[:14000]}]
+    for seconds, (mime, pixels) in older:
+        content.append({'type': 'text', 'text': f'What you saw {seconds} s ago:'})
+        content.append({'type': 'image_url', 'image_url': {
+            'url': f'data:{mime};base64,' + base64.b64encode(pixels).decode(), 'detail': 'low'}})
+    if older:
+        content.append({'type': 'text', 'text': 'The last few seconds, ending now:'})
     for mime, pixels in frames:
         content.append({'type': 'image_url', 'image_url': {
             'url': f'data:{mime};base64,' + base64.b64encode(pixels).decode(), 'detail': 'low'}})
@@ -181,8 +192,10 @@ def think_deep(model, key, frames, report, why):
         return json.loads(json.load(response)['choices'][0]['message']['content'])
 
 
-def ask(model, key, frames, actions, recent_thoughts, stress=None):
+def ask(model, key, frames, actions, recent_thoughts, stress=None, memory=''):
     context = '\n\nRecent thoughts: ' + json.dumps(list(recent_thoughts))
+    if memory:
+        context += '\nWhat you remember (oldest first; "felt" means you bumped into something you could not see):\n' + memory
     if stress:
         context += ('\nStress: %.1f of 1 (%s). The higher it is, the readier you should be to take the wheel '
                     'and try something different.' % (stress[0], ', '.join(stress[1]) or 'calm'))
@@ -229,6 +242,7 @@ def main():
     spoke_kinds = frozenset()
     recent_thoughts = deque(maxlen=3)
     deep = {'thread': None, 'plan': None, 'at': -1e9}
+    memory = hippocampus.Hippocampus()
 
     def speak(line, kinds=frozenset()):
         nonlocal spoke_at, spoke_kinds
@@ -249,7 +263,9 @@ def main():
         if picture:
             frames.append(picture)
         actions = recent_actions(report)
-        stress, why, mode = cortisol.level(cortisol.tail_rows(report / 'actions.jsonl'), time.time())
+        rows = cortisol.tail_rows(report / 'actions.jsonl')
+        memory.remember(rows, picture, time.time())
+        stress, why, mode = cortisol.level(rows, time.time())
         wheel.write_json(report / 'cortisol.json', {'at': wheel.now(), 'level': stress, 'why': why, 'mode': mode})
 
         # Slow brain: only when he's been getting nowhere and is safe enough to stop and think.
@@ -258,10 +274,11 @@ def main():
             deep['at'] = time.monotonic()
             speak('Okay, stop. Let me actually think.', frozenset({'deep'}))
             snapshot = list(frames)
+            recalled, older = memory.recall(time.time()), memory.filmstrip(time.time())
 
-            def ponder(snapshot=snapshot, why=list(why)):
+            def ponder(snapshot=snapshot, why=list(why), recalled=recalled, older=older):
                 try:
-                    deep['plan'] = think_deep(args.deep_model, key, snapshot, report, why)
+                    deep['plan'] = think_deep(args.deep_model, key, snapshot, report, why, recalled, older)
                 except Exception as error:  # a failed think just means the fast brain carries on
                     print(f'deep think error: {error}', file=sys.stderr, flush=True)
                 deep['thread'] = None
@@ -282,7 +299,7 @@ def main():
                 print(f'    → prefrontal cortex takes the wheel: {intent}', flush=True)
                 try:
                     outcome = wheel.drive(report, key, args.deep_model, intent, frame, speak,
-                                          effort='low', plan=plan.get('plan'))
+                                          effort='low', plan=plan.get('plan'), memory=memory.recall(time.time()))
                 except (OSError, RuntimeError, ValueError) as error:
                     outcome = f'watcher drive stopped: {error}'
                 print(f'    ← handed back: {outcome}', flush=True)
@@ -295,7 +312,8 @@ def main():
             seen_bumps.update(new_bumps)
             last_look = time.monotonic()
             try:
-                verdict, seconds = ask(args.model, key, list(frames), actions, recent_thoughts, (stress, why))
+                verdict, seconds = ask(args.model, key, list(frames), actions, recent_thoughts, (stress, why),
+                                       memory.recall(time.time(), lines=10))
             except urllib.error.HTTPError as error:
                 if error.code in (401, 403):
                     sys.exit(f'OpenAI rejected the key ({error.code}); fix the mushroom-watcher keychain item')
@@ -320,7 +338,8 @@ def main():
                 intent = ' '.join(intent.split())[:300]
                 print(f'    → taking the wheel: {intent}', flush=True)
                 try:
-                    outcome = wheel.drive(report, key, args.model, intent, frame, speak)
+                    outcome = wheel.drive(report, key, args.model, intent, frame, speak,
+                                          memory=memory.recall(time.time(), lines=10))
                 except (OSError, RuntimeError, ValueError) as error:
                     outcome = f'watcher drive stopped: {error}'
                 print(f'    ← handed back: {outcome}', flush=True)

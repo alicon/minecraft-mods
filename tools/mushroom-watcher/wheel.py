@@ -7,6 +7,7 @@ calls hand_back. Each call is appended to actions.jsonl with "by": "watcher".
 """
 import base64
 import json
+import math
 import threading
 import time
 import urllib.request
@@ -29,7 +30,8 @@ craft, fight, eat, sleep, play with Mushroom, do something silly. Your brainstem
 the air bubbles anyway. You don't share the autopilot's fear of
 water: swim across, bridge it with blocks, or craft a boat (5 planks) and paddle. Observe when you need to. Coordinates are block
 positions. Think briefly, act, check the result, adapt. When you are done, or you'd rather let the autopilot carry
-on, call hand_back with a short reason. Narrate with say (short first-person lines) when something's worth saying. Keep moving: chain several actions per turn
+on, call hand_back with a short reason. A move result marked "felt" means you pushed against something you can't
+see: don't repeat it, go another way or break through. Narrate with say (short first-person lines) when something's worth saying. Keep moving: chain several actions per turn
 (batch is good for that) rather than one small step at a time.
 
 Walking is muscle memory, not something to think about. To travel anywhere, pick the destination and call go_to on it
@@ -152,6 +154,36 @@ FAST_WINDOW = 3
 STAND_AND_FIGHT = 8  # health at or above this, with the attacker in reach, fights back; below it, runs
 
 
+def where(observation):
+    """The player's position in a bridge observation, or None."""
+    if not isinstance(observation, dict):
+        return None
+    player = observation.get('player') if isinstance(observation.get('player'), dict) else {}
+    for spot in (observation.get('position'), player.get('position')):
+        if isinstance(spot, dict) and all(k in spot for k in 'xyz'):
+            return (spot['x'], spot['y'], spot['z'])
+        if isinstance(spot, (list, tuple)) and len(spot) == 3:
+            return tuple(spot)
+    return None
+
+
+def efference(args, before, after):
+    """Efference copy: compare the movement a command should have produced with what was felt.
+    Returns a short description of the mismatch (a bump against something unseen), or None."""
+    if not before or not after or not isinstance(args, dict) or (args.get('ticks') or 0) < 5:
+        return None
+    sideways = math.dist(before[::2], after[::2])
+    rise = after[1] - before[1]
+    pushing = any(args.get(k) for k in ('forward', 'back', 'left', 'right'))
+    if pushing and sideways < 0.3:
+        return 'pushed but did not move: something solid is in the way'
+    if args.get('jump') and not pushing and rise < 0.2:
+        return 'tried to go up but did not rise: something is above'
+    if args.get('jump') and pushing and sideways < 0.3 and rise < 0.2:
+        return 'swam or jumped but went nowhere: boxed in'
+    return None
+
+
 def amygdala(player, history, now_s):
     """Fight or flight. Returns a bridge call when health is falling fast, else None. No thinking involved."""
     health = player.get('health')
@@ -179,7 +211,7 @@ def brainstem(report, finished, actions):
         bridge = Bridge(report)
     except Exception:
         return
-    history = []
+    history, blocked = [], 0
     while not finished.wait(0.5):
         try:
             reply = bridge.call('tools/call', {'name': 'observe', 'arguments': {}}, timeout=5)
@@ -193,15 +225,37 @@ def brainstem(report, finished, actions):
                                  'ok': not result.get('isError')})
                 continue
             if player.get('inWater') and isinstance(player.get('air'), (int, float)) and player['air'] < AIR_LOW:
-                arguments = {'jump': True, 'forward': True, 'ticks': 10}  # holding jump swims up
-                result = bridge.call('tools/call', {'name': 'move', 'arguments': arguments}, timeout=5)
+                here = where(player)
+                if blocked < 2:  # the usual reflex: swim up
+                    arguments = {'jump': True, 'forward': True, 'ticks': 10}
+                    note = f"air {player['air']} in water"
+                elif blocked < 6:  # felt a ceiling: try swimming out another way, a quarter turn at a time
+                    heading = (player.get('yaw') or 0) + 90 * (blocked - 1)
+                    arguments = {'jump': True, 'forward': True, 'ticks': 15, 'yaw': heading}
+                    note = f"air {player['air']}, blocked above: trying another direction"
+                else:  # boxed in everywhere: dig up through whatever is overhead
+                    x, y, z = (math.floor(v) for v in here)
+                    for height in (2, 3):
+                        bridge.call('tools/call', {'name': 'break_block', 'arguments': {'pos': [x, y + height, z]}}, timeout=8)
+                    arguments = {'jump': True, 'ticks': 10}
+                    note = f"air {player['air']}, boxed in: dug up through the ceiling"
+                    blocked = 0
+                result = bridge.call('tools/call', {'name': 'move', 'arguments': arguments}, timeout=8)
+                there = where(result.get('structuredContent') or {})
+                felt = efference(arguments, here, there)
+                if not felt and here and there and there[1] - here[1] < 0.2:
+                    felt = 'swam but did not rise: something is overhead'  # air is up, so not rising is what matters
+                blocked = blocked + 1 if felt else 0
                 append(actions, {'at': now(), 'action': 'move', 'args': arguments, 'by': 'brainstem',
-                                 'reason': f"air {player['air']} in water", 'ok': not result.get('isError')})
+                                 'reason': note + (f'; felt: {felt}' if felt else ''), 'felt': felt,
+                                 'ok': not result.get('isError')})
+            else:
+                blocked = 0
         except Exception:
             continue
 
 
-def drive(report, key, model, intent, frame, say, effort='minimal', plan=None):
+def drive(report, key, model, intent, frame, say, effort='minimal', plan=None, memory=''):
     """Take the wheel and drive until hand_back. frame() returns a MIME type and image bytes, or None."""
     if not (report / BRIDGE).exists():
         return 'this run predates the wheel'
@@ -230,10 +284,13 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None):
     try:
         bridge = Bridge(report)
         tools = function_tools(bridge.call('tools/list', {}).get('tools', []))
+        last_seen = where((bridge.call('tools/call', {'name': 'observe', 'arguments': {}}) or {}).get('structuredContent'))
         first = frame()
         system = DRIVE_PROMPT.format(intent=intent)
         if plan:
             system += '\n\nYou thought this through first. Your plan:\n' + '\n'.join(f'- {step}' for step in plan)
+        if memory:
+            system += '\n\nWhat you remember of the last few minutes (oldest first):\n' + memory
         messages = [{'role': 'system', 'content': system},
                     {'role': 'user', 'content': [{'type': 'text', 'text': 'Here is the screen now.'}]
                      + ([image_part(first)] if first else [])}]
@@ -283,8 +340,12 @@ def drive(report, key, model, intent, frame, say, effort='minimal', plan=None):
                         ok = not reply.get('isError')
                     except Exception as error:  # the model sees the failure and adapts
                         result, ok = {'error': str(error)[:300]}, False
+                    felt = efference(args, last_seen, where(result)) if name == 'move' else None
+                    last_seen = where(result) or last_seen
+                    if felt and isinstance(result, dict):
+                        result = {**result, 'felt': felt}
                     append(actions, {'at': now(), 'action': name, 'args': args, 'observation': result, 'ok': ok,
-                                     'by': 'watcher'})
+                                     'by': 'watcher', **({'felt': felt} if felt else {})})
                 messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': json.dumps(result)[:6000]})
                 if done:
                     break
