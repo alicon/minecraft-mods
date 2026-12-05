@@ -72,7 +72,24 @@ export function selectNarration(watched, fallback, now) {
   return fallback;
 }
 
-export function project(log, actions, reviews, previous = {}, run = {}, dojo = null, narration = null, now = Date.now()) {
+function describeCompanion(sample, cave) {
+  const elsewhere = sample.sameDimension === false;
+  const waiting = cave && !elsewhere && sample.sitting === true;
+  const blocks = !waiting && !elsewhere && Number.isFinite(sample.distance) ? Math.round(sample.distance) : null;
+  const distance = elsewhere ? ', in another dimension' : waiting ? ', waiting at entrance'
+    : blocks === null ? '' : `, ${blocks} ${blocks === 1 ? 'block' : 'blocks'} away`;
+  const recentlyHurt = sample.recentlyHurt === true;
+  return {
+    dog: `${Number(sample.health.toFixed(1))} HP${distance}${recentlyHurt ? ', recently hurt' : ''}`,
+    mushroom: { health: sample.health, distance: blocks, recentlyHurt,
+      ...(waiting ? { sitting: true } : {}), ...(elsewhere ? { sameDimension: false } : {}) },
+  };
+}
+
+const companionStates = { pending: 'adoption pending', unavailable: 'location unavailable', dead: 'died' };
+
+export function project(log, actions, reviews, previous = {}, run = {}, dojo = null, narration = null,
+  now = Date.now(), nativeCompanion = null) {
   const { privateSeed, ...identity } = run;
   const clean = value => {
     if (privateSeed && /^[+-]?\d+$/.test(privateSeed)) {
@@ -131,12 +148,13 @@ export function project(log, actions, reviews, previous = {}, run = {}, dojo = n
     if (!Array.isArray(sightings)) continue;
     const nearby = sightings.find(entity => entity?.type === dogType && (!companion || entity.uuid === companion));
     if (!nearby || !Number.isFinite(nearby.health)) continue;
-    const waiting = cave && nearby.sitting === true;
-    const blocks = !waiting && Number.isFinite(nearby.distance) ? Math.round(nearby.distance) : null;
-    const distance = waiting ? ', waiting at entrance' : blocks === null ? '' : `, ${blocks} ${blocks === 1 ? 'block' : 'blocks'} away`;
-    dog = `${Number(nearby.health.toFixed(1))} HP${distance}${nearby.recentlyHurt ? ', recently hurt' : ''}`;
-    mushroom = { health: nearby.health, distance: blocks, recentlyHurt: nearby.recentlyHurt === true,
-      ...(waiting ? { sitting: true } : {}) };
+    ({ dog, mushroom } = describeCompanion(nearby, cave));
+  }
+  if (nativeCompanion?.status === 'present' && Number.isFinite(nativeCompanion.health)) {
+    ({ dog, mushroom } = describeCompanion(nativeCompanion, cave));
+  } else if (Object.hasOwn(companionStates, nativeCompanion?.status)) {
+    dog = companionStates[nativeCompanion.status];
+    mushroom = { status: nativeCompanion.status };
   }
   for (const row of records(reviews)) {
     if (typeof row.goal !== 'string') continue;
@@ -218,9 +236,10 @@ async function publish(report, deadline = Infinity) {
       const status = (await readFile(join(report, 'status'), 'utf8')).trim();
       if (status && !running.has(status) && !starting.has(status)) break;
       const now = Date.now();
-      const [spoken, watched] = await Promise.all([
+      const [spoken, watched, companion] = await Promise.all([
         tail(join(report, 'narration.jsonl'), 2048),
         tail(join(report, 'watcher-narration.jsonl'), 2048),
+        readFile(join(report, 'companion-view.json'), 'utf8').then(JSON.parse).catch(() => null),
       ]);
       if (now - logsAt >= 6000) {
         streams = await Promise.all([
@@ -233,7 +252,7 @@ async function publish(report, deadline = Infinity) {
       const dojo = stage === 'dojo'
         ? await readFile(join(report, 'dojo-watch.json'), 'utf8').then(JSON.parse).catch(() => null) : null;
       const voice = selectNarration(records(watched).at(-1), records(spoken).at(-1), now);
-      current = project(...streams, current, run, dojo, voice, now);
+      current = project(...streams, current, run, dojo, voice, now, companion);
       const thought = JSON.stringify(current.context);
       if (thought !== lastContext) {
         await writeFile(pendingContext, thought, { mode: 0o600 });

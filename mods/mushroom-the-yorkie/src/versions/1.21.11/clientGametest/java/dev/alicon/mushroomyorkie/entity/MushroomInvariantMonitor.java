@@ -142,6 +142,7 @@ final class MushroomInvariantMonitor {
 		nextSample = tick + SAMPLE_TICKS;
 		var owner = owner(server);
 		if (owner == null || !owner.isAlive()) {
+			evidence.companionView("unavailable", null, null);
 			playerVitals.clear();
 			evidence.finishSample();
 			return;
@@ -155,6 +156,7 @@ final class MushroomInvariantMonitor {
 				if (dogs.size() == 1) originalId = dogs.getFirst().getUUID();
 			}
 			if (originalId == null) {
+				evidence.companionView("pending", owner, null);
 				evidence.finishSample();
 				return;
 			}
@@ -170,6 +172,11 @@ final class MushroomInvariantMonitor {
 		if (matches > 1 || dog != null && (!ownerId.equals(dog.companionOwnerId()) || !dog.isOwnedBy(owner))) {
 			report(server, "M2-identity", "Original UUID is duplicated or has the wrong owner", dog, owner,
 					Map.of("matches", matches, "expected_matches", 1, "expected_owner", ownerId.toString()));
+		}
+		if (dog != null && matches == 1 && dog.isOwnedBy(owner)) {
+			evidence.companionView("present", owner, dog);
+		} else {
+			evidence.companionView(deathRecorded ? "dead" : "unavailable", owner, null);
 		}
 		if (dog == null) {
 			if (absentSince < 0) absentSince = tick;

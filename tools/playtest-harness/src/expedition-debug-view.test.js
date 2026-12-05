@@ -159,3 +159,19 @@ test('a watcher thought replaces the fallback briefly and clears when its readin
   const next = { ...fallback, at: new Date(started + 30_000).toISOString() };
   assert.equal(selectNarration(watched, next, started + 31_000), next);
 });
+
+test('native companion vitals update independently of task-specific entity scans', async () => {
+  const { project } = await import('./expedition-debug-view.mjs');
+  const run = { stage: 'S1-stone' };
+  const sheepScan = JSON.stringify({ observation: { entities: [{ type: 'minecraft:sheep', health: 8 }] } });
+  const snapshot = { status: 'present', health: 18, distance: 2, sameDimension: true };
+  const view = project([], [sheepScan], [], {}, run, null, null, 0, snapshot);
+  assert.ok(view.lines.some(line => line.includes('Mushroom 18 HP, 2 blocks away')));
+  assert.equal(view.context.mushroom.health, 18);
+  const elsewhere = project([], [], [], view, run, null, null, 0, { ...snapshot, sameDimension: false });
+  assert.ok(elsewhere.lines.some(line => line.includes('Mushroom 18 HP, in another dimension')));
+  assert.equal(elsewhere.context.mushroom.distance, null);
+  const pending = project([], [], [], view, run, null, null, 0, { status: 'pending' });
+  assert.ok(pending.lines.some(line => line.includes('Mushroom adoption pending')));
+  assert.deepEqual(pending.context.mushroom, { status: 'pending' });
+});
