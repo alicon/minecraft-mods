@@ -673,7 +673,7 @@ class GateTests(unittest.TestCase):
             starts = [(trial['fixture'], trial['seed'], None) for trial in runs]
             with patch('bench.cases', return_value=starts):
                 result, receipts = cached_gate_results(
-                    root, revision, Namespace(host='mac', tick_rate=20), definitions, ['S4-blaze'])
+                    root, revision, Namespace(host='mac', tick_rate=20, chat_debug=True), definitions, ['S4-blaze'])
             self.assertEqual(receipts, ['cached'])
             scored = result['segments']['S4-blaze']
             self.assertEqual(scored['pass_rate'], 0.9)
@@ -683,7 +683,7 @@ class GateTests(unittest.TestCase):
         revision, name = 'a' * 40, 'S1-stone'
         definitions = {name: {'start': {'origin': 'natural'}, 'stage': 'stone',
                               'pass': {'status': 'finished', 'log_markers': ['Native win']}}}
-        args = Namespace(host='windows', tick_rate=20)
+        args = Namespace(host='windows', tick_rate=20, chat_debug=True)
         with tempfile.TemporaryDirectory() as tmp, patch('bench.cases', return_value=[('seed-1', 1, None)]):
             root = Path(tmp)
             bridge = root / 'mac-runtime/mc-agent-mcp-proof.jar'

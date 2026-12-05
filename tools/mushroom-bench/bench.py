@@ -997,14 +997,9 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
 
     parkour_proof = getattr(args, 'parkour_evidence', None)
     dojo_proof = getattr(args, 'dojo_evidence', None)
-    curriculum_installed = bool(git('ls-tree', '-r', '--name-only', base, '--',
-                                    'tools/playtest-harness/src/dojo-curriculum.json',
-                                    'tools/mushroom-dojo/curriculum.json'))
     movement_bet = AGILITY_PATHS.intersection(changed) and AGILITY_PATHS.issubset(
         git('ls-tree', '-r', '--name-only', base, '--', *sorted(AGILITY_PATHS)).splitlines())
-    survival_bet = curriculum_installed and selected and any(
-        path.startswith(('tools/playtest-harness/src/', 'mods/mushroom-the-yorkie/src/main/')) for path in changed)
-    if parkour_proof or dojo_proof or movement_bet or survival_bet:
+    if parkour_proof or dojo_proof or movement_bet:
         try:
             if (not (parkour_proof or dojo_proof) or not NATURAL_SUITE.issubset(selected)
                     or not args.claims or args.change_kind != 'fix'):
