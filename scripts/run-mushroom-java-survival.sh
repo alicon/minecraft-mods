@@ -142,6 +142,8 @@ if [ -n "${MUSHROOM_EXPEDITION_BARITONE_JAR:-}${MUSHROOM_EXPEDITION_BARITONE_POR
   fi
   set -- "$@" "-Pyorkie_expedition_baritone_jar=$MUSHROOM_EXPEDITION_BARITONE_JAR" \
     "-Pyorkie_expedition_baritone_bridge_port=$MUSHROOM_EXPEDITION_BARITONE_PORT"
+  expedition_baritone_digest=$(shasum -a 256 "$MUSHROOM_EXPEDITION_BARITONE_JAR")
+  printf 'Baritone 1.17.0 SHA-256 %s\n' "${expedition_baritone_digest%% *}" >> "$expedition_report/source-build.txt"
 fi
 export MUSHROOM_EXPEDITION_STATUS="$expedition_report/status"
 export MUSHROOM_EXPEDITION_SEED="${MUSHROOM_EXPEDITION_SEED:-1}"
@@ -163,6 +165,9 @@ fi
 
 expedition_chat_debug="${MUSHROOM_EXPEDITION_CHAT_DEBUG:-1}"
 printf 'chat_debug=%s\n' "$expedition_chat_debug" >> "$expedition_report/campaign-launch"
+if [ "${MUSHROOM_EXPEDITION_WALK_DRIVER:-}" = baritone ]; then
+  printf 'walk_driver=baritone\n' >> "$expedition_report/campaign-launch"
+fi
 
 expedition_owner="launcher-$$"
 expedition_owner_file="$expedition_report/controller-owner"

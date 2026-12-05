@@ -126,6 +126,16 @@ def run_job(bench, job_id):
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         env['MUSHROOM_EXPEDITION_BRIDGE_PORT'] = str(probe.getsockname()[1])
+        if baritone := manifest.get('baritone'):
+            if sha256(Path(baritone)) != manifest.get('baritone_sha256'):
+                raise ValueError('Linux Baritone artifact differs from the pinned runtime')
+            with socket.socket() as path_probe:
+                path_probe.bind(('127.0.0.1', 0))
+                path_port = str(path_probe.getsockname()[1])
+            env.update(MUSHROOM_EXPEDITION_BARITONE_JAR=baritone,
+                       MUSHROOM_EXPEDITION_BARITONE_PORT=path_port,
+                       MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG='1',
+                       MUSHROOM_EXPEDITION_WALK_DRIVER='baritone')
     command = ['/bin/sh', 'scripts/run-mushroom-java-survival.sh', manifest['bridge']]
     if display == 'xvfb':
         command = ['/usr/bin/xvfb-run', '-a', '-s', '-screen 0 1280x720x24 -nolisten tcp', *command]
@@ -265,8 +275,11 @@ def runtime_receipt(bench, revision):
     if not manifest.is_file():
         return {}
     data = read_json(manifest)
-    return {'revision': data['revision'], 'runtime_sha256': sha256(manifest),
-            'archive_sha256': data['archive_sha256'], 'bridge_sha256': data['bridge_sha256']}
+    receipt = {'revision': data['revision'], 'runtime_sha256': sha256(manifest),
+               'archive_sha256': data['archive_sha256'], 'bridge_sha256': data['bridge_sha256']}
+    if digest := data.get('baritone_sha256'):
+        receipt.update(baritone_sha256=digest, walk_driver='baritone')
+    return receipt
 
 
 def install_fixture(bench, key, stream):

@@ -13,7 +13,7 @@ from fixtures import read_json, write_json
 from java_information import hud_debug_value
 from linux_job import fixture_key
 from results import native_scenario_score, read_log, record_creative_kit, violation_counts, wall_timeout_seconds
-from worker import LinuxBenchmark
+from worker import LinuxBenchmark, clean_source_build
 
 
 def publish_owner_view(worker, job_id, root, view, last_request):
@@ -81,6 +81,8 @@ def launch_linux_trial(pool, archive_digest, bridge_digest, revision, root, segm
         'fixture_sha256': manifest.get('sha256_of_tar'), 'restore_sha256': manifest.get('restore_sha256'),
     }
     public = request['environment'].get('MUSHROOM_EXPEDITION_PRIVATE_RUN') != '1'
+    if runtime.get('baritone_sha256'):
+        request.update(baritone_sha256=runtime['baritone_sha256'], walk_driver='baritone')
     if watch and public:
         request['owner_live_view'] = True
     if public and (request['environment'].get('MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW') == '1'
@@ -140,7 +142,7 @@ def collect_linux_trial(worker, job_id, request, root, stop, live_root):
     if not local.is_relative_to(root.resolve()) or not local.is_dir():
         raise ValueError('Linux benchmark receipt names an invalid native report')
     if (result['outcome'] != 'fail-harness'
-            and read_log(local, 'source-build.txt').strip() != f"Revision {request['revision']}"):
+            and not clean_source_build(local, request['revision'], request.get('baritone_sha256'))):
         raise ValueError('Linux benchmark receipt is missing exact native source evidence')
     collected = {**result, **native_scenario_score(local, request['stage']), 'report': str(local),
                  'mushroom_violations': violation_counts(local), 'player_violations': violation_counts(local, subject='player')}
