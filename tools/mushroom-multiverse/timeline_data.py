@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 import json
 import time
 
+from live_views import fleet_hosts
+
 from audit import QA_HOME, SAMPLE_TTL, STALL_TIMEOUT, bug_counts, decode, identity, saved_campaigns, stall_recovery, stall_since
 from quests import MILESTONES
 
@@ -42,19 +44,17 @@ def supervisor_lanes(current):
                      for label, lane in snapshot.get('lanes', {}).items() if isinstance(lane, dict)}
     except (OSError, ValueError, AttributeError):
         pass
-    try:
-        pool = json.loads((QA_HOME / 'dads-beast/pool-state.json').read_text())
-        if 0 <= current - epoch(pool.get('at_utc')) <= SAMPLE_TTL:
-            linux = pool.get('linux') or {}
-            if linux.get('status') == 'online':
-                lanes['Linux · Java'] = {'state': 'running', 'reason': 'Linux Java benchmark lane',
-                                         'target': (pool.get('bench_slots') or {}).get('linux'),
-                                         'active': linux.get('bench_active_count'),
-                                         'starting': linux.get('starting_count')}
-            if (pool.get('windows') or {}).get('reason') == 'booted on demand':
-                lanes['Windows · Java'] = {'state': 'offline', 'reason': 'Windows boots on demand'}
-    except (OSError, ValueError, AttributeError):
-        pass
+    for host in fleet_hosts(QA_HOME, current):
+        if host['platform'] == 'linux':
+            status = host['status']
+            lanes['Linux · Java'] = {
+                'state': 'running' if status == 'online' else status, 'label': host['label'],
+                'reason': 'Linux Java benchmark lane' if status == 'online' else 'Awaiting fresh Linux pool telemetry',
+                'target': host['slots'], 'active': host['active'], 'starting': host['starting'],
+                'available_gib': host['available_gib'],
+            }
+        elif host['platform'] == 'windows':
+            lanes['Windows · Java'] = {'state': 'offline', 'reason': 'Windows boots on demand'}
     try:
         switch = json.loads((QA_HOME / 'switch-supervisor/status.json').read_text())
         if 0 <= current - epoch(switch.get('observed_at')) <= SAMPLE_TTL and switch.get('status') in {

@@ -14,6 +14,7 @@ NATIVE_PROOF = {
     'defense': 'Expedition companion defense passed:',
     'field-sleep': 'Expedition native field sleep passed:',
     'camp-return': 'Expedition native camp return and reserve passed:',
+    'stone': 'Expedition Survival stone passed:',
 }
 
 
@@ -28,6 +29,10 @@ class CreativeRotation:
             raise ValueError('The creative scout needs a signed 64-bit seed')
         catalog = read_json(SCENARIO_CATALOG)
         self.version = catalog['version']
+        self.variants = {row['id']: row['lanes'][PLATFORM]['variants'][0]
+                         for row in catalog['cases'] if 'creative' in row and PLATFORM in row['lanes']}
+        self.natural_groups = {row['id']: row['creative']['world_group']
+                               for row in catalog['cases'] if row.get('creative', {}).get('world_group')}
         self.adapters = {
             row['id']: row['lanes'][PLATFORM]['adapter']
             for row in catalog['cases'] if 'creative' in row and PLATFORM in row['lanes']
@@ -42,18 +47,26 @@ class CreativeRotation:
         adapter = self.adapters.get(scenario)
         if (selected.get('platform') != PLATFORM or selected.get('catalog_version') != self.version
                 or type(cycle) is not int or cycle <= previous or adapter is None
-                or adapter != selected.get('adapter') or adapter.removeprefix('java:') not in NATIVE_PROOF):
+                or adapter != selected.get('adapter') or self.stage(scenario) not in NATIVE_PROOF):
             return None
         return scenario, cycle
 
     def stage(self, scenario):
         return self.adapters[scenario].removeprefix('java:')
 
-    def definition(self, stage):
+    def preset(self, scenario):
+        return self.variants.get(scenario) if self.stage(scenario) == 'stone' and scenario not in self.natural_groups else None
+
+    def definition(self, stage, scenario=None):
         proof = NATIVE_PROOF[stage]
+        preset = self.preset(scenario) if scenario else None
+        environment = {'MUSHROOM_EXPEDITION_LIVE_VIEW': '1'}
+        origin = 'natural' if scenario in self.natural_groups else 'assisted'
+        if preset:
+            environment['MUSHROOM_EXPEDITION_CREATIVE_START'] = preset
         return {
-            'stage': stage, 'start': {'origin': 'assisted'}, 'max_ticks': 12000,
-            'environment': {'MUSHROOM_EXPEDITION_LIVE_VIEW': '0'},
+            'id': scenario or stage, 'stage': stage, 'start': {'origin': origin}, 'max_ticks': 38000 if stage == 'stone' else 12000,
+            'environment': environment,
             'pass': {'status': 'finished', 'native_markers': [proof],
                      'log_markers': ['Benchmark native | ' + proof]},
         }

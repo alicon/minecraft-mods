@@ -14,7 +14,9 @@ import sqlite3
 import sys
 import time
 
+import bet_queue
 import fix_attempts
+import thermostat
 from fixtures import now, read_json, sha256
 from history import Run, historical_reports, mac_report
 from information_value import SCHEMA as INFORMATION_SCHEMA
@@ -65,7 +67,7 @@ CREATE TABLE IF NOT EXISTS wtf (
     observed_at TEXT NOT NULL, prompt_sha256 TEXT NOT NULL, frame_sha256 TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS wtf_kind_revision ON wtf(kind, revision);
-""" + fix_attempts.SCHEMA + INFORMATION_SCHEMA
+""" + bet_queue.SCHEMA + thermostat.SCHEMA + fix_attempts.SCHEMA + INFORMATION_SCHEMA
 
 CATEGORY_KIND = {'fail-bot': 'bot', 'fail-mushroom': 'mushroom', 'fail-harness': 'harness'}
 HYPOTHESIS_STATES = ('open', 'confirmed', 'refuted', 'shelved')
@@ -116,12 +118,15 @@ def record_gate_result(qa_home, path, receipt):
 
 
 def record_gate_generation(db, path, receipt):
+    if receipt['reason'] == 'Benchmark evaluation in progress':
+        return
     digest = hashlib.sha256(json.dumps(receipt, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     db.execute('''INSERT INTO gate_generation
         (receipt_sha256, at, candidate, base, host, verdict, reason, receipt)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(receipt_sha256) DO NOTHING''',
-               (digest, receipt['at'], receipt['candidate'], receipt['base'], receipt['host'],
+               (digest, receipt.get('completed_at', receipt['at']), receipt['candidate'], receipt['base'], receipt['host'],
                 receipt['verdict'], receipt['reason'], str(path)))
+    bet_queue.apply_gate(db, digest, receipt)
 
 
 def record_gate_permission(qa_home, path, receipt):
@@ -359,7 +364,9 @@ def record_structural_bet(database, bet, issue, link):
         if current:
             if current[1] != bet['hypothesis']:
                 raise ValueError(f'Issue #{issue} already tracks another structural hypothesis')
+            bet_queue.register(db, bet, issue)
             return current[0]
+        bet_queue.register(db, bet, issue)
         claim = bet['hypothesis']
         known = db.execute('SELECT id, status FROM hypothesis WHERE claim = ? ORDER BY id LIMIT 1', (claim,)).fetchone()
         experiment = f'{bet["experiment"]}\nExpected change: {bet["expected_change"]}'
@@ -464,6 +471,7 @@ def main():
     query = commands.add_parser('categories', help='print failure counts in Markdown')
     query.add_argument('--source', choices=('historical', *BENCHMARK_SOURCES, 'all'), default='historical')
     query.add_argument('--limit', type=int, default=15)
+    commands.add_parser('bets', help='print the durable candidate queue and exact gate decisions')
     brief_cmd = commands.add_parser('brief', help='summarize the latest benchmark and active knowledge')
     brief_cmd.add_argument('--full', action='store_true', help='include full hypothesis and decision histories')
     freeze = commands.add_parser('freeze-replay', help='freeze the first usable recorded archive for a category')
@@ -520,6 +528,9 @@ def main():
             print(json.dumps(record_creative(database, args.scenario, args.reports), indent=2))
         elif args.command == 'creative-findings':
             print(json.dumps(creative_findings(database), indent=2))
+        elif args.command == 'bets':
+            with writer(database) as db:
+                print(json.dumps(bet_queue.inventory(db), indent=2))
         elif args.command == 'brief':
             print(brief(database, full=args.full))
         elif args.command in ('freeze-replay', 'replay'):

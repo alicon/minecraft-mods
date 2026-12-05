@@ -8,6 +8,7 @@ from math import prod
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 from urllib.error import URLError
 from uuid import UUID
@@ -30,19 +31,21 @@ def tally(row):
     return None if row.get('invalid') or trials < 1 else [wins, trials]
 
 
-def measured_pin(qa_home, pin, names, at):
+def measured_pin(qa_home, pin, names, at, host='mac'):
     gates = qa_home / 'bench/gates'
     results = qa_home / 'bench/results'
     newest = None
     for path in gates.glob('*.json'):
         if not REVISION.fullmatch(path.stem):
             continue
-        row = benchmark_host_receipts(path, path.stem).get('mac', {})
+        row = benchmark_host_receipts(path, path.stem).get(host, {})
         stamp = row.get('at')
         side = next((arm for arm in ('candidate', 'base') if row.get(arm) == pin), None)
         if (not side or row.get('verdict') != 'PASS' or row.get('tick_rate') != 20 or not stamp
                 or utc(stamp) > at or row.get('invalid_segments') or set(row.get('segments', {})) != set(names)):
             continue
+        if row.get('world_pool'):
+            continue  # Rotating comparisons have their own scoreboard.
         attempts = row.get('attempts', {}).get(pin) or []
         scores, source = {}, []
         for attempt in attempts:
@@ -63,31 +66,33 @@ def measured_pin(qa_home, pin, names, at):
             adapter = row.get('fixture_adapter') or {}
             baritone = row.get('baritone_sha256') or {}
             newest = {'segments': {name: scores[name] for name in names}, 'measurement_at': stamp,
-                      'cohort': ['mac', row['tick_rate'], row.get('suite_sha256'), row.get('bridge_sha256'),
+                      'cohort': [host, row['tick_rate'], row.get('suite_sha256'), row.get('bridge_sha256'),
                                  baritone.get(side), adapter.get('diff_sha256')],
                       'result': reference(qa_home, path), 'attempts': source}
     return newest
 
 
-def frozen_score(qa_home, pin, at):
+def frozen_score(qa_home, pin, at, host='mac'):
     root = qa_home / 'bench' / 'results'
     names = [segment['id'] for segment in read_json(SEGMENTS)]
-    measured = measured_pin(qa_home, pin, names, at)
-    if measured:
-        return measured
+    measured = measured_pin(qa_home, pin, names, at, host)
+    key = f'linux-{pin}' if host == 'linux' else pin
+    baseline = root / f'baseline-{key}.json'
     newest = None
-    for path in [root / f'baseline-{pin}.json', root / f'{pin}.json', *(root / pin).glob('*.json')]:
+    for path in [baseline, root / f'{key}.json', *(root / key).glob('*.json')]:
         if not path.is_file():
             continue
         result = read_json(path)
         stamp = result.get('finished_at')
         segments = result.get('segments', {})
+        linux = result.get('platform') == 'linux' or 'linux' in (result.get('hosts') or ())
         if (result.get('revision') != pin or result.get('scope') or not stamp or utc(stamp) > at
-                or result.get('platform') == 'linux' or 'linux' in (result.get('hosts') or ())
-                or set(segments) != set(names) or result.get('tick_rate') != 20):
+                or linux != (host == 'linux') or set(segments) != set(names) or result.get('tick_rate') != 20):
             continue
         scores = {name: tally(segments[name]) for name in names}
         available = sum(score is not None for score in scores.values())
+        if measured and (path != baseline or available != len(names) or utc(stamp) <= utc(measured['measurement_at'])):
+            continue
         # A recorded ten-trial baseline outranks a short full-suite retry.
         complete_size = all(segments[name]['k'] >= 10 for name in names if scores[name] is not None)
         if not complete_size:
@@ -100,6 +105,8 @@ def frozen_score(qa_home, pin, at):
                             'result': reference(qa_home, path)}
     if newest is not None:
         return newest[1]
+    if measured:
+        return measured
     return {'segments': dict.fromkeys(names), 'measurement_at': None, 'cohort': None, 'result': None}
 
 
@@ -129,9 +136,26 @@ def knowledge_facts(database, pin, since, until):
                     FROM qa_sample WHERE settled_at_start=1 AND started BETWEEN ? AND ?''',
                                            (since.timestamp(), until.timestamp())).fetchone()
             scheduling = {'settled_runs': spent, 'declared_exceptions': exceptions, 'waste': spent - exceptions}
+        improvement = None
+        if 'improvement_cycle' in tables:
+            cycle = db.execute('SELECT snapshot FROM improvement_cycle ORDER BY hour DESC LIMIT 1').fetchone()
+            if cycle:
+                import json
+                from bet_queue import PENDING
+
+                improvement = json.loads(cycle[0])
+                count = db.execute("""SELECT count(*) FROM candidate_bet WHERE state='promoted'
+                    AND julianday(updated_at) BETWEEN julianday(?) AND julianday(?)""", window).fetchone()[0]
+                improvement['weekly_promotions'] = count
+                labels = ','.join('?' for _ in PENDING)
+                improvement['bets'] = [dict(row) for row in db.execute(
+                    f'SELECT issue, mechanism, lens, state FROM candidate_bet WHERE state IN ({labels}) ORDER BY issue',
+                    PENDING)]
     facts = {'failures': failures, 'bets': bets, 'highlights': highlights}
     if scheduling is not None:
         facts['scheduling'] = scheduling
+    if improvement:
+        facts['improvement'] = improvement
     return facts
 
 
@@ -211,6 +235,18 @@ def render(qa_home, facts):
              '**What shipped** ' + ((f'`{facts["promotion"]["revision"][:12]}` · ' + preview(facts['promotion']['effect']))
                                       if facts['promotion']
                                       else 'No gated Mac promotion recorded this week.'), '', '**What’s stuck**']
+    if linux := facts.get('linux_score'):
+        score = linux['score']
+        displayed, before = score_lines(score, facts.get('previous_linux_score'))
+        trend = ' · previous comparable' if before else ''
+        lines[4:4] = [f'**Linux scoreboard** {linux["pin"][:12]}{trend} · ' + ' · '.join(displayed)]
+    if improvement := facts.get('improvement'):
+        lines[2:2] = [f'**Gated promotions this week** {improvement["weekly_promotions"]}',
+                      f'**Target temperature / measured exploration** {improvement["temperature"]:.0%} / '
+                      f'{improvement["entropy"]:.0%}']
+        if 'world_biomes_per_hour' in improvement:
+            lines.insert(4, f'**World variety, last hour** {improvement["world_biomes_per_hour"]} biomes · '
+                         f'{improvement["world_scenarios_per_hour"]} scenarios')
     lines.extend(f'- {preview(row["kind"], 95)} · {row["count"]} · '
                  f'{"patching" if row["patching"] else "triage"}' for row in facts['failures'])
     if not facts['failures']:
@@ -221,14 +257,20 @@ def render(qa_home, facts):
         lines.append(f'Runs spent on settled scenarios {scheduling["settled_runs"]} · '
                      f'{scheduling["declared_exceptions"]} declared · {scheduling["waste"]} unplanned')
     lines += ['', '**Structural bets**']
-    for row in facts['bets'][:5]:
+    if improvement:
+        for row in improvement['bets']:
+            lines.append(f'- [#{row["issue"]}](https://github.com/alicon/minecraft-mods/issues/{row["issue"]}) '
+                         f'· {row["lens"]} · {row["state"]} · {preview(row["mechanism"], 90)}')
+        if not improvement['bets']:
+            lines.append('None in flight.')
+    for row in ([] if improvement else facts['bets'][:5]):
         lines.append(f'- [#{row["issue"]}](https://github.com/alicon/minecraft-mods/issues/{row["issue"]}) · '
                      f'{preview(row["claim"], 105)} · {row["status"]}')
         lines.append(f'  Test {preview(row["experiment"], 110)}')
         lines.append(f'  Exit {preview(row["success"], 110)}')
-    if len(facts['bets']) > 5:
+    if not improvement and len(facts['bets']) > 5:
         lines.append(f'{len(facts["bets"]) - 5} more open in the evidence receipt.')
-    elif not facts['bets']:
+    elif not improvement and not facts['bets']:
         lines.append('None open.')
     lines += ['', '**Taste check**']
     lines.extend(f'- {row["kind"]} ({row["score"]}/3) · {preview(row["what"], 100)} · '
@@ -264,6 +306,15 @@ def owner_memo(qa_home, *, at, stall=None, publish=False):
                      'previous_score': read_json(prior)['score'] if prior.is_file() else None,
                      'promotion': promotion(qa_home, pin, since, at),
                      **knowledge_facts(qa_home / KNOWLEDGE_DATABASE, pin, since, at)}
+            if facts.get('improvement'):
+                try:
+                    linux = production_pin(qa_home, 'linux')
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    linux = None
+                if linux:
+                    facts['linux_score'] = {'pin': linux, 'score': frozen_score(qa_home, linux, at, 'linux')}
+                    previous_linux = read_json(prior).get('linux_score') if prior.is_file() else None
+                    facts['previous_linux_score'] = previous_linux['score'] if previous_linux else None
             write_json(evidence, facts)
         body = render(qa_home, read_json(evidence))
         if not output.is_file():
@@ -272,6 +323,27 @@ def owner_memo(qa_home, *, at, stall=None, publish=False):
             raise ValueError('Memo text differs from its frozen facts')
         receipt = post_memo(github_client(qa_home), archive, key, body, marker_namespace='mushroom-owner-memo') if publish else None
         return output, receipt
+
+
+def publish_improvement_card(qa_home, snapshot):
+    if snapshot['empty_cycles'] < 2:
+        return
+    key = f'improvement-stall-{snapshot["stalled_since"]}'
+    archive = qa_home / 'knowledge' / 'memos' / '.receipts' / key
+    with filing_lock(archive / 'memo.lock'):
+        card = archive / 'card.md'
+        if not card.is_file():
+            states = ', '.join(f'{count} {state}' for state, count in sorted(snapshot['states'].items()))
+            card.write_text('## Mushroom QA decision card\n\n'
+                            f'Two consecutive hourly checks recorded no gated promotion. '
+                            f'Current candidates are {states or "absent"}. '
+                            f'Target temperature is {snapshot["temperature"]:.0%}, with '
+                            f'{snapshot["entropy"]:.0%} measured exploration.\n\n'
+                            'The next convergence review is looking for a structural bet. '
+                            'Send a priority change through the existing owner channel if you want a different '
+                            'failure addressed first.\n', encoding='utf-8')
+        return post_memo(github_client(qa_home), archive, key, card.read_text(encoding='utf-8'),
+                         marker_namespace='mushroom-owner-memo')
 
 
 def publish_due_memos(qa_home, at):

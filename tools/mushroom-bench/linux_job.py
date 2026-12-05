@@ -101,11 +101,12 @@ def run_job(bench, job_id):
         'MUSHROOM_EXPEDITION_REVISION': revision, 'MUSHROOM_EXPEDITION_REPORT_ROOT': str(reports),
         'MUSHROOM_EXPEDITION_NODE': manifest['node'], 'MUSHROOM_EXPEDITION_POLICY': 'rules',
         'MUSHROOM_EXPEDITION_STAGE': request['stage'], 'MUSHROOM_EXPEDITION_SEED': str(request['seed']),
+        'MUSHROOM_EXPEDITION_SEGMENT': request.get('segment', request['stage']),
         'MUSHROOM_EXPEDITION_TICK_RATE': str(request['tick_rate']), 'MUSHROOM_EXPEDITION_SPAWN_RADIUS': '0',
         'MUSHROOM_EXPEDITION_CLIENT_FPS': str(request['fps_cap']),
         'MUSHROOM_EXPEDITION_CHAT_DEBUG': request.get('environment', {}).get('MUSHROOM_EXPEDITION_CHAT_DEBUG', '1'),
         'MUSHROOM_EXPEDITION_LANE': 'Linux',
-        'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
+        'MUSHROOM_EXPEDITION_HUD_DEBUG': request.get('environment', {}).get('MUSHROOM_EXPEDITION_HUD_DEBUG', '1'),
         'MUSHROOM_EXPEDITION_LIVE_VIEW': '1' if request.get('owner_live_view') is True else '0',
     }
     if request.get('fixture_sha256'):
@@ -125,8 +126,19 @@ def run_job(bench, job_id):
         command = ['/usr/bin/xvfb-run', '-a', '-s', '-screen 0 1280x720x24 -nolisten tcp', *command]
     started = now()
     timeout = wall_timeout_seconds(request['max_ticks'], request['tick_rate'], startup_seconds=120)
+    projector = work / 'tools/playtest-harness/src/expedition-debug-view.mjs'
+    launcher = work / 'scripts/run-mushroom-java-survival.sh'
     with (job / 'launcher.log').open('x') as log:
-        returncode, timed_out = wait_for_launcher(command, work, env, log, timeout)
+        viewer = None
+        try:
+            if projector.is_file() and projector.name not in launcher.read_text():
+                viewer = subprocess.Popen([manifest['node'], str(projector), '--benchmark-root', str(reports),
+                                           str(timeout)], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+            returncode, timed_out = wait_for_launcher(command, work, env, log, timeout)
+        finally:
+            if viewer is not None and viewer.poll() is None:
+                viewer.terminate()
+                viewer.wait(timeout=5)
     native = sorted(reports.glob('expedition-survival.*'))
     if len(native) > 1:
         raise ValueError('Linux benchmark returned multiple native reports')
@@ -151,7 +163,12 @@ def watched_report(job, report):
             or not LIVE_JOB.fullmatch(job.name) or not NATIVE_REPORT.fullmatch(report.name)):
         return None
     request = job / 'request.json'
-    if request.is_symlink() or not request.is_file() or read_json(request).get('owner_live_view') is not True:
+    if request.is_symlink() or not request.is_file():
+        return None
+    options = read_json(request)
+    if options.get('environment', {}).get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1':
+        return None
+    if options.get('owner_live_view') is not True and options.get('owner_thought_view') is not True:
         return None
     return report
 

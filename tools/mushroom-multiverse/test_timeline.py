@@ -574,7 +574,8 @@ class TimelineTest(unittest.TestCase):
              "timeline_actions": [{"at": NOW - 2, "action": "break_block", "ok": True,
                                    "observation": {"broken": True}}]},
         ]})
-        runs, complete = windows_clients(NOW)
+        with patch('telemetry.windows_on_demand', return_value=False):
+            runs, complete = windows_clients(NOW)
         self.assertTrue(complete)
         self.assertEqual({run: data[1] for run, data in runs.items()},
                          {"slow-start": "starting", "rewind": "starting", "mining": "active"})
@@ -589,7 +590,8 @@ class TimelineTest(unittest.TestCase):
                 {"run": "boot", "status": "starting", "worker_running": True, "bridge_listening": False},
             ]}),
         )]
-        runs, complete = windows_clients(NOW)
+        with patch('telemetry.windows_on_demand', return_value=False):
+            runs, complete = windows_clients(NOW)
         self.assertTrue(complete)
         self.assertEqual({run: data[1] for run, data in runs.items()},
                          {"in-world": "in_game", "boot": "starting"})
@@ -924,6 +926,16 @@ class TimelineTest(unittest.TestCase):
             self.assertEqual(rows[public][3]["objective"], "Defeat the Ender Dragon and return with Mushroom")
             self.assertNotIn(private, rows)
             self.assertIn("anonymous-linux-benchmark-1", rows)
+
+    def test_configured_windows_offline_skips_ssh_even_without_a_fresh_pool_sample(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            config = home / 'dads-beast/pool-config.json'
+            config.parent.mkdir()
+            config.write_text('{"dads_beast_os":"linux"}')
+            with patch('telemetry.QA_HOME', home), patch('telemetry.subprocess.run') as ssh:
+                self.assertEqual(windows_clients(NOW), ({}, True))
+                ssh.assert_not_called()
 
     def test_mac_sampler_counts_private_benchmarks_without_publishing_their_runs(self):
         from telemetry import mac_clients

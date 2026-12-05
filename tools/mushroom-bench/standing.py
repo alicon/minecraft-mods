@@ -4,7 +4,7 @@
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import fcntl
 from itertools import zip_longest
@@ -21,17 +21,22 @@ import time
 
 from bench import DEFAULT_QA_HOME, DEFINITIONS, git
 from creative_rotation import CreativeRotation, NATIVE_PROOF
+from display_profile import display_runtime
+from gate_runtime import prepare_linux_revisions
 from fixtures import K, cases, now, read_json, sha256, write_json
 from history import mac_report
 from information_value import fingerprint, heartbeat_ready, history, reserve, samples
-from java_information import chat_debug_value, choose_trial, java_inputs, needs_rig_review, record_java_result
+from java_information import (chat_debug_value, choose_trial, hud_debug_value, java_inputs, needs_rig_review,
+                              record_java_result, world_identity)
+from thermostat import heat_requests_variety
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
 from linux_worker import launch_linux_trial, recover_linux_trial
 from mac_retention import discard_mac_fixture_copy
 from regression_guards import GUARDS, regression_guards
-from results import summarize
+from results import record_hud_condition, summarize
 from windows_worker import collect_windows_trial, launch_windows_trial
-from worker import admit_workers, collect_mac_trial, launch_trial, snapshot, unpack
+from world_variety import fresh_seed, recent_worlds, record_world, seed_case
+from worker import REPO, admit_workers, collect_mac_trial, launch_trial, snapshot, unpack
 
 
 HOSTS = ('mac', 'windows', 'linux')
@@ -46,6 +51,7 @@ class Trial:
     case: tuple
     creative: str = ''
     heartbeat_only: bool = False
+    exploration: bool = False
 
 
 def roster(plan, definitions, fixtures, *, host=None, reduce_regression_guards=False):
@@ -83,15 +89,20 @@ def creative_eligibility(qa, plan):
     jar = max((qa / 'mac-runtime').glob('mc-agent-mcp-*.jar'), key=lambda path: path.stat().st_mtime_ns)
     bridge = sha256(jar)
     new_inputs_only = plan.get('new_inputs_only', False)
-    managed = {name: adapter.removeprefix('java:') for name, adapter in rotation.adapters.items()
-               if adapter.removeprefix('java:') in NATIVE_PROOF}
+    managed = {name: rotation.stage(name) for name in rotation.adapters if rotation.stage(name) in NATIVE_PROOF}
+    if plan.get('information_value') and plan.get('world_variety', True):
+        return {'managed': list(rotation.adapters), 'eligible': list(managed), 'fingerprints': {}}
     available, heartbeat, inputs = [], [], {}
     with samples(qa, write=True) as db:
         due = heartbeat_ready(db, 'Mac · Java', time.time())
         for name, stage in managed.items():
             trial = Trial('creative-scout', rotation.revision, 20, stage,
                           (f'seed-{rotation.seed}', rotation.seed, None), creative=name)
-            key = fingerprint(java_inputs(trial, rotation.definition(stage), 'mac', bridge))
+            definition = rotation.definition(stage, name)
+            definition = {**definition, 'environment': {
+                **definition.get('environment', {}), 'MUSHROOM_EXPEDITION_HUD_DEBUG': '1',
+            }}
+            key = fingerprint(java_inputs(trial, definition, 'mac', bridge))
             inputs[name] = key
             if needs_rig_review(db, key):
                 continue
@@ -138,11 +149,15 @@ class Backlog:
         if self.creative:
             revisions.add(self.creative.revision)
         self.archives = {}
+        self.native_revisions = {}
+        self.world_variety = plan.get('world_variety', True)
         for revision in sorted(revisions):
             if (not re.fullmatch(r'[a-f0-9]{40}', revision)
                     or git('rev-parse', '--verify', f'{revision}^{{commit}}') != revision):
                 raise ValueError(f'Unknown exact commit {revision}')
-            self.archives[revision] = snapshot(revision, self.bench / 'snapshots')
+            native_revision = display_runtime(REPO, revision)
+            self.native_revisions[revision] = native_revision
+            self.archives[revision] = snapshot(native_revision, self.bench / 'snapshots')
         self.draining = Event()
         # Graceful shutdown stops claims. Native trials keep their original buffers and deadlines.
         self.native_stop = Event()
@@ -157,29 +172,37 @@ class Backlog:
             return self.trial_path(trial, run_id) / 'creative-result.json'
         return self.bench / 'results' / trial.revision / f'{run_id}.json'
 
-    def creative_trial(self, scenario):
+    def creative_trial(self, scenario, seed=None):
         creative = self.creative
-        seed = creative.seed
+        seed = creative.seed if seed is None else seed
         return Trial('creative-scout', creative.revision, 20, creative.stage(scenario),
-                     (f'seed-{seed}', seed, None), creative=scenario)
+                     (f'seed-{seed}', seed, None), creative=scenario, exploration=True)
 
     def definition(self, trial):
-        return self.creative.definition(trial.name) if trial.creative else self.definitions[trial.name]
+        definition = (self.creative.definition(trial.name, trial.creative) if trial.creative
+                      else self.definitions[trial.name])
+        if trial.revision not in getattr(self, 'native_revisions', {}):
+            return definition
+        return {**definition, 'environment': {**definition.get('environment', {}), 'MUSHROOM_EXPEDITION_HUD_DEBUG': '1'}}
+
 
     def native_trial(self, host, slot, lease, trial, run_id):
         archive, digest = self.archives[trial.revision]
         root = self.trial_path(trial, run_id)
         segment = self.definition(trial)
+        revision = self.native_revisions[trial.revision]
         if host == 'windows':
-            return launch_windows_trial(archive, digest, self.jar, self.bridge_digest, trial.revision, root,
+            return launch_windows_trial(archive, digest, self.jar, self.bridge_digest, revision, root,
                                         segment, trial.case, slot, trial.rate, self.native_stop)
         if host == 'linux':
-            return launch_linux_trial(self.pool, digest, self.bridge_digest, trial.revision, root,
-                                      segment, trial.case, slot, trial.rate, self.native_stop)
+            if revision != trial.revision:
+                prepare_linux_revisions(self.qa, trial.revision, [revision])
+            return launch_linux_trial(self.pool, digest, self.bridge_digest, revision, root,
+                                      segment, trial.case, slot, trial.rate, self.native_stop, watch=trial.exploration)
         with tempfile.TemporaryDirectory(prefix='mushroom-bench-', dir='/private/tmp') as scratch:
             source = Path(scratch)
-            unpack(archive, digest, source, trial.revision)
-            return launch_trial(self.runtime, self.jar, trial.revision, source, root, segment, trial.case,
+            unpack(archive, digest, source, revision)
+            return launch_trial(self.runtime, self.jar, revision, source, root, segment, trial.case,
                                 slot, lease, trial.rate, self.native_stop)
 
     def recover(self, host, trial, run_id):
@@ -203,10 +226,15 @@ class Backlog:
                       'fixture_sha256': read_json(path / 'fixture.json')['sha256_of_tar'] if path else None,
                       'outcome': 'fail-harness', 'category': error or 'Standing trial lost its launcher receipt',
                       'report': str(self.trial_path(trial, run_id)), 'returncode': None, 'timed_out': False}
-        chat_debug = chat_debug_value(self.definition(trial)) != '0'
+        definition = self.definition(trial)
+        chat_debug = chat_debug_value(definition) != '0'
+        hud_debug = hud_debug_value(trial.revision, definition) == '1'
+        result = record_world(record_hud_condition(result, hud_debug), trial.case[1])
+        native_rev = getattr(self, 'native_revisions', {}).get(trial.revision, trial.revision)
         write_json(self.receipt_path(trial, run_id), {
             'revision': trial.revision, 'run_id': run_id, 'tick_rate': trial.rate,
-            'chat_debug': chat_debug, 'hud_debug': False,
+            **({'native_revision': native_rev} if native_rev != trial.revision else {}),
+            'chat_debug': chat_debug, 'hud_debug': hud_debug,
             'started_at': began, 'finished_at': now(), 'launcher_policy': 'rules',
             'snapshot_sha256': self.archives[trial.revision][1], 'bridge_sha256': self.bridge_digest,
             'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,
@@ -249,24 +277,47 @@ class Backlog:
         def candidate_entries():
             if selected:
                 scenario, cycle = selected
-                yield self.creative_trial(scenario), {'creative': scenario, 'cycle': cycle}
-            for index in range(state['next'], state['next'] + len(trials)):
+                entry = {'creative': scenario, 'cycle': cycle}
+                if variety:
+                    preset = self.creative.preset(scenario)
+                    group = self.creative.natural_groups.get(scenario) or ('peaks' if preset == 'mountain-climb' else None)
+                    entry['seed'] = fresh_seed(seen, biomes, group=group, village=preset == 'near-village')
+                yield self.creative_trial(scenario, entry.get('seed')), entry
+            positions = range(state['next'], state['next'] + len(trials))
+            if variety:
+                natural = [index for index in positions
+                           if self.definition(trials[index % len(trials)])['start']['kind'] == 'fresh']
+                if natural:
+                    index = min(natural, key=lambda index: scenarios[trials[index % len(trials)].name])
+                    seed = fresh_seed(seen, biomes)
+                    yield replace(trials[index % len(trials)], label='world-exploration', case=seed_case(seed),
+                                  heartbeat_only=False, exploration=True), {'index': index, 'seed': seed}
+            for index in positions:
                 yield trials[index % len(trials)], {'index': index}
 
         def candidates():
             for trial, entry in candidate_entries():
-                if trial not in inputs_cache:
-                    inputs_cache[trial] = java_inputs(trial, self.definition(trial), host, self.bridge_digest)
-                yield trial, entry, inputs_cache[trial]
+                if 'seed' in entry:
+                    inputs = java_inputs(trial, self.definition(trial), host, self.bridge_digest)
+                else:
+                    if trial not in inputs_cache:
+                        inputs_cache[trial] = java_inputs(trial, self.definition(trial), host, self.bridge_digest)
+                    inputs = inputs_cache[trial]
+                yield trial, entry, inputs
 
         active = {entry.get('input_fingerprint') for entry in state['live'].values()}
         at = time.time()
         with samples(self.qa, write=True) as db:
-            target = choose_trial(db, candidates(), active, host, at, new_inputs_only=self.new_inputs_only)
+            variety = getattr(self, 'world_variety', False)
+            if variety:
+                seen, biomes, scenarios = recent_worlds(db, at)
+            target = choose_trial(db, candidates(), active, host, at, new_inputs_only=self.new_inputs_only,
+                                  explore=heat_requests_variety(db, at))
             if target is None:
                 return None
             trial, entry, inputs, intent = target
-            if not reserve(db, run_id, inputs, intent, at):
+            if not reserve(db, run_id, inputs, intent, at,
+                           world=world_identity(trial.creative or trial.name, trial.case, self.definition(trial), home=self.qa)):
                 return None
         entry.update(input_fingerprint=fingerprint(inputs), qa_intent=intent)
         return trial, entry
@@ -313,7 +364,10 @@ class Backlog:
         with ThreadPoolExecutor() as executor:
             for run_id, entry in list(state['live'].items()):
                 scenario = entry.get('creative')
-                trial = self.creative_trial(scenario) if scenario else trials[entry['index'] % len(trials)]
+                seed = entry.get('seed')
+                trial = self.creative_trial(scenario, seed) if scenario else trials[entry['index'] % len(trials)]
+                if seed is not None and not scenario:
+                    trial = replace(trial, label='world-exploration', case=seed_case(seed), heartbeat_only=False, exploration=True)
                 receipt = self.receipt_path(trial, run_id)
                 if receipt.is_file():
                     if host == 'mac':
