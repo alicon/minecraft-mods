@@ -6,6 +6,7 @@ import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { cleanAvatarLine } from './expedition-avatar.mjs';
+import { monitorAdvice } from './expedition-player-monitor.mjs';
 
 const execute = promisify(execFile);
 const adapter = fileURLToPath(new URL('../../mushroom-qa/providers.py', import.meta.url));
@@ -114,6 +115,7 @@ export async function campaignCoach(report, narrate, {
   reviewLimit = maximumReviews, rulesOnlyMarker,
 } = {}) {
   const records = join(report, recordsName);
+  const playerMonitor = await monitorAdvice(report, recordsName);
   const prior = await readFile(records, 'utf8').catch(error => {
     if (error.code !== 'ENOENT') throw error;
     return '';
@@ -169,6 +171,7 @@ export async function campaignCoach(report, narrate, {
           return;
         }
         await log('selected', delivered);
+        await playerMonitor.selected(delivered, observation);
         await narrate('Decision', `Campaign coach chose ${delivered.goal.replaceAll('-', ' ')}. ${delivered.reason}`);
         return delivered;
       }
@@ -190,9 +193,13 @@ export async function campaignCoach(report, narrate, {
     },
     async attempted(advice, evidence) {
       await log('attempted', { id: advice.id, goal: advice.goal, evidence });
+      await playerMonitor.settle(advice, true, evidence);
     },
+    blocked: playerMonitor.blocked,
     async outcome(advice, result, evidence) {
       await log('outcome', { id: advice.id, goal: advice.goal, result, evidence });
+      await playerMonitor.settle(advice, result === 'continued' || evidence?.attempted === true,
+        { ...evidence, blocked_by: evidence?.blocked_by ?? (result === 'no-safe-task-boundary' ? undefined : result) });
     },
   };
 }

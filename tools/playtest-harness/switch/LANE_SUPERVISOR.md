@@ -2,6 +2,8 @@
 
 The Mac job `com.alicon.mushroom-switch-supervisor` runs one disposable scenario per invocation. Launchd schedules it every 12 seconds when idle. It runs independently of Codex while the Mac is awake and the QA user's session is logged in.
 
+Set `information_value` to `true` in the installed configuration to use the #197 knowledge store for admission. Each companion scenario keeps a fixed variation for its fixture. A changed pack, verifier, Minecraft version or fixture starts new evidence. The lane skips a settled fingerprint and can take one heartbeat every four hours. A known failure waits for changed inputs. Pinned comparison requests keep their bounded sample plan. An HDMI or controller interruption consumes an attempt without changing the gameplay statistics.
+
 The local scenario opens the named retail Switch QA copy, proves inventory and coordinate-changing movement over HDMI, then confirms Save & Quit. The LAN scenario clones the reviewed causeway template, joins it from the physical Switch and tracks the first verified companion's identity, route and health through read-only server samples in both directions. The Mac retains the screenshots, input outcomes, and LAN service logs. The Linux guest keeps a rolling set of recent scratch world copies.
 
 ## Operation

@@ -8,6 +8,7 @@ import tempfile
 
 from audit import QA_HOME, ROOT, connect, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
 from server import overview
+from live_views import list_views
 from timeline_data import timeline_window
 from control import enqueue, status as control_status
 from incident_queue import incident_queue
@@ -17,11 +18,25 @@ from scenarios import assign_scenario, scenario_assignments, scenario_catalog
 VERSIONS = {"2024-11-05","2025-03-26","2025-06-18","2025-11-25"}
 import approvals
 import mission
+import pokes
 import qa_team
 
 TEXT = {"type":"string"}
 INTEGER = {"type":"integer"}
 TOOLS = {
+    'get_live_java_thoughts': ('Read current Java goals, decisions and vitals for a live run or all visible runs.',
+                               {'id': TEXT}, []),
+    'get_owner_pokes': ('Read the durable owner poke inbox or one poke by id.', {'id': TEXT}, []),
+    'submit_owner_poke': ('Submit a durable owner poke through this operator connection.',
+                          {'id': TEXT, 'text': TEXT, 'record': TEXT, 'image': {
+                              'type': 'object', 'properties': {'mime': TEXT, 'data': TEXT},
+                              'required': ['mime', 'data'], 'additionalProperties': False,
+                          }}, ['id', 'text']),
+    'advance_owner_poke': ('Attach a classification, action or measured outcome to an owner poke.',
+                           {'id': TEXT, 'status': {'enum': ['classified', 'action', 'measured']}, 'evidence': {
+                               'anyOf': [TEXT, {'type': 'object', 'properties': {'text': TEXT, 'url': TEXT, 'gated_revision': TEXT},
+                                                'required': ['text', 'url'], 'additionalProperties': False}],
+                           }}, ['id', 'status', 'evidence']),
     "get_qa_jobs": ("Read the standing mission and recent durable jobs. Supply an ID for any particular job.",
                     {"id": TEXT}, []),
     'browse_qa_scenarios': ('Browse reviewed scenarios and proposed gameplay ideas.', {}, []),
@@ -80,13 +95,28 @@ TOOLS = {
                      {},[]),
 }
 JOB_WRITES = {"submit_qa_job", "edit_qa_job", 'propose_qa_scenario', 'guide_qa_agent'}
-WRITES = JOB_WRITES | {"request_qa_budget", "request_permission", "report_bug", "report_fix", "assign_qa_scenario", "add_feedback","set_review_state","export_audit", "request_harness_action"}
+WRITES = JOB_WRITES | {"submit_owner_poke", "advance_owner_poke", "request_qa_budget", "request_permission", "report_bug", "report_fix", "assign_qa_scenario", "add_feedback","set_review_state","export_audit", "request_harness_action"}
 
 
 def control_enabled():
     return os.environ.get('MUSHROOM_MULTIVERSE_CONTROL') == '1'
 
 def run_tool(name, args):
+    if name == 'get_live_java_thoughts':
+        if not control_enabled():
+            raise ValueError('Live Java access is disabled for this MCP connection.')
+        return {'views': [view.summary() for view in list_views(QA_HOME)
+                          if not args.get('id') or args['id'] == view.run]}
+    if name in ('get_owner_pokes', 'submit_owner_poke', 'advance_owner_poke'):
+        if not control_enabled():
+            raise ValueError('Owner poke access is disabled for this MCP connection.')
+        if name == 'get_owner_pokes':
+            return pokes.listing(QA_HOME, args.get('id'))
+        if name == 'advance_owner_poke':
+            return pokes.advance(QA_HOME, args)
+        with connect() as db:
+            return pokes.submit(QA_HOME, args, 'operator-mcp', lambda record: db.execute(
+                'SELECT 1 FROM records WHERE id = ?', (record,)).fetchone() is not None)
     if name == 'get_qa_jobs':
         return mission.inspect_job(QA_HOME, args["id"]) if "id" in args else mission.list_jobs(QA_HOME)
     if name == 'browse_qa_scenarios':

@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from contextlib import closing, contextmanager
+from dataclasses import replace
 import fcntl
 import hashlib
 import json
@@ -13,16 +14,23 @@ import sqlite3
 import sys
 import time
 
+import bet_queue
 import fix_attempts
-from fixtures import now
-from history import Run, historical_reports
+import thermostat
+from fixtures import now, read_json, sha256
+from history import Run, historical_reports, mac_report
+from information_value import SCHEMA as INFORMATION_SCHEMA
 from replay import freeze_replay, run_replay
 from results import OUTCOMES, normalize_category
 
 
 DEFAULT_QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 KNOWLEDGE_DATABASE = Path('knowledge/knowledge.sqlite3')
+SCENARIO_CATALOG = Path(__file__).resolve().parents[1] / 'mushroom-multiverse/scenarios.json'
 REVISION = re.compile(r'[a-f0-9]{40}\Z')
+BENCHMARK_SOURCES = ('bench', 'bench-linux')
+
+from postmortem_metrics import SCHEMA as POSTMORTEM_SCHEMA, inspect_trial, store
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS run (
@@ -36,12 +44,32 @@ CREATE TABLE IF NOT EXISTS category (
 CREATE TABLE IF NOT EXISTS decision (
     id INTEGER PRIMARY KEY, at TEXT, decision TEXT, why TEXT, supersedes INT
 );
+CREATE TABLE IF NOT EXISTS gate_generation (
+    generation INTEGER PRIMARY KEY, receipt_sha256 TEXT NOT NULL UNIQUE,
+    at TEXT NOT NULL, candidate TEXT NOT NULL, base TEXT NOT NULL, host TEXT NOT NULL,
+    verdict TEXT NOT NULL, reason TEXT NOT NULL, receipt TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS hypothesis (
     id INTEGER PRIMARY KEY, claim TEXT, experiment TEXT, result TEXT, status TEXT,
     shelved_reason TEXT, evidence TEXT, owner TEXT, opened_at TEXT, closed_at TEXT
 );
+CREATE TABLE IF NOT EXISTS creative_evidence (
+    run_id TEXT PRIMARY KEY, scenario TEXT NOT NULL, failure_kind TEXT NOT NULL,
+    scenario_sha256 TEXT NOT NULL, report_sha256 TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS structural_bet (
+    hypothesis_id INTEGER PRIMARY KEY REFERENCES hypothesis(id), issue INTEGER NOT NULL UNIQUE,
+    success TEXT NOT NULL, refuted TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS run_category ON run(category);
-""" + fix_attempts.SCHEMA
+CREATE TABLE IF NOT EXISTS wtf (
+    id TEXT PRIMARY KEY, run TEXT NOT NULL, revision TEXT NOT NULL, tick INTEGER NOT NULL,
+    score INTEGER NOT NULL, kind TEXT NOT NULL, what TEXT NOT NULL, screenshot TEXT NOT NULL,
+    state_card TEXT NOT NULL, confidence REAL NOT NULL, provider TEXT NOT NULL, purpose TEXT NOT NULL,
+    observed_at TEXT NOT NULL, prompt_sha256 TEXT NOT NULL, frame_sha256 TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS wtf_kind_revision ON wtf(kind, revision);
+""" + bet_queue.SCHEMA + thermostat.SCHEMA + fix_attempts.SCHEMA + INFORMATION_SCHEMA + POSTMORTEM_SCHEMA
 
 CATEGORY_KIND = {'fail-bot': 'bot', 'fail-mushroom': 'mushroom', 'fail-harness': 'harness'}
 HYPOTHESIS_STATES = ('open', 'confirmed', 'refuted', 'shelved')
@@ -75,12 +103,13 @@ def record_gate_result(qa_home, path, receipt):
     host = receipt.get('host')
     if (receipt.get('version') != 1 or receipt.get('verdict') not in ('PASS', 'REJECT')
             or not REVISION.fullmatch(candidate) or not REVISION.fullmatch(base)
-            or host not in ('mac', 'windows')):
+            or host not in ('mac', 'windows', 'linux')):
         raise ValueError('The receipt must be a Java benchmark decision for exact revisions')
     if path.resolve() != qa_home / 'bench' / 'gates' / f'{candidate}.json':
         raise ValueError('The gate file path must match the candidate revision')
 
     with writer(qa_home / KNOWLEDGE_DATABASE, timeout=10) as db:
+        record_gate_generation(db, path, receipt)
         if receipt['verdict'] == 'PASS':
             decision = f'Benchmark gate granted {candidate} permission against {base} on {host}'
             why = f'{receipt["reason"]}. Gate file {path}.'
@@ -88,6 +117,18 @@ def record_gate_result(qa_home, path, receipt):
                 SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM decision WHERE decision = ?)''',
                        (receipt['at'], decision, why, decision))
         return fix_attempts.record_attempts(db, path, receipt)
+
+
+def record_gate_generation(db, path, receipt):
+    if receipt['reason'] == 'Benchmark evaluation in progress':
+        return
+    digest = hashlib.sha256(json.dumps(receipt, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    db.execute('''INSERT INTO gate_generation
+        (receipt_sha256, at, candidate, base, host, verdict, reason, receipt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(receipt_sha256) DO NOTHING''',
+               (digest, receipt.get('completed_at', receipt['at']), receipt['candidate'], receipt['base'], receipt['host'],
+                receipt['verdict'], receipt['reason'], str(path)))
+    bet_queue.apply_gate(db, digest, receipt)
 
 
 def record_gate_permission(qa_home, path, receipt):
@@ -105,16 +146,20 @@ def benchmark_runs(path):
     finished = result['finished_at']
     if not finished:
         raise ValueError(f'Benchmark attempt is incomplete: {path}')
+    native_linux = result.get('platform') == 'linux' or result.get('hosts') == ['linux']
+    source = 'bench-linux' if native_linux else 'bench'
     for segment, summary in result['segments'].items():
         for row in summary['runs']:
+            if (row.get('host') == 'linux') != native_linux:
+                raise ValueError(f'Linux benchmark rows require a separate Linux attempt: {path}')
             fixture = row['fixture']
             outcome = row['outcome']
             if outcome not in OUTCOMES:
                 raise ValueError(f'Unknown benchmark outcome: {outcome}')
             example = row.get('category') if outcome != 'pass' else None
-            yield 'bench', Run(
-                f'bench:{revision}:{attempt}:{segment}:{fixture}', revision, segment, fixture,
-                'bench', outcome, normalize_category(example) if example else None,
+            yield source, Run(
+                f'{source}:{revision}:{attempt}:{segment}:{fixture}', revision, segment, fixture,
+                source, outcome, normalize_category(example) if example else None,
                 row['report'], result['tick_rate'], row.get('finished_at') or finished, example,
             )
 
@@ -129,7 +174,66 @@ def insert_run(db, run):
               run.category, run.report, run.tick_rate, run.finished_at)).rowcount
     if inserted:
         record_category(db, run)
+    if run.report and run.finished_at and run.outcome != 'fail-harness':
+        report = Path(run.report)
+        if (report / 'postmortem.json').is_file():
+            host = 'linux' if run.source == 'bench-linux' else 'windows' if '.win-' in report.name else 'mac'
+            try:
+                metric = inspect_trial({'report': str(report)})
+                if metric:
+                    store(db, report, run.revision, host, run.segment, run.finished_at, metric)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
     return inserted
+
+
+def record_creative(database, scenario, paths):
+    catalog = read_json(SCENARIO_CATALOG)
+    case = next((row for row in catalog['cases'] if row['id'] == scenario and 'creative' in row), None)
+    lane = case['lanes'].get('Mac · Java') if case else None
+    if not lane or not lane['adapter'].startswith('java:'):
+        raise ValueError(f'{scenario} has no Mac Java creative adapter')
+    stage = lane['adapter'].removeprefix('java:')
+    scenario_sha = hashlib.sha256(json.dumps(case, sort_keys=True).encode()).hexdigest()
+    reports = []
+    for path in paths:
+        report = path.resolve(strict=True)
+        run = mac_report(report)
+        if (run is None or run.segment != stage or not run.finished_at or not REVISION.fullmatch(run.revision or '')
+                or (report / 'source-build.txt').read_text().splitlines() != [f'Revision {run.revision}']):
+            raise ValueError(f'The native report does not prove a completed exact {stage} run: {path}')
+        logs = ('source-build.txt', 'campaign-launch', 'playtest.log', 'game.log')
+        digest = hashlib.sha256(''.join(sha256(report / name) for name in logs).encode()).hexdigest()
+        reports.append((run, digest))
+
+    added, runs_added = 0, 0
+    with writer(database) as db:
+        for run, digest in reports:
+            runs_added += insert_run(db, replace(run, source='creative'))
+            saved = db.execute('SELECT revision,segment,report,outcome,category FROM run WHERE id=?',
+                               (run.id,)).fetchone()
+            if saved != (run.revision, run.segment, run.report, run.outcome, run.category):
+                raise ValueError(f'The creative report differs from the already registered native run: {run.id}')
+            evidence = (scenario, case['creative']['failure_kind'], scenario_sha, digest)
+            added += db.execute('INSERT INTO creative_evidence VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING',
+                                (run.id, *evidence)).rowcount
+            if db.execute('SELECT scenario,failure_kind,scenario_sha256,report_sha256 FROM creative_evidence '
+                          'WHERE run_id=?', (run.id,)).fetchone() != evidence:
+                raise ValueError(f'The existing creative evidence differs for {run.id}')
+    return {'reports': len(reports), 'creative_evidence_added': added, 'native_runs_added': runs_added}
+
+
+def creative_findings(database):
+    with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='creative_evidence'").fetchone():
+            return []
+        db.row_factory = sqlite3.Row
+        return [dict(row) for row in db.execute('''
+            SELECT evidence.failure_kind, evidence.scenario, run.outcome, run.category, count(*) AS runs
+            FROM creative_evidence AS evidence JOIN run ON run.id=evidence.run_id
+            GROUP BY evidence.failure_kind, evidence.scenario, run.outcome, run.category
+            ORDER BY evidence.failure_kind, evidence.scenario, runs DESC, run.outcome, run.category
+        ''')]
 
 
 def record_category(db, run):
@@ -146,7 +250,7 @@ def record_category(db, run):
 
 def refresh_classification(db, run):
     existing = db.execute('SELECT source, report, outcome, category FROM run WHERE id = ?', (run.id,)).fetchone()
-    if not existing or existing[:2] != ('bench', run.report) or run.source != 'bench':
+    if not existing or existing[:2] != (run.source, run.report) or run.source not in BENCHMARK_SOURCES:
         raise ValueError(f'Cannot refresh a different or unregistered benchmark report: {run.id}')
     if existing[2:] == (run.outcome, run.category):
         return 'duplicates'
@@ -205,7 +309,8 @@ def category_replay(database, category, *, checkpoint_path=None, use_seed=False,
 
 def categories(database, source, limit):
     scopes = {'historical': ('pool', 'manual'), 'bench': ('bench',),
-              'all': ('pool', 'manual', 'bench')}
+              'bench-linux': ('bench-linux',),
+              'all': ('pool', 'manual', 'bench', 'creative', 'scheduled-qa')}
     selected = scopes[source]
     placeholders = ','.join('?' for _ in selected)
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
@@ -264,14 +369,43 @@ def hypotheses(database, status):
             WHERE (? IS NULL OR status = ?) ORDER BY id''', (status, status))]
 
 
-def brief(database):
+def record_structural_bet(database, bet, issue, link):
+    with writer(database) as db:
+        current = db.execute('SELECT h.id, h.claim FROM structural_bet b JOIN hypothesis h ON h.id = b.hypothesis_id'
+                             ' WHERE b.issue = ?', (issue,)).fetchone()
+        if current:
+            if current[1] != bet['hypothesis']:
+                raise ValueError(f'Issue #{issue} already tracks another structural hypothesis')
+            bet_queue.register(db, bet, issue)
+            return current[0]
+        bet_queue.register(db, bet, issue)
+        claim = bet['hypothesis']
+        known = db.execute('SELECT id, status FROM hypothesis WHERE claim = ? ORDER BY id LIMIT 1', (claim,)).fetchone()
+        experiment = f'{bet["experiment"]}\nExpected change: {bet["expected_change"]}'
+        if known:
+            hypothesis_id, status = known
+            if status == 'shelved':
+                db.execute('''UPDATE hypothesis SET status = 'open', shelved_reason = NULL, closed_at = NULL
+                    WHERE id = ?''', (hypothesis_id,))
+            db.execute('UPDATE hypothesis SET experiment = ?, evidence = ?, owner = ? WHERE id = ?',
+                       (experiment, link, 'Sol', hypothesis_id))
+        else:
+            hypothesis_id = db.execute('''INSERT INTO hypothesis (claim, experiment, status, evidence, owner, opened_at)
+                VALUES (?, ?, 'open', ?, 'Sol', ?)''', (claim, experiment, link, now())).lastrowid
+        db.execute('INSERT INTO structural_bet VALUES (?, ?, ?, ?)',
+                   (hypothesis_id, issue, bet['success'], bet['refuted']))
+        return hypothesis_id
+
+
+def brief(database, *, full=False):
     def line(value):
         return ' '.join((value or '').split())
 
     def section(title, entries):
         entries = list(entries)
-        return [f'## {title}', *(f'- {entry}' for entry in entries[:10]),
-                *([f'- {len(entries) - 10} more.'] if len(entries) > 10 else []),
+        visible = entries if full else entries[:10]
+        return [f'## {title}', *(f'- {entry}' for entry in visible),
+                *([f'- {len(entries) - len(visible)} more.'] if len(entries) > len(visible) else []),
                 *(['- None recorded.'] if not entries else []), '']
 
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
@@ -285,13 +419,28 @@ def brief(database):
                 WHERE source = 'bench' AND substr(id, 1, ?) = ?''', (len(cohort), cohort)).fetchone()[0]
             failures = db.execute('''SELECT run.category, count(*) FROM run JOIN category ON category.key = run.category
                 WHERE run.source = 'bench' AND substr(run.id, 1, ?) = ? AND category.status = 'open'
-                GROUP BY run.category ORDER BY count(*) DESC, run.category LIMIT 10''', (len(cohort), cohort)).fetchall()
+                GROUP BY run.category ORDER BY count(*) DESC, run.category LIMIT ?''',
+                                  (len(cohort), cohort, -1 if full else 10)).fetchall()
         suspects = db.execute('''SELECT key FROM category WHERE status = 'architecture-suspect'
             ORDER BY fix_attempts DESC, key''').fetchall()
         has_decisions = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'decision'").fetchone()
-        decisions = db.execute('SELECT decision FROM decision ORDER BY id DESC LIMIT 5').fetchall() if has_decisions else []
-    active = [row for row in hypotheses(database, None) if row['status'] in ('open', 'shelved')]
+        decisions = db.execute('SELECT decision, why FROM decision ORDER BY id DESC LIMIT ?',
+                               (-1 if full else 5,)).fetchall() if has_decisions else []
+        has_bets = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'structural_bet'").fetchone()
+        bets = db.execute('''SELECT h.id, b.issue, h.claim, h.owner, h.experiment, b.success, b.refuted
+            FROM structural_bet b JOIN hypothesis h ON h.id = b.hypothesis_id WHERE h.status = 'open'
+            ORDER BY h.id''').fetchall() if has_bets else []
+    all_hypotheses = hypotheses(database, None)
+    active = [row for row in all_hypotheses if row['status'] in ('open', 'shelved')]
     lines = ['# Mushroom QA knowledge brief', '']
+    if bets:
+        entries = []
+        for _, issue, claim, owner, experiment, success, refuted in bets:
+            summary = f'Issue #{issue} · {line(claim)} ({line(owner)})'
+            if full:
+                summary += f'\n  - Experiment. {line(experiment)}\n  - Success. {line(success)}\n  - Refutation. {line(refuted)}'
+            entries.append(summary)
+        lines.extend(section('Structural bets to run first', entries))
     if latest:
         attempt = cohort_id.split(':', 2)[2]
         lines.extend([f'Latest benchmark `{attempt}` at `{latest[1][:12]}`. {total} scored trials.', ''])
@@ -300,10 +449,18 @@ def brief(database):
     lines.extend(section('Open categories in the latest benchmark',
                          (f'{line(key)} ({count}/{total}, {count / total:.0%})' for key, count in failures)))
     lines.extend(section('Architecture suspects', (line(key) for (key,) in suspects)))
-    lines.extend(section('Open hypotheses', (f'#{row["id"]} {line(row["claim"])}' for row in active if row['status'] == 'open')))
+    bet_ids = {bet[0] for bet in bets}
+    lines.extend(section('Open hypotheses', (f'#{row["id"]} {line(row["claim"])}'
+                                             for row in active if row['status'] == 'open' and row['id'] not in bet_ids)))
     lines.extend(section('Shelved hypotheses', (f'#{row["id"]} {line(row["claim"])} ({line(row["shelved_reason"])})'
                                                 for row in active if row['status'] == 'shelved')))
-    lines.extend(section('Recent decisions', (line(decision) for (decision,) in decisions)))
+    if full:
+        lines.extend(section('Hypothesis experiment history', (
+            f'#{row["id"]} {line(row["claim"])} [{row["status"]}]. '
+            + ' '.join(line(row[key]) for key in ('experiment', 'result', 'shelved_reason', 'evidence') if row[key])
+            for row in all_hypotheses)))
+    lines.extend(section('Recent decisions', (line(decision) + (f' ({line(why)})' if full and why else '')
+                                               for decision, why in decisions)))
     return '\n'.join(lines).rstrip()
 
 
@@ -319,10 +476,16 @@ def main():
     benchmark.add_argument('path', type=Path)
     benchmark.add_argument('--refresh-classification', action='store_true',
                            help='replace scores for the same already-ingested native reports')
+    creative = commands.add_parser('ingest-creative', help='attach completed native reports to a creative scenario')
+    creative.add_argument('scenario')
+    creative.add_argument('reports', type=Path, nargs='+')
+    commands.add_parser('creative-findings', help='print creative scenario outcomes by kind')
     query = commands.add_parser('categories', help='print failure counts in Markdown')
-    query.add_argument('--source', choices=('historical', 'bench', 'all'), default='historical')
+    query.add_argument('--source', choices=('historical', *BENCHMARK_SOURCES, 'all'), default='historical')
     query.add_argument('--limit', type=int, default=15)
-    commands.add_parser('brief', help='summarize the latest benchmark and active knowledge')
+    commands.add_parser('bets', help='print the durable candidate queue and exact gate decisions')
+    brief_cmd = commands.add_parser('brief', help='summarize the latest benchmark and active knowledge')
+    brief_cmd.add_argument('--full', action='store_true', help='include full hypothesis and decision histories')
     freeze = commands.add_parser('freeze-replay', help='freeze the first usable recorded archive for a category')
     freeze.add_argument('category')
     freeze.add_argument('--source-run', help='freeze an alternate from this exact recorded run ID')
@@ -373,8 +536,15 @@ def main():
             if args.limit < 1:
                 raise ValueError('--limit must be positive')
             print(categories(database, args.source, args.limit))
+        elif args.command == 'ingest-creative':
+            print(json.dumps(record_creative(database, args.scenario, args.reports), indent=2))
+        elif args.command == 'creative-findings':
+            print(json.dumps(creative_findings(database), indent=2))
+        elif args.command == 'bets':
+            with writer(database) as db:
+                print(json.dumps(bet_queue.inventory(db), indent=2))
         elif args.command == 'brief':
-            print(brief(database))
+            print(brief(database, full=args.full))
         elif args.command in ('freeze-replay', 'replay'):
             fixture = getattr(args, 'fixture', None) or category_replay(
                 database, args.category, checkpoint_path=getattr(args, 'checkpoint', None),

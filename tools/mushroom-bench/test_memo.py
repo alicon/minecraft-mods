@@ -1,0 +1,125 @@
+from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from fixtures import read_json, write_json
+from kb import KNOWLEDGE_DATABASE, writer
+from memo import owner_memo, publish_due_memos
+from plateau import SEGMENTS, check, finish_review, utc
+from thermostat import cycle
+
+
+PIN = 'a' * 40
+NAMES = [row['id'] for row in read_json(SEGMENTS)]
+AT = utc('2026-12-04T22:00:00Z')
+
+
+class MemoryGithub:
+    def __init__(self):
+        self.comments = []
+
+    def request(self, method, path, data=None):
+        if method == 'GET' and path.startswith('/issues/191/comments?'):
+            return self.comments
+        if method == 'GET':
+            identifier = int(path.rsplit('/', 1)[-1])
+            return self.comments[identifier - 1]
+        if method == 'POST' and path == '/issues/191/comments':
+            identifier = len(self.comments) + 1
+            result = {'id': identifier, 'html_url': f'https://github.com/alicon/minecraft-mods/issues/191#issuecomment-{identifier}',
+                      'issue_url': 'https://api.github.com/repos/alicon/minecraft-mods/issues/191',
+                      'user': {'login': 'operator'}, 'body': data['body']}
+            self.comments.append(result)
+            return result
+        raise AssertionError((method, path))
+
+
+class MemoTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.qa = Path(temp.name)
+        self.database = self.qa / KNOWLEDGE_DATABASE
+        self.github = MemoryGithub()
+        for option, value in [('production_pin', PIN), ('github_client', self.github)]:
+            patcher = patch(f'memo.{option}', return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        with writer(self.database) as db:
+            db.execute("INSERT INTO category (key, status) VALUES ('No route','architecture-suspect')")
+            db.executemany("""INSERT INTO run (id,revision,source,outcome,category,report,finished_at)
+                VALUES (?, ?, 'bench', 'fail-bot', 'No route', '/example', ?)""",
+                           [('first', PIN, AT.isoformat()), ('copied', PIN, AT.isoformat())])
+        self.score(AT, 4)
+
+    def score(self, at, wins):
+        write_json(self.qa / 'bench/results' / f'{PIN}.json',
+                   {'revision': PIN, 'finished_at': at.isoformat(), 'hosts': ['mac'], 'tick_rate': 20,
+                    'suite_sha256': 'suite', 'bridge_sha256': 'bridge', 'segments': {
+                        name: {'k': 10, 'pass': wins, 'fail-harness': 1} for name in NAMES
+                    }})
+
+    def test_one_screen_uses_scored_denominators_and_single_publication(self):
+        first, receipt = owner_memo(self.qa, at=AT, publish=True)
+        text = first.read_text()
+        self.assertLessEqual(len(text.splitlines()), 40)
+        self.assertIn('S0 4/9', text)
+        self.assertIn('No route · 1 · triage', text)
+        self.assertIn('Week-over-week change is unmeasured', text)
+        self.score(AT + timedelta(minutes=1), 6)
+        self.assertEqual(owner_memo(self.qa, at=AT + timedelta(minutes=2), publish=True)[1], receipt)
+        self.assertEqual(len(self.github.comments), 1)
+        self.assertEqual(first.read_text(), text)
+        next_week, _ = owner_memo(self.qa, at=AT + timedelta(days=7))
+        self.assertIn('S0 ▲ 6/9 (4/9)', next_week.read_text())
+
+    def test_linux_attempt_with_same_pin_does_not_replace_mac_memo_scores(self):
+        root = self.qa / 'bench/results'
+        old = read_json(root / f'{PIN}.json')
+        newer = AT + timedelta(minutes=1)
+        write_json(root / PIN / 'linux-measurement.json', {
+            **old, 'platform': 'linux', 'hosts': ['linux'], 'finished_at': newer.isoformat(),
+            'segments': {name: {'k': 10, 'pass': 10, 'fail-harness': 0} for name in NAMES},
+        })
+        memo, _ = owner_memo(self.qa, at=newer)
+        self.assertIn('S0 4/9', memo.read_text())
+
+    def test_post_promotion_baseline_marks_the_guard_without_losing_other_scores(self):
+        root = self.qa / 'bench/results'
+        path = root / f'{PIN}.json'
+        row = read_json(path)
+        row['segments'].pop('S6-end-entry')
+        row['omitted_regression_guards'] = ['S6-end-entry']
+        write_json(path, row)
+        memo, _ = owner_memo(self.qa, at=AT)
+        report = memo.read_text()
+        self.assertIn('S0 4/9', report)
+        self.assertIn('S6 regression guard', report)
+        self.assertIn('Active-stage product', report)
+
+    def test_memo_displays_thermostat_focus_with_the_single_drill_id(self):
+        with writer(self.database) as db:
+            snapshot = cycle(db, AT, qa_home=self.qa)
+        self.assertEqual(snapshot['dojo_focus'], 'walk')
+        memo, _ = owner_memo(self.qa, at=AT)
+        self.assertIn('**Dojo focus** walk unmeasured', memo.read_text())
+
+    def test_replayed_plateau_review_creates_one_stall_memo_with_its_bets(self):
+        with writer(self.database) as db:
+            request = check(self.qa, db, as_of=AT)['pending']
+            self.assertIsNotNone(request)
+            db.execute("INSERT INTO hypothesis (id, claim, status, experiment) VALUES (9, 'Interrupt unsafe travel', 'open', 'Run native S7')")
+            db.execute("INSERT INTO structural_bet VALUES (9,266,'Two more passes','No net gain')")
+        request_id = request['id']
+        write_json(self.qa / 'knowledge/convergence' / request_id / 'evidence.json', {'request': request})
+        finish_review(self.qa, request_id, 'verified review memo', AT)
+        publish_due_memos(self.qa, AT)
+        publish_due_memos(self.qa, AT + timedelta(hours=1))
+        self.assertEqual(len(self.github.comments), 2)
+        stall = self.github.comments[-1]['body']
+        self.assertIn('Mushroom QA stall memo', stall)
+        self.assertIn('architecture-suspect', stall)
+        self.assertIn('#266', stall)
+        self.assertIn('Run native S7', stall)

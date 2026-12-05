@@ -4,22 +4,46 @@
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import fcntl
 from itertools import zip_longest
+import json
+from math import lcm
 from pathlib import Path
 import re
 import signal
+import sqlite3
+import subprocess
 import tempfile
 from threading import Event
+import time
+from uuid import UUID
 
 from bench import DEFAULT_QA_HOME, DEFINITIONS, git
+from creative_rotation import CreativeRotation, NATIVE_PROOF
+from display_profile import display_runtime
+from gate_runtime import prepare_linux_revisions
 from fixtures import K, cases, now, read_json, sha256, write_json
+from history import mac_report
+from information_value import fingerprint, heartbeat_ready, history, reserve, samples
+from java_information import (chat_debug_value, choose_trial, hud_debug_value, java_inputs, needs_rig_review,
+                              record_java_result, world_identity)
+from java_priority import JavaEvidence
+from thermostat import heat_requests_variety
+from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
+from linux_worker import launch_linux_trial, recover_linux_trial
 from mac_retention import discard_mac_fixture_copy
-from results import summarize
+from postmortem_metrics import record_trial
+from regression_guards import END_ENTRY, GUARDS, regression_guards
+from results import record_chat_condition, record_hud_condition, summarize
 from windows_worker import collect_windows_trial, launch_windows_trial
-from worker import admit_workers, collect_mac_trial, launch_trial, snapshot, unpack
+from world_variety import fresh_seed, recent_worlds, record_world, seed_case
+from worker import REPO, admit_workers, collect_mac_trial, launch_trial, snapshot, unpack
+from bench_mix import request_work
+
+
+HOSTS = ('mac', 'windows', 'linux')
 
 
 @dataclass(frozen=True)
@@ -29,20 +53,30 @@ class Trial:
     rate: int
     name: str
     case: tuple
+    creative: str = ''
+    heartbeat_only: bool = False
+    exploration: bool = False
 
 
-def roster(plan, definitions, fixtures):
+def roster(plan, definitions, fixtures, *, host=None, reduce_regression_guards=False):
     groups = []
     for group in plan:
         label, revision, rate = (group[key] for key in ('label', 'revision', 'tick_rate'))
         if not re.fullmatch(r'[a-f0-9]{40}', revision) or type(rate) is not int or not 1 <= rate <= 1000:
             raise ValueError(f'Expected an exact commit and a valid tick rate for {label}')
+        guards = regression_guards(definitions, host, rate) if reduce_regression_guards else {}
         for name in group['segments']:
             starts = cases(fixtures, definitions[name], K)
             if not starts:
                 raise ValueError(f'{name} has no native fixtures')
-            groups.append([Trial(label, revision, rate, name, case) for case in starts])
-    return [trial for row in zip_longest(*groups) for trial in row if trial is not None]
+            cadence = guards[name]['standing_cadence'] if name in guards else 1
+            groups.append(([Trial(label, revision, rate, name, case,
+                                  heartbeat_only=group.get('heartbeat_only', False)) for case in starts], cadence))
+    queued = []
+    for cycle in range(lcm(*(cadence for _, cadence in groups))):
+        cycle_groups = (group[cycle % cadence::cadence] for group, cadence in groups)
+        queued.extend(trial for row in zip_longest(*cycle_groups) for trial in row if trial is not None)
+    return queued
 
 
 def is_starting(root):
@@ -51,6 +85,37 @@ def is_starting(root):
             if status.read_text().strip() in {'ready', 'resuming', 'finished', 'failed'}:
                 return False
     return True
+
+
+def creative_eligibility(qa, plan):
+    """Give scenario scout the same creative inputs that standing uses."""
+    rotation = CreativeRotation(qa, plan['mac_creative'])
+    jar = max((qa / 'mac-runtime').glob('mc-agent-mcp-*.jar'), key=lambda path: path.stat().st_mtime_ns)
+    bridge = sha256(jar)
+    new_inputs_only = plan.get('new_inputs_only', False)
+    managed = {name: rotation.stage(name) for name in rotation.adapters if rotation.stage(name) in NATIVE_PROOF}
+    if plan.get('information_value') and plan.get('world_variety', True):
+        return {'managed': list(rotation.adapters), 'eligible': list(managed), 'fingerprints': {}}
+    available, heartbeat, inputs = [], [], {}
+    with samples(qa, write=True) as db:
+        due = heartbeat_ready(db, 'Mac · Java', time.time())
+        for name, stage in managed.items():
+            trial = Trial('creative-scout', rotation.revision, 20, stage,
+                          (f'seed-{rotation.seed}', rotation.seed, None), creative=name)
+            definition = rotation.definition(stage, name)
+            definition = {**definition, 'environment': {
+                **definition.get('environment', {}), 'MUSHROOM_EXPEDITION_HUD_DEBUG': '1',
+            }}
+            key = fingerprint(java_inputs(trial, definition, 'mac', bridge))
+            inputs[name] = key
+            if needs_rig_review(db, key):
+                continue
+            score = history(db, key)
+            if not score['settled'] and (not new_inputs_only or not score['n']):
+                available.append(name)
+            elif due and score['settled'] and not score['known_failure']:
+                heartbeat.append(name)
+    return {'managed': list(managed), 'eligible': available or heartbeat, 'fingerprints': inputs}
 
 
 class Backlog:
@@ -66,42 +131,95 @@ class Backlog:
         self.plan_digest = sha256(plan_path)
         self.definitions = {entry['id']: entry for entry in read_json(DEFINITIONS)}
         plan = read_json(plan_path)
-        self.rosters = {host: roster(plan[host], self.definitions, self.bench / 'fixtures') for host in ('mac', 'windows')}
+        self.observer_thread = UUID(plan['mac_observer_thread']) if 'mac_observer_thread' in plan else None
+        self.information_value = plan.get('information_value', False)
+        if type(self.information_value) is not bool:
+            raise ValueError('information_value must be true or false')
+        self.new_inputs_only = plan.get('new_inputs_only', False)
+        if type(self.new_inputs_only) is not bool or (self.new_inputs_only and not self.information_value):
+            raise ValueError('new_inputs_only requires information-value scheduling')
+        reduce_guards = plan.get('reduce_regression_guards', False)
+        if type(reduce_guards) is not bool:
+            raise ValueError('reduce_regression_guards must be true or false')
+        self.guard_digest = sha256(GUARDS) if reduce_guards else None
+        self.rosters = {host: roster(plan.get(host, []), self.definitions, self.bench / 'fixtures',
+                                     host=host, reduce_regression_guards=reduce_guards)
+                        for host in HOSTS}
+        if not self.information_value and any(trial.heartbeat_only for trials in self.rosters.values() for trial in trials):
+            raise ValueError('Heartbeat-only groups require information-value scheduling')
+        self.creative = CreativeRotation(qa, plan['mac_creative']) if 'mac_creative' in plan else None
+        if self.creative and not self.rosters['mac']:
+            raise ValueError('Creative scout dispatch needs a Mac standing roster')
+        revisions = {trial.revision for trials in self.rosters.values() for trial in trials}
+        if self.creative:
+            revisions.add(self.creative.revision)
         self.archives = {}
-        for revision in dict.fromkeys(trial.revision for trials in self.rosters.values() for trial in trials):
-            if git('rev-parse', '--verify', f'{revision}^{{commit}}') != revision:
+        self.native_revisions = {}
+        self.world_variety = plan.get('world_variety', True)
+        for revision in sorted(revisions):
+            if (not re.fullmatch(r'[a-f0-9]{40}', revision)
+                    or git('rev-parse', '--verify', f'{revision}^{{commit}}') != revision):
                 raise ValueError(f'Unknown exact commit {revision}')
-            self.archives[revision] = snapshot(revision, self.bench / 'snapshots')
+            native_revision = display_runtime(REPO, revision, chat=True)
+            self.native_revisions[revision] = native_revision
+            self.archives[revision] = snapshot(native_revision, self.bench / 'snapshots')
         self.draining = Event()
         # Graceful shutdown stops claims. Native trials keep their original buffers and deadlines.
         self.native_stop = Event()
 
     def trial_path(self, trial, run_id):
-        return self.bench / 'runs' / trial.revision / trial.name / trial.case[0] / run_id
+        lane = 'creative' if trial.creative else 'runs'
+        name = trial.creative or trial.name
+        return self.bench / lane / trial.revision / name / trial.case[0] / run_id
 
     def receipt_path(self, trial, run_id):
+        if trial.creative:
+            return self.trial_path(trial, run_id) / 'creative-result.json'
         return self.bench / 'results' / trial.revision / f'{run_id}.json'
+
+    def creative_trial(self, scenario, seed=None):
+        creative = self.creative
+        seed = creative.seed if seed is None else seed
+        return Trial('creative-scout', creative.revision, 20, creative.stage(scenario),
+                     (f'seed-{seed}', seed, None), creative=scenario, exploration=True)
+
+    def definition(self, trial):
+        definition = (self.creative.definition(trial.name, trial.creative) if trial.creative
+                      else self.definitions[trial.name])
+        if trial.revision not in getattr(self, 'native_revisions', {}):
+            return definition
+        return {**definition, 'environment': {**definition.get('environment', {}), 'MUSHROOM_EXPEDITION_HUD_DEBUG': '1'}}
+
 
     def native_trial(self, host, slot, lease, trial, run_id):
         archive, digest = self.archives[trial.revision]
         root = self.trial_path(trial, run_id)
-        segment = self.definitions[trial.name]
+        segment = self.definition(trial)
+        revision = self.native_revisions[trial.revision]
         if host == 'windows':
-            return launch_windows_trial(archive, digest, self.jar, self.bridge_digest, trial.revision, root,
+            return launch_windows_trial(archive, digest, self.jar, self.bridge_digest, revision, root,
                                         segment, trial.case, slot, trial.rate, self.native_stop)
+        if host == 'linux':
+            if revision != trial.revision:
+                prepare_linux_revisions(self.qa, trial.revision, [revision])
+            return launch_linux_trial(self.pool, digest, self.bridge_digest, revision, root,
+                                      segment, trial.case, slot, trial.rate, self.native_stop, watch=trial.exploration)
         with tempfile.TemporaryDirectory(prefix='mushroom-bench-', dir='/private/tmp') as scratch:
             source = Path(scratch)
-            unpack(archive, digest, source, trial.revision)
-            return launch_trial(self.runtime, self.jar, trial.revision, source, root, segment, trial.case,
-                                slot, lease, trial.rate, self.native_stop)
+            unpack(archive, digest, source, revision)
+            observer = {'observer_thread': self.observer_thread} if self.observer_thread else {}
+            return launch_trial(self.runtime, self.jar, revision, source, root, segment, trial.case,
+                                slot, lease, trial.rate, self.native_stop, **observer)
 
     def recover(self, host, trial, run_id):
         root = self.trial_path(trial, run_id)
+        if host == 'linux':
+            return recover_linux_trial(self.pool, root, self.native_stop) if (root / 'linux-job.json').is_file() else None
         launch = root / 'launch.json'
         if not launch.is_file():
             return None
         request = read_json(launch)
-        segment = self.definitions[trial.name]
+        segment = self.definition(trial)
         if host == 'windows':
             return collect_windows_trial(root, segment, trial.case, request, self.native_stop)
         return collect_mac_trial(root, request, segment, trial.case, self.native_stop)
@@ -110,20 +228,131 @@ class Backlog:
         if result is None:
             fixture, seed, path = trial.case
             result = {'host': host, 'fixture': fixture, 'seed': seed,
-                      'origin': self.definitions[trial.name]['start']['origin'],
+                      'origin': self.definition(trial)['start']['origin'],
                       'fixture_sha256': read_json(path / 'fixture.json')['sha256_of_tar'] if path else None,
                       'outcome': 'fail-harness', 'category': error or 'Standing trial lost its launcher receipt',
                       'report': str(self.trial_path(trial, run_id)), 'returncode': None, 'timed_out': False}
+        definition = self.definition(trial)
+        chat_debug = chat_debug_value(definition) != '0'
+        hud_debug = hud_debug_value(trial.revision, definition) == '1'
+        result = record_hud_condition(result, hud_debug)
+        result = record_world(record_chat_condition(result, chat_debug), trial.case[1])
+        finished = now()
+        qa_home = self.bench.parent
+        record_trial(qa_home, trial.revision, trial.name, result, finished)
+        native_rev = getattr(self, 'native_revisions', {}).get(trial.revision, trial.revision)
         write_json(self.receipt_path(trial, run_id), {
             'revision': trial.revision, 'run_id': run_id, 'tick_rate': trial.rate,
-            'chat_debug': False, 'hud_debug': False,
-            'started_at': began, 'finished_at': now(), 'launcher_policy': 'rules',
+            **({'native_revision': native_rev} if native_rev != trial.revision else {}),
+            'chat_debug': chat_debug, 'hud_debug': hud_debug,
+            'started_at': began, 'finished_at': finished, 'launcher_policy': 'rules',
+            'observer_handoff': result.get('observer_handoff', False),
             'snapshot_sha256': self.archives[trial.revision][1], 'bridge_sha256': self.bridge_digest,
             'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,
+            **({'live_view': False, 'platform': 'linux'} if host == 'linux' else {}),
+            **({'scenario': trial.creative} if trial.creative else {}),
             'segments': {trial.name: summarize([result])}, 'headline': {'product_of_pass_rates': None},
         })
         discard_mac_fixture_copy(self.trial_path(trial, run_id), result, self.bench / 'retention.jsonl')
         print(f'{host} settled {run_id} {trial.label} {trial.name}/{trial.case[0]} {result["outcome"]}', flush=True)
+
+    def sync_creative(self, state):
+        pending = state.get('creative_imports', {})
+        for run_id, path in list(pending.items()):
+            path = Path(path)
+            try:
+                receipt = read_json(path)
+                summary, = receipt['segments'].values()
+                result, = summary['runs']
+                report = Path(result['report'])
+                native = mac_report(report)
+                if native is not None and native.finished_at:
+                    if native.revision != receipt['revision']:
+                        raise ValueError('The creative report has a different source revision')
+                    if native.outcome == 'pass' and result['outcome'] != 'pass':
+                        raise ValueError('The launcher passed without the creative case native witness')
+                    recorded = record_creative(self.qa / KNOWLEDGE_DATABASE, receipt['scenario'], [report])
+                    write_json(path.with_name('knowledge-import.json'), recorded)
+                else:
+                    write_json(path.with_name('knowledge-import.json'),
+                               {'status': 'unavailable', 'reason': 'No completed native report'})
+                del pending[run_id]
+            except (OSError, TimeoutError, sqlite3.Error) as error:
+                print(f'Mac creative import deferred for {run_id}: {error}', flush=True)
+            except (KeyError, ValueError) as error:
+                write_json(path.with_name('knowledge-import.json'),
+                           {'status': 'rejected', 'reason': str(error)})
+                del pending[run_id]
+
+    def information_trial(self, host, state, trials, selected, run_id, inputs_cache):
+        def candidate_entries():
+            if selected:
+                scenario, cycle = selected
+                entry = {'creative': scenario, 'cycle': cycle}
+                if variety:
+                    preset = self.creative.preset(scenario)
+                    group = self.creative.natural_groups.get(scenario) or ('peaks' if preset == 'mountain-climb' else None)
+                    entry['seed'] = fresh_seed(seen, biomes, group=group, village=preset == 'near-village')
+                yield self.creative_trial(scenario, entry.get('seed')), entry
+            positions = range(state['next'], state['next'] + len(trials))
+            if variety:
+                natural = [index for index in positions
+                           if self.definition(trials[index % len(trials)])['start']['kind'] == 'fresh']
+                if natural:
+                    index = min(natural, key=lambda index: scenarios[trials[index % len(trials)].name])
+                    seed = fresh_seed(seen, biomes)
+                    yield replace(trials[index % len(trials)], label='world-exploration', case=seed_case(seed),
+                                  heartbeat_only=False, exploration=True), {'index': index, 'seed': seed}
+            for index in positions:
+                yield trials[index % len(trials)], {'index': index}
+
+        def candidates():
+            observer_handoff = host == 'mac' and self.observer_thread is not None
+            for trial, entry in candidate_entries():
+                if 'seed' in entry:
+                    inputs = java_inputs(trial, self.definition(trial), host, self.bridge_digest,
+                                         observer_handoff=observer_handoff)
+                else:
+                    if trial not in inputs_cache:
+                        inputs_cache[trial] = java_inputs(trial, self.definition(trial), host, self.bridge_digest,
+                                                         observer_handoff=observer_handoff)
+                    inputs = inputs_cache[trial]
+                yield trial, entry, inputs
+
+        active = {entry.get('input_fingerprint') for entry in state['live'].values()}
+        at = time.time()
+        with samples(self.qa, write=True) as db:
+            variety = getattr(self, 'world_variety', False)
+            if variety:
+                seen, biomes, scenarios = recent_worlds(db, at)
+            evidence = JavaEvidence(db, host, at, runtimes=self.native_revisions)
+            target = choose_trial(db, candidates(), active, host, at, new_inputs_only=self.new_inputs_only,
+                                  explore=heat_requests_variety(db, at), evidence=evidence)
+            if target is None:
+                return None
+            trial, entry, inputs, intent = target
+            weight = evidence.fixture(trial.revision, inputs)
+            if not reserve(db, run_id, inputs, intent, at,
+                           world=world_identity(trial.creative or trial.name, trial.case, self.definition(trial),
+                                                home=self.qa, revision=self.native_revisions[trial.revision],
+                                                tick_rate=trial.rate),
+                           priority=weight):
+                return None
+        entry.update(input_fingerprint=fingerprint(inputs), qa_intent=intent, information_weight=weight.weight)
+        return trial, entry
+
+    def sync_information(self, state):
+        pending = state.get('information_imports', {})
+        if not pending:
+            return
+        try:
+            with samples(self.qa, write=True) as db:
+                for run_id, path in pending.items():
+                    record_java_result(db, run_id, Path(path))
+        except (OSError, ValueError, sqlite3.Error) as error:
+            print(f'Standing scheduling receipt import deferred: {error}', flush=True)
+        else:
+            pending.clear()
 
     def run_host(self, host):
         trials = self.rosters[host]
@@ -132,22 +361,42 @@ class Backlog:
         state_path = self.state_dir / f'{host}-trials.json'
         identity = {'bridge_sha256': self.bridge_digest, 'suite_sha256': self.suite_digest,
                     'archives': {revision: digest for revision, (_, digest) in self.archives.items()}}
+        creative = self.creative if host == 'mac' else None
+        if creative:
+            identity['creative_catalog_sha256'] = sha256(SCENARIO_CATALOG)
         state = (read_json(state_path) if state_path.exists() else
-                 {'next': 0, 'live': {}, 'plan_sha256': self.plan_digest, 'identity': identity})
+                 {'next': 0, 'live': {}, 'plan_sha256': self.plan_digest,
+                  'regression_guards_sha256': self.guard_digest, 'identity': identity})
         if state['plan_sha256'] != self.plan_digest:
             raise ValueError('Use a new state directory when changing a standing roster')
+        if state.get('regression_guards_sha256') != self.guard_digest:
+            raise ValueError('Use a new state directory when changing the regression guard roster')
         if state['live'] and state['identity'] != identity:
             raise ValueError('Recover outstanding standing trials with their original bridge and suite')
         state['identity'] = identity
         jobs = {}
-        with ThreadPoolExecutor() as executor:
+        next_creative_import = 0
+        next_information_import = 0
+        information_retry_at = 0
+        information = getattr(self, 'information_value', False)
+        ordinary = [index for index, trial in enumerate(trials) if trial.name != END_ENTRY]
+        inputs_cache = {}
+        with request_work(self.pool, host, "exploration"), ThreadPoolExecutor() as executor:
             for run_id, entry in list(state['live'].items()):
-                trial = trials[entry['index'] % len(trials)]
+                scenario = entry.get('creative')
+                seed = entry.get('seed')
+                trial = self.creative_trial(scenario, seed) if scenario else trials[entry['index'] % len(trials)]
+                if seed is not None and not scenario:
+                    trial = replace(trial, label='world-exploration', case=seed_case(seed), heartbeat_only=False, exploration=True)
                 receipt = self.receipt_path(trial, run_id)
                 if receipt.is_file():
                     if host == 'mac':
                         result, = read_json(receipt)['segments'][trial.name]['runs']
                         discard_mac_fixture_copy(self.trial_path(trial, run_id), result, self.bench / 'retention.jsonl')
+                    if scenario:
+                        state.setdefault('creative_imports', {})[run_id] = str(receipt)
+                    if entry.get('input_fingerprint'):
+                        state.setdefault('information_imports', {})[run_id] = str(receipt)
                     del state['live'][run_id]
                 else:
                     jobs[executor.submit(self.recover, host, trial, run_id)] = (run_id, trial, None)
@@ -159,15 +408,23 @@ class Backlog:
                     run_id, trial, lease = jobs.pop(future)
                     try:
                         result, error = future.result(), None
-                    except (OSError, RuntimeError, ValueError) as failure:
+                    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as failure:
                         result, error = None, f'{type(failure).__name__}: {failure}'
                     finally:
                         if lease is not None:
                             lease.close()
                     self.publish(host, trial, run_id, state['live'][run_id]['started_at'], result, error)
+                    if trial.creative:
+                        state.setdefault('creative_imports', {})[run_id] = str(self.receipt_path(trial, run_id))
+                    if state['live'][run_id].get('input_fingerprint'):
+                        state.setdefault('information_imports', {})[run_id] = str(self.receipt_path(trial, run_id))
                     del state['live'][run_id]
                     write_json(state_path, state)
-                if self.may_admit():
+                if state.get('information_imports') and time.monotonic() >= next_information_import:
+                    self.sync_information(state)
+                    write_json(state_path, state)
+                    next_information_import = time.monotonic() + (5 if state['information_imports'] else 0)
+                if self.may_admit() and time.monotonic() >= information_retry_at:
                     starting = (sum(is_starting(self.trial_path(trial, run_id))
                                     for run_id, trial, _ in jobs.values()) if host == 'mac' else 0)
                     try:
@@ -177,14 +434,51 @@ class Backlog:
                         claims = []
                     for slot, lease in claims:
                         index = state['next']
-                        trial = trials[index % len(trials)]
+                        selected = creative.next_selection(state.get('creative_cycle', -1)) if creative else None
                         run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ') + f'-standing-{host}'
-                        state['live'][run_id] = {'index': index, 'slot': slot, 'started_at': now()}
-                        state['next'] += 1
+                        if information:
+                            if time.monotonic() < information_retry_at:
+                                lease.close()
+                                continue
+                            try:
+                                admitted = self.information_trial(host, state, trials, selected, run_id, inputs_cache)
+                            except sqlite3.Error as error:
+                                lease.close()
+                                information_retry_at = time.monotonic() + 15
+                                print(f'Standing admission deferred while the knowledge store is busy: {error}', flush=True)
+                                continue
+                            except (OSError, RuntimeError, ValueError):
+                                lease.close()
+                                raise
+                            if admitted is None:
+                                lease.close()
+                                continue
+                            trial, entry = admitted
+                        elif selected:
+                            scenario, cycle = selected
+                            trial = self.creative_trial(scenario)
+                            entry = {'creative': scenario, 'cycle': cycle}
+                        else:
+                            if not ordinary:
+                                lease.close()
+                                continue
+                            # Keep original roster indices so old live trials can still reattach.
+                            index += min((position - index) % len(trials) for position in ordinary)
+                            trial = trials[index % len(trials)]
+                            entry = {'index': index}
+                        if 'cycle' in entry:
+                            state['creative_cycle'] = entry.pop('cycle')
+                        else:
+                            state['next'] = entry['index'] + 1
+                        state['live'][run_id] = {**entry, 'slot': slot, 'started_at': now()}
                         write_json(state_path, state)
                         jobs[executor.submit(self.native_trial, host, slot, lease, trial, run_id)] = (run_id, trial, lease)
                         print(f'{host} admitted slot {slot} {run_id} {trial.label} {trial.name}/{trial.case[0]} '
                               f'at {trial.rate} TPS', flush=True)
+                if creative and state.get('creative_imports') and time.monotonic() >= next_creative_import:
+                    self.sync_creative(state)
+                    write_json(state_path, state)
+                    next_creative_import = time.monotonic() + 30
                 if jobs:
                     wait(jobs, timeout=1, return_when=FIRST_COMPLETED)
                 elif self.may_admit():
@@ -200,7 +494,11 @@ def main():
     parser.add_argument('--qa-home', type=Path, default=DEFAULT_QA_HOME)
     parser.add_argument('--state-dir', type=Path, required=True)
     parser.add_argument('--plan', type=Path, required=True)
+    parser.add_argument('--creative-eligibility', action='store_true')
     args = parser.parse_args()
+    if args.creative_eligibility:
+        print(json.dumps(creative_eligibility(args.qa_home, read_json(args.plan))))
+        return
     args.state_dir.mkdir(parents=True, exist_ok=True)
     with (args.state_dir / 'standing.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -208,8 +506,8 @@ def main():
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: backlog.draining.set())
         print('Standing benchmark archives verified. Waiting for admission.', flush=True)
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            for future in [executor.submit(backlog.run_host, host) for host in ('mac', 'windows')]:
+        with ThreadPoolExecutor(max_workers=len(HOSTS)) as executor:
+            for future in [executor.submit(backlog.run_host, host) for host in HOSTS]:
                 future.result()
 
 

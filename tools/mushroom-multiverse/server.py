@@ -17,7 +17,12 @@ from access_origin import Access
 from audit import QA_HOME, ROOT, SOURCE, bug_counts, connect, decode, detail, export_audit, initialize, records, resolve_feedback, review_queue, submit_feedback
 from control import ControlError, enqueue, status as control_status
 from incident_queue import incident_queue
-from live_views import LiveCapture, RUN as LIVE_RUN, WINDOWS_RUN as WINDOWS_LIVE_RUN, list_views
+from live_views import LINUX_RUN as LINUX_LIVE_RUN
+from live_views import LiveCapture, LiveViewIndex, RUN as LIVE_RUN, WINDOWS_RUN as WINDOWS_LIVE_RUN, fleet_health, fleet_hosts, list_views
+import dojo
+import pokes
+from poke_delivery import run_delivery
+from threading import Event, Thread
 from qa_reports import agent_credit, report_bug, report_fix
 from release_status import release_status
 from scenarios import assign_scenario, scenario_assignments, scenario_catalog
@@ -26,13 +31,14 @@ from timeline_data import PLATFORMS, SAMPLE_TTL, timeline_window
 WEB = SOURCE/"web"
 TOKEN = ROOT/"lan-token"
 STATIC = {"": "index.html","app.js":"app.js","style.css":"style.css","swimlanes.js":"swimlanes.js",
-          "incident-queue.js":"incident-queue.js", "live-views.js":"live-views.js",
+          "incident-queue.js":"incident-queue.js", "live-views.js":"live-views.js", "dojo.js":"dojo.js",
           "favicon.png":"favicon.png",
           "media/treat-truce.jpg":"media/treat-truce.jpg",
           "media/last-walk-home.jpg":"media/last-walk-home.jpg",
           "media/tiny-barrel-roll.jpg":"media/tiny-barrel-roll.jpg"}
 
 LIVE_CAPTURE = LiveCapture()
+LIVE_VIEW_INDEX = LiveViewIndex()
 
 def overview(db):
     meta = dict(db.execute("SELECT key,value FROM metadata").fetchall())
@@ -171,13 +177,14 @@ class AuditHTTP(BaseHTTPRequestHandler):
             self.json({"error":"Route unavailable"},404)
             return
         if route == "api/live-views":
-            self.json({"views": [view.summary() for view in list_views(QA_HOME)]})
+            self.json({"views": [view.summary() for view in LIVE_VIEW_INDEX.get(QA_HOME, list_views)], "hosts": fleet_hosts(QA_HOME), "health": fleet_health(QA_HOME)})
             return
         if route.startswith("api/live-views/"):
             run = route.removeprefix("api/live-views/").removesuffix("/frame")
             view = None
-            if route.endswith("/frame") and (LIVE_RUN.fullmatch(run) or WINDOWS_LIVE_RUN.fullmatch(run)):
-                view = next((view for view in list_views(QA_HOME) if view.run == run), None)
+            if route.endswith("/frame") and any(pattern.fullmatch(run)
+                                               for pattern in (LIVE_RUN, WINDOWS_LIVE_RUN, LINUX_LIVE_RUN)):
+                view = next((view for view in LIVE_VIEW_INDEX.get(QA_HOME, list_views) if view.run == run), None)
             if view is None:
                 self.json({"error": "Live run unavailable."}, 404)
                 return
@@ -186,6 +193,18 @@ class AuditHTTP(BaseHTTPRequestHandler):
                 self.wfile.write(pixels)
             else:
                 self.json({"error": "Awaiting a fresh game frame."}, 503)
+            return
+        if route == "api/qa/dojo":
+            self.json(dojo.summary(QA_HOME, highlight_key=query.get('highlight', [None])[0]))
+            return
+        if route == "api/qa/dojo/clip-frame":
+            pixels = dojo.clip_frame(QA_HOME, query.get('drill', [''])[0], query.get('frame', [''])[0],
+                                     query.get('day', [None])[0], query.get('kind', [None])[0])
+            if pixels is None:
+                self.json({"error": "No such clip frame."}, 404)
+            else:
+                self.response(200, "image/png", len(pixels))
+                self.wfile.write(pixels)
             return
         if route == "api/control":
             self.json(control_status(QA_HOME, can_manage=self.server.cloudflare is not None))
@@ -224,6 +243,21 @@ class AuditHTTP(BaseHTTPRequestHandler):
                           qa_team.agent_browser(QA_HOME, manage, incidents=incident_queue(db)['items']))
             self.json(dict(result, can_manage=manage))
             return
+        if route in ('api/control/pokes', 'api/control/poke-image'):
+            if self.server.cloudflare is None:
+                self.json({'error': 'Sign in as the Multiverse owner.'}, 403)
+                return
+            request_id = query.get('id', [None])[0]
+            try:
+                if route.endswith('poke-image'):
+                    mime, payload = pokes.asset(QA_HOME, request_id)
+                    self.response(200, mime, len(payload))
+                    self.wfile.write(payload)
+                else:
+                    self.json(pokes.listing(QA_HOME, request_id))
+            except ControlError as error:
+                self.json({'error': str(error)}, error.code)
+            return
         fields = {key:values[0] for key,values in query.items()}
         with connect() as db:
             if route == "api/approvals":
@@ -232,7 +266,7 @@ class AuditHTTP(BaseHTTPRequestHandler):
                     return
                 result = approvals.listing(db, QA_HOME)
             elif route == "api/overview":
-                result = overview(db)
+                result = dict(overview(db), can_manage=self.server.cloudflare is not None)
             elif route in {"api/qa/credit", "api/qa/scenarios", "api/qa/assignments"}:
                 try:
                     if route.endswith("credit"):
@@ -265,6 +299,7 @@ class AuditHTTP(BaseHTTPRequestHandler):
                 if result is None:
                     self.json({"error":"Record unavailable"},404)
                     return
+                result["can_manage"] = self.server.cloudflare is not None
             elif route == "api/feedback":
                 result = review_queue(db,fields.get("q",""))
             elif route == "api/export":
@@ -299,7 +334,7 @@ class AuditHTTP(BaseHTTPRequestHandler):
             self.json(result)
             return
         if route in {"api/control/actions", "api/control/jobs", "api/control/job-action",
-                     "api/control/scenario-idea", "api/control/agent-guidance"}:
+                     "api/control/scenario-idea", "api/control/agent-guidance", "api/control/poke"}:
             self.control_action(route)
             return
         if route in {"api/qa/bugs", "api/qa/fixes", "api/qa/assignments"}:
@@ -356,10 +391,15 @@ class AuditHTTP(BaseHTTPRequestHandler):
             return
         try:
             size = int(self.headers.get('Content-Length', '0'))
-            if not 0 < size <= 4096:
+            maximum = pokes.MAX_REQUEST if route == 'api/control/poke' else 4096
+            if not 0 < size <= maximum:
                 raise ControlError('Invalid runner control request size.')
             data = json.loads(self.rfile.read(size))
-            if route == "api/control/jobs":
+            if route == 'api/control/poke':
+                with connect() as db:
+                    result = pokes.submit(QA_HOME, data, 'operator-web', lambda record: db.execute(
+                        'SELECT 1 FROM records WHERE id = ?', (record,)).fetchone() is not None)
+            elif route == "api/control/jobs":
                 result = mission.submit(QA_HOME, data, 'operator-web')
             elif route == "api/control/job-action":
                 result = mission.edit(QA_HOME, data)
@@ -391,8 +431,14 @@ def main():
     with ThreadingHTTPServer((args.bind,args.port),AuditHTTP) as server:
         server.access = TOKEN.read_text().strip()
         server.cloudflare = Access(*args.cloudflare) if args.cloudflare else None
+        stopping = Event()
+        if server.cloudflare:
+            Thread(target=run_delivery, args=(QA_HOME, stopping), daemon=True, name='owner-pokes').start()
         print(f"Mushroom Multiverse listening on {args.bind}:{args.port}",flush=True)
-        server.serve_forever()
+        try:
+            server.serve_forever()
+        finally:
+            stopping.set()
 
 if __name__ == "__main__":
     main()

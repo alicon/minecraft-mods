@@ -1,5 +1,6 @@
 from argparse import Namespace
 import base64
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -13,12 +14,14 @@ from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
-from bench import import_trials, mac_reattach_requests, run as run_benchmark
+from bench import import_trials, mac_reattach_requests, result_path, run as run_benchmark
 from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
+from heldout import HeldOut
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room, make_room_for_mac_trial
 from results import classify, compare, fisher_exact, headline, record_native_proof, summarize, violation_counts, wilson95
 from windows_worker import collect_windows_trial, fetch_report, pending_frame, publish_frame, read_native_receipt, remote
-from worker import admit_workers, close_trial, collect_mac_trial, launch_trial, wall_timeout_seconds
+from worker import (OBSERVER_HANDOFF, admit_workers, close_trial, collect_mac_trial,
+                    launch_trial, legacy_debug_view, wall_timeout_seconds)
 
 
 PASS = {
@@ -88,13 +91,14 @@ class AdmissionTests(unittest.TestCase):
                              host='windows', slot_wait=1, resume=[], reattach=[], reattach_mac=[], gate_priority=True)
             definitions = {'S4': {'id': 'S4', 'start': {}, 'max_ticks': 200}}
 
-            def admit(*arguments):
+            def admit(*arguments, **options):
+                self.assertFalse(options['defer_to_gate'])
                 with self.assertRaisesRegex(TimeoutError, 'gate is first'):
                     admit_workers(pool, 1, 0, 'windows', defer_to_gate=True)
                 mac_slot, mac_lease = admit_workers(pool, 1, 0, 'mac', defer_to_gate=True)[0]
                 with mac_lease:
                     self.assertEqual(mac_slot, 0)
-                return admit_workers(*arguments)
+                return admit_workers(*arguments, **options)
 
             def launch(_archive, _digest, _jar, _bridge, _revision, root, _segment, case, gate_slot, _rate, _stop):
                 standing_slot, standing_lease = admit_workers(pool, 1, 0, 'windows', defer_to_gate=True)[0]
@@ -156,7 +160,8 @@ class AdmissionTests(unittest.TestCase):
             roster = [('seed-1', 1, None), ('seed-2', 2, None)]
             events = []
 
-            def admit(*arguments):
+            def admit(*arguments, **options):
+                self.assertTrue(options['defer_to_gate'])
                 if sample['available_gib'] == 7:
                     with self.assertRaises(TimeoutError):
                         admit_workers(*arguments)
@@ -176,10 +181,11 @@ class AdmissionTests(unittest.TestCase):
                     patch('bench.cases', return_value=roster), \
                     patch('bench.admit_workers', side_effect=admit), \
                     patch('bench.launch_windows_trial', side_effect=launch):
-                run_benchmark(args, qa, definitions)
+                result = run_benchmark(args, qa, definitions)
             self.assertEqual(events, ['seed-1', 'launch deferred for memory', 'seed-2'])
-            result = read_json(qa / 'bench' / 'results' / f'{revision}.json')
             self.assertEqual(result['segments']['S0']['pass'], 2)
+            self.assertTrue((qa / 'bench' / 'results' / revision / f'{result["run_id"]}.json').is_file())
+            self.assertFalse((qa / 'bench' / 'results' / f'{revision}.json').exists(), 'HUD-off evidence is attempt-only')
 
     def test_windows_blocks_live_ports_and_holds_budget_for_an_unseen_startup(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -280,6 +286,18 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual((self.report / 'playtest.log').read_text().count('Benchmark native'), 1)
         self.assertEqual(classify(self.report, PASS, 1)[0], 'fail-harness')
 
+    def test_player_alert_keeps_the_terminal_bot_classification_and_own_counter(self):
+        event = {'id': 'P4-advice-dropped', 'subject': 'player', 'detail': 'No action started'}
+        self.write(status='failed', controller_log='Error: Scout failed\n')
+        (self.report / 'mushroom-violations.jsonl').write_text(json.dumps(event), encoding='utf-8')
+        self.assertEqual(classify(self.report, PASS, 1), ('fail-bot', 'Error: Scout failed'))
+        self.assertEqual(violation_counts(self.report), {})
+        player = violation_counts(self.report, subject='player')
+        self.assertEqual(player, {'P4-advice-dropped': 1})
+        flags = summarize([{'outcome': 'fail-bot', 'category': 'Scout failed', 'player_violations': player}])
+        self.assertEqual(flags['player_violations_by_id'], player)
+        self.assertEqual(flags['mushroom_violations'], 0)
+
     def test_bot_error_category_uses_last_error_without_dynamics(self):
         self.write(status='failed', controller_log='Error: test 4\nAssertionError [ERR_ASSERTION]: Block  at -42,\t64, 193\n    at bot.js:10\n')
         self.assertEqual(classify(self.report, PASS, 1), ('fail-bot', 'AssertionError [ERR_ASSERTION]: Block at -N, N, N'))
@@ -336,6 +354,16 @@ class ClassifierTests(unittest.TestCase):
 
 
 class StatisticsTests(unittest.TestCase):
+    def test_linux_report_selectors_keep_platform_in_result_path(self):
+        revision = '0123456789abcdef0123456789abcdef01234567'
+        results = Path('/bench/results')
+        with patch('bench.git', return_value=revision) as resolve:
+            for prefix in ('', 'baseline-', 'linux-', 'baseline-linux-'):
+                with self.subTest(prefix=prefix):
+                    self.assertEqual(result_path(results, prefix + revision[:8]),
+                                     results / f'{prefix}{revision}.json')
+            resolve.assert_called_with('rev-parse', '--verify', revision[:8] + '^{commit}')
+
     def test_known_wilson_and_fisher_values(self):
         low, high = wilson95(3, 9)
         self.assertAlmostEqual(low, 0.1205838183869109)
@@ -411,6 +439,94 @@ class FixtureTests(unittest.TestCase):
                 prepare_restore(fixture, report)
 
 class MacWorkerTests(unittest.TestCase):
+    def test_mac_launcher_starts_observer_only_after_native_inboxes_are_ready(self):
+        revision = 'a' * 40
+        owner = '01a23e7c-70c8-79e0-bb49-9ffc8f88685e'
+        with tempfile.TemporaryDirectory() as temp:
+            qa = Path(temp)
+            source, root = qa / 'source', qa / 'trial'
+            controller = source / OBSERVER_HANDOFF
+            controller.parent.mkdir(parents=True)
+            controller.touch()
+            game, observer = Mock(pid=1001), Mock(pid=1002)
+            report = root / 'expedition-survival.test'
+
+            def launch(command, **options):
+                if command[0] != '/bin/sh':
+                    self.assertEqual(command[command.index('--launcher-pid') + 1], '1001')
+                    self.assertTrue((report / 'observer-stop-enabled').is_file())
+                    self.assertNotIn('pass_fds', options)
+                    return observer
+                self.assertEqual(options['env']['MUSHROOM_EXPEDITION_OBSERVER_HANDOFF'], '1')
+                return game
+
+            def wait(timeout):
+                if not report.exists():
+                    report.mkdir()
+                    for name in ('live-view-enabled', 'observer-stop-enabled', 'actions.jsonl'):
+                        (report / name).touch()
+                    (report / 'status').write_text('ready')
+                    raise subprocess.TimeoutExpired('native', timeout)
+                return 0
+
+            game.wait.side_effect = wait
+            segment = {'stage': 'iron', 'max_ticks': 20, 'pass': PASS, 'start': {'origin': 'natural'}}
+            with patch('worker.subprocess.Popen', side_effect=launch), patch('worker.legacy_debug_view'):
+                result = launch_trial(qa / 'mac-runtime', qa / 'bridge.jar', revision, source, root, segment,
+                                      ('seed-1', 1, None), 0, Mock(), 20, Event(), observer_thread=owner)
+            self.assertEqual(result['returncode'], 0)
+            self.assertEqual(read_json(root / 'observer-launch.json')['pid'], 1002)
+            self.assertTrue(read_json(root / 'launch.json')['observer_handoff'])
+            self.assertTrue(result['observer_handoff'])
+
+    def test_private_mode_does_not_project_live_debug_for_legacy_launchers(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch('worker.subprocess.Popen') as launch:
+                with legacy_debug_view(root, root / 'old-source', root, 20, {}, enabled=False):
+                    launch.assert_not_called()
+                self.assertFalse((root / 'debug-view-launcher.log').exists())
+                with legacy_debug_view(root, root / 'old-source', root, 20, {}, enabled=True):
+                    launch.assert_called_once()
+                self.assertTrue((root / 'debug-view-launcher.log').is_file())
+
+    def test_held_out_native_runner_keeps_fixture_ids_in_the_private_attempt(self):
+        name = 'S0-adopt'
+        revision = 'a' * 40
+        identity = 'seed-90210'
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()) as rendered:
+            qa = Path(temp)
+            private = qa / 'bench/held-out/mac'
+            private.mkdir(parents=True, mode=0o700)
+            runtime = qa / 'mac-runtime'
+            runtime.mkdir()
+            (runtime / 'mc-agent-mcp-test.jar').write_bytes(b'bridge')
+            options = Namespace(slot_wait=10, segments=[name], baseline=False, host='mac',
+                                tick_rate=20, revision=revision, resume=[], reattach=[], reattach_mac=[])
+            definitions = {name: {'stage': 'adoption', 'start': {'kind': 'fresh', 'origin': 'natural'},
+                                  'max_ticks': 1, 'pass': PASS}}
+            held_out = HeldOut(private, 1, 'f' * 64, {name: [(identity, 90210, None)]})
+
+            def launch(_runtime, _jar, _revision, _source, root, definition, case, *_):
+                self.assertTrue(root.is_relative_to(private))
+                self.assertEqual(case, (identity, 90210, None))
+                self.assertEqual(definition['environment']['MUSHROOM_EXPEDITION_LIVE_VIEW'], '0')
+                return {'host': 'mac', 'fixture': identity, 'seed': 90210, 'outcome': 'pass', 'category': None,
+                        'report': str(root), 'returncode': 0}
+
+            with patch('bench.git', return_value=revision), \
+                    patch('bench.snapshot', return_value=(qa / 'archive', 'b' * 64)), \
+                    patch('bench.unpack'), patch('bench.mac_trial_disk_has_room', return_value=True), \
+                    patch('bench.admit_workers', return_value=[(0, Mock())]), \
+                    patch('bench.launch_trial', side_effect=launch):
+                result = run_benchmark(options, qa, definitions, held_out=held_out)
+
+            wanted = private / 'v1/results' / revision / f'{result["run_id"]}.json'
+            self.assertEqual(read_json(wanted)['segments'][name]['runs'][0]['fixture'], identity)
+            self.assertFalse(result['live_view'])
+            self.assertNotIn(identity, rendered.getvalue())
+            self.assertFalse((qa / 'bench/results').exists())
+
     def test_mac_disk_ceiling_blocks_admission_at_eighty_five_percent(self):
         below = Namespace(f_blocks=100, f_bfree=16, f_bavail=16)
         at_limit = Namespace(f_blocks=100, f_bfree=15, f_bavail=15)
@@ -641,6 +757,38 @@ class WindowsTransportTests(unittest.TestCase):
 
 
 class AttemptImportTests(unittest.TestCase):
+    def test_linux_baseline_reuses_only_native_scores_with_the_matching_fixture_runtime(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            production, adapted = 'a' * 40, 'b' * 40
+            settings = {'display': 'nvidia', 'fps_cap': 60, 'heap_mib': 1792}
+            identity = {'revision': production, 'tick_rate': 20, 'bridge_sha256': 'jar',
+                        'snapshot_sha256': 'archive', 'suite_sha256': 'suite', 'chat_debug': True}
+            runs, cases = [], []
+            changes = ({}, {'revision': production}, {'display': 'xvfb'}, {'outcome': 'fail-harness'})
+            for seed, change in enumerate(changes, start=1):
+                case = f'seed-{seed}'
+                report = root / case
+                report.mkdir()
+                (report / 'status').write_text('failed', encoding='utf-8')
+                (report / 'controller.log').write_text('AssertionError [ERR_ASSERTION]: stuck\n', encoding='utf-8')
+                row = {'revision': adapted, 'host': 'linux', 'fixture': case, 'seed': seed,
+                       'fixture_sha256': None, 'returncode': 1, 'outcome': 'fail-bot', 'report': str(report),
+                       **settings, **change}
+                (report / 'source-build.txt').write_text(f"Revision {row['revision']}", encoding='utf-8')
+                runs.append(row)
+                cases.append((case, seed, None))
+            name = 'S4-blaze'
+            attempt = root / 'prior.json'
+            write_json(attempt, {**identity, 'segments': {name: {'runs': runs}}})
+            expected = {**identity, 'fixture_adapter': {
+                'segments': [name], 'runtime_revisions': {'base': adapted},
+            }}
+            resumed = import_trials([attempt], expected, {name: cases}, {name: {'pass': PASS}},
+                                    linux_settings=settings)
+            self.assertEqual([row['revision'] for row in resumed.values()], [adapted])
+            self.assertEqual(list(resumed), [(name, 'seed-1')])
+
     def test_reclassifies_terminal_results_and_drops_cancelled_or_unready_trials(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

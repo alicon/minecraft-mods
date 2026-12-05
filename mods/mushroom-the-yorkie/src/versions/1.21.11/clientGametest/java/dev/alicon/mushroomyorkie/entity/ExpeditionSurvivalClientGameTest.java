@@ -77,7 +77,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			case "stronghold" -> STRONGHOLD_WINDOW_TICKS;
 			case "expedition" -> COMPLETE_WINDOW_TICKS;
 			case "end-kit", "defense", "feeding", "portal", "portal-cast", "nether-supplies", "nether-distant-supplies", "shelter", "field-sleep", "equipment", "end-entry", "end-camp", "end-camp-route", "end-crystal", "generated-end-crystals",
-					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "quarry-care", "quarry-wake", "camp-return", "scouted-trail", "end-return", "reunion", "handoff-safety", "assisted" -> 0;
+					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "quarry-care", "quarry-wake", "camp-return", "scouted-trail", "end-return", "reunion", "handoff-safety", "assisted", "dojo" -> 0;
 			default -> throw new AssertionError("Unknown expedition stage " + stage);
 		};
 		// Allow hour-scale Survival work at the earlier scopes while keeping their native success checks.
@@ -163,10 +163,15 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 						|| minecraft.getWorldData().isAllowCommands()) {
 					throw new AssertionError("Expected a Normal Survival player with commands disabled");
 				}
+				ExpeditionWorldVariety.prepare(owner);
 				System.out.printf("Expedition Survival ready: seed=%s world=%s owner=%s%n",
 						minecraft.overworld().getSeed(), minecraft.getWorldData().getLevelName(), ownerId);
 			});
 			try {
+				if ("dojo".equals(stage)) {
+					ExpeditionDojoClientScenario.run(context, server, ownerId, status);
+					return;
+				}
 				if ("handoff-safety".equals(stage)) {
 					ExpeditionLiveHandoff.verifySafety(context, server, ownerId, status);
 					return;
@@ -197,7 +202,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				}
 				if ("portal".equals(stage) || "nether-supplies".equals(stage) || "nether-distant-supplies".equals(stage)) {
 					ExpeditionPortalClientScenario.run(context, server, ownerId, status, !"portal".equals(stage),
-							"nether-distant-supplies".equals(stage));
+							"nether-distant-supplies".equals(stage), originalDog);
 					return;
 				}
 				if ("shelter".equals(stage)) {

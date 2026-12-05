@@ -43,6 +43,99 @@ For a single-host run, `--resume-standing` reclassifies saved native logs
 from the standing backlog when their benchmark conditions match. The
 runner measures any fixtures with missing or unusable receipts.
 
+Use `bench.py report-holdout VISIBLE_BASE VISIBLE_CANDIDATE HELD_OUT_BASE
+HELD_OUT_CANDIDATE` to diagnose four completed receipts for the same
+segments. The pairs must use the same exact source and run conditions for
+each arm and distinct visible and held-out seeds, archives and native
+reports. The diagnostic prints separate aggregate scores and flags a
+visible-only gain as `overfit-suspect`. Promotion receipts come from the
+live gate. Keep the held-out fixtures and their raw receipts with the
+private runner.
+
+### Held-out promotion gate
+
+An operator can install a complete roster at `bench/held-out/mac/roster.json`
+under the QA home. Give the host directory mode `0700` and the roster file
+mode `0600`. Supply a positive `version`, the exact `host`, and a
+`segments` object with ten ordered starts for each frozen segment. A
+fresh or staged start contains its signed integer `seed`. An archived
+start also contains `sha256_of_tar`. Use the existing freeze format for
+those archives under `vVERSION/fixtures/SEGMENT`, including the ordered
+`fixtures.json`. Assemble and validate the complete lane privately before
+moving the host directory into place. An installed host directory with a
+missing roster blocks new benchmark promotions.
+
+With the roster installed, `bench.py gate` runs the visible and held-out
+cohorts on the same source, bridge and tick rate, with live view disabled in
+both. Held-out trial logs and receipts stay in the private host directory.
+The public gate receipt records aggregate scores and the roster digest.
+New promotions require the matching digest and a passing held-out result.
+The standing visible roster and test fixtures keep their existing cadence.
+
+## Profile resource-poor starts
+
+Use the `java:resource-start` adapter for the desert or island variation
+selected by the creative scout. The same launcher handles an operator-only
+held-out roster containing desert, snow, badlands, jungle, island and mountain
+profiles.
+
+```sh
+python3 tools/mushroom-bench/bench.py run --revision EXACT_SHA \
+  --resource-roster /path/to/creative-roster.json --resource-case desert --segments S0-adopt
+python3 tools/mushroom-bench/bench.py run --revision EXACT_SHA \
+  --resource-roster /path/to/private-v1.json
+```
+
+Each roster declares its integer `version`, `cohort` (`creative` or `held-out`),
+and a `profiles` array. Each profile records `id`, `family`, signed Java world
+`seed`, `min_travel_blocks`, and `native_profile_sha256` from a qualifying
+Java worldgen receipt. Keep the private roster readable only by its operator.
+The runner uses the normal Mac admission limits and 20 TPS, separates receipts
+under `bench/resource-starts/vVERSION/COHORT`, and disables the live feed for
+held-out cases. Version changes create independent cohorts. The original
+segment seeds and production results stay intact.
+
+The additional `resource_escape` result uses the first inventory observation
+with wood after an empty start. It records elapsed time, horizontal distance
+from the first player observation, and whether the trace saw the player in
+water. Wood picked up inside the starting area does not count as an escape.
+The vanilla adoption and stone scores still come from their native receipts.
+Use an exact production SHA for the first run of each roster version. Reach
+wood by traveling toward trees or a village, or by swimming or boating onward
+from an island. A future controller change still needs the exact #194 gate.
+
+## Player observations and archived vision scoring
+
+The native expedition monitor records starvation, unarmed combat, outdoor
+night exposure, dropped advice and stationary decision loops in
+`mushroom-violations.jsonl` with `subject: player`. Benchmark receipts keep
+player counts alongside Mushroom counts. A player alert cannot turn a bot
+failure into a mod defect. Controller dispositions record the goal, whether
+its action started, and the condition that blocked it.
+
+The native staged vitals fixture runs through the Java 1.21.11 test client.
+The two controller-side monitor fixtures run in the Node test suite.
+
+```sh
+./gradlew :mushroom-the-yorkie:runClientGameTest -Pclient_game_tests -Pyorkie_player_vitals
+node --test tools/playtest-harness/src/expedition-player-monitor.test.js
+python3 tools/mushroom-bench/observer.py REPORT FRAME --revision EXACT_SHA --at NATIVE_TIMESTAMP
+```
+
+The observer command scores a screenshot already saved by the client. Use the
+capture timestamp to select the matching native observations. Its fresh
+vision context receives an eight-line state card and the taste document.
+Archived scores go to `wtf` as calibration records with frame and prompt
+hashes. Live capture, routing and the 20-good/20-bad calibration are separate
+acceptance checks.
+
+Disposable Mac runs can use `bench.py run --observer-thread THREAD_UUID`.
+A Mac standing plan accepts the same implementer UUID in
+`mac_observer_thread`. The observer starts when the launcher has a native
+viewport and the controller has opened its safe-stop inbox. It checks the
+current calibration and follows the verified launcher PID. Receipts record
+the opt-in so the promotion gate keeps its original run conditions.
+
 ## Keep reserved slots filled
 
 While traditional Java dispatch is paused, run `standing.py` with a roster
@@ -51,6 +144,13 @@ entry has `label`, `revision` (the full commit SHA), `tick_rate` and `segments`.
 The dispatcher interleaves the fixed seeds across entries and starts the next
 trial as soon as the host can admit it. The existing pool locks, memory
 reserves and Windows scheduled-task checks still apply.
+
+A Mac standing plan may include `"mac_creative": {"revision": "EXACT_SHA",
+"seed": 14721}`. When the scenario scout publishes a supported Mac Java
+selection, the dispatcher uses one available slot for that cycle after any
+queued gate. The creative receipts go under `bench/creative` and the native
+outcome goes into the knowledge store by finding kind. The frozen benchmark
+roster and gate receipts exclude these trials.
 
 ```sh
 python3 tools/mushroom-bench/standing.py --plan /path/to/plan.json --state-dir /path/to/state
@@ -76,6 +176,33 @@ Use the same plan and state directory to collect outstanding native trials
 after a restart. To drain the backlog, create `stop-standing` in the state
 directory. Remove it before resuming. Use a new state directory for a changed
 roster.
+
+End entry (S6) passed both reference cohorts 10/10. Standing plans with
+information-value scheduling can use S6 for a spot check at most once
+per week per Java lane. Recent tracked gate samples also reset that
+clock. Eligible creative and unsettled trials have priority.
+
+The Java dispatcher ranks each fixture from its scored history. It uses
+the mean of a Beta(1,1) prior updated with pass and fail evidence weighted
+by `exp(-relevant changed lines / 100)`. Priority is `p(1-p)` plus up to
+0.20 for churn and 0.015 for a week of logarithmic staleness, with a 0.13
+floor. Dedicated source paths affect their own stages. Shared or unknown
+runtime paths count across stages. Unscored attempts and other platforms
+contribute no gameplay evidence.
+
+At the floor, repeated passes become weekly spot checks. Repeated failures
+wait for a relevant change or a gate claim. Gates keep related changes and
+all explicit claims in their paired scope, rank stages and public starts by
+weight, and record their omitted stages and pinned fixture order. Weekly
+memo scores summarize the fixture evidence by stage and platform.
+
+Promotion gates include matched S6 trials when the exact candidate
+changes the End-entry fixture, stronghold or eye route, portal handling,
+or related code in shared sources. Changes to the S6 definition and
+claims about End entry or S5 eyes also trigger the guard. The gate
+receipt records its decision. Automatic post-promotion baselines refresh
+the active stages and mark S6 as a guard in the scoreboard. Explicit full
+baselines and diagnostic commands retain access to the original S6 starts.
 
 ## Freeze archived starts
 
@@ -154,6 +281,13 @@ reason. Terminal failures that have lost their diagnostics have a blank
 category and contribute only to the unclassified failure total. Reports
 with no terminal evidence, retired runs and active Windows rows are skipped.
 
+Use `kb.py ingest-creative SCENARIO REPORT_DIRECTORY` to attach a completed
+Mac Java report to its creative catalog case. The command verifies the
+recorded stage and exact source receipt. It reuses the original native run
+if it is already in the knowledge store. `kb.py creative-findings` groups
+the tagged outcomes by failure kind and preserves their bot, harness and mod
+classifications.
+
 Use `brief` before starting dragon or harness work. Category rates use the
 scored trials in the most recent imported benchmark attempt. The brief also
 shows architecture suspects, open and shelved hypotheses, and recent gate
@@ -204,3 +338,38 @@ without lowering the latest rate below half the first comparable baseline,
 mark the category `architecture-suspect`. The rate comparison uses the same
 host, tick rate, suite and bridge. The gate files the history for #198. A deferred
 filing can be retried with `kb.py sync-architecture` and a GitHub token.
+
+## Check for a plateau
+
+```sh
+python3 tools/mushroom-bench/plateau.py --dry-run
+python3 tools/mushroom-bench/plateau.py --dry-run --started-at 2026-11-24 --at 2026-12-01
+```
+
+The detector compares completed passing gates with matching hosts, fixture
+rosters, bridge, suite, and tick rate. The headline test conditions on each
+segment's eligible trials and uses the product of segment pass rates. Older
+receipts without a roster fingerprint remain visible in the history count.
+The optional start date anchors the first weekly review when replaying history.
+
+Without `--dry-run`, the detector records each completed ten-gate window in
+the knowledge store and puts one pending request in
+`knowledge/convergence-request.json`. The reviewer acknowledges its exact
+request ID after posting the memo and records the evidence link. The next
+weekly deadline is seven days after that acknowledgment.
+
+Run an independent review on an existing request with
+`python3 tools/mushroom-bench/converge.py --source EXACT_MAC_PRODUCTION_SHA`.
+`--check` runs the detector first and uses the current Mac production SHA if
+it finds a pending request. The reviewer receives the taste document, the full
+knowledge brief, exact gate history, grouped failure rates, fix attempts and
+Git churn. Its two fresh read-only Codex sessions first diagnose capabilities,
+then inspect all prior hypotheses and propose experiments. The optional
+`knowledge/convergence-config.json` sets `timeout_seconds` (at least 2700),
+`codex`, `model` and `history_start`.
+
+Review artifacts stay under `knowledge/convergence/<request-id>/`. Add
+`--publish` to file the memo and up to three structural bets. Use repeated
+`--bet NUMBER` options to select proposals on the first publication. A retry
+uses the saved selection and checks GitHub receipts before repeating writes.
+Published experiments appear before failure categories in `kb.py brief`.

@@ -13,7 +13,7 @@ from local_smoke import WorldActivationStalled
 from realm_smoke import Blocked
 from retail_fixture import LAST_PLAYED, LEVEL_NAME, copy_fixture
 from retail_host import (HostScreenTimeout, HostTransportUnavailable, RetailHost, check_storage,
-                         matches_retail_world, windows_desktop_blocker)
+                         matches_retail_world, windows_desktop_blocker, WINDOWS_BOOT_ON_DEMAND)
 from retail_lead import LeadView, center_on_target, execute_handoff, lead_view, mouse_correction, use_lead, walk_guest
 from retail_pair import REQUIRED_WITNESSES, RetailConnectionFailed, join_with_recovery, marker, matching_row, open_guest_listing, verified_receipts
 
@@ -92,6 +92,18 @@ class RetailPairTests(unittest.TestCase):
                              'Minecraft is already open outside the Windows retail QA worker.')
         self.assertEqual(run.call_count, 2)
         sleep.assert_called_once_with(2)
+
+    def test_linux_boot_avoids_opening_a_windows_qa_connection(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            (home / 'dads-beast').mkdir()
+            (home / 'dads-beast/pool-config.json').write_text('{"dads_beast_os":"linux"}')
+            host = RetailHost(home, home, {}, Mock())
+            with patch('retail_host.subprocess.run') as run:
+                self.assertEqual(windows_desktop_blocker(home), WINDOWS_BOOT_ON_DEMAND)
+                with self.assertRaisesRegex(HostTransportUnavailable, 'booted on demand'):
+                    host.ssh_helper()
+                run.assert_not_called()
 
     def test_windows_timeout_retries_idle_probe_but_never_repeats_a_mutation(self):
         with tempfile.TemporaryDirectory() as temporary:

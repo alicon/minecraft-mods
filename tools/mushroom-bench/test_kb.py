@@ -9,8 +9,8 @@ import unittest
 from unittest.mock import patch
 
 from history import historical_reports, mac_report, windows_report
-from kb import (benchmark_runs, brief, categories, category_replay, hypotheses, ingest, main,
-                record_gate_permission, set_hypothesis, writer)
+from kb import (benchmark_runs, brief, categories, category_replay, creative_findings, hypotheses,
+                ingest, main, record_creative, record_gate_permission, set_hypothesis, writer)
 
 
 class KnowledgeTests(unittest.TestCase):
@@ -82,6 +82,27 @@ class KnowledgeTests(unittest.TestCase):
         })
         self.assertEqual((mac_report(report).outcome, mac_report(report).segment), ('pass', 'iron'))
 
+    def test_creative_intake_reuses_native_identity_and_reports_finding_kind(self):
+        revision = 'a' * 40
+        report = self.report('Feeding', **{'source-build.txt': f'Revision {revision}\n',
+                             'campaign-launch': 'mode=staged\nstage=feeding\n',
+                             'playtest.log': f'[{self.at}] Verification | The native game test exited with code 1.\n',
+                             'game.log': 'Caused by: java.lang.AssertionError: Feeding fixture never became ready\n'})
+        ingest(self.database, historical_reports(report))
+        first = record_creative(self.database, 'companion-feed', [report])
+        self.assertEqual(first, {'reports': 1, 'creative_evidence_added': 1, 'native_runs_added': 0})
+        self.assertEqual(record_creative(self.database, 'companion-feed', [report])['creative_evidence_added'], 0)
+        findings = creative_findings(self.database)
+        self.assertEqual([(row['failure_kind'], row['outcome'], row['runs']) for row in findings],
+                         [('companion-feeding', 'fail-harness', 1)])
+        with self.assertRaisesRegex(ValueError, 'completed exact portal run'):
+            record_creative(self.database, 'creative-portal-round-trip', [report])
+        with (report / 'game.log').open('a') as log:
+            log.write('\n')
+        with self.assertRaisesRegex(ValueError, 'existing creative evidence differs'):
+            record_creative(self.database, 'companion-feed', [report])
+        self.assertEqual(creative_findings(self.database), findings)
+
     def test_windows_snapshot_excludes_live_and_uses_narrated_reason(self):
         item = {
             'run': 'expedition-survival.win-20261203-115500-ababcd01',
@@ -115,6 +136,25 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(ingest(self.database, benchmark_runs(manifest))['bench']['inserted'], 1)
         self.assertIn('| Timed out | 2 |', categories(self.database, 'bench', 15))
         self.assertNotIn('Timed out', categories(self.database, 'historical', 15))
+
+    def test_linux_benchmarks_stay_out_of_the_existing_benchmark_cohort(self):
+        manifest = self.root / 'result.json'
+        run = {'fixture': 'seed-1', 'outcome': 'fail-bot', 'category': 'Linux failure',
+               'report': 'report/one', 'host': 'linux'}
+        result = {'run_id': 'one', 'revision': 'a' * 40, 'finished_at': self.at, 'tick_rate': 20,
+                  'platform': 'linux', 'hosts': ['linux'], 'segments': {'S1-stone': {'runs': [run]}}}
+        manifest.write_text(json.dumps(result))
+        self.assertEqual(ingest(self.database, benchmark_runs(manifest))['bench-linux']['inserted'], 1)
+        self.assertEqual(ingest(self.database, benchmark_runs(manifest), refresh=True)['bench-linux']['duplicates'], 1)
+        self.assertIn('| Linux failure | 1 |', categories(self.database, 'bench-linux', 15))
+        self.assertNotIn('Linux failure', categories(self.database, 'bench', 15))
+        self.assertIn('No completed benchmark attempt', brief(self.database))
+
+        result.pop('platform')
+        result['hosts'].append('windows')
+        manifest.write_text(json.dumps(result))
+        with self.assertRaisesRegex(ValueError, 'separate Linux attempt'):
+            list(benchmark_runs(manifest))
 
     def test_can_freeze_and_run_an_alternate_with_the_registered_fixture_intact(self):
         category = 'Error: Could not finish the stage'

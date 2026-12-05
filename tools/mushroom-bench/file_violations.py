@@ -40,14 +40,15 @@ class Github:
         with urlopen(request, timeout=20) as response:
             return json.load(response)
 
-    def issues(self):
+    def issues(self, *, labeled=True):
+        labels = f'&labels={self.label}' if labeled else ''
         for page in range(1, 101):
-            batch = self.request('GET', f'/issues?state=all&labels={self.label}&per_page=100&page={page}')
+            batch = self.request('GET', f'/issues?state=all{labels}&per_page=100&page={page}')
             yield from (issue for issue in batch
                         if 'pull_request' not in issue and issue.get('state_reason') != 'duplicate')
             if len(batch) < 100:
                 return
-        raise ValueError('Search exceeded the labeled issue page limit')
+        raise ValueError('Search exceeded the issue page limit')
 
     def ensure_label(self):
         try:
@@ -65,13 +66,14 @@ class Github:
 
 
 @contextmanager
-def filing_lock(path):
+def filing_lock(path, *, blocking=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + 15
     with path.open('a') as handle:
         while True:
             try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                mode = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
+                fcntl.flock(handle, mode)
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:

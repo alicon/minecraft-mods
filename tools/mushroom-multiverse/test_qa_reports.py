@@ -88,6 +88,14 @@ class AgentCreditTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             scenario_catalog(PLATFORM, True)
 
+    def test_creative_cases_are_explicit_and_leave_default_seed_choices_intact(self):
+        lane = 'Mac · Java'
+        self.assertEqual(scenario_catalog(lane, 71)['scenario'], 'companion-feed')
+        selection = scenario_catalog(lane, 71, 'creative-portal-round-trip')
+        self.assertEqual(selection['launch'], 'java:portal')
+        storm = scenario_catalog(lane, 71, 'creative-thunderstorm')
+        self.assertEqual(storm['variation']['id'], 'thunderstorm')
+
     def test_any_lane_can_receive_a_scenario_plan_once(self):
         assignment = dict(agent="coordinator", platform="Mac · Bedrock", scenario="quiet-city", seed=71)
         first = assign_scenario(self.db, assignment)
