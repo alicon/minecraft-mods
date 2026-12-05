@@ -16,7 +16,7 @@ import zipfile
 
 from fixtures import prepare_restore, read_json, sha256, write_json
 from mac_retention import mac_launcher_alive, mac_trial_disk_has_room, make_room_for_mac_trial
-from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts
+from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts, wall_timeout_seconds
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -281,13 +281,6 @@ def close_trial(process, root, reason):
             write_json(report / 'benchmark-stop.json', {'reason': reason, 'method': method,
                 'saved_world': (report / 'saved-world/level.dat').is_file()})
     return None
-
-
-def wall_timeout_seconds(max_ticks, requested_rate, startup_seconds):
-    # A faster requested rate can still advance at vanilla cadence when the
-    # client and integrated server synchronize. Keep the same backstop for
-    # those trials so phase deadlines do not bias a fidelity comparison.
-    return startup_seconds + max_ticks / min(requested_rate, 20) * 2
 
 
 @contextmanager
