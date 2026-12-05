@@ -31,22 +31,22 @@ class StandingBacklogTests(unittest.TestCase):
             with (patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')),
                   patch('standing.from_scratch_ready', side_effect=[False, True]),
                   patch('standing.fresh_seed', return_value=55)):
-                practice, practice_entry = backlog.rung_trial('linux', state, trials, 'practice', {}, 3)
+                practice, practice_entry = backlog.rung_trial('linux', state, trials, 'practice', {})
                 self.assertEqual(practice.name, name)
                 self.assertNotIn('natural_route', practice_entry)
-                full, entry = backlog.rung_trial('linux', state, trials, 'natural', {}, 3)
+                full, entry = backlog.rung_trial('linux', state, trials, 'natural', {})
                 self.assertEqual((full.name, full.case), (NATURAL_ROUTE, ('seed-55', 55, None)))
                 state['live']['natural'] = entry
-                spare, _ = backlog.rung_trial('linux', state, trials, 'spare', {}, 3)
+                spare, _ = backlog.rung_trial('linux', state, trials, 'spare', {})
                 self.assertEqual(spare.name, name)
 
-    def test_prepared_rung_caps_live_seats_and_uses_distinct_seeds(self):
+    def test_only_active_rung_can_fill_all_seats_with_distinct_seeds(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             backlog = Backlog.__new__(Backlog)
             backlog.qa = backlog.bench = root
             backlog.bridge_digest = 'bridge'
-            names = ('iron', 'portal')
+            names = ('iron',)
             backlog.definitions = {name: {'stage': name, 'start': {'origin': 'assisted'}} for name in names}
             backlog.ladders = {'linux': SimpleNamespace(version=2, definitions={name: {'label': name} for name in names})}
             trials = [Trial('rung', 'a' * 40, 20, name, (f'seed-{seed}', seed, None))
@@ -54,12 +54,15 @@ class StandingBacklogTests(unittest.TestCase):
             state = {'next': 0, 'live': {'first': {'index': 0}}}
             with (patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')),
                   patch('standing.Random', side_effect=lambda _: Random(1))):
-                trial, entry = backlog.rung_trial('linux', state, trials, 'second', {}, 6)
+                trial, entry = backlog.rung_trial('linux', state, trials, 'second', {})
                 self.assertEqual(trial.name, 'iron')
                 self.assertNotEqual(trial.case[1], 1)
                 state['live']['second'] = entry
-                trial, _ = backlog.rung_trial('linux', state, trials, 'third', {}, 6)
-                self.assertEqual(trial.name, 'portal')
+                last, entry = backlog.rung_trial('linux', state, trials, 'third', {})
+                self.assertEqual(last.name, 'iron')
+                self.assertNotIn(last.case[1], (1, trial.case[1]))
+                state['live']['third'] = entry
+                self.assertIsNone(backlog.rung_trial('linux', state, trials, 'fourth', {}))
 
     def test_linux_receipt_and_fingerprint_match_native_chat_condition(self):
         with tempfile.TemporaryDirectory() as directory:

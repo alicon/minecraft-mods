@@ -2,7 +2,7 @@
 """Refill the reserved native Java slots from a continuous benchmark roster."""
 
 import argparse
-from collections import Counter, defaultdict
+from collections import defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 import fcntl
 from itertools import zip_longest
 import json
-from math import ceil, lcm
+from math import lcm
 from pathlib import Path
 from random import Random
 import re
@@ -388,8 +388,7 @@ class Backlog:
 
     def information_trial(self, host, state, trials, selected, run_id, inputs_cache):
         if host in getattr(self, 'ladders', {}):
-            return self.rung_trial(host, state, trials, run_id, inputs_cache,
-                                   benchmark_slots(read_json(self.pool / 'pool-config.json'), host))
+            return self.rung_trial(host, state, trials, run_id, inputs_cache)
 
         def candidate_entries():
             if selected:
@@ -458,7 +457,7 @@ class Backlog:
                 return replace(template, case=case)
         raise ValueError(f'Missing archived practice start for {template.name}: {fixture_id}')
 
-    def rung_trial(self, host, state, trials, run_id, inputs_cache, seat_count):
+    def rung_trial(self, host, state, trials, run_id, inputs_cache):
         from java_information import JAVA_LANES
 
         ladder = self.ladders[host]
@@ -469,9 +468,7 @@ class Backlog:
         positions = range(state['next'], state['next'] + len(trials))
         live = [(trials[entry['index'] % len(trials)], entry) for entry in state['live'].values()
                 if not entry.get('natural_route')]
-        live_rungs = Counter(trial.name for trial, _ in live)
         live_seeds = {(trial.name, entry.get('practice_seed', trial.case[1])) for trial, entry in live}
-        cap = max(1, ceil(seat_count / 3))
         with samples(self.qa, write=True) as db:
             counts = {trial.name: [] for trial in trials}
             rows = db.execute(
@@ -503,8 +500,6 @@ class Backlog:
                     starts = [template.case]
                 if starts and not progress[template.name]['parked']:
                     has_active_starts = True
-                if live_rungs[template.name] >= cap:
-                    continue
                 for case in starts:
                     trial = replace(template, case=case) if rotating else template
                     if (trial.name, trial.case[1]) in live_seeds:
