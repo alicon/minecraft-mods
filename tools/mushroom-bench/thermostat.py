@@ -130,8 +130,8 @@ def cycle(db, as_of, *, dry_run=False, qa_home=None):
                 'gates_completed': gates, 'promotions': promotions, 'empty_cycles': empty, 'stalled_since': stalled_since,
                 'postmortem_kinds': findings, 'dojo_focus': drill_for(findings)}
     if qa_home is not None:
+        from bench import recorded_java_pin
         from dojo_jobs import board, recommend
-        from pool_supervisor import recorded_java_pin
 
         pins = {}
         try:
