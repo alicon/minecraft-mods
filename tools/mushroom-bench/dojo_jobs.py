@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 from bench_mix import mix, partition
-from dojo_order import wave
+from dojo_order import FOUNDATIONS, wave
 
 from file_violations import filing_lock
 from fixtures import read_json, write_json
@@ -27,7 +27,12 @@ def installed(revision):
                                         cwd=ROOT, text=True).strip())
 
 
-def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_source=None, tune_pairs=None):
+def tuning_path(qa, revision, lane, drill):
+    return qa / 'dojo' / drill / 'tuning' / lane / f'{revision}.json'
+
+
+def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_source=None, tune_pairs=None,
+                 resume_tuning=False):
     from bench import production_pin, run
     from gate_runtime import prepare_linux_revisions
 
@@ -35,7 +40,7 @@ def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_
         raise ValueError('The revision does not contain the curriculum runtime')
     if lane == 'linux':
         prepare_linux_revisions(qa, bridge_source or production_pin(qa, lane), [revision])
-    if tune_pairs is not None and not (2 <= tune_pairs and count % (2 * tune_pairs) == 0):
+    if tune_pairs is not None and not (2 <= tune_pairs and 2 * tune_pairs <= count and count % 2 == 0):
         raise ValueError('A tuning session must contain one or more complete pairs of arms')
     segments = {}
     roster = {}
@@ -51,6 +56,12 @@ def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_
                           'environment': {'MUSHROOM_DOJO_DRILL': profile['drill'],
                                           'MUSHROOM_DOJO_LEVEL': str(profile['level']),
                                           'MUSHROOM_DOJO_TRIES': str(count)}}
+        if tune_pairs and resume_tuning:
+            path = tuning_path(qa, revision, lane, profile['drill'])
+            if path.exists():
+                state = read_json(path)
+                compact = {key: value for key, value in state.items() if key not in ('history', 'stats')}
+                segments[name]['environment']['MUSHROOM_DOJO_RESUME'] = json.dumps(compact, separators=(',', ':'))
         roster[name] = [seed_case(seed) for seed in profile['seeds']]
     return run(Namespace(revision=revision, segments=list(profiles), k=max(map(len, roster.values())), host=lane,
                          baseline=False, tick_rate=20, slot_wait=3600 if priority else 600,
@@ -150,6 +161,17 @@ def queue_practice(qa, pins, busy, db, as_of):
         slots = partition(config['bench_slots'][lane], allocation).count('dojo') if allocation else 1
         count = 4
         sessions = wave(DRILLS, known, focus, slots, MINIMUM, count, hour)
+        # Alternate the broad practice wave with one full knob comparison per foundation.
+        # Older production pins can still run their existing curriculum.
+        supports_tuning = (
+            subprocess.run(['git', 'grep', '-q', 'tunePairs', revision, '--', 'tools/playtest-harness/src/dojo-identity.mjs'],
+                           cwd=ROOT, check=False).returncode == 0
+            and all(known.get(drill, {}).get('baseline_count', 0) >= MINIMUM for drill in FOUNDATIONS)
+        )
+        tuning = allocation and slots >= len(FOUNDATIONS) and hour % 2 == 1 and supports_tuning
+        if tuning:
+            sessions = [(drill, known[drill]['level']) for drill in FOUNDATIONS]
+            count = 220
         if not sessions:
             continue
         if not allocation:
@@ -163,7 +185,9 @@ def queue_practice(qa, pins, busy, db, as_of):
             seed = hour * 1_000 + (500 if lane == 'linux' else 0)
             write_json(scheduled, {'revision': revision, 'lane': lane, 'count': count,
                                    'profiles': profiles_for(sessions, seed), 'preview': False,
-                                   'hour': hour, 'seed': seed, 'seats': slots, 'wave_limit': 4 if allocation else 1})
+                                   'hour': hour, 'seed': seed, 'seats': slots,
+                                   'wave_limit': 1 if tuning or not allocation else 4,
+                                   **({'tune_pairs': 100} if tuning else {})})
             with (directory / 'job.log').open('ab') as log:
                 subprocess.Popen([sys.executable, '-B', str(Path(__file__)), 'cohort', str(qa), str(directory)],
                                  cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
@@ -196,6 +220,10 @@ def import_sessions(qa, directory, plan, profiles, result):
                     result_path.parent.mkdir(parents=True, exist_ok=True)
                     state = read_json(tuning)
                     write_json(result_path, state)
+                    if not plan['preview']:
+                        path = tuning_path(qa, plan['revision'], plan['lane'], drill)
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        write_json(path, state)
                     entry.update(tries=len(rows), rounds=state['round'], tuning=str(result_path))
                 else:
                     entry.update(error=f"Tuning session incomplete ({item['outcome']})", scored=len(rows))
@@ -246,7 +274,7 @@ def cohort(qa, directory):
             if checkpoint.exists():
                 evidence = read_json(checkpoint)
             else:
-                result = run_sessions(qa, revision, lane, profiles, plan['count'], tune_pairs=plan.get('tune_pairs'))
+                result = run_sessions(qa, revision, lane, profiles, plan['count'], tune_pairs=plan.get('tune_pairs'), resume_tuning=not preview)
                 evidence = import_sessions(qa, directory, plan, profiles, result)
                 write_json(checkpoint, evidence)
             history.extend(evidence)

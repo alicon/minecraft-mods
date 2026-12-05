@@ -322,6 +322,7 @@ final class ExpeditionDojoClientScenario {
 			}
 			if (placed.isEmpty()) continue;
 			owner.getInventory().clearContent();
+			owner.getInventory().setSelectedSlot(0);
 			owner.getInventory().add(new ItemStack(Items.STONE_SWORD));
 			owner.getInventory().add(new ItemStack(Items.COOKED_BEEF, 4));
 			owner.teleportTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);

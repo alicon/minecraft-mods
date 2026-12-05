@@ -41,6 +41,13 @@ const { drill, seed: arenaSeed, tries, level: requestedLevel, tunePairs } = dojo
 assert.ok(DRILLS[drill], `Unknown dojo drill ${drill}`);
 const { production, space, run: runDrill } = DRILLS[drill];
 const { max_level: levelCap, arena: arenaType } = curriculum.drills[drill];
+const practiceKnobs = {
+  walk: ['preTurn', 'waypointSpacing', 'sprint'],
+  log: ['logRoute', 'approachTicks'],
+  survive: ['retreatAt', 'warningDistance', 'eatAt', 'eatSafeRadius'],
+};
+const practiceSpace = practiceKnobs[drill]
+  ? Object.fromEntries(practiceKnobs[drill].map(key => [key, space[key]])) : space;
 const mode = process.env.MUSHROOM_DOJO_MODE ?? (tunePairs ? 'anneal' : 'fixed');
 assert.ok(['fixed', 'anneal', 'confirm'].includes(mode), `Unknown dojo mode ${mode}`);
 assert.ok(mode !== 'anneal' || Object.keys(space).length > 0, 'This drill currently measures the committed primitive in fixed mode');
@@ -142,7 +149,7 @@ async function runTry(key, params, arm, level = 1) {
     outcome = await runDrill(watched, arena, params, { say,
       readState: async () => JSON.parse(await readFile(join(report, `dojo-${arenaType}-${attempt}.json`), 'utf8')),
     });
-    const penalty = idle.penalty();
+    const penalty = ['survive', 'pet-terrain', 'eat', 'shield'].includes(drill) ? 0 : idle.penalty();
     outcome = { ...outcome, rawScore: outcome.score, idleSeconds: Math.round(idle.idleSeconds * 10) / 10,
       longestStillSeconds: Math.round(idle.longestStillSeconds * 10) / 10, idlePenalty: Math.round(penalty * 10) / 10,
       score: Math.max(0, Math.round((outcome.score - penalty) * 10) / 10) };
@@ -179,37 +186,45 @@ async function fixed() {
 
 async function anneal() {
   const saved = await readIfPresent(statePath);
-  const previous = saved ? JSON.parse(saved) : null;
+  const previous = JSON.parse(saved ?? process.env.MUSHROOM_DOJO_RESUME ?? 'null');
+  assert.ok(!previous || previous.drill === drill, 'Tuning state belongs to a different drill');
   const batch = Number(process.env.MUSHROOM_DOJO_BATCH ?? tunePairs ?? 100);
   assert.ok(Number.isInteger(batch) && batch >= 2, 'The Dojo needs at least two matched pairs');
   const state = previous?.singleKnob && previous.batch === batch
-    ? previous : newState({ drill, production, batch, schedules: [DEFAULT_SCHEDULES[0]] });
+    ? previous : newState({ drill, production, batch, seed: arenaSeed, schedules: [DEFAULT_SCHEDULES[0]] });
   state.singleKnob = true;
+  state.history ??= [];
   assert.ok(tries >= state.batch * 2, 'The session must allow one complete paired round');
   state.maxLevel = levelCap;
   state.level = Math.min(state.round ? state.level : requestedLevel, levelCap);
   while (attempt + state.batch * 2 <= tries) {
-    const plan = planRound(state, space);
+    const plan = planRound(state, practiceSpace);
     const chain = state.chains[plan.chain];
     await say(`Round ${plan.round} · ${chain.name} at T=${chain.temperature.toFixed(2)} · trying ${JSON.stringify(diff(plan.incumbent, plan.candidate))}`);
     const incumbentScores = [];
     const candidateScores = [];
     const roundStarted = Date.now();
-    for (const [index, key] of plan.arenas.entries()) {
+    const startKey = plan.arenas[0];
+    plan.arenas = [];
+    let key = startKey;
+    while (incumbentScores.length < state.batch && attempt + 2 <= tries) {
       const [base, challenger] = await runPair(key, plan.incumbent, 'incumbent', plan.candidate, 'candidate',
-        state.level ?? 1, (plan.round + index) % 2 === 1);
+        state.level ?? 1, (plan.round + key) % 2 === 0);
       if (base && challenger) {
         incumbentScores.push(base.score);
         candidateScores.push(challenger.score);
+        plan.arenas.push(key);
       }
+      key++;
     }
     if (incumbentScores.length !== state.batch) {
-      state.nextArena += plan.arenas.length;
+      state.nextArena = key;
       await writeAtomic(statePath, JSON.stringify(state, null, 2));
       await say(`Round voided · ${incumbentScores.length}/${state.batch} matched pairs scored`);
       continue;
     }
     const verdict = finishRound(state, plan, incumbentScores, candidateScores);
+    state.nextArena = key;
     // #311: when the live watcher keeps seeing the bot stuck or idle, heat the chain so it tries bolder moves.
     const stuck = await watcherStuckSince(roundStarted);
     if (stuck.looks >= 2 && stuck.stuck / stuck.looks >= 0.5) {

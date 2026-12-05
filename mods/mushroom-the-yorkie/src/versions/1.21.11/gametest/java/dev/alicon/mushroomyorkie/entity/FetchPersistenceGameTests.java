@@ -321,6 +321,18 @@ public final class FetchPersistenceGameTests {
 					helper.assertTrue(lesson.observe().get("completed").getAsBoolean(),
 							"The server did not recognize the consumed meal");
 				}
+				if (drill.equals("log")) {
+					player.getInventory().add(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.OAK_LOG));
+					helper.assertTrue(!lesson.observe().get("completed").getAsBoolean(),
+							"A log in inventory does not prove the player reached the target");
+				}
+				if (drill.equals("safe-descent")) {
+					int surface = player.blockPosition().getY();
+					player.teleportTo(player.getX(), surface - 8, player.getZ());
+					player.setOnGround(true);
+					helper.assertTrue(lesson.observe().get("progress").getAsInt() == 0,
+							"A bulk drop must not earn safe descent progress");
+				}
 			} finally {
 				lesson.clear();
 			}

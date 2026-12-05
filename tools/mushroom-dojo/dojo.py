@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Skill dojo (#301) session runner and summary.
 
-  dojo.py run --state DIR [--mode anneal|fixed] [--tries 200] [--sessions 1] [--port 47301] [--params JSON]
+  dojo.py run --state DIR [--mode anneal|fixed] [--tries 220] [--sessions 1] [--port 47301] [--params JSON]
   dojo.py summary --state DIR
 
 On the Linux bench, build a runtime for the revision with linux_prepare.py (from a `git archive --format=zip`
@@ -143,7 +143,7 @@ def main():
     r.add_argument('--level', type=int, choices=range(1, 11), help='fixed or confirmation arena level')
     r.add_argument('--dog', action='store_true', help='parkour with an owned Mushroom')
     r.add_argument('--mode', choices=['anneal', 'fixed', 'confirm'], default='anneal')
-    r.add_argument('--tries', type=int, default=200)
+    r.add_argument('--tries', type=int, default=220)
     r.add_argument('--batch', type=int, default=100)
     r.add_argument('--sessions', type=int, default=1)
     r.add_argument('--port', type=int, default=47301)

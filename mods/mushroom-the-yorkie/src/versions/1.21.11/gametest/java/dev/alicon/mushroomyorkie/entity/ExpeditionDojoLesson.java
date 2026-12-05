@@ -73,6 +73,7 @@ final class ExpeditionDojoLesson {
 		this.start = at(0, 0, 0);
 		this.target = at(6 + level, 0, 0);
 		owner.getInventory().clearContent();
+		owner.getInventory().setSelectedSlot(0);
 		for (int x = -8; x <= 17; x++) for (int y = 0; y <= 4; y++) for (int z = -6; z <= 6; z++) {
 			BlockPos pos = at(x, y, z);
 			before.put(pos, world.getBlockState(pos));

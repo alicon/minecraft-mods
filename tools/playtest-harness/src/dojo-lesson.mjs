@@ -165,7 +165,7 @@ async function safeDescent(action, arena, player, params, memory) {
     if (name !== 'break_block') return action(name, args);
     const [bx, by, bz] = args.pos;
     if (Math.abs(bx - x) + Math.abs(bz - z) !== 1 || by < y - 1) return { broken: false };
-    const view = await action('get_blocks', { center: args.pos, size: [3, 5, 3], format: 'json' });
+    const view = await action('get_blocks', { center: [bx, y - 1, bz], size: [3, 7, 3], format: 'json' });
     if (!view?.cells || view.stats?.unloadedChunks) return { broken: false };
     const blockAt = (cx, cy, cz) => view.cells.find(cell => cell.x === cx && cell.y === cy && cell.z === cz)?.b;
     const block = blockAt(bx, by, bz);
