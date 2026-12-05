@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { createIdleMeter, sleepingExempt } from './idle-meter.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
 import { MIN_SAMPLES, finishRound, newState, pairedSummary, planRound } from './dojo-anneal.mjs';
 import { LOG_SPACE, PRODUCTION_LOG, logTry } from './dojo-log.mjs';
@@ -104,9 +105,20 @@ async function runTry(key, params, arm, level = 1) {
   const arena = JSON.parse(arenaText);
   const started = Date.now();
   let outcome;
+  // #320: standing around costs points, the same for every arm, so the search learns to keep busy.
+  const idle = createIdleMeter({ exempt: sleepingExempt });
+  const watched = async (name, args) => {
+    const result = await smoothAction(name, args);
+    if (name === 'observe') idle.see(result);
+    return result;
+  };
   try {
     // Both arms get the same eased camera, so it stays a fair comparison and is nicer to watch.
-    outcome = await runDrill(smoothAction, arena, params);
+    outcome = await runDrill(watched, arena, params);
+    const penalty = idle.penalty();
+    outcome = { ...outcome, rawScore: outcome.score, idleSeconds: Math.round(idle.idleSeconds * 10) / 10,
+      longestStillSeconds: Math.round(idle.longestStillSeconds * 10) / 10, idlePenalty: Math.round(penalty * 10) / 10,
+      score: Math.max(0, Math.round((outcome.score - penalty) * 10) / 10) };
   } catch (error) {
     // A flaky observation (no position mid-teleport, say) voids this try and so its pair; keep the session.
     await say(`Try ${attempt} on arena ${key} voided: ${error?.message ?? error}`);
