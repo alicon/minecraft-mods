@@ -61,8 +61,9 @@ export function createDojo({ el, api }) {
   }
 
   function portfolioCard(portfolio) {
-    const best = portfolio.best_score == null ? "best pending"
-      : `best ${portfolio.best_score}` + (portfolio.best_level ? ` at L${portfolio.best_level}` : "");
+    let best = "best pending";
+    if (portfolio.best_score != null) best = `best ${portfolio.best_score}` + (portfolio.best_level ? ` at L${portfolio.best_level}` : "");
+    else if (portfolio.provisional_score != null) best = `best so far ${portfolio.provisional_score.toFixed(1)} (early sample)`;
     return el("section", {},
       el("h4", {}, `${portfolio.platform === "mac" ? "Mac" : "Linux"}${portfolio.preview ? " preview" : ""}`),
       el("p", { class: "muted" }, `${portfolio.belt} belt · level ${portfolio.level} · ${best}`),

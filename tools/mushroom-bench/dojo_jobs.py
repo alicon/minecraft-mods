@@ -56,7 +56,7 @@ def rejected_transfers(db, lane, revision):
 
 
 def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_source=None, tune_pairs=None,
-                 resume_tuning=False, transfer_rejects=None):
+                 resume_tuning=False, transfer_rejects=None, on_native_receipt=None):
     from bench import production_pin, run
     from gate_runtime import prepare_linux_revisions
 
@@ -107,7 +107,7 @@ def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_
                          baseline=False, tick_rate=20, slot_wait=3600 if priority or tune_pairs else 600,
                          hud_debug=None, chat_debug=False, baritone_jar=None, gate_preview=True,
                          gate_priority=priority, world_roster=roster, world_pool={'purpose': 'Dojo curriculum'},
-                         resume=[], reattach=[], reattach_mac=[]), qa, segments)
+                         resume=[], reattach=[], reattach_mac=[], on_native_receipt=on_native_receipt), qa, segments)
 
 
 def native_rows(result, item, drill, level, count):
@@ -216,11 +216,14 @@ def store_portfolio(qa, plan, drill, learned):
         previous = read_json(path) if path.exists() else {}
         members = {**previous.get('members', {}), **learned}
         states = list(members.values())
-        leader = max(states, key=lambda state: (state['level'], (state.get('best') or {}).get('score') or 0))
+        leader = max(states, key=lambda state: (
+            state['level'], (state.get('best') or {}).get('score') or 0,
+            (state.get('provisional') or {}).get('score') or 0))
         histories = [entry for state in states for entry in state.get('history', [])]
         write_json(path, {'optimizer': 'portfolio', 'drill': drill, 'members': members,
                           'chains': [state['chains'][0] for state in states], 'level': leader['level'],
                           'best': leader['best'], 'elites': leader.get('elites', {}),
+                          'provisional': leader.get('provisional'),
                           'history': histories[-12:], 'round': sum(state['round'] for state in states),
                           'platform': lane, 'source_revision': revision,
                           'updated_at': datetime.now(timezone.utc).isoformat(), 'preview': plan['preview']})
@@ -369,8 +372,16 @@ def cohort(qa, directory):
             if checkpoint.exists():
                 evidence = read_json(checkpoint)
             else:
-                result = run_sessions(qa, revision, lane, profiles, plan['count'], tune_pairs=plan.get('tune_pairs'), resume_tuning=not preview,
-                                      transfer_rejects=plan.get('transfer_rejects'))
+                def publish_member(name, item):
+                    try:
+                        report = {'segments': {name: {'runs': [item]}}}
+                        import_sessions(qa, directory, plan, {name: profiles[name]}, report)
+                    except (OSError, ValueError) as error:
+                        print(f'Dojo dashboard will retry {name} after the cohort: {error}', file=sys.stderr)
+
+                result = run_sessions(qa, revision, lane, profiles, plan['count'], tune_pairs=plan.get('tune_pairs'),
+                                      resume_tuning=not preview, transfer_rejects=plan.get('transfer_rejects'),
+                                      on_native_receipt=publish_member if plan.get('parallel') else None)
                 evidence = import_sessions(qa, directory, plan, profiles, result)
                 write_json(checkpoint, evidence)
             history.extend(evidence)

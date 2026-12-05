@@ -61,6 +61,7 @@ def portfolio_summary(state):
         'best_level': best.get('level') if crowned else None,
         'belt': belt(best['score']) if crowned else 'white',
         'best_params': best.get('params') if crowned else None,
+        'provisional_score': (state.get('provisional') or {}).get('score'),
         'chains': chains,
         'last_rounds': [{key: entry.get(key) for key in ('round', 'chain', 'delta', 'accepted', 'temperatureAfter', 'mutation')}
                         for entry in state.get('history', [])[-8:]][::-1],

@@ -621,6 +621,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
             with pending_lock:
                 pending.insert(0, (name, case, run_id, True))
 
+    on_native_receipt = getattr(args, 'on_native_receipt', None)
+
     def drain():
         while True:
             try:
@@ -640,6 +642,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
             else:
                 print(f'{name} {item["fixture"]} {item["outcome"]} {item["report"]}', flush=True)
             checkpoint()
+            if on_native_receipt is not None:
+                on_native_receipt(name, item)
             discard_mac_fixture_copy(root, item, bench / 'retention.jsonl')
 
     checkpoint()

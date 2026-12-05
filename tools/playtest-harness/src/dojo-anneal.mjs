@@ -179,22 +179,24 @@ export function finishRound(state, plan, incumbentScores, candidateScores) {
       record.sumSq += score * score;
     }
   }
-  const ranked = Object.values(state.stats)
-    .filter(record => record.level === (state.level ?? 1) && record.n >= MIN_SAMPLES)
+  const score = record => ({ params: record.params, score: record.sum / record.n, samples: record.n,
+    level: record.level, chain: chain.name });
+  const ranked = Object.values(state.stats).filter(record => record.level === (state.level ?? 1))
     .sort((a, b) => b.sum / b.n - a.sum / a.n);
+  if (state.optimizer === 'portfolio') state.provisional = score(ranked[0]);
+  const qualified = ranked.find(record => record.n >= MIN_SAMPLES);
   if (state.singleKnob) {
     state.best = { params: accepted ? plan.candidate : plan.incumbent, score: accepted ? candidate : incumbent,
       samples: incumbentScores.length, level: state.level, chain: chain.name };
-  } else if (ranked.length) {
-    const top = ranked[0];
-    const candidateElite = { params: top.params, score: top.sum / top.n, samples: top.n, level: top.level, chain: chain.name };
+  } else if (qualified) {
+    const candidateElite = score(qualified);
     if (state.optimizer === 'portfolio') {
-      const prior = state.elites[top.level];
+      const prior = state.elites[qualified.level];
       if (!prior || candidateElite.score > prior.score
           || (candidateElite.score === prior.score && candidateElite.samples > prior.samples)) {
-        state.elites[top.level] = candidateElite;
+        state.elites[qualified.level] = candidateElite;
       }
-      state.best = state.elites[top.level];
+      state.best = state.elites[qualified.level];
     } else state.best = candidateElite;
   }
   state.history.push({
