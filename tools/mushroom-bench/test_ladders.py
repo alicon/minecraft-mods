@@ -332,7 +332,9 @@ class LadderScoreboardTests(unittest.TestCase):
                          baseline=False, host='mac', hud_debug=True, resume=[], reattach=[], reattach_mac=[])
 
         def finish(runtime, jar, revision, source, root, segment, case, slot, lease, rate, stop):
-            self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_LIVE_VIEW'], '0')
+            watch = '1' if getattr(args, 'watch', False) else '0'
+            self.assertEqual(segment['environment'].get('MUSHROOM_EXPEDITION_LIVE_VIEW', '1'), watch)
+            self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_WATCHER'], watch)
             self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_HUD_DEBUG'], '1')
             self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_CHAT_DEBUG'], '1')
             self.assertEqual(segment['stage'], 'portal-cast')
@@ -355,7 +357,13 @@ class LadderScoreboardTests(unittest.TestCase):
             args.resume = [self.root / 'results' / REVISION / f'{pilot["run_id"]}.json']
             args.k = K
             result = run(args, self.home, self.ladder.definitions, ladder=self.ladder)
-        self.assertEqual(launch.call_count, K)
+            args.resume = []
+            args.k = 1
+            args.watch = True
+            watched = run(args, self.home, self.ladder.definitions, ladder=self.ladder)
+        self.assertTrue(watched['watcher_enabled'])
+        self.assertTrue(watched['live_view'])
+        self.assertEqual(launch.call_count, K + 1)
         self.assertTrue(all(call.kwargs == {'defer_to_gate': True, 'work_type': 'exploration'} for call in admit.call_args_list))
         self.assertEqual(result['scope'], 'ladder')
         self.assertEqual(result['segments'][RUNG]['pass'], K)

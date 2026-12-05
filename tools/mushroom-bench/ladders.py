@@ -341,6 +341,7 @@ def baseline_scores(ladder, revision, at, *, bridge=None, live_view=False):
                 or attempt.get('ladder_roster') != identity or attempt.get('suite_sha256') != ladder.core_digest
                 or attempt.get('hosts') != [ladder.host]
                 or attempt.get('hud_debug') is not True or attempt.get('live_view') != live_view
+                or attempt.get('watcher_enabled') is True
                 or attempt.get('chat_debug') is not True or attempt.get('tick_rate') != 20
                 or not attempt.get('bridge_sha256') or (bridge and attempt['bridge_sha256'] != bridge) or not stamp):
             continue
