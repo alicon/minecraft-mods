@@ -244,6 +244,57 @@ public final class FetchPersistenceGameTests {
 		LeaveItTrainingScenarios.train(helper, dog -> roundTrip(helper, dog));
 	}
 
+	@GameTest
+	public void parkourCourseReplaysAndRestoresCheckpoint(GameTestHelper helper) {
+		var world = helper.getLevel();
+		var server = world.getServer();
+		var player = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		var center = helper.absolutePos(net.minecraft.core.BlockPos.ZERO);
+		var course = new ExpeditionParkourCourse(server, player.getUUID(), center, new java.util.Random(310019), 10, true);
+		try {
+			course.start(world.getGameTime());
+			var layout = course.layout(1, 1, 10);
+			var stations = layout.getAsJsonArray("stations");
+			var kinds = new java.util.HashSet<String>();
+			for (var row : stations) kinds.add(row.getAsJsonObject().get("kind").getAsString());
+			helper.assertTrue(kinds.containsAll(java.util.Set.of("slab", "fence", "ladder", "vines", "corner",
+					"ice", "soul-sand", "head-hitter", "water-drop", "sprint", "gap")),
+					"Full difficulty omits a requested obstacle: " + kinds);
+			course.clear(world);
+			course = new ExpeditionParkourCourse(server, player.getUUID(), center, new java.util.Random(310019), 1, true);
+			course.start(world.getGameTime());
+			layout = course.layout(1, 1, 1);
+			stations = layout.getAsJsonArray("stations");
+			for (int step = 0; step < 2; step++) {
+				var landing = stations.get(step).getAsJsonObject().getAsJsonArray("land");
+				player.setPos(landing.get(0).getAsDouble(), landing.get(1).getAsDouble(), landing.get(2).getAsDouble());
+				player.setOnGround(true);
+				helper.assertTrue(course.observe(world, player).get("cursor").getAsInt() == step + 1,
+						"The server did not credit the cleared obstacle");
+			}
+			player.setPos(player.getX(), player.getY() - 16, player.getZ());
+			var after = course.observe(world, player);
+			var restart = stations.get(1).getAsJsonObject().getAsJsonArray("exit");
+			helper.assertTrue(after.get("falls").getAsInt() == 1 && after.get("cursor").getAsInt() == 2
+					&& Math.abs(player.getY() - restart.get(1).getAsDouble()) < 0.05 && player.isAlive(),
+					"Fall did not return the player alive to the last checkpoint");
+			helper.assertTrue(after.get("dog_cleared").getAsInt() == 0 && after.get("dog_alive").getAsBoolean(),
+					"Player progress was counted as a companion clear");
+			course.clear(world);
+			var repeat = new ExpeditionParkourCourse(server, player.getUUID(), center, new java.util.Random(310019), 1, true);
+			try {
+				var replay = repeat.layout(2, 1, 1);
+				helper.assertTrue(replay.get("fingerprint").equals(layout.get("fingerprint"))
+						&& replay.get("stations").equals(stations), "Matched course geometry changed");
+			} finally {
+				repeat.clear(world);
+			}
+		} finally {
+			course.clear(world);
+		}
+		helper.succeed();
+	}
+
 	private static MushroomYorkieEntity roundTrip(GameTestHelper helper, MushroomYorkieEntity yorkie) {
 		TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, helper.getLevel().registryAccess());
 		yorkie.saveWithoutId(output);

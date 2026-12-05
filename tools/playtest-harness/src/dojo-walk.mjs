@@ -3,6 +3,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 // The walking strategy is a parameter set so the dojo optimizer can anneal it.
 import { canHopToward, hopToward } from './expedition-unstuck.mjs';
 import { useShelterDoor } from './expedition-shelter.mjs';
+import { headingError as angleBetween, headingTo } from './expedition-agility.mjs';
+
+export { angleBetween, headingTo };
 
 const SOFT = /^minecraft:(?:dirt|grass_block|coarse_dirt|rooted_dirt|podzol|mycelium|sand|red_sand|gravel|clay|snow_block|moss_block|mud)$/;
 const BLOCKED_AT = /blocked by (minecraft:[a-z0-9_]+) at (-?\d+),(-?\d+),(-?\d+)/;
@@ -113,14 +116,6 @@ export const WALK_SPACE = Object.freeze({
 const TRY_TICKS = 600;
 const ARRIVED = 1.6;
 const ARRIVED_HEIGHT = 1.5;
-
-export function headingTo(from, to) {
-  return Math.atan2(-(to.x - from.x), to.z - from.z) * 180 / Math.PI;
-}
-
-export function angleBetween(a, b) {
-  return Math.abs(((a - b + 540) % 360) - 180);
-}
 
 function horizontal(a, b) {
   return Math.hypot(b.x - a.x, b.z - a.z);
