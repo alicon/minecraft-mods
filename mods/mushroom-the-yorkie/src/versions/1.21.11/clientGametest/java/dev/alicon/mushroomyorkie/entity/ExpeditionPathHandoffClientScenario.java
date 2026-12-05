@@ -24,6 +24,11 @@ final class ExpeditionPathHandoffClientScenario {
 		if (!Boolean.getBoolean("playtest.bridge.baritone")) {
 			throw new AssertionError("The native handoff needs the opt-in Baritone bridge");
 		}
+		String preset = System.getenv("MUSHROOM_EXPEDITION_PATH_FIXTURE");
+		if ("ridge".equals(preset) || "ridge-detour".equals(preset)) {
+			ExpeditionRidgeTraversalScenario.run(context, server, ownerId, original, status, "ridge".equals(preset));
+			return;
+		}
 		Path report = status.getParent();
 		BlockPos goal = server.computeOnServer(minecraft -> {
 			var level = minecraft.overworld();

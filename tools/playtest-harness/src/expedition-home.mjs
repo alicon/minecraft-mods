@@ -3393,7 +3393,7 @@ export function hasShelterLightingSupplies(stock) {
       && stock.slots.some(stack => stack.id.endsWith('_log'))));
 }
 
-export async function lightOverworldShelter(action, craft) {
+export async function lightOverworldShelter(action, craft, { useFurnace = true } = {}) {
   const torch = 'minecraft:torch';
   const player = await action('observe');
   if (!safeToLightShelter(player)) return;
@@ -3406,6 +3406,7 @@ export async function lightOverworldShelter(action, craft) {
   if (!hasShelterLightingSupplies(stock)) return;
   if (!count(stock, torch)) {
     const needsFuel = !count(stock, COAL) && !count(stock, CHARCOAL);
+    if (needsFuel && !useFurnace) return;
     if (!count(stock, 'minecraft:stick')) await craft('minecraft:stick', 4);
     if (needsFuel) {
       const furnace = await placeBeside(action, FURNACE, { required: false });
