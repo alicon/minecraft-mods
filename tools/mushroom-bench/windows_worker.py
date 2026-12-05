@@ -14,7 +14,7 @@ import time
 
 from java_information import hud_debug_value
 from fixtures import prepare_restore, read_json, sha256, write_json
-from results import classify, record_native_proof, strip_mining_score, violation_counts
+from results import classify, record_native_proof, mining_score, violation_counts
 from worker import DEBUG_VIEW, REPO, ssh_base_cmd, wall_timeout_seconds
 from windows_ssh import incomplete_powershell_payload, powershell_stdin
 
@@ -408,7 +408,7 @@ def trial_result(root, report, segment, case, fixture_digest, returncode, timed_
     outcome, category = classify(report, segment['pass'], returncode, timed_out)
     return {
         'fixture': case[0], 'seed': case[1], 'origin': segment['start']['origin'], 'host': 'windows',
-        **strip_mining_score(report, segment.get('stage')),
+        **mining_score(report, segment.get('stage')),
         'mushroom_violations': violation_counts(report),
         'player_violations': violation_counts(report, subject='player'),
         'outcome': outcome, 'category': category, 'report': str(report), 'returncode': returncode,
