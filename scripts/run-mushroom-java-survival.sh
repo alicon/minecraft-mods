@@ -173,7 +173,7 @@ while [ ! -f "$MUSHROOM_EXPEDITION_STATUS" ] && kill -0 "$expedition_client" 2>/
 done
 expedition_controller=0
 expedition_debug_view=
-if [ "\${MUSHROOM_EXPEDITION_WALK_DRIVER:-rules}" = baritone ]; then
+if [ "${MUSHROOM_EXPEDITION_WALK_DRIVER:-rules}" = baritone ]; then
   printf 'walk_driver=baritone\n' >> "$expedition_report/campaign-launch"
 fi
 if [ -f "$MUSHROOM_EXPEDITION_STATUS" ]; then
