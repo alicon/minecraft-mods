@@ -21,7 +21,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
@@ -33,9 +32,6 @@ import net.minecraft.world.phys.Vec3;
 final class ExpeditionCaveClientScenario {
 	static final int MAX_TICKS = 24_000;
 	private static final int COURSE_BOTTOM = -54;
-	private static final Map<String, Item> ORES = Map.of("diamond", Items.DIAMOND, "redstone", Items.REDSTONE,
-			"iron", Items.RAW_IRON, "gold", Items.RAW_GOLD, "lapis", Items.LAPIS_LAZULI,
-			"copper", Items.RAW_COPPER, "coal", Items.COAL);
 
 	private ExpeditionCaveClientScenario() {}
 
@@ -168,7 +164,7 @@ final class ExpeditionCaveClientScenario {
 		dog.setPos(Vec3.atBottomCenterOf(camp.north()));
 		level.addFreshEntity(dog);
 		return new Fixture(camp, route, dog.getUUID(), ravine ? -53 : -47, kitId,
-				owner.getStats().getValue(Stats.CUSTOM.get(Stats.DEATHS)), lava);
+				owner.getStats().getValue(Stats.CUSTOM.get(Stats.DEATHS)), lava, ExpeditionOreYield.snapshot(owner));
 	}
 
 	private static List<BlockPos> route(BlockPos camp) {
@@ -211,8 +207,7 @@ final class ExpeditionCaveClientScenario {
 
 	private static JsonObject score(ServerLevel level, ServerPlayer owner, Fixture fixture, String profile,
 			int minY, long startTick, double seconds, String turnback) {
-		var counts = new JsonObject();
-		ORES.forEach((ore, item) -> counts.addProperty(ore, owner.getInventory().countItem(item)));
+		var counts = ExpeditionOreYield.collected(owner, fixture.initialPickups());
 		int deaths = owner.getStats().getValue(Stats.CUSTOM.get(Stats.DEATHS)) - fixture.initialDeaths();
 		boolean returned = owner.isAlive() && level.canSeeSky(owner.blockPosition())
 				&& Vec3.atBottomCenterOf(fixture.camp()).distanceTo(owner.position()) <= 2;
@@ -249,5 +244,6 @@ final class ExpeditionCaveClientScenario {
 		return result;
 	}
 
-	private record Fixture(BlockPos camp, List<BlockPos> route, UUID dog, int targetY, String kit, int initialDeaths, BlockPos lava) {}
+	private record Fixture(BlockPos camp, List<BlockPos> route, UUID dog, int targetY, String kit, int initialDeaths, BlockPos lava,
+			Map<String, Integer> initialPickups) {}
 }

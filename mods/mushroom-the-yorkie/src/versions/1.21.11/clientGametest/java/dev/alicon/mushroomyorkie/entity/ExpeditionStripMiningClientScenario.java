@@ -16,7 +16,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
 import net.minecraft.world.entity.EntitySpawnReason;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -25,9 +24,6 @@ import net.minecraft.world.phys.Vec3;
 
 final class ExpeditionStripMiningClientScenario {
 	private static final int CAMP_Y = -44;
-	private static final Map<String, Item> LOOT = Map.of(
-			"diamond", Items.DIAMOND, "redstone", Items.REDSTONE, "iron", Items.RAW_IRON,
-			"gold", Items.RAW_GOLD, "lapis", Items.LAPIS_LAZULI, "coal", Items.COAL);
 	private static final int MAX_TICKS = 12_000;
 
 	private ExpeditionStripMiningClientScenario() {}
@@ -140,7 +136,7 @@ final class ExpeditionStripMiningClientScenario {
 		dog.setPos(Vec3.atBottomCenterOf(camp.north()));
 		level.addFreshEntity(dog);
 		return new Fixture(camp, workbench, chest, obsidian, lava, targetY, dog.getUUID(),
-				owner.getStats().getValue(Stats.CUSTOM.get(Stats.DEATHS)), "deep-miner".equals(kit.id()));
+				owner.getStats().getValue(Stats.CUSTOM.get(Stats.DEATHS)), "deep-miner".equals(kit.id()), ExpeditionOreYield.snapshot(owner));
 	}
 
 	private static JsonObject score(ServerLevel level, ServerPlayer owner, Fixture fixture, String profile,
@@ -152,14 +148,12 @@ final class ExpeditionStripMiningClientScenario {
 			var block = level.getBlockState(pos);
 			if (block.is(Blocks.TORCH) || block.is(Blocks.WALL_TORCH)) torches++;
 		}
-		var counts = new JsonObject();
+		var counts = ExpeditionOreYield.collected(owner, fixture.initialPickups());
 		var rates = new JsonObject();
 		boolean craftedPick = !fixture.startedWithDiamondPick() && inventory.countItem(Items.DIAMOND_PICKAXE) > 0;
 		boolean diamondPick = inventory.contains(stack -> stack.is(Items.DIAMOND_PICKAXE) && stack.getDamageValue() > 0);
-		for (var ore : LOOT.entrySet()) {
-			int count = inventory.countItem(ore.getValue()) + (ore.getValue() == Items.DIAMOND && craftedPick ? 3 : 0);
-			counts.addProperty(ore.getKey(), count);
-			rates.addProperty(ore.getKey(), Math.round(count * 3_600.0 / elapsed * 10) / 10.0);
+		for (var ore : counts.entrySet()) {
+			rates.addProperty(ore.getKey(), Math.round(ore.getValue().getAsInt() * 3_600.0 / elapsed * 10) / 10.0);
 		}
 		int deaths = owner.getStats().getValue(Stats.CUSTOM.get(Stats.DEATHS)) - fixture.startDeaths();
 		boolean returned = owner.isAlive() && !owner.isInWater()
@@ -196,5 +190,6 @@ final class ExpeditionStripMiningClientScenario {
 	}
 
 	private record Fixture(BlockPos camp, BlockPos workbench, BlockPos chest, BlockPos obsidian,
-			BlockPos lava, int targetY, UUID dog, int startDeaths, boolean startedWithDiamondPick) {}
+			BlockPos lava, int targetY, UUID dog, int startDeaths, boolean startedWithDiamondPick,
+			Map<String, Integer> initialPickups) {}
 }
