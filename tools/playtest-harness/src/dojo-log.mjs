@@ -1,46 +1,56 @@
-import { steerToward } from './expedition-agility.mjs';
-import { swimToDryGround } from './expedition-home.mjs';
+// Skill dojo (#301) drill 2: collect one log by hand from a random natural spot.
+// Runs the production harvest routine with annealable knobs; defaults are production.
+import { LOG_HARVEST_DEFAULTS, harvestReachableLog } from './expedition-home.mjs';
 
-const center = ([x, y, z]) => ({ x: x + 0.5, y, z: z + 0.5 });
+export const PRODUCTION_LOG = Object.freeze({ ...LOG_HARVEST_DEFAULTS });
 
-export const LOG_DEFAULTS = { logRoute: 'direct', approachTicks: 28 };
-export const LOG_SPACE = {
-  logRoute: { type: 'enum', values: ['direct', 'step', 'dig', 'reroute'] },
-  approachTicks: { type: 'int', min: 12, max: 44 },
-};
+export const LOG_SPACE = Object.freeze({
+  scanRadius: { type: 'int', min: 6, max: 32 },
+  wideRadius: { type: 'int', min: 16, max: 48 },
+  eyeWindow: { type: 'float', min: 2, max: 10 },
+  maxScouting: { type: 'int', min: 4, max: 48 },
+  searchLimit: { type: 'int', min: 2, max: 32 },
+  approachStop: { type: 'float', min: 1.2, max: 3.5 },
+  approachTicks: { type: 'int', min: 30, max: 160 },
+  detours: { type: 'int', min: 0, max: 12 },
+  attempts: { type: 'int', min: 2, max: 16 },
+});
 
-export async function reachLog(action, arena, player, params, memory) {
-  const direction = Math.sign(arena.target[0] - arena.start[0]);
-  const bank = [arena.target[0] - direction * 2, ...arena.target.slice(1)];
-  if (arena.variant === 'water') {
-    if (player.inWater) {
-      if (!await swimToDryGround(action, player, false, bank)) {
-        await steerToward(action, player, center(bank), { sprint: true, jump: true, ticks: 8 });
-      }
-    } else await steerToward(action, player, center(arena.target), { ticks: 5 });
-    return;
+const TRY_TICKS = 1_200;
+
+/** Higher is better: a log at all dominates, then speed; partial credit is not given. */
+export function logScore({ collected, ticks }) {
+  if (!collected) return 0;
+  return Math.round((60 + 40 * Math.max(0, 1 - ticks / TRY_TICKS)) * 10) / 10;
+}
+
+class TryExpired extends Error {}
+
+export async function logTry(action, arena, params) {
+  const begin = (await action('observe')).gameTime;
+  let calls = 0;
+  // The harvest routine has no clock of its own; stop it at the try limit.
+  const timed = async (name, args) => {
+    calls++;
+    const result = await action(name, args);
+    if (name === 'observe' && result?.gameTime - begin > TRY_TICKS) throw new TryExpired();
+    return result;
+  };
+  let item;
+  let reason = 'gave_up';
+  try {
+    item = await harvestReachableLog(timed, undefined, undefined, params);
+    if (item) reason = 'collected';
+  } catch (error) {
+    if (!(error instanceof TryExpired)) {
+      reason = `error: ${String(error.message ?? error).slice(0, 120)}`;
+    } else reason = 'timeout';
+    await action('stop').catch(() => {});
   }
-  if (params.logRoute === 'reroute' && !memory.bypass) {
-    const destination = center(arena.bypass);
-    await steerToward(action, player, destination, { jump: arena.variant === 'uphill', ticks: 4 });
-    memory.bypass = Math.hypot(player.position.x - destination.x, player.position.z - destination.z) <= 1.4;
-    return;
-  }
-  const result = await action('go_to', { pos: arena.target, maxTicks: params.approachTicks, stopDistance: 1.6 });
-  if (result?.arrived || params.logRoute === 'direct') return;
-  if (arena.variant === 'uphill') {
-    await steerToward(action, await action('observe'), center(arena.target), { jump: true, ticks: 4 });
-  } else if (arena.variant === 'leaves' && params.logRoute === 'dig') {
-    player = await action('observe');
-    const x = Math.floor(player.position.x);
-    const z = Math.floor(player.position.z);
-    const y = Math.floor(player.position.y);
-    const front = [x + direction, y, z];
-    const view = await action('get_blocks', { center: front, size: [1, 3, 1], format: 'json' });
-    for (const cell of view?.cells ?? []) {
-      if (cell.b === 'minecraft:oak_leaves') {
-        await action('break_block', { pos: [cell.x, cell.y, cell.z], maxTicks: 14 });
-      }
-    }
-  }
+  const end = await action('observe');
+  const outcome = {
+    collected: Boolean(item), item: item ?? null, reason, ticks: end.gameTime - begin, calls,
+    healthLost: 20 - (end.health ?? 20), dead: Boolean(end.dead),
+  };
+  return { ...outcome, score: logScore(outcome) };
 }

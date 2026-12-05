@@ -6,7 +6,7 @@ import {
 } from './expedition-home.mjs';
 import { smeltExpeditionIron } from './expedition-furnace.mjs';
 import { hasDrySupport } from './expedition-navigation.mjs';
-import { reachLog, LOG_DEFAULTS, LOG_SPACE } from './dojo-log.mjs';
+import { reachLog, REACH_LOG_DEFAULTS, REACH_LOG_SPACE } from './dojo-reach-log.mjs';
 import { carveStep } from './dojo-walk.mjs';
 
 const center = ([x, y, z]) => ({ x: x + 0.5, y, z: z + 0.5 });
@@ -19,7 +19,7 @@ const dx = arena => Math.sign(arena.target[0] - arena.start[0]);
 
 export const PRODUCTION_LESSON = {
   travelTicks: AGILITY.cruiseTicks, gatherRange: 2.5, warningDistance: 7, eatAt: 16,
-  ...LOG_DEFAULTS, climbStyle: 'auto', treeOrder: 'top',
+  ...REACH_LOG_DEFAULTS, climbStyle: 'auto', treeOrder: 'top',
   treePillar: false, attackTicks: 12, strafeTicks: 0, useShield: false,
   creeperWarning: 12, retreatDistance: 10, holeStyle: 'stairs', waitDistance: 5,
   descentRoute: 'stairs',
@@ -31,7 +31,7 @@ const combatKnobs = {
 };
 const climbKnob = { climbStyle: { type: 'enum', values: ['auto', 'dig', 'pillar', 'reroute'] } };
 export const LESSON_SPACE = {
-  log: LOG_SPACE,
+  'reach-log': REACH_LOG_SPACE,
   tree: { treeOrder: { type: 'enum', values: ['top', 'bottom'] }, treePillar: { type: 'bool' } },
   eat: { eatAt: { type: 'int', min: 6, max: 19 } },
   climb: climbKnob,
@@ -331,7 +331,7 @@ async function act(action, arena, state, player, params, memory) {
     case 'tree': case 'tunnel': case 'vein': case 'strip-branch': case 'lava-dig':
       return harvest(action, arena, params, memory);
     case 'nearest-tree': return findNearestTree(action, player);
-    case 'log': return reachLog(action, arena, player, params, memory);
+    case 'reach-log': return reachLog(action, arena, player, params, memory);
     case 'ledge': return ledge(action, arena, player, params, memory);
     case 'hole': return escapeHole(action, arena, player, params, memory);
     case 'safe-descent': return safeDescent(action, arena, player, params, memory);
@@ -403,12 +403,12 @@ export async function lessonTry(action, arena, params, { readState, say }) {
       await act(action, arena, state, player, params, memory);
       state = await readState();
     }
-    const score = arena.drill === 'log'
+    const score = arena.drill === 'reach-log'
       ? (state.completed ? Math.round((100 - 40 * Math.min(1, state.ticks / arena.max_ticks)) * 10) / 10 : 0)
       : lessonScore(state, arena.max_ticks);
     return { ...state, variant: arena.variant, origin: arena.origin,
       ...(arena.drill === 'safe-descent' ? { depth: state.progress } : {}),
-      ...(arena.drill === 'log' ? { reached: state.completed } : {}), score };
+      ...(arena.drill === 'reach-log' ? { reached: state.completed } : {}), score };
   } finally {
     await action('set_reflexes', { autoEat: true, autoDefend: false, chargeRanged: false, waterLanding: false }).catch(() => {});
   }

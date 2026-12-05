@@ -11,7 +11,13 @@ const dropped = new Set(['rules-only', 'expired', 'unsuitable-at-boundary', 'no-
 const playerActions = new Set(['go_to', 'move', 'interact_block', 'break_block', 'use_item', 'attack', 'craft']);
 import { dojoIdentity } from './dojo-identity.mjs';
 
-const dojoGoals = { walk: 'Reach the drill target', log: 'Reach the log', survive: 'Survive the drill', parkour: 'Run the parkour course' };
+const dojoGoals = {
+  walk: 'Reach the drill target',
+  log: 'Collect a log',
+  'reach-log': 'Reach the log',
+  survive: 'Survive the drill',
+  parkour: 'Run the parkour course',
+};
 const dogType = 'mushroom_yorkie:mushroom_yorkie';
 
 function plain(value) {

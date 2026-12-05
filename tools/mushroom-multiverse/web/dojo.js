@@ -2,7 +2,13 @@
 const BELT_COLORS = {
   white: "#f4f4f4", yellow: "#f5d90a", orange: "#f08c00", green: "#2f9e44", blue: "#1c7ed6", brown: "#8b5a2b", black: "#111",
 };
-const DRILL_NAMES = { walk: "Walk to the marker", log: "Reach a log", survive: "Eat and retreat", parkour: "Parkour and agility" };
+const DRILL_NAMES = {
+  walk: "Walk to the marker",
+  log: "Collect a log",
+  "reach-log": "Reach a log",
+  survive: "Eat and retreat",
+  parkour: "Parkour and agility",
+};
 
 function heat(t) {
   if (t >= 0.66) return "🔥🔥🔥";

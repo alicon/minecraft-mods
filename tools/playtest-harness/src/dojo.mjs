@@ -15,6 +15,7 @@ import { createIdleMeter, sleepingExempt } from './idle-meter.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
 import { discardFrames, keepTryClips, recordTry } from './dojo-clip.mjs';
 import { DEFAULT_SCHEDULES, BELTS, MIN_SAMPLES, applyHotStart, belt, discardRetiredScores, finishRound, newState, pairedSummary, planRound, reheatFromTransfer } from './dojo-anneal.mjs';
+import { PRODUCTION_LOG, LOG_SPACE, logTry } from './dojo-log.mjs';
 import { PRODUCTION_SURVIVE, SURVIVE_SPACE, surviveTry } from './dojo-survive.mjs';
 import { PRODUCTION_WALK, WALK_SPACE, walkTry } from './dojo-walk.mjs';
 import { AGILITY } from './expedition-agility.mjs';
@@ -30,6 +31,7 @@ const DRILLS = {
   ...Object.fromEntries(lessons.map(([id, entry]) =>
     [id, { production: PRODUCTION_LESSON, space: LESSON_SPACE[id] ?? LESSON_SPACE[entry.group] ?? {}, run: lessonTry }])),
   walk: { production: PRODUCTION_WALK, space: WALK_SPACE, run: walkTry },
+  log: { production: PRODUCTION_LOG, space: LOG_SPACE, run: logTry },
   survive: { production: PRODUCTION_SURVIVE, space: SURVIVE_SPACE, run: surviveTry },
   parkour: { production: { ...AGILITY, sprintLead: 5 }, space: PARKOUR_SPACE, run: parkourTry },
   gap: { production: { ...AGILITY, sprintLead: 5 }, space: PARKOUR_SPACE, run: parkourTry },
@@ -44,7 +46,7 @@ const { production, space, run: runDrill } = DRILLS[drill];
 const { max_level: levelCap, arena: arenaType } = curriculum.drills[drill];
 const practiceKnobs = {
   walk: ['preTurn', 'waypointSpacing', 'sprint', 'unstuck'],
-  log: ['logRoute', 'approachTicks'],
+  'reach-log': ['logRoute', 'approachTicks'],
   survive: ['retreatAt', 'warningDistance', 'eatAt', 'eatSafeRadius', 'survivalPolicy'],
 };
 const practiceSpace = Object.fromEntries((practiceKnobs[drill] ?? Object.keys(space)).map(key =>

@@ -91,7 +91,7 @@ final class ExpeditionDojoLesson {
 		}
 		switch (drill) {
 			case "climb", "pet-terrain" -> buildClimb(random);
-			case "log" -> buildLogAccess(random);
+			case "reach-log" -> buildLogAccess(random);
 			case "ledge" -> buildLedge(random);
 			case "hole" -> buildHole(random);
 			case "safe-descent" -> buildDescent(random);
@@ -361,7 +361,7 @@ final class ExpeditionDojoLesson {
 		row.addProperty("max_ticks", switch (drill) {
 			case "smelt" -> 1_250;
 			case "safe-descent" -> 2_000;
-			case "log", "ledge", "hole", "creeper" -> 260;
+			case "reach-log", "ledge", "hole", "creeper" -> 260;
 			case "zombie", "skeleton", "tree", "pet-terrain" -> 360;
 			case "shelter", "night-group", "strip-branch" -> 1_000;
 			default -> 650;
@@ -446,7 +446,7 @@ final class ExpeditionDojoLesson {
 		return switch (drill) {
 			case "tree" -> Math.min(remaining(Blocks.OAK_LOG), count(Items.OAK_LOG));
 			case "nearest-tree" -> yes(near(target, 2.75));
-			case "log" -> yes(near(target, 2.4) && owner.onGround() && !owner.isInWater()
+			case "reach-log" -> yes(near(target, 2.4) && owner.onGround() && !owner.isInWater()
 					&& Math.abs(owner.getY() - target.getY()) <= 1 && world.getBlockState(target).is(Blocks.OAK_LOG));
 			case "ledge", "hole" -> yes(near(target, 1.6) && owner.getY() >= target.getY() - 0.1 && owner.onGround());
 			case "safe-descent" -> owner.onGround() && !owner.isInLava() && !owner.isInWater()

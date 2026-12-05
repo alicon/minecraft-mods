@@ -120,6 +120,17 @@
       "arena": "lesson"
     },
     "log": {
+      "title": "Collect a log",
+      "group": "gathering",
+      "max_level": 5,
+      "failure": [
+        "planks-log",
+        "log shortage",
+        "tree"
+      ],
+      "arena": "log"
+    },
+    "reach-log": {
       "title": "Reach a log",
       "group": "gathering",
       "max_level": 5,

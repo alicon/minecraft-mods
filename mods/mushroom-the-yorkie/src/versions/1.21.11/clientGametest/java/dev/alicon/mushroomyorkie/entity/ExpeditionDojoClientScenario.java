@@ -90,7 +90,7 @@ final class ExpeditionDojoClientScenario {
 			int attempt = n;
 			int arenaKey = key;
 			int drillLevel = level;
-			if (!List.of("walk", "survive").contains(drill)) {
+			if (!List.of("walk", "log", "survive").contains(drill)) {
 				runScored(context, server, ownerId, status, center, random, attempt, arenaKey, drillLevel, drill);
 				continue;
 			}
@@ -100,6 +100,7 @@ final class ExpeditionDojoClientScenario {
 				var saved = SNAPSHOTS.get(snapshotKey);
 				if (saved != null) saved.restore(minecraft.overworld());
 				String placed = switch (drill) {
+					case "log" -> placeLogArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, radius, center);
 					case "survive" -> placeSurviveArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, radius, center);
 					default -> placeWalkArena(minecraft, ownerId, random, attempt, arenaKey, drillLevel, distance, radius, center);
 				};
@@ -250,6 +251,29 @@ final class ExpeditionDojoClientScenario {
 		};
 	}
 
+	/** Level 1 starts anywhere; higher levels start farther from the nearest tree. */
+	private static String placeLogArena(MinecraftServer minecraft, UUID ownerId, Random random, int attempt, int arenaKey,
+			int difficulty, int radius, BlockPos spawn) {
+		double minNearest = difficulty <= 1 ? 0 : 8 * (difficulty - 1);
+		var level = minecraft.overworld();
+		var owner = minecraft.getPlayerList().getPlayer(ownerId);
+		for (int site = 0; site < SITE_ATTEMPTS; site++) {
+			BlockPos start = dryFeet(level, spawn.getX() + random.nextInt(-radius, radius + 1),
+					spawn.getZ() + random.nextInt(-radius, radius + 1));
+			if (start == null) continue;
+			double nearest = nearestLog(minecraft.overworld(), start);
+			if (minNearest > 0 && nearest >= 0 && nearest < minNearest) continue;
+			owner.getInventory().clearContent();
+			owner.teleportTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
+			owner.setHealth(owner.getMaxHealth());
+			owner.getFoodData().setFoodLevel(20);
+			String biome = level.getBiome(start).unwrapKey().map(key -> key.identifier().toString()).orElse("unknown");
+			return ("{\"try\":%d,\"arena\":%d,\"drill\":\"log\",\"start\":[%d,%d,%d],\"nearestLog\":%s,\"level\":%d,\"biome\":\"%s\"}")
+					.formatted(attempt, arenaKey, start.getX(), start.getY(), start.getZ(), Math.round(nearest * 10) / 10.0, difficulty, biome);
+		}
+		return null;
+	}
+
 	private static final Pattern START = Pattern.compile("\"start\":\\[(-?\\d+),(-?\\d+),(-?\\d+)\\]");
 
 	/** Recent arenas, so both arms of a pair play the same terrain. Small: arms of a pair run back to back. */
@@ -362,6 +386,17 @@ final class ExpeditionDojoClientScenario {
 							String.join(",", placed.stream().map(id -> "\"" + id + "\"").toList()), 180 + 20 * difficulty, difficulty, biome);
 		}
 		return null;
+	}
+
+	/** Nearest log within 24 blocks (analysis and level gating only; the controller must find it itself), or -1. */
+	private static double nearestLog(net.minecraft.server.level.ServerLevel level, BlockPos start) {
+		double nearest = -1;
+		for (var pos : BlockPos.betweenClosed(start.offset(-24, -8, -24), start.offset(24, 16, 24))) {
+			if (!level.getBlockState(pos).is(BlockTags.LOGS)) continue;
+			double d = Math.sqrt(pos.distSqr(start));
+			if (nearest < 0 || d < nearest) nearest = d;
+		}
+		return nearest;
 	}
 
 	/** The air block above dry, solid, non-leaf ground, or null for water, lava and canopy. */
