@@ -83,6 +83,7 @@ final class ExpeditionEndEntryClientScenario {
 				&& client.player.getInventory().contains(stack -> stack.is(generated ? Items.ENDER_EYE : Items.ENDER_PEARL))
 				&& client.level.getEntity(fixture.runtimeId()) instanceof MushroomYorkieEntity);
 		Files.writeString(status.resolveSibling("end-companion"), fixture.dogId().toString());
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
 		BlockPos surface = null;
 		boolean returnedToCamp = false;
@@ -150,6 +151,7 @@ final class ExpeditionEndEntryClientScenario {
 				return;
 			}
 			if ("failed".equals(result)) break;
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 			context.waitTicks(5);
 		}
 		throw new AssertionError("The controller did not complete and cross the native End portal");

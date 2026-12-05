@@ -21,6 +21,12 @@ final class ExpeditionClientLifecycle {
 
 	private static final long CONTROLLER_SILENT_MILLIS = 600_000L;
 
+	static boolean enableLiveView(Path status) throws IOException {
+		boolean enabled = "1".equals(System.getenv("MUSHROOM_EXPEDITION_LIVE_VIEW"));
+		if (enabled) Files.writeString(status.resolveSibling("live-view-enabled"), "1");
+		return enabled;
+	}
+
 	static void configureClient(ClientGameTestContext context, Path report) {
 		recordPathfinder(report);
 		int framerate = Integer.parseInt(System.getenv().getOrDefault("MUSHROOM_EXPEDITION_CLIENT_FPS", "30"));

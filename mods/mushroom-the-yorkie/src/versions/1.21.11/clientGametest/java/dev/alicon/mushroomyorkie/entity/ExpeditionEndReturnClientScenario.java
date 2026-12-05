@@ -72,6 +72,7 @@ final class ExpeditionEndReturnClientScenario {
 			ExpeditionTickRate.apply(server, status);
 			Path handoffState = status.resolveSibling("live-handoff-safety");
 			if (live) Files.writeString(handoffState, "running");
+			boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
 			Files.writeString(status, "ready");
 
 			boolean victory = false;
@@ -98,6 +99,7 @@ final class ExpeditionEndReturnClientScenario {
 						context.takeScreenshot("expedition-survival-end-return-home");
 						break;
 					}
+					if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
 					context.waitTicks(5);
 				}
 				if (!victory || !"finished".equals(Files.readString(status))) {
