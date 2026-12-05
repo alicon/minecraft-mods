@@ -104,5 +104,37 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(self.production.exists())
 
 
+    def test_linux_promotion_uses_the_exact_canary_runtime_and_leaves_mac_alone(self):
+        revision, base = 'a' * 40, 'b' * 40
+        config = release.pool_config(self.home)
+        previous = {'revision': base[:8], 'exact_revision': base}
+        mac = {'exact_revision': 'c' * 40, 'enabled': True}
+        release.save(config, {'fleet_campaign_rollout': {'linux': previous, 'mac': mac}, 'linux_benchmark': {}})
+        gate = {'version': 1, 'verdict': 'PASS', 'base': base, 'candidate': revision, 'host': 'linux',
+                'bridge_sha256': 'bridge'}
+        release.save(self.home / 'bench' / 'gates' / f'{revision}.json', gate)
+        archive = self.work / 'candidate.zip'
+        archive.write_bytes(b'exact archive')
+        report = self.work / 'reports/survival'
+        report.mkdir(parents=True)
+        (report / 'source-build.txt').write_text(f'Revision {revision}\n')
+        (report / 'game.log').write_text('World loading finished\n')
+        (report / 'playtest.log').write_text('[time] Run | policy rules.\n[time] Result | Completed Survival.\n')
+        launch = self.work / 'linux-job.json'
+        release.save(launch, {'request': {'revision': revision, 'runtime_sha256': 'unrelated'}})
+        candidate = {'id': 'linux-candidate', 'before_pin': previous, 'revision': revision,
+                     'artifact': archive.name, 'sha256': release.sha(archive)}
+        with patch.object(release, 'LinuxBenchmark') as worker:
+            worker.return_value.worker.return_value = {'runtime_sha256': 'native', 'bridge_sha256': 'bridge'}
+            with self.assertRaisesRegex(RuntimeError, 'exact native canary'):
+                release.promote_java(candidate, self.work, self.home, self.production, report, 'linux')
+            self.assertFalse(self.production.exists())
+            release.save(launch, {'request': {'revision': revision, 'runtime_sha256': 'native'}})
+            release.promote_java(candidate, self.work, self.home, self.production, report, 'linux')
+        self.assertEqual(release.load(config)['fleet_campaign_rollout']['mac'], mac)
+        self.assertEqual(release.load(config)['fleet_campaign_rollout']['linux']['exact_revision'], revision)
+        self.assertEqual(release.load(self.production)['benchmark_gate'], gate)
+
+
 if __name__ == '__main__':
     unittest.main()

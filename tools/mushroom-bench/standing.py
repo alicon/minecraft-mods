@@ -269,7 +269,7 @@ class Backlog:
                 return None
             trial, entry, inputs, intent = target
             if not reserve(db, run_id, inputs, intent, at,
-                           world=world_identity(trial.creative or trial.name, trial.case, self.definition(trial))):
+                           world=world_identity(trial.creative or trial.name, trial.case, self.definition(trial), home=self.qa)):
                 return None
         entry.update(input_fingerprint=fingerprint(inputs), qa_intent=intent)
         return trial, entry

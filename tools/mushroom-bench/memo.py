@@ -8,6 +8,7 @@ from math import prod
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 from urllib.error import URLError
 from uuid import UUID
@@ -30,14 +31,14 @@ def tally(row):
     return None if row.get('invalid') or trials < 1 else [wins, trials]
 
 
-def measured_pin(qa_home, pin, names, at):
+def measured_pin(qa_home, pin, names, at, host='mac'):
     gates = qa_home / 'bench/gates'
     results = qa_home / 'bench/results'
     newest = None
     for path in gates.glob('*.json'):
         if not REVISION.fullmatch(path.stem):
             continue
-        row = benchmark_host_receipts(path, path.stem).get('mac', {})
+        row = benchmark_host_receipts(path, path.stem).get(host, {})
         stamp = row.get('at')
         side = next((arm for arm in ('candidate', 'base') if row.get(arm) == pin), None)
         if (not side or row.get('verdict') != 'PASS' or row.get('tick_rate') != 20 or not stamp
@@ -63,31 +64,33 @@ def measured_pin(qa_home, pin, names, at):
             adapter = row.get('fixture_adapter') or {}
             baritone = row.get('baritone_sha256') or {}
             newest = {'segments': {name: scores[name] for name in names}, 'measurement_at': stamp,
-                      'cohort': ['mac', row['tick_rate'], row.get('suite_sha256'), row.get('bridge_sha256'),
+                      'cohort': [host, row['tick_rate'], row.get('suite_sha256'), row.get('bridge_sha256'),
                                  baritone.get(side), adapter.get('diff_sha256')],
                       'result': reference(qa_home, path), 'attempts': source}
     return newest
 
 
-def frozen_score(qa_home, pin, at):
+def frozen_score(qa_home, pin, at, host='mac'):
     root = qa_home / 'bench' / 'results'
     names = [segment['id'] for segment in read_json(SEGMENTS)]
-    measured = measured_pin(qa_home, pin, names, at)
-    if measured:
-        return measured
+    measured = measured_pin(qa_home, pin, names, at, host)
+    key = f'linux-{pin}' if host == 'linux' else pin
+    baseline = root / f'baseline-{key}.json'
     newest = None
-    for path in [root / f'baseline-{pin}.json', root / f'{pin}.json', *(root / pin).glob('*.json')]:
+    for path in [baseline, root / f'{key}.json', *(root / key).glob('*.json')]:
         if not path.is_file():
             continue
         result = read_json(path)
         stamp = result.get('finished_at')
         segments = result.get('segments', {})
+        linux = result.get('platform') == 'linux' or 'linux' in (result.get('hosts') or ())
         if (result.get('revision') != pin or result.get('scope') or not stamp or utc(stamp) > at
-                or result.get('platform') == 'linux' or 'linux' in (result.get('hosts') or ())
-                or set(segments) != set(names) or result.get('tick_rate') != 20):
+                or linux != (host == 'linux') or set(segments) != set(names) or result.get('tick_rate') != 20):
             continue
         scores = {name: tally(segments[name]) for name in names}
         available = sum(score is not None for score in scores.values())
+        if measured and (path != baseline or available != len(names) or utc(stamp) <= utc(measured['measurement_at'])):
+            continue
         # A recorded ten-trial baseline outranks a short full-suite retry.
         complete_size = all(segments[name]['k'] >= 10 for name in names if scores[name] is not None)
         if not complete_size:
@@ -100,6 +103,8 @@ def frozen_score(qa_home, pin, at):
                             'result': reference(qa_home, path)}
     if newest is not None:
         return newest[1]
+    if measured:
+        return measured
     return {'segments': dict.fromkeys(names), 'measurement_at': None, 'cohort': None, 'result': None}
 
 
@@ -228,6 +233,11 @@ def render(qa_home, facts):
              '**What shipped** ' + ((f'`{facts["promotion"]["revision"][:12]}` · ' + preview(facts['promotion']['effect']))
                                       if facts['promotion']
                                       else 'No gated Mac promotion recorded this week.'), '', '**What’s stuck**']
+    if linux := facts.get('linux_score'):
+        score = linux['score']
+        displayed, before = score_lines(score, facts.get('previous_linux_score'))
+        trend = ' · previous comparable' if before else ''
+        lines[4:4] = [f'**Linux scoreboard** {linux["pin"][:12]}{trend} · ' + ' · '.join(displayed)]
     if improvement := facts.get('improvement'):
         lines[2:2] = [f'**Gated promotions this week** {improvement["weekly_promotions"]}',
                       f'**Target temperature / measured exploration** {improvement["temperature"]:.0%} / '
@@ -291,6 +301,15 @@ def owner_memo(qa_home, *, at, stall=None, publish=False):
                      'previous_score': read_json(prior)['score'] if prior.is_file() else None,
                      'promotion': promotion(qa_home, pin, since, at),
                      **knowledge_facts(qa_home / KNOWLEDGE_DATABASE, pin, since, at)}
+            if facts.get('improvement'):
+                try:
+                    linux = production_pin(qa_home, 'linux')
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    linux = None
+                if linux:
+                    facts['linux_score'] = {'pin': linux, 'score': frozen_score(qa_home, linux, at, 'linux')}
+                    previous_linux = read_json(prior).get('linux_score') if prior.is_file() else None
+                    facts['previous_linux_score'] = previous_linux['score'] if previous_linux else None
             write_json(evidence, facts)
         body = render(qa_home, read_json(evidence))
         if not output.is_file():
@@ -311,7 +330,7 @@ def publish_improvement_card(qa_home, snapshot):
         if not card.is_file():
             states = ', '.join(f'{count} {state}' for state, count in sorted(snapshot['states'].items()))
             card.write_text('## Mushroom QA decision card\n\n'
-                            f'Two consecutive hourly checks recorded no completed candidate gate or promotion. '
+                            f'Two consecutive hourly checks recorded no gated promotion. '
                             f'Current candidates are {states or "absent"}. '
                             f'Target temperature is {snapshot["temperature"]:.0%}, with '
                             f'{snapshot["entropy"]:.0%} measured exploration.\n\n'

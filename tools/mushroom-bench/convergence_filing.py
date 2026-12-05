@@ -52,7 +52,9 @@ def issue_item(bet, request_id):
             'Use the exact #194 gate on the candidate before promoting this change.')
     if 'lens' in bet:
         body += (f'\n\n**Lens** {bet["lens"]} · {bet["novelty"]}\n\n'
-                 f'**Mechanism** {bet["mechanism"]}')
+                 f'**Target** {bet["target"]}\n\n**Mechanism** {bet["mechanism"]}')
+        if lineage := bet.get('lineage_issue'):
+            body += f'\n\n**Lineage** #{lineage}'
     fingerprint = sha256(body.encode()).hexdigest()
     return {'marker': marker, 'evidence_marker': f'<!-- mushroom-bet-proof:{fingerprint} -->',
             'title': f'Structural bet · {bet["title"]} [{identity[:8]}]', 'evidence': body}
