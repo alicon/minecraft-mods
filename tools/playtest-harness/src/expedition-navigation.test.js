@@ -5,6 +5,30 @@ function cell(x, y, z, type = 'grass_block') {
   return { x, y, z, b: `minecraft:${type}` };
 }
 
+test('an iron departure budgets the recipes, a replacement pickaxe and native furnace fuel', async () => {
+  const { ironDepartureSupplies } = await import('./expedition-home.mjs');
+  const item = (name, count, durability = {}) => ({ id: `minecraft:${name}`, count, ...durability });
+  const common = [item('stone_pickaxe', 1, { maxDamage: 131 }), item('stick', 1)];
+  const plan = (...supplies) => ironDepartureSupplies({ slots: [...common, ...supplies] });
+  assert.deepEqual(plan(item('oak_planks', 6)), {
+    planks: 6, recipePlanks: 12, planksToStock: 17, fuel: null, ready: false, requiredOre: 7,
+    reservePickaxe: true,
+  });
+  assert.equal(plan(item('oak_planks', 12), item('coal', 1)).fuel, 'minecraft:coal');
+  assert.equal(plan(item('oak_planks', 13), item('oak_log', 1)).fuel, 'charcoal-from-log');
+  assert.equal(plan(item('oak_planks', 16)).ready, false);
+  assert.equal(plan(item('oak_planks', 17)).fuel, 'minecraft:oak_planks');
+
+  const mixed = ['oak', 'birch', 'spruce', 'acacia', 'jungle', 'mangrove']
+    .map(wood => item(`${wood}_planks`, 3));
+  assert.equal(plan(...mixed).ready, false);
+  assert.equal(plan(...mixed).planksToStock, 20);
+  const alreadyPacked = plan(item('iron_pickaxe', 1, { maxDamage: 250 }), item('water_bucket', 1), item('shield', 1));
+  assert.equal(alreadyPacked.planksToStock, 0);
+  assert.equal(alreadyPacked.fuel, 'none-needed');
+  assert.equal(alreadyPacked.ready, true);
+});
+
 test('a quarry route recognizes the placed cobbled deepslate stair above a cavern', async () => {
   const { dryWaypoint } = await import('./expedition-navigation.mjs');
   const start = [448, -37, -287];
