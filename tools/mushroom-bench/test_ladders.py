@@ -128,7 +128,7 @@ class LadderScoreboardTests(unittest.TestCase):
         lease_path = self.home / 'test-slot'
         write_json(self.home / 'dads-beast/pool-config.json',
                    {'bench_work_mix': {'dojo': 60, 'exam': 25, 'exploration': 15}})
-        args = Namespace(revision=REVISION, segments=[RUNG], k=K, tick_rate=20, slot_wait=15,
+        args = Namespace(revision=REVISION, segments=[RUNG], k=1, tick_rate=20, slot_wait=15,
                          baseline=False, host='mac', hud_debug=True, resume=[], reattach=[], reattach_mac=[])
 
         def finish(runtime, jar, revision, source, root, segment, case, slot, lease, rate, stop):
@@ -136,16 +136,26 @@ class LadderScoreboardTests(unittest.TestCase):
             self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_HUD_DEBUG'], '1')
             self.assertEqual(segment['environment']['MUSHROOM_EXPEDITION_CHAT_DEBUG'], '1')
             self.assertEqual(segment['stage'], 'portal-cast')
+            root.mkdir(parents=True, exist_ok=True)
+            (root / 'source-build.txt').write_text(f'Revision {revision}\n')
+            (root / 'status').write_text('finished\n')
+            (root / 'playtest.log').write_text(segment['pass']['log_markers'][0] + '\n')
             return {'fixture': case[0], 'seed': case[1], 'host': 'mac', 'outcome': 'pass',
-                    'category': None, 'report': str(root), 'returncode': 0}
+                    'fixture_sha256': None, 'category': None, 'report': str(root), 'returncode': 0}
 
         with (patch('bench.git', return_value=REVISION), patch('bench.display_runtime', return_value=REVISION),
               patch('bench.hud_supported', return_value=True), patch('bench.snapshot', return_value=(archive, 'digest')),
               patch('bench.unpack'), patch('bench.mac_trial_disk_has_room', return_value=True),
               patch('bench.record_hud_condition', side_effect=lambda result, _enabled: result),
-              patch('bench.launch_trial', side_effect=finish),
+              patch('bench.launch_trial', side_effect=finish) as launch,
               patch('bench.admit_workers', side_effect=lambda *_args, **_kw: [(0, lease_path.open('a'))]) as admit):
+            pilot = run(args, self.home, self.ladder.definitions, ladder=self.ladder)
+            self.assertEqual(pilot['segments'][RUNG]['pass'], 1)
+            self.assertEqual(baseline_scores(self.ladder, REVISION, datetime.now(timezone.utc)), {})
+            args.resume = [self.root / 'results' / REVISION / f'{pilot["run_id"]}.json']
+            args.k = K
             result = run(args, self.home, self.ladder.definitions, ladder=self.ladder)
+        self.assertEqual(launch.call_count, K)
         self.assertTrue(all(call.kwargs == {'defer_to_gate': True, 'work_type': 'exploration'} for call in admit.call_args_list))
         self.assertEqual(result['scope'], 'ladder')
         self.assertEqual(result['segments'][RUNG]['pass'], K)
