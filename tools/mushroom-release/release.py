@@ -96,8 +96,9 @@ def request_check(port, state, source):
         with urlopen(root + endpoint, timeout=4) as reply:
             if hashlib.sha256(reply.read()).hexdigest() != sha(expected):
                 raise RuntimeError(f'The HTTP response differs from the staged {expected.name}.')
+    # Cold API reads can scan report directories or load the live audit database.
     for endpoint in ('overview', 'live-views', 'qa/jobs', 'qa/agent-browser'):
-        with urlopen(root + 'api/' + endpoint, timeout=4) as reply:
+        with urlopen(root + 'api/' + endpoint, timeout=12) as reply:
             if not isinstance(json.load(reply), (dict, list)):
                 raise RuntimeError(f'Multiverse returned invalid JSON for {endpoint}.')
 
