@@ -234,9 +234,9 @@ final class ExpeditionDojoLesson {
 			floor(-5, 5, -5, 5, y, y > -5 ? Blocks.DIRT : Blocks.STONE);
 		}
 		put(3, -5 - random.nextInt(3), 3, Blocks.GRAVEL);
-		put(-3, -11 - random.nextInt(4), 3, Blocks.AIR);
-		put(3, -19 - random.nextInt(5), -3, Blocks.LAVA);
-		put(0, -7 - level, -1, Blocks.GRAVEL);
+		put(random.nextInt(2), -11 - random.nextInt(4), 1, Blocks.AIR);
+		put(1, -19 - random.nextInt(5), random.nextInt(2), Blocks.LAVA);
+		put(1, -7 - level, 0, Blocks.GRAVEL);
 		// The owner never needs to dig through a platform material other than the terrain itself.
 		floor(-5, 5, -5, 5, -1, Blocks.DIRT);
 		target = at(0, -required, 0);

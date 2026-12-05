@@ -403,7 +403,9 @@ export async function lessonTry(action, arena, params, { readState, say }) {
       await act(action, arena, state, player, params, memory);
       state = await readState();
     }
-    const score = lessonScore(state, arena.max_ticks);
+    const score = arena.drill === 'log'
+      ? (state.completed ? Math.round((100 - 40 * Math.min(1, state.ticks / arena.max_ticks)) * 10) / 10 : 0)
+      : lessonScore(state, arena.max_ticks);
     return { ...state, variant: arena.variant, origin: arena.origin,
       ...(arena.drill === 'safe-descent' ? { depth: state.progress } : {}),
       ...(arena.drill === 'log' ? { reached: state.completed } : {}), score };
