@@ -24,7 +24,7 @@ from creative_rotation import CreativeRotation, NATIVE_PROOF
 from fixtures import K, cases, now, read_json, sha256, write_json
 from history import mac_report
 from information_value import fingerprint, heartbeat_ready, history, reserve, samples
-from java_information import chat_debug_value, choose_trial, java_inputs, record_java_result
+from java_information import chat_debug_value, choose_trial, java_inputs, needs_rig_review, record_java_result
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
 from linux_worker import launch_linux_trial, recover_linux_trial
 from mac_retention import discard_mac_fixture_copy
@@ -45,6 +45,7 @@ class Trial:
     name: str
     case: tuple
     creative: str = ''
+    heartbeat_only: bool = False
 
 
 def roster(plan, definitions, fixtures, *, host=None, reduce_regression_guards=False):
@@ -59,7 +60,8 @@ def roster(plan, definitions, fixtures, *, host=None, reduce_regression_guards=F
             if not starts:
                 raise ValueError(f'{name} has no native fixtures')
             cadence = guards[name]['standing_cadence'] if name in guards else 1
-            groups.append(([Trial(label, revision, rate, name, case) for case in starts], cadence))
+            groups.append(([Trial(label, revision, rate, name, case,
+                                  heartbeat_only=group.get('heartbeat_only', False)) for case in starts], cadence))
     queued = []
     for cycle in range(lcm(*(cadence for _, cadence in groups))):
         cycle_groups = (group[cycle % cadence::cadence] for group, cadence in groups)
@@ -91,6 +93,8 @@ def creative_eligibility(qa, plan):
                           (f'seed-{rotation.seed}', rotation.seed, None), creative=name)
             key = fingerprint(java_inputs(trial, rotation.definition(stage), 'mac', bridge))
             inputs[name] = key
+            if needs_rig_review(db, key):
+                continue
             score = history(db, key)
             if not score['settled'] and (not new_inputs_only or not score['n']):
                 available.append(name)
@@ -125,6 +129,8 @@ class Backlog:
         self.rosters = {host: roster(plan.get(host, []), self.definitions, self.bench / 'fixtures',
                                      host=host, reduce_regression_guards=reduce_guards)
                         for host in HOSTS}
+        if not self.information_value and any(trial.heartbeat_only for trials in self.rosters.values() for trial in trials):
+            raise ValueError('Heartbeat-only groups require information-value scheduling')
         self.creative = CreativeRotation(qa, plan['mac_creative']) if 'mac_creative' in plan else None
         if self.creative and not self.rosters['mac']:
             raise ValueError('Creative scout dispatch needs a Mac standing roster')
