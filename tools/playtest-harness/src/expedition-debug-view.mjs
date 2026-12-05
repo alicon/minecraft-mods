@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { open, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
@@ -129,7 +130,7 @@ async function publish(report, deadline = Infinity) {
   const run = {
     stage: process.env.MUSHROOM_EXPEDITION_SEGMENT || process.env.MUSHROOM_EXPEDITION_STAGE,
     lane: process.env.MUSHROOM_EXPEDITION_LANE ?? ({ darwin: 'Mac', win32: 'Windows', linux: 'Linux' })[process.platform],
-    label: anonymous ? 'held-out' : reportLabel,
+    label: anonymous ? `held-out-${createHash('sha256').update(reportLabel).digest('hex').slice(0, 8)}` : reportLabel,
     ...(anonymous ? { privateSeed: seed } : seed && { seedLabel: `seed ${seed}` }),
   };
   const output = join(report, 'debug-view.json');

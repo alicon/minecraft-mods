@@ -441,10 +441,10 @@ class MacWorkerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             with patch('worker.subprocess.Popen') as launch:
-                with legacy_debug_view(root, root / 'old-source', root, 20, enabled=False):
+                with legacy_debug_view(root, root / 'old-source', root, 20, {}, enabled=False):
                     launch.assert_not_called()
                 self.assertFalse((root / 'debug-view-launcher.log').exists())
-                with legacy_debug_view(root, root / 'old-source', root, 20, enabled=True):
+                with legacy_debug_view(root, root / 'old-source', root, 20, {}, enabled=True):
                     launch.assert_called_once()
                 self.assertTrue((root / 'debug-view-launcher.log').is_file())
 

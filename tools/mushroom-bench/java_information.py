@@ -47,12 +47,13 @@ def chat_debug_value(segment):
 
 @lru_cache(maxsize=128)
 def hud_supported(revision):
-    return bool(git('ls-tree', '-r', '--name-only', revision, '--', HUD_SOURCE))
+    return subprocess.run(['git', 'cat-file', '-e', f'{revision}:{HUD_SOURCE}'], cwd=REPO,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
 def hud_debug_value(revision, segment):
-    return segment.get('environment', {}).get('MUSHROOM_EXPEDITION_HUD_DEBUG',
-                                               '1' if hud_supported(revision) else '0')
+    explicit = segment.get('environment', {}).get('MUSHROOM_EXPEDITION_HUD_DEBUG')
+    return explicit if explicit is not None else ('1' if hud_supported(revision) else '0')
 
 
 def java_inputs(trial, segment, host, bridge_digest):
@@ -153,7 +154,7 @@ def record_java_result(db, run_id, receipt_path):
         raise ValueError('The admitted Java run and receipt do not match')
     segment, = result['segments'].values()
     case, = segment['runs']
-    record_native_sample(db, run_id, result['revision'], case, result['finished_at'])
+    record_native_sample(db, run_id, result.get('native_revision', result['revision']), case, result['finished_at'])
 
 
 def record_native_sample(db, run_id, revision, case, finished_at):

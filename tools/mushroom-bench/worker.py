@@ -286,10 +286,11 @@ def close_trial(process, root, reason):
 
 
 @contextmanager
-def legacy_debug_view(runtime, source, root, timeout, env):
+def legacy_debug_view(runtime, source, root, timeout, env, *, enabled):
     """Project logs outside snapshots that predate the native launcher hook."""
     viewer = None
-    if not (source / DEBUG_VIEW).is_file():
+    launcher = source / 'scripts/run-mushroom-java-survival.sh'
+    if enabled and (not launcher.is_file() or str(DEBUG_VIEW) not in launcher.read_text()):
         with suppress(OSError), (root / 'debug-view-launcher.log').open('w', encoding='utf-8') as log:
             viewer = subprocess.Popen(
                 [str(runtime / 'bin/node'), str(REPO / DEBUG_VIEW), '--benchmark-root', str(root), str(timeout)],
@@ -344,14 +345,18 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
             (source / '.mushroom-private-benchmark').touch()
             if env.get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1' or env.get('MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW') != '1':
                 (root / '.mushroom-private-benchmark').touch()
+            else:
+                (root / '.mushroom-text-only').touch()
         else:
             write_json(source / 'benchmark-view.json',
                        {'stage': segment['stage'], 'segment': segment.get('id'), 'report_root': str(root)})
         # Native stage windows bound game ticks. The wall-clock backstop
         # leaves space for the first Gradle build and client startup.
         wall_timeout = wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=600)
+        show_thoughts = (live_view or env.get('MUSHROOM_EXPEDITION_HUD_DEBUG') == '1'
+                         or env.get('MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW') == '1')
         with (root / 'launcher.log').open('w', encoding='utf-8') as log, legacy_debug_view(
-                runtime, source, root, wall_timeout, env):
+                runtime, source, root, wall_timeout, env, enabled=show_thoughts):
             process = subprocess.Popen(
                 ['/bin/sh', 'scripts/run-mushroom-java-survival.sh', str(jar)], cwd=source,
                 env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,

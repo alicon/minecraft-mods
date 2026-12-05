@@ -87,8 +87,9 @@ def _fresh_report(report, now, allow_assisted, benchmark=False):
         frame_available = True
         if benchmark and (report / 'debug-view.json').is_file():
             stage = 'benchmark'
-            frame_available = ((report / 'live-view-enabled').is_file()
-                               or (report / 'restored-checkpoint.json').is_file())
+            frame_available = (not (report.parent / '.mushroom-text-only').is_file()
+                               and ((report / 'live-view-enabled').is_file()
+                                    or (report / 'restored-checkpoint.json').is_file()))
         elif not (stage == 'expedition' or stage == 'assisted' and marker == 'assisted-runner-heartbeat'):
             return None
         return LiveView(report, stage, activity, frame_available=frame_available)

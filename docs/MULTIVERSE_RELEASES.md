@@ -23,6 +23,8 @@ For Java, run the segment benchmark against the host's current production pin. U
 
 The gate can resume the latest standing trial for each fixture when its native report and source, host, fixture, rate, suite and bridge match. Its waiting trials get first claim on that host's next benchmark slots within the existing memory limits. Standing trials already running can finish. If the resulting comparison has an invalid segment, the gate reruns that segment without reusing the standing receipts.
 
+Both Java gate arms use the same client-side thought HUD. The gate records its setting, the shared display source blobs, and the native runtime revisions in the receipt. An older pinned build gets the shared HUD and its local launcher hook in a derived QA runtime. The release still promotes the original candidate SHA. Held-out runs display an anonymous label and keep their live feed private.
+
 The gate reuses completed results that match the revision, fixture roster, host, bridge and tick rate. A measured regression can reject a candidate before the remaining segments run. A comparison must cover every in-scope segment before it can pass. The knowledge store records the authorization and receipt path before the passing gate file is published.
 
     python3 tools/mushroom-bench/bench.py gate --host <mac|windows> --candidate <candidate-sha> --base <production-sha> --issue <issue>

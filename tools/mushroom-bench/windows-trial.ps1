@@ -162,7 +162,7 @@ try {
     $client = Start-Process powershell.exe @nativeArgs
     $null = $client.Handle
     $deadline = [DateTime]::UtcNow.AddSeconds($request.wall_timeout_seconds)
-    if (!(Test-Path -LiteralPath (Join-Path $source 'tools\playtest-harness\src\expedition-debug-view.mjs'))) {
+    if (!(Select-String -LiteralPath $launcher -SimpleMatch 'tools/playtest-harness/src/expedition-debug-view.mjs' -Quiet)) {
         $projector = Join-Path $Job 'expedition-debug-view.mjs'
         $viewSeconds = [int][Math]::Ceiling($request.wall_timeout_seconds)
         try {

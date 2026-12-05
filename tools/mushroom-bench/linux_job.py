@@ -126,8 +126,19 @@ def run_job(bench, job_id):
         command = ['/usr/bin/xvfb-run', '-a', '-s', '-screen 0 1280x720x24 -nolisten tcp', *command]
     started = now()
     timeout = wall_timeout_seconds(request['max_ticks'], request['tick_rate'], startup_seconds=120)
+    projector = work / 'tools/playtest-harness/src/expedition-debug-view.mjs'
+    launcher = work / 'scripts/run-mushroom-java-survival.sh'
     with (job / 'launcher.log').open('x') as log:
-        returncode, timed_out = wait_for_launcher(command, work, env, log, timeout)
+        viewer = None
+        try:
+            if projector.is_file() and projector.name not in launcher.read_text():
+                viewer = subprocess.Popen([manifest['node'], str(projector), '--benchmark-root', str(reports),
+                                           str(timeout)], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+            returncode, timed_out = wait_for_launcher(command, work, env, log, timeout)
+        finally:
+            if viewer is not None and viewer.poll() is None:
+                viewer.terminate()
+                viewer.wait(timeout=5)
     native = sorted(reports.glob('expedition-survival.*'))
     if len(native) > 1:
         raise ValueError('Linux benchmark returned multiple native reports')
