@@ -58,9 +58,9 @@ class PostmortemTests(unittest.TestCase):
             sample = {'host': 'mac', 'outcome': 'pass', 'report': str(private)}
             record_trial(qa, 'a' * 40, 'S0-adopt', sample, now.isoformat(), private=True)
             self.assertTrue((private / 'postmortem.json').is_file())
+            for count in (1, 0):
+                self.assertEqual(collect_recent(qa, now.timestamp() - 60), count)
             with writer(qa / KNOWLEDGE_DATABASE) as db:
-                for _ in range(2):
-                    collect_recent(db, qa, now.timestamp() - 60)
                 self.assertEqual(db.execute('SELECT report FROM run_postmortem').fetchall(), [(str(report.resolve()),)])
                 snapshot = cycle(db, now)
                 self.assertEqual(snapshot['postmortem_kinds'], {'idle': 1})

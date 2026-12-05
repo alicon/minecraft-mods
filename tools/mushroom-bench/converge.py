@@ -27,7 +27,7 @@ from fixtures import now, read_json, write_json
 from java_priority import gate_omissions
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION, brief, writer
 from plateau import REQUEST, SEGMENTS, check, utc
-from postmortem_metrics import recent_kinds
+from postmortem_metrics import collect_recent, recent_kinds
 
 
 DEFAULT_TIMEOUT = 45 * 60
@@ -386,6 +386,11 @@ def main():
         config = settings(root, args.config)
         source = args.source
         if args.check:
+            if config['autonomous']:
+                try:
+                    collect_recent(root, datetime.now(timezone.utc).timestamp() - 7200)
+                except (OSError, sqlite3.Error) as error:
+                    print(f'Postmortem recovery is pending: {type(error).__name__}', file=sys.stderr)
             with writer(root / KNOWLEDGE_DATABASE) as db:
                 status = check(root, db, as_of=datetime.now(timezone.utc), started=utc(config['history_start']),
                                autonomous=config['autonomous'])

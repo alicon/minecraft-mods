@@ -1,6 +1,8 @@
 """Archive scored native action-log reviews and compare matched natural trials."""
 from collections import Counter
+from contextlib import closing, suppress
 from datetime import datetime, timezone
+from itertools import chain
 from math import isfinite
 from pathlib import Path
 import json
@@ -29,9 +31,10 @@ def inspect_trial(trial, *, archive=False):
     trace = report / 'actions.jsonl'
     data = None
     if cached.is_file() and (not trace.is_file() or cached.stat().st_mtime_ns >= trace.stat().st_mtime_ns):
-        candidate = read_json(cached)
-        if isinstance(candidate, dict) and candidate.get('version') == VERSION:
-            data = candidate
+        with suppress(ValueError, OSError):
+            candidate = read_json(cached)
+            if isinstance(candidate, dict) and candidate.get('version') == VERSION:
+                data = candidate
     if data is None:
         if not trace.is_file():
             return None
@@ -67,31 +70,24 @@ def store(db, report, revision, host, segment, finished, metric):
                 metric['dumb_seconds'], json.dumps(metric['kinds'], sort_keys=True)))
 
 
-def collect_mac_campaigns(db, qa, start):
+def mac_campaign_receipts(qa, since):
     for report in (qa / 'mac-java-reports').glob('expedition-survival.*'):
         if report.is_symlink():
             continue
         status = report / 'status'
         try:
             finished = status.stat().st_mtime
-            if finished < start or status.read_text().strip() not in ('finished', 'failed'):
-                continue
-            if db.execute('SELECT 1 FROM run_postmortem WHERE report=?', (str(report.resolve()),)).fetchone():
+            if finished < since or status.read_text().strip() not in ('finished', 'failed'):
                 continue
             marker = (report / 'source-build.txt').read_text().strip()
-            if not (match := re.match(r'^Revision ([a-f0-9]{40})$', marker)):
-                continue
-            metric = inspect_trial({'report': str(report)}, archive=True)
-            if metric:
-                store(db, report, match.group(1), 'mac', 'expedition',
-                      datetime.fromtimestamp(finished, timezone.utc).isoformat(), metric)
+            if match := re.match(r'^Revision ([a-f0-9]{40})$', marker):
+                yield match.group(1), 'expedition', {'host': 'mac', 'report': str(report)}, \
+                    datetime.fromtimestamp(finished, timezone.utc).isoformat()
         except (OSError, KeyError, TypeError, ValueError):
             continue
 
 
-def collect_recent(db, qa, since):
-    """Catch terminal reports from already-running dispatchers and retry missed writes."""
-    collect_mac_campaigns(db, qa, since)
+def bench_receipts(qa, since):
     for receipt in (qa / 'bench/results').glob('*/*.json'):
         try:
             if receipt.is_symlink() or receipt.stat().st_mtime < since:
@@ -101,17 +97,41 @@ def collect_recent(db, qa, since):
                 continue
             for segment, section in result['segments'].items():
                 for trial in section['runs']:
-                    if trial['outcome'] == 'fail-harness':
-                        continue
-                    report = Path(trial['report']).resolve()
-                    if db.execute('SELECT 1 FROM run_postmortem WHERE report=?', (str(report),)).fetchone():
-                        continue
-                    metric = inspect_trial(trial, archive=True)
-                    if metric:
-                        store(db, report, result['revision'], trial['host'], segment,
-                              trial.get('finished_at') or result['finished_at'], metric)
+                    if trial['outcome'] != 'fail-harness':
+                        yield result['revision'], segment, trial, result['finished_at']
         except (OSError, KeyError, TypeError, ValueError):
             continue
+
+
+def collect_recent(qa, since):
+    """Recover missed postmortems without holding the knowledge writer during scans."""
+    from kb import KNOWLEDGE_DATABASE, writer
+
+    database = (qa / KNOWLEDGE_DATABASE).resolve()
+    existing = set()
+    with suppress(sqlite3.OperationalError):
+        with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as db:
+            existing.update(report for report, in db.execute('SELECT report FROM run_postmortem'))
+    records = {}
+    for revision, segment, trial, finished in chain(mac_campaign_receipts(qa, since), bench_receipts(qa, since)):
+        try:
+            report = Path(trial['report']).resolve()
+            if str(report) in existing or report in records:
+                continue
+            metric = inspect_trial(trial, archive=True)
+            if metric:
+                trace = report / 'actions.jsonl'
+                finished = trial.get('finished_at') or (
+                    datetime.fromtimestamp(trace.stat().st_mtime, timezone.utc).isoformat()
+                    if trace.is_file() else finished)
+                records[report] = revision, trial['host'], segment, finished, metric
+        except (OSError, KeyError, TypeError, ValueError):
+            continue
+    if records:
+        with writer(database, timeout=10) as db:
+            for report, fields in records.items():
+                store(db, report, *fields)
+    return len(records)
 
 
 def matched_rates(before, after):
