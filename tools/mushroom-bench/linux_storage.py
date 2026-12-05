@@ -18,7 +18,7 @@ from mac_disk import volume_has_room  # noqa: E402
 
 DISK_CEILING_PERCENT = 85
 RETENTION_TARGET_PERCENT = 70
-DISPOSABLE = ('work', 'fixture-world')
+DISPOSABLE = ('work', 'fixture-world', 'reports/fixture-world')
 
 
 @contextmanager
@@ -46,7 +46,7 @@ def scored_jobs(bench):
 def discard_job_workspace(bench, job):
     for name in DISPOSABLE:
         path = job / name
-        if not path.is_dir() or path.is_symlink():
+        if not path.is_dir() or path.is_symlink() or not path.resolve().is_relative_to(job.resolve()):
             continue
         size = 0
         # Archive copies can inherit read-only permissions from the frozen input.

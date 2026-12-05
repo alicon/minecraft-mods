@@ -90,6 +90,7 @@ def run_job(bench, job_id):
             raise ValueError('Linux benchmark admission is paused at 85% disk usage')
         work, client = stage_workspace(bench, job, revision)
     reports = job / 'reports'
+    reports.mkdir()
     env = {
         **os.environ, **request.get('environment', {}),
         'MUSHROOM_LINUX_MANIFEST': str(runtime), 'MUSHROOM_LINUX_RUNNER': str(client),
@@ -107,7 +108,7 @@ def run_job(bench, job_id):
         frozen = read_json(fixture / 'fixture.json')
         if frozen['sha256_of_tar'] != request['fixture_sha256'] or frozen['restore_sha256'] != request['restore_sha256']:
             raise ValueError('The Linux frozen fixture differs from the admitted inputs')
-        restore = prepare_restore(fixture, job)
+        restore = prepare_restore(fixture, reports)
         env.update(MUSHROOM_EXPEDITION_RESTORE_MANIFEST=str(restore),
                    MUSHROOM_EXPEDITION_CHECKPOINTS='1', MUSHROOM_EXPEDITION_CHECKPOINT_CHILD='1')
     with socket.socket() as probe:
