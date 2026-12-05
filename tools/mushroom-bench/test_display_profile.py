@@ -7,6 +7,7 @@ from display_profile import AUTHOR, CHAT_LAUNCH, LIFECYCLE, PROJECTOR, SCENARIO,
 from fixture_adapters import LEGACY_ADAPTERS, git
 from java_information import HUD_SOURCE
 from results import record_hud_condition
+from verify_launch_frames import PNG, PNG_END, check_frame, native_report
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -91,3 +92,30 @@ class ThoughtDisplayTests(unittest.TestCase):
             (report / 'game.log').write_text('[INFO]: Expedition debug HUD setting: on\n')
             self.assertTrue(record_hud_condition(result, True)['hud_debug'])
             self.assertEqual(record_hud_condition(result, False)['outcome'], 'fail-harness')
+
+    def test_launcher_frame_witness_requires_a_complete_reply_and_no_scored_watcher(self):
+        with TemporaryDirectory() as scratch:
+            job = Path(scratch)
+            report = job / 'reports' / 'expedition-survival.smoke'
+            report.mkdir(parents=True)
+            self.assertEqual(native_report(job, job), report)
+            revision = 'f' * 40
+            (report / 'source-build.txt').write_text(f'Revision {revision}\n')
+            (report / 'live-view-enabled').touch()
+            (report / 'watcher-disabled').touch()
+            frames = report / 'progress-screenshots'
+            frames.mkdir()
+            png = frames / '00-launcher-frame-smoke.png'
+            png.write_bytes(PNG)
+            with self.assertRaisesRegex(ValueError, 'complete PNG'):
+                check_frame(report, 'gate', revision, None)
+            png.write_bytes(PNG + PNG_END)
+            request = report / 'campaign-progress-view'
+            request.touch()
+            with self.assertRaisesRegex(ValueError, 'request pending'):
+                check_frame(report, 'gate', revision, None)
+            request.unlink()
+            check_frame(report, 'gate', revision, None)
+            (report / 'bridge.json').touch()
+            with self.assertRaisesRegex(ValueError, 'watcher disabled'):
+                check_frame(report, 'gate', revision, None)
