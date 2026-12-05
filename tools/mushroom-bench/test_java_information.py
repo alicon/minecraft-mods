@@ -19,7 +19,10 @@ class JavaInformationTests(unittest.TestCase):
         with patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')):
             mac = java_inputs(trial, segment, 'mac', 'bridge')
             windows = java_inputs(trial, segment, 'windows', 'bridge')
+            explicit_defaults = java_inputs(
+                trial, {**segment, 'environment': {'MUSHROOM_EXPEDITION_HUD_DEBUG': '0'}}, 'mac', 'bridge')
             visible = java_inputs(trial, {**segment, 'environment': {'MUSHROOM_EXPEDITION_HUD_DEBUG': '1'}}, 'mac', 'bridge')
+        self.assertEqual(fingerprint(mac), fingerprint(explicit_defaults))
         self.assertNotEqual(fingerprint(mac), fingerprint(windows))
         self.assertNotEqual(fingerprint(mac), fingerprint(visible))
 
