@@ -18,9 +18,11 @@ from threading import Event
 import time
 
 from bench import DEFAULT_QA_HOME, DEFINITIONS, git
-from creative_rotation import CreativeRotation
+from creative_rotation import CreativeRotation, NATIVE_PROOF
 from fixtures import K, cases, now, read_json, sha256, write_json
 from history import mac_report
+from information_value import fingerprint, heartbeat_ready, history, reserve, samples
+from java_information import choose_trial, java_inputs, record_java_result
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
 from mac_retention import discard_mac_fixture_copy
 from regression_guards import GUARDS, regression_guards
@@ -67,6 +69,29 @@ def is_starting(root):
     return True
 
 
+def creative_eligibility(qa, plan):
+    """Give scenario scout the same creative inputs that standing uses."""
+    rotation = CreativeRotation(qa, plan['mac_creative'])
+    jar = max((qa / 'mac-runtime').glob('mc-agent-mcp-*.jar'), key=lambda path: path.stat().st_mtime_ns)
+    bridge = sha256(jar)
+    managed = {name: adapter.removeprefix('java:') for name, adapter in rotation.adapters.items()
+               if adapter.removeprefix('java:') in NATIVE_PROOF}
+    available, heartbeat, inputs = [], [], {}
+    with samples(qa, write=True) as db:
+        due = heartbeat_ready(db, 'Mac · Java', time.time())
+        for name, stage in managed.items():
+            trial = Trial('creative-scout', rotation.revision, 20, stage,
+                          (f'seed-{rotation.seed}', rotation.seed, None), creative=name)
+            key = fingerprint(java_inputs(trial, rotation.definition(stage), 'mac', bridge))
+            inputs[name] = key
+            score = history(db, key)
+            if not score['settled']:
+                available.append(name)
+            elif due and not score['known_failure']:
+                heartbeat.append(name)
+    return {'managed': list(managed), 'eligible': available or heartbeat, 'fingerprints': inputs}
+
+
 class Backlog:
     def __init__(self, qa, state_dir, plan_path):
         self.qa = qa
@@ -80,6 +105,9 @@ class Backlog:
         self.plan_digest = sha256(plan_path)
         self.definitions = {entry['id']: entry for entry in read_json(DEFINITIONS)}
         plan = read_json(plan_path)
+        self.information_value = plan.get('information_value', False)
+        if type(self.information_value) is not bool:
+            raise ValueError('information_value must be true or false')
         reduce_guards = plan.get('reduce_regression_guards', False)
         if type(reduce_guards) is not bool:
             raise ValueError('reduce_regression_guards must be true or false')
@@ -194,6 +222,45 @@ class Backlog:
                            {'status': 'rejected', 'reason': str(error)})
                 del pending[run_id]
 
+    def information_trial(self, host, state, trials, selected, run_id, inputs_cache):
+        def candidate_entries():
+            if selected:
+                scenario, cycle = selected
+                yield self.creative_trial(scenario), {'creative': scenario, 'cycle': cycle}
+            for index in range(state['next'], state['next'] + len(trials)):
+                yield trials[index % len(trials)], {'index': index}
+
+        def candidates():
+            for trial, entry in candidate_entries():
+                if trial not in inputs_cache:
+                    inputs_cache[trial] = java_inputs(trial, self.definition(trial), host, self.bridge_digest)
+                yield trial, entry, inputs_cache[trial]
+
+        active = {entry.get('input_fingerprint') for entry in state['live'].values()}
+        at = time.time()
+        with samples(self.qa, write=True) as db:
+            target = choose_trial(db, candidates(), active, host, at)
+            if target is None:
+                return None
+            trial, entry, inputs, intent = target
+            if not reserve(db, run_id, inputs, intent, at):
+                return None
+        entry.update(input_fingerprint=fingerprint(inputs), qa_intent=intent)
+        return trial, entry
+
+    def sync_information(self, state):
+        pending = state.get('information_imports', {})
+        if not pending:
+            return
+        try:
+            with samples(self.qa, write=True) as db:
+                for run_id, path in pending.items():
+                    record_java_result(db, run_id, Path(path))
+        except (OSError, ValueError, sqlite3.Error) as error:
+            print(f'Standing scheduling receipt import deferred: {error}', flush=True)
+        else:
+            pending.clear()
+
     def run_host(self, host):
         trials = self.rosters[host]
         if not trials:
@@ -216,6 +283,10 @@ class Backlog:
         state['identity'] = identity
         jobs = {}
         next_creative_import = 0
+        next_information_import = 0
+        information_retry_at = 0
+        information = getattr(self, 'information_value', False)
+        inputs_cache = {}
         with ThreadPoolExecutor() as executor:
             for run_id, entry in list(state['live'].items()):
                 scenario = entry.get('creative')
@@ -227,6 +298,8 @@ class Backlog:
                         discard_mac_fixture_copy(self.trial_path(trial, run_id), result, self.bench / 'retention.jsonl')
                     if scenario:
                         state.setdefault('creative_imports', {})[run_id] = str(receipt)
+                    if entry.get('input_fingerprint'):
+                        state.setdefault('information_imports', {})[run_id] = str(receipt)
                     del state['live'][run_id]
                 else:
                     jobs[executor.submit(self.recover, host, trial, run_id)] = (run_id, trial, None)
@@ -246,9 +319,15 @@ class Backlog:
                     self.publish(host, trial, run_id, state['live'][run_id]['started_at'], result, error)
                     if trial.creative:
                         state.setdefault('creative_imports', {})[run_id] = str(self.receipt_path(trial, run_id))
+                    if state['live'][run_id].get('input_fingerprint'):
+                        state.setdefault('information_imports', {})[run_id] = str(self.receipt_path(trial, run_id))
                     del state['live'][run_id]
                     write_json(state_path, state)
-                if self.may_admit():
+                if state.get('information_imports') and time.monotonic() >= next_information_import:
+                    self.sync_information(state)
+                    write_json(state_path, state)
+                    next_information_import = time.monotonic() + (5 if state['information_imports'] else 0)
+                if self.may_admit() and time.monotonic() >= information_retry_at:
                     starting = (sum(is_starting(self.trial_path(trial, run_id))
                                     for run_id, trial, _ in jobs.values()) if host == 'mac' else 0)
                     try:
@@ -259,16 +338,36 @@ class Backlog:
                     for slot, lease in claims:
                         index = state['next']
                         selected = creative.next_selection(state.get('creative_cycle', -1)) if creative else None
-                        if selected:
+                        run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ') + f'-standing-{host}'
+                        if information:
+                            if time.monotonic() < information_retry_at:
+                                lease.close()
+                                continue
+                            try:
+                                admitted = self.information_trial(host, state, trials, selected, run_id, inputs_cache)
+                            except sqlite3.Error as error:
+                                lease.close()
+                                information_retry_at = time.monotonic() + 15
+                                print(f'Standing admission deferred while the knowledge store is busy: {error}', flush=True)
+                                continue
+                            except (OSError, RuntimeError, ValueError):
+                                lease.close()
+                                raise
+                            if admitted is None:
+                                lease.close()
+                                continue
+                            trial, entry = admitted
+                        elif selected:
                             scenario, cycle = selected
                             trial = self.creative_trial(scenario)
-                            state['creative_cycle'] = cycle
-                            entry = {'creative': scenario}
+                            entry = {'creative': scenario, 'cycle': cycle}
                         else:
                             trial = trials[index % len(trials)]
-                            state['next'] += 1
                             entry = {'index': index}
-                        run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ') + f'-standing-{host}'
+                        if 'cycle' in entry:
+                            state['creative_cycle'] = entry.pop('cycle')
+                        else:
+                            state['next'] = entry['index'] + 1
                         state['live'][run_id] = {**entry, 'slot': slot, 'started_at': now()}
                         write_json(state_path, state)
                         jobs[executor.submit(self.native_trial, host, slot, lease, trial, run_id)] = (run_id, trial, lease)
@@ -293,7 +392,11 @@ def main():
     parser.add_argument('--qa-home', type=Path, default=DEFAULT_QA_HOME)
     parser.add_argument('--state-dir', type=Path, required=True)
     parser.add_argument('--plan', type=Path, required=True)
+    parser.add_argument('--creative-eligibility', action='store_true')
     args = parser.parse_args()
+    if args.creative_eligibility:
+        print(json.dumps(creative_eligibility(args.qa_home, read_json(args.plan))))
+        return
     args.state_dir.mkdir(parents=True, exist_ok=True)
     with (args.state_dir / 'standing.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

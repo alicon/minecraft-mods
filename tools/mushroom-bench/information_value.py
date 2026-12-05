@@ -129,4 +129,5 @@ def finish(db, run, outcome, finished, report, *, reason=None, kind=None):
         db.execute('''INSERT INTO run (id,revision,segment,fixture,source,outcome,category,report,finished_at)
                       VALUES (?,?,?,?,'scheduled-qa',?,?,?,?) ON CONFLICT DO NOTHING''',
                    (run, inputs['mod_build'], inputs['scenario'], inputs['fixture'],
-                    'fail-mushroom' if kind == 'mushroom' else 'fail-harness', category, str(report), finished))
+                    {'mushroom': 'fail-mushroom', 'bot': 'fail-bot'}.get(kind, 'fail-harness'),
+                    category, str(report), finished))

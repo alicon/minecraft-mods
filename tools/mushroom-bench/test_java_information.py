@@ -1,0 +1,58 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from fixtures import write_json
+from information_value import fingerprint, finish, reserve, samples
+from java_information import choose_trial, java_inputs, record_java_result
+from standing import Trial
+
+
+class JavaInformationTests(unittest.TestCase):
+    def test_case_conditions_wake_existing_fixture_and_bind_both_java_platforms(self):
+        trial = Trial('rules', 'a' * 40, 20, 'S2-iron', ('seed-7', 7, None))
+        segment = {'stage': 'iron', 'start': {'origin': 'natural'}}
+        with patch('java_information.java_build', return_value=('mod', 'harness', '1.21.11')):
+            mac = java_inputs(trial, segment, 'mac', 'bridge')
+            windows = java_inputs(trial, segment, 'windows', 'bridge')
+            visible = java_inputs(trial, {**segment, 'environment': {'MUSHROOM_EXPEDITION_HUD_DEBUG': '1'}}, 'mac', 'bridge')
+        self.assertNotEqual(fingerprint(mac), fingerprint(windows))
+        self.assertNotEqual(fingerprint(mac), fingerprint(visible))
+
+    def test_standing_uses_unsettled_inputs_before_the_lane_heartbeat(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            inputs = {'mod_build': 'mod', 'harness': 'bot', 'minecraft': '1.21.11', 'scenario': 'iron',
+                      'fixture': 'same', 'platform': 'mac', 'lane': 'Mac · Java'}
+            candidate = ('archive', {'index': 0}, inputs)
+            new_inputs = {**inputs, 'fixture': 'different'}
+            new = ('new', {'index': 1}, new_inputs)
+            with samples(home, write=True) as db:
+                for number in range(5):
+                    run = f'scored-{number}'
+                    self.assertTrue(reserve(db, run, inputs, 'routine', number))
+                    finish(db, run, 'pass', '2026-12-05T00:00:00Z', '/proof')
+                self.assertEqual(choose_trial(db, [candidate, new], set(), 'mac', 10)[0], 'new')
+                blocked = {fingerprint(new_inputs)}
+                self.assertEqual(choose_trial(db, [candidate, new], blocked, 'mac', 10)[3], 'heartbeat')
+                self.assertTrue(reserve(db, 'heartbeat', inputs, 'heartbeat', 10))
+                self.assertIsNone(choose_trial(db, [candidate, new], blocked, 'mac', 11))
+
+    def test_harness_interruptions_do_not_become_gameplay_outcomes(self):
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            inputs = {'mod_build': 'mod', 'harness': 'bot', 'minecraft': '1.21.11', 'scenario': 'iron',
+                      'fixture': 'same', 'platform': 'mac', 'lane': 'Mac · Java'}
+            report = home / 'client'
+            report.mkdir()
+            (report / 'source-build.txt').write_text('Revision source\n')
+            (report / 'status').write_text('failed\n')
+            path = home / 'receipt.json'
+            with samples(home, write=True) as db:
+                reserve(db, 'one', inputs, 'routine', 1)
+                write_json(path, {'run_id': 'one', 'revision': 'source', 'finished_at': '2026-12-05T00:00:00Z',
+                                  'segments': {'iron': {'runs': [{'report': str(report), 'returncode': 1,
+                                                                 'outcome': 'fail-harness', 'category': 'transport'}]}}})
+                record_java_result(db, 'one', path)
+                self.assertIsNone(db.execute("SELECT outcome FROM qa_sample WHERE run_id='one'").fetchone()[0])
