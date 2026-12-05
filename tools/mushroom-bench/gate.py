@@ -13,12 +13,13 @@ from results import fisher_exact, noticed_events_by_kind, read_log, summarize
 
 SIGNIFICANCE = 0.10
 FIRST_LOOK = 5
-FIRST_LOOK_SIGNIFICANCE = 0.01
+FIRST_LOOK_SIGNIFICANCE = 0.025
+BARITONE_OVERLAY = {'renderGoal': True, 'renderPath': True}
 DECISIVE_RATE_CHANGE = 0.60
 APPLIED_TICK_RATE = re.compile(r'^\ufeff?\[[^\n]+\] Tick rate \| (\d+)$', re.MULTILINE)
 GATE_CONDITIONS = ('revision', 'snapshot_sha256', 'suite_sha256', 'bridge_sha256', 'hosts', 'tick_rate',
-                   'launcher_policy', 'chat_debug', 'hud_debug', 'baritone_sha256', 'live_view')
-DEFAULT_CONDITIONS = {'chat_debug': False, 'hud_debug': False, 'live_view': True}
+                   'launcher_policy', 'chat_debug', 'hud_debug', 'baritone_sha256', 'walk_driver', 'live_view', 'baritone_overlay')
+DEFAULT_CONDITIONS = {'chat_debug': False, 'hud_debug': False, 'live_view': True, 'baritone_overlay': BARITONE_OVERLAY}
 
 
 def gate_conditions(result):
@@ -75,6 +76,8 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
         raise ValueError('Benchmark evidence differs in hud_debug')
     if base.get('live_view', True) != candidate.get('live_view', True):
         raise ValueError('Benchmark evidence differs in live_view')
+    if gate_conditions(base)['baritone_overlay'] != gate_conditions(candidate)['baritone_overlay']:
+        raise ValueError('Benchmark evidence differs in baritone_overlay')
 
     rows = {}
     rosters = {}

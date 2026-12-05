@@ -83,6 +83,8 @@ class GateTests(unittest.TestCase):
         claim = ('S4-blaze',)
         self.assertEqual(decisive_gate(self.evaluate(*look(0, 5), claim)), 'PASS')
         self.assertEqual(decisive_gate(self.evaluate(*look(5, 0), claim)), 'REJECT')
+        self.assertEqual(decisive_gate(self.evaluate(*look(0, 4), claim)), 'PASS')
+        self.assertEqual(decisive_gate(self.evaluate(*look(4, 0), claim)), 'REJECT')
         self.assertIsNone(decisive_gate(self.evaluate(*look(1, 2), claim)))
         self.assertIsNone(decisive_gate(self.evaluate(*look(0, 5), claim, held_out=look(0, 1, offset=101))))
 
@@ -128,10 +130,51 @@ class GateTests(unittest.TestCase):
                 if private_roster:
                     self.assertEqual(recorded, [(FIRST_LOOK, [], False)] * 2 + [(FIRST_LOOK, [], True)] * 2)
                     self.assertEqual(receipt['first_look']['verdict'], 'PASS')
+                elif early_win:
+                    self.assertEqual(recorded, [(FIRST_LOOK, [], False)] * 2)
+                    self.assertEqual(receipt['first_look']['verdict'], 'PASS')
                 else:
                     self.assertEqual([k for k, _, _ in recorded], [FIRST_LOOK, FIRST_LOOK, 10, 10])
                     self.assertEqual([paths[0].stem for _, paths, _ in recorded[2:]], ['run-1', 'run-2'])
                     self.assertNotIn('first_look', receipt)
+
+    def test_native_first_look_can_reject_a_target_before_running_other_segments(self):
+        definitions = {item['id']: item for item in read_json(DEFINITIONS)
+                       if item['id'] in ('S4-blaze', 'S5-eyes')}
+        visible = cohort(4, 0)
+        base, candidate = [arm['revision'] for arm in visible]
+        options = Namespace(claims=['S4-blaze'], host='mac', tick_rate=20, issue=191, override=None,
+                            change_kind='fix', slot_wait=5, sequential=True)
+
+        def measure(args, *_):
+            self.assertEqual(args.segments, ['S4-blaze'])
+            self.assertEqual(args.k, FIRST_LOOK)
+            result = next(arm for arm in visible if arm['revision'] == args.revision)
+            return {**result, 'run_id': args.revision, 'segments': {
+                'S4-blaze': summarize(result['segments']['S4-blaze']['runs'][:args.k])}}
+
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
+            home = Path(temp)
+            receipt = home / 'bench/gates' / f'{candidate}.json'
+            with patch('bench.production_pin', return_value=base), \
+                    patch('bench.git', return_value='controller.mjs'), \
+                    patch('bench.assisted_comparison', return_value=None), \
+                    patch('bench.configured_holdout', return_value=None), \
+                    patch('bench.cached_gate_results', return_value=({'segments': {}}, [])), \
+                    patch('bench.run', side_effect=measure) as native, \
+                    patch('bench.post_gate_comment', side_effect=OSError('network down')):
+                self.assertEqual(evaluate_gate(options, home, definitions, candidate, base, receipt), 1)
+            self.assertEqual(native.call_count, 2)
+            result = read_json(receipt)['hosts']['mac']
+            self.assertEqual(result['measured_scope'], ['S4-blaze'])
+            self.assertEqual(result['first_look']['verdict'], 'REJECT')
+            self.assertTrue(result['issue_comment_failed'])
+
+    def test_gate_rejects_different_baritone_overlay_settings(self):
+        base, candidate = cohort(0, 5)
+        candidate['baritone_overlay'] = {'renderGoal': False, 'renderPath': False}
+        with self.assertRaisesRegex(ValueError, 'differs in baritone_overlay'):
+            self.evaluate(base, candidate, ('S4-blaze',))
 
     def test_linux_gate_keeps_display_and_capacity_conditions_matched(self):
         before, after = attempt(0, host='linux'), attempt(5, host='linux')
@@ -667,7 +710,7 @@ class GateTests(unittest.TestCase):
             data['run_id'] = name
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            path = root / f'{candidate}.json'
+            path = root / 'bench/gates' / f'{candidate}.json'
             with patch('bench.production_pin', return_value=base), \
                     patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
                     patch('bench.cached_gate_results', side_effect=cached), \
@@ -687,7 +730,7 @@ class GateTests(unittest.TestCase):
         rerun = {**attempt(0), 'run_id': 'rerun'}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            path = root / f'{candidate}.json'
+            path = root / 'bench/gates' / f'{candidate}.json'
             (root / 'playtest.log').write_text('[date] Tick rate | 60\n')
             wrong_rate = attempt(0)
             wrong_rate['segments']['S4-blaze']['runs'][0]['report'] = str(root)

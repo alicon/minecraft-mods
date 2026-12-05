@@ -14,6 +14,8 @@ import tempfile
 import time
 
 from fixtures import prepare_restore, read_json, sha256, unpack, write_json
+from gate import BARITONE_OVERLAY
+from java_information import hud_debug_value
 from mac_retention import mac_launcher_alive, mac_trial_disk_has_room, make_room_for_mac_trial
 from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts, wall_timeout_seconds
 
@@ -221,8 +223,10 @@ def environment(runtime, revision, root, segment, seed, port, restore, tick_rate
         'MUSHROOM_EXPEDITION_TICK_RATE': str(tick_rate),
         # Avoid the live repair inbox and keep the benchmark's runs private.
         'MUSHROOM_EXPEDITION_RECOVERY_INBOX': str(root / 'recovery-inbox'),
-        'MUSHROOM_EXPEDITION_CHAT_DEBUG': '0',
-        'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
+        'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1',
+        'MUSHROOM_EXPEDITION_SEGMENT': segment.get('id', segment['stage']),
+        'MUSHROOM_EXPEDITION_LANE': 'Mac',
+        'MUSHROOM_EXPEDITION_HUD_DEBUG': hud_debug_value(revision, segment),
         'MUSHROOM_EXPEDITION_LIVE_VIEW': '1',
     }
     env.update(segment.get('environment', {}))
@@ -283,14 +287,18 @@ def close_trial(process, root, reason):
 
 
 @contextmanager
-def legacy_debug_view(runtime, source, root, timeout, *, enabled):
+def legacy_debug_view(runtime, source, root, timeout, env, *, enabled):
     """Project logs outside snapshots that predate the native launcher hook."""
     viewer = None
-    if enabled and not (source / DEBUG_VIEW).is_file():
+    launcher = source / 'scripts/run-mushroom-java-survival.sh'
+    if enabled and (not launcher.is_file() or str(DEBUG_VIEW) not in launcher.read_text()):
+        projector = source / DEBUG_VIEW
+        if not projector.is_file():
+            projector = REPO / DEBUG_VIEW
         with suppress(OSError), (root / 'debug-view-launcher.log').open('w', encoding='utf-8') as log:
             viewer = subprocess.Popen(
-                [str(runtime / 'bin/node'), str(REPO / DEBUG_VIEW), '--benchmark-root', str(root), str(timeout)],
-                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                [str(runtime / 'bin/node'), str(projector), '--benchmark-root', str(root), str(timeout)],
+                env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             )
     try:
         yield
@@ -306,6 +314,15 @@ def legacy_debug_view(runtime, source, root, timeout, *, enabled):
                 viewer.wait()
 
 
+def clean_source_build(report, revision, baritone_sha256=None):
+    lines = [f'Revision {revision}']
+    if baritone_sha256:
+        lines.append(f'Baritone 1.17.0 SHA-256 {baritone_sha256}')
+    if read_log(report, 'source-build.txt').splitlines() != lines:
+        return False
+    return not baritone_sha256 or 'walk_driver=baritone' in read_log(report, 'campaign-launch').splitlines()
+
+
 def launch_trial(runtime, jar, revision, source, root, segment, case, slot, handle, tick_rate, stop):
     _, seed, fixture = case
     root.mkdir(parents=True, exist_ok=False)
@@ -317,22 +334,34 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         restore = prepare_restore(fixture, root) if fixture else None
         # The capacity lease owns a worker slot. Give each client a fresh port
         # so a previous bridge's TCP connections can finish closing independently.
-        with socket.socket() as probe:
+        baritone_sha256 = segment.get('baritone_sha256')
+        with socket.socket() as probe, socket.socket() as path_probe:
             probe.bind(('127.0.0.1', 0))
             port = probe.getsockname()[1]
+            if baritone_sha256:
+                path_probe.bind(('127.0.0.1', 0))
+                path_port = path_probe.getsockname()[1]
         env = environment(runtime, revision, root, segment, seed, port, restore, tick_rate)
+        if baritone_sha256:
+            env['MUSHROOM_EXPEDITION_BARITONE_PORT'] = str(path_port)
+            env['MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG'] = '1'
         live_view = env['MUSHROOM_EXPEDITION_LIVE_VIEW'] != '0'
         if not live_view:
             (source / '.mushroom-private-benchmark').touch()
-            (root / '.mushroom-private-benchmark').touch()
+            if env.get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1' or env.get('MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW') != '1':
+                (root / '.mushroom-private-benchmark').touch()
+            else:
+                (root / '.mushroom-text-only').touch()
         else:
             write_json(source / 'benchmark-view.json',
                        {'stage': segment['stage'], 'segment': segment.get('id'), 'report_root': str(root)})
         # Native stage windows bound game ticks. The wall-clock backstop
         # leaves space for the first Gradle build and client startup.
         wall_timeout = wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=600)
+        show_thoughts = (live_view or env.get('MUSHROOM_EXPEDITION_HUD_DEBUG') == '1'
+                         or env.get('MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW') == '1')
         with (root / 'launcher.log').open('w', encoding='utf-8') as log, legacy_debug_view(
-                runtime, source, root, wall_timeout, enabled=live_view):
+                runtime, source, root, wall_timeout, env, enabled=show_thoughts):
             process = subprocess.Popen(
                 ['/bin/sh', 'scripts/run-mushroom-java-survival.sh', str(jar)], cwd=source,
                 env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
@@ -362,6 +391,8 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         if report == root and returncode:
             detail = (root / 'launcher.log').read_text(encoding='utf-8', errors='replace').strip()
             raise ValueError(detail or 'The native launcher exited before creating a report')
+        if baritone_sha256 and not clean_source_build(report, revision, baritone_sha256):
+            raise ValueError('Native report did not attest the exact tested Baritone artifact')
         record_native_proof(report, criteria, returncode)
     except (OSError, ValueError, KeyError) as error:
         (report / 'benchmark-setup-error').write_text(f'{type(error).__name__}: {error}\n', encoding='utf-8')
@@ -371,7 +402,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
 def mac_trial_result(report, segment, case, returncode, timed_out):
     fixture_id, seed, fixture = case
     outcome, category = classify(report, segment['pass'], returncode, timed_out)
-    return {
+    result = {
         'fixture': fixture_id,
         'seed': seed,
         'origin': segment['start']['origin'],
@@ -385,6 +416,15 @@ def mac_trial_result(report, segment, case, returncode, timed_out):
         'timed_out': timed_out,
         'fixture_sha256': read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None,
     }
+    if baritone_sha256 := segment.get('baritone_sha256'):
+        settings = report / 'baritone-settings.json'
+        result['baritone_sha256'] = baritone_sha256
+        result['walk_driver'] = 'baritone'
+        observed = read_json(settings) if settings.is_file() else {}
+        result['baritone_settings'] = observed or None
+        if outcome != 'fail-harness' and any(observed.get(key) is not value for key, value in BARITONE_OVERLAY.items()):
+            result.update(outcome='fail-harness', category='Native Baritone goal and path overlay setting differs')
+    return result
 
 
 def collect_mac_trial(root, request, segment, case, stop):

@@ -3,6 +3,7 @@
 from collections import Counter
 from itertools import chain
 import json
+from pathlib import Path
 from math import comb, sqrt
 import re
 
@@ -62,6 +63,20 @@ def noticed_events_by_kind(report):
     except OSError:
         pass
     return counts
+
+
+def record_hud_condition(result, requested):
+    if result is None or result['outcome'] == 'fail-harness':
+        return result
+    log = read_log(Path(result['report']), 'game.log')
+    modes = set(re.findall(r'Expedition debug HUD setting: (on|off)\b', log))
+    if not modes and 'Expedition debug HUD enabled' in log:
+        modes.add('on')
+    if modes == {'on' if requested else 'off'}:
+        return {**result, 'hud_debug': requested}
+    if not modes and not requested:
+        return result  # Historical HUD-off clients did not write a setting marker.
+    return {**result, 'outcome': 'fail-harness', 'category': 'Native client did not attest the requested thought HUD'}
 
 
 def wall_timeout_seconds(max_ticks, requested_rate, startup_seconds):
