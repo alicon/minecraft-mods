@@ -27,6 +27,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-multiverse'))
 import live_views  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-bench'))
+import postmortem  # noqa: E402
 
 QA_HOME = Path.home() / 'Library' / 'Application Support' / 'MushroomQA'
 BLOCK_AT = re.compile(r'blocked by (minecraft:[a-z0-9_]+) at (-?\d+,-?\d+,-?\d+)')
@@ -68,6 +70,75 @@ def latest_report():
         except OSError:
             pass
     return max(candidates, key=lambda p: (p / 'status').stat().st_mtime) if candidates else None
+
+
+NUDGE = 'watcher-stuck.json'
+NUDGE_LOOKS = 2  # stuck on this many looks in a row before telling the controller
+NUDGE_GAP = 180  # seconds between nudges, so a rewind gets a fair chance
+
+
+def log_agrees(report, recent=30, tail_bytes=3_000_000):
+    """The action log also shows a dumb stretch (idle, cycle, repeat arrivals) running into the last `recent` seconds.
+
+    The watcher calls nearly every look stuck; acting on that alone would rewind constantly. A person acts when
+    what they see and the sense of getting nowhere agree, so the post-mortem rules must agree too."""
+    try:
+        with open(report / 'actions.jsonl', 'rb') as handle:
+            handle.seek(max(0, handle.seek(0, 2) - tail_bytes))
+            data = handle.read()
+    except OSError:
+        return False
+    with tempfile.TemporaryDirectory() as folder:
+        tail = Path(folder) / 'actions.jsonl'
+        tail.write_bytes(data.split(b'\n', 1)[-1] if len(data) == tail_bytes else data)
+        rows = postmortem.read_rows(tail)
+    if not rows:
+        return False
+    found = [f for f in postmortem.idle_stretches(rows) + postmortem.cycles(rows) + list(postmortem.hollow_arrivals(rows))
+             if f['kind'] == 'idle' or f['seconds'] >= postmortem.MIN_SECONDS]
+    latest = rows[-1]['t']
+    return any(postmortem.instant(f['end']).timestamp() >= latest - recent for f in found)
+
+
+def nudge(report, verdict):
+    """Tell the controller what it noticed; the controller drops the step and retries from its last save."""
+    path = report / NUDGE
+    if path.exists():
+        return False
+    stuck = next((n for n in verdict.get('noticed', []) if n.get('stuck')), {})
+    temporary = report / f'.{NUDGE}.watcher'
+    temporary.write_text(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'kind': stuck.get('kind', ''),
+                                     'evidence': stuck.get('evidence', ''),
+                                     'suggestion': verdict.get('suggestion', '')}))
+    temporary.replace(path)
+    return True
+
+
+SAY_PREFIX = 'Says · '
+SAY_SECONDS = 60
+
+
+def show_on_hud(report, line):
+    """Put the spoken line under the HUD's own lines. The game rereads debug-view.json every couple of
+    seconds and the controller rewrites it as it goes, so this is re-applied each loop while the line is fresh."""
+    path = report / 'debug-view.json'
+    try:
+        view = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return
+    if not isinstance(view, list):
+        return
+    rest = [entry for entry in view if not str(entry).startswith(SAY_PREFIX)]
+    # Second slot: the HUD gives its first two entries two wrapped lines each, the rest one.
+    wanted = rest[:1] + [SAY_PREFIX + line] + rest[1:]
+    if wanted == view:
+        return
+    temporary = path.with_name(f'.{path.name}.watcher')
+    try:
+        temporary.write_text(json.dumps(wanted))
+        temporary.replace(path)
+    except OSError:
+        pass
 
 
 def small_jpeg(png):
@@ -150,6 +221,8 @@ def main():
     seen_bumps = set()
     spoke_at = -1e9
     spoke_kinds = frozenset()
+    saying, say_until = '', 0.0
+    stuck_looks, nudged_at = 0, -1e9
     while (report / 'status').exists() and (report / 'status').read_text().strip() in ('ready', 'starting'):
         png = live_views.capture_native_frame(report, capture.timeout)
         if png:
@@ -187,6 +260,16 @@ def main():
                 spoke_at, spoke_kinds = time.monotonic(), kinds or spoke_kinds
                 with open(report / 'watcher-narration.jsonl', 'a') as log:
                     log.write(json.dumps({'at': row['at'], 'source': 'Avatar', 'line': line}) + '\n')
+                # Pins older than the watcher-narration HUD read only playtest.log (chat) and debug-view.json.
+                stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+                with open(report / 'playtest.log', 'a') as log:
+                    log.write(f'[{stamp}] Avatar | {line}\n')
+                saying, say_until = line, time.monotonic() + SAY_SECONDS
+            stuck_looks = stuck_looks + 1 if any(n.get('stuck') for n in verdict.get('noticed', [])) else 0
+            if (stuck_looks >= NUDGE_LOOKS and time.monotonic() - nudged_at >= NUDGE_GAP and log_agrees(report)
+                    and nudge(report, verdict)):
+                nudged_at, stuck_looks = time.monotonic(), 0
+                print('    → nudged the controller', flush=True)
             stuck = ' [STUCK]' if any(n.get('stuck') for n in verdict.get('noticed', [])) else ''
             print(f"{row['at'][11:19]} ({seconds}s){stuck} {verdict.get('line', '')}", flush=True)
             for noticing in verdict.get('noticed', []):

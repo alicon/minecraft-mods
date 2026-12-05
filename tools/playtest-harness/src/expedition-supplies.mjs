@@ -2,6 +2,7 @@ import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
 import { createIdleController, waitForIdleReply } from './expedition-idle-controller.mjs';
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
+import { watcherNudge } from './expedition-watcher-nudge.mjs';
 import assert from 'node:assert/strict';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
 import { buildStarterHouse } from './expedition-house.mjs';
@@ -91,6 +92,16 @@ if (launchOwner) {
   await rename(pendingOwner, ownerFile);
 }
 const checkObserverStop = await observerStop(dirname(statusFile), process.env.MUSHROOM_EXPEDITION_OBSERVER_HANDOFF === '1');
+// The live watcher's stuck notice takes the same stall path as the controller's own stalls, so only when a
+// save can be rewound (see the rewind rule in the catch at the end of this file).
+const checkWatcherNudge = watcherNudge(dirname(statusFile), { canRewind: () => {
+  try {
+    return campaignSaves && Boolean(launchOwner) && process.env.MUSHROOM_EXPEDITION_CHECKPOINT_CHILD === '1'
+      && Boolean(savedCampaignMilestone || campaignCheckpoint?.dog || process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST);
+  } catch {
+    return false;
+  }
+} });
 const coachingFile = join(dirname(statusFile), 'coach.txt');
 const checkpointFile = join(dirname(statusFile), 'controller-checkpoint.json');
 const deathFile = join(dirname(statusFile), 'last-owner-death');
@@ -418,6 +429,7 @@ async function sendPlayerAction(name, args = {}) {
       throw new ExpeditionOwnerDeath('The Survival player died and needs to recover before continuing');
     }
     if (checkObserverStop) await checkObserverStop(observation);
+    await checkWatcherNudge(observation);
     if (observation?.inWorld) {
       const { x, y, z } = observation.position;
       const threat = observation.threats?.[0];
