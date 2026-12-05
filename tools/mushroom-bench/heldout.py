@@ -25,16 +25,17 @@ class HeldOut:
         return self.root / f'v{self.version}'
 
 
-def configured_holdout(qa_home, host, definitions, *, ladder=None):
+def configured_holdout(qa_home, host, definitions, *, ladder=None, manifest=None):
     root = qa_home / 'bench' / 'held-out' / host
     if ladder is not None:
         if ladder.host != host or ladder.definitions.keys() != definitions.keys():
             raise ValueError('The prepared private roster must cover the same native rung suite')
         root = root / f'prepared-v{ladder.version}'
-    manifest = root / 'roster.json'
+    manifest = manifest or root / 'roster.json'
     if not root.exists() and not root.is_symlink():
         return None
     if (root.is_symlink() or root.parent.is_symlink() or manifest.is_symlink() or not manifest.is_file()
+            or not manifest.resolve().is_relative_to(root.resolve())
             or root.stat().st_mode & 0o077 or manifest.stat().st_mode & 0o077):
         raise ValueError('Held-out roster and host directory must be private regular paths')
     body = manifest.read_bytes()

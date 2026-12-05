@@ -50,7 +50,8 @@ def cohort(before, after, *, offset=0, category='route'):
 class GateTests(unittest.TestCase):
     def test_prepared_gate_keeps_every_rung_in_both_sealed_comparison_arms(self):
         names = ('mine-iron', 'light-portal')
-        definitions = dict.fromkeys(names, {'start': {'origin': 'assisted'}})
+        definitions = {name: {'start': {'origin': 'assisted'}, 'parent': parent}
+                       for name, parent in zip(names, ('S2-iron', 'S3-portal'))}
         public, private = cohort(1, 9), cohort(1, 9, offset=200)
         for arm in (*public, *private):
             scored = arm['segments'].pop('S4-blaze')

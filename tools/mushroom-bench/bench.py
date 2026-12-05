@@ -31,7 +31,8 @@ from gate import (BARITONE_OVERLAY, FIRST_LOOK, METRICS, compare_gate, decisive_
                   tick_rate_mismatches, trial_roster)
 from gate_runtime import prepare_linux_revisions
 from heldout import configured_holdout
-from ladders import available_roster, from_scratch_ready, gate_scoreboard, load_roster, require_prepared_route, rung_specs
+from ladders import (available_roster, from_scratch_ready, gate_scoreboard, load_roster, publish_prepared_roster,
+                     require_prepared_route, rung_specs)
 from information_value import DATABASE, samples
 from java_information import hud_supported, java_build, record_gate_start, record_native_sample, world_identity
 from java_priority import JavaEvidence, affects, changed_lines, gate_omissions, gate_scope
@@ -1005,10 +1006,16 @@ def run_gate(args, qa_home, definitions):
 
 
 def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=None):
+    claim_groups = defaultdict(list)
+    if ladder:
+        for name, definition in definitions.items():
+            if definition.get('parent'):
+                claim_groups[definition['parent']].append(name)
     for claim in args.claims:
         if claim not in definitions and not (claim.startswith('category:') and claim[9:].strip()) \
                 and not (claim.startswith('metric:') and claim.split(':')[1] in METRICS
-                         and claim.count(':') <= 2 and (claim.count(':') == 1 or claim.split(':')[2] in definitions)):
+                         and claim.count(':') <= 2 and (claim.count(':') == 1
+                             or claim.split(':')[2] in definitions or claim.split(':')[2] in claim_groups)):
             raise ValueError(f'Unknown benchmark claim: {claim!r}. Use --claim for category keys containing commas.')
     if base != production_pin(qa_home, args.host):
         raise ValueError('The gate base differs from the current Java production pin')
@@ -1347,7 +1354,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
             decision = early
         else:
             comparison = partial(compare_gate, segments=selected, claims=args.claims, change_kind=args.change_kind,
-                                 category_evidence=category_evidence, require_postmortem=True)
+                                 category_evidence=category_evidence, require_postmortem=True,
+                                 **({'claim_groups': claim_groups} if claim_groups else {}))
             try:
                 decision = first_look(results, comparison) if not ladder and getattr(args, 'sequential', False) else None
                 if decision is None:
@@ -1474,6 +1482,10 @@ def parse_args():
     freeze.add_argument('--ladder-version', type=int, help='freeze a prepared archived rung in the specified roster version')
     freeze.add_argument('--host', choices=('mac', 'windows', 'linux'), default='mac')
     freeze.add_argument('--sealed', action='store_true', help='freeze into the private prepared cohort')
+    roster = cmds.add_parser('publish-prepared-roster', help='publish a completed immutable prepared route')
+    roster.add_argument('--host', choices=('mac', 'windows', 'linux'), required=True)
+    roster.add_argument('--ladder-version', type=int, required=True)
+    roster.add_argument('--sealed', action='store_true', help='publish the private cohort after its public roster')
     gate = cmds.add_parser('gate')
     gate.add_argument('--candidate', required=True)
     gate.add_argument('--base', required=True)
@@ -1533,6 +1545,8 @@ def main():
             return int(decision['verdict'] != 'PASS')
         elif args.command == 'gate':
             return run_gate(args, qa_home, definitions)
+        elif args.command == 'publish-prepared-roster':
+            print(publish_prepared_roster(qa_home, args.host, args.ladder_version, definitions, sealed=args.sealed))
         else:
             provenance = read_json(args.provenance) if args.provenance else None
             if args.ladder_version is None:

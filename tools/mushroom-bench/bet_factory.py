@@ -222,11 +222,11 @@ def current(home, issue):
         return next(row for row in bet_queue.inventory(db) if row['issue'] == issue)
 
 
-def claims(row):
+def claims(row, *, prepared=False):
     valid = {item['id'] for item in read_json(DEFINITIONS)}
     if row['segment'] not in valid:
         raise ValueError('The bet needs a measured segment claim before it can run')
-    return ['--claim', row['segment']]
+    return ['--claim', f'metric:dumb-share:{row["segment"]}' if prepared else row['segment']]
 
 
 def worker(home, repo, issue):
@@ -258,7 +258,7 @@ def worker(home, repo, issue):
         if row['state'] not in ('building', 'gating', 'passed'):
             return
         try:
-            declared = claims(row)
+            declared = claims(row, prepared=prepared_version(home, row['lane']) is not None)
             if production_pin(home, row['lane']) != row['base']:
                 raise ValueError('Production advanced before this candidate could run')
             candidate = row['candidate'] or build(home, repo, directory, row, settings(home))

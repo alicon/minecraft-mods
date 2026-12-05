@@ -73,12 +73,14 @@ def one_sided(a_count, a_total, b_count, b_total, alternative):
     return fisher_exact(a_count, a_total - a_count, b_count, b_total - b_count, alternative)
 
 
-def parse_metric(claim, segments):
+def parse_metric(claim, segments, groups=None):
     """'metric:dumb-share' or 'metric:dumb-share:S0-adopt' -> (metric, segment names)."""
     name, _, segment = claim[len(METRIC_PREFIX):].partition(':')
-    if name not in METRICS or (segment and segment not in segments):
+    groups = groups or {}
+    if name not in METRICS or (segment and segment not in segments and segment not in groups):
         raise ValueError(f'Unknown benchmark claim: {claim}')
-    return name, [segment] if segment else list(segments)
+    names = [segment] if segment in segments else groups.get(segment, segments)
+    return name, list(names)
 
 
 def dumb_share(trial, cache):
@@ -135,7 +137,8 @@ def sign_flip_p(differences, alternative='less'):
     return (hits + 1) / (PERMUTATION_SAMPLES + 1)
 
 
-def compare_cohort(base, candidate, segments, claims, change_kind, category_evidence, *, private=False, require_postmortem=False):
+def compare_cohort(base, candidate, segments, claims, change_kind, category_evidence, *, private=False,
+                   require_postmortem=False, claim_groups=None):
     if any(arm.get('observer_handoff', False) for arm in (base, candidate)):
         raise ValueError('Promotion requires evidence without observer intervention')
     for key in ('suite_sha256', 'bridge_sha256', 'tick_rate', 'hosts'):
@@ -200,11 +203,17 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
             invalid.append(name)
             continue
         a_runs, b_runs = eligible(before), eligible(after)
+        if claim_groups:
+            pairs = paired_differences(base, candidate, [name], lambda trial: int(trial['outcome'] == 'pass'))
+            regression, improvement = sign_flip_p(pairs, 'less'), sign_flip_p(pairs, 'greater')
+        else:
+            regression = one_sided(a['pass'], len(a_runs), b['pass'], len(b_runs), 'less')
+            improvement = one_sided(a['pass'], len(a_runs), b['pass'], len(b_runs), 'greater')
         row.update(
             base_counts={'passes': a['pass'], 'trials': len(a_runs)},
             candidate_counts={'passes': b['pass'], 'trials': len(b_runs)},
-            regression_p=one_sided(a['pass'], len(a_runs), b['pass'], len(b_runs), 'less'),
-            improvement_p=one_sided(a['pass'], len(a_runs), b['pass'], len(b_runs), 'greater'),
+            regression_p=regression,
+            improvement_p=improvement,
         )
         if row['regression_p'] < SIGNIFICANCE:
             regressions.append(name)
@@ -238,7 +247,7 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
     for claim in dict.fromkeys(claims):
         count_decreased = True
         if claim.startswith(METRIC_PREFIX):
-            _, names = parse_metric(claim, segments)
+            _, names = parse_metric(claim, segments, claim_groups)
             names = [name for name in names if name not in invalid]
             differences = paired_differences(base, candidate, names, lambda trial: dumb_share(trial, cache))
             p_value = sign_flip_p(differences, 'less')
@@ -309,21 +318,21 @@ def validate_held_out(visible, held_out, segments):
 def measured_gains(decision):
     segments = {name for name, row in decision['segments'].items()
                 if row['improvement_p'] is not None and row['improvement_p'] < SIGNIFICANCE}
-    categories = decision['category_counts'].keys() - set(decision['unmet_claims'])
-    return segments | categories
+    claimed = set(decision['category_counts']) | set(decision['metric_effects'])
+    return segments | (claimed - set(decision['unmet_claims']))
 
 
 def compare_gate(base, candidate, segments, claims=(), *, change_kind='fix', category_evidence=None,
-                 held_out=None, require_postmortem=False):
+                 held_out=None, require_postmortem=False, claim_groups=None):
     """Apply promotion rules to matched visible and, when supplied, held-out evidence."""
     decision = compare_cohort(base, candidate, segments, claims, change_kind, category_evidence,
-                              require_postmortem=require_postmortem)
+                              require_postmortem=require_postmortem, claim_groups=claim_groups)
     if held_out is None:
         return decision
     held_out_base, held_out_candidate = held_out
     validate_held_out((base, candidate), (held_out_base, held_out_candidate), segments)
     blind = compare_cohort(held_out_base, held_out_candidate, segments, claims, change_kind, category_evidence,
-                           private=True, require_postmortem=require_postmortem)
+                           private=True, require_postmortem=require_postmortem, claim_groups=claim_groups)
     decision['held_out'] = blind
     if decision['invalid_segments'] or blind['invalid_segments']:
         decision['overfit_suspect'] = []

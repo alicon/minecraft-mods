@@ -4,12 +4,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256 as hash_bytes
 import json
+import os
 from pathlib import Path
 import re
 from runpy import run_path
+from tempfile import TemporaryDirectory
 from typing import Optional
 
-from fixtures import K, cases, read_json, sha256, verify_prepared_manifest
+from fixtures import K, cases, read_json, sha256, verify_prepared_manifest, write_json
 from results import OUTCOMES, classify, read_log, summarize
 
 
@@ -122,6 +124,64 @@ def rung_specs(definitions, version=1):
     if len(rungs) != len(spec['rungs']) or any(rung['parent'] not in definitions for rung in rungs.values()):
         raise ValueError('Every ladder rung needs its own ID and a frozen core parent')
     return spec['version'], rungs
+
+
+def publish_prepared_roster(home, host, version, core, *, sealed=False):
+    _, rungs = rung_specs(core, version)
+    if version < 3 or any(rung['start']['kind'] != 'archive' for rung in rungs.values()):
+        raise ValueError('Every route rung needs an archived native verifier before the roster can be published')
+    public = None
+    if sealed:
+        public = load_roster(home, host, version, core)
+        require_prepared_route(public, core)
+        from heldout import configured_holdout
+
+        root = home / 'bench/held-out' / host / f'prepared-v{version}'
+        if (not root.is_dir() or root.is_symlink() or root.parent.is_symlink() or root.stat().st_mode & 0o077):
+            raise ValueError('The sealed prepared roster requires a private fixture directory')
+        fixtures = root / f'v{version}' / 'fixtures'
+    else:
+        root = home / 'bench/ladders' / host / f'v{version}'
+        fixtures = root / 'fixtures'
+
+    target = root / 'roster.json'
+    if target.exists() or target.is_symlink():
+        raise FileExistsError('A frozen roster already exists at this version')
+    entries = {}
+    visible_seeds = {seed for rows in public.starts.values() for _, seed, _ in rows} if public else set()
+    visible_worlds = {read_json(path / 'fixture.json')['sha256_of_tar']
+                      for rows in public.starts.values() for _, _, path in rows} if public else set()
+    for name, rung in rungs.items():
+        definition = {**rung, 'start': {**rung['start'], 'fixture': f'{name}/fixtures.json'}}
+        rows = []
+        for _, seed, fixture in cases(fixtures, definition, K):
+            if not fixture.resolve().is_relative_to(fixtures.resolve()) or fixture.is_symlink():
+                raise ValueError(f'{name} must use fixtures under its own roster')
+            manifest = read_json(fixture / 'fixture.json')
+            restore = fixture / 'restore.json'
+            verify_prepared_manifest(restore, rung, seed)
+            world_digest = manifest['sha256_of_tar']
+            restore_digest = sha256(restore)
+            if (seed in visible_seeds or world_digest in visible_worlds or not HASH.fullmatch(world_digest)
+                    or restore_digest != manifest['restore_sha256']):
+                raise ValueError(f'{name} has an invalid or non-disjoint fixture')
+            rows.append({'seed': seed, 'sha256_of_tar': world_digest, 'restore_sha256': restore_digest})
+        if len({row['seed'] for row in rows}) != K:
+            raise ValueError(f'{name} needs {K} distinct starts')
+        entries[name] = rows
+
+    payload = {'version': version, 'host': host}
+    if public:
+        payload.update(public_roster=public.identity, segments=entries)
+    else:
+        payload.update(core_sha256=sha256(CORE), definitions_sha256=sha256(definition_file(version)), rungs=entries)
+    with TemporaryDirectory(dir=root, prefix='.roster-') as temporary:
+        pending = Path(temporary) / target.name
+        write_json(pending, payload)
+        if public:
+            configured_holdout(home, host, public.definitions, ladder=public, manifest=pending)
+        os.link(pending, target)
+    return target
 
 
 def load_roster(qa_home, host, version, core):

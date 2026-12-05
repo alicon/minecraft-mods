@@ -106,6 +106,9 @@ rung, every prepared save carries a bed. The public roster uses the ladder
 schema above. The sealed roster uses the held-out schema under
 `bench/held-out/HOST/prepared-v3` and records the exact `public_roster` identity.
 Both archive rosters pin the restore manifest and world digests.
+Once every rung is frozen, use `bench.py publish-prepared-roster --host HOST
+--ladder-version 3`. Publish the public roster first, then use the same command
+with `--sealed` for the private roster.
 
 Use `bench.py gate --host HOST --ladder-version 3` with the exact production
 base and candidate. Both arms play the same save for each comparison. A
