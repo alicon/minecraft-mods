@@ -68,6 +68,33 @@ def latest_report():
     return max(candidates, key=lambda p: (p / 'status').stat().st_mtime) if candidates else None
 
 
+SAY_PREFIX = 'Says · '
+SAY_SECONDS = 60
+
+
+def show_on_hud(report, line):
+    """Put the spoken line under the HUD's own lines. The game rereads debug-view.json every couple of
+    seconds and the controller rewrites it as it goes, so this is re-applied each loop while the line is fresh."""
+    path = report / 'debug-view.json'
+    try:
+        view = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return
+    if not isinstance(view, list):
+        return
+    rest = [entry for entry in view if not str(entry).startswith(SAY_PREFIX)]
+    # Second slot: the HUD gives its first two entries two wrapped lines each, the rest one.
+    wanted = rest[:1] + [SAY_PREFIX + line] + rest[1:]
+    if wanted == view:
+        return
+    temporary = path.with_name(f'.{path.name}.watcher')
+    try:
+        temporary.write_text(json.dumps(wanted))
+        temporary.replace(path)
+    except OSError:
+        pass
+
+
 def small_jpeg(png):
     """Shrink a frame to 768 px wide JPEG so a burst stays fast and cheap."""
     with tempfile.TemporaryDirectory() as folder:
@@ -148,6 +175,7 @@ def main():
     seen_bumps = set()
     spoke_at = -1e9
     spoke_kinds = frozenset()
+    saying, say_until = '', 0.0
     while (report / 'status').exists() and (report / 'status').read_text().strip() in ('ready', 'starting'):
         png = live_views.capture_native_frame(report, capture.timeout)
         if png:
@@ -187,12 +215,15 @@ def main():
                 stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
                 with open(report / 'playtest.log', 'a') as log:
                     log.write(f'[{stamp}] Avatar | {line}\n')
+                saying, say_until = line, time.monotonic() + SAY_SECONDS
             stuck = ' [STUCK]' if any(n.get('stuck') for n in verdict.get('noticed', [])) else ''
             print(f"{row['at'][11:19]} ({seconds}s){stuck} {verdict.get('line', '')}", flush=True)
             for noticing in verdict.get('noticed', []):
                 print(f"    · {noticing.get('kind')}: {noticing.get('evidence')}", flush=True)
             if args.once:
                 return 0
+        if saying and time.monotonic() < say_until:
+            show_on_hud(report, saying)
         time.sleep(1.5)
     print('report finished', flush=True)
     return 0
