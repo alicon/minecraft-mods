@@ -312,7 +312,7 @@ class Backlog:
             variety = getattr(self, 'world_variety', False)
             if variety:
                 seen, biomes, scenarios = recent_worlds(db, at)
-            evidence = JavaEvidence(db, host, at)
+            evidence = JavaEvidence(db, host, at, runtimes=self.native_revisions)
             target = choose_trial(db, candidates(), active, host, at, new_inputs_only=self.new_inputs_only,
                                   explore=heat_requests_variety(db, at), evidence=evidence)
             if target is None:
@@ -321,7 +321,8 @@ class Backlog:
             weight = evidence.fixture(trial.revision, inputs)
             if not reserve(db, run_id, inputs, intent, at,
                            world=world_identity(trial.creative or trial.name, trial.case, self.definition(trial),
-                                                home=self.qa, revision=trial.revision, tick_rate=trial.rate),
+                                                home=self.qa, revision=self.native_revisions[trial.revision],
+                                                tick_rate=trial.rate),
                            priority=weight):
                 return None
         entry.update(input_fingerprint=fingerprint(inputs), qa_intent=intent, information_weight=weight.weight)

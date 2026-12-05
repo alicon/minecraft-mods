@@ -162,11 +162,12 @@ def priority(rows, revision, scenario, at, *, minimum=5, diversity=1, inputs=Non
 
 
 class JavaEvidence:
-    def __init__(self, db, host, at):
+    def __init__(self, db, host, at, *, runtimes=None):
         self.by_stage = defaultdict(list)
         self.by_fixture = defaultdict(list)
         self.by_world = defaultdict(list)
         self.at = at
+        self.runtimes = runtimes or {}
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='qa_sample_world'").fetchone():
             return
         seen = set()
@@ -196,7 +197,7 @@ class JavaEvidence:
         scenario = inputs['scenario']
         rows = self.by_fixture[scenario, inputs['fixture']]
         rows = [row for row in rows if row.inputs['minecraft'] == inputs['minecraft']]
-        return priority(rows, revision, scenario, self.at, inputs=inputs)
+        return priority(rows, self.runtimes.get(revision, revision), scenario, self.at, inputs=inputs)
 
     def world_weight(self, revision, scenario, world, version, rate):
         rows = [row for row in self.by_world[scenario, world]

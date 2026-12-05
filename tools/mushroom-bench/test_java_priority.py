@@ -78,3 +78,6 @@ class JavaPriorityTests(unittest.TestCase):
                                               evidence=fresh)[0], easy)
                 self.assertIsNone(choose_trial(db, [a], {fingerprint(current)}, 'mac', WEEK + HOUR + 1,
                                                evidence=fresh))
+            with patch('java_priority.changed_lines', side_effect=lambda before, after, _: 0 if before == after else 100):
+                equivalent = JavaEvidence(db, 'mac', HOUR, runtimes={HEAD: BASE})
+                self.assertTrue(equivalent.fixture(HEAD, current).faded)

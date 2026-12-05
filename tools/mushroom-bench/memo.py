@@ -16,11 +16,12 @@ from uuid import UUID
 
 from bench import benchmark_host_receipts, production_pin
 from convergence_filing import github_client, post_memo
+from display_profile import display_runtime
 from file_violations import filing_lock
 from fixtures import read_json, sha256, write_json
 from information_value import samples
 from java_information import java_build
-from java_priority import JavaEvidence, gate_omissions
+from java_priority import ROOT, JavaEvidence, gate_omissions
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION
 from plateau import LAST_REVIEW, SEGMENTS, utc
 
@@ -182,10 +183,11 @@ def weekly_java_weights(home, mac_pin, at):
             try:
                 pin = mac_pin if host == 'mac' else production_pin(home, host)
                 version = java_build(pin, '')[2]
+                runtime = display_runtime(ROOT, pin)
             except (OSError, ValueError, subprocess.SubprocessError):
                 continue
             result[host] = {name: asdict(value) | {'faded': value.faded}
-                            for name, value in evidence.stages(pin, names, version).items()}
+                            for name, value in evidence.stages(runtime, names, version).items()}
     return result
 
 

@@ -919,18 +919,20 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             evidence = JavaEvidence(db, args.host, at)
     if evidence and evidence.by_stage:
         version = java_build(candidate, '')[2]
+        weighted_revision = display_runtime(REPO, candidate) if getattr(args, 'hud_debug', False) else candidate
+        base_runtime = display_runtime(REPO, base) if getattr(args, 'hud_debug', False) else base
         prior = host_receipts.get(args.host, {}).get('information_selection', {})
         context = {'base': base, 'tick_rate': args.tick_rate, 'claims': sorted(args.claims),
-                   'suite': sha256(DEFINITIONS), 'walking_profile': baritone_sha256}
+                   'suite': sha256(DEFINITIONS), 'walking_profile': baritone_sha256, 'runtime': weighted_revision}
         if prior.get('context') == context:
             selected, information = prior['selected'], prior
         else:
-            weights = evidence.stages(candidate, definitions, version, args.tick_rate)
+            weights = evidence.stages(weighted_revision, definitions, version, args.tick_rate)
             eligible = {name: weights[name] for name in selected}
             mandatory = set(args.claims) | ({END_ENTRY} if end_entry_check and END_ENTRY in eligible else set())
             if profile_change or any(claim.startswith('category:') for claim in args.claims):
                 mandatory.update(eligible)
-            mandatory.update(name for name in eligible if changed_lines(base, candidate, name))
+            mandatory.update(name for name in eligible if changed_lines(base_runtime, weighted_revision, name))
             selected = gate_scope(eligible, mandatory)
             information = {'context': context, 'selected': selected, 'mandatory': sorted(set(selected) & mandatory),
                            'omitted': sorted(eligible.keys() - set(selected)),
@@ -986,7 +988,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             for name in selected:
                 if evidence and name not in orders:
                     weight = lambda case: evidence.world_weight(
-                        candidate, name, json.loads(world_identity(name, case, definitions[name]))['identity'],
+                        weighted_revision, name, json.loads(world_identity(name, case, definitions[name]))['identity'],
                         version, args.tick_rate)
                     starts = visible_roster[name]
                     if name == 'S1-stone' and getattr(args, 'world_focus', None):
