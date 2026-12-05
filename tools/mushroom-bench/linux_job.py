@@ -99,7 +99,9 @@ def run_job(bench, job_id):
         'MUSHROOM_EXPEDITION_NODE': manifest['node'], 'MUSHROOM_EXPEDITION_POLICY': 'rules',
         'MUSHROOM_EXPEDITION_STAGE': request['stage'], 'MUSHROOM_EXPEDITION_SEED': str(request['seed']),
         'MUSHROOM_EXPEDITION_TICK_RATE': str(request['tick_rate']), 'MUSHROOM_EXPEDITION_SPAWN_RADIUS': '0',
-        'MUSHROOM_EXPEDITION_CLIENT_FPS': str(request['fps_cap']), 'MUSHROOM_EXPEDITION_CHAT_DEBUG': '0',
+        'MUSHROOM_EXPEDITION_CLIENT_FPS': str(request['fps_cap']),
+        'MUSHROOM_EXPEDITION_CHAT_DEBUG': request.get('environment', {}).get('MUSHROOM_EXPEDITION_CHAT_DEBUG', '1'),
+        'MUSHROOM_EXPEDITION_LANE': 'Linux',
         'MUSHROOM_EXPEDITION_HUD_DEBUG': '0', 'MUSHROOM_EXPEDITION_LIVE_VIEW': '0',
     }
     if request.get('fixture_sha256'):

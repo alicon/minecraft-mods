@@ -329,7 +329,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         'revision': revision,
         'run_id': run_id,
         'tick_rate': args.tick_rate,
-        'chat_debug': False,
+        'chat_debug': args.host == 'linux',
         'hud_debug': hud_debug,
         'live_view': live_view,
         'started_at': now(),
