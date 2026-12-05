@@ -15,6 +15,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -31,6 +32,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.BubbleColumnBlock;
 import net.minecraft.world.level.block.KelpBlock;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.phys.Vec3;
@@ -67,6 +69,7 @@ final class ExpeditionDeepDiveClientScenario {
 		config.add("down", coords(fixture.down()));
 		config.add("chest", coords(fixture.chest()));
 		config.add("prismarine", coords(fixture.prismarine()));
+		if (fixture.kelpProbe() != null) config.add("kelp_probe", coords(fixture.kelpProbe()));
 		var probes = new JsonArray();
 		for (Probe probe : fixture.probes()) {
 			var row = new JsonObject();
@@ -158,11 +161,21 @@ final class ExpeditionDeepDiveClientScenario {
 
 		var up = floor.offset(0, 0, -2);
 		var down = floor.offset(-4, 0, 2);
+		BlockPos kelpProbe = null;
 		if (profile.equals("currents")) {
 			level.setBlockAndUpdate(up, Blocks.SOUL_SAND.defaultBlockState());
 			level.setBlockAndUpdate(down, Blocks.MAGMA_BLOCK.defaultBlockState());
 			BubbleColumnBlock.updateColumn(level, up.above(), level.getBlockState(up));
 			BubbleColumnBlock.updateColumn(level, down.above(), level.getBlockState(down));
+			kelpProbe = floor.offset(0, 1, 1);
+			level.setBlockAndUpdate(kelpProbe.below(), Blocks.SAND.defaultBlockState());
+			for (Direction side : Direction.Plane.HORIZONTAL) {
+				level.setBlockAndUpdate(kelpProbe.relative(side), Blocks.GLASS.defaultBlockState());
+				level.setBlockAndUpdate(kelpProbe.above().relative(side), Blocks.GLASS.defaultBlockState());
+			}
+			var flowing = Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL, 8);
+			level.setBlockAndUpdate(kelpProbe, flowing);
+			level.setBlockAndUpdate(kelpProbe.above(), flowing);
 		}
 		var kelp = floor.offset(2, 1, -3);
 		level.setBlockAndUpdate(kelp.below(), Blocks.SAND.defaultBlockState());
@@ -187,13 +200,13 @@ final class ExpeditionDeepDiveClientScenario {
 		dog.claimFor(owner);
 		dog.setPos(Vec3.atBottomCenterOf(deck.south()));
 		level.addFreshEntity(dog);
-		return new Fixture(deck, entry, chest, prismarine, up, down, probes, dog,
+		return new Fixture(deck, entry, chest, prismarine, up, down, kelpProbe, probes, dog,
 				owner.getStats().getValue(Stats.CUSTOM.get(Stats.DEATHS)));
 	}
 
 	private record Probe(String item, BlockPos target, BlockPos support, String face) {}
 	private record Fixture(BlockPos deck, BlockPos entry, BlockPos chest, BlockPos prismarine,
-			BlockPos up, BlockPos down, List<Probe> probes, MushroomYorkieEntity dog, int deaths) {}
+			BlockPos up, BlockPos down, BlockPos kelpProbe, List<Probe> probes, MushroomYorkieEntity dog, int deaths) {}
 
 	private static JsonArray coords(BlockPos pos) {
 		var result = new JsonArray();
@@ -234,6 +247,8 @@ final class ExpeditionDeepDiveClientScenario {
 		private boolean upColumnPlayer;
 		private boolean downColumnPlayer;
 		private boolean surfaced;
+		private boolean sawFlowingKelpCell;
+		private boolean kelpMadeSource;
 
 		Monitor(Fixture fixture) {
 			this.fixture = fixture;
@@ -285,6 +300,12 @@ final class ExpeditionDeepDiveClientScenario {
 			upColumnPlayer |= bubble(level, owner.blockPosition(), false);
 			downColumnPlayer |= bubble(level, owner.blockPosition(), true);
 			surfaced |= lowestPlayer < SURFACE - 3 && !wet && y >= SURFACE - 2;
+			if (fixture.kelpProbe() != null) {
+				var cell = level.getBlockState(fixture.kelpProbe());
+				var water = cell.getFluidState();
+				sawFlowingKelpCell |= water.is(FluidTags.WATER) && !water.isSource();
+				kelpMadeSource |= sawFlowingKelpCell && cell.is(Blocks.KELP) && water.isSource();
+			}
 			var state = new JsonObject();
 			state.addProperty("air", air);
 			state.addProperty("max_air", owner.getMaxAirSupply());
@@ -315,6 +336,7 @@ final class ExpeditionDeepDiveClientScenario {
 			tricks.addProperty("door_refilled_air", refilledAtDoor);
 			tricks.addProperty("soul_sand_up", upColumnPlayer);
 			tricks.addProperty("magma_down", downColumnPlayer);
+			tricks.addProperty("kelp_made_source_water", kelpMadeSource);
 			tricks.addProperty("swam_back_to_air", surfaced);
 			var review = new JsonObject();
 			for (Probe probe : fixture.probes()) {

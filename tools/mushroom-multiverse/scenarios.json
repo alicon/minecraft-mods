@@ -27,7 +27,7 @@
       "suite": "creative",
       "title": "Deep dive · bubble currents",
       "player_goal": "Descend through the magma column, collect wreck loot, and use the soul-sand column to return to air.",
-      "checks": ["Witness real bubble columns and record whether Mushroom enters the down current, dives, surfaces or waits."],
+      "checks": ["Witness real bubble columns and a kelp source-water probe. Record whether Mushroom enters the down current, dives, surfaces or waits."],
       "lanes": {"Mac · Java": {"adapter": "java:deep-dive", "variants": ["currents"]}},
       "creative": {"capability": "underwater survival and companion safety", "failure_kind": "companion-drowning", "kits": ["diver-shell", "diver-respiration"]},
       "variations": [{"id": "currents", "terrain": "Prepared deep ocean with kelp and separate soul-sand and magma columns", "equipment": "Rotating diving kit", "training": "owned"}]

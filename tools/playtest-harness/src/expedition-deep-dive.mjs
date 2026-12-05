@@ -33,7 +33,7 @@ async function swimPulse(action, target, player, horizontalOnly = false) {
 
 export async function runDeepDive(action, report, narrate, mark) {
   const config = JSON.parse(await readFile(join(report, 'deep-dive-fixture.json'), 'utf8'));
-  const { profile, surface_y: surface, floor_y: floor, deck, entry, chest, prismarine, up, down, probes } = config;
+  const { profile, surface_y: surface, floor_y: floor, deck, entry, chest, prismarine, up, down, kelp_probe: kelpProbe, probes } = config;
   const liveFile = join(report, 'deep-dive-live.json');
   let lastHud;
   let potionUsed = false;
@@ -160,6 +160,13 @@ export async function runDeepDive(action, report, narrate, mark) {
       earned = (await action('get_inventory'))?.slots.some(stack => stack.id === 'minecraft:prismarine');
     } else {
       earned = await lootWreck();
+      if (earned && kelpProbe) {
+        const approach = [kelpProbe[0], kelpProbe[1] + 2, kelpProbe[2]];
+        if (await reach(approach, { pulses: 14 }) && await tryProbe({ item: 'minecraft:kelp', target: kelpProbe,
+          support: [kelpProbe[0], kelpProbe[1] - 1, kelpProbe[2]], face: 'up' })) {
+          await narrate('Decision', 'Planted kelp in the flowing-water practice column.');
+        }
+      }
     }
   } finally {
     const player = await observe();
