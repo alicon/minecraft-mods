@@ -718,7 +718,16 @@ async function render() {
             const starts=Number.isInteger(rung.start_count)?` · ${rung.start_count} starts`:"";
             const status=rung.start_count===0?"Waiting for starts":rung.parked?"Parked":"Active";
             const record=rung.tries?`${Math.round(rung.rate*100)}% (${rung.wins}/${rung.tries})`:"Untried";
-            return el("li",{},`${rung.label} · ${record} · ${status}${starts}`);
+            const label=`${rung.label} · ${record} · ${status}${starts}`;
+            if (!rung.starts?.length) return el("li",{},label);
+            return el("li",{},el("details",{},el("summary",{},label),el("ul",{},rung.starts.map(start=>{
+              const outcome=start.tries?`${start.wins}/${start.tries} wins`:"Untried";
+              const conditions=[start.kind,start.biome?.replace("minecraft:","").replaceAll("_"," "),start.weather,
+                Number.isInteger(start.time_of_day)?`tick ${start.time_of_day}`:null,
+                start.spare_food?`+${start.spare_food} food`:null,
+                start.unscored?`${start.unscored} unscored`:null].filter(Boolean);
+              return el("li",{},[start.id,outcome,...conditions].join(" · "));
+            }))));
           }))));
         board.replaceChildren(el("h2",{},"Expedition rungs"),el("ul",{},rows));
         board.hidden=false;
