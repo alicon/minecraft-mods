@@ -188,18 +188,20 @@ def summary(qa_home, live=(), highlight_key=None):
     thermostat = system_thermostat(qa_home)
     if thermostat:
         result['thermostat'] = thermostat
-    module = Path(__file__).resolve().parents[1] / 'mushroom-dojo'
-    if (module / 'curriculum.py').is_file():
+    if Path(__file__).with_name('dojo_curriculum.py').is_file():
+        from dojo_curriculum import DRILLS, board
+    else:
+        module = Path(__file__).resolve().parents[1] / 'mushroom-dojo'
         if str(module) not in sys.path:
             sys.path.insert(0, str(module))
         from curriculum import DRILLS, board
 
-        latest = {}
-        for grade in sorted(board(root), key=lambda row: row['last_at']):
-            latest[grade['drill'], grade['platform']] = grade
-        result['curriculum'] = [
-            {'drill': key, 'title': lesson['title'], 'group': lesson['group'], 'max_level': lesson['max_level'],
-             'lanes': [grade for (name, _), grade in latest.items() if name == key]}
-            for key, lesson in DRILLS.items()
-        ]
+    latest = {}
+    for grade in sorted(board(root), key=lambda row: row['last_at']):
+        latest[grade['drill'], grade['platform']] = grade
+    result['curriculum'] = [
+        {'drill': key, 'title': lesson['title'], 'group': lesson['group'], 'max_level': lesson['max_level'],
+         'lanes': [grade for (name, _), grade in latest.items() if name == key]}
+        for key, lesson in DRILLS.items()
+    ]
     return result
