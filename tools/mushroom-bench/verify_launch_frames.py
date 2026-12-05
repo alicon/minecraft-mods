@@ -9,10 +9,11 @@ from tempfile import TemporaryDirectory
 from threading import Event
 
 from bench import DEFAULT_QA_HOME, git, installed_walk_profile, native_bridge, production_pin
+from bench_mix import request_work
 from fixtures import read_json, sha256, write_json
 from gate_runtime import prepare_linux_revisions
 from linux_worker import launch_linux_trial
-from worker import admit_workers, clean_source_build, launch_trial, snapshot, unpack
+from worker import admit_workers, clean_source_build, launch_trial, queue_gate_trials, snapshot, unpack
 
 
 MODES = ('prepared', 'standing', 'rung', 'gate', 'dojo')
@@ -104,7 +105,11 @@ def run_lane(home, output, host, revision, modes):
         try:
             segment, case, visible = scenario(home, host, mode)
             stop = Event()
-            (slot, lease), = admit_workers(pool, 1, 1200, host, work_type=segment['work_type'])
+            role = segment['work_type']
+            demand = (queue_gate_trials(pool, host, 1200, stop) if role == 'exam'
+                      else request_work(pool, host, role))
+            with demand:
+                (slot, lease), = admit_workers(pool, 1, 1200, host, work_type=role)
             with lease:
                 if host == 'linux':
                     result = launch_linux_trial(pool, digest, sha256(bridge), revision, root,
