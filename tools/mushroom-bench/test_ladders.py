@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from bench import run
-from fixtures import (K, add_practice_fixtures, copy_fixture, practice_cases, read_json, sha256,
+from fixtures import (K, add_practice_fixtures, copy_fixture, practice_cases, practice_start_summary, read_json, sha256,
                       verify_prepared_manifest, write_json)
 from heldout import configured_holdout
 from kb import KNOWLEDGE_DATABASE, writer
@@ -106,8 +106,15 @@ class RungSchedulingTests(unittest.TestCase):
                 add_practice_fixtures(home, pool, rung, [source])
             source.with_name('restored-checkpoint.json').unlink()
             write_json(source, {**save, 'seed': '11', 'practice': {'kind': 'harvested'}})
-            harvested, = add_practice_fixtures(home, pool, rung, [source], harvested=True)
+            harvested, = add_practice_fixtures(home, pool, rung, [source], harvested=True, from_start='seed-11-a')
             self.assertEqual(read_json(harvested / 'fixture.json')['practice']['kind'], 'harvested')
+            self.assertEqual(add_practice_fixtures(home, pool, rung, [source], harvested=True,
+                                                   from_start='seed-11-a'), [])
+            (source.parent / 'world/level.dat').write_text('different world state')
+            other, = add_practice_fixtures(home, pool, rung, [source], harvested=True, from_start='seed-11-b')
+            self.assertNotEqual(other, harvested)
+            row = practice_start_summary((harvested.name, 11, harvested), {'pass': 1, 'fail': 3, 'unscored': 2})
+            self.assertEqual((row['wins'], row['tries'], row['unscored']), (1, 4, 2))
 
     def test_parks_and_unparks_with_hysteresis_and_ignores_rig_failures(self):
         outcomes = ['pass'] * 8 + ['fail'] * 2

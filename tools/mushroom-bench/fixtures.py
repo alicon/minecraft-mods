@@ -167,12 +167,34 @@ def practice_cases(root, segment):
         yield archive.name, seed, archive
 
 
-def has_harvested_start(root, segment, seed):
-    return any(other_seed == seed and read_json(archive / 'fixture.json').get('practice', {}).get('kind') == 'harvested'
-               for _, other_seed, archive in practice_cases(root, segment))
+def practice_start_summary(case, outcomes):
+    fixture, _, archive = case
+    profile = read_json(archive / 'fixture.json').get('practice', {})
+    wins = outcomes.get('pass', 0)
+    return {
+        'id': fixture,
+        'kind': profile.get('kind', 'archived'),
+        'biome': profile.get('biome'),
+        'weather': profile.get('weather'),
+        'time_of_day': profile.get('time_of_day'),
+        'spare_food': profile.get('spare_food'),
+        'wins': wins,
+        'tries': wins + outcomes.get('fail', 0),
+        'unscored': outcomes.get('unscored', 0),
+    }
 
 
-def add_practice_fixtures(home, root, segment, sources, *, harvested=False):
+def has_harvested_start(root, segment, seed, from_start):
+    for _, other_seed, archive in practice_cases(root, segment):
+        if other_seed != seed:
+            continue
+        provenance = read_json(archive / 'fixture.json').get('practice', {})
+        if provenance.get('kind') == 'harvested' and provenance.get('from_start') == from_start:
+            return True
+    return False
+
+
+def add_practice_fixtures(home, root, segment, sources, *, harvested=False, from_start=None):
     private = home / 'bench/held-out'
     if root.resolve().is_relative_to(private.resolve()):
         raise ValueError('Public practice cannot publish into the sealed fixture store')
@@ -198,11 +220,14 @@ def add_practice_fixtures(home, root, segment, sources, *, harvested=False):
         pool.mkdir(parents=True, exist_ok=True)
         if pool.is_symlink() or not pool.resolve().is_relative_to(root.resolve()):
             raise ValueError('Practice pools must use local public fixture directories')
-        if harvested and has_harvested_start(root, segment, seed):
+        if harvested and has_harvested_start(root, segment, seed, from_start):
             continue
+        practice = dict(data.get('practice', {}))
+        if harvested and from_start is not None:
+            practice['from_start'] = from_start
         with tempfile.TemporaryDirectory(dir=pool, prefix='.practice-') as temporary:
             pending = Path(temporary) / 'fixture'
-            copy_fixture(source, pending, data, 'assisted', {'practice': data.get('practice', {})})
+            copy_fixture(source, pending, data, 'assisted', {'practice': practice})
             record = read_json(pending / 'fixture.json')
             tag = hashlib.sha256((record['restore_sha256'] + record['sha256_of_tar']).encode()).hexdigest()[:16]
             target = pool / f'seed-{seed}-{tag}'

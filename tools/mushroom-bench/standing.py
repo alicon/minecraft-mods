@@ -27,7 +27,7 @@ from bench import DEFAULT_QA_HOME, DEFINITIONS, git
 from creative_rotation import CreativeRotation, NATIVE_PROOF
 from display_profile import display_runtime
 from gate_runtime import prepare_linux_revisions
-from fixtures import (K, add_practice_fixtures, cases, has_harvested_start, now, practice_cases,
+from fixtures import (K, add_practice_fixtures, cases, has_harvested_start, now, practice_cases, practice_start_summary,
                       read_json, sha256, write_json)
 from history import mac_report
 from information_value import HEARTBEAT_SECONDS, fingerprint, heartbeat_ready, history, reserve, samples
@@ -262,7 +262,7 @@ class Backlog:
         segment = self.definition(trial, host)
         if successor := self.practice_successor(host, trial):
             pool = self.ladders[host].root / 'practice'
-            if not has_harvested_start(pool, successor, trial.case[1]):
+            if not has_harvested_start(pool, successor, trial.case[1], trial.case[0]):
                 segment = {**segment, 'environment': {**segment.get('environment', {}),
                            'MUSHROOM_BENCH_PRACTICE_NEXT_START': successor['benchmark_start']}}
         revision = self.native_revisions[trial.revision]
@@ -306,7 +306,8 @@ class Backlog:
             if int(read_json(manifest)['seed']) != trial.case[1]:
                 raise ValueError('The native handoff came from a different seed')
             pool = self.ladders[host].root / 'practice'
-            for archive in add_practice_fixtures(self.qa, pool, successor, [manifest], harvested=True):
+            for archive in add_practice_fixtures(self.qa, pool, successor, [manifest],
+                                                 harvested=True, from_start=trial.case[0]):
                 print(f'{host} harvested {successor["id"]}/{archive.name}', flush=True)
         except (OSError, ValueError, KeyError) as error:
             print(f'{host} practice handoff skipped: {error}', flush=True)
@@ -474,15 +475,17 @@ class Backlog:
                                     entry.get('practice_seed', trial.case[1]))
         with samples(self.qa, write=True) as db:
             counts = {trial.name: [] for trial in trials}
+            start_outcomes = defaultdict(Counter)
             rows = db.execute(
                 """SELECT json_extract(inputs, '$.scenario'), outcome, fingerprint, finished, intent, started,
-                          qa_sample.run_id, CASE WHEN finished IS NULL THEN qa_sample_world.identity END
+                          qa_sample.run_id, json_extract(qa_sample_world.identity, '$.fixture'),
+                          CASE WHEN finished IS NULL THEN json_extract(qa_sample_world.identity, '$.seed') END
                    FROM qa_sample LEFT JOIN qa_sample_world USING (run_id)
                    WHERE lane=? AND purpose=? ORDER BY started, qa_sample.run_id""",
                 (JAVA_LANES[host], purpose)).fetchall()
             since_maintenance = 0
             last_maintenance = None
-            for name, outcome, key, finished, intent, started, active_run, world in rows:
+            for name, outcome, key, finished, intent, started, active_run, fixture, seed in rows:
                 if intent == 'rung-maintenance':
                     since_maintenance = 0
                     last_maintenance = started
@@ -490,11 +493,12 @@ class Backlog:
                     since_maintenance += 1
                 if name in counts:
                     counts[name].append(outcome)
+                if finished is not None and fixture:
+                    start_outcomes[name, fixture][outcome or 'unscored'] += 1
                 if finished is None:
                     active.add(key)
-                    if world and active_run not in live:
-                        identity = json.loads(world)
-                        live[active_run] = (name, identity['fixture'], identity['seed'])
+                    if fixture and active_run not in live:
+                        live[active_run] = (name, fixture, seed)
             # Count both sides of a rolling dispatcher handoff. Round up to fit whole seats.
             live_rungs = Counter(name for name, _, _ in live.values())
             max_same_rung = (len(live) + 3) // 3
@@ -537,6 +541,9 @@ class Backlog:
                 public[name] = {**score, 'label': definition['label']}
                 if rotating:
                     public[name]['start_count'] = len(pools[name])
+                    public[name]['starts'] = [
+                        practice_start_summary(case, start_outcomes[name, case[0]]) for case in pools[name]
+                    ]
                 if edge := definition.get('transition'):
                     public[name].update(transition=edge, milestone_pass=definition.get('milestone_pass', False))
             write_json(self.bench / 'ladders' / f'progress-{host}.json',
