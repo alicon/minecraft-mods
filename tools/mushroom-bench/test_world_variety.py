@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from world_variety import fresh_seed, gate_roster, record_world, seed_profiles
+from world_variety import WATER_GROUPS, fresh_seed, gate_roster, record_world, seed_profiles
 
 
 class WorldVarietyTests(unittest.TestCase):
@@ -18,6 +18,21 @@ class WorldVarietyTests(unittest.TestCase):
             second, _ = gate_roster(root, definitions, names, 'linux', 'base', 'candidate-b')
             self.assertNotEqual(first, second)
             self.assertEqual(len({seed_profiles()[start[1]]['group'] for start in first[names[0]]}), 10)
+
+    def test_water_focus_covers_each_geography_in_the_first_look(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            name = 'S1-stone'
+            definitions = {name: {'id': name, 'start': {'kind': 'fresh', 'origin': 'natural'}}}
+            manifest = root / 'water.json'
+            roster, identity = gate_roster(root, definitions, [name], 'linux', 'base', 'candidate',
+                                           manifest=manifest, focus='water-traversal')
+            groups = [seed_profiles()[start[1]]['group'] for start in roster[name]]
+            self.assertEqual(groups[:8], list(WATER_GROUPS) * 2)
+            self.assertEqual(len({start[1] for start in roster[name]}), 10)
+            self.assertEqual(identity['focus'], 'water-traversal')
+            with self.assertRaisesRegex(ValueError, 'cannot change focus'):
+                gate_roster(root, definitions, [name], 'linux', 'base', 'candidate', manifest=manifest)
 
     def test_exploration_draws_from_undersampled_and_unseen_biomes(self):
         worlds = list(seed_profiles().values())
