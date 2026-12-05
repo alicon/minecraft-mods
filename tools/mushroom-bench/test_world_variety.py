@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -33,6 +34,27 @@ class WorldVarietyTests(unittest.TestCase):
             self.assertEqual(identity['focus'], 'water-traversal')
             with self.assertRaisesRegex(ValueError, 'cannot change focus'):
                 gate_roster(root, definitions, [name], 'linux', 'base', 'candidate', manifest=manifest)
+
+    def test_archive_metadata_is_read_only_during_gate_roster_pinning(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            name = 'S2-iron'
+            archive = root / name
+            archive.mkdir()
+            ids = [f'seed-{seed}' for seed in range(1, 11)]
+            (archive / 'fixtures.json').write_text(json.dumps(ids))
+            data = {}
+            for seed, identity in enumerate(ids, 1):
+                path = archive / identity / 'fixture.json'
+                path.parent.mkdir()
+                data[path] = json.dumps({'seed': seed, 'origin': 'natural', 'sha256_of_tar': 'test'})
+                path.write_text(data[path])
+            definition = {'id': name, 'start': {'kind': 'archive', 'origin': 'natural',
+                                                 'fixture': f'{name}/fixtures.json'}}
+            manifest = root / 'comparison.json'
+            gate_roster(root, {name: definition}, [name], 'linux', 'base', 'candidate', manifest=manifest)
+            self.assertTrue(manifest.is_file())
+            self.assertEqual({path: path.read_text() for path in data}, data)
 
     def test_exploration_draws_from_undersampled_and_unseen_biomes(self):
         worlds = list(seed_profiles().values())

@@ -54,10 +54,10 @@ def gate_roster(fixtures, definitions, selected, host, base, candidate, *, manif
             originals = cases(fixtures, definition, K)
             archive_pool = {seed: (identity, seed, path) for identity, seed, path in originals}
             directory = (fixtures / start['fixture']).parent
-            for manifest in directory.glob('seed-*/fixture.json'):
+            for fixture_manifest in directory.glob('seed-*/fixture.json'):
                 with suppress(OSError, TypeError, ValueError, KeyError):
-                    row = read_json(manifest)
-                    seed, path = row['seed'], manifest.parent
+                    row = read_json(fixture_manifest)
+                    seed, path = row['seed'], fixture_manifest.parent
                     if path.name == f'seed-{seed}' and row['origin'] == start['origin']:
                         archive_pool[seed] = (path.name, seed, path)
             choices = sorted(archive_pool.values())
