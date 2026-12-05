@@ -584,7 +584,7 @@ class GateTests(unittest.TestCase):
                     (report / 'playtest.log').write_text('[time] Result | Run stopped. fetch failed\n')
                 trial.update(fixture_sha256=None, report=str(report), returncode=int(terminal))
             data.update(revision=revision, run_id='cached', finished_at='finished',
-                        suite_sha256=sha256(DEFINITIONS), bridge_sha256=sha256(bridge))
+                        suite_sha256=sha256(DEFINITIONS), bridge_sha256=sha256(bridge), chat_debug=True)
             write_json(root / 'bench/results' / f'{revision}.json', data)
             definitions = {'S4-blaze': {'start': {'origin': 'assisted'},
                                        'pass': {'status': 'finished', 'log_markers': []}}}
@@ -621,6 +621,7 @@ class GateTests(unittest.TestCase):
             write_json(root / 'bench/results' / f'{revision}.json',
                        {'revision': revision, 'run_id': 'cached', 'finished_at': 'done', 'tick_rate': 20,
                         'hosts': ['windows'], 'suite_sha256': sha256(DEFINITIONS), 'bridge_sha256': sha256(bridge),
+                        'chat_debug': True,
                         'segments': {name: summarize([trial])}})
             write_json(ready_path, ready)
             result, receipts = cached_gate_results(root, revision, args, definitions, [name])

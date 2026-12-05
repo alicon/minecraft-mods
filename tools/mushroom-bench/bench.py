@@ -338,7 +338,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
         raise ValueError('--revision must identify an immutable commit by SHA')
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
-    native_revision = display_runtime(REPO, revision) if requested_hud is True else revision
+    native_revision = display_runtime(REPO, revision, hud=requested_hud is True, chat=chat_debug)
     supports_hud = hud_supported(native_revision)
     hud_debug = supports_hud and requested_hud is not False
     names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
@@ -418,11 +418,10 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     archive, digest = snapshot(native_revision, bench / 'snapshots')
     if adapter:
         adapted_revision = adapter['runtime_revisions']['base']
-        if hud_debug:
-            adapted_revision = display_runtime(REPO, adapted_revision)
-            adapter['runtime_revisions']['base'] = adapted_revision
+        adapted_revision = display_runtime(REPO, adapted_revision, hud=hud_debug, chat=chat_debug)
+        adapter['runtime_revisions']['base'] = adapted_revision
         _, adapted_digest = snapshot(adapted_revision, bench / 'snapshots')
-    if args.host == 'linux' and (native_revision != revision or adapter and hud_debug):
+    if args.host == 'linux' and (native_revision != revision or adapter and (hud_debug or chat_debug)):
         prepare_linux_revisions(qa_home, revision, [native_revision, *([adapted_revision] if adapter else [])])
     bridge_digest = getattr(args, 'bridge_sha256', None)
     if baritone_jar and args.baseline:
@@ -985,7 +984,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     sides = {base: 'base', candidate: 'candidate'}
 
     def runtime_groups(revision, names):
-        return display_runtime_groups(REPO, revision, names, adapter, sides[revision], hud=gate_hud)
+        return display_runtime_groups(REPO, revision, names, adapter, sides[revision], hud=gate_hud,
+                                      chat=getattr(args, 'chat_debug', True))
 
     if selected and gate_hud:
         metadata['hud_profile'] = {'blobs': checkout_blobs(REPO),

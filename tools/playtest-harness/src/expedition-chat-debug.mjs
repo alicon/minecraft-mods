@@ -120,11 +120,18 @@ async function connect(configPath, gameLog) {
   const url = `http://127.0.0.1:${config.port}/mcp`;
   const startup = await open(gameLog, 'r');
   try {
-    const buffer = Buffer.alloc(65_536);
-    const { bytesRead } = await startup.read(buffer, 0, buffer.length, 0);
-    const log = buffer.toString('utf8', 0, bytesRead);
-    assert.ok(log.includes(`MCP server listening on ${url} (`)
-      && log.includes('Starting integrated minecraft server'), 'Expected the expedition single-player world on this bridge');
+    const bound = 128 * 1024;
+    const { size } = await startup.stat();
+    const readAt = async position => {
+      const buffer = Buffer.alloc(Math.min(size - position, bound));
+      const { bytesRead } = await startup.read(buffer, 0, buffer.length, position);
+      return buffer.toString('utf8', 0, bytesRead);
+    };
+    const first = await readAt(0);
+    const world = 'Starting integrated minecraft server';
+    assert.ok(first.includes(`MCP server listening on ${url} (`)
+      && (first.includes(world) || size > bound && (await readAt(Math.max(0, size - bound))).includes(world)),
+    'Expected the expedition single-player world on this bridge');
   } finally {
     await startup.close();
   }

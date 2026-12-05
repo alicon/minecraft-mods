@@ -1,5 +1,12 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const { execFile } = require('node:child_process');
+const { once } = require('node:events');
+const { mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
+const { createServer } = require('node:http');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { promisify } = require('node:util');
 
 test('campaign chat keeps each source distinct and skips stale entries', async () => {
   const { latestDebugMessages } = await import('./expedition-chat-debug.mjs');
@@ -58,4 +65,38 @@ test('the optional narrator sends one compact cue and rejects non-quips', async 
   });
   assert.equal(quip, 'I have a very hot foot.');
   assert.equal(await generateQuip('lava', 'configured-model', 'test-only', async () => ({ ok: false })), null);
+});
+
+test('a noisy staged startup delivers the same line to chat and the narration stream', async t => {
+  const report = await mkdtemp(join(tmpdir(), 'expedition-survival.'));
+  t.after(() => rm(report, { recursive: true, force: true }));
+  let spoken;
+  const server = createServer(async (request, response) => {
+    let bytes = '';
+    for await (const chunk of request) bytes += chunk;
+    const body = JSON.parse(bytes);
+    if (body.method === 'tools/call') {
+      spoken = body.params.arguments.message;
+      await writeFile(join(report, 'status'), 'finished');
+    }
+    response.setHeader('Content-Type', 'application/json');
+    response.end(JSON.stringify({ result: { structuredContent: { sent: true, command: false } } }));
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const port = server.address().port;
+  const config = join(report, 'bridge.json');
+  await Promise.all([
+    writeFile(config, JSON.stringify({ bindAddress: '127.0.0.1', allowCommands: false, authToken: 'test', port })),
+    writeFile(join(report, 'campaign-launch'), 'mode=staged\nstage=feeding\nchat_debug=1\n'),
+    writeFile(join(report, 'controller-owner'), 'test-launcher'),
+    writeFile(join(report, 'status'), 'ready'),
+    writeFile(join(report, 'game.log'), `MCP server listening on http://127.0.0.1:${port}/mcp (test)\n${'worldgen\n'.repeat(17500)}Starting integrated minecraft server\n`),
+  ]);
+  await promisify(execFile)(process.execPath, [join(__dirname, 'expedition-chat-debug.mjs'), report, config], { timeout: 15_000 });
+  const record = JSON.parse(await readFile(join(report, 'narration.jsonl'), 'utf8'));
+  assert.match(spoken, /^\[Avatar\] I/);
+  assert.equal(record.line, spoken);
+  assert.equal(record.delivered, true);
 });
