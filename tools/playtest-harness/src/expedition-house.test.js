@@ -62,7 +62,7 @@ test('the builder closes a working door, preserves both bed halves and attests t
   t.after(() => rm(report, { recursive: true, force: true }));
   const blocks = ground();
   const plan = surveyHouseSites(scan(blocks), bed).at(-1);
-  const inventory = new Map([[plank, 60], [door, 1], [glass, 1], [torch, 4]]);
+  const inventory = new Map([[plank, 60], [door, 0], [glass, 1], [torch, 4]]);
   const items = [...inventory.keys()];
   const groundY = plan.door[1];
   let feet = plan.entrance;
@@ -70,6 +70,8 @@ test('the builder closes a working door, preserves both bed halves and attests t
   let lookedAt;
   let doorOpen = false;
   let uses = 0;
+  const camp = { bed, table: [-7, 65, -7] };
+  let tableOpen = false;
   const action = async (name, args) => {
     if (name === 'observe') return { inWorld: true, dimension: 'minecraft:overworld', onGround: true, health: 20,
       food: 18, timeOfDay: 3000, threats: [], crosshair: { pos: lookedAt },
@@ -98,7 +100,15 @@ test('the builder closes a working door, preserves both bed halves and attests t
       lookedAt = args.at ?? plan.door;
       return {};
     }
+    if (name === 'stop') {
+      tableOpen = false;
+      return {};
+    }
     if (name === 'interact_block') {
+      if (String(args.pos) === String(camp.table)) {
+        tableOpen = true;
+        return { success: true };
+      }
       assert.deepEqual(args.pos, plan.door);
       uses++;
       doorOpen = !doorOpen;
@@ -114,8 +124,14 @@ test('the builder closes a working door, preserves both bed halves and attests t
     if (name === 'move') return { completed: false };
     assert.fail(`Unexpected action ${name}`);
   };
-  const camp = { bed, table: [-7, 65, -7] };
-  const candidate = await buildStarterHouse(action, () => assert.fail('No craft is needed'), camp, report, {
+  const craft = async (item, amount) => {
+    assert.ok(tableOpen);
+    assert.equal(item, door);
+    assert.equal(amount, 1);
+    inventory.set(plank, inventory.get(plank) - 6);
+    inventory.set(door, 3);
+  };
+  const candidate = await buildStarterHouse(action, craft, camp, report, {
     design: async () => ({ siteId: plan.id, name: 'The morning porch', wall: plank, roof: plank, provider: 'test' }),
   });
   assert.equal(candidate?.home, 'The morning porch');

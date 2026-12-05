@@ -169,7 +169,11 @@ export async function buildStarterHouse(action, craft, camp, report, { design, n
   if (!carriedDoor && !woodenDoor.test(current?.get(key(door)) ?? '')) {
     const recipe = [...stock].filter(([item, n]) => plank.test(item) && n >= 6)
       .map(([item]) => item.replace(/_planks$/, '_door')).find(item => woodenDoor.test(item));
-    if (!recipe || !camp.table || !await step(entrance)) return;
+    if (!recipe || !camp.table) return;
+    const pose = await action('observe');
+    if (!safe(pose)) return;
+    const tableReach = Math.hypot(...coords(pose).map((axis, index) => axis - camp.table[index] - (index === 1 ? 0 : 0.5)));
+    if (tableReach > 3.6 && !(await action('go_to', { pos: camp.table, stopDistance: 1.5, maxTicks: 45 }))?.arrived) return;
     if (!(await action('interact_block', { pos: camp.table }))?.success) return;
     try {
       await craft(recipe, 1);
