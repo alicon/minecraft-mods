@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 
-from fixtures import K, cases, read_json
+from fixtures import K, cases, read_json, sha256 as file_sha256, verify_prepared_manifest
 
 
 @dataclass(frozen=True)
@@ -84,12 +84,20 @@ def configured_holdout(qa_home, host, definitions, *, ladder=None):
         observed = cases(fixtures, {**definition, 'start': {**start, 'fixture': f'{name}/fixtures.json'}}, K)
         if [seed for _, seed, _ in observed] != seeds:
             raise ValueError(f'Held-out archive seeds differ from the frozen roster for {name}')
-        for row, (_, _, fixture) in zip(rows, observed):
+        for row, (_, seed, fixture) in zip(rows, observed):
             digest = row.get('sha256_of_tar')
             if (not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest)
                     or digest in visible_archives or fixture.is_symlink()
                     or (fixture / 'fixture.json').is_symlink()
                     or read_json(fixture / 'fixture.json')['sha256_of_tar'] != digest):
                 raise ValueError(f'Held-out archive identity differs or reuses a visible save for {name}')
+            if ladder is not None and ladder.version >= 3:
+                restore = fixture / 'restore.json'
+                restore_digest = row.get('restore_sha256')
+                if (not isinstance(restore_digest, str) or not re.fullmatch(r'[0-9a-f]{64}', restore_digest)
+                        or restore_digest != read_json(fixture / 'fixture.json')['restore_sha256']
+                        or file_sha256(restore) != restore_digest):
+                    raise ValueError(f'The sealed restore identity differs for {name}')
+                verify_prepared_manifest(restore, definition, seed)
         roster[name] = observed
     return HeldOut(root=root, version=version, sha256=sha256(body).hexdigest(), roster=roster)

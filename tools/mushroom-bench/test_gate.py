@@ -1,9 +1,10 @@
 from argparse import Namespace
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stdout
 import io
 from pathlib import Path
 import sqlite3
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -47,6 +48,56 @@ def cohort(before, after, *, offset=0, category='route'):
 
 
 class GateTests(unittest.TestCase):
+    def test_prepared_gate_keeps_every_rung_in_both_sealed_comparison_arms(self):
+        names = ('mine-iron', 'light-portal')
+        definitions = dict.fromkeys(names, {'start': {'origin': 'assisted'}})
+        public, private = cohort(1, 9), cohort(1, 9, offset=200)
+        for arm in (*public, *private):
+            scored = arm['segments'].pop('S4-blaze')
+            arm['segments'] = dict.fromkeys(names, scored)
+        base, candidate = (arm['revision'] for arm in public)
+        args = Namespace(claims=['mine-iron'], host='mac', tick_rate=20, issue=None, override=None,
+                         change_kind='fix', slot_wait=5, sequential=True, hud_debug=True)
+        logged = []
+
+        def measure(options, _home, _definitions, *, held_out=None, ladder=None):
+            self.assertIsNotNone(ladder)
+            self.assertEqual(options.k, 10)
+            logged.append((options.revision, options.segments, bool(held_out)))
+            result = next(arm for arm in (private if held_out else public) if arm['revision'] == options.revision)
+            return {**result, 'run_id': f'attempt-{len(logged)}'}
+
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            home = Path(tmp)
+            visible_manifest = home / 'bench/ladders/mac/v3/roster.json'
+            sealed = home / 'bench/held-out/mac/prepared-v3/roster.json'
+            for manifest in (visible_manifest, sealed):
+                write_json(manifest, {'version': 3})
+            ladder = SimpleNamespace(root=visible_manifest.parent, digest=sha256(visible_manifest),
+                                     identity={'version': 3, 'sha256': sha256(visible_manifest)})
+            holdout = HeldOut(sealed.parent, 3, sha256(sealed), {})
+            path = home / 'bench/gates' / f'{candidate}.json'
+            with ExitStack() as mocks:
+                for target, value in (
+                    ('bench.production_pin', base),
+                    ('bench.git', 'tools/playtest-harness/controller.mjs'),
+                    ('bench.checkout_blobs', {}),
+                    ('bench.configured_holdout', holdout),
+                    ('bench.cached_gate_results', ({'segments': {}}, [])),
+                ):
+                    mocks.enter_context(patch(target, return_value=value))
+                mocks.enter_context(patch('bench.display_runtime_groups',
+                                          side_effect=lambda _, rev, scope, *args, **kwargs: {rev: scope}))
+                mocks.enter_context(patch('bench.run', side_effect=measure))
+                self.assertEqual(evaluate_gate(args, home, definitions, candidate, base, path, ladder=ladder), 0)
+            result = read_json(path)['hosts']['mac']
+            self.assertEqual(result['prepared_ladder'], ladder.identity)
+            self.assertEqual(result['measured_scope'], list(names))
+            self.assertEqual(result['held_out']['verdict'], 'PASS')
+            self.assertNotIn('first_look', result)
+            self.assertEqual(logged, [(head, None, sealed) for sealed in (False, True)
+                                      for head in (base, candidate)])
+
     def test_observer_evidence_cannot_grant_promotion(self):
         base, candidate = attempt(0), attempt(10)
         candidate['observer_handoff'] = True

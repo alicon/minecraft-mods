@@ -10,7 +10,7 @@ import sys
 
 from fixtures import cases, read_json, sha256, unpack
 from kb import KNOWLEDGE_DATABASE, writer
-from worker import admit_workers, launch_trial, snapshot
+from worker import admit_workers, clean_source_build, launch_trial, snapshot
 from pool_supervisor import benchmark_host_receipts, require_benchmark_pass
 
 
@@ -43,34 +43,54 @@ def mac_canary(home, root, revision, gate, definition, profile_path=None):
     return Path(result['report'])
 
 
-def linux_canary(home, revision, gate):
+def gate_canary(home, lane, revision, gate):
+    prepared = gate.get('prepared_ladder')
+    results = (home / 'bench/ladders' / lane / f"v{prepared['version']}" / 'results' if prepared
+               else home / 'bench/results')
+    profile = (gate.get('baritone_sha256') or {}).get('candidate')
+    origin = 'assisted' if prepared else 'natural'
     for attempt in gate['attempts'].get(revision, []):
-        for path in (home / 'bench/results').glob(f'*/{attempt}.json'):
+        for path in results.glob(f'*/{attempt}.json'):
             receipt = read_json(path)
-            if (receipt.get('revision') != revision or receipt.get('hosts') != ['linux']
-                    or receipt.get('bridge_sha256') != gate['bridge_sha256']):
+            if (receipt.get('revision') != revision or receipt.get('hosts') != [lane]
+                    or receipt.get('bridge_sha256') != gate['bridge_sha256']
+                    or prepared and receipt.get('ladder_roster') != prepared):
                 continue
             for segment in receipt.get('segments', {}).values():
                 for case in segment.get('runs', []):
-                    if (case.get('origin') != 'natural' or case.get('outcome') != 'pass'
+                    if (case.get('origin') != origin or case.get('outcome') != 'pass'
                             or case.get('returncode') != 0):
                         continue
                     report = Path(case['report'])
-                    if (report / 'source-build.txt').read_text().strip() == f'Revision {revision}':
+                    if clean_source_build(report, revision, profile):
                         return report
-    raise RuntimeError('The Linux pass needs an exact natural Survival canary from the same bridge')
+    raise RuntimeError(f'The {lane} pass needs an exact {origin} public canary from the same bridge')
+
+
+def linux_canary(home, revision, gate):
+    return gate_canary(home, 'linux', revision, gate)
 
 
 
-def private_roster(home, lane):
-    return home / 'bench' / 'held-out' / lane / 'roster.json'
+def prepared_version(home, lane):
+    public = home / 'bench/ladders' / lane
+    return max((int(path.parent.name[1:]) for path in public.glob('v*/roster.json')
+                if path.parent.name[1:].isdigit() and int(path.parent.name[1:]) >= 2), default=None)
+
+
+def private_roster(home, lane, version=None):
+    location = home / 'bench' / 'held-out' / lane
+    version = version if version is not None else prepared_version(home, lane)
+    return (location / f'prepared-v{version}' if version is not None else location) / 'roster.json'
 
 
 def needs_private_recheck(home, row):
-    roster = private_roster(home, row['lane'])
+    version = prepared_version(home, row['lane'])
+    roster = private_roster(home, row['lane'], version)
     path = home / 'bench' / 'gates' / f'{row["candidate"]}.json'
     gate = benchmark_host_receipts(path, row['candidate']).get(row['lane'], {})
-    return (gate.get('held_out', {}).get('verdict') != 'PASS'
+    prepared = gate.get('prepared_ladder') or {}
+    return (not roster.is_file() or prepared.get('version') != version or gate.get('held_out', {}).get('verdict') != 'PASS'
             or gate.get('held_out_roster', {}).get('sha256') != sha256(roster))
 
 
@@ -123,7 +143,13 @@ def deploy(home, repo, directory, row, definitions):
                                     '--issue', f'#{row["issue"]}')
         if read_json(existing)['status'] in ('queued', 'staging', 'staging-failed'):
             coordinate('stage', release_id)
-        if lane == 'mac':
+        if gate.get('prepared_ladder'):
+            report = gate_canary(home, lane, revision, gate)
+            digest = (gate.get('baritone_sha256') or {}).get('candidate')
+            profile = (Path(row['profile_path']) if row.get('profile_path') else
+                       home / 'mac-runtime' / f'baritone-{digest}.jar')
+            profile_args = ['--baritone-jar', str(profile)] if lane == 'mac' and digest else []
+        elif lane == 'mac':
             attempt = next((index for index in range(1, 3)
                             if not (directory / f'native-canary-{index}').exists()), None)
             if attempt is None:
@@ -158,6 +184,9 @@ def rebaseline(home, repo, row):
     from bench import installed_walk_profile, production_pin
 
     lane, revision = row['lane'], row['candidate']
+    if prepared_version(home, lane) is not None:
+        # The measured public prepared runs are already the new scoreboard baseline.
+        return
     start = 'linux-' if lane == 'linux' else ''
     path = home / 'bench/results' / f'baseline-{start}{revision}.json'
     if path.is_file() or production_pin(home, lane) != revision:

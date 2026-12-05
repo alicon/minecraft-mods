@@ -6,9 +6,10 @@ from hashlib import sha256 as hash_bytes
 import json
 from pathlib import Path
 import re
+from runpy import run_path
 from typing import Optional
 
-from fixtures import K, cases, read_json, sha256
+from fixtures import K, cases, read_json, sha256, verify_prepared_manifest
 from results import OUTCOMES, classify, read_log, summarize
 
 
@@ -73,6 +74,48 @@ def definition_file(version):
     return SPEC if version == 1 else SPEC.with_name(f'ladders-v{version}.json')
 
 
+def expedition_transitions():
+    quests = SPEC.parents[1] / 'mushroom-multiverse' / 'quests.py'
+    phases = [name for name, _ in run_path(str(quests))['MILESTONES']]
+    return set(zip(phases, phases[1:]))
+
+
+def require_prepared_route(ladder, core):
+    _, required = rung_specs(core, ladder.version)
+    if ladder.definitions.keys() != required.keys():
+        raise ValueError('The promotion roster must contain every registered rung')
+    covered = set()
+    route = expedition_transitions()
+    for name, definition in ladder.definitions.items():
+        if (definition['start']['origin'] != 'assisted' or definition['start']['kind'] != 'archive'
+                or any(fixture is None for _, _, fixture in ladder.starts[name])):
+            raise ValueError(f'The promotion roster needs a prepared save for every start of {name}')
+        edge = definition.get('transition')
+        if (not isinstance(edge, (list, tuple)) or len(edge) != 2
+                or not all(isinstance(phase, str) for phase in edge) or tuple(edge) not in route):
+            raise ValueError(f'{name} must identify the route transition it measures')
+        covered.add(tuple(edge))
+    missing = route - covered
+    if missing:
+        raise ValueError('The promotion roster is missing route transitions: '
+                         + ', '.join(f'{start} → {finish}' for start, finish in sorted(missing)))
+
+
+def from_scratch_ready(home, ladder, core):
+    try:
+        require_prepared_route(ladder, core)
+    except ValueError:
+        return False
+    passed = set()
+    for host in ('mac', 'linux'):
+        path = home / 'bench/ladders' / f'progress-{host}.json'
+        if path.is_file():
+            progress = read_json(path)
+            if progress.get('version') == ladder.version:
+                passed.update(name for name, score in progress['rungs'].items() if score.get('passed_once') is True)
+    return ladder.definitions.keys() <= passed
+
+
 def rung_specs(definitions, version=1):
     spec = read_json(definition_file(version))
     rungs = {rung['id']: rung for rung in spec['rungs']}
@@ -111,9 +154,10 @@ def load_roster(qa_home, host, version, core):
         if (len(seeds) != K or any(type(seed) is not int or not -(2**63) <= seed < 2**63 for seed in seeds)
                 or len(set(seeds)) != K):
             raise ValueError(f'{name} requires {K} distinct frozen Java seeds')
-        profile = [(row['seed'], row.get('sha256_of_tar'), row.get('restore_sha256')) for row in rows]
-        if profile != paired.setdefault(spec['parent'], profile):
-            raise ValueError(f'{name} must use the same ordered starting worlds as the other rungs of its parent')
+        if version < 3:
+            profile = [(row['seed'], row.get('sha256_of_tar'), row.get('restore_sha256')) for row in rows]
+            if profile != paired.setdefault(spec['parent'], profile):
+                raise ValueError(f'{name} must use the same ordered starting worlds as the other rungs of its parent')
         start = {**spec['start']}
         if start['kind'] == 'staged':
             if any(row.keys() != {'seed'} for row in rows):
@@ -133,6 +177,8 @@ def load_roster(qa_home, host, version, core):
                                                       for key in hashes)
                         or sha256(fixture / 'restore.json') != row['restore_sha256']):
                     raise ValueError(f'The saved start does not match the frozen ladder roster for {name}')
+                if version >= 3:
+                    verify_prepared_manifest(fixture / 'restore.json', definition, actual_seed)
         definitions[name] = definition
         starts[name] = cases_for_rung
     return LadderRoster(root, host, version, hash_bytes(body).hexdigest(), core_digest,
@@ -198,10 +244,11 @@ def baseline_scores(ladder, revision, at, *, bridge=None, live_view=False):
 def available_roster(qa_home, host, core):
     if host not in HOSTS:
         return None
-    for version in (2, 1):
-        manifest = qa_home / 'bench/ladders' / host / f'v{version}' / 'roster.json'
-        if manifest.is_file():
-            return load_roster(qa_home, host, version, core)
+    root = qa_home / 'bench/ladders' / host
+    versions = [int(manifest.parent.name[1:]) for manifest in root.glob('v*/roster.json')
+                if re.fullmatch(r'v[1-9][0-9]*', manifest.parent.name)]
+    if versions:
+        return load_roster(qa_home, host, max(versions), core)
     return None
 
 

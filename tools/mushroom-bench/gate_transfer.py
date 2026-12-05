@@ -17,6 +17,25 @@ from bet_queue import inventory
 from thermostat import reconcile_gates
 
 
+def close_prepared_dojo_transfer(home, row, receipt, directory, digest, github):
+    if (row['receipt_issue'] != 301 or row.get('state') != 'promoted'
+            or not receipt.get('prepared_ladder') or not receipt.get('dojo_transfer')
+            or receipt.get('verdict') != 'PASS' or receipt.get('held_out', {}).get('verdict') != 'PASS'):
+        return
+    pin = read_json(home / 'releases' / f"production-{row['lane']}-java.json")
+    if (pin.get('revision') != row['candidate'] or pin.get('benchmark_gate') != receipt
+            or pin.get('owner_cutover')):
+        return
+    completion = directory / 'promotion'
+    post_memo(github, completion, digest, (
+        f"The dojo-found change {row['candidate']} passed the public and sealed prepared gate "
+        f"and was automatically promoted on {row['lane']}. "
+        f"Criterion 3 is met. Receipt SHA-256 {digest}."
+    ), marker_namespace='mushroom-dojo-transfer-promotion', issue=301)
+    if github.request('GET', '/issues/301')['state'] == 'open':
+        github.request('PATCH', '/issues/301', {'state': 'closed', 'state_reason': 'completed'})
+
+
 def publish_transfer(home, row):
     if not row.get('receipt_issue') or not row.get('gate_receipt'):
         return None
@@ -25,7 +44,11 @@ def publish_transfer(home, row):
     if (receipt.get('candidate'), receipt.get('base'), receipt.get('host')) != (
             row['candidate'], row['base'], row['lane']):
         return None
-    if (receipt.get('baritone_sha256') or {}).get('candidate') != row.get('profile_sha256'):
+    walking = receipt.get('baritone_sha256') or {}
+    expected = row.get('profile_sha256')
+    if receipt.get('prepared_ladder') and expected is None:
+        expected = walking.get('base')
+    if walking.get('candidate') != expected:
         return None
     if not receipt.get('measured_scope') or receipt.get('verdict') not in ('PASS', 'REJECT'):
         return None
@@ -43,8 +66,11 @@ def publish_transfer(home, row):
             f'Receipt SHA-256 `{digest}`.\n\n{gate_table(receipt)}')
     directory = home / 'knowledge' / 'candidate-jobs' / str(row['issue']) / 'transfer' / digest
     with filing_lock(directory / 'publication.lock'):
-        return post_memo(github_client(home), directory, digest, body,
-                         marker_namespace='mushroom-dojo-transfer', issue=row['receipt_issue'])
+        github = github_client(home)
+        publication = post_memo(github, directory, digest, body,
+                                marker_namespace='mushroom-dojo-transfer', issue=row['receipt_issue'])
+        close_prepared_dojo_transfer(home, row, receipt, directory, digest, github)
+        return publication
 
 
 def wait_for_exit(pid):

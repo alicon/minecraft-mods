@@ -120,6 +120,21 @@ def protect_fixture(path):
         entry.chmod(0o555 if entry.is_dir() else 0o444)
 
 
+def verify_prepared_manifest(path, segment, seed):
+    manifest = read_json(path)
+    campaign = manifest.get('campaign') or {}
+    if (path.is_symlink() or manifest.get('origin') != 'assisted' or str(manifest.get('seed')) != str(seed)
+            or manifest.get('continuation') or campaign.get('stage') != segment['stage']):
+        raise ValueError(f'{segment["id"]} requires a closed assisted save for its exact stage and seed')
+    if segment.get('benchmark_start') is not None and manifest.get('benchmark_start') != segment['benchmark_start']:
+        raise ValueError(f'{segment["id"]} requires its own prepared starting state')
+    if not segment.get('before_bed'):
+        slots = (manifest.get('inventory') or {}).get('slots') or []
+        if not any(isinstance(slot, dict) and str(slot.get('id', '')).endswith('_bed') for slot in slots):
+            raise ValueError(f'{segment["id"]} requires a bed in its prepared inventory')
+    return manifest
+
+
 def freeze_segment(root, segment, sources, provenance=None):
     start = segment['start']
     if start['kind'] != 'archive' or len(sources) != K:
@@ -157,6 +172,11 @@ def freeze_segment(root, segment, sources, provenance=None):
                 if ((world / 'session.lock').exists() or not reopen.is_file()
                         or read_json(reopen).get('campaign') != data['campaign']):
                     raise ValueError(f'Expected matching native reopen evidence from a closed assisted save at {source}')
+            elif segment.get('transition'):
+                verify_prepared_manifest(source, segment, int(data['seed']))
+                reopen = source.parent / 'restored-checkpoint.json'
+                valid = not (world / 'session.lock').exists() and reopen.is_file()
+                valid = valid and read_json(reopen).get('campaign') == data['campaign']
             else:
                 valid = data['campaign']['stage'] == segment['stage']
             if not valid:

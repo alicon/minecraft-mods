@@ -117,7 +117,17 @@ def require_benchmark_pass(qa_home, revision, *, host, base=None):
     if base is not None and receipt["base"] != base:
         raise RuntimeError(f"Benchmark PASS for {revision} compared a different production pin: {path}")
     roster = qa_home / "bench" / "held-out" / host / "roster.json"
-    if base is not None and (roster.parent.exists() or roster.parent.is_symlink()):
+    prepared = receipt.get("prepared_ladder")
+    if prepared:
+        version = prepared.get("version")
+        if type(version) is not int or version < 1:
+            raise RuntimeError("The prepared gate has an invalid roster version.")
+        public = qa_home / "bench" / "ladders" / host / f"v{version}" / "roster.json"
+        if (not public.is_file() or hashlib.sha256(public.read_bytes()).hexdigest() != prepared.get("sha256")
+                or not receipt.get("full_suite") or set(receipt.get("scope") or ()) != set(receipt.get("measured_scope") or ())):
+            raise RuntimeError("The prepared gate needs the complete current public comparison.")
+        roster = roster.parent / f"prepared-v{version}" / "roster.json"
+    if prepared or (base is not None and (roster.parent.exists() or roster.parent.is_symlink())):
         paths = receipt.get("changed_paths", [])
         exempt = receipt.get("scope") == [] and (
             (receipt.get("reason") == "no measurable effect"
@@ -127,7 +137,8 @@ def require_benchmark_pass(qa_home, revision, *, host, base=None):
             cohort = receipt.get("held_out", {})
             identity = receipt.get("held_out_roster", {})
             scope = receipt.get("scope") or []
-            if (roster.parent.is_symlink() or not roster.is_file() or roster.is_symlink()
+            if (roster.parent.is_symlink() or roster.parent.parent.is_symlink()
+                    or not roster.is_file() or roster.is_symlink()
                     or roster.parent.stat().st_mode & 0o077 or roster.stat().st_mode & 0o077
                     or not scope or cohort.get("verdict") != "PASS"
                     or set(cohort.get("segments", ())) != set(scope) or receipt.get("overfit_suspect") != []

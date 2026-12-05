@@ -64,10 +64,28 @@ def start_workers(home, repo):
             pins[lane] = production_pin(home, lane)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print(f'Cannot dispatch the {lane} bet lane: {error}', file=sys.stderr)
-    from bet_selection import private_roster
+    from bet_selection import prepared_version, private_roster
+    from heldout import configured_holdout
+    from ladders import load_roster, require_prepared_route
     from gate_transfer import publish_transfer
 
-    held_out_ready = {lane for lane in pins if private_roster(home, lane).is_file()}
+    core = {item['id']: item for item in read_json(DEFINITIONS)}
+    held_out_ready = set()
+    for lane in list(pins):
+        version = prepared_version(home, lane)
+        if version is None:
+            if private_roster(home, lane).is_file():
+                held_out_ready.add(lane)
+            continue
+        try:
+            ladder = load_roster(home, lane, version, core)
+            require_prepared_route(ladder, core)
+            if configured_holdout(home, lane, ladder.definitions, ladder=ladder) is None:
+                raise ValueError('The sealed prepared roster is still missing')
+            held_out_ready.add(lane)
+        except (OSError, ValueError) as error:
+            print(f'Prepared promotion gate for {lane} is waiting. {error}', file=sys.stderr)
+            del pins[lane]
     with writer(home / KNOWLEDGE_DATABASE) as db:
         rows = assign(db, pins, limits, held_out_ready=held_out_ready)
     started = []
@@ -87,7 +105,8 @@ def start_workers(home, repo):
         if row['state'] == 'promoted':
             prefix = 'linux-' if row['lane'] == 'linux' else ''
             baseline = home / 'bench/results' / f'baseline-{prefix}{row["candidate"]}.json'
-            runnable = not baseline.exists() and pins.get(row['lane']) == row['candidate']
+            runnable = (prepared_version(home, row['lane']) is None and not baseline.exists()
+                        and pins.get(row['lane']) == row['candidate'])
         if not runnable or row['lane'] not in pins:
             continue
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -213,7 +232,7 @@ def claims(row):
 def worker(home, repo, issue):
     from converge import settings
     from convergence_filing import github_client
-    from bet_selection import StalePass, deploy, needs_private_recheck, private_roster, rebaseline
+    from bet_selection import StalePass, deploy, needs_private_recheck, prepared_version, private_roster, rebaseline
 
     directory = home / 'knowledge/candidate-jobs' / str(issue)
     with filing_lock(directory / 'worker.lock'):
@@ -249,7 +268,7 @@ def worker(home, repo, issue):
                 with writer(home / KNOWLEDGE_DATABASE) as db:
                     db.execute("UPDATE candidate_bet SET state='gating', updated_at=? "
                                "WHERE issue=? AND state='passed'", (now(), issue))
-            if row['lane'] == 'linux':
+            if row['lane'] == 'linux' and prepared_version(home, row['lane']) is None:
                 prepare_linux(home, repo, row['base'], candidate)
             from dojo_jobs import matched_drills
 

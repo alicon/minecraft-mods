@@ -31,7 +31,7 @@ from gate import (BARITONE_OVERLAY, FIRST_LOOK, METRICS, compare_gate, decisive_
                   tick_rate_mismatches, trial_roster)
 from gate_runtime import prepare_linux_revisions
 from heldout import configured_holdout
-from ladders import available_roster, gate_scoreboard, load_roster
+from ladders import available_roster, from_scratch_ready, gate_scoreboard, load_roster, require_prepared_route
 from information_value import DATABASE, samples
 from java_information import hud_supported, java_build, record_gate_start, record_native_sample, world_identity
 from java_priority import JavaEvidence, affects, changed_lines, gate_omissions, gate_scope
@@ -303,14 +303,14 @@ def walking_profile(path, host):
 
 
 def installed_walk_profile(qa_home, host):
-    if host != 'mac':
+    if host not in ('mac', 'linux'):
         return {}
     config = qa_home / 'dads-beast/pool-config.json'
     if not config.is_file():
         return {}
     rollout = read_json(config).get('fleet_campaign_rollout') or {}
-    mac = rollout.get('mac') or {}
-    return mac.get('walking_profile') or {}
+    lane = rollout.get(host) or {}
+    return lane.get('walking_profile') or {}
 
 
 def native_bridge(qa_home, expected=None):
@@ -342,11 +342,13 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
     if resource_selection and resource_path is None:
         raise ValueError('--resource-case requires --resource-roster')
     resource = read_roster(resource_path, definitions, resource_selection) if resource_path else None
-    if ladder and (resource or held_out or replay_case or args.baseline or observer_thread or baritone_jar
+    if ladder and (resource or replay_case or args.baseline or observer_thread
                    or resume_standing or args.host != ladder.host or args.tick_rate != 20
                    or requested_hud is not True or not chat_debug or getattr(args, 'sample_hud_fps', False)
                    or getattr(args, 'watch', False) or args.reattach or getattr(args, 'reattach_mac', ())):
         raise ValueError('Ladders require their frozen host roster, HUD and chat, and 20 TPS')
+    if ladder and held_out and held_out.root.name != f'prepared-v{ladder.version}':
+        raise ValueError('A prepared ladder needs its own sealed held-out roster')
     private_resume = held_out and getattr(args, 'gate_priority', False) and all(
         path.resolve().is_relative_to((held_out.evidence / 'results').resolve()) for path in args.resume)
     if held_out and (resource or replay_case or args.baseline or args.host == 'mixed'
@@ -369,6 +371,12 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
         raise ValueError('Observer handoff requires a visible disposable trial')
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
         raise ValueError('--revision must identify an immutable commit by SHA')
+    if not ladder and any(definitions[name]['stage'] == 'expedition' and definitions[name]['start']['kind'] == 'fresh'
+                          for name in (args.segments or definitions)):
+        core = {entry['id']: entry for entry in read_json(DEFINITIONS)}
+        prepared = available_roster(qa_home, args.host, core)
+        if prepared and prepared.version >= 2 and not from_scratch_ready(qa_home, prepared, core):
+            raise ValueError('From-scratch expeditions resume after every prepared rung has a native pass')
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
     native_revision = display_runtime(REPO, revision, hud=requested_hud is True, chat=chat_debug)
     supports_hud = hud_supported(native_revision)
@@ -400,8 +408,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
             prefix, separator, _ = marker.partition(': ')
             witness = prefix + ':' if separator else marker
             try:
-                git('grep', '-F', '-l', '-e', witness, native_revision,
-                    '--', str(Path(CLIENT_GAME_TEST).parent))
+                git('grep', '-F', '-l', '-e', witness, native_revision, '--', CLIENT_GAME_TEST)
             except subprocess.CalledProcessError as error:
                 if error.returncode != 1:
                     raise
@@ -443,12 +450,12 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
     if replay and (args.baseline or len(selected) != 1):
         raise ValueError('A category replay needs exactly one start outside the frozen suite')
     evidence = qa_home / 'knowledge/replays' if replay else bench
-    if ladder:
-        evidence = ladder.root
-    elif held_out:
+    if held_out:
         evidence = held_out.evidence
         if evidence.is_symlink():
             raise ValueError('Held-out evidence must stay in its private lane')
+    elif ladder:
+        evidence = ladder.root
     elif resource:
         evidence = bench / 'resource-starts' / f'v{resource["version"]}' / resource['cohort']
         if private:
@@ -471,15 +478,15 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
             raise ValueError(f'{revision} is not the {pin_host} production pin {pin}')
         if args.host in ('mac', 'linux'):
             adapter = assisted_comparison(REPO, args.host, revision, revision, selected, definitions)
-    if ladder:
+    if held_out:
+        roster = {name: held_out.roster[name][:args.k] for name in selected}
+    elif ladder:
         roster = {name: ladder.starts[name][:args.k] for name in selected}
     elif resource:
         if resource['profiles'].keys() & configured_cases(fixtures, definitions):
             raise ValueError('A resource start reuses a frozen archive seed')
         resource_cases = [(f'seed-{seed}', seed, None) for seed in list(resource['profiles'])[:args.k]]
         roster = {name: resource_cases for name in selected}
-    elif held_out:
-        roster = {name: held_out.roster[name][:getattr(args, 'k', K)] for name in selected}
     elif getattr(args, 'world_roster', None):
         roster = {name: args.world_roster[name][:args.k] for name in selected}
     else:
@@ -497,7 +504,11 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
     bridge_digest = getattr(args, 'bridge_sha256', None)
     if ladder and args.host == 'linux':
         linux_settings = read_json(pool / 'pool-config.json')['linux_benchmark']
-        bridge_digest = LinuxBenchmark(linux_settings).worker('runtime', native_revision)['bridge_sha256']
+        manifest = LinuxBenchmark(linux_settings).worker('runtime', native_revision)
+        if bridge_digest and bridge_digest != manifest['bridge_sha256']:
+            raise ValueError('The prepared comparison must retain its native bridge')
+        bridge_digest = manifest['bridge_sha256']
+        baritone_sha256 = manifest.get('baritone_sha256')
     if baritone_jar and args.baseline:
         installed = installed_walk_profile(qa_home, args.host)
         if installed.get('baritone_sha256') != baritone_sha256:
@@ -531,7 +542,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
         'suite_sha256': None if replay else hashlib.sha256(DEFINITIONS.read_bytes()).hexdigest(),
         'git_status_short': status.splitlines(),
     }
-    if baritone_jar:
+    if baritone_sha256:
         output.update(baritone_sha256=baritone_sha256, walk_driver='baritone')
     if omitted_guards:
         output['omitted_regression_guards'] = sorted(omitted_guards)
@@ -552,7 +563,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
         output['scope'] = 'resource-start'
         output['resource_roster'] = {key: resource[key] for key in ('version', 'cohort', 'sha256', 'selection')}
     if ladder:
-        output.update(scope='ladder', ladder_roster=ladder.identity)
+        output['ladder_roster'] = ladder.identity
+        if not held_out:
+            output['scope'] = 'ladder'
     collected = import_trials(args.resume, output, roster, definitions, linux_settings=linux_settings,
                               baseline=args.baseline)
     if resource:
@@ -851,11 +864,12 @@ def production_pin(qa_home, host):
 
 
 def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_out=None, private_view=False, baritone_sha256=None,
-                        bridge_sha256=None, hud_debug=None, world_roster=None):
+                        bridge_sha256=None, hud_debug=None, world_roster=None, ladder=None):
     if hud_debug is None:
         hud_debug = hud_supported(revision)
-    root = (held_out.evidence if held_out else qa_home / 'bench') / 'results'
-    live_view = args.host != 'linux' and not private_view and not held_out
+    evidence = held_out.evidence if held_out else ladder.root if ladder else qa_home / 'bench'
+    root = evidence / 'results'
+    live_view = args.host != 'linux' and not private_view and not held_out and not ladder
     prefix = 'linux-' if args.host == 'linux' else ''
     paths = [root / f'{prefix}{revision}.json', *sorted((root / revision).glob('*.json'), reverse=True)]
     bridge = native_bridge(qa_home, bridge_sha256)
@@ -867,6 +881,10 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
                 'suite_sha256': sha256(DEFINITIONS), 'bridge_sha256': sha256(bridge)}
     if held_out:
         identity.update(scope='held-out', held_out_roster=held_out.identity)
+    elif ladder:
+        identity['scope'] = 'ladder'
+    if ladder:
+        identity['ladder_roster'] = ladder.identity
     rosters = {}
     linux_settings = (read_json(qa_home / 'dads-beast/pool-config.json')['linux_benchmark']
                       if args.host == 'linux' else None)
@@ -895,7 +913,8 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
             if linux_settings and any(not linux_evidence_matches(row, linux_settings) for row in runs):
                 continue
             if name not in rosters:
-                fixture_cases = (held_out.roster[name] if held_out else world_roster[name] if world_roster
+                fixture_cases = (held_out.roster[name] if held_out else ladder.starts[name] if ladder
+                                 else world_roster[name] if world_roster
                                  else cases(qa_home / 'bench/fixtures', definitions[name], K))
                 fingerprint = sorted((key, seed, definitions[name]['start']['origin'],
                                       read_json(fixture / 'fixture.json')['sha256_of_tar'] if fixture else None)
@@ -963,6 +982,16 @@ def run_gate(args, qa_home, definitions):
     if not all(re.fullmatch(r'[a-fA-F0-9]{7,40}', ref) for ref in (args.candidate, args.base)):
         raise ValueError('Gate revisions must identify immutable commits by SHA')
     candidate, base = (git('rev-parse', '--verify', ref + '^{commit}') for ref in (args.candidate, args.base))
+    version = getattr(args, 'ladder_version', None)
+    ladder = None
+    if version is not None:
+        ladder = load_roster(qa_home, args.host, version, definitions)
+    elif args.override is None:
+        installed = available_roster(qa_home, args.host, definitions)
+        if installed and installed.version >= 2:
+            ladder = installed
+    if ladder:
+        require_prepared_route(ladder, definitions)
     path = qa_home / 'bench/gates' / f'{candidate}.json'
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix('.lock').open('a') as lock:
@@ -970,10 +999,12 @@ def run_gate(args, qa_home, definitions):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise RuntimeError(f'A benchmark comparison is already running for {candidate}') from error
+        if ladder:
+            return evaluate_gate(args, qa_home, ladder.definitions, candidate, base, path, ladder=ladder)
         return evaluate_gate(args, qa_home, definitions, candidate, base, path)
 
 
-def evaluate_gate(args, qa_home, definitions, candidate, base, path):
+def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=None):
     for claim in args.claims:
         if claim not in definitions and not (claim.startswith('category:') and claim[9:].strip()) \
                 and not (claim.startswith('metric:') and claim.split(':')[1] in METRICS
@@ -981,18 +1012,27 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             raise ValueError(f'Unknown benchmark claim: {claim!r}. Use --claim for category keys containing commas.')
     if base != production_pin(qa_home, args.host):
         raise ValueError('The gate base differs from the current Java production pin')
+    holdout = None
+    if ladder:
+        if args.tick_rate != 20 or not getattr(args, 'hud_debug', False) or not getattr(args, 'chat_debug', True):
+            raise ValueError('The prepared promotion gate requires HUD, chat and 20 TPS in both arms')
+        holdout = configured_holdout(qa_home, args.host, definitions, ladder=ladder)
+        if holdout is None:
+            raise ValueError('The prepared promotion gate needs a sealed held-out roster')
     deployed = installed_walk_profile(qa_home, args.host)
     base_jar, base_digest = None, None
-    if deployed:
+    if deployed and args.host == 'mac':
         digest = deployed['baritone_sha256']
         base_jar, base_digest = walking_profile(qa_home / 'mac-runtime' / f'baritone-{digest}.jar', args.host)
         if base_digest != digest:
             raise ValueError('The production walking artifact changed before the gate')
     bridge_digest = deployed.get('bridge_sha256')
     baritone_jar, baritone_sha256 = walking_profile(getattr(args, 'candidate_baritone_jar', None) or base_jar, args.host)
+    if ladder and args.host == 'linux':
+        base_digest = baritone_sha256 = deployed.get('baritone_sha256')
     profile_change = baritone_sha256 != base_digest
     changed = git('diff', '--no-renames', '--name-only', base, candidate, '--').splitlines()
-    full_suite = getattr(args, 'full_suite', False)
+    full_suite = bool(ladder or getattr(args, 'full_suite', False))
     if args.issue is not None and args.issue <= 0:
         raise ValueError('--issue must identify a positive GitHub issue number')
     if args.override is not None and full_suite:
@@ -1020,7 +1060,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         host_receipts = {}
     information = {}
     evidence = None
-    if selected and (qa_home / DATABASE).is_file():
+    if selected and not ladder and (qa_home / DATABASE).is_file():
         at = datetime.now(timezone.utc).timestamp()
         with samples(qa_home) as db:
             evidence = JavaEvidence(db, args.host, at)
@@ -1055,13 +1095,15 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         metadata['end_entry_regression'] = end_entry_check
     if full_suite:
         metadata['full_suite'] = True
+    if ladder:
+        metadata['prepared_ladder'] = ladder.identity
     if information:
         metadata['information_selection'] = information
     if args.host == 'linux':
         metadata['platform'] = 'linux'
-    if baritone_jar and selected:
+    if baritone_sha256 and selected:
         metadata['baritone_sha256'] = {'base': base_digest, 'candidate': baritone_sha256}
-        metadata['walk_driver'] = {'base': 'baritone' if base_jar else 'rules', 'candidate': 'baritone'}
+        metadata['walk_driver'] = {'base': 'baritone' if base_digest else 'rules', 'candidate': 'baritone'}
 
     def publish(receipt):
         host_receipts[args.host] = receipt
@@ -1073,9 +1115,9 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         git('ls-tree', '-r', '--name-only', base, '--', *sorted(AGILITY_PATHS)).splitlines())
     if parkour_proof or dojo_proof or movement_bet:
         try:
-            if (not (parkour_proof or dojo_proof) or not NATURAL_SUITE.issubset(selected)
+            if (not (parkour_proof or dojo_proof) or (not ladder and not NATURAL_SUITE.issubset(selected))
                     or not args.claims or args.change_kind != 'fix'):
-                raise ValueError('Dojo transfer needs paired skill evidence and a declared natural claim across S0–S8')
+                raise ValueError('Dojo transfer needs paired skill evidence and a declared claim across the full suite')
             if dojo_proof:
                 metadata['dojo_transfer'] = compare_dojo(dojo_proof, base, candidate, args.host)
                 if movement_bet and 'parkour' not in metadata['dojo_transfer'] and not parkour_proof:
@@ -1102,13 +1144,14 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     publish({**metadata, 'verdict': 'REJECT', 'reason': 'Benchmark evaluation in progress'})
     attempts = {base: [], candidate: []}
     try:
-        holdout = configured_holdout(qa_home, args.host, definitions) if selected else None
+        if not ladder:
+            holdout = configured_holdout(qa_home, args.host, definitions) if selected else None
     except (OSError, KeyError, TypeError, ValueError) as error:
         message = 'The installed held-out roster did not validate'
         publish({**metadata, 'verdict': 'REJECT', 'reason': message})
         raise ValueError(message) from error
     visible_roster, world_pool = (None, None)
-    if selected and getattr(args, 'rotating_worlds', False):
+    if selected and not ladder and getattr(args, 'rotating_worlds', False):
         manifest = qa_home / 'bench/selection/world-rosters' / args.host / f'{base}-{candidate}.json'
         roster_names = list(definitions) if not manifest.is_file() else selected
         visible_roster, world_pool = gate_roster(qa_home / 'bench/fixtures', definitions, roster_names, args.host,
@@ -1140,7 +1183,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     preview_receipts = {False: defaultdict(list), True: defaultdict(list)}
     if holdout:
         metadata['held_out_roster'] = holdout.identity
-    adapter = assisted_comparison(REPO, args.host, base, candidate, selected, definitions)
+    adapter = None if ladder else assisted_comparison(REPO, args.host, base, candidate, selected, definitions)
     if adapter:
         metadata['fixture_adapter'] = adapter
     gate_hud = getattr(args, 'hud_debug', False)
@@ -1158,10 +1201,10 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
 
     def measure(revision, names, *, resume_standing=True, held_out=None, k=K, resume_preview=True):
         combined = {'segments': {}}
-        evidence = held_out.evidence if held_out else qa_home / 'bench'
+        evidence = held_out.evidence if held_out else ladder.root if ladder else qa_home / 'bench'
         prior = preview_receipts[bool(held_out)]
         runtimes = runtime_groups(revision, names)
-        if args.host == 'linux' and gate_hud:
+        if args.host == 'linux' and gate_hud and not ladder:
             prepare_linux_revisions(qa_home, base, runtimes)
         for runtime, scope in runtimes.items():
             scopes = None if scope == list(definitions) else scope
@@ -1170,16 +1213,18 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             options = argparse.Namespace(revision=runtime, segments=scopes, k=k, tick_rate=args.tick_rate,
                                          baseline=False, host=args.host, slot_wait=args.slot_wait, resume=resume,
                                          reattach=[], reattach_mac=[], baritone_jar=arm_jar, bridge_sha256=bridge_digest,
-                                         resume_standing=resume_standing and not holdout and not arm_jar,
+                                         resume_standing=resume_standing and not ladder and not holdout and not arm_jar,
                                          chat_debug=metadata['chat_debug'], hud_debug=gate_hud,
                                          gate_priority=True, gate_private_view=bool(holdout), gate_preview=k < K,
                                          world_roster=visible_roster, world_pool=world_pool,
                                          weighted_order=scope if information else None)
             if held_out:
-                result = run(options, qa_home, definitions, held_out=held_out)
+                extra = {'ladder': ladder} if ladder else {}
+                result = run(options, qa_home, definitions, held_out=held_out, **extra)
                 private_attempts[revision].append(result['run_id'])
             else:
-                result = run(options, qa_home, definitions)
+                extra = {'ladder': ladder} if ladder else {}
+                result = run(options, qa_home, definitions, **extra)
                 attempts[revision].append(result['run_id'])
             if k < K:
                 prior[runtime].append(evidence / 'results' / runtime / f'{result["run_id"]}.json')
@@ -1201,6 +1246,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
                     options['baritone_sha256'] = digest
                 if bridge_digest:
                     options['bridge_sha256'] = bridge_digest
+                if ladder:
+                    options['ladder'] = ladder
                 cached, run_ids = cached_gate_results(qa_home, runtime, args, definitions, scope, **options)
                 (private_attempts if held_out else attempts)[revision].extend(run_ids)
                 if cached['segments']:
@@ -1293,7 +1340,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
 
         results = collect_cohort()
         matched = [name for name in selected if all(name in result['segments'] for result in results)]
-        early = compare_gate(*results, matched, require_postmortem=True) if matched and category_evidence is None else None
+        early = compare_gate(*results, matched, require_postmortem=True) if matched and not ladder and category_evidence is None else None
         if early and early['regressions']:
             # A measured regression is enough to reject. Only a complete
             # comparison can grant permission to promote.
@@ -1302,7 +1349,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             comparison = partial(compare_gate, segments=selected, claims=args.claims, change_kind=args.change_kind,
                                  category_evidence=category_evidence, require_postmortem=True)
             try:
-                decision = first_look(results, comparison) if getattr(args, 'sequential', False) else None
+                decision = first_look(results, comparison) if not ladder and getattr(args, 'sequential', False) else None
                 if decision is None:
                     finish_cohort(results)
                     decision = comparison(*results)
@@ -1329,12 +1376,14 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
                     raise ValueError('The held-out roster changed during the evaluation')
     if base != production_pin(qa_home, args.host):
         raise ValueError('The Java production pin changed during the evaluation')
+    if ladder and sha256(ladder.root / 'roster.json') != ladder.digest:
+        raise ValueError('The public prepared roster changed during the evaluation')
     guards = regression_guards(definitions, args.host, args.tick_rate)
     for name, row in decision['segments'].items():
         if name in guards:
             row['regression_guard'] = guards[name]
     table = gate_table(decision)
-    if selected and args.tick_rate == 20:
+    if selected and not ladder and args.tick_rate == 20:
         try:
             ladder = available_roster(qa_home, args.host, definitions)
             if ladder:
@@ -1448,6 +1497,7 @@ def parse_args():
                       help='stop at a decisive matched first look and continue close results')
     gate.add_argument('--full-suite', action='store_true',
                       help='declare that the comparison needs every segment, including settled guards')
+    gate.add_argument('--ladder-version', type=int, help='compare every rung in an exact prepared roster')
     return parser.parse_args()
 
 
