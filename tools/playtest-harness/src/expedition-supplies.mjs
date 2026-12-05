@@ -58,6 +58,7 @@ import { runDeepDive } from './expedition-deep-dive.mjs';
 import { runForestFire } from './expedition-forest-fire.mjs';
 import { runCaveExpedition } from './expedition-cave.mjs';
 import { runStripMining } from './expedition-strip-mining.mjs';
+import { smeltExpeditionIron } from './expedition-furnace.mjs';
 import { SideQuestTiming } from './side-quest-timing.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
 import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
@@ -549,6 +550,13 @@ try {
     await runCaveExpedition(playerAction, fixture, narrate,
       label => replaceFile(join(report, 'cave-expedition-screenshot'), `${label}-${randomUUID()}`),
       result => replaceFile(join(report, 'cave-expedition-return.json'), JSON.stringify(result)));
+  } else if (stage === 'prepared-smelt') {
+    const furnace = JSON.parse(await readFile(join(dirname(statusFile), 'prepared-smelt-furnace.json'), 'utf8'));
+    await narrate('Objective', 'Smelt three raw iron at the camp furnace.');
+    await action('interact_block', { pos: furnace });
+    await smeltExpeditionIron(action, 3, 'minecraft:coal', furnace);
+    await action('stop', { closeScreen: true });
+    await narrate('Result', 'Collected three iron ingots from the camp furnace.');
   } else if (stage === 'strip-mining') {
     const report = dirname(statusFile);
     const fixture = JSON.parse(await readFile(join(report, 'strip-mining-fixture.json'), 'utf8'));

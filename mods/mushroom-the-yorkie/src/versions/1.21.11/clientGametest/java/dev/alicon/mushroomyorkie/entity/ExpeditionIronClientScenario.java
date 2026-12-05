@@ -25,6 +25,40 @@ final class ExpeditionIronClientScenario {
 	private ExpeditionIronClientScenario() {
 	}
 
+	static void runPreparedSmelt(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status, ExpeditionSaveRecovery recovery) throws IOException {
+		var table = recovery.campaign().getAsJsonObject("camp").getAsJsonArray("table");
+		var furnace = new BlockPos(table.get(0).getAsInt() + 1, table.get(1).getAsInt(), table.get(2).getAsInt());
+		context.waitFor(client -> client.level.getBlockState(furnace).is(Blocks.FURNACE)
+				&& client.player.getInventory().countItem(Items.RAW_IRON) == 3
+				&& client.player.getInventory().countItem(Items.WHITE_BED) == 1);
+		Files.writeString(status.resolveSibling("prepared-smelt-furnace.json"), "[" + furnace.toShortString() + "]");
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
+		Files.writeString(status, "ready");
+		for (int tick = 0; tick < 2200; tick += 5) {
+			String state = Files.readString(status);
+			if ("finished".equals(state)) {
+				server.runOnServer(minecraft -> {
+					var owner = minecraft.getPlayerList().getPlayer(ownerId);
+					if (!owner.isAlive() || !owner.level().getBlockState(furnace).is(Blocks.FURNACE)
+							|| owner.getInventory().countItem(Items.IRON_INGOT) != 3
+							|| owner.getInventory().countItem(Items.RAW_IRON) != 0
+							|| !(owner.level().getEntity(recovery.dog()) instanceof MushroomYorkieEntity dog)
+							|| !dog.isAlive() || !dog.isOwnedBy(owner)) {
+						throw new AssertionError("Expected three smelted ingots and the same living Mushroom");
+					}
+				});
+				context.takeScreenshot("expedition-survival-prepared-smelt");
+				System.out.println("Expedition native prepared iron smelt passed: three ingots");
+				return;
+			}
+			if ("failed".equals(state)) break;
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
+			context.waitTicks(5);
+		}
+		throw new AssertionError("The native prepared iron smelt did not finish");
+	}
+
 	static void runCareReturn(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
 		var fixture = server.computeOnServer(minecraft -> {
 			var level = minecraft.overworld();

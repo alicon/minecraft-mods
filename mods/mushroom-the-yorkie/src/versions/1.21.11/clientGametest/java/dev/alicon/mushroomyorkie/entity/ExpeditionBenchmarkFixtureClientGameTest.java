@@ -45,8 +45,11 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		boolean previous = context.computeOnClient(client -> client.options.pauseOnLostFocus);
 		context.runOnClient(client -> client.options.pauseOnLostFocus = false);
 		try {
+			String requested = System.getenv("MUSHROOM_BENCH_FIXTURE_START");
+			var starts = requested == null ? List.of(ExpeditionBenchmarkStart.NETHER_ENTRY, ExpeditionBenchmarkStart.POST_BLAZE)
+					: List.of(ExpeditionBenchmarkStart.named(requested));
 			for (long seed : seeds) {
-				for (var start : ExpeditionBenchmarkStart.values()) create(context, root, seed, start);
+				for (var start : starts) create(context, root, seed, start);
 			}
 		} catch (IOException failure) {
 			throw new UncheckedIOException(failure);
@@ -56,7 +59,11 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 	}
 
 	private static void create(ClientGameTestContext context, Path root, long seed, ExpeditionBenchmarkStart start) throws IOException {
-		var folder = root.resolve(start == ExpeditionBenchmarkStart.NETHER_ENTRY ? "S4-blaze" : "S5-eyes");
+		var folder = root.resolve(switch (start) {
+			case NETHER_ENTRY -> "S4-blaze";
+			case POST_BLAZE -> "S5-eyes";
+			case IRON_SMELT -> "iron-smelt";
+		});
 		var target = folder.resolve("seed-" + seed);
 		if (Files.exists(target)) throw new IOException("Fixture source already exists: " + target);
 		var builder = context.worldBuilder().setUseConsistentSettings(false).adjustSettings(settings -> {
@@ -125,6 +132,9 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		var camp = findCamp(home, owner.blockPosition());
 		home.setDayTime(24_000);
 		prepareCamp(home, camp);
+		if (start == ExpeditionBenchmarkStart.IRON_SMELT) {
+			home.setBlockAndUpdate(camp.south(4).east(2), Blocks.FURNACE.defaultBlockState());
+		}
 		var level = home;
 		var landing = camp.south(2);
 		if (start == ExpeditionBenchmarkStart.NETHER_ENTRY) {
@@ -230,11 +240,22 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 
 	private static void equip(ServerPlayer owner, ExpeditionBenchmarkStart start) {
 		var inventory = owner.getInventory();
+		if (start == ExpeditionBenchmarkStart.IRON_SMELT) {
+			inventory.add(new ItemStack(Items.STONE_PICKAXE));
+			inventory.add(new ItemStack(Items.RAW_IRON, 3));
+			inventory.add(new ItemStack(Items.COAL));
+			inventory.add(new ItemStack(Items.WHITE_BED));
+			inventory.add(new ItemStack(Items.COOKED_BEEF, 4));
+			return;
+		}
 		for (var item : List.of(new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.WOODEN_PICKAXE),
 				new ItemStack(Items.SHIELD), new ItemStack(Items.IRON_SWORD), new ItemStack(Items.WATER_BUCKET),
 				new ItemStack(Items.BOW), new ItemStack(Items.ARROW, 64), new ItemStack(Items.COBBLESTONE, 64),
 				new ItemStack(Items.COOKED_BEEF, 24), new ItemStack(ModItems.FIELD_GUIDE), new ItemStack(ModItems.CAMP_MAT))) {
 			inventory.add(item);
+		}
+		if ("1".equals(System.getenv("MUSHROOM_BENCH_FIXTURE_PACK_BED"))) {
+			inventory.add(new ItemStack(Items.WHITE_BED));
 		}
 		if (start == ExpeditionBenchmarkStart.POST_BLAZE) {
 			inventory.add(new ItemStack(Items.BLAZE_POWDER, ExpeditionSurvivalVictory.STRONGHOLD_EYES));
@@ -257,6 +278,9 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		campaign.addProperty("dog", dog.getUUID().toString());
 		campaign.addProperty("gameTime", owner.level().getGameTime());
 		campaign.add("camp", camp);
+		if (start == ExpeditionBenchmarkStart.IRON_SMELT) {
+			campaign.addProperty("firstIronHome", true);
+		}
 		var manifest = new JsonObject();
 		manifest.addProperty("seed", Long.toString(seed));
 		manifest.addProperty("origin", "assisted");

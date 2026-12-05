@@ -12,7 +12,8 @@ import net.minecraft.world.level.Level;
 
 enum ExpeditionBenchmarkStart {
 	NETHER_ENTRY("nether-entry", "nether-powder", "nether", Level.NETHER),
-	POST_BLAZE("post-blaze", "stronghold", "gather-eyes", Level.OVERWORLD);
+	POST_BLAZE("post-blaze", "stronghold", "gather-eyes", Level.OVERWORLD),
+	IRON_SMELT("iron-smelt", "prepared-smelt", "iron", Level.OVERWORLD);
 
 	final String id;
 	final String stage;
@@ -26,16 +27,19 @@ enum ExpeditionBenchmarkStart {
 		this.dimension = dimension;
 	}
 
+	static ExpeditionBenchmarkStart named(String id) throws IOException {
+		for (var start : values()) {
+			if (start.id.equals(id)) return start;
+		}
+		throw new IOException("Unknown assisted benchmark start");
+	}
+
 	static ExpeditionBenchmarkStart read(JsonObject manifest) throws IOException {
 		if (!manifest.has("benchmark_start")) return null;
 		if (!manifest.get("benchmark_start").isJsonPrimitive()) {
 			throw new IOException("Expected the assisted benchmark start identifier");
 		}
-		var start = switch (manifest.get("benchmark_start").getAsString()) {
-			case "nether-entry" -> NETHER_ENTRY;
-			case "post-blaze" -> POST_BLAZE;
-			default -> throw new IOException("Unknown assisted benchmark start");
-		};
+		var start = named(manifest.get("benchmark_start").getAsString());
 		var campaign = manifest.getAsJsonObject("campaign");
 		if (!new JsonPrimitive("assisted").equals(manifest.get("origin"))
 				|| manifest.has("continuation") || manifest.has("provision") || !manifest.has("dogPosition")
@@ -47,6 +51,14 @@ enum ExpeditionBenchmarkStart {
 	}
 
 	void verify(ServerPlayer owner, MushroomYorkieEntity dog) {
+		if (this == IRON_SMELT) {
+			var inventory = owner.getInventory();
+			if (inventory.countItem(Items.RAW_IRON) != 3 || inventory.countItem(Items.COAL) != 1
+					|| inventory.countItem(Items.IRON_INGOT) != 0 || inventory.countItem(Items.WHITE_BED) != 1) {
+				throw new AssertionError("The prepared furnace rung needs three raw iron, fuel, and a bed before smelting");
+			}
+			return;
+		}
 		if (!ExpeditionCampaignCheckpoint.readyForNether(owner, dog)
 				|| owner.getInventory().countItem(Items.IRON_PICKAXE) == 0
 				|| owner.getInventory().countItem(Items.SHIELD) == 0

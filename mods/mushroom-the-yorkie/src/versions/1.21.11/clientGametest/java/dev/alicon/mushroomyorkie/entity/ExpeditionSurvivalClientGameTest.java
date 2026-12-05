@@ -81,7 +81,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			case "stronghold" -> STRONGHOLD_WINDOW_TICKS;
 			case "expedition" -> COMPLETE_WINDOW_TICKS;
 			case "end-kit", "defense", "feeding", "portal", "portal-cast", "nether-supplies", "nether-distant-supplies", "shelter", "field-sleep", "equipment", "end-entry", "end-camp", "end-camp-route", "end-crystal", "generated-end-crystals",
-					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "quarry-care", "quarry-wake", "camp-return", "scouted-trail", "end-return", "reunion", "handoff-safety", "assisted", "dojo", "strip-mining", "cave-expedition", "forest-fire", "deep-dive" -> 0;
+					"eye-route", "stronghold-approach", "ender-supplies", "generated-end-entry", "quarry-tools", "quarry-iron", "quarry-care", "quarry-wake", "camp-return", "scouted-trail", "end-return", "reunion", "handoff-safety", "assisted", "dojo", "strip-mining", "cave-expedition", "forest-fire", "deep-dive", "prepared-smelt" -> 0;
 			default -> throw new AssertionError("Unknown expedition stage " + stage);
 		};
 		// Allow hour-scale Survival work at the earlier scopes while keeping their native success checks.
@@ -206,6 +206,13 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 								: recovery.provision() == null ? "iron" : "provision", recovery.dog(), ownerId);
 				}
 				ExpeditionTickRate.apply(server, status);
+				if ("prepared-smelt".equals(stage)) {
+					if (recovery == null || recovery.benchmarkStart() != ExpeditionBenchmarkStart.IRON_SMELT) {
+						throw new AssertionError("The furnace rung requires its closed prepared save");
+					}
+					ExpeditionIronClientScenario.runPreparedSmelt(context, server, ownerId, status, recovery);
+					return;
+				}
 				if (runFixture(stage, context, server, ownerId, status, originalDog)) return;
 				if (adaptiveTrip && recovery == null && "village".equals(System.getenv("MUSHROOM_EXPEDITION_SIDE_TRIP_ORIGIN"))) {
 					ExpeditionSideTripStart.nearVillage(context, server, ownerId, status);
