@@ -163,10 +163,10 @@ export async function observedFortress(action, here) {
     .sort((a, b) => distance(a, here) - distance(b, here))[0];
 }
 
-async function scoutNetherFortress(action, uuid, exit, readFortressScent) {
+export async function scoutNetherFortress(action, uuid, exit, readFortressScent = async () => false) {
   const first = await observedFortress(action, exit.landing);
   if (first && distance(first, exit.landing) < 21) {
-    return { shelter: await findNetherShelter(action, exit), trail: [] };
+    return { shelter: await findNetherShelter(action, exit), trail: [], fortress: first };
   }
 
   const visited = [];
@@ -213,7 +213,7 @@ async function scoutNetherFortress(action, uuid, exit, readFortressScent) {
       const ground = await action('get_blocks', { center: here, size: [19, 9, 19], format: 'json' });
       const shelter = ground && nearestCover(ground.cells, here);
       if (shelter && distance(shelter, fortress) >= 7 && distance(shelter, exit.opening) >= 6) {
-        return { shelter, trail: trail.reverse() };
+        return { shelter, trail: trail.reverse(), fortress };
       }
     }
     if (distance(trail.at(-1), here) >= 5) trail.push(here);

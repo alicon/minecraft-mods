@@ -1,5 +1,6 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import com.google.gson.JsonParser;
 import dev.alicon.mushroomyorkie.item.ModItems;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -39,6 +40,59 @@ final class ExpeditionPortalClientScenario {
 	private static final int DISTANT_FORTRESS_OFFSET = 40;
 
 	private ExpeditionPortalClientScenario() {
+	}
+
+	static void prepareRungFortress(ServerLevel nether, BlockPos exit, ExpeditionBenchmarkStart start) {
+		boolean scout = start == ExpeditionBenchmarkStart.FORTRESS_SCOUT;
+		if (scout) prepareFortressAccess(nether, exit);
+		prepareFortressRoom(nether, scout ? exit.south(DISTANT_FORTRESS_OFFSET) : exit);
+	}
+
+	static void runPreparedFortress(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status, ExpeditionSaveRecovery recovery) throws IOException {
+		var start = recovery == null ? null : recovery.benchmarkStart();
+		if (start == null || !start.fortressRung()) {
+			throw new AssertionError("The fortress rung needs its closed prepared save");
+		}
+		boolean hunt = start == ExpeditionBenchmarkStart.FORTRESS_HUNT;
+		var landing = server.computeOnServer(minecraft -> minecraft.getPlayerList().getPlayer(ownerId).blockPosition());
+		var opening = landing.north(3);
+		var fixture = new Fixture(opening, landing, null, opening.south(13), recovery.dog(), -1, null);
+		List<UUID> blazes = new ArrayList<>();
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
+		Files.writeString(status, "ready");
+		for (int tick = 0; tick < 12_000; tick += 5) {
+			String state = Files.readString(status);
+			if ("finished".equals(state)) {
+				BlockPos witness = null;
+				if (!hunt) {
+					var xyz = JsonParser.parseString(Files.readString(status.resolveSibling("fortress-found.json"))).getAsJsonArray();
+					witness = new BlockPos(xyz.get(0).getAsInt(), xyz.get(1).getAsInt(), xyz.get(2).getAsInt());
+				}
+				var target = witness;
+				server.runOnServer(minecraft -> {
+					var owner = minecraft.getPlayerList().getPlayer(ownerId);
+					var level = owner.level();
+					boolean goal = hunt ? owner.getInventory().countItem(Items.BLAZE_ROD) > 0
+							&& owner.getStats().getValue(Stats.ENTITY_KILLED.get(EntityType.BLAZE)) > 0
+							: owner.blockPosition().distSqr(target) <= 21 * 21
+								&& (level.getBlockState(target).is(Blocks.NETHER_BRICKS)
+									|| level.getBlockState(target).is(Blocks.NETHER_BRICK_FENCE));
+					if (!goal || !owner.isAlive() || level.dimension() != Level.NETHER
+							|| !validDog(owner, level.getEntity(recovery.dog()), true)) {
+						throw new AssertionError("Expected the fortress goal with the same living equipped Mushroom");
+					}
+				});
+				context.takeScreenshot("expedition-survival-" + start.id);
+				System.out.println("Expedition native prepared fortress passed: " + start.id);
+				return;
+			}
+			if ("failed".equals(state)) break;
+			if (hunt) stageBlaze(server, ownerId, fixture, blazes);
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
+			context.waitTicks(5);
+		}
+		throw new AssertionError("The prepared fortress rung did not finish");
 	}
 
 	static void runPreparedRung(ClientGameTestContext context, TestServerContext server, UUID ownerId,

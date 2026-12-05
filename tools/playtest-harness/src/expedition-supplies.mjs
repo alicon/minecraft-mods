@@ -35,11 +35,11 @@ import { defendCompanion } from './expedition-companion.mjs';
 import { replaceFallenMushroom } from './expedition-companion-recovery.mjs';
 import { shelterAtEndArrival } from './expedition-end-camp.mjs';
 import { reachEndIslandSurface } from './expedition-end-route.mjs';
-import { blazePowderCount, craftBlazePowder, earnBlazeRods } from './expedition-blaze-rods.mjs';
+import { blazePowderCount, craftBlazePowder, earnBlazeRods, scoutNetherFortress } from './expedition-blaze-rods.mjs';
 import { clearGeneratedCrystals, readCrystalProgress, shootEndCrystal } from './expedition-end-crystals.mjs';
 import { fightEndDragon, recallAndExitEnd, recallEndCompanion } from './expedition-dragon-fight.mjs';
 import { fillExpeditionBuckets, prepareEndCombatKit, prepareFortressCombatKit } from './expedition-end-kit.mjs';
-import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom } from './expedition-end-entry.mjs';
+import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom, openEndPortal } from './expedition-end-entry.mjs';
 import { earnEnderPearls, gatherWarpedForestPearls } from './expedition-pearls.mjs';
 import {
   campOutboundTrail, companionRegroupTrail, groundedScoutingTrail, lastCompanionSighting,
@@ -63,7 +63,7 @@ import { SideQuestTiming } from './side-quest-timing.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
 import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
 import { findPortalCastingSite, portalSiteBlock } from './expedition-portal-site.mjs';
-import { NETHER, OVERWORLD, lightNetherPortal, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
+import { NETHER, OVERWORLD, findPortalFrame, lightNetherPortal, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
 
 const configFile = new URL(
   '../../../mods/mushroom-the-yorkie/build/run/clientGameTest/config/mcagent.json',
@@ -519,9 +519,9 @@ try {
   }
   const start = await action('observe');
   const restoreRequested = !resume && process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST;
-  const netherEntryRestore = restoreRequested && ['nether-powder', 'prepared-nether-portal'].includes(stage) && start?.dimension === NETHER
+  const netherEntryRestore = restoreRequested && ['nether-powder', 'prepared-nether-portal', 'prepared-fortress'].includes(stage) && start?.dimension === NETHER
     ? JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8')) : null;
-  const restoredNetherEntry = ['nether-entry', 'return-with-blaze-rod'].includes(netherEntryRestore?.benchmark_start)
+  const restoredNetherEntry = ['nether-entry', 'return-with-blaze-rod', 'locate-nether-fortress', 'earn-blaze-rod'].includes(netherEntryRestore?.benchmark_start)
     && netherEntryRestore.campaign?.stage === stage && netherEntryRestore.campaign?.phase === 'nether'
     && netherEntryRestore.campaign?.owner === start.name;
   const startDimension = ['end-crystal', 'generated-end-crystals', 'end-return'].includes(stage) ? 'minecraft:the_end' : OVERWORLD;
@@ -612,6 +612,46 @@ try {
         visited.push([player.position.x, player.position.y, player.position.z].map(Math.floor));
       }
       assert.equal(await oreCount(), 3, 'Could not collect three raw iron from the exposed vein');
+    }
+  } else if (stage === 'prepared-stronghold') {
+    const { benchmark_start: rung, campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
+    companion = campaign.dog;
+    if (rung === 'locate-stronghold') {
+      await narrate('Objective', 'Follow Eye of Ender bearings to the stronghold with Mushroom.');
+      await navigateToStronghold(action, companion);
+    } else {
+      await narrate('Objective', 'Reach dry footing beside the generated End portal room.');
+      await findStrongholdPortalRoom(action, companion);
+    }
+  } else if (stage === 'prepared-end-portal') {
+    const { benchmark_start: rung, campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
+    companion = campaign.dog;
+    if (rung === 'activate-end-portal') {
+      await narrate('Objective', 'Place the remaining Eyes of Ender to open the portal.');
+      await openEndPortal(action, craft, companion);
+    } else {
+      await narrate('Objective', 'Enter the active End portal with Mushroom.');
+      await crossEndPortal(action, craft, companion);
+    }
+  } else if (stage === 'prepared-end-kit') {
+    const { campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
+    await narrate('Objective', 'Finish the loadout for the End.');
+    await prepareEndCombatKit(action, craft, campaign.dog);
+  } else if (stage === 'prepared-fortress') {
+    const report = dirname(statusFile);
+    const { benchmark_start: rung, campaign } = JSON.parse(await readFile(join(report, 'restored-checkpoint.json'), 'utf8'));
+    companion = campaign.dog;
+    const center = [start.position.x, start.position.y, start.position.z].map(Math.floor);
+    const terrain = await action('get_blocks', { center, size: [19, 13, 19], format: 'json' });
+    const exit = findPortalFrame(terrain.cells, start.position);
+    assert.ok(exit?.lit, 'Could not locate the prepared Nether exit');
+    if (rung === 'locate-nether-fortress') {
+      await narrate('Objective', 'Find a safe approach to a Nether fortress with Mushroom.');
+      const { fortress } = await scoutNetherFortress(action, companion, exit);
+      await replaceFile(join(report, 'fortress-found.json'), JSON.stringify(fortress));
+    } else {
+      await narrate('Objective', 'Earn a blaze rod and keep Mushroom safe.');
+      await earnBlazeRods(action, companion, exit, 1);
     }
   } else if (stage === 'prepared-portal-bank') {
     const report = dirname(statusFile);

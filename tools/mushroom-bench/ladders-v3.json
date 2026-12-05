@@ -368,9 +368,13 @@
         "nether-returned"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-fortress",
+      "benchmark_start": "locate-nether-fortress",
+      "max_ticks": 13000,
+      "native_marker": "Expedition native prepared fortress passed: locate-nether-fortress"
     },
     {
       "id": "earn-blaze-rod",
@@ -382,9 +386,13 @@
         "nether-returned"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-fortress",
+      "benchmark_start": "earn-blaze-rod",
+      "max_ticks": 13000,
+      "native_marker": "Expedition native prepared fortress passed: earn-blaze-rod"
     },
     {
       "id": "return-with-blaze-rod",
@@ -450,9 +458,13 @@
         "follow-eyes"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-end-kit",
+      "benchmark_start": "prepare-end-kit",
+      "max_ticks": 3000,
+      "native_marker": "Expedition native prepared End kit passed:"
     },
     {
       "id": "locate-stronghold",
@@ -464,9 +476,13 @@
         "descend-stronghold"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-stronghold",
+      "benchmark_start": "locate-stronghold",
+      "max_ticks": 17000,
+      "native_marker": "Expedition native prepared stronghold passed: locate-stronghold"
     },
     {
       "id": "reach-portal-room",
@@ -478,9 +494,13 @@
         "cross-end"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-stronghold",
+      "benchmark_start": "reach-portal-room",
+      "max_ticks": 17000,
+      "native_marker": "Expedition native prepared stronghold passed: reach-portal-room"
     },
     {
       "id": "activate-end-portal",
@@ -492,9 +512,13 @@
         "end-camp"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-end-portal",
+      "benchmark_start": "activate-end-portal",
+      "max_ticks": 2800,
+      "native_marker": "Expedition native prepared End portal passed: activate-end-portal"
     },
     {
       "id": "enter-end-together",
@@ -506,9 +530,13 @@
         "end-camp"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-end-portal",
+      "benchmark_start": "enter-end-together",
+      "max_ticks": 2800,
+      "native_marker": "Expedition native prepared End portal passed: enter-end-together"
     },
     {
       "id": "shelter-mushroom-in-end",

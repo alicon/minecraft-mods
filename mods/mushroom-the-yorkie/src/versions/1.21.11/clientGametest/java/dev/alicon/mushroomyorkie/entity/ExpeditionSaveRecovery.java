@@ -46,7 +46,9 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 				&& !"prepared-craft".equals(stage) && !"prepared-nether-portal".equals(stage)
 				&& !"prepared-iron-vein".equals(stage) && !"prepared-iron-field".equals(stage)
 				&& !"prepared-adoption".equals(stage) && !"prepared-starter-gather".equals(stage)
-				&& !"prepared-portal-bank".equals(stage)) {
+				&& !"prepared-portal-bank".equals(stage) && !"prepared-fortress".equals(stage)
+				&& !"prepared-end-kit".equals(stage) && !"prepared-end-portal".equals(stage)
+				&& !"prepared-stronghold".equals(stage)) {
 			throw new AssertionError("The selected stage does not accept an archived save");
 		}
 		try {

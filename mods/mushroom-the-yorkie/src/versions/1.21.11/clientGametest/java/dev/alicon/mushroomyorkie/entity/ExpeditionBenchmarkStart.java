@@ -19,6 +19,8 @@ import net.minecraft.world.level.block.Blocks;
 enum ExpeditionBenchmarkStart {
 	NETHER_ENTRY("nether-entry", "nether-powder", "nether", Level.NETHER),
 	NETHER_RETURN("return-with-blaze-rod", "prepared-nether-portal", "nether", Level.NETHER),
+	FORTRESS_SCOUT("locate-nether-fortress", "prepared-fortress", "nether", Level.NETHER),
+	FORTRESS_HUNT("earn-blaze-rod", "prepared-fortress", "nether", Level.NETHER),
 	POST_BLAZE("post-blaze", "stronghold", "gather-eyes", Level.OVERWORLD),
 	ADOPT("adopt-mushroom", "prepared-adoption", "starter", Level.OVERWORLD),
 	BED("craft-bed", "starter", new Recipe(Items.WHITE_BED, 1, true,
@@ -49,7 +51,12 @@ enum ExpeditionBenchmarkStart {
 	BLAZE_POWDER("craft-blaze-powder", "nether-returned", new Recipe(Items.BLAZE_POWDER, 2, false,
 			List.of(new ItemStack(Items.BLAZE_ROD)))),
 	ENDER_EYES("craft-ender-eyes", "gather-eyes", new Recipe(Items.ENDER_EYE, 2, false,
-			List.of(new ItemStack(Items.BLAZE_POWDER, 2), new ItemStack(Items.ENDER_PEARL, 2))));
+			List.of(new ItemStack(Items.BLAZE_POWDER, 2), new ItemStack(Items.ENDER_PEARL, 2)))),
+	END_ACTIVATE("activate-end-portal", "prepared-end-portal", "cross-end", Level.OVERWORLD),
+	END_CROSS("enter-end-together", "prepared-end-portal", "cross-end", Level.OVERWORLD),
+	STRONGHOLD_FIND("locate-stronghold", "prepared-stronghold", "follow-eyes", Level.OVERWORLD),
+	STRONGHOLD_ROOM("reach-portal-room", "prepared-stronghold", "descend-stronghold", Level.OVERWORLD),
+	END_KIT("prepare-end-kit", "prepared-end-kit", "arm-for-end", Level.OVERWORLD);
 
 	final String id;
 	final String stage;
@@ -98,6 +105,31 @@ enum ExpeditionBenchmarkStart {
 	}
 
 	void verify(ServerPlayer owner, MushroomYorkieEntity dog) {
+		if (strongholdRung()) {
+			var inventory = owner.getInventory();
+			if (inventory.countItem(Items.ENDER_EYE) != 12 || inventory.countItem(Items.WHITE_BED) != 1
+					|| owner.getStats().getValue(Stats.ITEM_USED.get(Items.ENDER_EYE)) != 0) {
+				throw new AssertionError("Expected the starting Eyes and bed before the stronghold rung");
+			}
+			return;
+		}
+		if (endPortalRung()) {
+			var center = owner.blockPosition().north(3);
+			if (owner.level().getBlockState(center).is(Blocks.END_PORTAL) != (this == END_CROSS)
+					|| owner.getInventory().countItem(Items.ENDER_EYE) != (this == END_ACTIVATE ? 2 : 0)
+					|| owner.getInventory().countItem(Items.WHITE_BED) != 1) {
+				throw new AssertionError("Expected the recorded End portal and inventory before its own rung");
+			}
+			return;
+		}
+		if (this == END_KIT) {
+			var inventory = owner.getInventory();
+			if (inventory.countItem(Items.BOW) != 0 || inventory.countItem(Items.ARROW) != 84
+					|| inventory.countItem(Items.WHITE_BED) != 1 || inventory.countItem(Items.WATER_BUCKET) != 2) {
+				throw new AssertionError("The prepared combat kit starts before the bow and final arrows are made");
+			}
+			return;
+		}
 		if (portalBankRung()) {
 			var inventory = owner.getInventory();
 			if (inventory.countItem(Items.WATER_BUCKET) != 1 || inventory.countItem(Items.WHITE_BED) != 1
@@ -192,10 +224,11 @@ enum ExpeditionBenchmarkStart {
 				|| inventory.countItem(Items.WHITE_BED) != 1)) {
 			throw new AssertionError("Expected a blaze rod and carried bed before returning to the Overworld");
 		}
-		if (this == NETHER_ENTRY && (inventory.countItem(Items.BLAZE_ROD) != 0
+		if ((this == NETHER_ENTRY || fortressRung()) && (inventory.countItem(Items.BLAZE_ROD) != 0
 				|| inventory.countItem(Items.BLAZE_POWDER) != 0
 				|| stats.getValue(Stats.ENTITY_KILLED.get(EntityType.BLAZE)) != 0
-				|| stats.getValue(Stats.ITEM_CRAFTED.get(Items.BLAZE_POWDER)) != 0)) {
+				|| stats.getValue(Stats.ITEM_CRAFTED.get(Items.BLAZE_POWDER)) != 0
+				|| fortressRung() && inventory.countItem(Items.WHITE_BED) != 1)) {
 			throw new AssertionError("Expected the Nether-entry start before earning blaze supplies");
 		}
 		if (this == POST_BLAZE && (inventory.countItem(Items.BLAZE_POWDER) < ExpeditionSurvivalVictory.STRONGHOLD_EYES
@@ -211,8 +244,20 @@ enum ExpeditionBenchmarkStart {
 		return this == PORTAL_LIGHT || this == PORTAL_CROSS;
 	}
 
+	boolean endPortalRung() {
+		return this == END_ACTIVATE || this == END_CROSS;
+	}
+
+	boolean strongholdRung() {
+		return this == STRONGHOLD_FIND || this == STRONGHOLD_ROOM;
+	}
+
 	boolean portalBankRung() {
 		return this == PORTAL_SITE || this == PORTAL_CAST;
+	}
+
+	boolean fortressRung() {
+		return this == FORTRESS_SCOUT || this == FORTRESS_HUNT;
 	}
 
 	boolean beforeAdoption() {

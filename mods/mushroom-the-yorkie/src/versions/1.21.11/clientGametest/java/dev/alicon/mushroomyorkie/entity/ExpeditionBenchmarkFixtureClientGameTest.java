@@ -163,6 +163,20 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		}
 		var level = home;
 		var landing = camp.south(2);
+		if (start == ExpeditionBenchmarkStart.STRONGHOLD_ROOM) {
+			var approach = ExpeditionEndEntryClientScenario.prepareGeneratedStronghold(home, owner, false);
+			owner.getInventory().add(new ItemStack(Items.WHITE_BED));
+			return new Fixture(camp, approach.dogId(), approach.runtimeId());
+		}
+		if (start == ExpeditionBenchmarkStart.STRONGHOLD_FIND) {
+			landing = ExpeditionEyeRouteClientScenario.preparedStrongholdStart(home, camp);
+			home.setDayTime(1_000);
+		}
+		if (start.endPortalRung()) {
+			var center = camp.north(11).above(9);
+			ExpeditionEndEntryClientScenario.preparePortalRing(home, center, start == ExpeditionBenchmarkStart.END_CROSS);
+			landing = center.south(3);
+		}
 		if (start.portalBankRung()) {
 			landing = camp.above(35);
 			ExpeditionPortalCastingClientScenario.prepareOpenBankTerrain(home, landing);
@@ -198,6 +212,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			var exit = findNetherPad(level, linkedColumn);
 			ExpeditionPortalClientScenario.preparePortal(home, entrance, true);
 			ExpeditionPortalClientScenario.preparePortal(level, exit, true);
+			if (start.fortressRung()) ExpeditionPortalClientScenario.prepareRungFortress(level, exit, start);
 			landing = exit.south(3);
 		}
 		owner.teleportTo(level, landing.getX() + 0.5, landing.getY(), landing.getZ() + 0.5, Set.of(), 0, 0, false);
@@ -295,6 +310,29 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 
 	private static void equip(ServerPlayer owner, ExpeditionBenchmarkStart start) {
 		var inventory = owner.getInventory();
+		if (start == ExpeditionBenchmarkStart.STRONGHOLD_FIND) {
+			inventory.add(new ItemStack(Items.WHITE_BED));
+			inventory.add(new ItemStack(Items.ENDER_EYE, 12));
+			inventory.add(new ItemStack(Items.COOKED_MUTTON, 8));
+			inventory.add(new ItemStack(Items.IRON_SWORD));
+			return;
+		}
+		if (start.endPortalRung()) {
+			inventory.add(new ItemStack(Items.WHITE_BED));
+			inventory.add(new ItemStack(Items.COOKED_BEEF, 8));
+			if (start == ExpeditionBenchmarkStart.END_ACTIVATE) inventory.add(new ItemStack(Items.ENDER_EYE, 2));
+			return;
+		}
+		if (start == ExpeditionBenchmarkStart.END_KIT) {
+			for (var stack : List.of(new ItemStack(Items.ARROW, 64), new ItemStack(Items.ARROW, 20),
+					new ItemStack(Items.IRON_SWORD), new ItemStack(Items.WATER_BUCKET), new ItemStack(Items.WATER_BUCKET),
+					new ItemStack(Items.WHITE_BED), new ItemStack(Items.COBBLESTONE, 64), new ItemStack(Items.COOKED_BEEF, 16),
+					new ItemStack(Items.STRING, 3), new ItemStack(Items.STICK, 6), new ItemStack(Items.FLINT, 3),
+					new ItemStack(Items.FEATHER, 3), new ItemStack(Items.ENDER_EYE, 12))) {
+				inventory.add(stack);
+			}
+			return;
+		}
 		if (start.portalBankRung()) {
 			for (int i = 0; i < 3; i++) inventory.add(new ItemStack(Items.COBBLESTONE, 64));
 			inventory.add(new ItemStack(Items.WATER_BUCKET));
@@ -357,7 +395,8 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 				new ItemStack(Items.COOKED_BEEF, 24), new ItemStack(ModItems.FIELD_GUIDE), new ItemStack(ModItems.CAMP_MAT))) {
 			inventory.add(item);
 		}
-		if (start == ExpeditionBenchmarkStart.NETHER_RETURN || "1".equals(System.getenv("MUSHROOM_BENCH_FIXTURE_PACK_BED"))) {
+		if (start == ExpeditionBenchmarkStart.NETHER_RETURN || start.fortressRung()
+				|| "1".equals(System.getenv("MUSHROOM_BENCH_FIXTURE_PACK_BED"))) {
 			inventory.add(new ItemStack(Items.WHITE_BED));
 		}
 		if (start == ExpeditionBenchmarkStart.NETHER_RETURN) inventory.add(new ItemStack(Items.BLAZE_ROD));

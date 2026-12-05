@@ -34,6 +34,67 @@ final class ExpeditionEndEntryClientScenario {
 	private ExpeditionEndEntryClientScenario() {
 	}
 
+	static void preparePortalRing(ServerLevel level, BlockPos center, boolean lit) {
+		for (BlockPos pos : BlockPos.betweenClosed(center.offset(-6, -2, -6), center.offset(6, -1, 6))) {
+			level.setBlockAndUpdate(pos, Blocks.STONE_BRICKS.defaultBlockState());
+		}
+		for (BlockPos pos : BlockPos.betweenClosed(center.offset(-6, 0, -6), center.offset(6, 3, 6))) {
+			level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+		}
+		for (BlockPos pos : BlockPos.betweenClosed(center.offset(-1, -1, -1), center.offset(1, -1, 1))) {
+			level.setBlockAndUpdate(pos, Blocks.LAVA.defaultBlockState());
+		}
+		for (Direction side : Direction.Plane.HORIZONTAL) {
+			for (int offset = -1; offset <= 1; offset++) {
+				var pos = center.relative(side, 2).relative(side.getClockWise(), offset);
+				boolean missing = !lit && offset == 0 && (side == Direction.SOUTH || side == Direction.EAST);
+				level.setBlockAndUpdate(pos, Blocks.END_PORTAL_FRAME.defaultBlockState()
+						.setValue(EndPortalFrameBlock.FACING, side.getOpposite())
+						.setValue(EndPortalFrameBlock.HAS_EYE, !missing));
+			}
+		}
+		if (lit) {
+			for (var pos : BlockPos.betweenClosed(center.offset(-1, 0, -1), center.offset(1, 0, 1))) {
+				level.setBlockAndUpdate(pos, Blocks.END_PORTAL.defaultBlockState());
+			}
+		}
+	}
+
+	static void runPreparedPortal(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
+			ExpeditionSaveRecovery recovery) throws IOException {
+		var start = recovery == null ? null : recovery.benchmarkStart();
+		if (start == null || !start.endPortalRung()) {
+			throw new AssertionError("The End portal rung needs its closed prepared save");
+		}
+		var center = server.computeOnServer(minecraft -> minecraft.getPlayerList().getPlayer(ownerId).blockPosition().north(3));
+		ExpeditionClientLifecycle.awaitPreparedGoal(context, server, ownerId, status, recovery, 2400,
+				"Expedition native prepared End portal passed: " + start.id, (owner, dog) ->
+					start == ExpeditionBenchmarkStart.END_CROSS ? owner.level().dimension() == Level.END
+						: owner.level().dimension() == Level.OVERWORLD && owner.level().getBlockState(center).is(Blocks.END_PORTAL)
+							&& owner.getInventory().countItem(Items.ENDER_EYE) == 0);
+	}
+
+	static void runPreparedStronghold(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status, ExpeditionSaveRecovery recovery) throws IOException {
+		var start = recovery == null ? null : recovery.benchmarkStart();
+		if (start == null || !start.strongholdRung()) {
+			throw new AssertionError("The stronghold rung needs its closed prepared save");
+		}
+		ExpeditionClientLifecycle.awaitPreparedGoal(context, server, ownerId, status, recovery, 16_000,
+				"Expedition native prepared stronghold passed: " + start.id, (owner, dog) -> {
+			var level = owner.level();
+			var feet = owner.blockPosition();
+			if (dog.distanceTo(owner) > 16) return false;
+			if (start == ExpeditionBenchmarkStart.STRONGHOLD_ROOM) {
+				return BlockPos.betweenClosedStream(feet.offset(-4, -2, -4), feet.offset(4, 2, 4))
+						.anyMatch(position -> level.getBlockState(position).is(Blocks.END_PORTAL_FRAME));
+			}
+			var stronghold = level.findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, feet, 100, false);
+			return stronghold != null && Math.hypot(feet.getX() - stronghold.getX(), feet.getZ() - stronghold.getZ()) <= 12
+					&& owner.getStats().getValue(Stats.ITEM_USED.get(Items.ENDER_EYE)) >= 2;
+		});
+	}
+
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
 			Consumer<UUID> watchCompanion, boolean generated, boolean shelter, boolean route) throws IOException {
 		boolean startAbove = generated && "1".equals(System.getenv("MUSHROOM_EXPEDITION_START_ABOVE_STRONGHOLD"));
@@ -51,24 +112,7 @@ final class ExpeditionEndEntryClientScenario {
 			}
 			var center = owner.blockPosition().above(6);
 			var landing = center.south(3);
-			for (BlockPos pos : BlockPos.betweenClosed(center.offset(-6, -2, -6), center.offset(6, -1, 6))) {
-				level.setBlockAndUpdate(pos, Blocks.STONE_BRICKS.defaultBlockState());
-			}
-			for (BlockPos pos : BlockPos.betweenClosed(center.offset(-6, 0, -6), center.offset(6, 3, 6))) {
-				level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
-			}
-			for (BlockPos pos : BlockPos.betweenClosed(center.offset(-1, -1, -1), center.offset(1, -1, 1))) {
-				level.setBlockAndUpdate(pos, Blocks.LAVA.defaultBlockState());
-			}
-			for (Direction side : Direction.Plane.HORIZONTAL) {
-				for (int offset = -1; offset <= 1; offset++) {
-					var pos = center.relative(side, 2).relative(side.getClockWise(), offset);
-					boolean missing = offset == 0 && (side == Direction.SOUTH || side == Direction.EAST);
-					level.setBlockAndUpdate(pos, Blocks.END_PORTAL_FRAME.defaultBlockState()
-							.setValue(EndPortalFrameBlock.FACING, side.getOpposite())
-							.setValue(EndPortalFrameBlock.HAS_EYE, !missing));
-				}
-			}
+			preparePortalRing(level, center, false);
 			owner.teleportTo(landing.getX() + 0.5, landing.getY(), landing.getZ() + 0.5);
 			owner.getInventory().add(new ItemStack(Items.BLAZE_ROD));
 			owner.getInventory().add(new ItemStack(Items.ENDER_PEARL, 2));
@@ -172,7 +216,7 @@ final class ExpeditionEndEntryClientScenario {
 		}
 	}
 
-	private static Fixture prepareGeneratedStronghold(ServerLevel level, ServerPlayer owner, boolean startAbove) {
+	static Fixture prepareGeneratedStronghold(ServerLevel level, ServerPlayer owner, boolean startAbove) {
 		level.getGameRules().set(GameRules.SPAWN_MOBS, false, level.getServer());
 		level.getGameRules().set(GameRules.SPAWNER_BLOCKS_WORK, false, level.getServer());
 		var locate = Objects.requireNonNull(level.findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED,
@@ -238,6 +282,6 @@ final class ExpeditionEndEntryClientScenario {
 		throw new AssertionError("No vanilla End portal frames in the generated portal room");
 	}
 
-	private record Fixture(BlockPos landing, BlockPos center, UUID dogId, int runtimeId) {
+	record Fixture(BlockPos landing, BlockPos center, UUID dogId, int runtimeId) {
 	}
 }
