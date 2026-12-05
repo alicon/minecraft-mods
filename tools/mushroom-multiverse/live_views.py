@@ -13,13 +13,14 @@ from uuid import uuid4
 
 RUN = re.compile(r"expedition-survival\.[A-Za-z0-9]{6,32}\Z")
 WINDOWS_RUN = re.compile(r"expedition-survival\.win-[0-9]{8}-[0-9]{6}-[a-f0-9]{8}\Z")
+LINUX_RUN = re.compile(r"linux-[0-9a-f]{24}\Z")
 WORKER = re.compile(r"mushroom-pool-[a-f0-9]{7,40}-client-[0-9]+\Z")
 ASSISTED = re.compile(r"mushroom-fortress-watch\.[A-Za-z0-9]{6,32}\Z")
 PNG_HEADER = b"\x89PNG\r\n\x1a\n"
 PNG_END = b"IEND\xaeB\x60\x82"
 MAX_FRAME = 4 * 1024 * 1024
-WINDOWS_FRAME_INTERVAL = 10
-WINDOWS_FRAME_TTL = 25
+REMOTE_FRAME_INTERVAL = 10
+REMOTE_FRAME_TTL = 25
 
 
 @dataclass(frozen=True)
@@ -27,22 +28,23 @@ class LiveView:
     report: Path
     stage: str
     activity: float
-    windows_run: str | None = None
-    windows_lines: tuple[str, ...] = ()
+    remote_run: str | None = None
+    remote_lines: tuple[str, ...] = ()
     frame_available: bool = True
+    host: str = "Mac"
 
     @property
     def run(self):
-        return self.windows_run or self.report.name
+        return self.remote_run or self.report.name
 
     def summary(self):
         title = {"assisted": "Assisted campaign", "benchmark": "Survival benchmark"}.get(self.stage, "Survival campaign")
-        return {"id": self.run, "platform": "Windows · Java" if self.windows_run else "Mac · Java", "title": title,
+        return {"id": self.run, "platform": f"{self.host} · Java", "title": title,
                 "frame_available": self.frame_available, "debug_lines": self.debug_lines()}
 
     def debug_lines(self):
-        if self.windows_run:
-            return list(self.windows_lines)
+        if self.remote_run:
+            return list(self.remote_lines)
         path = self.report / "debug-view.json"
         try:
             if path.is_symlink():
@@ -88,19 +90,19 @@ def _fresh_report(report, now, allow_assisted, benchmark=False):
     return None
 
 
-def _windows_benchmark(projection, now):
+def _remote_benchmark(projection, now, run_pattern, host):
     try:
         if projection.is_symlink():
             return None
         info = projection.stat()
-        if not now - 25 <= info.st_mtime <= now + 5 or info.st_size > 8192:
+        if not now - REMOTE_FRAME_TTL <= info.st_mtime <= now + 5 or info.st_size > 8192:
             return None
         data = json.loads(projection.read_text(encoding="utf-8"))
         run, lines = data["run"], data["lines"]
-        if WINDOWS_RUN.fullmatch(run) and isinstance(lines, list) and len(lines) <= 4 and all(
+        if run_pattern.fullmatch(run) and isinstance(lines, list) and len(lines) <= 4 and all(
                 isinstance(line, str) for line in lines):
             return LiveView(projection.parent, "benchmark", info.st_mtime, run, tuple(lines),
-                            data.get("frame_available") is True)
+                            data.get("frame_available") is True, host=host)
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return None
@@ -129,7 +131,10 @@ def list_views(qa_home, temp_root=Path("/private/tmp")):
         if view := _fresh_report(report, now, False, benchmark=True):
             feeds.setdefault(view.run, view)
     for projection in runs.glob("*/*/*/*/windows-debug-view.json"):
-        if view := _windows_benchmark(projection, now):
+        if view := _remote_benchmark(projection, now, WINDOWS_RUN, "Windows"):
+            feeds.setdefault(view.run, view)
+    for projection in (qa_home / "bench/linux-live").glob("*/linux-debug-view.json"):
+        if not projection.parent.is_symlink() and (view := _remote_benchmark(projection, now, LINUX_RUN, "Linux")):
             feeds.setdefault(view.run, view)
     return sorted(feeds.values(), key=lambda view: (view.stage == "assisted", view.activity), reverse=True)
 
@@ -191,12 +196,12 @@ def capture_native_frame(report, timeout):
     return None
 
 
-def _windows_frame(report):
+def _remote_frame(report, host):
     """Let the benchmark collector service demand on its existing poll."""
-    request = report / "windows-live-view-request"
+    request = report / f"{host}-live-view-request"
     now = time.time()
     try:
-        if not request.exists() or now - request.stat().st_mtime >= WINDOWS_FRAME_INTERVAL:
+        if not request.exists() or now - request.stat().st_mtime >= REMOTE_FRAME_INTERVAL:
             label = "99-live-multiverse-" + uuid4().hex[:16]
             pending = report / ("." + label)
             try:
@@ -204,8 +209,8 @@ def _windows_frame(report):
                 pending.replace(request)
             finally:
                 pending.unlink(missing_ok=True)
-        frame = report / "windows-live-frame.png"
-        if not frame.is_symlink() and 0 <= now - frame.stat().st_mtime <= WINDOWS_FRAME_TTL:
+        frame = report / f"{host}-live-frame.png"
+        if not frame.is_symlink() and 0 <= now - frame.stat().st_mtime <= REMOTE_FRAME_TTL:
             with frame.open("rb") as stream:
                 pixels = stream.read(MAX_FRAME + 1)
             if len(pixels) <= MAX_FRAME and pixels.startswith(PNG_HEADER) and pixels.endswith(PNG_END):
@@ -229,8 +234,8 @@ class LiveCapture:
         if not self._lock.acquire(blocking=False):
             return None
         try:
-            if view.windows_run:
-                return _windows_frame(view.report)
+            if view.remote_run:
+                return _remote_frame(view.report, view.host.lower())
             now = time.monotonic()
             self._recent = {path: cached for path, cached in self._recent.items() if cached[0] + 0.35 > now}
             cached = self._recent.get(view.report)
