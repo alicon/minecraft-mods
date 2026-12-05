@@ -1,6 +1,7 @@
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
 import { monitorPlayerLoop } from './expedition-player-monitor.mjs';
 import { noticeRepeatedBlock } from './expedition-noticing.mjs';
+import { watcherResponse } from './expedition-watcher-response.mjs';
 import { ObserverStop, observerStop } from './expedition-observer-stop.mjs';
 import assert from 'node:assert/strict';
 import { expeditionHomeDesignRequests } from './expedition-home-design.mjs';
@@ -90,6 +91,8 @@ const deathFile = join(dirname(statusFile), 'last-owner-death');
 const playtestLog = join(dirname(statusFile), 'playtest.log');
 const playerLoop = monitorPlayerLoop(dirname(statusFile));
 const noticeMovement = noticeRepeatedBlock();
+const respondToWatcher = watcherResponse(dirname(statusFile), process.env.MUSHROOM_EXPEDITION_WATCHER_ACTIVE === '1'
+  && process.env.MUSHROOM_EXPEDITION_WATCHER_REACTION === '1');
 const sideTrip = process.env.MUSHROOM_EXPEDITION_SIDE_TRIP === '1';
 const timingEnabled = process.env.MUSHROOM_EXPEDITION_TIMING === '1';
 const timingFile = join(dirname(statusFile), 'side-quest-timing.json');
@@ -245,6 +248,14 @@ async function action(name, args = {}) {
   }
   if (name === 'observe' && companion && await checkCompanion(result)) return playerAction('observe');
   if (name === 'observe' && campaignSaves) await maybeSaveCampaign(result);
+  if (name === 'observe' && respondToWatcher) {
+    const response = await respondToWatcher(result, action);
+    if (response) {
+      console.log(JSON.stringify({ at: new Date().toISOString(), action: 'watcher_response', ...response }));
+      await narrate('Decision', 'I’ve been here a while. I’ll try from a different angle.');
+      return playerAction('observe');
+    }
+  }
   return result;
 }
 

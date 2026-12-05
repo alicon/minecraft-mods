@@ -47,6 +47,7 @@ DEFINITIONS = Path(__file__).resolve().with_name('segments.json')
 CLIENT_GAME_TEST = ('mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/'
                     'dev/alicon/mushroomyorkie/entity')
 WATCHER_SOURCE = 'tools/mushroom-watcher/watch.py'
+WATCHER_REACTION_SOURCE = 'tools/playtest-harness/src/expedition-watcher-response.mjs'
 PASSIVE_MONITOR_SOURCES = tuple(f'{CLIENT_GAME_TEST}/{file}.java' for file in (
     'MushroomInvariantMonitor', 'ExpeditionSurvivalClientGameTest',
     'ExpeditionReunionClientScenario', 'ExpeditionEndReturnClientScenario',
@@ -345,6 +346,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         raise ValueError('--watcher requires a public Mac trial outside the production baseline')
     if watcher and not git('ls-tree', '-r', '--name-only', revision, '--', WATCHER_SOURCE):
         raise ValueError('The pinned revision has no expedition watcher support')
+    if watcher_reaction and not git('ls-tree', '-r', '--name-only', revision, '--', WATCHER_REACTION_SOURCE):
+        raise ValueError('The pinned revision has no watcher reaction support')
     native_revision = display_runtime(REPO, revision) if requested_hud is True else revision
     supports_hud = hud_supported(native_revision)
     hud_debug = supports_hud and requested_hud is not False

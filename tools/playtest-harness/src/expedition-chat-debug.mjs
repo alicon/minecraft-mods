@@ -46,6 +46,7 @@ export function latestDebugMessages(log, reviews, now) {
     const match = /^\[([^\]]+)\] (\w+) \| (.+)$/.exec(line);
     if (!match || !recent(match[1])) continue;
     const [, , kind, body] = match;
+    if (kind === 'Vision') messages.set('Vision', chatLine('Avatar', body));
     if (['Avatar', 'Companion', 'Design'].includes(kind)) messages.set(kind, chatLine(kind, body));
     if (kind === 'Decision' && body.startsWith('Campaign coach chose ')) {
       messages.set('Adviser', chatLine('Adviser', body.replace('Campaign coach chose ', '')));
@@ -69,6 +70,7 @@ export function latestDebugMessages(log, reviews, now) {
     ].filter(Boolean).join(', ');
     messages.set('Watchdog', chatLine('Watchdog', `${row.goal.replaceAll('-', ' ')} → ${row.result.replaceAll('-', ' ')}${details ? ` (${details})` : ''}.`));
   }
+  if (messages.has('Vision')) messages.set('Avatar', messages.get('Vision'));
   return ['Avatar', 'Companion', 'Design', 'Adviser', 'Watchdog', 'Rules'].flatMap(source => messages.has(source) ? [[source, messages.get(source)]] : []);
 }
 
@@ -172,7 +174,8 @@ async function run(report, configPath) {
     ]);
     const relay = latestDebugMessages(log, reviews, now);
     // Give a fresh behavior notice the next Avatar turn.
-    const notice = latestNotice(actions, now, recentMillis, handledNotices);
+    const avatar = relay.find(([source, line]) => source === 'Avatar' && !spoken.has(line.slice(avatarPrefix.length)));
+    const notice = avatar ? null : latestNotice(actions, now, recentMillis, handledNotices);
     const quip = notice ? await noticeQuip(notice, spoken, voice) : null;
     if (notice) handledNotices.add(notice.id);
     const message = welcome ? ['QA', `[QA] ${basename(report)}. Press T for the debug chat history.`]

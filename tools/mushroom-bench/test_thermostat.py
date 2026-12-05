@@ -8,7 +8,7 @@ import bet_queue
 import dreamers
 from information_value import finish, reserve
 from kb import writer
-from thermostat import cycle, review_triggers, sample_metrics
+from thermostat import cycle, heat_requests_variety, record_watcher_boredom, review_triggers, sample_metrics
 
 
 INPUTS = {'mod_build': 'mod', 'harness': 'bot', 'minecraft': '1.21.11', 'scenario': 'iron',
@@ -58,6 +58,25 @@ class ExplorationTests(unittest.TestCase):
             three = cycle(db, next_hour)
             self.assertLess(three['temperature'], two['temperature'])
             self.assertEqual(three['empty_cycles'], 0)
+
+    def test_watcher_stall_reheats_and_requests_variety_once_per_episode(self):
+        first = datetime.fromtimestamp(7200, timezone.utc)
+        second = datetime.fromtimestamp(10800, timezone.utc)
+        third = datetime.fromtimestamp(14400, timezone.utc)
+        signal = {'episode': 'same-stall', 'kind': 'idle'}
+        with writer(self.db) as db:
+            one = cycle(db, first)
+            report = self.db.parent / 'public-run'
+            record_watcher_boredom(db, report, '1970-01-01T02:10:00+00:00', signal)
+            record_watcher_boredom(db, report, '1970-01-01T02:20:00+00:00', signal)
+            two = cycle(db, second)
+            self.assertAlmostEqual(two['temperature'], one['temperature'] + 0.2)
+            self.assertEqual((two['watcher_bored_runs'], two['watcher_bored_episodes']), (1, 1))
+            covered = dict(two, entropy=1, empty_cycles=0)
+            triggers = review_triggers(covered)
+            self.assertTrue(any(trigger.get('watcher_bored_runs') == 1 for trigger in triggers))
+            self.assertTrue(heat_requests_variety(db, second.timestamp()))
+            self.assertEqual(cycle(db, third)['watcher_bored_episodes'], 0)
 
     def test_fresh_lenses_run_independently_and_fill_unrepresented_targets(self):
         barrier = Barrier(4, timeout=2)

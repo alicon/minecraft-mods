@@ -3,9 +3,8 @@
 
   watch.py [--report DIR] [--every 8] [--frames 4] [--model gpt-5-mini]
 
-Every couple of seconds it grabs a frame through the in-game frame inbox. Every --every seconds, or
-right away when the action log shows the bot bumping the same block again, it sends the latest frames
-and recent actions to a fast vision model. The reply (what it noticed, plus a one-liner in the bot's
+It grabs frames through the in-game frame inbox. Every --every seconds, with a fresh frame in hand,
+it sends the last few frames and recent actions to a fast vision model. The reply (what it noticed, plus a one-liner in the bot's
 voice) is appended to REPORT/watcher.jsonl and printed.
 
 The OpenAI key comes from OPENAI_API_KEY, or else the macOS keychain item "mushroom-watcher".
@@ -15,6 +14,7 @@ import base64
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -26,7 +26,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-multiverse'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-bench'))
 import live_views  # noqa: E402
+from kb import KNOWLEDGE_DATABASE, writer  # noqa: E402
+from thermostat import record_watcher_boredom  # noqa: E402
 
 QA_HOME = Path.home() / 'Library' / 'Application Support' / 'MushroomQA'
 BLOCK_AT = re.compile(r'blocked by (minecraft:[a-z0-9_]+) at (-?\d+,-?\d+,-?\d+)')
@@ -40,7 +43,9 @@ around doing nothing is itself worth calling out, sarcastically): walking into t
 staring at a wall, pacing, walking sideways, ignoring a mob, standing in the dark, losing Mushroom,
 digging itself into a hole. Also notice genuinely good moves.
 
-Use consistent names for the same trouble across looks. Vary the wording of each line.
+Use kind "idle" if the player is standing around doing nothing. Sleeping, crafting, eating and
+waiting for an active action to finish are not idle. For other stalls set stuck=true. Use consistent
+names for the same trouble across looks. Vary the wording of each line.
 
 Reply with JSON only:
 {"noticed": [{"kind": "short_snake_case", "evidence": "what in the frames or actions shows it", "stuck": true|false}],
@@ -138,14 +143,45 @@ def noticed_actions(verdict, actions, at):
     return results
 
 
+class Boredom:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.start = None
+        self.last = None
+        self.count = 0
+
+    def observe(self, events, at):
+        finding = next((event for event in events if event['kind'] == 'idle' or event['stuck']), None)
+        if not finding:
+            self.reset()
+            return None
+        moment = datetime.fromisoformat(at)
+        if self.last:
+            elapsed = (moment - self.last).total_seconds()
+            if elapsed <= 0:
+                return None
+            if elapsed > 40:
+                self.reset()
+        self.last = moment
+        self.start = self.start or at
+        self.count += 1
+        if self.count >= 3:
+            return {'episode': self.start, 'count': self.count, 'kind': finding['kind'],
+                    'position': finding.get('position')}
+
+
 def caption_due(kinds, previous, elapsed, min_gap=30, reminder=90):
     return bool(kinds and elapsed >= (reminder if kinds & previous else min_gap))
 
 
-def write_hud_caption(report, line):
+def publish_caption(report, line, at):
     pending = report / f'.watcher-hud-{os.getpid()}.tmp'
     pending.write_text(line, encoding='utf-8')
     pending.replace(report / 'watcher-hud.txt')
+    with (report / 'playtest.log').open('a', encoding='utf-8') as out:
+        out.write(f"[{at}] Vision | {line}\n")
 
 
 def ask(model, key, frames, actions):
@@ -175,6 +211,7 @@ def main():
     parser.add_argument('--every', type=float, default=8)
     parser.add_argument('--frames', type=int, default=4)
     parser.add_argument('--model', default=os.environ.get('MUSHROOM_WATCHER_MODEL', 'gpt-5-mini'))
+    parser.add_argument('--knowledge-db', type=Path, default=QA_HOME / KNOWLEDGE_DATABASE)
     parser.add_argument('--once', action='store_true', help='one look, then exit')
     args = parser.parse_args()
     key = api_key()
@@ -187,9 +224,12 @@ def main():
     last_look = 0.0
     seen_bumps = set()
     delivered_lines = set()
+    boredom = Boredom()
+    recorded_episode = None
     spoke_at, spoke_kinds = float('-inf'), frozenset()
     while (report / 'status').exists() and (report / 'status').read_text().strip() in ('ready', 'starting'):
         png = live_views.capture_native_frame(report, capture.timeout)
+        jpeg = None
         if png:
             jpeg = small_jpeg(png)
             if jpeg:
@@ -197,9 +237,10 @@ def main():
         actions = recent_actions(report)
         new_bumps = [spot for spot in bumping(actions) if spot not in seen_bumps]
         due = time.monotonic() - last_look >= args.every
-        if frames and due:
+        if jpeg and due:
             seen_bumps.update(new_bumps)
             last_look = time.monotonic()
+            observed_at = datetime.now(timezone.utc).isoformat()
             try:
                 verdict, seconds = ask(args.model, key, list(frames), actions)
             except urllib.error.HTTPError as error:
@@ -213,21 +254,32 @@ def main():
                 time.sleep(2)
                 continue
             row = {**verdict, 'at': datetime.now(timezone.utc).isoformat(), 'model': args.model,
-                   'seconds': seconds, 'frames': len(frames), 'trigger': 'bumping' if new_bumps else 'periodic'}
-            with open(report / 'watcher.jsonl', 'a') as out:
-                out.write(json.dumps(row) + '\n')
+                   'observed_at': observed_at, 'seconds': seconds, 'frames': len(frames), 'trigger': 'bumping' if new_bumps else 'periodic'}
             events = noticed_actions(verdict, actions, row['at'])
+            signal = boredom.observe(events, observed_at)
+            if signal:
+                row['boredom'] = signal
+            with (report / 'watcher.jsonl').open('a') as out:
+                out.write(json.dumps(row) + '\n')
+            if signal and signal['episode'] != recorded_episode:
+                try:
+                    with writer(args.knowledge_db, timeout=0.5) as db:
+                        record_watcher_boredom(db, report, row['at'], signal)
+                    recorded_episode = signal['episode']
+                except (OSError, sqlite3.Error) as error:
+                    print(f'watcher could not record boredom: {error}', file=sys.stderr, flush=True)
             if events:
                 # The native controller also opens this trace in append mode.
                 entries = ''.join(json.dumps(event) + '\n' for event in events)
                 with (report / 'actions.jsonl').open('ab', buffering=0) as trace:
                     trace.write(entries.encode())
-            line = ' '.join(str(verdict.get('line', '')).split())[:160]
+            raw_line = verdict.get('line')
+            line = ' '.join(raw_line.split())[:160] if isinstance(raw_line, str) else ''
             line_key = line.casefold()
-            kinds = frozenset(event['kind'] for event in events if event['stuck'])
+            kinds = frozenset(event['kind'] for event in events if event['stuck'] or event['kind'] == 'idle')
             now = time.monotonic()
             if line and line_key not in delivered_lines and caption_due(kinds, spoke_kinds, now - spoke_at):
-                write_hud_caption(report, line)
+                publish_caption(report, line, row['at'])
                 delivered_lines.add(line_key)
                 spoke_at, spoke_kinds = now, kinds
             stuck = ' [STUCK]' if any(event['stuck'] for event in events) else ''

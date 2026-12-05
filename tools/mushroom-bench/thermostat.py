@@ -16,6 +16,14 @@ CREATE TABLE IF NOT EXISTS improvement_cycle (
     hour INTEGER PRIMARY KEY,
     snapshot TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS qa_watcher_boredom (
+    report TEXT NOT NULL,
+    episode TEXT NOT NULL,
+    at REAL NOT NULL,
+    kind TEXT NOT NULL,
+    PRIMARY KEY (report, episode)
+);
+CREATE INDEX IF NOT EXISTS qa_watcher_boredom_at ON qa_watcher_boredom(at);
 """
 FLOOR = 2
 CAP = 3
@@ -96,6 +104,11 @@ def reconcile_gates(qa_home, db, record):
             record(db, path, receipt)
 
 
+def record_watcher_boredom(db, report, at, signal):
+    db.execute('INSERT OR IGNORE INTO qa_watcher_boredom VALUES (?, ?, ?, ?)',
+               (str(report.resolve()), signal['episode'], datetime.fromisoformat(at).timestamp(), signal['kind']))
+
+
 def cycle(db, as_of, *, dry_run=False):
     hour = int(as_of.timestamp() // 3600)
     latest = db.execute('SELECT hour, snapshot FROM improvement_cycle ORDER BY hour DESC LIMIT 1').fetchone()
@@ -113,6 +126,11 @@ def cycle(db, as_of, *, dry_run=False):
                 and datetime.fromisoformat(row['updated_at']).timestamp() > start for row in bets)
     temperature = previous.get('temperature', MINIMUM)
     temperature = max(MINIMUM, temperature - STEP * promotions) if promotions else min(1.0, temperature + STEP)
+    bored_runs, bored_episodes = db.execute(
+        'SELECT count(DISTINCT report), count(*) FROM qa_watcher_boredom WHERE at > ? AND at <= ?',
+        (start, end)).fetchone()
+    if bored_runs:
+        temperature = min(1.0, temperature + STEP)
     samples = sample_metrics(db, end - 24 * 3600, end)
     mechanisms = len({bet_queue.normalized(row['mechanism']) for row in on_bench})
     diversity = min(1, mechanisms / CAP)
@@ -122,6 +140,7 @@ def cycle(db, as_of, *, dry_run=False):
     empty = previous.get('empty_cycles', 0) + 1 if promotions == 0 else 0
     stalled_since = previous.get('stalled_since', hour) if empty > 1 else hour
     snapshot = {**samples, 'hour': hour, 'measured_at': end, 'temperature': round(temperature, 3), 'entropy': round(entropy, 3),
+                'watcher_bored_runs': bored_runs, 'watcher_bored_episodes': bored_episodes,
                 'active_mechanisms': mechanisms, 'world_diversity': world_diversity,
                 'world_biomes_per_hour': hourly['biomes_sampled'], 'world_scenarios_per_hour': hourly['scenarios_sampled'],
                 'states': dict(Counter(row['state'] for row in bets)), 'in_flight': len(active),
@@ -139,10 +158,12 @@ def review_triggers(snapshot):
         key = f'candidate-floor:{hour}:{active_issues}'
         triggers.append({'key': key, 'kind': 'candidate-floor',
                          'minimum': FLOOR, 'in_flight': count})
-    if snapshot['entropy'] < snapshot['temperature'] or snapshot['empty_cycles'] >= 2:
+    bored = snapshot.get('watcher_bored_runs', 0)
+    if snapshot['entropy'] < snapshot['temperature'] or snapshot['empty_cycles'] >= 2 or bored:
         triggers.append({'key': f'exploration-thermostat:{hour}', 'kind': 'exploration-thermostat',
                          'structural': True, 'temperature': snapshot['temperature'],
-                         'entropy': snapshot['entropy'], 'empty_cycles': snapshot['empty_cycles']})
+                         'entropy': snapshot['entropy'], 'empty_cycles': snapshot['empty_cycles'],
+                         **({'watcher_bored_runs': bored} if bored else {})})
     return triggers
 
 
@@ -154,4 +175,5 @@ def heat_requests_variety(db, at):
     if row is None:
         return False
     latest = json.loads(row[0])
-    return at - latest['measured_at'] < 7200 and latest['entropy'] < latest['temperature']
+    return at - latest['measured_at'] < 7200 and (
+        latest['entropy'] < latest['temperature'] or latest.get('watcher_bored_runs', 0) > 0)

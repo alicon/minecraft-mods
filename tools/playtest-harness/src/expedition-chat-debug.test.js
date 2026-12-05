@@ -29,3 +29,12 @@ test('arbitrary narration stays plain text and fits within the native chat limit
   assert.match(line, /^\[Adviser\] \/stop a x+…$/u);
   assert.ok(line.length < 256);
 });
+
+test('a fresh Vision caption is delivered in Avatar voice ahead of the canned line', async () => {
+  const { latestDebugMessages } = await import('./expedition-chat-debug.mjs');
+  const now = Date.parse('2026-12-05T13:00:00Z');
+  assert.deepEqual(latestDebugMessages([
+    '[2026-12-05T12:59:56Z] Vision | I guess I’m just gonna stand here all day.',
+    '[2026-12-05T12:59:58Z] Avatar | I’m putting that one on the highlight reel.',
+  ], [], now), [['Avatar', '[Avatar] I guess I’m just gonna stand here all day.']]);
+});

@@ -735,6 +735,20 @@ no OpenRouter key or the configured model cannot supply a fresh line. Set
 `MUSHROOM_EXPEDITION_NARRATOR_MODEL` to override the default model when
 `OPENROUTER_API_KEY` is present in the relay environment.
 
+On a visible Mac run, `bench.py run --watcher` enables frame-based Avatar
+captions. For a direct launcher, set `MUSHROOM_EXPEDITION_WATCHER=1`.
+The watcher uses the `mushroom-watcher` Keychain item. Vision captions
+take priority over fallback quips. Three consecutive idle or stuck looks
+write a boredom episode to `watcher.jsonl` and the knowledge store. #290
+counts each episode once, adds a temperature step, and requests variety in
+the next selection cycle.
+
+For the controller experiment, add `--watcher-reaction` (direct launcher
+`MUSHROOM_EXPEDITION_WATCHER_REACTION=1`). It tries one bounded side step
+on checked ground while the player is in a safe daylight Overworld state.
+The watcher and reaction remain opt-in, and their receipts are separate
+from the production baseline.
+
 An assisted campaign with an independent watchdog can read
 `campaign-priority.txt` in its report directory. The watchdog reads edits
 while the game is running and uses the priority when it ranks the tasks the

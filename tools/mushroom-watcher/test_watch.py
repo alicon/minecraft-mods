@@ -2,11 +2,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from watch import caption_due, noticed_actions, recent_actions, write_hud_caption
+from watch import Boredom, caption_due, noticed_actions, publish_caption, recent_actions
 
 
 class WatcherTests(unittest.TestCase):
-    def test_captions_are_hud_only_and_respect_new_and_repeated_trouble_gaps(self):
+    def test_caption_writes_the_hud_and_relay_and_respects_trouble_gaps(self):
         idle, blocked = {'idle'}, {'blocked'}
         self.assertFalse(caption_due(blocked, idle, 29))
         self.assertTrue(caption_due(blocked, idle, 30))
@@ -15,10 +15,10 @@ class WatcherTests(unittest.TestCase):
         self.assertFalse(caption_due(set(), idle, 900))
         with TemporaryDirectory() as directory:
             report = Path(directory)
-            write_hud_caption(report, 'First line')
-            write_hud_caption(report, 'Latest line')
+            publish_caption(report, 'First line', 'first')
+            publish_caption(report, 'Latest line', 'second')
             self.assertEqual((report / 'watcher-hud.txt').read_text(), 'Latest line')
-            self.assertFalse((report / 'playtest.log').exists())
+            self.assertEqual((report / 'playtest.log').read_text().splitlines()[-1], '[second] Vision | Latest line')
 
     def test_notice_records_include_observed_position_and_ignore_bad_kinds(self):
         verdict = {'noticed': [{'kind': 'idle', 'stuck': True, 'evidence': 'Standing near table'},
@@ -36,3 +36,17 @@ class WatcherTests(unittest.TestCase):
                 '{"action":"observe"}\n{"action":"noticed","kind":"idle"}\n{"action":"unfinished"',
                 encoding='utf-8')
             self.assertEqual(recent_actions(report), [{'action': 'observe'}])
+
+    def test_three_distinct_looks_are_needed_and_a_clear_look_resets_the_streak(self):
+        boredom = Boredom()
+        idle = {'kind': 'idle', 'stuck': False}
+        stuck = {'kind': 'bumping', 'stuck': True}
+        self.assertIsNone(boredom.observe([idle, stuck], '2026-12-05T12:00:00+00:00'))
+        self.assertIsNone(boredom.observe([idle], '2026-12-05T12:00:08+00:00'))
+        signal = boredom.observe([stuck], '2026-12-05T12:00:16+00:00')
+        self.assertEqual(signal['count'], 3)
+        self.assertEqual(signal['episode'], '2026-12-05T12:00:00+00:00')
+        self.assertIsNone(boredom.observe([], '2026-12-05T12:00:24+00:00'))
+        self.assertIsNone(boredom.observe([idle], '2026-12-05T12:00:32+00:00'))
+        self.assertIsNone(boredom.observe([idle], '2026-12-05T12:00:40+00:00'))
+        self.assertIsNone(boredom.observe([idle], '2026-12-05T12:01:40+00:00'))
