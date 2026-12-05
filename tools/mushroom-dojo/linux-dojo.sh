@@ -5,7 +5,7 @@ set -eu
 REV=$1; DRILL=$2; TRIES=$3; shift 3
 case "$REV" in ''|*[!0-9a-f]*) exit 2 ;; esac
 [ "$(printf '%s' "$REV" | wc -c)" -eq 40 ] || exit 2
-case "$DRILL" in walk|log|survive) ;; *) exit 2 ;; esac
+case "$DRILL" in walk|log|survive|parkour) ;; *) exit 2 ;; esac
 case "$TRIES" in ''|*[!0-9]*) exit 2 ;; esac
 [ "$TRIES" -gt 0 ] || exit 2
 Q="${MUSHROOM_QA_HOME:-$HOME/.local/share/MushroomQA}"

@@ -1,3 +1,7 @@
+import { AGILITY, headingTo, steerToward } from './expedition-agility.mjs';
+
+export { headingTo };
+
 // A short jump toward the goal when native walking stalls on an ordinary obstacle (#301 dojo finding).
 // Allowlist only: hop when go_to stopped against a solid block or ran out of time, never on hazards.
 
@@ -11,11 +15,7 @@ export function canHopToward(result) {
   return !result?.arrived && HOPPABLE.test(reason) && !HAZARD.test(reason);
 }
 
-export function headingTo(from, to) {
-  return Math.atan2(-(to.x - from.x), to.z - from.z) * 180 / Math.PI;
-}
-
 /** One forward jump toward `target` ({x, z}); returns the move result. */
-export function hopToward(action, from, target, ticks = 12) {
-  return action('move', { yaw: headingTo(from, target), forward: true, jump: true, ticks });
+export function hopToward(action, from, target, ticks = AGILITY.hopTicks) {
+  return steerToward(action, from, target, { jump: true, look: AGILITY.turnWithTravel, ticks });
 }

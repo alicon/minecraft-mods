@@ -1973,3 +1973,22 @@ Cops and Robbers:
 - [ ] Robber capture, jail release, and gold recovery messages are understandable.
 - [ ] Fire truck and fire response behavior do not spam logs or chat.
 - [ ] No errors attributed to `cops_robbers` appear in the latest log.
+
+### Parkour in the skill dojo
+
+Run generated courses through `tools/mushroom-dojo/dojo.py run --mode fixed --drill parkour`.
+Use `--state` for the evidence directory and `--seed` plus `--level` to replay a course.
+A session generates a new layout for each try. Put `--dog` in a separate session to measure
+Mushroom's native follows, falls, teleports, and reunion. The player and companion versions are assisted.
+
+The native course awards progress only after landing at the next obstacle in order. Falling
+returns the player alive to the last gold checkpoint. Scoring combines obstacles cleared,
+completion time, and falls. The HUD and Multiverse show the same live progress.
+
+Run comparative parkour sessions with the production and candidate commits, using the same
+platform, seed, level, number of tries, input bridge, frame cap, and HUD settings. Pass their separate
+`results.jsonl` files to the existing Java gate through
+`--parkour-evidence BASE_JSONL CANDIDATE_JSONL`. The gate requires a positive paired result
+on at least 12 distinct course fingerprints before running its natural guards, including S0–S2.
+Use the existing Dojo annealing mode to explore shared agility parameters before confirming
+changes with the exact committed profiles.

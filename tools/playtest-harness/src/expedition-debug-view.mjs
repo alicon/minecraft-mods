@@ -9,7 +9,7 @@ const starting = new Set(['defense-config', 'starting']);
 const benchmarkReport = /^expedition-survival\.(?:[A-Za-z0-9]{6,32}|win-[0-9]{8}-[0-9]{6}-[a-f0-9]{8})$/;
 const dropped = new Set(['rules-only', 'expired', 'unsuitable-at-boundary', 'no-safe-task-boundary']);
 const playerActions = new Set(['go_to', 'move', 'interact_block', 'break_block', 'use_item', 'attack', 'craft']);
-const dojoGoals = { walk: 'Reach the drill target', log: 'Collect wood in the drill', survive: 'Survive the drill' };
+const dojoGoals = { walk: 'Reach the drill target', log: 'Collect wood in the drill', survive: 'Survive the drill', parkour: 'Run the parkour course' };
 const dogType = 'mushroom_yorkie:mushroom_yorkie';
 
 function plain(value) {
