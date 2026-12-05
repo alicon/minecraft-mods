@@ -27,8 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-multiverse'))
 import live_views  # noqa: E402
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-bench'))
-import postmortem  # noqa: E402
+import wheel  # noqa: E402
 
 QA_HOME = Path.home() / 'Library' / 'Application Support' / 'MushroomQA'
 BLOCK_AT = re.compile(r'blocked by (minecraft:[a-z0-9_]+) at (-?\d+,-?\d+,-?\d+)')
@@ -46,7 +45,14 @@ Vary your jokes; never reuse the wording of a recent line.
 Reply with JSON only:
 {"noticed": [{"kind": "short_snake_case", "evidence": "what in the frames or actions shows it", "stuck": true|false}],
  "line": "one short funny line in the bot's own first-person voice about what's happening (max 8 words, under 45 characters; it must fit one HUD row)",
- "suggestion": "one concrete thing it should do instead, or empty"}"""
+ "suggestion": "one concrete thing it should do instead, or empty",
+ "take_wheel": true|false,
+ "intent": "if take_wheel: what you will do with the controls, in one sentence"}
+
+The scripted autopilot is muscle memory; you are the prefrontal cortex. Set take_wheel whenever you would do
+something different from what it's doing, for any reason at all: it's stuck or dithering, you have a smarter
+move, Mushroom needs you, or there's something fun to do. You then get every control the player has (pathfinding,
+mining, building, crafting, fighting, eating, sleeping) until you hand back. Leave it false while things go well."""
 
 
 def api_key():
@@ -72,50 +78,18 @@ def latest_report():
     return max(candidates, key=lambda p: (p / 'status').stat().st_mtime) if candidates else None
 
 
-NUDGE = 'watcher-stuck.json'
-NUDGE_LOOKS = 2  # stuck on this many looks in a row before telling the controller
-NUDGE_GAP = 180  # seconds between nudges, so a rewind gets a fair chance
-
-
-def log_agrees(report, recent=30, tail_bytes=3_000_000):
-    """The action log also shows a dumb stretch (idle, cycle, repeat arrivals) running into the last `recent` seconds.
-
-    The watcher calls nearly every look stuck; acting on that alone would rewind constantly. A person acts when
-    what they see and the sense of getting nowhere agree, so the post-mortem rules must agree too."""
-    try:
-        with open(report / 'actions.jsonl', 'rb') as handle:
-            handle.seek(max(0, handle.seek(0, 2) - tail_bytes))
-            data = handle.read()
-    except OSError:
-        return False
-    with tempfile.TemporaryDirectory() as folder:
-        tail = Path(folder) / 'actions.jsonl'
-        tail.write_bytes(data.split(b'\n', 1)[-1] if len(data) == tail_bytes else data)
-        rows = postmortem.read_rows(tail)
-    if not rows:
-        return False
-    found = [f for f in postmortem.idle_stretches(rows) + postmortem.cycles(rows) + list(postmortem.hollow_arrivals(rows))
-             if f['kind'] == 'idle' or f['seconds'] >= postmortem.MIN_SECONDS]
-    latest = rows[-1]['t']
-    return any(postmortem.instant(f['end']).timestamp() >= latest - recent for f in found)
-
-
-def nudge(report, verdict):
-    """Tell the controller what it noticed; the controller drops the step and retries from its last save."""
-    path = report / NUDGE
-    if path.exists():
-        return False
-    stuck = next((n for n in verdict.get('noticed', []) if n.get('stuck')), {})
-    temporary = report / f'.{NUDGE}.watcher'
-    temporary.write_text(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'kind': stuck.get('kind', ''),
-                                     'evidence': stuck.get('evidence', ''),
-                                     'suggestion': verdict.get('suggestion', '')}))
-    temporary.replace(path)
-    return True
-
 
 SAY_PREFIX = 'Says · '
 SAY_SECONDS = 60
+
+
+def speak(report, line):
+    with open(report / 'watcher-narration.jsonl', 'a') as log:
+        log.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'source': 'Avatar', 'line': line}) + '\n')
+    # Pins older than the watcher-narration HUD read only playtest.log (chat) and debug-view.json.
+    stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+    with open(report / 'playtest.log', 'a') as log:
+        log.write(f'[{stamp}] Avatar | {line}\n')
 
 
 def show_on_hud(report, line):
@@ -222,7 +196,6 @@ def main():
     spoke_at = -1e9
     spoke_kinds = frozenset()
     saying, say_until = '', 0.0
-    stuck_looks, nudged_at = 0, -1e9
     while (report / 'status').exists() and (report / 'status').read_text().strip() in ('ready', 'starting'):
         png = live_views.capture_native_frame(report, capture.timeout)
         if png:
@@ -258,18 +231,17 @@ def main():
             fresh = kinds and not (kinds & spoke_kinds)
             if line and (fresh and since >= args.min_gap or since >= args.reminder):
                 spoke_at, spoke_kinds = time.monotonic(), kinds or spoke_kinds
-                with open(report / 'watcher-narration.jsonl', 'a') as log:
-                    log.write(json.dumps({'at': row['at'], 'source': 'Avatar', 'line': line}) + '\n')
-                # Pins older than the watcher-narration HUD read only playtest.log (chat) and debug-view.json.
-                stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
-                with open(report / 'playtest.log', 'a') as log:
-                    log.write(f'[{stamp}] Avatar | {line}\n')
+                speak(report, line)
                 saying, say_until = line, time.monotonic() + SAY_SECONDS
-            stuck_looks = stuck_looks + 1 if any(n.get('stuck') for n in verdict.get('noticed', [])) else 0
-            if (stuck_looks >= NUDGE_LOOKS and time.monotonic() - nudged_at >= NUDGE_GAP and log_agrees(report)
-                    and nudge(report, verdict)):
-                nudged_at, stuck_looks = time.monotonic(), 0
-                print('    → nudged the controller', flush=True)
+            intent = ' '.join(str(verdict.get('intent', '')).split())[:300]
+            if verdict.get('take_wheel') is True and intent:
+                print(f'    → taking the wheel: {intent}', flush=True)
+                def frame():
+                    png = live_views.capture_native_frame(report, capture.timeout)
+                    return small_jpeg(png) if png else None
+                outcome = wheel.drive(report, key, args.model, intent, frame, lambda said: speak(report, said))
+                print(f'    ← handed back: {outcome}', flush=True)
+                frames.clear()
             stuck = ' [STUCK]' if any(n.get('stuck') for n in verdict.get('noticed', [])) else ''
             print(f"{row['at'][11:19]} ({seconds}s){stuck} {verdict.get('line', '')}", flush=True)
             for noticing in verdict.get('noticed', []):
