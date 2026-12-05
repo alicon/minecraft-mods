@@ -24,7 +24,8 @@ from creative_rotation import CreativeRotation, NATIVE_PROOF
 from fixtures import K, cases, now, read_json, sha256, write_json
 from history import mac_report
 from information_value import fingerprint, heartbeat_ready, history, reserve, samples
-from java_information import chat_debug_value, choose_trial, java_inputs, needs_rig_review, record_java_result
+from java_information import chat_debug_value, choose_trial, java_inputs, needs_rig_review, record_java_result, world_identity
+from thermostat import heat_requests_variety
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
 from linux_worker import launch_linux_trial, recover_linux_trial
 from mac_retention import discard_mac_fixture_copy
@@ -262,11 +263,13 @@ class Backlog:
         active = {entry.get('input_fingerprint') for entry in state['live'].values()}
         at = time.time()
         with samples(self.qa, write=True) as db:
-            target = choose_trial(db, candidates(), active, host, at, new_inputs_only=self.new_inputs_only)
+            target = choose_trial(db, candidates(), active, host, at, new_inputs_only=self.new_inputs_only,
+                                  explore=heat_requests_variety(db, at))
             if target is None:
                 return None
             trial, entry, inputs, intent = target
-            if not reserve(db, run_id, inputs, intent, at):
+            if not reserve(db, run_id, inputs, intent, at,
+                           world=world_identity(trial.creative or trial.name, trial.case, self.definition(trial))):
                 return None
         entry.update(input_fingerprint=fingerprint(inputs), qa_intent=intent)
         return trial, entry

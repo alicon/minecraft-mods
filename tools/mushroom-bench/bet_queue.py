@@ -108,7 +108,7 @@ def apply_gate(db, digest, receipt):
         generation = (SELECT generation FROM gate_generation WHERE receipt_sha256 = ?)
         WHERE state = 'gating' AND candidate = ? AND base = ? AND lane = ?
           AND (? IS NULL OR issue = ?)""",
-               (state, receipt['at'], digest, receipt['candidate'], receipt['base'], receipt['host'],
+               (state, receipt.get('completed_at') or now(), digest, receipt['candidate'], receipt['base'], receipt['host'],
                 receipt.get('bet_issue'), receipt.get('bet_issue')))
 
 

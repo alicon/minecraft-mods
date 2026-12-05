@@ -8,7 +8,7 @@ import re
 import subprocess
 
 from fixtures import read_json
-from information_value import fingerprint, finish, heartbeat_ready, history
+from information_value import fingerprint, finish, heartbeat_ready, history, reserve, samples
 from results import read_log
 
 
@@ -61,6 +61,22 @@ def java_inputs(trial, segment, host, bridge_digest):
             'platform': host, 'lane': JAVA_LANES[host]}
 
 
+def world_identity(name, case, definition):
+    identity, seed, _ = case
+    return canonical_digest([seed, name, identity, definition['start']['origin']])
+
+
+def record_gate_start(home, run_id, *, name, case, revision, rate, definition, host, bridge, purpose, budget):
+    from types import SimpleNamespace
+    import time
+
+    trial = SimpleNamespace(revision=revision, case=case, name=name, creative=None, rate=rate)
+    inputs = java_inputs(trial, definition, host, bridge)
+    with samples(home, write=True) as db:
+        return reserve(db, run_id, inputs, 'gate', time.time(), purpose=purpose, budget=budget,
+                       world=world_identity(name, case, definition))
+
+
 def needs_rig_review(db, key):
     """Allow one routine retry without counting setup failures as gameplay."""
     recent = db.execute(
@@ -70,9 +86,10 @@ def needs_rig_review(db, key):
     return recent == [(None,), (None,)]
 
 
-def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False):
+def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False, explore=False):
     """Prefer an unsettled input. A settled pass can use the lane heartbeat."""
     heartbeat = None
+    novel = None
     due = heartbeat_ready(db, JAVA_LANES[host], at)
     recent = set()
     for trial, position, inputs in candidates:
@@ -85,11 +102,18 @@ def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False):
         score = history(db, key)
         if (not getattr(trial, 'heartbeat_only', False)
                 and not score['settled'] and (not new_inputs_only or not score['n'])):
-            return trial, position, inputs, 'routine'
+            if not explore:
+                return trial, position, inputs, 'routine'
+            if novel is None or score['n'] < novel[0]:
+                novel = score['n'], (trial, position, inputs, 'routine')
+                if score['n'] == 0:
+                    return novel[1]
         if due and score['settled'] and not score['known_failure']:
             last = db.execute('SELECT max(started) FROM qa_sample WHERE fingerprint=?', (key,)).fetchone()[0]
             if heartbeat is None or last < heartbeat[0]:
                 heartbeat = last, (trial, position, inputs, 'heartbeat')
+    if novel is not None:
+        return novel[1]
     return heartbeat[1] if heartbeat is not None else None
 
 
@@ -99,9 +123,13 @@ def record_java_result(db, run_id, receipt_path):
         raise ValueError('The admitted Java run and receipt do not match')
     segment, = result['segments'].values()
     case, = segment['runs']
+    record_native_sample(db, run_id, result['revision'], case, result['finished_at'])
+
+
+def record_native_sample(db, run_id, revision, case, finished_at):
     report = Path(case['report'])
     code = case.get('returncode')
-    exact = read_log(report, 'source-build.txt').strip().split(',', 1)[0] == f'Revision {result["revision"]}'
+    exact = read_log(report, 'source-build.txt').strip().split(',', 1)[0] == f'Revision {revision}'
     reached_world = (report / 'status').is_file()
     outcome, kind = None, None
     if exact and reached_world:
@@ -110,4 +138,4 @@ def record_java_result(db, run_id, receipt_path):
         elif case['outcome'] in ('fail-mushroom', 'fail-bot', 'timeout'):
             outcome = 'fail'
             kind = 'mushroom' if case['outcome'] == 'fail-mushroom' else 'bot'
-    finish(db, run_id, outcome, result['finished_at'], report, reason=case['category'], kind=kind)
+    finish(db, run_id, outcome, finished_at, report, reason=case['category'], kind=kind)

@@ -12,6 +12,7 @@ import hashlib
 import json
 from itertools import zip_longest
 from pathlib import Path, PureWindowsPath
+import sqlite3
 from queue import Empty, Queue
 import re
 import signal
@@ -25,6 +26,8 @@ from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_jso
 from gate import (FIRST_LOOK, compare_gate, decisive_gate, gate_conditions, gate_table, post_gate_comment,
                   tick_rate_mismatches, trial_roster)
 from heldout import configured_holdout
+from information_value import DATABASE, samples
+from java_information import record_gate_start, record_native_sample
 from linux_worker import launch_linux_trial
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room
 from regression_guards import regression_guards
@@ -462,6 +465,18 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                         # The last waiting trial owns a slot. Standing work can fill any other slots.
                         gate_request.close()
                 case_root = evidence / 'runs' / revision / name / case[0] / trial_id
+                track_gate = gate_priority and not private and (qa_home / DATABASE).is_file()
+                native_source = adapted_revision if host == 'linux' and adapter and name in adapter['segments'] else revision
+                identity = f'{host}-{trial_id}-{name}-{case[0]}'
+                if track_gate:
+                    try:
+                        track_gate = record_gate_start(
+                            qa_home, identity, name=name, case=case, revision=native_source, rate=args.tick_rate,
+                            definition=selected[name], host=host, bridge=output['bridge_sha256'],
+                            purpose=run_id, budget=planned)
+                    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
+                        track_gate = False
+                        print(f'Public gate telemetry could not record a start: {error}', file=sys.stderr)
                 if host == 'windows':
                     result = launch_windows_trial(archive, digest, jar, output['bridge_sha256'],
                                                   revision, case_root, selected[name], case, slot,
@@ -476,6 +491,12 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                 else:
                     result = launch_trial(runtime, jar, revision, source, case_root, selected[name],
                                           case, slot, handle, args.tick_rate, stop)
+                if track_gate:
+                    try:
+                        with samples(qa_home, write=True) as db:
+                            record_native_sample(db, identity, native_source, result, now())
+                    except (OSError, ValueError, sqlite3.Error) as error:
+                        print(f'Public gate telemetry could not record an outcome: {error}', file=sys.stderr)
                 finish_case(host, name, case, trial_id, case_root, result)
                 if host in ('windows', 'linux'):
                     # A remote lease admits one startup. The next trial needs
@@ -961,7 +982,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     if args.issue is not None and not (args.issue == 191 and args.override is not None):
         metadata['issue_comment'] = post_gate_comment(
             args.issue, f'Benchmark `{candidate}` against `{base}` on {args.host} at {args.tick_rate} TPS.\n\n{table}')
-    receipt = {**metadata, **decision, 'measured_scope': list(decision['segments']), 'attempts': attempts}
+    receipt = {**metadata, **decision, 'measured_scope': list(decision['segments']),
+               'completed_at': now(), 'attempts': attempts}
     knowledge = [sys.executable, str(Path(__file__).with_name('kb.py')), '--qa-home', str(qa_home)]
     publish(receipt)
     recorded = subprocess.run([*knowledge, 'record-gate-result', '--gate-file', str(path)],

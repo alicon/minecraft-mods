@@ -16,6 +16,7 @@ import time
 
 import bet_queue
 import fix_attempts
+import thermostat
 from fixtures import now, read_json, sha256
 from history import Run, historical_reports, mac_report
 from information_value import SCHEMA as INFORMATION_SCHEMA
@@ -66,7 +67,7 @@ CREATE TABLE IF NOT EXISTS wtf (
     observed_at TEXT NOT NULL, prompt_sha256 TEXT NOT NULL, frame_sha256 TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS wtf_kind_revision ON wtf(kind, revision);
-""" + bet_queue.SCHEMA + fix_attempts.SCHEMA + INFORMATION_SCHEMA
+""" + bet_queue.SCHEMA + thermostat.SCHEMA + fix_attempts.SCHEMA + INFORMATION_SCHEMA
 
 CATEGORY_KIND = {'fail-bot': 'bot', 'fail-mushroom': 'mushroom', 'fail-harness': 'harness'}
 HYPOTHESIS_STATES = ('open', 'confirmed', 'refuted', 'shelved')
@@ -123,7 +124,7 @@ def record_gate_generation(db, path, receipt):
     db.execute('''INSERT INTO gate_generation
         (receipt_sha256, at, candidate, base, host, verdict, reason, receipt)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(receipt_sha256) DO NOTHING''',
-               (digest, receipt['at'], receipt['candidate'], receipt['base'], receipt['host'],
+               (digest, receipt.get('completed_at', receipt['at']), receipt['candidate'], receipt['base'], receipt['host'],
                 receipt['verdict'], receipt['reason'], str(path)))
     bet_queue.apply_gate(db, digest, receipt)
 
