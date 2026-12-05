@@ -38,6 +38,17 @@ class BetFactoryTests(unittest.TestCase):
                 bet_queue.begin_gate(db, 2, CANDIDATE, BASE, 'windows')
             self.assertEqual(rows, assign(db, {'mac': BASE, 'linux': BASE}, {'mac': 8, 'linux': 11}))
 
+    def test_structural_bets_get_the_next_open_lane(self):
+        with writer(self.database) as db:
+            self.register(db, 1)
+            self.register(db, 2)
+            self.register(db, 3)
+            db.execute("UPDATE candidate_bet SET state='passed', lane='mac' WHERE issue=1")
+            db.execute("UPDATE candidate_bet SET novelty='tweak' WHERE issue=2")
+            rows = assign(db, {'mac': BASE}, {'mac': 8}, held_out_ready=set())
+            self.assertEqual([(row['issue'], row['state']) for row in rows],
+                             [(1, 'passed'), (2, 'queued'), (3, 'building')])
+
     def test_current_pass_must_match_the_generation_and_exact_host(self):
         with writer(self.database) as db:
             self.register(db, 1)

@@ -25,12 +25,12 @@ def mac_canary(home, root, revision, gate, definition, profile_path=None):
                                                 'MUSHROOM_EXPEDITION_POLICY': 'fleet-hybrid',
                                                 'MUSHROOM_EXPEDITION_LIVE_VIEW': '0'}}
     if profile_path:
-        digest = gate['baritone_sha256']['candidate']
-        if sha256(profile_path) != digest:
+        profile_digest = gate['baritone_sha256']['candidate']
+        if sha256(profile_path) != profile_digest:
             raise ValueError('The Baritone canary needs the exact gated pathfinder artifact')
-        definition['baritone_sha256'] = digest
+        definition['baritone_sha256'] = profile_digest
         definition['environment'].update(MUSHROOM_EXPEDITION_BARITONE_JAR=str(profile_path),
-                                          MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG='0',
+                                          MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG='1',
                                           MUSHROOM_EXPEDITION_WALK_DRIVER='baritone')
     with TemporaryDirectory(prefix='mushroom-release-canary-', dir='/private/tmp') as source:
         work = Path(source)

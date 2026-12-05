@@ -299,11 +299,13 @@ def review_request(qa_home, repo, config, source=None):
                 root, database, run_read_only, common + (
                     f'Read the measured evidence at {packet_path} and relevant source at '
                     f'`{packet["source_revision"]}`. Leave other reviewer outputs unread. '
-                    'Propose up to two distinct natural-survival mechanisms, with criteria that can refute them. '
+                    'Propose up to two distinct natural-survival mechanisms that could turn a 0/10 or near-zero segment '
+                    'into one that passes most seeds. Give the expected pass counts and a paired test that can refute them. '
                     'In target, name the failure in your own words. In category, choose an exact evidence key '
                     'offered by the schema or use the empty string. Never paraphrase a category key. '
                     'Specify the mechanism as a short concrete phrase. A structural bet changes the decision mechanism. '
-                    'A tweak changes a parameter. Use the visible suite and keep assisted starts separate. '
+                    'Spend proposals on changing the mechanism. Consider a parameter tweak only if it can unlock the same scale of gain. '
+                    'Use the existing suite and keep assisted starts separate. '
                     f'Consult the visible candidate history {candidate_path} for deduplication and lineage ideas. '
                     'Use a nonzero lineage issue only when a retired candidate visibly improved a component '
                     'and you can name the different mechanism that preserves the improvement. '
@@ -332,7 +334,8 @@ def review_request(qa_home, repo, config, source=None):
             raise ValueError('The capability diagnosis has no supported structured conclusion')
         bets = ('Propose at most three structural bets. Each bet names a frozen segment, an exact category key if '
                 'applicable, an expected difference, a falsifiable experiment, and distinct measured success and '
-                'refutation rules. Put only the frozen segment ID in segment and the fixture details in experiment. '
+                'refutation rules. Aim to make a near-zero segment pass on most seeds. Give expected pass counts and put the '
+                'frozen segment ID in segment and fixture details in experiment. '
                 'Use normal survival actions and keep the original Mushroom with the owner. '
                 'Prefer bets that preserve watchability. Use precise evidence references and preserve uncertainty. '
                 'A zero product may mask useful segment movement. Separate gated cohorts from historical counts.')

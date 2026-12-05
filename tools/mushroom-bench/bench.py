@@ -24,7 +24,7 @@ from threading import Event, Lock
 from display_profile import checkout_blobs, display_runtime, runtime_groups as display_runtime_groups
 from fixture_adapters import assisted_comparison
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
-from gate import (FIRST_LOOK, compare_gate, decisive_gate, gate_conditions, gate_table, post_gate_comment,
+from gate import (BARITONE_OVERLAY, FIRST_LOOK, compare_gate, decisive_gate, gate_conditions, gate_table, post_gate_comment,
                   tick_rate_mismatches, trial_roster)
 from gate_runtime import prepare_linux_revisions
 from heldout import configured_holdout
@@ -84,6 +84,8 @@ def reclassify_trial(path, trial, case, revision, definition, *, verify_source=F
         raise ValueError(f'Prior attempt is missing its report: {report}')
     if baritone_sha256 and (trial.get('baritone_sha256') != baritone_sha256
                              or trial.get('walk_driver') != 'baritone'
+                             or any((trial.get('baritone_settings') or {}).get(key) is not value
+                                    for key, value in BARITONE_OVERLAY.items())
                              or not clean_source_build(report, revision, baritone_sha256)):
         raise ValueError(f'Prior attempt did not verify the Baritone profile: {report}')
     if verify_source:
@@ -111,7 +113,8 @@ def import_trials(paths, expected, roster, definitions, *, linux_settings=None):
         if (any(previous.get(key) != expected.get(key) for key in key_fields)
                 or previous.get('live_view', True) != expected.get('live_view', True)
                 or any(previous.get(key, False) != expected.get(key, False)
-                       for key in ('chat_debug', 'hud_debug'))):
+                       for key in ('chat_debug', 'hud_debug'))
+                or expected.get('baritone_sha256') and previous.get('baritone_overlay') != BARITONE_OVERLAY):
             raise ValueError(f'Prior attempt does not match this revision, runtime and suite: {path}')
         for name, segment in previous['segments'].items():
             by_fixture = {case[0]: case for case in roster.get(name, ())}
@@ -342,7 +345,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         for segment in selected.values():
             segment['baritone_sha256'] = baritone_sha256
             segment['environment'].update(MUSHROOM_EXPEDITION_BARITONE_JAR=str(baritone_jar),
-                                          MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG='0',
+                                          MUSHROOM_EXPEDITION_BARITONE_RENDER_DEBUG='1',
                                           MUSHROOM_EXPEDITION_WALK_DRIVER='baritone')
     if not live_view:
         for segment in selected.values():
@@ -432,6 +435,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         'tick_rate': args.tick_rate,
         'chat_debug': chat_debug,
         'hud_debug': hud_debug,
+        'baritone_overlay': BARITONE_OVERLAY,
         **({'hud_fps_sampled': True} if getattr(args, 'sample_hud_fps', False) else {}),
         'live_view': live_view,
         'started_at': now(),
@@ -748,6 +752,7 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
                 or result.get('hud_fps_sampled')
                 or result.get('hud_debug', False) != hud_debug
                 or result.get('baritone_sha256') != baritone_sha256
+                or baritone_sha256 and result.get('baritone_overlay') != BARITONE_OVERLAY
                 or result.get('walk_driver') != ('baritone' if baritone_sha256 else None)
                 or result.get('live_view', True) != live_view):
             continue
@@ -869,7 +874,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     # Leave an interrupted or inconclusive evaluation on the rejecting side.
     metadata = {'version': 1, 'candidate': candidate, 'base': base, 'host': args.host,
                 'tick_rate': args.tick_rate, 'at': now(), 'scope': selected,
-                'changed_paths': changed, 'change_kind': args.change_kind}
+                'changed_paths': changed, 'change_kind': args.change_kind,
+                'baritone_overlay': BARITONE_OVERLAY}
     if args.host == 'linux':
         metadata['platform'] = 'linux'
     if baritone_jar and selected:
@@ -985,30 +991,46 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
                 results[i] = merge_gate_results(results[i], result)
 
     def first_look(results, comparison):
-        def preview(full, held_out=None):
+        def preview(full, held_out=None, *, names=selected):
             samples = []
             for arm, revision in enumerate((base, candidate)):
                 result = {'segments': {}, 'conditions_by_segment': {}}
-                for name, segment in full[arm]['segments'].items():
-                    cases_for_segment = (held_out.roster[name] if held_out else
-                                         cases(qa_home / 'bench/fixtures', definitions[name], FIRST_LOOK))
-                    wanted = {case[0] for case in cases_for_segment[:FIRST_LOOK]}
-                    result['segments'][name] = summarize([row for row in segment['runs'] if row['fixture'] in wanted])
+                for name in names:
+                    segment = full[arm]['segments'].get(name)
+                    if segment is None:
+                        continue
+                    if all(name in cached['segments'] for cached in full):
+                        result['segments'][name] = segment
+                    else:
+                        cases_for_segment = (held_out.roster[name] if held_out else
+                                             cases(qa_home / 'bench/fixtures', definitions[name], FIRST_LOOK))
+                        wanted = {case[0] for case in cases_for_segment[:FIRST_LOOK]}
+                        result['segments'][name] = summarize([row for row in segment['runs'] if row['fixture'] in wanted])
                     result['conditions_by_segment'][name] = full[arm]['conditions_by_segment'][name]
                 if result['segments']:
                     result.update(next(iter(result['conditions_by_segment'].values())))
-                missing = [name for name in selected if name not in result['segments']]
+                missing = [name for name in names if name not in result['segments']]
                 if missing:
                     result = merge_gate_results(result, measure(revision, missing, held_out=held_out, k=FIRST_LOOK))
                 samples.append(result)
             return samples
 
-        visible = preview(results)
+        targets = [name for name in selected if name in args.claims]
+        remaining = [name for name in selected if name not in targets]
+        if targets and remaining:
+            visible = preview(results, names=targets)
+            decision = compare_gate(*visible, targets)
+            if decisive_gate(decision) == 'REJECT':
+                decision.update(reason='Decisive regression on a claimed segment',
+                                first_look={'trials_per_segment': FIRST_LOOK, 'verdict': 'REJECT'})
+                return decision
+            guards = preview(results, names=remaining)
+            visible = [merge_gate_results(target, guard) for target, guard in zip(visible, guards)]
+        else:
+            visible = preview(results)
         decision = comparison(*visible)
         verdict = decisive_gate(decision)
-        if verdict == 'PASS':
-            if holdout is None:
-                return None
+        if verdict == 'PASS' and holdout:
             blind = preview(collect_cohort(holdout), holdout)
             decision = comparison(*visible, held_out=blind)
             verdict = decisive_gate(decision)
@@ -1037,7 +1059,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
 
         results = collect_cohort()
         matched = [name for name in selected if all(name in result['segments'] for result in results)]
-        early = compare_gate(*results, matched) if matched and category_evidence is None and not holdout else None
+        early = compare_gate(*results, matched) if matched and category_evidence is None else None
         if early and early['regressions']:
             # A measured regression is enough to reject. Only a complete
             # comparison can grant permission to promote.
@@ -1046,15 +1068,14 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             comparison = partial(compare_gate, segments=selected, claims=args.claims, change_kind=args.change_kind,
                                  category_evidence=category_evidence)
             try:
-                decision = (first_look(results, comparison) if getattr(args, 'sequential', False) and args.claims
-                            and any(set(result['segments']) != set(selected) for result in results) else None)
+                decision = first_look(results, comparison) if getattr(args, 'sequential', False) else None
                 if decision is None:
                     finish_cohort(results)
                     decision = comparison(*results)
                     if decision['invalid_segments']:
                         retry_invalid(results, decision)
                         decision = comparison(*results)
-                if holdout and 'first_look' not in decision:
+                if holdout and 'first_look' not in decision and not decision['regressions']:
                     blind = collect_cohort(holdout)
                     finish_cohort(blind, holdout)
                     decision = comparison(*results, held_out=blind)
@@ -1083,8 +1104,12 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         table += '\nPassive categories require matching native monitors. Terminal failure counts are comparable.'
     print(table)
     if args.issue is not None and not (args.issue == 191 and args.override is not None):
-        metadata['issue_comment'] = post_gate_comment(
-            args.issue, f'Benchmark `{candidate}` against `{base}` on {args.host} at {args.tick_rate} TPS.\n\n{table}')
+        try:
+            metadata['issue_comment'] = post_gate_comment(
+                args.issue, f'Benchmark `{candidate}` against `{base}` on {args.host} at {args.tick_rate} TPS.\n\n{table}')
+        except (OSError, ValueError) as error:
+            metadata['issue_comment_failed'] = True
+            print(f'Gate result could not post to issue #{args.issue}: {type(error).__name__}', file=sys.stderr)
     receipt = {**metadata, **decision, 'measured_scope': list(decision['segments']),
                'completed_at': now(), 'attempts': attempts}
     knowledge = [sys.executable, str(Path(__file__).with_name('kb.py')), '--qa-home', str(qa_home)]
@@ -1160,7 +1185,7 @@ def parse_args():
     gate.add_argument('--tick-rate', type=int, choices=range(1, 1001), default=20, metavar='TPS')
     gate.add_argument('--slot-wait', type=int, default=3600, metavar='SECONDS')
     gate.add_argument('--sequential', action=argparse.BooleanOptionalAction, default=True,
-                      help='allow a decisive matched first look before completing the full cohort')
+                      help='stop at a decisive matched first look and continue close results')
     return parser.parse_args()
 
 

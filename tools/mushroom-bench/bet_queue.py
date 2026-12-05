@@ -44,7 +44,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS candidate_bet_gates ON candidate_bet(candidate
 CREATE UNIQUE INDEX IF NOT EXISTS candidate_bet_active_tweak ON candidate_bet(target)
     WHERE novelty = 'tweak' AND state IN ('queued', 'building', 'gating', 'blocked', 'passed');
 """
-PENDING = ('queued', 'building', 'gating', 'passed')
+PENDING = ('queued', 'building', 'gating')
 LANES = ('mac', 'linux', 'windows')
 REVISION = re.compile(r'[a-f0-9]{40}\Z')
 
