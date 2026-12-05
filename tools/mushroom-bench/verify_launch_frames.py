@@ -57,7 +57,7 @@ def scenario(home, host, mode):
         'stage': stage,
         'start': {'kind': 'archive' if case[2] else 'staged', 'origin': 'assisted'},
         'max_ticks': 3000,
-        'pass': {'status': 'finished', 'log_markers': []},
+        'pass': {'status': 'finished', 'native_markers': [], 'log_markers': []},
         'environment': environment,
         'work_type': role,
     }, case, visible
@@ -75,6 +75,16 @@ def check_frame(report, mode, revision, walking_digest):
         raise ValueError('The native client left its frame request pending')
     if mode == 'gate' and ((report / 'bridge.json').exists() or not (report / 'watcher-disabled').is_file()):
         raise ValueError('The scored launcher must keep the watcher disabled')
+
+
+def native_report(root, report):
+    if report == root:
+        candidates = list(root.glob('expedition-survival.*')) + list(root.glob('reports/expedition-survival.*'))
+        if len(candidates) == 1:
+            report = candidates[0]
+    if not report.resolve().is_relative_to(root.resolve()):
+        raise ValueError('The frame report is outside its launched trial')
+    return report
 
 
 def run_lane(home, output, host, revision, modes):
@@ -110,7 +120,7 @@ def run_lane(home, output, host, revision, modes):
                         unpack(archive, digest, source, revision)
                         result = launch_trial(home / 'mac-runtime', bridge, revision, source, root, segment,
                                               case, slot, lease, 20, stop)
-            report = Path(result['report'])
+            report = native_report(root, Path(result['report']))
             check_frame(report, mode, revision, walking_digest)
             results[mode] = {'frame': 'pass', 'report': str(report), 'trial_outcome': result['outcome']}
         except (OSError, RuntimeError, SubprocessError, ValueError) as error:
