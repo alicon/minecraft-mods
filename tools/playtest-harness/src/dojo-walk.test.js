@@ -70,10 +70,11 @@ test('unstuck strategies try moves before giving up', async () => {
 });
 
 test('score ordering: reached beats not reached, faster beats slower', () => {
-  const base = { reached: true, ticks: 100, progress: 1, facingError: 0 };
+  const base = { reached: true, ticks: 55, progress: 1, facingError: 0 };
   assert.ok(walkScore(base) > walkScore({ ...base, ticks: 300 }));
   assert.ok(walkScore({ ...base, ticks: 600, facingError: 90 }) > walkScore({ reached: false, progress: 0.99 }));
   assert.equal(walkScore(base), 100);
+  assert.ok(walkScore(base) > walkScore({ ...base, wastedMotion: 4 }));
 });
 
 test('standing far below the marker is not arrival', async () => {

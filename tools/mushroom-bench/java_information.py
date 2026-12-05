@@ -8,13 +8,14 @@ import re
 import subprocess
 
 from fixtures import read_json
-from information_value import fingerprint, finish, heartbeat_ready, history, reserve, samples
+from information_value import end_entry_spot_check_ready, fingerprint, finish, heartbeat_ready, history, reserve, samples
+from java_priority import LANES as JAVA_LANES, NATIVE_RUNNER_PATHS
+from regression_guards import END_ENTRY
 from results import read_log
 from world_variety import seed_profiles
 
 
 REPO = Path(__file__).resolve().parents[2]
-JAVA_LANES = {'mac': 'Mac · Java', 'windows': 'Windows · Java', 'linux': 'Linux · Java'}
 HUD_SOURCE = ('mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/'
               'dev/alicon/mushroomyorkie/entity/ExpeditionDebugHud.java')
 HARNESS_PATHS = ('tools/playtest-harness', 'scripts/run-mushroom-java-survival.sh',
@@ -35,11 +36,12 @@ def java_build(revision, bridge_digest):
         raise ValueError('A Java scheduling fingerprint requires an exact revision')
     paths = ('mods/mushroom-the-yorkie', *HARNESS_PATHS)
     mod, *harness = git('rev-parse', *(f'{revision}:{path}' for path in paths)).splitlines()
+    native_runner = git('ls-tree', revision, '--', *NATIVE_RUNNER_PATHS)
     properties = git('show', f'{revision}:gradle.properties')
     match = re.search(r'^minecraft_version\s*=\s*(\S+)', properties, re.M)
     if not match:
         raise ValueError(f'Cannot identify the Minecraft version for {revision}')
-    return mod, canonical_digest([*harness, bridge_digest]), match[1]
+    return mod, canonical_digest([*harness, native_runner, bridge_digest]), match[1]
 
 
 def chat_debug_value(segment):
@@ -57,12 +59,14 @@ def hud_debug_value(revision, segment):
     return explicit if explicit is not None else ('1' if hud_supported(revision) else '0')
 
 
-def java_inputs(trial, segment, host, bridge_digest):
+def java_inputs(trial, segment, host, bridge_digest, *, observer_handoff=False):
     mod, harness, version = java_build(trial.revision, bridge_digest)
     identity, seed, archive = trial.case
     environment = {'MUSHROOM_EXPEDITION_HUD_DEBUG': hud_debug_value(trial.revision, segment),
                    'MUSHROOM_EXPEDITION_LIVE_VIEW': '1', **segment.get('environment', {})}
     environment['MUSHROOM_EXPEDITION_CHAT_DEBUG'] = chat_debug_value(segment)
+    if observer_handoff:
+        environment['MUSHROOM_EXPEDITION_OBSERVER_HANDOFF'] = '1'
     if host == 'linux':
         environment['MUSHROOM_EXPEDITION_LIVE_VIEW'] = '0'
     fixture = {'id': identity, 'seed': seed, 'stage': segment['stage'], 'origin': segment['start']['origin'],
@@ -89,7 +93,7 @@ def public_spawn_biomes(home):
     return profiles
 
 
-def world_identity(name, case, definition, *, home=None):
+def world_identity(name, case, definition, *, home=None, revision=None, tick_rate=None):
     identity, seed, _ = case
     origin = definition['start']['origin']
     key = canonical_digest([seed, name, identity, origin])
@@ -97,7 +101,8 @@ def world_identity(name, case, definition, *, home=None):
     profile = seed_profiles().get(seed)
     return json.dumps({'identity': key, 'seed': seed, 'spawn_biome': biome,
                        'screened_biome': profile['biome'] if profile else None,
-                       'scenario': name, 'rung': definition.get('rung')}, separators=(',', ':'))
+                       'scenario': name, 'rung': definition.get('rung'), 'revision': revision,
+                       'tick_rate': tick_rate}, separators=(',', ':'))
 
 
 def record_gate_start(home, run_id, *, name, case, revision, rate, definition, host, bridge, purpose, budget):
@@ -108,7 +113,7 @@ def record_gate_start(home, run_id, *, name, case, revision, rate, definition, h
     inputs = java_inputs(trial, definition, host, bridge)
     with samples(home, write=True) as db:
         return reserve(db, run_id, inputs, 'gate', time.time(), purpose=purpose, budget=budget,
-                       world=world_identity(name, case, definition, home=home))
+                       world=world_identity(name, case, definition, home=home, revision=revision, tick_rate=rate))
 
 
 def needs_rig_review(db, key):
@@ -120,9 +125,10 @@ def needs_rig_review(db, key):
     return recent == [(None,), (None,)]
 
 
-def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False, explore=False):
+def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False, explore=False, evidence=None):
     """Prefer an unsettled input. A settled pass can use the lane heartbeat."""
     heartbeat = None
+    spot_check = None
     novel = None
     due = heartbeat_ready(db, JAVA_LANES[host], at)
     recent = set()
@@ -134,6 +140,26 @@ def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False, exp
         if needs_rig_review(db, key):
             continue
         score = history(db, key)
+        if evidence is not None:
+            value = evidence.fixture(trial.revision, inputs)
+            heartbeat_only = getattr(trial, 'heartbeat_only', False) or inputs['scenario'] == END_ENTRY
+            if (not value.faded and not score['settled'] and (not heartbeat_only or value.churn)
+                    and (not new_inputs_only or not score['n'])):
+                rank = value.weight, -score['n'] if explore else 0
+                if novel is None or rank > novel[0]:
+                    novel = rank, (trial, position, inputs, 'routine')
+            if not due or score['known_failure'] or value.consistent == 'fail':
+                continue
+            if inputs['scenario'] == END_ENTRY:
+                if spot_check is None:
+                    spot_check = trial, position, inputs, 'heartbeat'
+            elif value.faded and value.spot_due and (heartbeat is None or value.weight > heartbeat[0]):
+                heartbeat = value.weight, (trial, position, inputs, 'heartbeat')
+            continue
+        if inputs['scenario'] == END_ENTRY:
+            if due and spot_check is None and not score['known_failure']:
+                spot_check = trial, position, inputs, 'heartbeat'
+            continue
         if (not getattr(trial, 'heartbeat_only', False)
                 and not score['settled'] and (not new_inputs_only or not score['n'])):
             if not explore:
@@ -148,6 +174,8 @@ def choose_trial(db, candidates, active, host, at, *, new_inputs_only=False, exp
                 heartbeat = last, (trial, position, inputs, 'heartbeat')
     if novel is not None:
         return novel[1]
+    if spot_check and end_entry_spot_check_ready(db, JAVA_LANES[host], at):
+        return spot_check
     return heartbeat[1] if heartbeat is not None else None
 
 

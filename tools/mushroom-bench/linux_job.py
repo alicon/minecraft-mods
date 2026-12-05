@@ -109,6 +109,11 @@ def run_job(bench, job_id):
         'MUSHROOM_EXPEDITION_HUD_DEBUG': request.get('environment', {}).get('MUSHROOM_EXPEDITION_HUD_DEBUG', '1'),
         'MUSHROOM_EXPEDITION_LIVE_VIEW': '1' if request.get('owner_live_view') is True else '0',
     }
+    if request['stage'] == 'dojo':
+        options = request.get('environment', {})
+        for name in ('MUSHROOM_DOJO_DRILL', 'MUSHROOM_DOJO_LEVEL', 'MUSHROOM_DOJO_TRIES', 'MUSHROOM_DOJO_SEED'):
+            if name in options:
+                env[name] = options[name]
     if request.get('fixture_sha256'):
         key = fixture_key(request['fixture_sha256'], request['restore_sha256'])
         fixture = bench / 'fixtures' / key
@@ -180,7 +185,7 @@ def owner_view(report):
         try:
             with projection.open('rb') as stream:
                 value = json.loads(stream.read(2049))
-            if isinstance(value, list) and len(value) <= 4 and all(
+            if isinstance(value, list) and len(value) <= 5 and all(
                     isinstance(line, str) and len(line) <= 220 for line in value):
                 lines = value
         except (OSError, ValueError):

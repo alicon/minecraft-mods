@@ -20,6 +20,7 @@ from fix_attempts import ARCHITECTURE_LABEL, repeated_patching
 from fixtures import read_json, write_json
 from gate import SIGNIFICANCE
 from kb import DEFAULT_QA_HOME, KNOWLEDGE_DATABASE, REVISION, record_gate_generation, writer
+from java_priority import gate_omissions
 import thermostat
 
 
@@ -62,17 +63,19 @@ def measured_gates(root, segment_names, as_of):
         records = bundle.get('hosts', {}) if bundle.get('version') == 2 else {bundle.get('host'): bundle}
         for host, record in records.items():
             rows = record.get('segments', {})
+            omitted = gate_omissions(record)
+            names = tuple(name for name in segment_names if name not in omitted)
             if (host not in ('mac', 'linux', 'windows') or record.get('host') != host
                     or record.get('candidate') != path.stem or record.get('verdict') != 'PASS'
                     or record.get('override') or record.get('invalid_segments')
-                    or set(rows) != set(segment_names) or not record.get('suite_sha256')
+                    or not names or set(rows) != set(names) or not record.get('suite_sha256')
                     or not record.get('bridge_sha256') or not record.get('tick_rate')):
                 continue
             at = utc(record['at'])
-            rates = tuple((name, rows[name].get('candidate_rate')) for name in segment_names)
+            rates = tuple((name, rows[name].get('candidate_rate')) for name in names)
             if at > as_of or any(rate is None or not 0 <= rate <= 1 for _, rate in rates):
                 continue
-            counts = tuple(rows[name].get('candidate_counts') for name in segment_names)
+            counts = tuple(rows[name].get('candidate_counts') for name in names)
             if all(counts):
                 counts = tuple((item['passes'], item['trials']) for item in counts)
                 if any(not 0 <= a <= b or b == 0 or a / b != rate for (a, b), (_, rate) in zip(counts, rates)):
@@ -191,7 +194,7 @@ def check(qa_home, db, *, as_of, started=None, dry_run=False, historical=False, 
     if autonomous and not historical:
         if not dry_run:
             thermostat.reconcile_gates(qa_home, db, record_gate_generation)
-        improvement = thermostat.cycle(db, as_of, dry_run=dry_run)
+        improvement = thermostat.cycle(db, as_of, dry_run=dry_run, qa_home=qa_home)
         covered = set(last_review.get('covered_triggers', ()))
         current_bets = [row['issue'] for row in bet_queue.inventory(db) if row['state'] in bet_queue.PENDING]
         inputs = {**improvement, 'in_flight': len(current_bets), 'active_issues': current_bets}

@@ -44,23 +44,26 @@ import net.minecraft.world.level.levelgen.Heightmap;
 final class ExpeditionDojoClientScenario {
 	private static final int TRY_TIMEOUT_TICKS = 2_400;
 	private static final int SITE_ATTEMPTS = 40;
+	private static final Pattern BATCH = Pattern.compile("dojo-([a-z][a-z-]{1,23})-level-([0-9]+)-tries-([0-9]+)(?:-tune-[0-9]+(?:-[a-z][a-z-]+)?)?");
 
 	private ExpeditionDojoClientScenario() {
 	}
 
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status) throws IOException {
-		String drill = env("MUSHROOM_DOJO_DRILL", "walk");
-		if (!List.of("walk", "log", "survive").contains(drill)) throw new AssertionError("Unknown dojo drill " + drill);
-		int tries = Integer.parseInt(env("MUSHROOM_DOJO_TRIES", "30"));
+		var identity = BATCH.matcher(env("MUSHROOM_EXPEDITION_SEGMENT", ""));
+		boolean scopedBatch = identity.matches();
+		String drill = env("MUSHROOM_DOJO_DRILL", scopedBatch ? identity.group(1) : "walk");
+		if (!drill.matches("[a-z][a-z-]{1,23}")) throw new AssertionError("Unknown dojo drill " + drill);
+		int tries = Integer.parseInt(env("MUSHROOM_DOJO_TRIES", scopedBatch ? identity.group(3) : "30"));
 		int distance = Integer.parseInt(env("MUSHROOM_DOJO_DISTANCE", "20"));
-		long seed = Long.parseLong(env("MUSHROOM_DOJO_SEED", "301"));
+		long seed = Long.parseLong(env("MUSHROOM_DOJO_SEED", env("MUSHROOM_EXPEDITION_SEED", "301")));
 		int radius = Integer.parseInt(env("MUSHROOM_DOJO_RADIUS", "1500"));
 		Path dir = status.getParent();
 		server.runOnServer(minecraft -> {
 			var level = minecraft.overworld();
 			level.getGameRules().set(GameRules.SPAWN_MOBS, false, minecraft);
 			level.getGameRules().set(GameRules.ADVANCE_TIME, false, minecraft);
-			level.setDayTime("survive".equals(drill) ? 14_000 : 1_000);
+			level.setDayTime(List.of("survive", "zombie", "skeleton", "creeper", "night-group", "shield", "retreat", "light", "shelter").contains(drill) ? 14_000 : 1_000);
 		});
 		BlockPos center = server.computeOnServer(minecraft -> minecraft.getPlayerList().getPlayer(ownerId).blockPosition());
 		Files.writeString(status, "ready");
@@ -75,7 +78,7 @@ final class ExpeditionDojoClientScenario {
 				}
 				context.waitTicks(5);
 			}
-			int level = 1;
+			int level = scopedBatch ? Integer.parseInt(identity.group(2)) : 1;
 			if (Files.exists(request)) {
 				// "key" or "key level": the arena seed and the drill difficulty.
 				String[] parts = Files.readString(request).trim().split("\\s+");
@@ -87,6 +90,10 @@ final class ExpeditionDojoClientScenario {
 			int attempt = n;
 			int arenaKey = key;
 			int drillLevel = level;
+			if (!List.of("walk", "log", "survive").contains(drill)) {
+				runScored(context, server, ownerId, status, center, random, attempt, arenaKey, drillLevel, drill);
+				continue;
+			}
 			String snapshotKey = arenaKey + "|" + drillLevel;
 			String arena = server.computeOnServer(minecraft -> {
 				// A repeated arena key is the second arm of a pair: put the terrain back exactly first.
@@ -139,6 +146,65 @@ final class ExpeditionDojoClientScenario {
 		System.out.printf("Dojo %s finished %d tries%n", drill, tries);
 	}
 
+	private static void runScored(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
+			BlockPos center, Random random, int attempt, int key, int difficulty, String drill) throws IOException {
+		int level = Math.min(10, difficulty);
+		boolean companion = "1".equals(env("MUSHROOM_DOJO_PARKOUR_DOG", "0"));
+		boolean gap = "gap".equals(drill);
+		boolean parkour = gap || "parkour".equals(drill);
+		var course = parkour ? server.computeOnServer(minecraft ->
+				new ExpeditionParkourCourse(minecraft, ownerId, center, random, level, companion, gap)) : null;
+		var lesson = parkour ? null : server.computeOnServer(minecraft ->
+				new ExpeditionDojoLesson(minecraft.overworld(), minecraft.getPlayerList().getPlayer(ownerId),
+						center, random, drill, Math.min(5, level)));
+		java.util.function.Function<MinecraftServer, com.google.gson.JsonObject> observe = minecraft ->
+				parkour ? course.observe(minecraft.overworld(), minecraft.getPlayerList().getPlayer(ownerId)) : lesson.observe();
+		try {
+			context.waitTicks(10);
+			server.runOnServer(minecraft -> {
+				if (parkour) course.start(minecraft.overworld().getGameTime());
+				else lesson.start();
+			});
+			Path dir = status.getParent();
+			Path live = dir.resolve("dojo-" + (parkour ? "parkour" : "lesson") + "-" + attempt + ".json");
+			atomicWrite(live, server.computeOnServer(observe::apply).toString());
+			var layout = parkour ? course.layout(attempt, key, level)
+					: server.computeOnServer(minecraft -> lesson.layout(attempt, key));
+			layout.addProperty("drill", drill);
+			if (!layout.has("biome")) {
+				String biome = server.computeOnServer(minecraft -> {
+					var owner = minecraft.getPlayerList().getPlayer(ownerId);
+					return minecraft.overworld().getBiome(owner.blockPosition()).unwrapKey()
+							.map(biomeKey -> biomeKey.identifier().toString()).orElse("unknown");
+				});
+				layout.addProperty("biome", biome);
+			}
+			atomicWrite(dir.resolve("dojo-arena-" + attempt + ".json"), layout.toString());
+			Path done = dir.resolve("dojo-done-" + attempt);
+			for (int tick = 0; !Files.exists(done); tick++) {
+				if ("failed".equals(Files.readString(status).trim()) || tick > TRY_TIMEOUT_TICKS) {
+					throw new AssertionError("The scored dojo controller did not finish try " + attempt);
+				}
+				if (tick % 5 == 0) ExpeditionCampaignCheckpoint.captureProgress(context, dir);
+				context.waitTicks(1);
+				var state = server.computeOnServer(observe::apply);
+				if (tick % 3 == 0 || state.get("completed").getAsBoolean()) atomicWrite(live, state.toString());
+			}
+			if (attempt % 10 == 1) context.takeScreenshot("dojo-" + drill + "-" + attempt);
+		} finally {
+			server.runOnServer(minecraft -> {
+				if (parkour) course.clear(minecraft.overworld());
+				else lesson.clear();
+			});
+		}
+	}
+
+	private static void atomicWrite(Path path, String contents) throws IOException {
+		Path pending = path.resolveSibling(path.getFileName() + ".tmp");
+		Files.writeString(pending, contents);
+		Files.move(pending, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+	}
+
 	/** Level 1 is a 20-block walk with up to 12 blocks of climb; each level adds distance and relief. */
 	private static String placeWalkArena(MinecraftServer minecraft, UUID ownerId, Random random, int attempt, int arenaKey,
 			int difficulty, int baseDistance, int radius, BlockPos spawn) {
@@ -157,6 +223,7 @@ final class ExpeditionDojoClientScenario {
 			if (start == null || target == null || Math.abs(start.getY() - target.getY()) > maxRise) continue;
 			// Higher levels insist on some relief so the walk is not a flat stroll.
 			if (difficulty > 1 && Math.abs(start.getY() - target.getY()) < Math.min(maxRise / 3, 8)) continue;
+			if (!watchBiome(level, start, arenaKey, site)) continue;
 			level.setBlockAndUpdate(target.below(), Blocks.GOLD_BLOCK.defaultBlockState());
 			owner.teleportTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
 			owner.setHealth(owner.getMaxHealth());
@@ -168,6 +235,20 @@ final class ExpeditionDojoClientScenario {
 					distance, target.getY() - start.getY(), difficulty, biome);
 		}
 		return null;
+	}
+
+	/** Assisted practice rotates scenery by arena key, with a small search budget and a dry-site fallback. */
+	private static boolean watchBiome(net.minecraft.server.level.ServerLevel level, BlockPos pos, int arenaKey, int site) {
+		if (site >= 3 || !"1".equals(System.getenv("MUSHROOM_DOJO_VARIETY"))) return true;
+		String biome = level.getBiome(pos).unwrapKey().map(key -> key.identifier().getPath()).orElse("");
+		return switch (Math.floorMod(arenaKey, 4)) {
+			case 0 -> biome.contains("snow") || biome.contains("taiga") || biome.contains("frozen");
+			case 1 -> biome.contains("mountain") || biome.contains("peaks") || biome.contains("windswept")
+					|| biome.contains("grove");
+			case 2 -> biome.contains("savanna") || biome.contains("desert") || biome.contains("badlands")
+					|| biome.contains("beach") || biome.contains("swamp");
+			default -> biome.contains("forest") || biome.contains("plains") || biome.contains("meadow");
+		};
 	}
 
 	/** Level 1 starts anywhere; higher levels start farther from the nearest tree. */
@@ -215,6 +296,8 @@ final class ExpeditionDojoClientScenario {
 		owner.removeAllEffects();
 		owner.setDeltaMovement(Vec3.ZERO);
 		owner.setAirSupply(owner.getMaxAirSupply());
+		owner.setYRot(0);
+		owner.setXRot(0);
 		owner.resetFallDistance();
 	}
 
@@ -256,8 +339,7 @@ final class ExpeditionDojoClientScenario {
 			List.of(EntityType.ZOMBIE, EntityType.SKELETON, EntityType.SPIDER, EntityType.CREEPER);
 
 	/**
-	 * Night on natural terrain with hostile mobs 9-14 blocks out, a stone sword and a little food.
-	 * Level 1: one or two mobs, 14 health, 14 food. Each level adds a mob and takes away 2 health.
+	 * Short night encounter on natural terrain with a nearby hostile, low health and low food.
 	 */
 	private static String placeSurviveArena(MinecraftServer minecraft, UUID ownerId, Random random, int attempt, int arenaKey,
 			int difficulty, int radius, BlockPos spawn) {
@@ -266,18 +348,18 @@ final class ExpeditionDojoClientScenario {
 		for (int site = 0; site < SITE_ATTEMPTS; site++) {
 			BlockPos start = dryFeet(level, spawn.getX() + random.nextInt(-radius, radius + 1),
 					spawn.getZ() + random.nextInt(-radius, radius + 1));
-			if (start == null) continue;
+			if (start == null || !watchBiome(level, start, arenaKey, site)) continue;
 			for (var old : level.getEntitiesOfClass(Monster.class, new AABB(start).inflate(64))) old.discard();
 			int count = Math.min(5, 1 + random.nextInt(2) + (difficulty - 1));
 			List<String> placed = new ArrayList<>();
 			List<Mob> mobs = new ArrayList<>();
 			for (int i = 0; i < count; i++) {
 				double angle = random.nextDouble() * Math.PI * 2;
-				int d = 9 + random.nextInt(6);
+				int d = i == 0 ? 2 + random.nextInt(2) : 7 + random.nextInt(5);
 				BlockPos at = dryFeet(level, start.getX() + (int) Math.round(Math.cos(angle) * d),
 						start.getZ() + (int) Math.round(Math.sin(angle) * d));
-				if (at == null) continue;
-				var type = NIGHT_MOBS.get(random.nextInt(NIGHT_MOBS.size()));
+				if (at == null || (i == 0 && Math.abs(at.getY() - start.getY()) > 1)) continue;
+				var type = i == 0 ? EntityType.ZOMBIE : NIGHT_MOBS.get(random.nextInt(NIGHT_MOBS.size()));
 				Mob mob = Objects.requireNonNull(type.create(level, EntitySpawnReason.TRIGGERED));
 				if (type == EntityType.SKELETON) mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
 				mob.setPos(at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
@@ -285,18 +367,23 @@ final class ExpeditionDojoClientScenario {
 				mobs.add(mob);
 				placed.add(EntityType.getKey(type).toString());
 			}
-			if (placed.isEmpty()) continue;
+			if (mobs.isEmpty() || mobs.getFirst().getType() != EntityType.ZOMBIE) continue;
 			owner.getInventory().clearContent();
+			owner.getInventory().setSelectedSlot(0);
 			owner.getInventory().add(new ItemStack(Items.STONE_SWORD));
 			owner.getInventory().add(new ItemStack(Items.COOKED_BEEF, 4));
 			owner.teleportTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
 			owner.setHealth(Math.max(6, 14 - 2 * (difficulty - 1)));
-			owner.getFoodData().setFoodLevel(14);
-			for (var mob : mobs) level.addFreshEntity(mob);
+			owner.getFoodData().setFoodLevel(9 + random.nextInt(4));
+			owner.getFoodData().setSaturation(0);
+			for (var mob : mobs) {
+				level.addFreshEntity(mob);
+				mob.setTarget(owner);
+			}
 			String biome = level.getBiome(start).unwrapKey().map(key -> key.identifier().toString()).orElse("unknown");
-			return ("{\"try\":%d,\"arena\":%d,\"drill\":\"survive\",\"start\":[%d,%d,%d],\"mobs\":[%s],\"level\":%d,\"biome\":\"%s\"}")
+			return ("{\"try\":%d,\"arena\":%d,\"drill\":\"survive\",\"start\":[%d,%d,%d],\"mobs\":[%s],\"duration_ticks\":%d,\"level\":%d,\"biome\":\"%s\"}")
 					.formatted(attempt, arenaKey, start.getX(), start.getY(), start.getZ(),
-							String.join(",", placed.stream().map(id -> "\"" + id + "\"").toList()), difficulty, biome);
+							String.join(",", placed.stream().map(id -> "\"" + id + "\"").toList()), 180 + 20 * difficulty, difficulty, biome);
 		}
 		return null;
 	}

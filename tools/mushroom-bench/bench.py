@@ -5,6 +5,7 @@ import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from dataclasses import asdict
 from datetime import datetime, timezone
 import fcntl
 from functools import partial
@@ -20,7 +21,9 @@ import subprocess
 import sys
 import tempfile
 from threading import Event, Lock
+from uuid import UUID
 
+from bench_mix import mix, request_work
 from display_profile import checkout_blobs, display_runtime, runtime_groups as display_runtime_groups
 from fixture_adapters import assisted_comparison
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
@@ -29,12 +32,16 @@ from gate import (BARITONE_OVERLAY, FIRST_LOOK, compare_gate, decisive_gate, gat
 from gate_runtime import prepare_linux_revisions
 from heldout import configured_holdout
 from information_value import DATABASE, samples
-from java_information import hud_supported, record_gate_start, record_native_sample
+from java_information import hud_supported, java_build, record_gate_start, record_native_sample, world_identity
+from java_priority import JavaEvidence, affects, changed_lines, gate_omissions, gate_scope
 from linux_worker import launch_linux_trial
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room
-from regression_guards import regression_guards
+from parkour_transfer import AGILITY_PATHS, AGILITY_PROFILE, verify_parkour_transfer
+from dojo_transfer import NATURAL_SUITE, compare_dojo
+from postmortem_metrics import record_trial
+from regression_guards import END_ENTRY, end_entry_gate_trigger, regression_guards
 from resource_starts import STAGES as RESOURCE_STAGES, configured_cases, read_roster, score_report
-from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, record_hud_condition, summarize,
+from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, headline, read_log, record_chat_condition, record_hud_condition, summarize,
                      violation_category, violation_counts, violation_events)
 from worker import REPO, admit_workers, clean_source_build, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
 from pool_supervisor import benchmark_host_receipts, recorded_java_pin
@@ -104,7 +111,7 @@ def reclassify_trial(path, trial, case, revision, definition, *, verify_source=F
             'imported_from': str(path), 'reclassified': True}
 
 
-def import_trials(paths, expected, roster, definitions, *, linux_settings=None):
+def import_trials(paths, expected, roster, definitions, *, linux_settings=None, baseline=False):
     """Resume only settled cases with the same source, bridge, rate and fixture."""
     collected = {}
     key_fields = ('revision', 'tick_rate', 'bridge_sha256', 'suite_sha256', 'snapshot_sha256',
@@ -115,28 +122,29 @@ def import_trials(paths, expected, roster, definitions, *, linux_settings=None):
         if (any(previous.get(key) != expected.get(key) for key in key_fields)
                 or previous.get('live_view', True) != expected.get('live_view', True)
                 or any(previous.get(key, False) != expected.get(key, False)
-                       for key in ('chat_debug', 'hud_debug'))
+                       for key in ('chat_debug', 'hud_debug', 'observer_handoff'))
                 or expected.get('baritone_sha256') and previous.get('baritone_overlay') != BARITONE_OVERLAY):
             raise ValueError(f'Prior attempt does not match this revision, runtime and suite: {path}')
         for name, segment in previous['segments'].items():
             by_fixture = {case[0]: case for case in roster.get(name, ())}
             for trial in segment['runs']:
+                if trial.get('observer_handoff', False) and not expected.get('observer_handoff', False):
+                    raise ValueError(f'Prior attempt contains an observer-enabled trial: {path}')
                 match = by_fixture.get(trial['fixture'])
                 if match is None:
                     continue
-                revision = expected.get('native_revision', expected['revision'])
+                revision = case_revision(expected, name)
+                if baseline and trial['outcome'] == 'fail-harness' and not (Path(trial['report']) / 'source-build.txt').is_file():
+                    continue
                 if linux_settings:
-                    adapter = expected.get('fixture_adapter')
-                    if adapter and name in adapter['segments']:
-                        revision = adapter['runtime_revisions']['base']
                     if (trial.get('revision') != revision or trial.get('host') != 'linux'
                             or trial['outcome'] == 'fail-harness'
                             or not linux_evidence_matches(trial, linux_settings)):
                         continue
                 item = reclassify_trial(path, trial, match, revision, definitions[name],
-                                        verify_source=linux_settings is not None,
+                                        verify_source=linux_settings is not None or bool(expected.get('fixture_adapter')),
                                         baritone_sha256=expected.get('baritone_sha256'))
-                if item is None:
+                if item is None or baseline and item['outcome'] == 'fail-harness':
                     continue
                 fixture_id = trial['fixture']
                 key = name, fixture_id
@@ -144,6 +152,13 @@ def import_trials(paths, expected, roster, definitions, *, linux_settings=None):
                     raise ValueError(f'Both prior attempts counted {name}/{fixture_id}')
                 collected[key] = item
     return collected
+
+
+def case_revision(attempt, name):
+    adapter = attempt.get('fixture_adapter')
+    if adapter and name in adapter['segments']:
+        return adapter['runtime_revisions']['base']
+    return attempt.get('native_revision', attempt['revision'])
 
 
 def linux_evidence_matches(trial, settings):
@@ -164,6 +179,7 @@ def import_standing_trials(bench, expected, roster, definitions, already):
         try:
             receipt = read_json(path)
             if (not receipt.get('standing_backlog') or not receipt.get('finished_at')
+                    or receipt.get('observer_handoff', False)
                     or receipt.get('run_id') != path.stem
                     or any(receipt.get(key, False) != expected.get(key, False)
                            for key in ('chat_debug', 'hud_debug'))
@@ -250,9 +266,10 @@ def mac_reattach_requests(paths, bench, output, roster, definitions, collected, 
         case = next((entry for entry in roster.get(name, ()) if entry[0] == fixture_id), None)
         identity = name, fixture_id
         if (case is None or identity in collected or identity in requests or 'windows_job' in request
-                or request.get('revision') != output.get('native_revision', revision) or request.get('seed') != case[1]
+                or request.get('revision') != case_revision(output, name) or request.get('seed') != case[1]
                 or request.get('stage') != definitions[name]['stage'] or type(request.get('pid')) is not int
                 or request.get('hud_debug', False) != output.get('hud_debug', False)
+                or request.get('observer_handoff', False) and not output.get('observer_handoff', False)
                 or request['pid'] < 2 or output['tick_rate'] != 20):
             raise ValueError(f'Incompatible Mac launch receipt: {path}')
         if case[2]:
@@ -303,7 +320,11 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if unknown:
         raise ValueError(f'Unknown segments: {", ".join(sorted(unknown))}')
     requested_hud = getattr(args, 'hud_debug', None)
-    chat_debug = getattr(args, 'chat_debug', args.host == 'linux')
+    chat_debug = getattr(args, 'chat_debug', True)
+    observer_thread = getattr(args, 'observer_thread', None)
+    if observer_thread and (args.host != 'mac' or args.baseline or getattr(args, 'gate_priority', False)
+                            or getattr(args, 'resume_standing', False)):
+        raise ValueError('Observer handoff uses isolated Mac trials outside the promotion gate')
     resume_standing = getattr(args, 'resume_standing', False)
     baritone_jar, baritone_sha256 = walking_profile(getattr(args, 'baritone_jar', None), args.host)
     if baritone_jar and (resume_standing or getattr(args, 'reattach_mac', ())):
@@ -332,16 +353,30 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         raise ValueError('--watch requires a public Linux trial outside the production baseline')
     live_view = ((args.host != 'linux' or linux_watch) and not private
                  and not getattr(args, 'gate_private_view', False))
+    if not live_view and observer_thread:
+        raise ValueError('Observer handoff requires a visible disposable trial')
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
         raise ValueError('--revision must identify an immutable commit by SHA')
     revision = git('rev-parse', '--verify', args.revision + '^{commit}')
-    native_revision = display_runtime(REPO, revision) if requested_hud is True else revision
+    native_revision = display_runtime(REPO, revision, hud=requested_hud is True, chat=chat_debug)
     supports_hud = hud_supported(native_revision)
     hud_debug = supports_hud and requested_hud is not False
     names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
+    after_promotion = getattr(args, 'after_promotion', False)
+    if after_promotion and not args.baseline:
+        raise ValueError('--after-promotion requires --baseline')
+    omitted_guards = set()
+    if after_promotion:
+        gate_path = qa_home / 'bench/gates' / f'{revision}.json'
+        receipt = benchmark_host_receipts(gate_path, revision).get(args.host, {}) if gate_path.is_file() else {}
+        if receipt.get('verdict') == 'PASS':
+            omitted_guards.update(gate_omissions(receipt))
+        omitted_guards = (omitted_guards | {END_ENTRY}) & set(names_to_run)
+        names_to_run = [name for name in names_to_run if name not in omitted_guards]
     selected = {name: {**item, 'environment': {**item.get('environment', {}),
                                                'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1' if chat_debug else '0',
-                                               'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0'}}
+                                               'MUSHROOM_EXPEDITION_HUD_DEBUG': '1' if hud_debug else '0',
+                                               'MUSHROOM_POSTMORTEM_BENCH': '1'}}
                 for name, item in definitions.items() if name in names_to_run}
     if baritone_jar:
         for segment in selected.values():
@@ -359,9 +394,10 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
             segment['environment']['MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW'] = '1'
         if getattr(args, 'sample_hud_fps', False):
             segment['environment']['MUSHROOM_EXPEDITION_HUD_SAMPLE_FPS'] = '1'
+    production_visibility = chat_debug and hud_debug
     if args.baseline and (args.segments is not None or args.k != K or args.tick_rate != 20
-                          or hud_debug != supports_hud or resume_standing):
-        raise ValueError('A production baseline requires fresh trials of the full fixed suite at 20 TPS with the default HUD')
+                          or not production_visibility or resume_standing):
+        raise ValueError('A production baseline requires the full fixed suite at 20 TPS with chat and HUD enabled')
     if resume_standing and args.host == 'mixed':
         raise ValueError('Standing receipts require one benchmark host')
     if baritone_jar and args.baseline and revision != production_pin(qa_home, args.host):
@@ -398,8 +434,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
             pin = pin or read_json(pool / 'pool-state.json')['mac']['latest_revision']
         if git('rev-parse', '--verify', pin + '^{commit}') != revision:
             raise ValueError(f'{revision} is not the {pin_host} production pin {pin}')
-        if linux_baseline:
-            adapter = assisted_comparison(REPO, 'linux', revision, revision, selected, definitions)
+        if args.host in ('mac', 'linux'):
+            adapter = assisted_comparison(REPO, args.host, revision, revision, selected, definitions)
     if resource:
         if resource['profiles'].keys() & configured_cases(fixtures, definitions):
             raise ValueError('A resource start reuses a frozen archive seed')
@@ -415,11 +451,10 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     archive, digest = snapshot(native_revision, bench / 'snapshots')
     if adapter:
         adapted_revision = adapter['runtime_revisions']['base']
-        if hud_debug:
-            adapted_revision = display_runtime(REPO, adapted_revision)
-            adapter['runtime_revisions']['base'] = adapted_revision
-        _, adapted_digest = snapshot(adapted_revision, bench / 'snapshots')
-    if args.host == 'linux' and (native_revision != revision or adapter and hud_debug):
+        adapted_revision = display_runtime(REPO, adapted_revision, hud=hud_debug, chat=chat_debug)
+        adapter['runtime_revisions']['base'] = adapted_revision
+        adapted_archive, adapted_digest = snapshot(adapted_revision, bench / 'snapshots')
+    if args.host == 'linux' and (native_revision != revision or adapter):
         prepare_linux_revisions(qa_home, revision, [native_revision, *([adapted_revision] if adapter else [])])
     bridge_digest = getattr(args, 'bridge_sha256', None)
     if baritone_jar and args.baseline:
@@ -439,6 +474,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         'tick_rate': args.tick_rate,
         'chat_debug': chat_debug,
         'hud_debug': hud_debug,
+        'observer_handoff': bool(observer_thread),
+        'postmortem_sampled': True,
         'baritone_overlay': BARITONE_OVERLAY,
         **({'hud_fps_sampled': True} if getattr(args, 'sample_hud_fps', False) else {}),
         'live_view': live_view,
@@ -454,6 +491,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     }
     if baritone_jar:
         output.update(baritone_sha256=baritone_sha256, walk_driver='baritone')
+    if omitted_guards:
+        output['omitted_regression_guards'] = sorted(omitted_guards)
     if replay:
         output['scope'] = 'category-replay'
     if getattr(args, 'world_pool', None) and not held_out:
@@ -470,7 +509,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if resource:
         output['scope'] = 'resource-start'
         output['resource_roster'] = {key: resource[key] for key in ('version', 'cohort', 'sha256', 'selection')}
-    collected = import_trials(args.resume, output, roster, definitions, linux_settings=linux_baseline)
+    collected = import_trials(args.resume, output, roster, definitions, linux_settings=linux_baseline,
+                              baseline=args.baseline)
     if resource:
         for item in collected.values():
             item['resource_escape'] = score_report(item['report'], resource['profiles'][item['seed']], item['outcome'])
@@ -491,8 +531,10 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     pending_lock = Lock()
     completed = Queue()
     omitted = []
-    # Sample short stages and exercise every active restore route early.
-    names = sorted(roster, key=lambda name: selected[name]['max_ticks'])
+    # Interleave starts from each stage. Gates pass their information order.
+    order = getattr(args, 'weighted_order', None)
+    names = [name for name in order if name in roster] if order else sorted(
+        roster, key=lambda name: selected[name]['max_ticks'])
     for wave in zip_longest(*(roster[name] for name in names)):
         for name, case in zip(names, wave):
             if case is None:
@@ -504,9 +546,17 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
 
     stop = Event()
     gate_priority = getattr(args, 'gate_priority', False)
+    work_type = ('dojo' if selected and all(segment.get('stage') == 'dojo' for segment in selected.values())
+                 else 'exam' if gate_priority or args.baseline else 'exploration')
+    allocation = mix(read_json(pool / 'pool-config.json'), args.host) if (pool / 'pool-config.json').is_file() else None
     gate_queue = (queue_gate_trials(pool, args.host, args.slot_wait, stop)
-                  if pending and gate_priority else nullcontext())
-    gate_request = None
+                  if pending and (work_type == 'exam' and allocation or gate_priority and not allocation)
+                  else nullcontext())
+    work_queue = request_work(pool, args.host, work_type, bool(pending and allocation))
+    gate_request = seat_request = None
+    output['work_type'] = work_type
+    for segment in selected.values():
+        segment['work_type'] = work_type
 
     def checkpoint(finished=False):
         if finished:
@@ -524,7 +574,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
 
     def work(host, slot, handle):
         with tempfile.TemporaryDirectory(prefix='mushroom-bench-', dir='/private/tmp') as scratch:
-            source = Path(scratch)
+            source = Path(scratch) / 'standard'
+            source.mkdir()
+            assisted_source = Path(scratch) / 'assisted'
             if host == 'mac' or args.tick_rate != 20:
                 unpack(archive, digest, source, native_revision)
             if args.tick_rate != 20:
@@ -543,9 +595,12 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                     if not pending and gate_request is not None:
                         # The last waiting trial owns a slot. Standing work can fill any other slots.
                         gate_request.close()
+                    if not pending and seat_request is not None:
+                        seat_request.close()
                 case_root = evidence / 'runs' / revision / name / case[0] / trial_id
-                track_gate = gate_priority and not private and (qa_home / DATABASE).is_file()
-                native_source = adapted_revision if host == 'linux' and adapter and name in adapter['segments'] else native_revision
+                track_gate = work_type == 'exam' and gate_priority and not private and (qa_home / DATABASE).is_file()
+                native_source = case_revision(output, name)
+                adapted = adapter and name in adapter['segments']
                 identity = f'{host}-{trial_id}-{name}-{case[0]}'
                 if track_gate:
                     try:
@@ -561,13 +616,15 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                                                   native_source, case_root, selected[name], case, slot,
                                                   args.tick_rate, stop)
                 elif host == 'linux':
-                    adapted = adapter and name in adapter['segments']
                     native_digest = adapted_digest if adapted else digest
                     result = launch_linux_trial(pool, native_digest, output['bridge_sha256'], native_source, case_root,
                                                 selected[name], case, slot, args.tick_rate, stop,
                                                 settings=linux_baseline, watch=linux_watch)
                 else:
-                    result = launch_trial(runtime, jar, native_source, source, case_root, selected[name],
+                    if adapted and not assisted_source.exists():
+                        assisted_source.mkdir()
+                        unpack(adapted_archive, adapted_digest, assisted_source, adapted_revision)
+                    result = launch_trial(runtime, jar, native_source, assisted_source if adapted else source, case_root, selected[name],
                                           case, slot, handle, args.tick_rate, stop)
                 result = record_hud_condition(result, hud_debug)
                 result = record_world(result, case[1])
@@ -581,7 +638,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                     except (OSError, ValueError, sqlite3.Error) as error:
                         print(f'Public gate telemetry could not record an outcome: {error}', file=sys.stderr)
                 finish_case(host, name, case, trial_id, case_root, result)
-                if host in ('windows', 'linux'):
+                if allocation or host in ('windows', 'linux'):
+                    # Recheck memory and any loan before reusing an allocated seat.
                     # A remote lease admits one startup. The next trial needs
                     # a new memory check because the host can change during play.
                     return
@@ -596,16 +654,18 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
 
     def recover(name, root, request, case):
         item = collect_windows_trial(root, selected[name], case, request, stop)
-        finish_case('windows', name, case, run_id, root, record_hud_condition(item, hud_debug))
+        finish_case('windows', name, case, run_id, root, record_chat_condition(record_hud_condition(item, hud_debug), chat_debug))
 
     def recover_mac(name, root, request, case):
         item = collect_mac_trial(root, request, selected[name], case, stop)
         if item is not None:
-            finish_case('mac', name, case, run_id, root, record_hud_condition(item, hud_debug))
+            finish_case('mac', name, case, run_id, root, record_chat_condition(record_hud_condition(item, hud_debug), chat_debug))
         elif not stop.is_set():
             print(f'Retry Mac fixture {name}/{case[0]} after missing its native exit marker: {root}', flush=True)
             with pending_lock:
                 pending.insert(0, (name, case, run_id, True))
+
+    on_native_receipt = getattr(args, 'on_native_receipt', None)
 
     def drain():
         while True:
@@ -617,6 +677,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                 omitted.append(item)
             else:
                 collected[(name, item['fixture'])] = item
+                record_trial(qa_home, revision, name, item, now(), private=private)
             if resource:
                 item['resource_escape'] = score_report(item['report'], resource['profiles'][item['seed']], item['outcome'])
             if private_resource:
@@ -626,6 +687,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
             else:
                 print(f'{name} {item["fixture"]} {item["outcome"]} {item["report"]}', flush=True)
             checkpoint()
+            if on_native_receipt is not None:
+                on_native_receipt(name, item)
             discard_mac_fixture_copy(root, item, bench / 'retention.jsonl')
 
     checkpoint()
@@ -637,7 +700,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         mac_recovery_jobs = set()
         admission_started = datetime.now(timezone.utc)
         try:
-            with gate_queue as gate_request, ThreadPoolExecutor() as executor:
+            with gate_queue as gate_request, work_queue as seat_request, ThreadPoolExecutor() as executor:
                 try:
                     if reattach:
                         with pool_lock(pool):
@@ -678,7 +741,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                             if not waiting:
                                 continue
                             try:
-                                claims = admit_workers(pool, waiting, 0, host, defer_to_gate=not gate_priority)
+                                endowment = {'work_type': work_type} if allocation else {}
+                                claims = admit_workers(pool, waiting, 0, host, defer_to_gate=not gate_priority,
+                                                       **endowment)
                             except TimeoutError:
                                 continue
                             for slot, handle in claims:
@@ -704,11 +769,13 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     checkpoint(finished=True)
     if replay or resource or held_out or getattr(args, 'gate_preview', False):
         return output
+    if args.baseline and any(row['k'] != K or row['fail-harness'] for row in output['segments'].values()):
+        raise ValueError(f'The production baseline needs all {K} scorable trials per segment. Resume from {attempt}')
     prefix = 'linux-' if args.host == 'linux' else ''
     canonical = results / f'{prefix}{revision}.json'
     # The full result stays the revision's default after a segment rerun.
     existing = read_json(canonical) if canonical.exists() else None
-    if (hud_debug == supports_hud and not getattr(args, 'sample_hud_fps', False)
+    if (production_visibility and not observer_thread and not getattr(args, 'sample_hud_fps', False)
             and (args.baseline or args.segments is None and args.k == K or not existing)):
         write_json(canonical, output)
     if args.baseline:
@@ -759,7 +826,8 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
             continue
         result = read_json(path)
         if (not result.get('finished_at') or any(result.get(key) != value for key, value in identity.items())
-                or result.get('chat_debug', False) != getattr(args, 'chat_debug', args.host == 'linux')
+                or result.get('observer_handoff', False)
+                or result.get('chat_debug', False) != getattr(args, 'chat_debug', True)
                 or result.get('hud_fps_sampled')
                 or result.get('hud_debug', False) != hud_debug
                 or result.get('baritone_sha256') != baritone_sha256
@@ -773,7 +841,7 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
             if name in sections or not section or section.get('invalid'):
                 continue
             runs = section.get('runs', [])
-            if any(trial.get('host') != args.host for trial in runs):
+            if any(trial.get('host') != args.host or trial.get('observer_handoff', False) for trial in runs):
                 continue
             if linux_settings and any(not linux_evidence_matches(row, linux_settings) for row in runs):
                 continue
@@ -882,24 +950,87 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     if args.override is not None or (
             not args.claims and not profile_change and all(path.startswith('docs/') and path.endswith('.md') for path in changed)):
         selected = []
+    end_entry_check = None
+    if END_ENTRY in selected:
+        portal_paths = [path for path in changed if affects(path, END_ENTRY)]
+        reason = end_entry_gate_trigger(git, base, candidate, portal_paths, args.claims)
+        if reason:
+            end_entry_check = {'decision': 'measure', 'reason': reason}
+        else:
+            selected.remove(END_ENTRY)
+            end_entry_check = {'decision': 'skip', 'reason': 'no portal-related change or claim'}
+    try:
+        host_receipts = benchmark_host_receipts(path, candidate)
+    except FileNotFoundError:
+        host_receipts = {}
+    information = {}
+    evidence = None
+    if selected and (qa_home / DATABASE).is_file():
+        at = datetime.now(timezone.utc).timestamp()
+        with samples(qa_home) as db:
+            evidence = JavaEvidence(db, args.host, at)
+    if evidence and evidence.by_stage:
+        version = java_build(candidate, '')[2]
+        weighted_revision = display_runtime(REPO, candidate) if getattr(args, 'hud_debug', False) else candidate
+        base_runtime = display_runtime(REPO, base) if getattr(args, 'hud_debug', False) else base
+        prior = host_receipts.get(args.host, {}).get('information_selection', {})
+        context = {'base': base, 'tick_rate': args.tick_rate, 'claims': sorted(args.claims),
+                   'suite': sha256(DEFINITIONS), 'walking_profile': baritone_sha256, 'runtime': weighted_revision}
+        if prior.get('context') == context:
+            selected, information = prior['selected'], prior
+        else:
+            weights = evidence.stages(weighted_revision, definitions, version, args.tick_rate)
+            eligible = {name: weights[name] for name in selected}
+            mandatory = set(args.claims) | ({END_ENTRY} if end_entry_check and END_ENTRY in eligible else set())
+            if profile_change or any(claim.startswith('category:') for claim in args.claims):
+                mandatory.update(eligible)
+            mandatory.update(name for name in eligible if changed_lines(base_runtime, weighted_revision, name))
+            selected = gate_scope(eligible, mandatory)
+            information = {'context': context, 'selected': selected, 'mandatory': sorted(set(selected) & mandatory),
+                           'omitted': sorted(eligible.keys() - set(selected)),
+                           'weights': {name: asdict(value) | {'faded': value.faded}
+                                       for name, value in weights.items()}}
     # Leave an interrupted or inconclusive evaluation on the rejecting side.
     metadata = {'version': 1, 'candidate': candidate, 'base': base, 'host': args.host,
                 'tick_rate': args.tick_rate, 'at': now(), 'scope': selected,
                 'changed_paths': changed, 'change_kind': args.change_kind,
                 'baritone_overlay': BARITONE_OVERLAY}
+    if end_entry_check:
+        metadata['end_entry_regression'] = end_entry_check
+    if information:
+        metadata['information_selection'] = information
     if args.host == 'linux':
         metadata['platform'] = 'linux'
     if baritone_jar and selected:
         metadata['baritone_sha256'] = {'base': base_digest, 'candidate': baritone_sha256}
         metadata['walk_driver'] = {'base': 'baritone' if base_jar else 'rules', 'candidate': 'baritone'}
-    try:
-        host_receipts = benchmark_host_receipts(path, candidate)
-    except FileNotFoundError:
-        host_receipts = {}
 
     def publish(receipt):
         host_receipts[args.host] = receipt
         write_json(path, {'version': 2, 'candidate': candidate, 'hosts': host_receipts})
+
+    parkour_proof = getattr(args, 'parkour_evidence', None)
+    dojo_proof = getattr(args, 'dojo_evidence', None)
+    movement_bet = AGILITY_PATHS.intersection(changed) and AGILITY_PATHS.issubset(
+        git('ls-tree', '-r', '--name-only', base, '--', *sorted(AGILITY_PATHS)).splitlines())
+    if parkour_proof or dojo_proof or movement_bet:
+        try:
+            if (not (parkour_proof or dojo_proof) or not NATURAL_SUITE.issubset(selected)
+                    or not args.claims or args.change_kind != 'fix'):
+                raise ValueError('Dojo transfer needs paired skill evidence and a declared natural claim across S0–S8')
+            if dojo_proof:
+                metadata['dojo_transfer'] = compare_dojo(dojo_proof, base, candidate, args.host)
+                if movement_bet and 'parkour' not in metadata['dojo_transfer'] and not parkour_proof:
+                    raise ValueError('A shared agility change needs a matched parkour guard')
+            if parkour_proof:
+                def profile(revision):
+                    return json.loads(git('show', f'{revision}:{AGILITY_PROFILE}'))
+                metadata['parkour_transfer'] = verify_parkour_transfer(
+                    *parkour_proof, base, candidate, args.host, profile(base), profile(candidate))
+        except (OSError, KeyError, subprocess.CalledProcessError, TypeError, ValueError) as error:
+            publish({**metadata, 'verdict': 'REJECT', 'reason': str(error)})
+            print(str(error), file=sys.stderr)
+            return 1
 
     if args.issue is not None and selected and args.override is None:
         from bet_queue import begin_gate
@@ -921,9 +1052,31 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
     visible_roster, world_pool = (None, None)
     if selected and getattr(args, 'rotating_worlds', False):
         manifest = qa_home / 'bench/selection/world-rosters' / args.host / f'{base}-{candidate}.json'
-        visible_roster, world_pool = gate_roster(qa_home / 'bench/fixtures', definitions, selected, args.host,
+        roster_names = list(definitions) if not manifest.is_file() else selected
+        visible_roster, world_pool = gate_roster(qa_home / 'bench/fixtures', definitions, roster_names, args.host,
                                                 base, candidate, manifest=manifest,
                                                 focus=getattr(args, 'world_focus', None))
+        if information:
+            # Preserve the pinned identities and the requested terrain mix, and
+            # use one fixture order for both arms and all retries.
+            orders = information.setdefault('visible_order', {})
+            for name in selected:
+                if evidence and name not in orders:
+                    weight = lambda case: evidence.world_weight(
+                        weighted_revision, name, json.loads(world_identity(name, case, definitions[name]))['identity'],
+                        version, args.tick_rate)
+                    starts = visible_roster[name]
+                    if name == 'S1-stone' and getattr(args, 'world_focus', None):
+                        # Keep terrain-focused starts in the first look.
+                        ranked = sorted(starts[:FIRST_LOOK], key=weight, reverse=True)
+                        ranked += sorted(starts[FIRST_LOOK:], key=weight, reverse=True)
+                    else:
+                        ranked = sorted(starts, key=weight, reverse=True)
+                    orders[name] = [case[0] for case in ranked]
+                if name in orders:
+                    positions = {fixture: index for index, fixture in enumerate(orders[name])}
+                    visible_roster[name].sort(key=lambda case: positions[case[0]])
+            publish({**metadata, 'verdict': 'REJECT', 'reason': 'Benchmark evaluation in progress'})
         metadata['world_pool'] = world_pool
     private_attempts = {base: [], candidate: []}
     preview_receipts = {False: defaultdict(list), True: defaultdict(list)}
@@ -934,10 +1087,11 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         metadata['fixture_adapter'] = adapter
     gate_hud = getattr(args, 'hud_debug', False)
     metadata['hud_debug'] = gate_hud
+    metadata['chat_debug'] = getattr(args, 'chat_debug', True)
     sides = {base: 'base', candidate: 'candidate'}
 
     def runtime_groups(revision, names):
-        return display_runtime_groups(REPO, revision, names, adapter, sides[revision], hud=gate_hud)
+        return display_runtime_groups(REPO, revision, names, adapter, sides[revision], hud=gate_hud, chat=metadata['chat_debug'])
 
     if selected and gate_hud:
         metadata['hud_profile'] = {'blobs': checkout_blobs(REPO),
@@ -959,9 +1113,10 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
                                          baseline=False, host=args.host, slot_wait=args.slot_wait, resume=resume,
                                          reattach=[], reattach_mac=[], baritone_jar=arm_jar, bridge_sha256=bridge_digest,
                                          resume_standing=resume_standing and not holdout and not arm_jar,
-                                         chat_debug=getattr(args, 'chat_debug', args.host == 'linux'), hud_debug=gate_hud,
+                                         chat_debug=metadata['chat_debug'], hud_debug=gate_hud,
                                          gate_priority=True, gate_private_view=bool(holdout), gate_preview=k < K,
-                                         world_roster=visible_roster, world_pool=world_pool)
+                                         world_roster=visible_roster, world_pool=world_pool,
+                                         weighted_order=scope if information else None)
             if held_out:
                 result = run(options, qa_home, definitions, held_out=held_out)
                 private_attempts[revision].append(result['run_id'])
@@ -1080,14 +1235,14 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
 
         results = collect_cohort()
         matched = [name for name in selected if all(name in result['segments'] for result in results)]
-        early = compare_gate(*results, matched) if matched and category_evidence is None else None
+        early = compare_gate(*results, matched, require_postmortem=True) if matched and category_evidence is None else None
         if early and early['regressions']:
             # A measured regression is enough to reject. Only a complete
             # comparison can grant permission to promote.
             decision = early
         else:
             comparison = partial(compare_gate, segments=selected, claims=args.claims, change_kind=args.change_kind,
-                                 category_evidence=category_evidence)
+                                 category_evidence=category_evidence, require_postmortem=True)
             try:
                 decision = first_look(results, comparison) if getattr(args, 'sequential', False) else None
                 if decision is None:
@@ -1121,6 +1276,11 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         if name in guards:
             row['regression_guard'] = guards[name]
     table = gate_table(decision)
+    for drill, row in metadata.get('dojo_transfer', {}).items():
+        table += f"\nDojo {drill} matched {row['pairs']} courses with a {row['mean_gain']:+.1f}-point change."
+    if parkour := metadata.get('parkour_transfer'):
+        table += (f"\nMatched parkour gained {parkour['mean_gain']:.1f} points "
+                  f"on {parkour['pairs']} courses with one-sided p={parkour['one_sided_p']:.3g}.")
     if metadata.get('passive_categories_comparable') is False:
         table += '\nPassive categories require matching native monitors. Terminal failure counts are comparable.'
     print(table)
@@ -1157,15 +1317,19 @@ def parse_args():
                          metavar='TPS')
     execute.add_argument('--slot-wait', type=int, default=240, metavar='SECONDS')
     execute.add_argument('--baseline', action='store_true')
+    execute.add_argument('--after-promotion', action='store_true',
+                         help='refresh the fixed baseline without repeating End-entry guard coverage')
     execute.add_argument('--baritone-jar', type=Path)
     execute.add_argument('--hud-debug', action=argparse.BooleanOptionalAction, default=True,
                          help='Render the local thought HUD. Turn it off for matched display diagnostics.')
     execute.add_argument('--sample-hud-fps', action='store_true',
                          help='Record native in-world FPS samples for a paired HUD measurement')
-    execute.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=True)
+    execute.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
     execute.add_argument('--watch', action='store_true',
                          help='share a public Linux QA trial in the existing Multiverse live views')
     execute.add_argument('--host', choices=('mac', 'windows', 'linux', 'mixed'), default='mac')
+    execute.add_argument('--observer-thread', type=UUID,
+                         help='observe eligible disposable Mac trials and route calibrated findings')
     execute.add_argument('--resume', action='append', default=[], type=Path, metavar='ATTEMPT_JSON')
     execute.add_argument('--resume-standing', action='store_true',
                          help='reuse matching native trial receipts from the standing backlog')
@@ -1200,9 +1364,13 @@ def parse_args():
     gate.add_argument('--change-kind', choices=('fix', 'refactor', 'infrastructure'), default='fix')
     gate.add_argument('--issue', type=int, help='post the verdict to the owning GitHub issue')
     gate.add_argument('--override', help='reason for an emergency infrastructure repair, posted to #191')
+    gate.add_argument('--dojo-evidence', action='append', nargs=2, type=Path, metavar=('BASE_JSONL', 'CANDIDATE_JSONL'),
+                      help='repeat for affected drills before the full S0–S8 transfer gate')
+    gate.add_argument('--parkour-evidence', nargs=2, type=Path, metavar=('BASE_JSONL', 'CANDIDATE_JSONL'),
+                      help='require parkour improvement on the exact SHAs before natural guard runs')
     gate.add_argument('--world-focus', choices=tuple(FOCUS_GROUPS),
                       help='match the selected start geographies in S1')
-    gate.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=True)
+    gate.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
     gate.set_defaults(hud_debug=True, rotating_worlds=True)
     gate.add_argument('--host', choices=('mac', 'windows', 'linux'), default='mac')
     gate.add_argument('--tick-rate', type=int, choices=range(1, 1001), default=20, metavar='TPS')

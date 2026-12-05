@@ -254,6 +254,102 @@ public final class FetchPersistenceGameTests {
 		DiveTrainingScenarios.airPocketAndMastery(helper);
 	}
 
+	@GameTest
+	public void parkourCourseReplaysAndRestoresCheckpoint(GameTestHelper helper) {
+		var world = helper.getLevel();
+		var server = world.getServer();
+		var player = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		var center = helper.absolutePos(net.minecraft.core.BlockPos.ZERO);
+		var course = new ExpeditionParkourCourse(server, player.getUUID(), center, new java.util.Random(310019), 10, true);
+		try {
+			course.start(world.getGameTime());
+			var layout = course.layout(1, 1, 10);
+			var stations = layout.getAsJsonArray("stations");
+			var kinds = new java.util.HashSet<String>();
+			for (var row : stations) kinds.add(row.getAsJsonObject().get("kind").getAsString());
+			helper.assertTrue(kinds.containsAll(java.util.Set.of("slab", "fence", "ladder", "vines", "corner",
+					"ice", "soul-sand", "head-hitter", "water-drop", "sprint", "gap")),
+					"Full difficulty omits a requested obstacle: " + kinds);
+			course.clear(world);
+			course = new ExpeditionParkourCourse(server, player.getUUID(), center, new java.util.Random(310019), 1, true);
+			course.start(world.getGameTime());
+			layout = course.layout(1, 1, 1);
+			stations = layout.getAsJsonArray("stations");
+			for (int step = 0; step < 2; step++) {
+				var landing = stations.get(step).getAsJsonObject().getAsJsonArray("land");
+				player.setPos(landing.get(0).getAsDouble(), landing.get(1).getAsDouble(), landing.get(2).getAsDouble());
+				player.setOnGround(true);
+				helper.assertTrue(course.observe(world, player).get("cursor").getAsInt() == step + 1,
+						"The server did not credit the cleared obstacle");
+			}
+			player.setPos(player.getX(), player.getY() - 16, player.getZ());
+			var after = course.observe(world, player);
+			var restart = stations.get(1).getAsJsonObject().getAsJsonArray("exit");
+			helper.assertTrue(after.get("falls").getAsInt() == 1 && after.get("cursor").getAsInt() == 2
+					&& Math.abs(player.getY() - restart.get(1).getAsDouble()) < 0.05 && player.isAlive(),
+					"Fall did not return the player alive to the last checkpoint");
+			helper.assertTrue(after.get("dog_cleared").getAsInt() == 0 && after.get("dog_alive").getAsBoolean(),
+					"Player progress was counted as a companion clear");
+			course.clear(world);
+			var repeat = new ExpeditionParkourCourse(server, player.getUUID(), center, new java.util.Random(310019), 1, true);
+			try {
+				var replay = repeat.layout(2, 1, 1);
+				helper.assertTrue(replay.get("fingerprint").equals(layout.get("fingerprint"))
+						&& replay.get("stations").equals(stations), "Matched course geometry changed");
+			} finally {
+				repeat.clear(world);
+			}
+		} finally {
+			course.clear(world);
+		}
+		helper.succeed();
+	}
+
+	@GameTest(maxTicks = 120)
+	public void dojoLessonsGenerateAndScoreNativeWitnesses(GameTestHelper helper) {
+		var world = helper.getLevel();
+		var player = SurvivalGameTestPlayers.createWithoutToyCleanup(helper);
+		var center = helper.absolutePos(net.minecraft.core.BlockPos.ZERO);
+		var drills = java.util.List.of("climb", "tunnel", "swim", "row", "clutch", "tree", "nearest-tree",
+				"vein", "strip-branch", "lava-dig", "stone-tools", "torches", "smelt", "zombie", "skeleton",
+				"creeper", "night-group", "shield", "eat", "light", "shelter", "retreat", "pet-terrain",
+				"pet-water", "pet-fire", "regroup", "reach-log", "ledge", "hole", "safe-descent");
+		for (String drill : drills) {
+			var lesson = new ExpeditionDojoLesson(world, player, center, new java.util.Random(301), drill, 5);
+			try {
+				lesson.start();
+				var layout = lesson.layout(1, 1);
+				var first = lesson.observe();
+				helper.assertTrue(layout.get("drill").getAsString().equals(drill)
+						&& layout.get("required").getAsInt() > 0
+						&& !first.get("completed").getAsBoolean(), "Invalid starting state for " + drill);
+				if (drill.equals("eat")) {
+					player.getFoodData().setFoodLevel(20);
+					helper.assertTrue(!lesson.observe().get("completed").getAsBoolean(),
+							"Food supplied without consuming the meal counted as eating");
+					player.getInventory().getItem(0).shrink(1);
+					helper.assertTrue(lesson.observe().get("completed").getAsBoolean(),
+							"The server did not recognize the consumed meal");
+				}
+				if (drill.equals("log")) {
+					player.getInventory().add(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.OAK_LOG));
+					helper.assertTrue(!lesson.observe().get("completed").getAsBoolean(),
+							"A log in inventory does not prove the player reached the target");
+				}
+				if (drill.equals("safe-descent")) {
+					int surface = player.blockPosition().getY();
+					player.teleportTo(player.getX(), surface - 8, player.getZ());
+					player.setOnGround(true);
+					helper.assertTrue(lesson.observe().get("progress").getAsInt() == 0,
+							"A bulk drop must not earn safe descent progress");
+				}
+			} finally {
+				lesson.clear();
+			}
+		}
+		helper.succeed();
+	}
+
 	private static MushroomYorkieEntity roundTrip(GameTestHelper helper, MushroomYorkieEntity yorkie) {
 		TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, helper.getLevel().registryAccess());
 		yorkie.saveWithoutId(output);

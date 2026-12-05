@@ -149,6 +149,18 @@ class LiveViewsTest(unittest.TestCase):
         (root / 'linux-live-frame.png').write_bytes(FRAME)
         self.assertEqual(capture.frame(view), FRAME)
 
+    def test_dojo_thinking_prioritizes_the_same_narration_sent_to_chat(self):
+        run = 'linux-' + 'a' * 24
+        root = self.qa / 'bench/linux-live' / run
+        root.mkdir(parents=True)
+        lines = ['Dojo · gap · Jump the Gap · white belt', 'Try 3', 'Decision · Trying: sprint',
+                 'NEW RECORD · plains', 'Avatar · I did it. I’m going to pretend that was easy.']
+        (root / 'linux-debug-view.json').write_text(json.dumps({'run': run, 'lines': lines}))
+        view, = list_views(self.qa, self.temp)
+        summary = view.summary()
+        self.assertEqual(summary['thinking'], 'NEW RECORD · ' + lines[-1])
+        self.assertEqual(summary['debug_lines'], lines)
+
     def test_mac_frozen_benchmark_shows_lines_when_it_cannot_capture(self):
         report = self.qa / "bench/runs" / ("a" * 40) / "S2-iron/seed-1/attempt/expedition-survival.abcdef"
         report.mkdir(parents=True)

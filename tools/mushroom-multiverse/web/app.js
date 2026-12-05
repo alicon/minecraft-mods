@@ -970,7 +970,7 @@ function restoreHash() {
   if (hash.startsWith("record-")) { showRecord(hash.slice(7));return; }
   if(dialog.open) dialog.close();
   const job=/^job-([A-Za-z0-9_-]{1,80})$/.exec(hash)?.[1]||"";
-  Object.assign(state,{view:job?"jobs":views[hash]?hash:"timeline",job,q:"",platform:"",kind:views[hash]?.[1]||"",run:"",order:hash==="harness"?"oldest":"newest",offset:0});
+  Object.assign(state,{view:job?"jobs":hash.startsWith("dojo-")?"dojo":views[hash]?hash:"timeline",job,q:"",platform:"",kind:views[hash]?.[1]||"",run:"",order:hash==="harness"?"oldest":"newest",offset:0});
   search.value="";
   render();
 }

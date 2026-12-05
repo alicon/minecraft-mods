@@ -15,6 +15,14 @@ LIFECYCLE = f'{ENTITY}/ExpeditionClientLifecycle.java'
 SCENARIO = f'{ENTITY}/ExpeditionSurvivalClientGameTest.java'
 PROJECTOR = 'tools/playtest-harness/src/expedition-debug-view.mjs'
 WORLD_VARIETY = f'{ENTITY}/ExpeditionWorldVariety.java'
+CHAT_LAUNCH = {
+    'scripts/run-mushroom-java-survival.sh': (('[ "$expedition_mode" != staged ] && ', ''),),
+    'scripts/run-mushroom-java-survival.ps1': (("$campaignMode -ne 'staged' -and ", ''),),
+    'tools/playtest-harness/src/expedition-chat-debug.mjs': (
+        ('mode=(assisted|fresh|restore)', 'mode=(assisted|fresh|restore|staged)'),
+        ('Buffer.alloc(65_536)', 'Buffer.alloc(262_144)'),
+    ),
+}
 WORLD_HOOK = '\t\t\t\tExpeditionWorldVariety.prepare(owner);\n'
 READY_MARKER = '\t\t\t\tSystem.out.printf("Expedition Survival ready:'
 INSTALL = 'ExpeditionDebugHud.install({report}, !"0".equals(System.getenv("MUSHROOM_EXPEDITION_HUD_DEBUG")));'
@@ -27,12 +35,12 @@ AUTHOR = {'GIT_AUTHOR_NAME': 'Mushroom QA', 'GIT_COMMITTER_NAME': 'Mushroom QA',
           'GIT_AUTHOR_DATE': '2026-12-04T00:00:00Z', 'GIT_COMMITTER_DATE': '2026-12-04T00:00:00Z'}
 
 
-def runtime_groups(repo, revision, names, fixture_adapter, side, *, hud=True):
+def runtime_groups(repo, revision, names, fixture_adapter, side, *, hud=True, chat=False):
     groups = {}
     for name in names:
         assisted = fixture_adapter and name in fixture_adapter['segments']
         source = fixture_adapter['runtime_revisions'][side] if assisted else revision
-        runtime = display_runtime(repo, source) if hud else source
+        runtime = display_runtime(repo, source, hud=hud, chat=chat) if hud or chat else source
         groups.setdefault(runtime, []).append(name)
     return groups
 
@@ -45,8 +53,25 @@ def body(repo, revision, path):
     return subprocess.check_output(['git', 'show', f'{revision}:{path}'], cwd=repo).decode('utf-8')
 
 
-@lru_cache(maxsize=128)
-def display_runtime(repo, revision):
+def chat_compatibility(repo, revision):
+    # Exact source validation belongs to admission and snapshotting. This optional
+    # adapter can only identify a legacy launcher if its tree is locally readable.
+    listing = subprocess.run(['git', 'ls-tree', '-r', '--name-only', revision, '--', *CHAT_LAUNCH],
+                             cwd=repo, capture_output=True, text=True)
+    blobs = {}
+    if listing.returncode:
+        return blobs
+    for path in listing.stdout.splitlines():
+        script = body(repo, revision, path)
+        adapted = script
+        for old, new in CHAT_LAUNCH[path]:
+            adapted = adapted.replace(old, new, 1)
+        if adapted != script:
+            blobs[path] = git(repo, 'hash-object', '-w', '--stdin', input=adapted)
+    return blobs
+
+
+def hud_compatibility(repo, revision):
     fallback = checkout_blobs(repo)
     present = set(git(repo, 'ls-tree', '-r', '--name-only', revision, '--', *fallback).splitlines())
     blobs = {path: digest for path, digest in fallback.items() if path not in present}
@@ -77,14 +102,21 @@ def display_runtime(repo, revision):
             new = scenario
         else:
             blobs[SCENARIO] = git(repo, 'hash-object', '-w', '--stdin', input=scenario)
-    if new == old and not blobs:
-        return revision
+    if new != old:
+        blobs[hook_path] = git(repo, 'hash-object', '-w', '--stdin', input=new)
+    return blobs
 
+
+@lru_cache(maxsize=128)
+def display_runtime(repo, revision, *, hud=True, chat=False):
+    blobs = hud_compatibility(repo, revision) if hud else {}
+    if chat:
+        blobs.update(chat_compatibility(repo, revision))
+    if not blobs:
+        return revision
     with TemporaryDirectory(prefix='mushroom-qa-display-index-') as scratch:
         env = {**os.environ, 'GIT_INDEX_FILE': str(Path(scratch) / 'index')}
         git(repo, 'read-tree', revision, env=env)
-        if new != old:
-            blobs[hook_path] = git(repo, 'hash-object', '-w', '--stdin', input=new)
         for path, digest in blobs.items():
             git(repo, 'update-index', '--add', '--cacheinfo', f'100644,{digest},{path}', env=env)
         tree = git(repo, 'write-tree', env=env)
@@ -92,6 +124,7 @@ def display_runtime(repo, revision):
         return revision
     changed = set(git(repo, 'diff', '--no-renames', '--name-only', revision, tree, '--').splitlines())
     if changed - blobs.keys():
-        raise ValueError('The shared thought HUD changed paths outside its QA runtime')
+        raise ValueError('The shared Java display changed paths outside its QA runtime')
     return git(repo, '-c', 'commit.gpgsign=false', 'commit-tree', tree, '-p', revision,
-               env={**os.environ, **AUTHOR}, input='Install the shared Java QA thought HUD\n')
+               env={**os.environ, **AUTHOR}, input=('Install the shared Java QA display and chat\n' if chat
+                                                   else 'Install the shared Java QA thought HUD\n'))

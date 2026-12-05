@@ -876,8 +876,8 @@ class TimelineTest(unittest.TestCase):
     def test_mac_benchmark_shows_the_planned_objective_then_finds_its_external_report(self):
         with TemporaryDirectory() as directory:
             home = Path(directory)
-            root = home / "mushroom-bench-example"
-            root.mkdir()
+            root = home / "mushroom-bench-example" / "assisted"
+            root.mkdir(parents=True)
             attempt = home / "bench/runs" / ("a" * 40) / "S2-iron/seed-1/attempt"
             launch = root / "benchmark-view.json"
             launch.write_text(json.dumps({"report_root": str(attempt), "stage": "iron"}))

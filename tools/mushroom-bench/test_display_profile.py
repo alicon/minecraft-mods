@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from display_profile import AUTHOR, LIFECYCLE, PROJECTOR, SCENARIO, WORLD_VARIETY, checkout_blobs, display_runtime
+from display_profile import AUTHOR, CHAT_LAUNCH, LIFECYCLE, PROJECTOR, SCENARIO, WORLD_VARIETY, checkout_blobs, display_runtime
 from fixture_adapters import LEGACY_ADAPTERS, git
 from java_information import HUD_SOURCE
 from results import record_hud_condition
@@ -65,6 +65,23 @@ class ThoughtDisplayTests(unittest.TestCase):
             for path, blob in edited.items():
                 self.assertEqual(git(repo, 'rev-parse', f'{runtime}:{path}'), blob)
             self.assertEqual(display_runtime(repo, runtime), runtime)
+
+    def test_old_staged_arms_enable_chat_without_changing_gameplay_files(self):
+        revision = LEGACY_ADAPTERS['mac'][0]
+        try:
+            git(REPO, 'cat-file', '-e', revision + '^{commit}')
+        except ValueError:
+            self.skipTest('Legacy production objects are not included in this checkout')
+        runtime = display_runtime(REPO, revision, hud=False, chat=True)
+        changed = set(git(REPO, 'diff', '--no-renames', '--name-only', revision, runtime).splitlines())
+        self.assertEqual(changed, set(CHAT_LAUNCH))
+        for path, replacements in CHAT_LAUNCH.items():
+            code = git(REPO, 'show', f'{runtime}:{path}')
+            for before, after in replacements:
+                self.assertNotIn(before, code)
+                if after:
+                    self.assertIn(after, code)
+        self.assertEqual(display_runtime(REPO, runtime, hud=False, chat=True), runtime)
 
     def test_a_hud_run_requires_matching_native_evidence(self):
         with TemporaryDirectory() as scratch:

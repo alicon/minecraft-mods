@@ -18,7 +18,7 @@ from audit import QA_HOME, ROOT, SOURCE, bug_counts, connect, decode, detail, ex
 from control import ControlError, enqueue, status as control_status
 from incident_queue import incident_queue
 from live_views import LINUX_RUN as LINUX_LIVE_RUN
-from live_views import LiveCapture, LiveViewIndex, RUN as LIVE_RUN, WINDOWS_RUN as WINDOWS_LIVE_RUN, fleet_hosts, list_views
+from live_views import LiveCapture, LiveViewIndex, RUN as LIVE_RUN, WINDOWS_RUN as WINDOWS_LIVE_RUN, fleet_health, fleet_hosts, list_views
 import dojo
 import pokes
 from poke_delivery import run_delivery
@@ -177,7 +177,7 @@ class AuditHTTP(BaseHTTPRequestHandler):
             self.json({"error":"Route unavailable"},404)
             return
         if route == "api/live-views":
-            self.json({"views": [view.summary() for view in LIVE_VIEW_INDEX.get(QA_HOME, list_views)], "hosts": fleet_hosts(QA_HOME)})
+            self.json({"views": [view.summary() for view in LIVE_VIEW_INDEX.get(QA_HOME, list_views)], "hosts": fleet_hosts(QA_HOME), "health": fleet_health(QA_HOME)})
             return
         if route.startswith("api/live-views/"):
             run = route.removeprefix("api/live-views/").removesuffix("/frame")
@@ -195,10 +195,11 @@ class AuditHTTP(BaseHTTPRequestHandler):
                 self.json({"error": "Awaiting a fresh game frame."}, 503)
             return
         if route == "api/qa/dojo":
-            self.json(dojo.summary(QA_HOME))
+            self.json(dojo.summary(QA_HOME, highlight_key=query.get('highlight', [None])[0]))
             return
         if route == "api/qa/dojo/clip-frame":
-            pixels = dojo.clip_frame(QA_HOME, query.get('drill', [''])[0], query.get('frame', [''])[0])
+            pixels = dojo.clip_frame(QA_HOME, query.get('drill', [''])[0], query.get('frame', [''])[0],
+                                     query.get('day', [None])[0], query.get('kind', [None])[0])
             if pixels is None:
                 self.json({"error": "No such clip frame."}, 404)
             else:

@@ -721,11 +721,16 @@ command. A read-only call reports the trigger and whether the player reached
 cover. A `stop` cancels the guard. Run the assisted client with
 `MUSHROOM_EXPEDITION_SPECTATE=1` to service live screenshot requests every tick.
 
-The Java Survival launchers show Rules decisions, adviser summaries,
-and watchdog outcomes in Minecraft chat by default for disposable campaigns.
-Press T to review the campaign ID and recent messages. The relay reads the
-same run reports as the harness and sends a short update at most every six
-seconds. Set `MUSHROOM_EXPEDITION_CHAT_DEBUG=0` for a quiet run.
+Java QA chat is on by default for staged starts, benchmarks, both gate arms,
+Dojo drills and creative scenarios. Press T to review the avatar's quips,
+Mushroom's reactions and occasional Rules, adviser and watchdog updates.
+Ordinary narration runs about every 42 seconds, with a faster cooldown for
+reactions and achievements. The same narration appears in Multiverse, and
+the Dojo uses it to caption replays. Set `MUSHROOM_EXPEDITION_CHAT_DEBUG=0`
+for a quiet local run. Standalone launchers can opt into generated quips by
+setting `MUSHROOM_EXPEDITION_NARRATOR_MODEL` to an OpenRouter model and
+providing `OPENROUTER_API_KEY` in the environment. Only a compact gameplay cue
+is sent to the model, and curated lines are available whenever it is offline.
 
 An assisted campaign with an independent watchdog can read
 `campaign-priority.txt` in its report directory. The watchdog reads edits
@@ -1973,3 +1978,62 @@ Cops and Robbers:
 - [ ] Robber capture, jail release, and gold recovery messages are understandable.
 - [ ] Fire truck and fire response behavior do not spam logs or chat.
 - [ ] No errors attributed to `cops_robbers` appear in the latest log.
+
+### Parkour in the skill dojo
+
+Run generated courses through `tools/mushroom-dojo/dojo.py run --mode fixed --drill parkour`.
+Use `--state` for the evidence directory and `--seed` plus `--level` to replay a course.
+A session generates a new layout for each try. Put `--dog` in a separate session to measure
+Mushroom's native follows, falls, teleports, and reunion. The player and companion versions are assisted.
+
+The native course awards progress only after landing at the next obstacle in order. Falling
+returns the player alive to the last gold checkpoint. Scoring combines obstacles cleared,
+completion time, and falls. The HUD and Multiverse show the same live progress.
+
+Run comparative parkour sessions with the production and candidate commits, using the same
+platform, seed, level, number of tries, input bridge, frame cap, and HUD settings. Pass their separate
+`results.jsonl` files to the existing Java gate through
+`--parkour-evidence BASE_JSONL CANDIDATE_JSONL`. The gate requires a positive paired result
+on at least 12 distinct course fingerprints before running the full natural S0–S8 guard suite and checking the declared improvement.
+Use the existing Dojo annealing mode to explore shared agility parameters before confirming
+changes with the exact committed profiles. Applying these inputs to natural Survival is a
+separate candidate with its own transfer gate.
+
+
+### Training curriculum and natural transfer
+
+The Dojo catalogue lists the 30 movement, gathering, crafting, combat, survival,
+and companion drills. The existing Dojo runner accepts the catalogue IDs through
+`--drill`. Fixed sessions replay a course from the revision, seed, arena key, and
+level. The new lessons measure server-side outcomes through the same Survival
+inputs that the bot uses. Rehearsal starts are assisted.
+
+Curriculum progress requires at least 12 distinct, fixed production courses at a
+level and at least 90% completion. Progress and belts are tracked per skill and
+lane. The existing hourly factory scheduler can offer one bounded practice batch
+per idle lane. It uses recent scored natural failures to select the skill and
+lets queued gates claim capacity first. Settled failures at a level guide the
+next bet instead of consuming repeated practice on the same revision.
+
+Once the production pin includes the curriculum, the factory selects the most
+relevant practice drill and a related guard where available. It runs exact-SHA
+matched preflights and forwards their receipts to the existing gate as
+`--dojo-evidence BASE_JSONL CANDIDATE_JSONL`. Multiple uses add guard drills.
+The gate requires a Dojo gain, rejects measured guard-drill regressions, and
+still requires a declared improvement and the full natural S0–S8 guard suite
+before promotion. The Multiverse Dojo chart shows every skill, and the memo
+highlights the current focus and its belts.
+
+### Skills-first capacity
+
+When the Mac and Linux pool config sets `bench_work_mix` to 60% Dojo, 25%
+exams, and 15% exploration, admissions use the same host leases and disk and
+memory checks. With eight Mac leases and eleven Linux leases that rounds to
+5/2/1 and 6/3/2. A role can borrow an idle seat with no waiting owner. A loan
+is reconsidered after the admitted trial. Running trials finish normally.
+
+Each practice wave fills the Dojo seats in curriculum order. Core movement
+comes first, then gathering and crafting, combat, and survival habits. The
+phase changes after each skill has native baseline coverage. Higher levels
+still require mastery, and deterministic failures feed candidate work. A
+matched Dojo gain makes a candidate eligible for the separate full S0–S8 exam.

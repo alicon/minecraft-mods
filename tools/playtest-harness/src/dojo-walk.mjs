@@ -3,6 +3,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 // The walking strategy is a parameter set so the dojo optimizer can anneal it.
 import { canHopToward, hopToward } from './expedition-unstuck.mjs';
 import { useShelterDoor } from './expedition-shelter.mjs';
+import { hasDrySupport } from './expedition-navigation.mjs';
+import { headingError as angleBetween, headingTo, steerToward } from './expedition-agility.mjs';
+
+export { angleBetween, headingTo };
 
 const SOFT = /^minecraft:(?:dirt|grass_block|coarse_dirt|rooted_dirt|podzol|mycelium|sand|red_sand|gravel|clay|snow_block|moss_block|mud)$/;
 const BLOCKED_AT = /blocked by (minecraft:[a-z0-9_]+) at (-?\d+),(-?\d+),(-?\d+)/;
@@ -84,6 +88,7 @@ export function baritoneClient(save, port = process.env.MUSHROOM_EXPEDITION_BARI
 export const PRODUCTION_WALK = Object.freeze({
   // How the production Rules controller walks today: a pitch-only look, then one long go_to.
   preTurn: false, // turn the camera to face the goal before each walking segment
+  sprint: false,
   segmentTicks: 110, // go_to maxTicks per segment
   pitch: 4,
   stopDistance: 0.3,
@@ -98,6 +103,7 @@ export const PRODUCTION_WALK = Object.freeze({
 
 export const WALK_SPACE = Object.freeze({
   preTurn: { type: 'bool' },
+  sprint: { type: 'bool' },
   segmentTicks: { type: 'int', min: 5, max: 160 },
   pitch: { type: 'int', min: -10, max: 30 },
   stopDistance: { type: 'float', min: 0.2, max: 1.4 },
@@ -114,14 +120,6 @@ const TRY_TICKS = 600;
 const ARRIVED = 1.6;
 const ARRIVED_HEIGHT = 1.5;
 
-export function headingTo(from, to) {
-  return Math.atan2(-(to.x - from.x), to.z - from.z) * 180 / Math.PI;
-}
-
-export function angleBetween(a, b) {
-  return Math.abs(((a - b + 540) % 360) - 180);
-}
-
 function horizontal(a, b) {
   return Math.hypot(b.x - a.x, b.z - a.z);
 }
@@ -133,11 +131,34 @@ export function arrived(pose, target) {
 }
 
 /** Composite fitness, higher is better. Reaching the marker dominates, then speed, then facing. */
-export function walkScore({ reached, ticks, progress, facingError }) {
+export function walkScore({ reached, ticks, progress, facingError, wastedMotion = 0 }) {
   if (!reached) return Math.round(35 * Math.max(0, Math.min(1, progress)) * 10) / 10;
-  const speed = Math.max(0, 40 - Math.max(0, ticks - 100) / 10);
+  const speed = Math.max(0, 40 - Math.max(0, ticks - 55) / 10 - Math.min(12, wastedMotion));
   const facing = Math.max(0, 20 - facingError / 4.5);
   return Math.round((40 + speed + facing) * 10) / 10;
+}
+
+async function clearSprintLine(action, pose, aim) {
+  if (!pose.onGround || pose.inWater || horizontal(pose.position, aim) < 3) return false;
+  const { x, y, z } = pose.position;
+  const floor = Math.floor(y);
+  const length = horizontal(pose.position, aim);
+  const view = await action('get_blocks', { center: [x, y, z].map(Math.floor), size: [7, 5, 7], format: 'json' });
+  if (!view?.cells || view.stats?.unloadedChunks) return false;
+  const blocks = new Map(view.cells.map(cell => [String([cell.x, cell.y, cell.z]), cell.b]));
+  for (const distance of [0, 0.5, 1, 1.5, 2]) {
+    const px = x + (aim.x - x) * distance / length;
+    const pz = z + (aim.z - z) * distance / length;
+    for (const ox of [-0.32, 0.32]) for (const oz of [-0.32, 0.32]) {
+      const bx = Math.floor(px + ox);
+      const bz = Math.floor(pz + oz);
+      if (!hasDrySupport(blocks.get(String([bx, floor - 1, bz])))) return false;
+      for (const by of [floor, floor + 1]) {
+        if (!/^(?:minecraft:(?:air|cave_air|void_air))?$/.test(blocks.get(String([bx, by, bz])) ?? '')) return false;
+      }
+    }
+  }
+  return true;
 }
 
 /**
@@ -201,9 +222,11 @@ export async function walkTry(action, arena, params) {
     const yaw = headingTo(here, aim);
     await action('look', params.preTurn ? { yaw, pitch: params.pitch } : { pitch: params.pitch });
     const goal = [Math.floor(aim.x), Math.round(aim === target ? target.y : here.y), Math.floor(aim.z)];
-    const result = await action('go_to', {
-      pos: goal, stopDistance: params.stopDistance, maxTicks: params.segmentTicks,
-    });
+    const result = params.sprint && await clearSprintLine(action, pose, aim)
+      ? await steerToward(action, pose, aim, { look: params.preTurn, sprint: true, ticks: 5 })
+      : await action('go_to', {
+        pos: goal, stopDistance: params.stopDistance, maxTicks: params.segmentTicks,
+      });
     segments++;
     lastResult = result;
     const after = await action('observe');
@@ -249,6 +272,11 @@ export async function walkTry(action, arena, params) {
       stuck = 0;
     }
     pose = await action('observe');
+    const recovery = horizontal(after.position, pose.position);
+    if (recovery > 0.3) {
+      walked += recovery;
+      facingWeighted += angleBetween(pose.yaw, headingTo(after.position, pose.position)) * recovery;
+    }
     if (pose.dead || !pose.inWorld) break;
   }
   const end = pose.position;
@@ -258,6 +286,7 @@ export async function walkTry(action, arena, params) {
     ticks: pose.gameTime - begin,
     progress: total > 0 ? (total - remaining) / total : 1,
     facingError: walked > 0 ? facingWeighted / walked : 0,
+    wastedMotion: Math.max(0, walked - Math.max(0, total - remaining)),
     efficiency: walked > 0 ? Math.min(1, (total - remaining) / walked) : 0,
     segments,
     unstuck: unstuckUsed,
