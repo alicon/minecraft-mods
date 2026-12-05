@@ -41,7 +41,9 @@ def current_focus(qa_home):
         with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=0.25)) as db:
             row = db.execute('SELECT snapshot FROM improvement_cycle ORDER BY hour DESC LIMIT 1').fetchone()
         drill = json.loads(row[0]).get('dojo_focus') if row else None
-        if drill in DRILLS:
+        if isinstance(drill, list):
+            drill = next((item.get('drill') for item in drill if isinstance(item, dict)), None)
+        if isinstance(drill, str) and drill in DRILLS:
             return drill
     except (sqlite3.Error, TypeError, ValueError):
         pass
