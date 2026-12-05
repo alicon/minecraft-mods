@@ -8,13 +8,31 @@ from unittest.mock import patch
 from bench import run
 from fixtures import K, read_json, sha256, write_json
 from kb import KNOWLEDGE_DATABASE, writer
-from ladders import CORE, SPEC, baseline_scores, gate_scoreboard, load_roster
+from ladders import CORE, SPEC, baseline_scores, gate_scoreboard, load_roster, rung_progress, rung_weights
 from memo import owner_memo
 
 
 REVISION = 'a' * 40
 RUNG = 's3-portal-lava-bank'
 AT = datetime(2026, 12, 4, 23, tzinfo=timezone.utc)
+
+
+class RungSchedulingTests(unittest.TestCase):
+    def test_parks_and_unparks_with_hysteresis_and_ignores_rig_failures(self):
+        outcomes = ['pass'] * 8 + ['fail'] * 2
+        self.assertFalse(rung_progress(outcomes[:9])['parked'])
+        self.assertEqual(rung_progress(outcomes), {
+            'parked': True, 'passed_once': True, 'wins': 8, 'tries': 10, 'rate': .8,
+        })
+        after = outcomes + [None, 'fail', 'fail']
+        self.assertTrue(rung_progress(after)['parked'])
+        self.assertFalse(rung_progress(after + ['fail'])['parked'])
+
+    def test_maintenance_share_and_failure_weights(self):
+        progress = {'stronghold': rung_progress([]), 'end': rung_progress(['pass'] * 4),
+                    'portal': rung_progress(['pass'] * 10)}
+        self.assertEqual(rung_weights(progress, 18), ('rung', {'stronghold': 1, 'end': .6}))
+        self.assertEqual(rung_weights(progress, 19), ('rung-maintenance', {'portal': 1}))
 
 
 class LadderScoreboardTests(unittest.TestCase):

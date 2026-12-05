@@ -196,7 +196,8 @@ def record_java_result(db, run_id, receipt_path):
 def record_native_sample(db, run_id, revision, case, finished_at):
     report = Path(case['report'])
     code = case.get('returncode')
-    exact = read_log(report, 'source-build.txt').strip().split(',', 1)[0] == f'Revision {revision}'
+    source_lines = read_log(report, 'source-build.txt').splitlines()
+    exact = bool(source_lines) and source_lines[0].split(',', 1)[0] == f'Revision {revision}'
     reached_world = (report / 'status').is_file()
     outcome, kind = None, None
     if exact and reached_world:

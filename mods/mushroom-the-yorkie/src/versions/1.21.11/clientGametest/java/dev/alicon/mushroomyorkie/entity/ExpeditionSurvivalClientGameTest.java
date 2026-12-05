@@ -23,6 +23,8 @@ import net.minecraft.stats.Stats;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.item.BedItem;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.gamerules.GameRules;
@@ -442,6 +444,15 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 	/** Dispatches the dedicated fixture after native restore and tick setup. */
 	private static boolean runFixture(String stage, ClientGameTestContext context, TestServerContext server,
 			UUID ownerId, Path status, AtomicReference<UUID> originalDog) throws IOException {
+		if ("1".equals(System.getenv("MUSHROOM_EXPEDITION_PREPARED_RUNG_BED"))) {
+			server.runOnServer(minecraft -> {
+				var inventory = minecraft.getPlayerList().getPlayer(ownerId).getInventory();
+				if (!inventory.contains(stack -> stack.getItem() instanceof BedItem)
+						&& !inventory.add(new ItemStack(Items.WHITE_BED))) {
+					throw new AssertionError("A prepared rung after the bed milestone needs a bed in inventory");
+				}
+			});
+		}
 		Consumer<UUID> watchCompanion = originalDog::set;
 		switch (stage) {
 			case "defense" -> ExpeditionCompanionClientScenario.run(context, server, ownerId, status);

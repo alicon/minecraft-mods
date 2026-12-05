@@ -708,7 +708,16 @@ async function render() {
     if (state.view==="timeline"&&!state.q&&!state.kind&&!state.run) {
       swimlanes=createSwimlanes({el,api,openRecord,photo,focused:state.platform,
         browseBugs:()=>navigate("timeline",{kind:"bugfix"})});
-      content.replaceChildren(swimlanes.element);
+      const board=el("section", {class:"panel",hidden:true});
+      content.replaceChildren(board,swimlanes.element);
+      api("qa/rungs").then(snapshot=>{
+        if (request!==state.request||!snapshot.lanes.length) return;
+        const labels={mac:"Mac",linux:"Dad’s Beast · Linux",windows:"Windows"};
+        const rows=snapshot.lanes.map(lane=>el("li",{},el("strong",{},labels[lane.host]),
+          el("ul",{},lane.rungs.map(rung=>el("li",{},`${rung.label} · ${rung.wins}/${rung.tries} wins · ${rung.parked?"Parked":"Active"}`)))));
+        board.replaceChildren(el("h2",{},"Expedition rungs"),el("ul",{},rows));
+        board.hidden=false;
+      }).catch(()=>{});
       return;
     }
     if (state.view==="overview"&&!state.q) {

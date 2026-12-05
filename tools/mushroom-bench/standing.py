@@ -11,6 +11,7 @@ from itertools import zip_longest
 import json
 from math import lcm
 from pathlib import Path
+from random import Random
 import re
 import signal
 import sqlite3
@@ -33,6 +34,7 @@ from java_information import (chat_debug_value, choose_trial, hud_debug_value, j
 from java_priority import JavaEvidence
 from thermostat import heat_requests_variety
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
+from ladders import load_roster, rung_progress, rung_weights
 from linux_worker import launch_linux_trial, recover_linux_trial
 from mac_retention import discard_mac_fixture_copy
 from postmortem_metrics import record_trial
@@ -60,7 +62,7 @@ class Trial:
     kit_cycle: Optional[int] = None
 
 
-def roster(plan, definitions, fixtures, *, host=None, reduce_regression_guards=False):
+def roster(plan, definitions, fixtures, *, host=None, reduce_regression_guards=False, ladder=None):
     groups = []
     for group in plan:
         label, revision, rate = (group[key] for key in ('label', 'revision', 'tick_rate'))
@@ -68,7 +70,7 @@ def roster(plan, definitions, fixtures, *, host=None, reduce_regression_guards=F
             raise ValueError(f'Expected an exact commit and a valid tick rate for {label}')
         guards = regression_guards(definitions, host, rate) if reduce_regression_guards else {}
         for name in group['segments']:
-            starts = cases(fixtures, definitions[name], K)
+            starts = ladder.starts[name] if ladder else cases(fixtures, definitions[name], K)
             if not starts:
                 raise ValueError(f'{name} has no native fixtures')
             cadence = guards[name]['standing_cadence'] if name in guards else 1
@@ -147,8 +149,18 @@ class Backlog:
         if type(reduce_guards) is not bool:
             raise ValueError('reduce_regression_guards must be true or false')
         self.guard_digest = sha256(GUARDS) if reduce_guards else None
+        self.pins = read_json(self.pool / 'pool-config.json').get('fleet_campaign_rollout', {})
+        self.ladders = {}
+        for host in HOSTS:
+            if plan.get('ladder_version') is not None and plan.get(host):
+                ladder = load_roster(qa, host, plan['ladder_version'], self.definitions)
+                if any(definition['start']['origin'] != 'assisted' for definition in ladder.definitions.values()):
+                    raise ValueError('Standing ladder practice needs prepared starts throughout')
+                self.ladders[host] = ladder
+        for ladder in self.ladders.values():
+            self.definitions.update(ladder.definitions)
         self.rosters = {host: roster(plan.get(host, []), self.definitions, self.bench / 'fixtures',
-                                     host=host, reduce_regression_guards=reduce_guards)
+                                     host=host, reduce_regression_guards=reduce_guards, ladder=self.ladders.get(host))
                         for host in HOSTS}
         if not self.information_value and any(trial.heartbeat_only for trials in self.rosters.values() for trial in trials):
             raise ValueError('Heartbeat-only groups require information-value scheduling')
@@ -188,18 +200,22 @@ class Backlog:
         return Trial('creative-scout', creative.revision, 20, creative.stage(scenario),
                      (f'seed-{seed}', seed, None), creative=scenario, exploration=True, kit_cycle=kit_cycle if scenario in creative.kits else None)
 
-    def definition(self, trial):
+    def definition(self, trial, host=None):
         definition = (self.creative.definition(trial.name, trial.creative, kit_cycle=trial.kit_cycle) if trial.creative
                       else self.definitions[trial.name])
         if trial.revision not in getattr(self, 'native_revisions', {}):
             return definition
-        return {**definition, 'environment': {**definition.get('environment', {}), 'MUSHROOM_EXPEDITION_HUD_DEBUG': '1'}}
+        environment = {**definition.get('environment', {}), 'MUSHROOM_EXPEDITION_HUD_DEBUG': '1'}
+        pin = getattr(self, 'pins', {}).get(host, {})
+        if pin.get('exact_revision') == trial.revision and (pin.get('walking_profile') or {}).get('driver') == 'baritone':
+            environment['MUSHROOM_EXPEDITION_WALK_DRIVER'] = 'baritone'
+        return {**definition, 'environment': environment}
 
 
     def native_trial(self, host, slot, lease, trial, run_id):
         archive, digest = self.archives[trial.revision]
         root = self.trial_path(trial, run_id)
-        segment = self.definition(trial)
+        segment = self.definition(trial, host)
         revision = self.native_revisions[trial.revision]
         if host == 'windows':
             return launch_windows_trial(archive, digest, self.jar, self.bridge_digest, revision, root,
@@ -209,14 +225,14 @@ class Backlog:
                 prepare_linux_revisions(self.qa, trial.revision, [revision])
             return launch_linux_trial(self.pool, digest, self.bridge_digest, revision, root,
                                       segment, trial.case, slot, trial.rate, self.native_stop, watch=trial.exploration)
-        pin = (read_json(self.pool / 'pool-config.json').get('fleet_campaign_rollout') or {}).get('mac', {})
+        pin = self.pins.get('mac', {})
         profile = pin.get('walking_profile') or {}
         if pin.get('exact_revision') == trial.revision and profile.get('driver') == 'baritone':
-            digest = profile['baritone_sha256']
-            artifact = self.runtime / f'baritone-{digest}.jar'
-            if sha256(artifact) != digest:
+            walking_digest = profile['baritone_sha256']
+            artifact = self.runtime / f'baritone-{walking_digest}.jar'
+            if sha256(artifact) != walking_digest:
                 raise ValueError('The Mac production Baritone artifact differs from its pin')
-            segment.update(baritone_sha256=digest)
+            segment.update(baritone_sha256=walking_digest)
             segment['environment'].update(MUSHROOM_EXPEDITION_BARITONE_JAR=str(artifact),
                                           MUSHROOM_EXPEDITION_WALK_DRIVER='baritone')
         with tempfile.TemporaryDirectory(prefix='mushroom-bench-', dir='/private/tmp') as scratch:
@@ -301,6 +317,9 @@ class Backlog:
                 del pending[run_id]
 
     def information_trial(self, host, state, trials, selected, run_id, inputs_cache):
+        if host in getattr(self, 'ladders', {}):
+            return self.rung_trial(host, state, trials, run_id, inputs_cache)
+
         def candidate_entries():
             if selected:
                 scenario, cycle = selected
@@ -327,11 +346,11 @@ class Backlog:
             observer_handoff = host == 'mac' and self.observer_thread is not None
             for trial, entry in candidate_entries():
                 if 'seed' in entry:
-                    inputs = java_inputs(trial, self.definition(trial), host, self.bridge_digest,
+                    inputs = java_inputs(trial, self.definition(trial, host), host, self.bridge_digest,
                                          observer_handoff=observer_handoff)
                 else:
                     if trial not in inputs_cache:
-                        inputs_cache[trial] = java_inputs(trial, self.definition(trial), host, self.bridge_digest,
+                        inputs_cache[trial] = java_inputs(trial, self.definition(trial, host), host, self.bridge_digest,
                                                          observer_handoff=observer_handoff)
                     inputs = inputs_cache[trial]
                 yield trial, entry, inputs
@@ -357,6 +376,52 @@ class Backlog:
                 return None
         entry.update(input_fingerprint=fingerprint(inputs), qa_intent=intent, information_weight=weight.weight)
         return trial, entry
+
+    def rung_trial(self, host, state, trials, run_id, inputs_cache):
+        from java_information import JAVA_LANES
+
+        ladder = self.ladders[host]
+        purpose = f'prepared-ladder/v{ladder.version}'
+        at = time.time()
+        active = {entry.get('input_fingerprint') for entry in state['live'].values()}
+        positions = range(state['next'], state['next'] + len(trials))
+        with samples(self.qa, write=True) as db:
+            counts = {trial.name: [] for trial in trials}
+            rows = db.execute(
+                """SELECT json_extract(inputs, '$.scenario'), outcome, fingerprint, finished FROM qa_sample
+                   WHERE lane=? AND purpose=? ORDER BY started, run_id""", (JAVA_LANES[host], purpose)).fetchall()
+            for name, outcome, key, finished in rows:
+                if name in counts:
+                    counts[name].append(outcome)
+                if finished is None:
+                    active.add(key)
+            progress = {name: rung_progress(outcomes) for name, outcomes in counts.items()}
+            intent, weights = rung_weights(progress, len(rows))
+            eligible = {}
+            for index in positions:
+                trial = trials[index % len(trials)]
+                if trial.name not in weights or trial.name in eligible:
+                    continue
+                if trial not in inputs_cache:
+                    inputs_cache[trial] = java_inputs(trial, self.definition(trial, host), host, self.bridge_digest)
+                inputs = inputs_cache[trial]
+                key = fingerprint(inputs)
+                if key not in active and not needs_rig_review(db, key):
+                    eligible[trial.name] = (trial, index, inputs, key)
+            public = {name: {**score, 'label': ladder.definitions[name]['label']} for name, score in progress.items()}
+            write_json(self.bench / 'ladders' / f'progress-{host}.json',
+                       {'version': ladder.version, 'host': host, 'rungs': public, 'updated_at': now()})
+            if not eligible:
+                return None
+            names = list(eligible)
+            selected = Random(run_id).choices(names, weights=[weights[name] for name in names], k=1)[0]
+            trial, index, inputs, key = eligible[selected]
+            if not reserve(db, run_id, inputs, intent, at, purpose=purpose,
+                           world=world_identity(trial.name, trial.case, self.definition(trial),
+                                                home=self.qa, revision=trial.revision, tick_rate=trial.rate)):
+                return None
+        return trial, {'index': index, 'input_fingerprint': key, 'qa_intent': intent,
+                       'information_weight': weights[selected]}
 
     def sync_information(self, state):
         pending = state.get('information_imports', {})

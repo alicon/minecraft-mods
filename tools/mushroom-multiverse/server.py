@@ -22,6 +22,7 @@ from live_views import LiveCapture, LiveViewIndex, RUN as LIVE_RUN, WINDOWS_RUN 
 import dojo
 import pokes
 from poke_delivery import run_delivery
+from quests import ladder_progress
 from threading import Event, Thread
 from qa_reports import agent_credit, report_bug, report_fix
 from release_status import release_status
@@ -196,6 +197,9 @@ class AuditHTTP(BaseHTTPRequestHandler):
             return
         if route == "api/qa/dojo":
             self.json(dojo.summary(QA_HOME, highlight_key=query.get('highlight', [None])[0]))
+            return
+        if route == "api/qa/rungs":
+            self.json(ladder_progress(QA_HOME))
             return
         if route == "api/qa/dojo/clip-frame":
             pixels = dojo.clip_frame(QA_HOME, query.get('drill', [''])[0], query.get('frame', [''])[0],

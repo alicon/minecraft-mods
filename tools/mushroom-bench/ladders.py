@@ -17,6 +17,38 @@ CORE = Path(__file__).with_name('segments.json')
 HASH = re.compile(r'[a-f0-9]{64}\Z')
 REVISION = re.compile(r'[a-f0-9]{40}\Z')
 HOSTS = ('mac', 'linux', 'windows')
+WINDOW = 10
+MAINTENANCE_INTERVAL = 20
+
+
+def rung_progress(outcomes):
+    """Replay the rolling ten-run rule so a 6/10 or 7/10 keeps its prior state."""
+    recent = []
+    parked = False
+    ever_passed = False
+    for outcome in outcomes:
+        if outcome not in ('pass', 'fail'):
+            continue
+        recent = (recent + [outcome])[-WINDOW:]
+        wins = recent.count('pass')
+        ever_passed |= outcome == 'pass'
+        if len(recent) == WINDOW:
+            if wins >= 8:
+                parked = True
+            elif wins < 6:
+                parked = False
+    wins = recent.count('pass')
+    return {'parked': parked, 'passed_once': ever_passed, 'wins': wins, 'tries': len(recent),
+            'rate': wins / len(recent) if recent else 0.0}
+
+
+def rung_weights(progress, dispatched):
+    parked = {name: state for name, state in progress.items() if state['parked']}
+    active = {name: state for name, state in progress.items() if not state['parked']}
+    maintenance = bool(parked) and (not active or (dispatched + 1) % MAINTENANCE_INTERVAL == 0)
+    if maintenance:
+        return 'rung-maintenance', dict.fromkeys(parked, 1.0)
+    return 'rung', {name: 1 - state['wins'] / WINDOW for name, state in active.items()}
 
 
 @dataclass(frozen=True)
@@ -37,8 +69,12 @@ class LadderRoster:
                 'definitions_sha256': self.definitions_digest}
 
 
-def rung_specs(definitions):
-    spec = read_json(SPEC)
+def definition_file(version):
+    return SPEC if version == 1 else SPEC.with_name(f'ladders-v{version}.json')
+
+
+def rung_specs(definitions, version=1):
+    spec = read_json(definition_file(version))
     rungs = {rung['id']: rung for rung in spec['rungs']}
     if len(rungs) != len(spec['rungs']) or any(rung['parent'] not in definitions for rung in rungs.values()):
         raise ValueError('Every ladder rung needs its own ID and a frozen core parent')
@@ -46,7 +82,9 @@ def rung_specs(definitions):
 
 
 def load_roster(qa_home, host, version, core):
-    spec_version, rungs = rung_specs(core)
+    if type(version) is not int or version < 1 or not definition_file(version).is_file():
+        raise ValueError('Unknown ladder roster version')
+    spec_version, rungs = rung_specs(core, version)
     if type(version) is not int or version != spec_version or host not in HOSTS:
         raise ValueError('Unknown ladder roster version or host')
     root = qa_home / 'bench/ladders' / host / f'v{version}'
@@ -54,7 +92,7 @@ def load_roster(qa_home, host, version, core):
     body = manifest.read_bytes()
     data = json.loads(body)
     core_digest = sha256(CORE)
-    definitions_digest = sha256(SPEC)
+    definitions_digest = sha256(definition_file(version))
     if (data.get('version') != version or data.get('host') != host
             or data.get('core_sha256') != core_digest or data.get('definitions_sha256') != definitions_digest):
         raise ValueError('The ladder roster does not match the frozen rung definitions')
@@ -84,7 +122,7 @@ def load_roster(qa_home, host, version, core):
         else:
             start['fixture'] = f'{name}/fixtures.json'
         proof = spec['native_marker']
-        definition = {**spec, 'start': start, 'pass': {'status': 'finished', 'native_markers': [proof],
+        definition = {**spec, 'rung': name, 'start': start, 'pass': {'status': 'finished', 'native_markers': [proof],
                                                        'log_markers': ['Benchmark native | ' + proof]}}
         cases_for_rung = cases(root / 'fixtures', definition, K)
         for row, (_, actual_seed, fixture) in zip(rows, cases_for_rung):
@@ -115,8 +153,9 @@ def verified_trials(ladder, revision, name, trials):
         if trial['outcome'] == 'fail-harness':
             return False
         report = Path(trial['report']).resolve()
+        source_lines = read_log(report, 'source-build.txt').splitlines()
         if (not report.is_relative_to(reports_root)
-                or read_log(report, 'source-build.txt').strip().split(',', 1)[0] != f'Revision {revision}'):
+                or not source_lines or source_lines[0].split(',', 1)[0] != f'Revision {revision}'):
             return False
         verdict, _ = classify(report, criteria, trial.get('returncode'), trial.get('timed_out', False))
         if verdict != trial['outcome']:
@@ -159,9 +198,11 @@ def baseline_scores(ladder, revision, at, *, bridge=None, live_view=False):
 def available_roster(qa_home, host, core):
     if host not in HOSTS:
         return None
-    version = read_json(SPEC)['version']
-    manifest = qa_home / 'bench/ladders' / host / f'v{version}' / 'roster.json'
-    return load_roster(qa_home, host, version, core) if manifest.is_file() else None
+    for version in (2, 1):
+        manifest = qa_home / 'bench/ladders' / host / f'v{version}' / 'roster.json'
+        if manifest.is_file():
+            return load_roster(qa_home, host, version, core)
+    return None
 
 
 def gate_scoreboard(ladder, revisions, at, *, bridge):

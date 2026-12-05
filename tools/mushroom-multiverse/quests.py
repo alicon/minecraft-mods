@@ -51,6 +51,29 @@ BENCHMARK_OBJECTIVES = {
 }
 
 
+def ladder_progress(qa_home):
+    lanes = []
+    for lane in ("mac", "linux", "windows"):
+        try:
+            payload = json.loads((qa_home / "bench" / "ladders" / f"progress-{lane}.json").read_text())
+            scores = payload["rungs"]
+            if not isinstance(scores, dict) or payload.get("host") != lane:
+                continue
+            items = []
+            for name, row in scores.items():
+                tries, wins, parked = row.get("tries"), row.get("wins"), row.get("parked")
+                if (type(tries) is not int or type(wins) is not int or type(parked) is not bool
+                        or not 0 <= wins <= tries <= 10):
+                    continue
+                label = row.get("label") or name.replace("-", " ").capitalize()
+                items.append({"label": label, "tries": tries, "wins": wins, "parked": parked})
+            if items:
+                lanes.append({"host": lane, "rungs": items})
+        except (OSError, KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return {"lanes": lanes}
+
+
 def benchmark_quest(segment, stage):
     if isinstance(segment, str) and segment in BENCHMARK_OBJECTIVES:
         return {"kind": "side", "objective": BENCHMARK_OBJECTIVES[segment]}

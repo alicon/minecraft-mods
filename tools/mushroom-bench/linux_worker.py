@@ -38,7 +38,8 @@ def publish_owner_view(worker, job_id, root, view, last_request):
 
 def fetch_report(worker, job_id, root):
     with tempfile.TemporaryFile() as payload:
-        worker.command('tar', '-cf', '-', '--exclude=fixture-world', '--exclude=work', '--exclude=session.lock',
+        worker.command('tar', '--hard-dereference', '-cf', '-', '--exclude=fixture-world', '--exclude=work',
+                       '--exclude=session.lock',
                        '-C', worker.root / 'jobs' / job_id, '.', stdout=payload, timeout=120)
         payload.seek(0)
         with tarfile.open(fileobj=payload) as archive:
