@@ -50,6 +50,28 @@ class GateTests(unittest.TestCase):
     def evaluate(self, base, candidate, claims=(), **kwargs):
         return compare_gate(base, candidate, ('S4-blaze',), claims, **kwargs)
 
+    def test_reports_native_noticing_counts_without_affecting_the_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base, candidate = cohort(4, 8)
+            original = self.evaluate(base, candidate, ('S4-blaze',))
+            for arm, label, event_count in ((base, 'base', 2), (candidate, 'candidate', 1)):
+                report = Path(directory) / label
+                report.mkdir()
+                (report / 'actions.jsonl').write_text(
+                    '{"action":"noticed","kind":"blocked-again","count":3}\n' * event_count
+                    + '{"action":"go_to","observation":"noticed"}\n'
+                    + '{"action":"noticed","kind":"bad | table"}\n'
+                    + '{"action":"noticed","kind":\n',
+                    encoding='utf-8')
+                arm['segments']['S4-blaze']['runs'][0]['report'] = str(report)
+
+            decision = self.evaluate(base, candidate, ('S4-blaze',))
+            self.assertEqual(decision.pop('noticed_events'), {
+                'base': {'blocked-again': 2}, 'candidate': {'blocked-again': 1}})
+            self.assertEqual(decision, original)
+            report = self.evaluate(base, candidate, ('S4-blaze',))
+            self.assertIn('| blocked-again | 2 | 1 |', gate_table(report))
+
     def test_large_first_look_changes_can_stop_and_close_returns_need_the_rest(self):
         def look(before, after, offset=0):
             arms = cohort(before, after, offset=offset)

@@ -44,6 +44,26 @@ def read_log(report, name):
     return path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
 
 
+def noticed_events_by_kind(report):
+    counts = Counter()
+    try:
+        with (report / 'actions.jsonl').open('rb') as trace:
+            for line in trace:
+                if b'"noticed"' not in line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except (UnicodeError, ValueError):
+                    continue
+                if isinstance(event, dict) and event.get('action') == 'noticed':
+                    kind = event.get('kind')
+                    if isinstance(kind, str) and re.fullmatch(r'[a-z][a-z0-9_-]{0,63}', kind):
+                        counts[kind] += 1
+    except OSError:
+        pass
+    return counts
+
+
 def wall_timeout_seconds(max_ticks, requested_rate, startup_seconds):
     # A faster test can still advance at vanilla cadence when the client
     # and integrated server synchronize.

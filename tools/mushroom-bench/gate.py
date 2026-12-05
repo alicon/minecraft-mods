@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from urllib.request import Request, urlopen
 
-from results import fisher_exact, read_log, summarize
+from results import fisher_exact, noticed_events_by_kind, read_log, summarize
 
 
 SIGNIFICANCE = 0.10
@@ -81,6 +81,7 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
     invalid = []
     regressions = []
     categories = (Counter(), Counter())
+    noticed = (Counter(), Counter())
     totals = [0, 0]
     measures_categories = any(claim.startswith('category:') for claim in claims)
     for name in segments:
@@ -113,6 +114,11 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
             invalid.append(name)
             continue
         a_runs, b_runs = eligible(before), eligible(after)
+        if not private:
+            for counts, runs in zip(noticed, (a_runs, b_runs)):
+                for trial in runs:
+                    if report := trial.get('report'):
+                        counts.update(noticed_events_by_kind(Path(report)))
         row.update(
             base_counts={'passes': a['pass'], 'trials': len(a_runs)},
             candidate_counts={'passes': b['pass'], 'trials': len(b_runs)},
@@ -161,7 +167,8 @@ def compare_cohort(base, candidate, segments, claims, change_kind, category_evid
             'regressions': regressions, 'claims': measured, 'category_counts': category_counts,
             'category_trial_totals': dict(zip(('base', 'candidate'), totals)),
             'roster_sha256': sha256(json.dumps(rosters, sort_keys=True).encode()).hexdigest(),
-            'suite_sha256': base['suite_sha256'], 'bridge_sha256': base['bridge_sha256'], 'unmet_claims': missed}
+            'suite_sha256': base['suite_sha256'], 'bridge_sha256': base['bridge_sha256'], 'unmet_claims': missed,
+            **({'noticed_events': dict(zip(('base', 'candidate'), noticed))} if any(noticed) else {})}
 
 
 def validate_held_out(visible, held_out, segments):
@@ -268,6 +275,12 @@ def cohort_table(decision):
         counts_text = f'count {counts["base"]} → {counts["candidate"]}, ' if counts is not None else ''
         status = ' Improvement criteria unmet.' if claim in decision.get('unmet_claims', ()) else ''
         rows.append(f'\nClaim `{claim}` ({counts_text}one-sided p {display(p_value)}).{status}')
+    if notices := decision.get('noticed_events'):
+        base, candidate = notices['base'], notices['candidate']
+        rows.extend(('', '| Noticed event | Base count | Candidate count |',
+                     '| --- | ---: | ---: |'))
+        for kind in sorted(base.keys() | candidate.keys()):
+            rows.append(f'| {kind} | {base.get(kind, 0)} | {candidate.get(kind, 0)} |')
     return rows
 
 
