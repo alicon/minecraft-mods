@@ -71,23 +71,26 @@ export async function runCaveExpedition(action, { camp, dog, targetY }, narrate,
     if (threats.some(({ type, distance }) => /:(?:warden|creeper)$/.test(type) && distance <= 10)) {
       return threats.some(({ type }) => type.endsWith(':warden')) ? 'Warden nearby' : 'creeper nearby';
     }
-    const threat = threats.find(({ distance }) => distance <= 4);
+    const threat = threats.find(({ distance }) => distance <= 3.4);
     if (!threat || player.health < 12) return threat ? 'low health with hostile mobs nearby' : '';
     const mobs = await action('get_entities', { type: threat.type, radius: 5 });
     const target = mobs?.entities.find(entity => entity.distance <= 3.4 && entity.health > 0);
-    if (!target) return 'hostile mob blocking the passage';
+    if (!target) return threat.distance <= 2.5 ? 'hostile mob blocking the passage' : '';
     await hold(action, 'minecraft:iron_sword');
+    // Let the weapon cool down after a tool swap. If a hit knocks a mob down
+    // the stairs, resume only the surveyed descent and reassess from there.
+    await setTimeout(625);
     for (let hit = 0; hit < 4; hit++) {
       if ((await action('observe')).health < 12) return 'low health during cave combat';
       const nearby = (await action('get_entities', { type: threat.type, radius: 5 }))?.entities
         .find(entity => entity.id === target.id && entity.health > 0);
       if (!nearby) return '';
-      if (nearby.distance > 3.4) return 'hostile mob blocking the passage';
+      if (nearby.distance > 3.4) return '';
       await action('attack_entity', { entityId: target.id });
       await setTimeout(625);
     }
     const remaining = (await action('get_entities', { type: threat.type, radius: 5 }))?.entities
-      .some(entity => entity.id === target.id && entity.health > 0);
+      .some(entity => entity.id === target.id && entity.health > 0 && entity.distance <= 2.5);
     return remaining ? 'hostile mob blocking the passage' : '';
   }
 
