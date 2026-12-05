@@ -37,7 +37,7 @@ export function surviveScore({ survived, health, aliveTicks, durationTicks = TRY
   return Math.round((60 + 2 * Math.max(0, Math.min(20, health))) * 10) / 10;
 }
 
-export async function surviveTry(action, arena, params) {
+export async function surviveTry(action, arena, params, { voicePlan = async () => {} } = {}) {
   const defend = params.survivalPolicy === 'defend';
   await action('set_reflexes', { autoDefend: params.autoDefend || defend, chargeRanged: false, autoEat: false });
   if (params.holdSword || defend) {
@@ -54,9 +54,22 @@ export async function surviveTry(action, arena, params) {
   const rejected = new Set();
   let retreats = 0;
   let meals = 0;
+  let planChecks = 0;
+  let lastPlan = -Infinity;
   let lowest = player.health;
   while (player.inWorld && !player.dead && player.gameTime - begin < durationTicks) {
     lowest = Math.min(lowest, player.health);
+    const hungry = player.food <= params.eatAt;
+    if (params.checkSpokenPlan && hungry && player.gameTime - lastPlan >= 40) {
+      lastPlan = player.gameTime;
+      planChecks++;
+      const crowded = player.threats?.some(threat => threat.distance <= params.eatSafeRadius);
+      await voicePlan(crowded ? 'I need food, but I’m checking for a safe gap first.'
+        : 'I want to eat. One more look around before I take a bite.');
+      player = await action('observe');
+      if (!player.inWorld || player.dead || player.gameTime - begin >= durationTicks) break;
+      lowest = Math.min(lowest, player.health);
+    }
     const warning = player.health <= params.retreatAt ? Math.max(12, params.warningDistance) : params.warningDistance;
     const eatWindow = player.food <= params.eatAt
       && !player.threats?.some(threat => threat.distance <= params.eatSafeRadius);
@@ -78,6 +91,7 @@ export async function surviveTry(action, arena, params) {
     survived, health: survived ? player.health : 0, endFood: player.food, startHealth, lowest: Math.min(lowest, player.health ?? 0),
     durationTicks, aliveTicks: Math.min(durationTicks, (player.gameTime ?? begin) - begin),
     healthLost: startHealth - (survived ? Math.min(lowest, player.health) : 0), retreats, meals,
+    ...(params.checkSpokenPlan ? { planChecks } : {}),
   };
   await action('set_reflexes', { autoDefend: false, chargeRanged: false, autoEat: true }).catch(() => {});
   return { ...outcome, score: surviveScore(outcome) };

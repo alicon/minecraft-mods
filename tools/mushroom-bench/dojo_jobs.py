@@ -89,6 +89,9 @@ def run_sessions(qa, revision, lane, profiles, count, *, priority=False, bridge_
         if tune_pairs and member:
             segments[name]['environment']['MUSHROOM_DOJO_CHAIN'] = member
         env = segments[name]['environment']
+        if profile.get('champion'):
+            env.update(MUSHROOM_DOJO_MODE='confirm', MUSHROOM_DOJO_CHAMPION=json.dumps(profile['champion']),
+                       MUSHROOM_DOJO_STATE_IN_REPORT='1')
         if profile.get('watch') is False:
             env['MUSHROOM_DOJO_WATCH'] = '0'
         if profile.get('camera') == 'follow' and lane == 'mac':

@@ -54,7 +54,8 @@ const mode = process.env.MUSHROOM_DOJO_MODE ?? (tunePairs ? 'anneal' : 'fixed');
 assert.ok(['fixed', 'anneal', 'confirm'].includes(mode), `Unknown dojo mode ${mode}`);
 assert.ok(mode !== 'anneal' || Object.keys(space).length > 0, 'This drill currently measures the committed primitive in fixed mode');
 const label = process.env.MUSHROOM_DOJO_LABEL ?? (mode === 'anneal' ? 'anneal' : 'production');
-const statePath = process.env.MUSHROOM_DOJO_STATE ?? (tunePairs ? join(report, 'dojo-tuning.json') : undefined);
+const statePath = process.env.MUSHROOM_DOJO_STATE
+  ?? (tunePairs || process.env.MUSHROOM_DOJO_STATE_IN_REPORT === '1' ? join(report, 'dojo-tuning.json') : undefined);
 assert.ok(mode === 'fixed' || (statePath && isAbsolute(statePath)), 'Set MUSHROOM_DOJO_STATE to an absolute path');
 
 const configFile = new URL('../../../mods/mushroom-the-yorkie/build/run/clientGameTest/config/mcagent.json', import.meta.url);
@@ -189,7 +190,7 @@ async function runTry(key, params, arm, level = 1, roundView = {}) {
   const recording = watch ? recordTry(report, attempt) : null;
   try {
     // Both arms get the same eased camera, so it stays a fair comparison and is nicer to watch.
-    outcome = await runDrill(watched, arena, params, { say,
+    outcome = await runDrill(watched, arena, params, { say, voicePlan: line => queueVoice('food', line),
       readState: async () => JSON.parse(await readFile(join(report, `dojo-${arenaType}-${attempt}.json`), 'utf8')),
     });
     const penalty = ['survive', 'pet-terrain', 'eat', 'shield'].includes(drill) ? 0 : idle.penalty();
@@ -317,9 +318,11 @@ async function anneal() {
 
 // Confirm: the annealed best against production on fresh paired arenas, for the promotion case.
 async function confirm() {
-  const state = JSON.parse(await readFile(statePath, 'utf8'));
   // MUSHROOM_DOJO_CHAMPION overrides the annealed best, for ablations (production plus a few knobs).
   const override = process.env.MUSHROOM_DOJO_CHAMPION;
+  const saved = await readIfPresent(statePath);
+  assert.ok(saved || override, 'Confirmation needs a saved champion or an explicit challenger');
+  const state = saved ? JSON.parse(saved) : { nextArena: 0, best: {} };
   const champion = override ? { ...production, ...JSON.parse(override) }
     : state.best?.samples >= MIN_SAMPLES ? state.best.params : null;
   assert.ok(champion, 'The anneal state has no best with enough samples to confirm');
@@ -338,7 +341,7 @@ async function confirm() {
     ...pairedSummary(base, challenger) };
   state.confirmations ??= [];
   state.confirmations.push(summary);
-  if (summary.complete && !(summary.ci95?.[0] > 0)) reheatFromTransfer(state, `confirm:${summary.at}`);
+  if (saved && summary.complete && !(summary.ci95?.[0] > 0)) reheatFromTransfer(state, `confirm:${summary.at}`);
   await writeAtomic(statePath, JSON.stringify(state, null, 2));
   const interval = summary.ci95 ? `[${summary.ci95.map(v => v.toFixed(1)).join(', ')}]` : '[n/a]';
   const p = summary.p === null ? 'n/a' : summary.p.toExponential(1);
