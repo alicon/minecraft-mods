@@ -304,7 +304,7 @@ async function checkCompanion(player) {
 
 async function playerAction(name, args = {}) {
   // Native walking adjusts yaw and preserves pitch from the previous input.
-  if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer, args.pos);
+  if (name === 'go_to') await lookAlongWalk(playerAction, lastPlayer);
   let result;
   let observation;
   for (let attempt = 0; attempt < 2; attempt++) {

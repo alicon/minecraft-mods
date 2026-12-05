@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { AGILITY, faceTravel, steerToward } from './expedition-agility.mjs';
 import { setTimeout } from 'node:timers/promises';
 import { ExpeditionLoadoutRecoveryBlocked, ExpeditionStall } from './expedition-checkpoint.mjs';
 import { companionPrerequisiteError } from './expedition-invariants.mjs';
@@ -94,16 +93,14 @@ export function isBedtime(player) {
   return player?.dimension === 'minecraft:overworld' && player.timeOfDay >= 12_542 && player.timeOfDay < 23_460;
 }
 
-export async function lookAlongWalk(action, player, destination) {
+export async function lookAlongWalk(action, player) {
   const visibleEnderman = player?.threats?.some(threat =>
     threat.type === 'minecraft:enderman' && threat.distance <= 18);
   const checkForEndermen = isBedtime(player) || player?.dimension === 'minecraft:the_end';
   const endermen = !visibleEnderman && checkForEndermen
     ? await action('get_entities', { type: 'enderman', radius: 18, max: 8 })
     : null;
-  const pitch = visibleEnderman || endermen?.entities?.length ? 26 : 4;
-  const target = Array.isArray(destination) && { x: destination[0] + 0.5, z: destination[2] + 0.5 };
-  await faceTravel(action, player, target, pitch);
+  await action('look', { pitch: visibleEnderman || endermen?.entities?.length ? 26 : 4 });
 }
 
 function isDistantDaylightSpider(player, threat) {
@@ -477,8 +474,9 @@ export async function stepOut(action, player, visited, destination, preferredGro
         && hasDrySupport(cell.b));
       if (supported && !fresh.stats?.unloadedChunks && String(dryWaypoint(fresh.cells, center, visited,
         undefined, preferredGround, rejectedSteps, avoid, [pos], footing)) === String(pos)) {
-        await steerToward(action, current, { x: pos[0] + 0.5, z: pos[2] + 0.5 },
-          { look: AGILITY.turnWithTravel, jump: true, ticks: AGILITY.jumpPulse + 4 });
+        const dx = pos[0] + 0.5 - current.position.x;
+        const dz = pos[2] + 0.5 - current.position.z;
+        await action('move', { yaw: Math.atan2(-dx, dz) * 180 / Math.PI, forward: true, jump: true, ticks: 6 });
         const settled = await settleOnDryStep(action, pos, setTimeout, true, current.health);
         if (!settled) rejectedSteps.add(dryStepKey(center, pos));
         return settled;

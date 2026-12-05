@@ -1991,4 +1991,5 @@ platform, seed, level, number of tries, input bridge, frame cap, and HUD setting
 `--parkour-evidence BASE_JSONL CANDIDATE_JSONL`. The gate requires a positive paired result
 on at least 12 distinct course fingerprints before running its natural guards, including S0–S2.
 Use the existing Dojo annealing mode to explore shared agility parameters before confirming
-changes with the exact committed profiles.
+changes with the exact committed profiles. Applying these inputs to natural Survival is a
+separate candidate with its own transfer gate.
