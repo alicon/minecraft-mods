@@ -535,14 +535,21 @@ try {
     assert.equal(frame.missing.length, 0);
     assert.ok(!frame.lit);
     await stageNetherPortal(action, companion, frame.landing);
-    await hold(action, lighter);
-    const [x, y, z] = frame.opening;
-    await action('interact_block', { pos: [x, y - 1, z], face: 'up' });
-    await setTimeout(500);
-    const result = await action('get_blocks', { center: frame.opening, size: [1, 1, 1], format: 'json' });
-    assert.equal(result.cells[0]?.b, 'minecraft:nether_portal');
-    await action('go_to', { pos: frame.opening, stopDistance: 0.3, maxTicks: 80 });
-    await withCompanion(action, NETHER, companion);
+    if (process.env.MUSHROOM_EXPEDITION_CAST_ROUND_TRIP === '1') {
+      await netherRoundTrip(action, companion, hold, async () => ({ frame, lighter }), OVERWORLD, async () => {
+        await reportStatus('cast-nether-arrived');
+        await awaitNativeProof('native-cast-nether-arrived', companion, 'The server did not verify Mushroom in the Nether');
+      });
+    } else {
+      await hold(action, lighter);
+      const [x, y, z] = frame.opening;
+      await action('interact_block', { pos: [x, y - 1, z], face: 'up' });
+      await setTimeout(500);
+      const result = await action('get_blocks', { center: frame.opening, size: [1, 1, 1], format: 'json' });
+      assert.equal(result.cells[0]?.b, 'minecraft:nether_portal');
+      await action('go_to', { pos: frame.opening, stopDistance: 0.3, maxTicks: 80 });
+      await withCompanion(action, NETHER, companion);
+    }
   } else if (stage === 'portal-cast') {
     await castFixturePortal(action, dirname(statusFile), reportStatus, (name, evidence) => {
       console.log(JSON.stringify({ at: new Date().toISOString(), action: name, evidence }));

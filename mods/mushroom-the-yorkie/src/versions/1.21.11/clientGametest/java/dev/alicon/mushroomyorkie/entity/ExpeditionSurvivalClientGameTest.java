@@ -134,6 +134,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 			}
 			return;
 		}
+		if (ExpeditionPortalCastingClientScenario.runRoundTripIfRequested(stage, context, builder, status, originalDog)) return;
 		try (var world = ExpeditionSaveRecovery.openWorld(builder, recovery)) {
 			world.getClientWorld().waitForChunksRender();
 			save = world.getWorldSave();

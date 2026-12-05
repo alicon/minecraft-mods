@@ -1018,6 +1018,14 @@ with him. The verifier checks all ten obsidian blocks, the active portal,
 the original living dog, one water bucket, and wear on the stone pickaxe from
 clearing the cobblestone mold.
 
+Set `MUSHROOM_EXPEDITION_CAST_ROUND_TRIP=1` with the open-bank stage to
+calibrate that casting rung. The fresh fixture supplies the staged lava
+bank and the original dog wearing his harness and vest. The native server
+confirms the ten cast blocks and the equipped dog in the Nether before
+Rules begins the return. Check for `Native cast portal round trip passed`
+and `Native cast portal round trip reopened` to verify the same owner,
+equipped dog, one water bucket, and lit frame after returning and reopening.
+
 For a fresh full Survival run, `MUSHROOM_EXPEDITION_STAGE=expedition` with
 `MUSHROOM_EXPEDITION_PORTAL_FIRST=1` gives the pair a bounded chance to fix and
 light an observed ruined portal with earned supplies before mining iron. The
