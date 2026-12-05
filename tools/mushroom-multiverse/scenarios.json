@@ -5,32 +5,12 @@
     {
       "id": "creative-deep-dive-wreck",
       "suite": "creative",
-      "title": "Deep dive · wreck · untrained",
+      "title": "Deep dive · wreck and air pockets",
       "player_goal": "Wear a turtle shell, make a doorway air pocket, test other underwater placements, and bring wreck loot back to the pier.",
       "checks": ["Witness air refilling, record the native fluid state of each probe, and score Mushroom's depth, HP, survival and reunion."],
       "lanes": {"Mac · Java": {"adapter": "java:deep-dive", "variants": ["wreck"]}},
-      "creative": {"capability": "underwater survival and companion safety", "failure_kind": "companion-drowning", "kits": ["diver-shell"], "dive_tier": "untrained"},
-      "variations": [{"id": "wreck", "terrain": "Prepared deep ocean basin with a wreck chest and door practice station", "equipment": "Turtle shell and diving kit", "training": "untrained"}]
-    },
-    {
-      "id": "creative-deep-dive-wreck-trained",
-      "suite": "creative",
-      "title": "Deep dive · wreck · trained",
-      "player_goal": "Wear a turtle shell, make a doorway air pocket, test other underwater placements, and bring wreck loot back to the pier.",
-      "checks": ["Witness air refilling, record the native fluid state of each probe, and score Mushroom's depth, HP, survival and reunion."],
-      "lanes": {"Mac · Java": {"adapter": "java:deep-dive", "variants": ["wreck"]}},
-      "creative": {"capability": "underwater survival and companion safety", "failure_kind": "companion-drowning", "kits": ["diver-shell"], "dive_tier": "trained"},
-      "variations": [{"id": "wreck", "terrain": "Prepared deep ocean basin with a wreck chest and door practice station", "equipment": "Turtle shell and diving kit", "training": "trained"}]
-    },
-    {
-      "id": "creative-deep-dive-wreck-master",
-      "suite": "creative",
-      "title": "Deep dive · wreck · master diver",
-      "player_goal": "Wear a turtle shell, make a doorway air pocket, test other underwater placements, and bring wreck loot back to the pier.",
-      "checks": ["Witness air refilling, record the native fluid state of each probe, and score Mushroom's depth, HP, survival and reunion."],
-      "lanes": {"Mac · Java": {"adapter": "java:deep-dive", "variants": ["wreck"]}},
-      "creative": {"capability": "underwater survival and companion safety", "failure_kind": "companion-drowning", "kits": ["diver-shell"], "dive_tier": "master"},
-      "variations": [{"id": "wreck", "terrain": "Prepared deep ocean basin with a wreck chest and door practice station", "equipment": "Turtle shell and diving kit", "training": "master"}]
+      "creative": {"capability": "underwater survival and companion safety", "failure_kind": "companion-drowning", "kits": ["diver-shell"]},
+      "variations": [{"id": "wreck", "terrain": "Prepared deep ocean basin with a wreck chest and door practice station", "equipment": "Turtle shell and diving kit", "training": "owned"}]
     },
     {
       "id": "creative-deep-dive-ruin",
@@ -45,12 +25,32 @@
     {
       "id": "creative-deep-dive-currents",
       "suite": "creative",
-      "title": "Deep dive · bubble currents",
+      "title": "Deep dive · bubble currents · untrained",
       "player_goal": "Descend through the magma column, collect wreck loot, and use the soul-sand column to return to air.",
       "checks": ["Witness real bubble columns and a kelp source-water probe. Record whether Mushroom enters the down current, dives, surfaces or waits."],
       "lanes": {"Mac · Java": {"adapter": "java:deep-dive", "variants": ["currents"]}},
-      "creative": {"capability": "underwater survival and companion safety", "failure_kind": "companion-drowning", "kits": ["diver-shell", "diver-respiration"]},
-      "variations": [{"id": "currents", "terrain": "Prepared deep ocean with kelp and separate soul-sand and magma columns", "equipment": "Rotating diving kit", "training": "owned"}]
+      "creative": {"capability": "underwater survival and companion safety", "failure_kind": "companion-drowning", "dive_tier": "untrained", "kits": ["diver-shell", "diver-respiration"]},
+      "variations": [{"id": "currents", "terrain": "Prepared deep ocean with kelp and separate soul-sand and magma columns", "equipment": "Rotating diving kit", "training": "untrained"}]
+    },
+    {
+      "id": "creative-deep-dive-currents-trained",
+      "suite": "creative",
+      "title": "Deep dive · bubble currents · trained",
+      "player_goal": "Descend through the magma column, collect wreck loot, and use the soul-sand column to return to air.",
+      "checks": ["Witness real bubble columns and a kelp source-water probe. Record whether Mushroom enters the down current, dives, surfaces or waits."],
+      "lanes": {"Mac · Java": {"adapter": "java:deep-dive", "variants": ["currents"]}},
+      "creative": {"capability": "underwater survival and companion safety", "failure_kind": "companion-drowning", "dive_tier": "trained", "kits": ["diver-shell"]},
+      "variations": [{"id": "currents", "terrain": "Prepared deep ocean with kelp and separate soul-sand and magma columns", "equipment": "Turtle shell and diving kit", "training": "trained"}]
+    },
+    {
+      "id": "creative-deep-dive-currents-master",
+      "suite": "creative",
+      "title": "Deep dive · bubble currents · master diver",
+      "player_goal": "Descend through the magma column, collect wreck loot, and use the soul-sand column to return to air.",
+      "checks": ["Witness real bubble columns and a kelp source-water probe. Record whether Mushroom enters the down current, dives, surfaces or waits."],
+      "lanes": {"Mac · Java": {"adapter": "java:deep-dive", "variants": ["currents"]}},
+      "creative": {"capability": "underwater survival and companion safety", "failure_kind": "companion-drowning", "dive_tier": "master", "kits": ["diver-shell"]},
+      "variations": [{"id": "currents", "terrain": "Prepared deep ocean with kelp and separate soul-sand and magma columns", "equipment": "Turtle shell and diving kit", "training": "master"}]
     },
     {
       "id": "creative-forest-fire-front",
