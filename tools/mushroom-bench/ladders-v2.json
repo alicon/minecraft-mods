@@ -2,6 +2,25 @@
   "version": 2,
   "rungs": [
     {
+      "id": "stone-tools-to-first-iron",
+      "parent": "S2-iron",
+      "level": 1,
+      "label": "Mine three iron and return to camp",
+      "stage": "strip-mining",
+      "start": {
+        "kind": "staged",
+        "origin": "assisted"
+      },
+      "max_ticks": 12000,
+      "environment": {
+        "MUSHROOM_EXPEDITION_STRIP_PROFILE": "iron-rung",
+        "MUSHROOM_EXPEDITION_KIT_ID": "explorer",
+        "MUSHROOM_EXPEDITION_KIT_SCENARIO": "strip-mining-iron-rung",
+        "MUSHROOM_EXPEDITION_KIT_ROLL": "0"
+      },
+      "native_marker": "Expedition native strip mining passed:"
+    },
+    {
       "id": "s3-portal-prebuilt-frame",
       "parent": "S3-portal",
       "level": 1,
