@@ -301,8 +301,10 @@ final class ExpeditionEndCrystalClientScenario {
 				if (duelOnly) {
 					System.out.printf("Expedition native full-health dragon passed: dragon=%s dog=%s%n", originalDragon, camp.dogId());
 				} else {
-					System.out.printf("Expedition native generated %s passed: count=%d arrows=%d dog=%s%n",
-							cageOnly ? "cage" : tallestOnly ? "tallest crystal" : "crystals", target, shots, camp.dogId());
+					String proof = cageOnly ? "Expedition native generated cage passed:"
+							: tallestOnly ? "Expedition native generated tallest crystal passed:"
+							: "Expedition native generated crystals passed:";
+					System.out.printf("%s count=%d arrows=%d dog=%s%n", proof, target, shots, camp.dogId());
 				}
 			});
 			context.takeScreenshot("expedition-survival-generated-end-crystals");

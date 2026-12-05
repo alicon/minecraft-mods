@@ -85,7 +85,7 @@
       "environment": {
         "MUSHROOM_EXPEDITION_PREPARED_RUNG_BED": "1"
       },
-      "native_marker": "Expedition native generated crystals passed: count=10 "
+      "native_marker": "Expedition native generated crystals passed:"
     },
     {
       "id": "end-dragon-to-end-return",

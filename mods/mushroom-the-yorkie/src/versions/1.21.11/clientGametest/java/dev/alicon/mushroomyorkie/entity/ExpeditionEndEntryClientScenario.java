@@ -145,9 +145,10 @@ final class ExpeditionEndEntryClientScenario {
 				});
 				context.takeScreenshot(route ? "expedition-survival-end-camp-route-recalled" : shelter ? "expedition-survival-end-camp"
 						: generated ? "expedition-survival-generated-end-entry" : "expedition-survival-end-entry");
-				System.out.printf("Expedition native %s passed: dog=%s owner=%s%n",
-						route ? "End camp route" : shelter ? "End camp" : generated ? "generated End entry" : "End entry",
-						fixture.dogId(), ownerId);
+				String proof = route ? "Expedition native End camp route passed:"
+						: shelter ? "Expedition native End camp passed:"
+						: generated ? "Expedition native generated End entry passed:" : "Expedition native End entry passed:";
+				System.out.printf("%s dog=%s owner=%s%n", proof, fixture.dogId(), ownerId);
 				return;
 			}
 			if ("failed".equals(result)) break;
