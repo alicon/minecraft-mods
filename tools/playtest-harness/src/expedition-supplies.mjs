@@ -49,6 +49,7 @@ import { shelterExitBeside } from './expedition-shelter.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
 import { createSurvivalSupervisor } from './expedition-supervisor-handoff.mjs';
+import { runCaveExpedition } from './expedition-cave.mjs';
 import { runStripMining } from './expedition-strip-mining.mjs';
 import { SideQuestTiming } from './side-quest-timing.mjs';
 import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
@@ -475,7 +476,13 @@ try {
   if (defenseVisibility) await runDefenseVisibility();
   else if (stage === 'defense') await runCompanionDrill(start);
   else if (stage === 'reunion') await runReunion(start);
-  else if (stage === 'strip-mining') {
+  else if (stage === 'cave-expedition') {
+    const report = dirname(statusFile);
+    const fixture = JSON.parse(await readFile(join(report, 'cave-expedition-fixture.json'), 'utf8'));
+    await runCaveExpedition(playerAction, fixture, narrate,
+      label => replaceFile(join(report, 'cave-expedition-screenshot'), `${label}-${randomUUID()}`),
+      result => replaceFile(join(report, 'cave-expedition-return.json'), JSON.stringify(result)));
+  } else if (stage === 'strip-mining') {
     const report = dirname(statusFile);
     const fixture = JSON.parse(await readFile(join(report, 'strip-mining-fixture.json'), 'utf8'));
     await runStripMining(playerAction, fixture, narrate,

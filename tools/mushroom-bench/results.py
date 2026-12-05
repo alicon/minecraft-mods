@@ -45,14 +45,15 @@ def read_log(report, name):
     return path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
 
 
-def strip_mining_score(report, stage):
-    if stage != 'strip-mining':
+def mining_score(report, stage):
+    key = {'strip-mining': 'strip_mining', 'cave-expedition': 'cave_expedition'}.get(stage)
+    if not key:
         return {}
     try:
-        score = json.loads(read_log(report, 'strip-mining-native.json'))
+        score = json.loads(read_log(report, f'{stage}-native.json'))
     except ValueError:
         return {}
-    return {'strip_mining': score} if isinstance(score, dict) else {}
+    return {key: score} if isinstance(score, dict) else {}
 
 
 def record_hud_condition(result, requested):

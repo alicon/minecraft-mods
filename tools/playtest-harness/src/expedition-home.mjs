@@ -3416,7 +3416,7 @@ export function lightOverworldShelter(action) {
   return lightPassage(action);
 }
 
-export async function lightPassage(action, { anyDimension = false, reserve = 0, smelt = true } = {}) {
+export async function lightPassage(action, { anyDimension = false, reserve = 0, smelt = true, placeTorch } = {}) {
   const torch = 'minecraft:torch';
   const safe = player => safeToLightShelter(player, anyDimension);
   const player = await action('observe');
@@ -3458,7 +3458,8 @@ export async function lightPassage(action, { anyDimension = false, reserve = 0, 
     }
   }
   if (nearby || !safe(await action('observe')) || !count(await action('get_inventory'), torch)) return;
-  const spot = await placeBeside(action, torch, { required: false });
+  const spot = placeTorch ? await placeTorch(action, here, area.cells)
+    : await placeBeside(action, torch, { required: false });
   if (!spot) return;
   const proof = await action('get_blocks', { center: spot, size: [1, 1, 1], format: 'json' });
   if (proof?.cells.some(block => block.b === torch || block.b === 'minecraft:wall_torch')) return spot;

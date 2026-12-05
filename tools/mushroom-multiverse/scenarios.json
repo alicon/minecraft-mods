@@ -3,6 +3,26 @@
   "selection_version": 1,
   "cases": [
     {
+      "id": "creative-cave-expedition",
+      "suite": "creative",
+      "creative": {"capability": "deep cave exploration and safe exit", "failure_kind": "mine-return"},
+      "title": "Deep cave expedition",
+      "player_goal": "Find a surface cave, mark the right wall while descending, mine visible ores, and come back to Mushroom.",
+      "checks": ["Record the deepest Y, ore yield, right-wall torches, deaths, and the return to the surface."],
+      "lanes": {"Mac · Java": {"adapter": "java:cave-expedition", "variants": ["cave-entrance"]}},
+      "variations": [{"id": "cave-entrance", "terrain": "Assisted surface cave with descending passages", "equipment": "Explorer kit", "training": "owned"}]
+    },
+    {
+      "id": "creative-ravine-expedition",
+      "suite": "creative",
+      "creative": {"capability": "deep cave exploration and safe exit", "failure_kind": "mine-return"},
+      "title": "Ravine expedition",
+      "player_goal": "Use the ravine ledge to enter a deep cave, bring back ores, and turn around at the first shrieker.",
+      "checks": ["Record the deepest Y, ore yield, the deep-dark turnback, deaths, and the return to the original Mushroom."],
+      "lanes": {"Mac · Java": {"adapter": "java:cave-expedition", "variants": ["ravine"]}},
+      "variations": [{"id": "ravine", "terrain": "Assisted ravine ledge with a deep-dark warning pocket", "equipment": "Adventurer kit", "training": "owned"}]
+    },
+    {
       "id": "strip-mining-iron",
       "creative": {"capability": "safe quarrying", "failure_kind": "mine-return", "rung": "S2-iron"},
       "title": "Iron mining with a marked exit",

@@ -7,20 +7,13 @@ import {
 import { askCompanionToStay } from './expedition-gear.mjs';
 import { hasDrySupport } from './expedition-navigation.mjs';
 
+import {
+  feet, GRAVITY_BLOCK, offset, OPEN_PASSAGE, ORE_BLOCKS, ORE_DROPS, sameTile,
+  stockAmount, UNSAFE_PASSAGE, walkFlat,
+} from './expedition-mine-route.mjs';
+
 const DOG = 'mushroom_yorkie:mushroom_yorkie';
-const ORES = ['diamond', 'redstone', 'iron', 'gold', 'lapis', 'coal'];
-const DROPS = ['diamond', 'redstone', 'raw_iron', 'raw_gold', 'lapis_lazuli', 'coal'];
-const ORE_BLOCKS = new Set(ORES.flatMap(ore => ['', 'deepslate_'].map(prefix => `minecraft:${prefix}${ore}_ore`)));
-const ORE_DROPS = new Set(DROPS.map(item => `minecraft:${item}`));
-const OPEN = /^minecraft:(?:air|cave_air|void_air|torch|wall_torch)$/;
 const ROCK = /^minecraft:(?:deepslate|stone|granite|andesite|diorite|tuff|dirt|gravel|sand|red_sand)$/;
-const FLUID = /^minecraft:(?:lava|water|bubble_column|powder_snow|fire|soul_fire)$/;
-const GRAVITY = /^minecraft:(?:gravel|sand|red_sand)$/;
-const same = (a, b) => String(a) === String(b);
-const offset = ([x, y, z], dx, dy, dz) => [x + dx, y + dy, z + dz];
-const feet = ({ position: { x, y, z } }) => [x, y, z].map(Math.floor);
-const amount = (stock, item) => stock.slots.reduce((total, stack) =>
-  total + (stack.id === `minecraft:${item}` ? stack.count : 0), 0);
 
 async function hollowStep(action, from, next, protectedGround, events) {
   const floor = offset(next, 0, -1, 0);
@@ -28,42 +21,36 @@ async function hollowStep(action, from, next, protectedGround, events) {
   const roof = offset(next, 0, 2, 0);
   if (!await settleOnDryStep(action, from, setTimeout, true) && !await walkFlat(action, from)) return false;
   const before = await action('observe');
-  if (!before?.onGround || before.inWater || before.onFire || before.health < 12 || !same(feet(before), from)) return false;
+  if (!before?.onGround || before.inWater || before.onFire || before.health < 12 || !sameTile(feet(before), from)) return false;
   const area = await action('get_blocks', { center: next, size: [5, 7, 5], format: 'json' });
   if (!area?.cells || area.stats?.unloadedChunks) return false;
   const blocks = new Map(area.cells.map(({ x, y, z, b }) => [String([x, y, z]), b]));
   const at = pos => blocks.get(String(pos));
   const exposed = [floor, next, head, roof, ...[next, head].flatMap(pos =>
     [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => offset(pos, dx, 0, dz)))];
-  if (exposed.some(pos => FLUID.test(at(pos) ?? ''))) {
+  if (exposed.some(pos => UNSAFE_PASSAGE.test(at(pos) ?? ''))) {
     await events('Decision', 'Fluid behind this face. Leave the wall intact and turn back along the dry tunnel.');
     return false;
   }
-  if (!hasDrySupport(at(floor)) || GRAVITY.test(at(floor)) || GRAVITY.test(at(roof))) {
+  if (!hasDrySupport(at(floor)) || GRAVITY_BLOCK.test(at(floor)) || GRAVITY_BLOCK.test(at(roof))) {
     await events('Decision', 'Unstable support or gravel overhead. Keep this face closed.');
     return false;
   }
   for (const tile of [head, next]) {
     const block = at(tile);
-    if (!block || OPEN.test(block)) continue;
+    if (!block || OPEN_PASSAGE.test(block)) continue;
     if (protectedGround.has(String(tile)) || (!ROCK.test(block) && !ORE_BLOCKS.has(block))) return false;
-    if (GRAVITY.test(block)) await events('Decision', 'Clear the gravel face with a shovel from the supported side.');
+    if (GRAVITY_BLOCK.test(block)) await events('Decision', 'Clear the gravel face with a shovel from the supported side.');
     if (!(await breakVisible(action, tile))?.broken) return false;
-    if (GRAVITY.test(block)) {
+    if (GRAVITY_BLOCK.test(block)) {
       await setTimeout(300);
       const face = await action('get_blocks', { center: tile, size: [1, 1, 1], format: 'json' });
-      if (face?.cells?.some(cell => !OPEN.test(cell.b))) return false;
+      if (face?.cells?.some(cell => !OPEN_PASSAGE.test(cell.b))) return false;
     }
   }
   if (!await walkFlat(action, next)) return false;
   protectedGround.add(String(floor));
   return true;
-}
-
-async function walkFlat(action, pos) {
-  const move = await action('go_to', { pos, stopDistance: 0.3, maxTicks: 50 });
-  return (move?.arrived || /drop of more than|timed out/.test(move?.reason ?? ''))
-    && await settleOnDryStep(action, pos, setTimeout, true);
 }
 
 export async function runStripMining(action, fixture, announce, capture) {
@@ -77,8 +64,8 @@ export async function runStripMining(action, fixture, announce, capture) {
   let diamondsSpent = 0;
   async function goal(pos, label = 'Strip mining') {
     const stock = await action('get_inventory');
-    const yieldSummary = profile === 'iron-rung' ? `${amount(stock, 'raw_iron')} raw iron`
-      : `${amount(stock, 'diamond') + diamondsSpent} diamonds, ${amount(stock, 'redstone')} redstone`;
+    const yieldSummary = profile === 'iron-rung' ? `${stockAmount(stock, 'raw_iron')} raw iron`
+      : `${stockAmount(stock, 'diamond') + diamondsSpent} diamonds, ${stockAmount(stock, 'redstone')} redstone`;
     const line = `${label} Y=${pos[1]}, ${yieldSummary}`;
     if (line === lastGoal) return;
     lastGoal = line;
@@ -103,7 +90,7 @@ export async function runStripMining(action, fixture, announce, capture) {
   }
   async function backtrack(path, home) {
     for (const pos of [...path.slice(0, -1).reverse(), home]) {
-      if (!same(feet(await action('observe')), pos)) {
+      if (!sameTile(feet(await action('observe')), pos)) {
         assert.ok(await walkFlat(action, pos), `Could not backtrack through the mine at ${pos}`);
       }
     }
@@ -115,9 +102,9 @@ export async function runStripMining(action, fixture, announce, capture) {
     assert.ok(await askCompanionToStay(action, dog), 'Mushroom did not stay at the mine entrance');
   }
   const kit = await action('get_inventory');
-  assert.ok(amount(kit, 'water_bucket') || amount(kit, 'cobblestone'), 'Carry water or solid blocks before opening the mine');
+  assert.ok(stockAmount(kit, 'water_bucket') || stockAmount(kit, 'cobblestone'), 'Carry water or solid blocks before opening the mine');
   await light(camp, true);
-  if (!same(feet(await action('observe')), camp)) {
+  if (!sameTile(feet(await action('observe')), camp)) {
     assert.ok(await walkFlat(action, camp), 'Could not return to the start of the staircase after making torches');
   }
   let cursor = camp;
@@ -178,10 +165,10 @@ export async function runStripMining(action, fixture, announce, capture) {
 
   const loot = await action('get_inventory');
   if (profile === 'iron-rung') {
-    assert.ok(amount(loot, 'raw_iron') >= 3, 'Bring back at least three raw iron');
+    assert.ok(stockAmount(loot, 'raw_iron') >= 3, 'Bring back at least three raw iron');
     return;
   }
-  assert.ok(amount(loot, 'diamond') >= 3 && amount(loot, 'redstone') > 0, 'Bring back diamonds and redstone from the branches');
+  assert.ok(stockAmount(loot, 'diamond') >= 3 && stockAmount(loot, 'redstone') > 0, 'Bring back diamonds and redstone from the branches');
   await announce('Objective', 'Use the mined diamonds to make a pickaxe for obsidian');
   const table = await action('interact_block', { pos: workbench });
   assert.equal(table?.screenOpened, 'CraftingScreen', 'Could not reach the camp workbench');
