@@ -1,8 +1,9 @@
-import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { LOG_DEFAULTS, reachLog } from './dojo-log.mjs';
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const log = import('./dojo-log.mjs');
 
 test('direct log approach stops near the log without cutting it', async () => {
+  const { LOG_DEFAULTS, reachLog } = await log;
   const calls = [];
   const action = async (name, args) => { calls.push([name, args]); };
   const arena = { start: [0, 60, 0], target: [7, 60, 0], variant: 'leaves' };
@@ -11,6 +12,7 @@ test('direct log approach stops near the log without cutting it', async () => {
 });
 
 test('dig approach clears leaves in the direction of the log and preserves other blocks', async () => {
+  const { LOG_DEFAULTS, reachLog } = await log;
   const broken = [];
   const action = async (name, args) => {
     if (name === 'observe') return { position: { x: 4.5, y: 60, z: 0.5 } };
