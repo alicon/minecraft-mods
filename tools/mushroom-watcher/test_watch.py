@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from watch import Boredom, caption_due, noticed_actions, publish_caption, recent_actions
+from watch import Boredom, caption_due, noticed_actions, publish_caption, recent_actions, speech_kinds
 
 
 class WatcherTests(unittest.TestCase):
@@ -19,6 +19,14 @@ class WatcherTests(unittest.TestCase):
             publish_caption(report, 'Latest line')
             self.assertEqual((report / 'watcher-hud.txt').read_text(), 'Latest line')
             self.assertFalse((report / 'playtest.log').exists())
+
+    def test_a_reworded_obstruction_secures_the_same_reminder_gap(self):
+        first = speech_kinds([{'kind': 'birch_headbutt', 'stuck': True}])
+        later = speech_kinds([{'kind': 'blocked_by_log', 'stuck': True}])
+        self.assertEqual(first, later)
+        self.assertFalse(caption_due(later, first, 45))
+        self.assertTrue(caption_due(later, first, 90))
+        self.assertEqual(speech_kinds([{'kind': 'long-idle', 'stuck': False}]), {'idle'})
 
     def test_notice_records_include_observed_position_and_ignore_bad_kinds(self):
         verdict = {'noticed': [{'kind': 'idle', 'stuck': True, 'evidence': 'Standing near table'},

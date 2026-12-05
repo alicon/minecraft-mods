@@ -174,6 +174,24 @@ class Boredom:
                     'position': finding.get('position')}
 
 
+def speech_kinds(events):
+    canonical = {'idle', 'repeated_block', 'wall_stare', 'oscillation', 'crab_walk', 'repeated_action', 'other_stuck'}
+    used = set()
+    for event in events:
+        label = event['kind'].replace('-', '_')
+        if not event['stuck'] and label not in {'idle', 'long_idle'}:
+            continue
+        if label in canonical:
+            used.add(label)
+        elif re.search(r'idle|stationary|standing_still', label):
+            used.add('idle')
+        elif re.search(r'bump|headbutt|blocked|collision', label):
+            used.add('repeated_block')
+        else:
+            used.add('other_stuck')
+    return frozenset(used)
+
+
 def caption_due(kinds, previous, elapsed, min_gap=30, reminder=90):
     return bool(kinds and elapsed >= (reminder if kinds & previous else min_gap))
 
@@ -276,7 +294,7 @@ def main():
             raw_line = verdict.get('line')
             line = ' '.join(raw_line.split())[:160] if isinstance(raw_line, str) else ''
             line_key = line.casefold()
-            kinds = frozenset(event['kind'] for event in events if event['stuck'] or event['kind'] == 'idle')
+            kinds = speech_kinds(events)
             now = time.monotonic()
             recent_kinds = {kind for kind, at in last_by_kind.items() if now - at < 90}
             if line and line_key not in delivered_lines and caption_due(kinds, recent_kinds, now - spoke_at):
