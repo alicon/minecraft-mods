@@ -25,7 +25,7 @@ from uuid import UUID
 
 from bench_mix import mix, request_work
 from display_profile import checkout_blobs, display_runtime, runtime_groups as display_runtime_groups
-from fixture_adapters import assisted_comparison
+from fixture_adapters import assisted_comparison, prepared_comparison
 from fixtures import K, cases, freeze_segment, now, read_json, sha256, write_json
 from gate import (BARITONE_OVERLAY, FIRST_LOOK, METRICS, compare_gate, decisive_gate, gate_conditions, gate_table, post_gate_comment,
                   tick_rate_mismatches, trial_roster)
@@ -1190,7 +1190,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
     preview_receipts = {False: defaultdict(list), True: defaultdict(list)}
     if holdout:
         metadata['held_out_roster'] = holdout.identity
-    adapter = None if ladder else assisted_comparison(REPO, args.host, base, candidate, selected, definitions)
+    adapter = (prepared_comparison(REPO, base, candidate, getattr(ladder, 'calibration_revision', None), selected)
+               if ladder else assisted_comparison(REPO, args.host, base, candidate, selected, definitions))
     if adapter:
         metadata['fixture_adapter'] = adapter
     gate_hud = getattr(args, 'hud_debug', False)
@@ -1486,6 +1487,7 @@ def parse_args():
     roster.add_argument('--host', choices=('mac', 'windows', 'linux'), required=True)
     roster.add_argument('--ladder-version', type=int, required=True)
     roster.add_argument('--sealed', action='store_true', help='publish the private cohort after its public roster')
+    roster.add_argument('--fixture-revision', help='exact public fixture harness reference for older production baselines')
     gate = cmds.add_parser('gate')
     gate.add_argument('--candidate', required=True)
     gate.add_argument('--base', required=True)
@@ -1546,7 +1548,8 @@ def main():
         elif args.command == 'gate':
             return run_gate(args, qa_home, definitions)
         elif args.command == 'publish-prepared-roster':
-            print(publish_prepared_roster(qa_home, args.host, args.ladder_version, definitions, sealed=args.sealed))
+            print(publish_prepared_roster(qa_home, args.host, args.ladder_version, definitions,
+                                          sealed=args.sealed, fixture_revision=args.fixture_revision))
         else:
             provenance = read_json(args.provenance) if args.provenance else None
             if args.ladder_version is None:

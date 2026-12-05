@@ -109,6 +109,11 @@ Both archive rosters pin the restore manifest and world digests.
 Once every rung is frozen, use `bench.py publish-prepared-roster --host HOST
 --ladder-version 3`. Publish the public roster first, then use the same command
 with `--sealed` for the private roster.
+For an older production pin, record the reviewed fixture harness commit with
+`--fixture-revision EXACT_SHA` when publishing the public roster. The prepared
+gate records the fixture patch digest and the exact baseline runtime tree.
+The candidate contains the recorded fixture reference and runs from its own
+exact source.
 
 Use `bench.py gate --host HOST --ladder-version 3` with the exact production
 base and candidate. Both arms play the same save for each comparison. A

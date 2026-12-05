@@ -6,11 +6,12 @@ import unittest
 from unittest.mock import patch
 
 from bench import run
-from fixtures import K, read_json, sha256, verify_prepared_manifest, write_json
+from fixtures import K, copy_fixture, read_json, sha256, verify_prepared_manifest, write_json
 from heldout import configured_holdout
 from kb import KNOWLEDGE_DATABASE, writer
 from ladders import (CORE, SPEC, LadderRoster, baseline_scores, expedition_transitions, from_scratch_ready,
-                     gate_scoreboard, load_roster, require_prepared_route, rung_progress, rung_specs, rung_weights)
+                     gate_scoreboard, load_roster, publish_prepared_roster, require_prepared_route, rung_progress,
+                     rung_specs, rung_weights)
 from memo import owner_memo
 
 
@@ -114,6 +115,46 @@ class LadderScoreboardTests(unittest.TestCase):
         manifest.chmod(0o600)
         with self.assertRaisesRegex(ValueError, 'outside the visible roster'):
             configured_holdout(self.home, 'mac', self.ladder.definitions, ladder=self.ladder)
+
+    def test_publishing_prepared_archives_binds_the_sealed_restore_manifest(self):
+        rung = {'id': RUNG, 'parent': 'S3-portal', 'transition': ['portal-site', 'nether'],
+                'stage': 'prepared-portal-bank', 'native_marker': 'Native prepared frame passed:',
+                'start': {'kind': 'archive', 'origin': 'assisted'}}
+        catalog = self.home / 'catalog.json'
+        write_json(catalog, {'version': 3, 'rungs': [rung]})
+        public = self.home / 'bench/ladders/mac/v3/fixtures' / RUNG
+        private_root = self.home / 'bench/held-out/mac/prepared-v3'
+        private_root.mkdir(parents=True, mode=0o700)
+        private = private_root / 'v3/fixtures' / RUNG
+        for target, offset in ((public, 0), (private, 100)):
+            fixture_ids = []
+            for seed in range(offset, offset + K):
+                name = f'seed-{seed}'
+                source = self.home / 'build' / name / 'restore.json'
+                world = source.parent / 'world'
+                region = world / 'region' / 'r.0.0.mca'
+                region.parent.mkdir(parents=True)
+                region.write_bytes(b'test region')
+                (world / 'level.dat').write_text(name)
+                data = {'seed': str(seed), 'origin': 'assisted', 'campaign': {'stage': rung['stage']},
+                        'inventory': {'slots': [{'id': 'minecraft:white_bed'}]}}
+                write_json(source, data)
+                copy_fixture(source, target / name, data, 'assisted', {})
+                fixture_ids.append(name)
+            write_json(target / 'fixtures.json', fixture_ids)
+
+        with (patch('ladders.definition_file', return_value=catalog),
+              patch('ladders.expedition_transitions', return_value={('portal-site', 'nether')})):
+            publish_prepared_roster(self.home, 'mac', 3, self.core)
+            visible = load_roster(self.home, 'mac', 3, self.core)
+            manifest = publish_prepared_roster(self.home, 'mac', 3, self.core, sealed=True)
+            self.assertEqual(manifest.stat().st_mode & 0o077, 0)
+            sealed = configured_holdout(self.home, 'mac', visible.definitions, ladder=visible)
+            self.assertEqual(len(sealed.roster[RUNG]), K)
+            restore = private / 'seed-100/restore.json'
+            write_json(restore, {**read_json(restore), 'inventory': {'slots': []}})
+            with self.assertRaisesRegex(ValueError, 'sealed restore identity'):
+                configured_holdout(self.home, 'mac', visible.definitions, ladder=visible)
 
     def receipt(self, name, *, stamp=AT, bridge='bridge', wins=4):
         trials = []

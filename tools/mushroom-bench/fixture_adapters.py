@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import os
+import re
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -31,6 +32,12 @@ LEGACY_ADAPTERS = {
         '83fc795f9797136bbbd28208da2b3d16cbd19c6e8cc598b8a926e7ad02897394',
     ),
 }
+PREPARED_HARNESS_PATHS = (
+    ENTITY, 'scripts/run-mushroom-java-survival.sh',
+    *(f'tools/playtest-harness/src/{name}.mjs' for name in (
+        'expedition-blaze-rods', 'expedition-end-crystals', 'expedition-end-entry',
+        'expedition-home', 'expedition-supplies')),
+)
 
 
 def git(repo, *args, env=None, input=None):
@@ -50,6 +57,44 @@ def adapted_tree(repo, revision, patch):
     if paths != ADAPTER_PATHS or git(repo, 'rev-parse', f'{tree}:{START}') != START_BLOB:
         raise ValueError('Fixture adapter does not reproduce the approved paths and setup')
     return tree
+
+
+def prepared_comparison(repo, base, candidate, reference, selected):
+    if not reference or reference == base:
+        return None
+
+    def ancestor(before, after):
+        return subprocess.run(['git', 'merge-base', '--is-ancestor', before, after],
+                              cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+    if not re.fullmatch(r'[a-f0-9]{40}', reference):
+        raise ValueError('The prepared fixture reference must identify an exact revision')
+    if ancestor(reference, base):
+        return None
+    if not ancestor(base, reference) or not ancestor(reference, candidate):
+        raise ValueError('The candidate must contain the recorded prepared fixture reference')
+    paths = git(repo, 'diff', '--no-renames', '--name-only', base, reference, '--', *PREPARED_HARNESS_PATHS).splitlines()
+    if not paths or any(path.startswith(f'{ENTITY}/') and not path.endswith('.java') for path in paths):
+        raise ValueError('The prepared fixture reference must identify the native fixture and controller source')
+    with TemporaryDirectory(prefix='mushroom-qa-prepared-index-') as scratch:
+        environment = {**os.environ, 'GIT_INDEX_FILE': str(Path(scratch) / 'index')}
+        patch = Path(scratch) / 'fixtures.patch'
+        with patch.open('wb') as stream:
+            subprocess.run(['git', 'diff', '--binary', '--no-renames', base, reference, '--', *paths],
+                           cwd=repo, stdout=stream, check=True)
+        digest = sha256(patch)
+        git(repo, 'read-tree', base, env=environment)
+        git(repo, 'apply', '--cached', '--whitespace=nowarn', str(patch), env=environment)
+        tree = git(repo, 'write-tree', env=environment)
+    if git(repo, 'diff', '--no-renames', '--name-only', tree, reference, '--', *paths):
+        raise ValueError('The prepared fixture reference did not reproduce the recorded harness source')
+    identity = {**os.environ, 'GIT_AUTHOR_NAME': 'Mushroom QA', 'GIT_COMMITTER_NAME': 'Mushroom QA',
+                'GIT_AUTHOR_EMAIL': 'qa@invalid', 'GIT_COMMITTER_EMAIL': 'qa@invalid',
+                'GIT_AUTHOR_DATE': '2026-12-05T00:00:00Z', 'GIT_COMMITTER_DATE': '2026-12-05T00:00:00Z'}
+    runtime = git(repo, '-c', 'commit.gpgsign=false', 'commit-tree', tree, '-p', base, env=identity,
+                  input=f'Mushroom QA prepared fixture reference {reference} {digest}\n')
+    return {'origin': 'assisted', 'segments': list(selected), 'prepared_reference_sha': reference,
+            'diff_sha256': digest, 'runtime_tree': tree, 'runtime_revisions': {'base': runtime, 'candidate': candidate}}
 
 
 def assisted_comparison(repo, host, base, candidate, selected, definitions):

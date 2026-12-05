@@ -126,10 +126,12 @@ def rung_specs(definitions, version=1):
     return spec['version'], rungs
 
 
-def publish_prepared_roster(home, host, version, core, *, sealed=False):
+def publish_prepared_roster(home, host, version, core, *, sealed=False, fixture_revision=None):
     _, rungs = rung_specs(core, version)
     if version < 3 or any(rung['start']['kind'] != 'archive' for rung in rungs.values()):
         raise ValueError('Every route rung needs an archived native verifier before the roster can be published')
+    if fixture_revision and (sealed or not REVISION.fullmatch(fixture_revision)):
+        raise ValueError('A fixture reference must be an exact commit on the public prepared roster')
     public = None
     if sealed:
         public = load_roster(home, host, version, core)
@@ -175,6 +177,8 @@ def publish_prepared_roster(home, host, version, core, *, sealed=False):
         payload.update(public_roster=public.identity, segments=entries)
     else:
         payload.update(core_sha256=sha256(CORE), definitions_sha256=sha256(definition_file(version)), rungs=entries)
+        if fixture_revision:
+            payload['calibration_revision'] = fixture_revision
     with TemporaryDirectory(dir=root, prefix='.roster-') as temporary:
         pending = Path(temporary) / target.name
         write_json(pending, payload)
