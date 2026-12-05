@@ -27,30 +27,42 @@ function safe(player) {
     && !player.threats?.some(threat => threat.distance <= 16);
 }
 
+/** Use the route thresholds tested by the dojo before falling back to ordinary walking. */
+export function dojoTerrainPlan(player, { pos, maxTicks }) {
+  if (!safe(player) || !player.onGround || !Array.isArray(pos) || pos.length !== 3
+      || !pos.every(Number.isFinite) || !Number.isSafeInteger(maxTicks) || maxTicks < 1) return null;
+  const { x, y, z } = player.position;
+  const distance = Math.hypot(pos[0] - x, pos[2] - z);
+  const climb = Math.abs(pos[1] - y);
+  if (distance < 24 && (distance < 8 || climb < 4)) return null;
+  return Math.min(360, Math.max(maxTicks, Math.ceil(20 + 5 * distance + 6 * climb)));
+}
+
 /** Let Baritone try one blocked route, then return control to the ordinary mover. */
 export function blockedWalkRecovery(action, bridge, record = () => {}) {
   let lastObstruction;
-  return async (args, walked) => {
-    if (!canHopToward(walked) || !ROCK_OR_SOIL.test(walked.reason)
+  return async (args, walked, plannedTicks) => {
+    if (!plannedTicks && (!canHopToward(walked) || !ROCK_OR_SOIL.test(walked.reason)
         || !Array.isArray(args.pos) || args.pos.length !== 3 || !args.pos.every(Number.isFinite)
-        || !Number.isInteger(args.maxTicks) || args.maxTicks < 1) return walked;
+        || !Number.isInteger(args.maxTicks) || args.maxTicks < 1)) return walked;
     const player = await action('observe');
     if (!safe(player) || !player.onGround) return walked;
     const [x, y, z] = args.pos.map(Math.floor);
     const from = [player.position.x, player.position.y, player.position.z].map(Math.floor);
-    const obstruction = `${from}:${x},${y},${z}:${walked.reason}`;
+    const reason = plannedTicks ? 'Dojo route thresholds' : walked.reason;
+    const obstruction = `${from}:${x},${y},${z}:${reason}`;
     if (obstruction === lastObstruction) return walked;
     lastObstruction = obstruction;
-    record('path-blocked', { from, target: [x, y, z], reason: walked.reason });
+    record(plannedTicks ? 'path-terrain' : 'path-blocked', { from, target: [x, y, z], reason });
     await action('stop');
     const stopped = await action('observe');
     if (!safe(stopped) || stopped.agent?.moveTicksLeft !== 0) return walked;
-    const maxTicks = Math.min(360, 2 * args.maxTicks);
+    const maxTicks = plannedTicks ?? Math.min(360, 2 * args.maxTicks);
     const deadline = performance.now() + 4000 + 125 * maxTicks;
     let status;
     try {
       status = await bridge('/path_to', { pos: { x, y, z }, maxTicks, allowBreak: true, allowPlace: true });
-      record('path-started', { status, target: [x, y, z], reason: walked.reason });
+      record('path-started', { status, target: [x, y, z], reason });
       while (status.state === 'pathing' && performance.now() < deadline) {
         const observed = await action('observe');
         if (!safe(observed) || observed.agent?.moveTicksLeft > 0) break;
