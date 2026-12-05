@@ -550,6 +550,15 @@ try {
     await runCaveExpedition(playerAction, fixture, narrate,
       label => replaceFile(join(report, 'cave-expedition-screenshot'), `${label}-${randomUUID()}`),
       result => replaceFile(join(report, 'cave-expedition-return.json'), JSON.stringify(result)));
+  } else if (stage === 'prepared-craft') {
+    const { item, count, table } = JSON.parse(await readFile(join(dirname(statusFile), 'prepared-recipe.json'), 'utf8'));
+    if (table) {
+      await walk(table, 2);
+      const opened = await action('interact_block', { pos: table });
+      assert.equal(opened?.screenOpened, 'CraftingScreen', 'Could not open the prepared crafting table');
+    }
+    await craft(item, count);
+    if (table) await action('stop', { closeScreen: true });
   } else if (stage === 'prepared-smelt') {
     const furnace = JSON.parse(await readFile(join(dirname(statusFile), 'prepared-smelt-furnace.json'), 'utf8'));
     await narrate('Objective', 'Smelt three raw iron at the camp furnace.');

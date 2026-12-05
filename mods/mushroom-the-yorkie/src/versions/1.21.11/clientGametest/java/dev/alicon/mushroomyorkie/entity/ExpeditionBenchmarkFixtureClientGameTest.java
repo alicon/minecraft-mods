@@ -62,7 +62,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		var folder = root.resolve(switch (start) {
 			case NETHER_ENTRY -> "S4-blaze";
 			case POST_BLAZE -> "S5-eyes";
-			case IRON_SMELT -> "iron-smelt";
+			default -> start.id;
 		});
 		var target = folder.resolve("seed-" + seed);
 		if (Files.exists(target)) throw new IOException("Fixture source already exists: " + target);
@@ -240,6 +240,12 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 
 	private static void equip(ServerPlayer owner, ExpeditionBenchmarkStart start) {
 		var inventory = owner.getInventory();
+		if (start.recipe != null) {
+			start.recipe.ingredients().forEach(stack -> inventory.add(stack.copy()));
+			inventory.add(new ItemStack(Items.WHITE_BED));
+			inventory.add(new ItemStack(Items.COOKED_BEEF, 4));
+			return;
+		}
 		if (start == ExpeditionBenchmarkStart.IRON_SMELT) {
 			inventory.add(new ItemStack(Items.STONE_PICKAXE));
 			inventory.add(new ItemStack(Items.RAW_IRON, 3));

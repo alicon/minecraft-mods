@@ -3,28 +3,52 @@ package dev.alicon.mushroomyorkie.entity;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import java.io.IOException;
+import java.util.List;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 
 enum ExpeditionBenchmarkStart {
 	NETHER_ENTRY("nether-entry", "nether-powder", "nether", Level.NETHER),
 	POST_BLAZE("post-blaze", "stronghold", "gather-eyes", Level.OVERWORLD),
-	IRON_SMELT("iron-smelt", "prepared-smelt", "iron", Level.OVERWORLD);
+	IRON_SMELT("iron-smelt", "prepared-smelt", "iron", Level.OVERWORLD),
+	IRON_PICKAXE("craft-iron-pickaxe", "iron", new Recipe(Items.IRON_PICKAXE, 1, true,
+			List.of(new ItemStack(Items.IRON_INGOT, 3), new ItemStack(Items.STICK, 2)))),
+	BUCKET("craft-bucket", "iron", new Recipe(Items.BUCKET, 1, true,
+			List.of(new ItemStack(Items.IRON_INGOT, 3)))),
+	SHIELD("craft-shield", "iron", new Recipe(Items.SHIELD, 1, true,
+			List.of(new ItemStack(Items.IRON_INGOT), new ItemStack(Items.OAK_PLANKS, 6)))),
+	BLAZE_POWDER("craft-blaze-powder", "nether-returned", new Recipe(Items.BLAZE_POWDER, 2, false,
+			List.of(new ItemStack(Items.BLAZE_ROD)))),
+	ENDER_EYES("craft-ender-eyes", "gather-eyes", new Recipe(Items.ENDER_EYE, 2, false,
+			List.of(new ItemStack(Items.BLAZE_POWDER, 2), new ItemStack(Items.ENDER_PEARL, 2))));
 
 	final String id;
 	final String stage;
 	final String phase;
 	final ResourceKey<Level> dimension;
+	final Recipe recipe;
 
 	ExpeditionBenchmarkStart(String id, String stage, String phase, ResourceKey<Level> dimension) {
+		this(id, stage, phase, dimension, null);
+	}
+
+	ExpeditionBenchmarkStart(String id, String phase, Recipe recipe) {
+		this(id, "prepared-craft", phase, Level.OVERWORLD, recipe);
+	}
+
+	ExpeditionBenchmarkStart(String id, String stage, String phase, ResourceKey<Level> dimension, Recipe recipe) {
 		this.id = id;
 		this.stage = stage;
 		this.phase = phase;
 		this.dimension = dimension;
+		this.recipe = recipe;
 	}
 
 	static ExpeditionBenchmarkStart named(String id) throws IOException {
@@ -51,6 +75,15 @@ enum ExpeditionBenchmarkStart {
 	}
 
 	void verify(ServerPlayer owner, MushroomYorkieEntity dog) {
+		if (recipe != null) {
+			var inventory = owner.getInventory();
+			if (inventory.countItem(recipe.result()) != 0 || inventory.countItem(Items.WHITE_BED) != 1
+					|| crafted(owner) != 0 || recipe.ingredients().stream()
+							.anyMatch(stack -> inventory.countItem(stack.getItem()) != stack.getCount())) {
+				throw new AssertionError("Expected exactly the ingredients, a bed, and no crafted result for " + id);
+			}
+			return;
+		}
 		if (this == IRON_SMELT) {
 			var inventory = owner.getInventory();
 			if (inventory.countItem(Items.RAW_IRON) != 3 || inventory.countItem(Items.COAL) != 1
@@ -79,6 +112,16 @@ enum ExpeditionBenchmarkStart {
 				|| stats.getValue(Stats.ITEM_CRAFTED.get(Items.ENDER_EYE)) != 0
 				|| stats.getValue(Stats.ITEM_USED.get(Items.ENDER_EYE)) != 0)) {
 			throw new AssertionError("Expected the post-blaze start with ingredients and no previously crafted or thrown Eyes");
+		}
+	}
+
+	int crafted(ServerPlayer owner) {
+		return owner.getStats().getValue(Stats.ITEM_CRAFTED.get(recipe.result()));
+	}
+
+	record Recipe(Item result, int count, boolean table, List<ItemStack> ingredients) {
+		String resultId() {
+			return BuiltInRegistries.ITEM.getKey(result).toString();
 		}
 	}
 }

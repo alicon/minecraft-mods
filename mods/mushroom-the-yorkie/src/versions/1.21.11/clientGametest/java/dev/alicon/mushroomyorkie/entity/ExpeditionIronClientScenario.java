@@ -1,5 +1,6 @@
 package dev.alicon.mushroomyorkie.entity;
 
+import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +24,43 @@ import net.minecraft.world.phys.Vec3;
 
 final class ExpeditionIronClientScenario {
 	private ExpeditionIronClientScenario() {
+	}
+
+	static void runPreparedCraft(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status, ExpeditionSaveRecovery recovery) throws IOException {
+		var start = recovery == null ? null : recovery.benchmarkStart();
+		if (start == null || start.recipe == null) {
+			throw new AssertionError("The crafting rung requires its closed prepared recipe save");
+		}
+		var recipe = start.recipe;
+		var request = new JsonObject();
+		request.addProperty("item", recipe.resultId());
+		request.addProperty("count", recipe.count());
+		if (recipe.table()) request.add("table", recovery.campaign().getAsJsonObject("camp").get("table"));
+		Files.writeString(status.resolveSibling("prepared-recipe.json"), request.toString());
+		boolean liveView = ExpeditionClientLifecycle.enableLiveView(status);
+		Files.writeString(status, "ready");
+		for (int tick = 0; tick < 1200; tick += 5) {
+			String state = Files.readString(status);
+			if ("finished".equals(state)) {
+				server.runOnServer(minecraft -> {
+					var owner = minecraft.getPlayerList().getPlayer(ownerId);
+					if (!owner.isAlive() || owner.getInventory().countItem(recipe.result()) != recipe.count()
+							|| start.crafted(owner) != recipe.count()
+							|| !(owner.level().getEntity(recovery.dog()) instanceof MushroomYorkieEntity dog)
+							|| !dog.isAlive() || !dog.isOwnedBy(owner)) {
+						throw new AssertionError("Expected the recipe result and the same living Mushroom");
+					}
+				});
+				context.takeScreenshot("expedition-survival-prepared-craft");
+				System.out.println("Expedition native prepared crafting passed: " + start.id);
+				return;
+			}
+			if ("failed".equals(state)) break;
+			if (liveView) ExpeditionCampaignCheckpoint.captureProgress(context, status.getParent());
+			context.waitTicks(5);
+		}
+		throw new AssertionError("The prepared recipe did not finish");
 	}
 
 	static void runPreparedSmelt(ClientGameTestContext context, TestServerContext server, UUID ownerId,
