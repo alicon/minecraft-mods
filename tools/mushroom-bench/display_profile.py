@@ -54,9 +54,14 @@ def body(repo, revision, path):
 
 
 def chat_compatibility(repo, revision):
-    present = git(repo, 'ls-tree', '-r', '--name-only', revision, '--', *CHAT_LAUNCH).splitlines()
+    # Exact source validation belongs to admission and snapshotting. This optional
+    # adapter can only identify a legacy launcher if its tree is locally readable.
+    listing = subprocess.run(['git', 'ls-tree', '-r', '--name-only', revision, '--', *CHAT_LAUNCH],
+                             cwd=repo, capture_output=True, text=True)
     blobs = {}
-    for path in present:
+    if listing.returncode:
+        return blobs
+    for path in listing.stdout.splitlines():
         script = body(repo, revision, path)
         adapted = script
         for old, new in CHAT_LAUNCH[path]:
