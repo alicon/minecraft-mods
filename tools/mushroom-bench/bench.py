@@ -31,7 +31,7 @@ from gate_runtime import prepare_linux_revisions
 from heldout import configured_holdout
 from information_value import DATABASE, samples
 from java_information import hud_supported, java_build, record_gate_start, record_native_sample, world_identity
-from java_priority import JavaEvidence, changed_lines, gate_omissions, gate_scope
+from java_priority import JavaEvidence, affects, changed_lines, gate_omissions, gate_scope
 from linux_worker import launch_linux_trial
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room
 from regression_guards import END_ENTRY, end_entry_gate_trigger, regression_guards
@@ -901,7 +901,8 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         selected = []
     end_entry_check = None
     if END_ENTRY in selected:
-        reason = end_entry_gate_trigger(git, base, candidate, changed, args.claims)
+        portal_paths = [path for path in changed if affects(path, END_ENTRY)]
+        reason = end_entry_gate_trigger(git, base, candidate, portal_paths, args.claims)
         if reason:
             end_entry_check = {'decision': 'measure', 'reason': reason}
         else:

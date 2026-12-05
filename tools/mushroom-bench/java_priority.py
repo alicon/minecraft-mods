@@ -45,10 +45,19 @@ STAGE_FILES = {
 }
 SOURCE_REVISION = re.compile(r'Revision ([0-9a-f]{40})(?:,|$)')
 TICK_RATE = re.compile(r'Tick rate \| (\d+)')
+FROZEN_STAGE = re.compile(r'S[0-8]-[a-z-]+')
 
 
 def git(*args):
     return subprocess.check_output(['git', *args], cwd=ROOT, text=True, stderr=subprocess.DEVNULL).strip()
+
+
+def affects(path, scenario):
+    file = Path(path).name
+    if file == 'ExpeditionWorldVariety.java':
+        # World mutations in this fixture helper require a creative preset.
+        return FROZEN_STAGE.fullmatch(scenario) is None
+    return scenario in STAGE_FILES.get(file, (scenario,))
 
 
 @lru_cache(maxsize=512)
@@ -73,12 +82,11 @@ def changed_lines(before, after, scenario):
     if not before or not after:
         return CHURN_SCALE
     try:
-        files = runtime_diff(before, after)
+        files = [(path, lines) for path, lines in runtime_diff(before, after) if affects(path, scenario)]
         if scenario == END_ENTRY:
             if not end_entry_gate_trigger(git, before, after, [path for path, _ in files], ()):
                 return 0
-        return sum(lines for path, lines in files
-                   if scenario in STAGE_FILES.get(Path(path).name, (scenario,)))
+        return sum(lines for _, lines in files)
     except subprocess.CalledProcessError:
         # A pruned or shallow checkout cannot establish that a test is unchanged.
         return CHURN_SCALE

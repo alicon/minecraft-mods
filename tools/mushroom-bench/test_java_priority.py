@@ -27,7 +27,8 @@ class JavaPriorityTests(unittest.TestCase):
         changed_lines.cache_clear()
         self.addCleanup(changed_lines.cache_clear)
         with patch('java_priority.runtime_diff', return_value=(
-                ('tools/playtest-harness/src/expedition-dragon-fight.mjs', 200),)):
+                ('tools/playtest-harness/src/expedition-dragon-fight.mjs', 200),
+                ('mods/mushroom-the-yorkie/clientGametest/ExpeditionWorldVariety.java', 16))):
             quiet = priority(rows, HEAD, stone, 10 * HOUR)
             awake = priority(rows, HEAD, dragon, 10 * HOUR)
         self.assertTrue(quiet.faded)
