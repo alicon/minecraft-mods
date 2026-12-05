@@ -7,6 +7,7 @@ calls hand_back. Each call is appended to actions.jsonl with "by": "watcher".
 """
 import base64
 import json
+import threading
 import time
 import urllib.request
 import uuid
@@ -83,8 +84,9 @@ def function_tools(tools):
     return out + EXTRA_TOOLS
 
 
-def image_part(jpeg):
-    return {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + base64.b64encode(jpeg).decode(),
+def image_part(picture):
+    mime, pixels = picture
+    return {'type': 'image_url', 'image_url': {'url': f'data:{mime};base64,' + base64.b64encode(pixels).decode(),
                                                'detail': 'low'}}
 
 
@@ -122,12 +124,26 @@ def ask_for_wheel(report, intent):
 
 
 def drive(report, key, model, intent, frame, say):
-    """Take the wheel, drive until hand_back, give it back. frame() returns a fresh JPEG or None."""
+    """Take the wheel and drive until hand_back. frame() returns a MIME type and image bytes, or None."""
     if not (report / BRIDGE).exists():
         return 'this run predates the wheel'
     heartbeat = ask_for_wheel(report, intent)
     if not heartbeat:
         return 'the controller did not yield'
+    grant = report / GRANT
+    finished = threading.Event()
+
+    def keep_lease():
+        while not finished.wait(5):
+            if not grant.exists():
+                break
+            try:
+                heartbeat()
+            except OSError:
+                break
+
+    keeper = threading.Thread(target=keep_lease, daemon=True)
+    keeper.start()
     actions = report / 'actions.jsonl'
     append(actions, {'at': now(), 'action': 'watcher_drive', 'by': 'watcher', 'intent': intent})
     reason = 'stopped'
@@ -139,8 +155,7 @@ def drive(report, key, model, intent, frame, say):
                     {'role': 'user', 'content': [{'type': 'text', 'text': 'Here is the screen now.'}]
                      + ([image_part(first)] if first else [])}]
         while True:
-            heartbeat()
-            if not (report / GRANT).exists():
+            if not grant.exists():
                 reason = 'the controller took the wheel back'
                 break
             message = chat(model, key, messages, tools)
@@ -151,6 +166,9 @@ def drive(report, key, model, intent, frame, say):
                 break
             done = False
             for call in calls:
+                if not grant.exists():
+                    done, reason = True, 'the controller took the wheel back'
+                    break
                 name = call['function']['name']
                 try:
                     args = json.loads(call['function'].get('arguments') or '{}')
@@ -162,7 +180,6 @@ def drive(report, key, model, intent, frame, say):
                     say(str(args.get('line', ''))[:120])
                     result = {'ok': True}
                 else:
-                    heartbeat()
                     try:
                         reply = bridge.call('tools/call', {'name': name, 'arguments': args})
                         result = reply.get('structuredContent') or reply.get('content')
@@ -172,6 +189,8 @@ def drive(report, key, model, intent, frame, say):
                     append(actions, {'at': now(), 'action': name, 'args': args, 'observation': result, 'ok': ok,
                                      'by': 'watcher'})
                 messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': json.dumps(result)[:6000]})
+                if done:
+                    break
             if done:
                 break
             # Only the newest frame stays in the conversation, so long drives stay cheap and fast.
@@ -183,6 +202,8 @@ def drive(report, key, model, intent, frame, say):
                 messages.append({'role': 'user', 'content': [{'type': 'text', 'text': 'The screen now.'},
                                                              image_part(latest)]})
     finally:
+        finished.set()
+        keeper.join()
         (report / REQUEST).unlink(missing_ok=True)
         append(actions, {'at': now(), 'action': 'watcher_hand_back', 'by': 'watcher', 'reason': reason})
     return reason

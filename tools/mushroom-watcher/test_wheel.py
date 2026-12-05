@@ -58,7 +58,8 @@ class WheelTests(unittest.TestCase):
                 {'id': '1', 'function': {'name': 'say', 'arguments': '{"line": "time for a nap hole"}'}},
                 {'id': '2', 'function': {'name': 'break_block', 'arguments': '{"pos": [1, 63, 2]}'}}]},
             {'role': 'assistant', 'tool_calls': [
-                {'id': '3', 'function': {'name': 'hand_back', 'arguments': '{"reason": "cozy now"}'}}]},
+                {'id': '3', 'function': {'name': 'hand_back', 'arguments': '{"reason": "cozy now"}'}},
+                {'id': '4', 'function': {'name': 'break_block', 'arguments': '{"pos": [9, 63, 9]}'}}]},
         ])
         seen_tools = []
         original = wheel.chat
@@ -87,6 +88,9 @@ class WheelTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             self.assertEqual(wheel.drive(Path(folder), 'key', 'm', 'nap', lambda: None, print),
                              'this run predates the wheel')
+
+    def test_linux_frames_keep_their_native_mime_type(self):
+        self.assertEqual(wheel.image_part(('image/png', b'abc'))['image_url']['url'], 'data:image/png;base64,YWJj')
 
 
 if __name__ == '__main__':

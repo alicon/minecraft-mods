@@ -8,7 +8,7 @@ import { captionFor, generateQuip, latestCue, recentDojoVoice } from './expediti
 const historyBytes = 32_768;
 const recentMillis = 90_000;
 const intervalMillis = 3_000;
-const avatarInterval = 42_000;
+const avatarInterval = 18_000;
 const reactionInterval = 12_000;
 const companionInterval = 128_000;
 const debugInterval = 18_000;
@@ -176,16 +176,6 @@ async function run(report, configPath) {
   }
   if (!await active()) return;
   let send;
-  for (let attempt = 0; attempt < 12 && await active(); attempt++) {
-    try {
-      send = await connect(configPath, join(report, 'game.log'));
-      break;
-    } catch (error) {
-      if (attempt === 11) console.error(`[expedition chat] ${error.message}`);
-      await setTimeout(500);
-    }
-  }
-  if (!send) return;
   const sent = new Map();
   const voice = createVoice(Date.now());
   const model = process.env.MUSHROOM_EXPEDITION_NARRATOR_MODEL;
@@ -206,25 +196,29 @@ async function run(report, configPath) {
       const quip = await generateQuip(narration.kind, model, key).catch(() => null);
       if (quip && quip !== lastAvatar) narration.line = quip;
     }
-    const message = narration ? [narration.source, chatLine(narration.source, narration.line)]
-      : now - lastAnyAt >= debugInterval && relay.find(([source, line]) => source !== 'Avatar' && sent.get(source) !== line);
+    if (narration) {
+      if (!await active()) break;
+      const { source } = narration;
+      const line = chatLine(source, narration.line);
+      if (source === 'Avatar') {
+        if (explicit) sent.set(source, explicit);
+        lastAvatar = narration.line;
+      }
+      await appendFile(join(report, 'narration.jsonl'), JSON.stringify({ at: new Date().toISOString(), source, line, delivered: false }) + '\n');
+    }
+    const message = now - lastAnyAt >= debugInterval && relay.find(([source, line]) =>
+      source !== 'Avatar' && source !== 'Companion' && sent.get(source) !== line);
     if (message) {
       const [source, line] = message;
       if (!await active()) break;
-      // Record the attempt before I/O so a delayed receipt cannot cause duplicate chat.
-      sent.set(source, line);
-      if (narration?.source === 'Avatar' && explicit) sent.set('Avatar', explicit);
       lastAnyAt = now;
-      if (source === 'Avatar') lastAvatar = narration.line;
-      let delivered = false;
       try {
+        send ??= await connect(configPath, join(report, 'game.log'));
+        // Once the bridge is ready, an uncertain delivery must not be retried.
+        sent.set(source, line);
         await send(line);
-        delivered = true;
       } catch (error) {
         console.error(`[expedition chat] ${error.message}`);
-      }
-      if (narration || source === 'Companion') {
-        await appendFile(join(report, 'narration.jsonl'), JSON.stringify({ at: new Date(now).toISOString(), source, line, delivered }) + '\n');
       }
     }
     await setTimeout(intervalMillis);

@@ -67,16 +67,16 @@ test('the optional narrator sends one compact cue and rejects non-quips', async 
   assert.equal(await generateQuip('lava', 'configured-model', 'test-only', async () => ({ ok: false })), null);
 });
 
-test('a noisy staged startup delivers the same line to chat and the narration stream', async t => {
+test('staged startup publishes the avatar thought locally and only sends diagnostic chat', async t => {
   const report = await mkdtemp(join(tmpdir(), 'expedition-survival.'));
   t.after(() => rm(report, { recursive: true, force: true }));
-  let spoken;
+  const messages = [];
   const server = createServer(async (request, response) => {
     let bytes = '';
     for await (const chunk of request) bytes += chunk;
     const body = JSON.parse(bytes);
     if (body.method === 'tools/call') {
-      spoken = body.params.arguments.message;
+      messages.push(body.params.arguments.message);
       await writeFile(join(report, 'status'), 'finished');
     }
     response.setHeader('Content-Type', 'application/json');
@@ -92,11 +92,12 @@ test('a noisy staged startup delivers the same line to chat and the narration st
     writeFile(join(report, 'campaign-launch'), 'mode=staged\nstage=feeding\nchat_debug=1\n'),
     writeFile(join(report, 'controller-owner'), 'test-launcher'),
     writeFile(join(report, 'status'), 'ready'),
+    writeFile(join(report, 'playtest.log'), `[${new Date().toISOString()}] Status | Local diagnostic.\n`),
     writeFile(join(report, 'game.log'), `MCP server listening on http://127.0.0.1:${port}/mcp (test)\n${'worldgen\n'.repeat(17500)}Starting integrated minecraft server\n`),
   ]);
   await promisify(execFile)(process.execPath, [join(__dirname, 'expedition-chat-debug.mjs'), report, config], { timeout: 15_000 });
   const record = JSON.parse(await readFile(join(report, 'narration.jsonl'), 'utf8'));
-  assert.match(spoken, /^\[Avatar\] .+/);
-  assert.equal(record.line, spoken);
-  assert.equal(record.delivered, true);
+  assert.deepEqual(messages, ['[Rules] Local diagnostic.']);
+  assert.match(record.line, /^\[Avatar\] .+/);
+  assert.equal(record.delivered, false);
 });
