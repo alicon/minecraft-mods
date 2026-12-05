@@ -122,7 +122,16 @@ def knowledge_facts(database, pin, since, until):
             highlights = [dict(row) for row in db.execute("""SELECT id,kind,what,screenshot,score FROM wtf
                 WHERE purpose = 'live' AND score >= 2 AND julianday(observed_at) BETWEEN julianday(?) AND julianday(?)
                 ORDER BY score DESC, observed_at DESC,id LIMIT 3""", window)]
-    return {'failures': failures, 'bets': bets, 'highlights': highlights}
+        scheduling = None
+        if 'qa_sample' in tables:
+            spent, exceptions = db.execute('''SELECT count(*), count(CASE WHEN intent IN ('heartbeat','soak','gate') THEN 1 END)
+                    FROM qa_sample WHERE settled_at_start=1 AND started BETWEEN ? AND ?''',
+                                           (since.timestamp(), until.timestamp())).fetchone()
+            scheduling = {'settled_runs': spent, 'declared_exceptions': exceptions, 'waste': spent - exceptions}
+    facts = {'failures': failures, 'bets': bets, 'highlights': highlights}
+    if scheduling is not None:
+        facts['scheduling'] = scheduling
+    return facts
 
 
 def promotion(qa_home, pin, since, until):
@@ -207,6 +216,9 @@ def render(qa_home, facts):
         lines.append('No scored production failures recorded for the week.')
     if facts.get('stall_signals'):
         lines.append('Stall signals ' + ', '.join(facts['stall_signals']) + '.')
+    if scheduling := facts.get('scheduling'):
+        lines.append(f'Runs spent on settled scenarios {scheduling["settled_runs"]} · '
+                     f'{scheduling["declared_exceptions"]} declared · {scheduling["waste"]} unplanned')
     lines += ['', '**Structural bets**']
     for row in facts['bets'][:5]:
         lines.append(f'- [#{row["issue"]}](https://github.com/alicon/minecraft-mods/issues/{row["issue"]}) · '
