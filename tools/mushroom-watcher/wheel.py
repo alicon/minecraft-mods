@@ -30,7 +30,13 @@ the air bubbles anyway. You don't share the autopilot's fear of
 water: swim across, bridge it with blocks, or craft a boat (5 planks) and paddle. Observe when you need to. Coordinates are block
 positions. Think briefly, act, check the result, adapt. When you are done, or you'd rather let the autopilot carry
 on, call hand_back with a short reason. Narrate with say (short first-person lines) when something's worth saying. Keep moving: chain several actions per turn
-(batch is good for that) rather than one small step at a time."""
+(batch is good for that) rather than one small step at a time.
+
+Walking is muscle memory, not something to think about. To travel anywhere, pick the destination and call go_to on it
+once: a far point is fine, so for a bearing aim 50-200 blocks out along it and let the pathfinder handle steps, slopes
+and ledges. Use move only for a small nudge, like a hop or a step back. Spend your thinking on where to go and what to
+do there, not on each step. Eyes of Ender can break when thrown, so throw one, travel well along its bearing with go_to,
+and only then throw the next."""
 
 EXTRA_TOOLS = [
     {'type': 'function', 'function': {'name': 'hand_back', 'description': 'Give the controls back to the autopilot.',
