@@ -18,6 +18,7 @@ from audit import QA_HOME, ROOT, SOURCE, bug_counts, connect, decode, detail, ex
 from control import ControlError, enqueue, status as control_status
 from incident_queue import incident_queue
 from live_views import LiveCapture, RUN as LIVE_RUN, WINDOWS_RUN as WINDOWS_LIVE_RUN, list_views
+import dojo
 import pokes
 from poke_delivery import run_delivery
 from threading import Event, Thread
@@ -29,7 +30,7 @@ from timeline_data import PLATFORMS, SAMPLE_TTL, timeline_window
 WEB = SOURCE/"web"
 TOKEN = ROOT/"lan-token"
 STATIC = {"": "index.html","app.js":"app.js","style.css":"style.css","swimlanes.js":"swimlanes.js",
-          "incident-queue.js":"incident-queue.js", "live-views.js":"live-views.js",
+          "incident-queue.js":"incident-queue.js", "live-views.js":"live-views.js", "dojo.js":"dojo.js",
           "favicon.png":"favicon.png",
           "media/treat-truce.jpg":"media/treat-truce.jpg",
           "media/last-walk-home.jpg":"media/last-walk-home.jpg",
@@ -189,6 +190,9 @@ class AuditHTTP(BaseHTTPRequestHandler):
                 self.wfile.write(pixels)
             else:
                 self.json({"error": "Awaiting a fresh game frame."}, 503)
+            return
+        if route == "api/qa/dojo":
+            self.json(dojo.summary(QA_HOME))
             return
         if route == "api/control":
             self.json(control_status(QA_HOME, can_manage=self.server.cloudflare is not None))
