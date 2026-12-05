@@ -18,6 +18,9 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.stats.Stats;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
@@ -36,6 +39,71 @@ final class ExpeditionEndCrystalClientScenario {
 	private static final int ARROWS = 8;
 
 	private ExpeditionEndCrystalClientScenario() {
+	}
+
+	static void selectPreparedTargets(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			ExpeditionBenchmarkStart start) {
+		for (int tick = 0; tick < 600; tick += 5) {
+			boolean ready = server.computeOnServer(minecraft -> {
+				var end = minecraft.getLevel(Level.END);
+				var owner = minecraft.getPlayerList().getPlayer(ownerId);
+				var crystals = end.getEntitiesOfClass(EndCrystal.class, new AABB(owner.blockPosition()).inflate(128));
+				var fight = end.getDragonFight();
+				if (fight == null || fight.getDragonUUID() == null
+						|| !(end.getEntity(fight.getDragonUUID()) instanceof EnderDragon dragon)
+						|| crystals.size() != SpikeFeature.NUMBER_OF_SPIKES) return false;
+				var guarded = SpikeFeature.getSpikesForLevel(end).stream().filter(SpikeFeature.EndSpike::isGuarded).toList();
+				for (var crystal : crystals) {
+					boolean caged = guarded.stream().anyMatch(spike -> spike.getCenterX() == crystal.getBlockX()
+							&& spike.getCenterZ() == crystal.getBlockZ());
+					if (start == ExpeditionBenchmarkStart.END_DRAGON || start == ExpeditionBenchmarkStart.END_HOME
+							|| caged != (start == ExpeditionBenchmarkStart.END_CAGED_CRYSTALS)) crystal.discard();
+				}
+				if (start == ExpeditionBenchmarkStart.END_HOME) dragon.kill(end);
+				return true;
+			});
+			if (ready) return;
+			context.waitTicks(5);
+		}
+		throw new AssertionError("The generated End crystals and original dragon did not load");
+	}
+
+	static void verifyPreparedArena(ServerPlayer owner, MushroomYorkieEntity dog, ExpeditionBenchmarkStart start) {
+		var end = owner.level();
+		var fight = end.getDragonFight();
+		boolean home = start == ExpeditionBenchmarkStart.END_HOME;
+		int wanted = start == ExpeditionBenchmarkStart.END_DRAGON || home ? 0
+				: start == ExpeditionBenchmarkStart.END_CAGED_CRYSTALS ? 2 : SpikeFeature.NUMBER_OF_SPIKES - 2;
+		boolean fightReady = home ? ExpeditionSurvivalVictory.hasOpenExit(end)
+				: fight != null && fight.getDragonUUID() != null && !fight.saveData().dragonKilled()
+					&& end.getEntity(fight.getDragonUUID()) instanceof EnderDragon dragon && dragon.getHealth() == 200;
+		if (!fightReady || countCrystals(end, owner.blockPosition()) != wanted || !dog.isOrderedToSit()
+				|| owner.getInventory().countItem(Items.WHITE_BED) != 1) {
+			throw new AssertionError("Expected the exact prepared crystals, full-health dragon, and sheltered Mushroom");
+		}
+	}
+
+	private static int countCrystals(ServerLevel end, BlockPos origin) {
+		return end.getEntitiesOfClass(EndCrystal.class, new AABB(origin).inflate(128)).size();
+	}
+
+	static void runPreparedArena(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
+			ExpeditionSaveRecovery recovery) throws IOException {
+		var start = recovery == null ? null : recovery.benchmarkStart();
+		if (start == null || !start.endArenaRung()) {
+			throw new AssertionError("The End arena rung needs its closed prepared save");
+		}
+		boolean duel = start == ExpeditionBenchmarkStart.END_DRAGON;
+		var dragonId = server.computeOnServer(minecraft -> minecraft.getLevel(Level.END).getDragonFight().getDragonUUID());
+		ExpeditionClientLifecycle.awaitPreparedGoal(context, server, ownerId, status, recovery, duel ? 24_000 : 12_000,
+				"Expedition native prepared End arena passed: " + start.id, (owner, dog) -> {
+			var end = owner.level();
+			if (start == ExpeditionBenchmarkStart.END_HOME) return end.dimension() == Level.OVERWORLD && !dog.isOrderedToSit();
+			if (end.dimension() != Level.END || !dog.isOrderedToSit()) return false;
+			if (duel) return ExpeditionSurvivalVictory.hasOpenExit(end) && end.getEntity(dragonId) == null;
+			return countCrystals(end, owner.blockPosition()) == 0 && end.getEntity(dragonId) instanceof EnderDragon dragon
+					&& dragon.isAlive();
+		});
 	}
 
 	static void run(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
@@ -109,6 +177,66 @@ final class ExpeditionEndCrystalClientScenario {
 		throw new AssertionError("The controller did not finish the native End crystal replay");
 	}
 
+	static GeneratedCamp prepareGeneratedCamp(MinecraftServer minecraft, UUID ownerId, boolean cageOnly,
+			boolean tallestOnly, boolean duelOnly) {
+		var end = Objects.requireNonNull(minecraft.getLevel(Level.END));
+		var spikes = SpikeFeature.getSpikesForLevel(end);
+		for (var spike : spikes) {
+			end.getChunk(spike.getCenterX() >> 4, spike.getCenterZ() >> 4);
+		}
+		int x = 58;
+		int z = 6;
+		if (cageOnly) {
+			var guarded = spikes.stream().filter(SpikeFeature.EndSpike::isGuarded).findFirst().orElseThrow();
+			x = guarded.getCenterX() - 16 * Integer.signum(guarded.getCenterX());
+			z = guarded.getCenterZ();
+		} else if (tallestOnly) {
+			var tallest = spikes.stream().filter(spike -> !spike.isGuarded())
+					.max(Comparator.comparingInt(SpikeFeature.EndSpike::getHeight)).orElseThrow();
+			x = tallest.getCenterX() + 19 * Integer.signum(tallest.getCenterX());
+			z = tallest.getCenterZ() + 2;
+		} else if (duelOnly) {
+			x = 18;
+			z = 1;
+		}
+		var ground = end.getChunk(x >> 4, z >> 4);
+		var start = new BlockPos(x, ground.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15) + 1, z);
+		var shelter = start.east(2).south(2);
+		for (BlockPos pos : BlockPos.betweenClosed(start.offset(-2, -1, -3), start.offset(5, -1, 5))) {
+			end.setBlockAndUpdate(pos, Blocks.END_STONE.defaultBlockState());
+			end.setBlockAndUpdate(pos.above(), Blocks.AIR.defaultBlockState());
+			end.setBlockAndUpdate(pos.above(2), Blocks.AIR.defaultBlockState());
+		}
+		for (BlockPos pos : BlockPos.betweenClosed(shelter.offset(-1, 2, -1), shelter.offset(2, 2, 2))) {
+			end.setBlockAndUpdate(pos, Blocks.OBSIDIAN.defaultBlockState());
+		}
+		var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
+		owner.teleportTo(end, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, Set.of(), 0, 0, false);
+		owner.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.DIAMOND_HELMET));
+		owner.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.DIAMOND_CHESTPLATE));
+		owner.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.DIAMOND_LEGGINGS));
+		owner.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.DIAMOND_BOOTS));
+		owner.getInventory().add(new ItemStack(Items.BOW));
+		owner.getInventory().add(new ItemStack(Items.ARROW, 64));
+		owner.getInventory().add(new ItemStack(Items.ARROW, 32));
+		owner.getInventory().add(new ItemStack(Items.GOLDEN_APPLE, 4));
+		owner.getInventory().add(new ItemStack(Items.COOKED_BEEF, 16));
+		owner.getInventory().add(new ItemStack(Items.DIAMOND_PICKAXE));
+		if (duelOnly) owner.getInventory().add(new ItemStack(Items.DIAMOND_SWORD));
+		owner.getInventory().add(new ItemStack(Items.COBBLESTONE, 64));
+		owner.getInventory().add(new ItemStack(Items.COBBLESTONE, 64));
+		for (int bucket = 0; bucket < 4; bucket++) {
+			owner.getInventory().add(new ItemStack(Items.WATER_BUCKET));
+		}
+		owner.getInventory().add(new ItemStack(ModItems.CAMP_MAT));
+		var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(end, EntitySpawnReason.TRIGGERED));
+		dog.claimFor(owner);
+		dog.setMushroomOrderedToSit(true);
+		dog.setPos(Vec3.atBottomCenterOf(shelter));
+		end.addFreshEntity(dog);
+		return new GeneratedCamp(start, shelter, dog.getUUID(), dog.getId(), dog.getHealth());
+	}
+
 	static void runGenerated(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
 			Consumer<UUID> watchCompanion) throws IOException {
 		boolean cageOnly = "1".equals(System.getenv("MUSHROOM_EXPEDITION_CAGE_ONLY"));
@@ -117,65 +245,8 @@ final class ExpeditionEndCrystalClientScenario {
 		if ((cageOnly ? 1 : 0) + (tallestOnly ? 1 : 0) + (duelOnly ? 1 : 0) > 1) {
 			throw new AssertionError("Select one End focus");
 		}
-		var camp = server.computeOnServer(minecraft -> {
-			var end = Objects.requireNonNull(minecraft.getLevel(Level.END));
-			var spikes = SpikeFeature.getSpikesForLevel(end);
-			for (var spike : spikes) {
-				end.getChunk(spike.getCenterX() >> 4, spike.getCenterZ() >> 4);
-			}
-			int x = 58;
-			int z = 6;
-			if (cageOnly) {
-				var guarded = spikes.stream().filter(SpikeFeature.EndSpike::isGuarded).findFirst().orElseThrow();
-				x = guarded.getCenterX() - 16 * Integer.signum(guarded.getCenterX());
-				z = guarded.getCenterZ();
-			} else if (tallestOnly) {
-				var tallest = spikes.stream().filter(spike -> !spike.isGuarded())
-						.max(Comparator.comparingInt(SpikeFeature.EndSpike::getHeight)).orElseThrow();
-				x = tallest.getCenterX() + 19 * Integer.signum(tallest.getCenterX());
-				z = tallest.getCenterZ() + 2;
-			} else if (duelOnly) {
-				x = 18;
-				z = 1;
-			}
-			var ground = end.getChunk(x >> 4, z >> 4);
-			var start = new BlockPos(x, ground.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15) + 1, z);
-			var shelter = start.east(2).south(2);
-			for (BlockPos pos : BlockPos.betweenClosed(start.offset(-2, -1, -3), start.offset(5, -1, 5))) {
-				end.setBlockAndUpdate(pos, Blocks.END_STONE.defaultBlockState());
-				end.setBlockAndUpdate(pos.above(), Blocks.AIR.defaultBlockState());
-				end.setBlockAndUpdate(pos.above(2), Blocks.AIR.defaultBlockState());
-			}
-			for (BlockPos pos : BlockPos.betweenClosed(shelter.offset(-1, 2, -1), shelter.offset(2, 2, 2))) {
-				end.setBlockAndUpdate(pos, Blocks.OBSIDIAN.defaultBlockState());
-			}
-			var owner = Objects.requireNonNull(minecraft.getPlayerList().getPlayer(ownerId));
-			owner.teleportTo(end, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, Set.of(), 0, 0, false);
-			owner.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.DIAMOND_HELMET));
-			owner.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.DIAMOND_CHESTPLATE));
-			owner.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.DIAMOND_LEGGINGS));
-			owner.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.DIAMOND_BOOTS));
-			owner.getInventory().add(new ItemStack(Items.BOW));
-			owner.getInventory().add(new ItemStack(Items.ARROW, 64));
-			owner.getInventory().add(new ItemStack(Items.ARROW, 32));
-			owner.getInventory().add(new ItemStack(Items.GOLDEN_APPLE, 4));
-			owner.getInventory().add(new ItemStack(Items.COOKED_BEEF, 16));
-			owner.getInventory().add(new ItemStack(Items.DIAMOND_PICKAXE));
-			if (duelOnly) owner.getInventory().add(new ItemStack(Items.DIAMOND_SWORD));
-			owner.getInventory().add(new ItemStack(Items.COBBLESTONE, 64));
-			owner.getInventory().add(new ItemStack(Items.COBBLESTONE, 64));
-			for (int bucket = 0; bucket < 4; bucket++) {
-				owner.getInventory().add(new ItemStack(Items.WATER_BUCKET));
-			}
-			owner.getInventory().add(new ItemStack(ModItems.CAMP_MAT));
-			var dog = Objects.requireNonNull(ModEntities.MUSHROOM_YORKIE.create(end, EntitySpawnReason.TRIGGERED));
-			dog.claimFor(owner);
-			dog.setMushroomOrderedToSit(true);
-			dog.setPos(Vec3.atBottomCenterOf(shelter));
-			end.addFreshEntity(dog);
-			watchCompanion.accept(dog.getUUID());
-			return new GeneratedCamp(start, shelter, dog.getUUID(), dog.getId(), dog.getHealth());
-		});
+		var camp = server.computeOnServer(minecraft -> prepareGeneratedCamp(minecraft, ownerId, cageOnly, tallestOnly, duelOnly));
+		watchCompanion.accept(camp.dogId());
 		context.waitFor(client -> client.screen == null && client.level.dimension().equals(Level.END)
 				&& client.player.blockPosition().equals(camp.start())
 				&& client.level.getEntity(camp.dogRuntimeId()) instanceof MushroomYorkieEntity yorkie
@@ -410,7 +481,7 @@ final class ExpeditionEndCrystalClientScenario {
 		});
 	}
 
-	private record GeneratedCamp(BlockPos start, BlockPos shelter, UUID dogId, int dogRuntimeId, float dogHealth) {
+	record GeneratedCamp(BlockPos start, BlockPos shelter, UUID dogId, int dogRuntimeId, float dogHealth) {
 	}
 
 	private record Fixture(BlockPos start, BlockPos shelter, UUID dogId, float dogHealth, int dogRuntimeId,

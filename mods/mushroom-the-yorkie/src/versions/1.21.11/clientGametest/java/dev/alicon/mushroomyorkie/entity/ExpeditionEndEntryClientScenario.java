@@ -13,6 +13,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
 import net.minecraft.tags.StructureTags;
@@ -58,6 +59,54 @@ final class ExpeditionEndEntryClientScenario {
 				level.setBlockAndUpdate(pos, Blocks.END_PORTAL.defaultBlockState());
 			}
 		}
+	}
+
+	static ExpeditionEndCrystalClientScenario.GeneratedCamp prepareEndCamp(MinecraftServer server, UUID ownerId,
+			ExpeditionBenchmarkStart start) {
+		var arena = ExpeditionEndCrystalClientScenario.prepareGeneratedCamp(server, ownerId, false, false, false);
+		var owner = server.getPlayerList().getPlayer(ownerId);
+		var end = owner.level();
+		var dog = (MushroomYorkieEntity) end.getEntity(arena.dogId());
+		if (start == ExpeditionBenchmarkStart.END_SHELTER) {
+			for (var tile : BlockPos.betweenClosed(arena.shelter().offset(-1, 2, -1), arena.shelter().offset(2, 2, 2))) {
+				end.setBlockAndUpdate(tile, Blocks.AIR.defaultBlockState());
+			}
+			dog.setMushroomOrderedToSit(false);
+		} else {
+			var room = arena.start().below(5);
+			for (var tile : BlockPos.betweenClosed(room.offset(-6, -1, -6), room.offset(6, 4, 6))) {
+				boolean inside = Math.abs(tile.getX() - room.getX()) <= 2 && Math.abs(tile.getZ() - room.getZ()) <= 2
+						&& tile.getY() >= room.getY() && tile.getY() <= room.getY() + 2;
+				end.setBlockAndUpdate(tile, (inside ? Blocks.AIR : Blocks.END_STONE).defaultBlockState());
+			}
+			var dogSite = room.south().west();
+			end.setBlockAndUpdate(dogSite.east(), ModBlocks.CAMP_MAT.defaultBlockState());
+			dog.setPos(Vec3.atBottomCenterOf(dogSite));
+			var landing = Vec3.atBottomCenterOf(room);
+			owner.teleportTo(landing.x, landing.y, landing.z);
+		}
+		return arena;
+	}
+
+	static void runPreparedCamp(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,
+			ExpeditionSaveRecovery recovery) throws IOException {
+		var start = recovery == null ? null : recovery.benchmarkStart();
+		if (start == null || !start.endCampRung()) {
+			throw new AssertionError("The End camp rung needs its closed prepared save");
+		}
+		ExpeditionClientLifecycle.awaitPreparedGoal(context, server, ownerId, status, recovery, 7000,
+				"Expedition native prepared End camp passed: " + start.id, (owner, dog) -> {
+			var level = owner.level();
+			if (level.dimension() != Level.END || !dog.isOrderedToSit()) return false;
+			if (start == ExpeditionBenchmarkStart.END_SHELTER) {
+				verifyCamp(owner, dog);
+				return true;
+			}
+			var feet = owner.blockPosition();
+			return level.getBlockState(feet.below()).is(Blocks.END_STONE)
+					&& feet.getY() == level.getHeight(Heightmap.Types.MOTION_BLOCKING, feet.getX(), feet.getZ())
+					&& dog.distanceTo(owner) >= 5 && owner.getStats().getValue(Stats.BLOCK_MINED.get(Blocks.END_STONE)) > 0;
+		});
 	}
 
 	static void runPreparedPortal(ClientGameTestContext context, TestServerContext server, UUID ownerId, Path status,

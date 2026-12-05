@@ -14,8 +14,10 @@ import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldBuilder;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.gui.screens.DeathScreen;
+import net.minecraft.client.gui.screens.WinScreen;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Difficulty;
+import org.lwjgl.glfw.GLFW;
 
 final class ExpeditionClientLifecycle {
 	private ExpeditionClientLifecycle() {
@@ -36,6 +38,10 @@ final class ExpeditionClientLifecycle {
 		boolean liveView = enableLiveView(status);
 		Files.writeString(status, "ready");
 		for (int tick = 0; tick < maxTicks; tick += 5) {
+			if (recovery.benchmarkStart() == ExpeditionBenchmarkStart.END_HOME
+					&& context.computeOnClient(client -> client.screen instanceof WinScreen)) {
+				context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+			}
 			String state = Files.readString(status);
 			if ("finished".equals(state)) {
 				server.runOnServer(minecraft -> {

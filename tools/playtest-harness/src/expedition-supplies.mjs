@@ -63,7 +63,7 @@ import { SideQuestTiming } from './side-quest-timing.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
 import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
 import { findPortalCastingSite, portalSiteBlock } from './expedition-portal-site.mjs';
-import { NETHER, OVERWORLD, findPortalFrame, lightNetherPortal, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
+import { NETHER, OVERWORLD, collectPortalLoot, findPortalFrame, lightNetherPortal, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
 
 const configFile = new URL(
   '../../../mods/mushroom-the-yorkie/build/run/clientGameTest/config/mcagent.json',
@@ -524,7 +524,8 @@ try {
   const restoredNetherEntry = ['nether-entry', 'return-with-blaze-rod', 'locate-nether-fortress', 'earn-blaze-rod'].includes(netherEntryRestore?.benchmark_start)
     && netherEntryRestore.campaign?.stage === stage && netherEntryRestore.campaign?.phase === 'nether'
     && netherEntryRestore.campaign?.owner === start.name;
-  const startDimension = ['end-crystal', 'generated-end-crystals', 'end-return'].includes(stage) ? 'minecraft:the_end' : OVERWORLD;
+  const startDimension = ['end-crystal', 'generated-end-crystals', 'end-return', 'prepared-end-arena', 'prepared-end-camp'].includes(stage)
+    ? END : OVERWORLD;
   assert.ok(start?.inWorld && !start.dead && (start.dimension === startDimension || restoredNetherEntry
     || (resume && ['nether', 'nether-powder', 'stronghold', 'expedition'].includes(stage) && start.dimension === NETHER)
     || (resume && stage === 'expedition' && start.dimension === END)),
@@ -613,6 +614,39 @@ try {
       }
       assert.equal(await oreCount(), 3, 'Could not collect three raw iron from the exposed vein');
     }
+  } else if (stage === 'prepared-end-camp') {
+    const { benchmark_start: rung, campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
+    companion = campaign.dog;
+    if (rung === 'shelter-mushroom-in-end') {
+      await narrate('Objective', 'Build a sheltered End camp for Mushroom.');
+      await shelterAtEndArrival(action, companion, reportEndCamp);
+    } else {
+      await narrate('Objective', 'Reach the End island surface from the sheltered camp.');
+      await reachEndIslandSurface(action, campaign.endCamp, reportEndCamp);
+    }
+  } else if (stage === 'prepared-end-arena') {
+    const { benchmark_start: rung, campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
+    companion = campaign.dog;
+    if (rung === 'return-home-with-mushroom') {
+      await narrate('Objective', 'Recall Mushroom and bring him home through the open End exit.');
+      const exit = await action('scan_blocks', { blocks: ['end_portal'], radius: 32, max: 20 });
+      const portals = exit?.matches.find(match => match.name === 'minecraft:end_portal')?.positions;
+      assert.ok(portals?.length, 'Could not see the open exit fountain');
+      await recallAndExitEnd(action, companion, campaign.endCamp.shelter, portals, reportEndCamp);
+    } else if (rung === 'defeat-ender-dragon') {
+      const camp = await markExpeditionCamp(action);
+      await narrate('Objective', 'Defeat the full-health Ender Dragon while Mushroom stays in shelter.');
+      const reflexes = await action('set_reflexes', { autoDefend: false, waterLanding: true });
+      await fightEndDragon(action, async (kind, observation) =>
+        console.log(JSON.stringify({ at: new Date().toISOString(), action: `dragon_${kind}`, observation, camp, dog: companion })),
+      {}, { nativeWaterLanding: reflexes?.waterLanding === true, shootWhileFlying: true });
+    } else {
+      const camp = await markExpeditionCamp(action);
+      const cageOnly = rung === 'clear-caged-crystals';
+      await narrate('Objective', cageOnly ? 'Clear the caged End crystals.' : 'Clear the exposed End crystals.');
+      await clearGeneratedCrystals(action, companion, entry => reportGeneratedCrystal(entry, camp),
+        { cageOnly, targetCount: cageOnly ? 2 : 8 });
+    }
   } else if (stage === 'prepared-stronghold') {
     const { benchmark_start: rung, campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
     companion = campaign.dog;
@@ -667,6 +701,13 @@ try {
       assert.ok(site, 'Could not find a dry portal site at the lava bank');
       await stageNetherPortal(action, companion, site.path.at(-1));
       goal = { position: site.origin };
+    } else if (rung === 'gather-portal-obsidian') {
+      await narrate('Objective', 'Recover ten obsidian from the ruined portal supplies.');
+      const scan = await action('scan_blocks', { blocks: ['chest'], radius: 16, max: 12 });
+      const chest = scan?.matches.find(match => match.name === 'minecraft:chest')?.positions[0];
+      assert.ok(chest && await walk(chest, 2), 'Could not reach the portal supplies chest');
+      await collectPortalLoot(action, chest);
+      goal = { position: chest };
     } else {
       await narrate('Objective', 'Cast an unlit Nether portal frame from the lava bank.');
       const { frame } = await prepareNetherPortal(action, craft, undefined, { companionUuid: companion });

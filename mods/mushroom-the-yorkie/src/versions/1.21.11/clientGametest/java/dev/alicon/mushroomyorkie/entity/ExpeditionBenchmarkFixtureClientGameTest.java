@@ -90,6 +90,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			var fixture = server.computeOnServer(minecraft -> stage(minecraft, ownerId, start));
 			context.waitFor(client -> client.level.dimension() == start.dimension
 					&& (start.beforeAdoption() || client.level.getEntity(fixture.runtimeId()) instanceof MushroomYorkieEntity));
+			if (start.endArenaRung()) ExpeditionEndCrystalClientScenario.selectPreparedTargets(context, server, ownerId, start);
 			// Let the portal and its surrounding chunks settle before restoring normal block drops.
 			context.waitTicks(40);
 			manifest = server.computeOnServer(minecraft -> {
@@ -163,6 +164,18 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		}
 		var level = home;
 		var landing = camp.south(2);
+		if (start.endCampRung()) {
+			var arena = ExpeditionEndEntryClientScenario.prepareEndCamp(server, ownerId, start);
+			owner.getInventory().add(new ItemStack(Items.WHITE_BED));
+			return new Fixture(camp, arena.dogId(), arena.dogRuntimeId());
+		}
+		if (start.endArenaRung()) {
+			var arena = ExpeditionEndCrystalClientScenario.prepareGeneratedCamp(server, ownerId,
+					start == ExpeditionBenchmarkStart.END_CAGED_CRYSTALS, false,
+					start == ExpeditionBenchmarkStart.END_DRAGON || start == ExpeditionBenchmarkStart.END_HOME);
+			owner.getInventory().add(new ItemStack(Items.WHITE_BED));
+			return new Fixture(camp, arena.dogId(), arena.dogRuntimeId());
+		}
 		if (start == ExpeditionBenchmarkStart.STRONGHOLD_ROOM) {
 			var approach = ExpeditionEndEntryClientScenario.prepareGeneratedStronghold(home, owner, false);
 			owner.getInventory().add(new ItemStack(Items.WHITE_BED));
@@ -180,6 +193,12 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		if (start.portalBankRung()) {
 			landing = camp.above(35);
 			ExpeditionPortalCastingClientScenario.prepareOpenBankTerrain(home, landing);
+			if (start == ExpeditionBenchmarkStart.PORTAL_OBSIDIAN) {
+				var chest = landing.west(7);
+				home.setBlockAndUpdate(chest, Blocks.CHEST.defaultBlockState());
+				var inventory = (net.minecraft.world.level.block.entity.ChestBlockEntity) home.getBlockEntity(chest);
+				inventory.setItem(0, new ItemStack(Items.OBSIDIAN, 10));
+			}
 			home.setDayTime(200);
 		}
 		if (start.ironVeinRung()) {
@@ -439,6 +458,12 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		if (dog != null) campaign.addProperty("dog", dog.getUUID().toString());
 		campaign.addProperty("gameTime", owner.level().getGameTime());
 		campaign.add("camp", camp);
+		if (start == ExpeditionBenchmarkStart.END_SURFACE || start == ExpeditionBenchmarkStart.END_HOME) {
+			var endCamp = new JsonObject();
+			endCamp.add("shelter", coordinates(dog.blockPosition()));
+			endCamp.add("mat", coordinates(dog.blockPosition().east()));
+			campaign.add("endCamp", endCamp);
+		}
 		if (start == ExpeditionBenchmarkStart.IRON_SMELT) {
 			campaign.addProperty("firstIronHome", true);
 		}

@@ -336,9 +336,13 @@
         "nether"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-portal-bank",
+      "benchmark_start": "gather-portal-obsidian",
+      "max_ticks": 2200,
+      "native_marker": "Expedition native prepared lava bank passed: gather-portal-obsidian"
     },
     {
       "id": "cast-portal-frame",
@@ -548,9 +552,13 @@
         "end-surface"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-end-camp",
+      "benchmark_start": "shelter-mushroom-in-end",
+      "max_ticks": 7500,
+      "native_marker": "Expedition native prepared End camp passed: shelter-mushroom-in-end"
     },
     {
       "id": "reach-end-island-surface",
@@ -562,9 +570,13 @@
         "end-crystals"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-end-camp",
+      "benchmark_start": "reach-end-island-surface",
+      "max_ticks": 7500,
+      "native_marker": "Expedition native prepared End camp passed: reach-end-island-surface"
     },
     {
       "id": "clear-open-crystals",
@@ -576,9 +588,13 @@
         "end-dragon"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-end-arena",
+      "benchmark_start": "clear-open-crystals",
+      "max_ticks": 13000,
+      "native_marker": "Expedition native prepared End arena passed: clear-open-crystals"
     },
     {
       "id": "clear-caged-crystals",
@@ -590,9 +606,13 @@
         "end-dragon"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-end-arena",
+      "benchmark_start": "clear-caged-crystals",
+      "max_ticks": 13000,
+      "native_marker": "Expedition native prepared End arena passed: clear-caged-crystals"
     },
     {
       "id": "defeat-ender-dragon",
@@ -604,9 +624,13 @@
         "end-return"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-end-arena",
+      "benchmark_start": "defeat-ender-dragon",
+      "max_ticks": 25000,
+      "native_marker": "Expedition native prepared End arena passed: defeat-ender-dragon"
     },
     {
       "id": "return-home-with-mushroom",
@@ -618,9 +642,13 @@
         "home"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-end-arena",
+      "benchmark_start": "return-home-with-mushroom",
+      "max_ticks": 13000,
+      "native_marker": "Expedition native prepared End arena passed: return-home-with-mushroom"
     }
   ]
 }

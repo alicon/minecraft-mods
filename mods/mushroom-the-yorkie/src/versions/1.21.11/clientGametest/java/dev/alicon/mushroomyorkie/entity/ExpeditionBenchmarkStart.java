@@ -36,6 +36,7 @@ enum ExpeditionBenchmarkStart {
 	PORTAL_CROSS("cross-nether-portal", "prepared-nether-portal", "portal-site", Level.OVERWORLD),
 	PORTAL_SITE("find-dry-portal-site", "prepared-portal-bank", "iron", Level.OVERWORLD),
 	PORTAL_CAST("cast-portal-frame", "prepared-portal-bank", "portal-site", Level.OVERWORLD),
+	PORTAL_OBSIDIAN("gather-portal-obsidian", "prepared-portal-bank", "portal-site", Level.OVERWORLD),
 	WOODEN_PICKAXE("craft-wooden-pickaxe", "stone", new Recipe(Items.WOODEN_PICKAXE, 1, true,
 			List.of(new ItemStack(Items.OAK_PLANKS, 3), new ItemStack(Items.STICK, 2)))),
 	STONE_PICKAXE("craft-stone-pickaxe", "stone", new Recipe(Items.STONE_PICKAXE, 1, true,
@@ -56,6 +57,12 @@ enum ExpeditionBenchmarkStart {
 	END_CROSS("enter-end-together", "prepared-end-portal", "cross-end", Level.OVERWORLD),
 	STRONGHOLD_FIND("locate-stronghold", "prepared-stronghold", "follow-eyes", Level.OVERWORLD),
 	STRONGHOLD_ROOM("reach-portal-room", "prepared-stronghold", "descend-stronghold", Level.OVERWORLD),
+	END_OPEN_CRYSTALS("clear-open-crystals", "prepared-end-arena", "end-crystals", Level.END),
+	END_CAGED_CRYSTALS("clear-caged-crystals", "prepared-end-arena", "end-crystals", Level.END),
+	END_DRAGON("defeat-ender-dragon", "prepared-end-arena", "end-dragon", Level.END),
+	END_HOME("return-home-with-mushroom", "prepared-end-arena", "end-return", Level.END),
+	END_SHELTER("shelter-mushroom-in-end", "prepared-end-camp", "end-camp", Level.END),
+	END_SURFACE("reach-end-island-surface", "prepared-end-camp", "end-surface", Level.END),
 	END_KIT("prepare-end-kit", "prepared-end-kit", "arm-for-end", Level.OVERWORLD);
 
 	final String id;
@@ -105,6 +112,16 @@ enum ExpeditionBenchmarkStart {
 	}
 
 	void verify(ServerPlayer owner, MushroomYorkieEntity dog) {
+		if (endCampRung()) {
+			if (dog.isOrderedToSit() != (this == END_SURFACE) || owner.getInventory().countItem(Items.WHITE_BED) != 1) {
+				throw new AssertionError("Expected the End camp readiness and carried bed for the selected rung");
+			}
+			return;
+		}
+		if (endArenaRung()) {
+			ExpeditionEndCrystalClientScenario.verifyPreparedArena(owner, dog, this);
+			return;
+		}
 		if (strongholdRung()) {
 			var inventory = owner.getInventory();
 			if (inventory.countItem(Items.ENDER_EYE) != 12 || inventory.countItem(Items.WHITE_BED) != 1
@@ -248,12 +265,20 @@ enum ExpeditionBenchmarkStart {
 		return this == END_ACTIVATE || this == END_CROSS;
 	}
 
+	boolean endArenaRung() {
+		return this == END_OPEN_CRYSTALS || this == END_CAGED_CRYSTALS || this == END_DRAGON || this == END_HOME;
+	}
+
+	boolean endCampRung() {
+		return this == END_SHELTER || this == END_SURFACE;
+	}
+
 	boolean strongholdRung() {
 		return this == STRONGHOLD_FIND || this == STRONGHOLD_ROOM;
 	}
 
 	boolean portalBankRung() {
-		return this == PORTAL_SITE || this == PORTAL_CAST;
+		return this == PORTAL_SITE || this == PORTAL_CAST || this == PORTAL_OBSIDIAN;
 	}
 
 	boolean fortressRung() {

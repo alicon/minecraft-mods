@@ -48,7 +48,8 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 				&& !"prepared-adoption".equals(stage) && !"prepared-starter-gather".equals(stage)
 				&& !"prepared-portal-bank".equals(stage) && !"prepared-fortress".equals(stage)
 				&& !"prepared-end-kit".equals(stage) && !"prepared-end-portal".equals(stage)
-				&& !"prepared-stronghold".equals(stage)) {
+				&& !"prepared-stronghold".equals(stage) && !"prepared-end-arena".equals(stage)
+				&& !"prepared-end-camp".equals(stage)) {
 			throw new AssertionError("The selected stage does not accept an archived save");
 		}
 		try {
@@ -275,7 +276,7 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 					return;
 				}
 				String phase = campaign.get("phase").getAsString();
-				if (!ExpeditionCampaignCheckpoint.PHASES.contains(phase)
+				if (benchmarkStart == null && !ExpeditionCampaignCheckpoint.PHASES.contains(phase)
 						|| !dog.toString().equals(campaign.get("dog").getAsString())
 						|| !player.getGameProfile().name().equals(campaign.get("owner").getAsString())
 						|| level.getGameTime() < campaign.get("gameTime").getAsLong()

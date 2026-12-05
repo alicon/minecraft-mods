@@ -60,6 +60,19 @@ final class ExpeditionPortalCastingClientScenario {
 		ExpeditionClientLifecycle.enableLiveView(status);
 		Files.writeString(status, "ready");
 		await(context, status, "finished", 24_000);
+		if (start == ExpeditionBenchmarkStart.PORTAL_OBSIDIAN) {
+			server.runOnServer(minecraft -> {
+				var owner = minecraft.getPlayerList().getPlayer(ownerId);
+				if (!owner.isAlive() || owner.getInventory().countItem(Items.OBSIDIAN) < 10
+						|| !(owner.level().getEntity(recovery.dog()) instanceof MushroomYorkieEntity dog)
+						|| !dog.isAlive() || !dog.belongsTo(owner)) {
+					throw new AssertionError("Expected enough obsidian for a portal and the original living Mushroom");
+				}
+			});
+			context.takeScreenshot("expedition-survival-" + start.id);
+			System.out.println("Expedition native prepared lava bank passed: " + start.id);
+			return;
+		}
 		var witness = JsonParser.parseString(Files.readString(status.resolveSibling("prepared-bank-goal.json"))).getAsJsonObject();
 		var xyz = witness.getAsJsonArray("position");
 		var position = new BlockPos(xyz.get(0).getAsInt(), xyz.get(1).getAsInt(), xyz.get(2).getAsInt());
