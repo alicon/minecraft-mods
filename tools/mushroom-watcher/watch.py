@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live watcher (#311): looks at a running Java client like a person would and says what it notices.
 
-  watch.py [--report DIR] [--every 12] [--frames 4] [--model gpt-5-mini]
+  watch.py [--report DIR] [--every 8] [--frames 4] [--model gpt-5-mini]
 
 Every couple of seconds it grabs a frame through the in-game frame inbox. Every --every seconds, or
 right away when the action log shows the bot bumping the same block again, it sends the latest frames
@@ -39,6 +39,8 @@ Notice what it is ACTUALLY doing, especially anything dumb or stuck (players rar
 around doing nothing is itself worth calling out, sarcastically): walking into the same block or log,
 staring at a wall, pacing, walking sideways, ignoring a mob, standing in the dark, losing Mushroom,
 digging itself into a hole. Also notice genuinely good moves.
+
+Use consistent names for the same trouble across looks. Vary the wording of each line.
 
 Reply with JSON only:
 {"noticed": [{"kind": "short_snake_case", "evidence": "what in the frames or actions shows it", "stuck": true|false}],
@@ -136,6 +138,16 @@ def noticed_actions(verdict, actions, at):
     return results
 
 
+def caption_due(kinds, previous, elapsed, min_gap=30, reminder=90):
+    return bool(kinds and elapsed >= (reminder if kinds & previous else min_gap))
+
+
+def write_hud_caption(report, line):
+    pending = report / f'.watcher-hud-{os.getpid()}.tmp'
+    pending.write_text(line, encoding='utf-8')
+    pending.replace(report / 'watcher-hud.txt')
+
+
 def ask(model, key, frames, actions):
     content = [{'type': 'text', 'text': PROMPT + '\n\nRecent actions (oldest first; dojo_try rows are normal drill bookkeeping, not a loop):\n' + json.dumps(actions)[:6000]}]
     for jpeg in frames:
@@ -160,7 +172,7 @@ def ask(model, key, frames, actions):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--report', type=Path)
-    parser.add_argument('--every', type=float, default=12)
+    parser.add_argument('--every', type=float, default=8)
     parser.add_argument('--frames', type=int, default=4)
     parser.add_argument('--model', default=os.environ.get('MUSHROOM_WATCHER_MODEL', 'gpt-5-mini'))
     parser.add_argument('--once', action='store_true', help='one look, then exit')
@@ -175,6 +187,7 @@ def main():
     last_look = 0.0
     seen_bumps = set()
     delivered_lines = set()
+    spoke_at, spoke_kinds = float('-inf'), frozenset()
     while (report / 'status').exists() and (report / 'status').read_text().strip() in ('ready', 'starting'):
         png = live_views.capture_native_frame(report, capture.timeout)
         if png:
@@ -184,7 +197,7 @@ def main():
         actions = recent_actions(report)
         new_bumps = [spot for spot in bumping(actions) if spot not in seen_bumps]
         due = time.monotonic() - last_look >= args.every
-        if frames and (due or new_bumps):
+        if frames and due:
             seen_bumps.update(new_bumps)
             last_look = time.monotonic()
             try:
@@ -211,12 +224,12 @@ def main():
                     trace.write(entries.encode())
             line = ' '.join(str(verdict.get('line', '')).split())[:160]
             line_key = line.casefold()
-            if line and line_key not in delivered_lines:
-                # The in-game HUD and chat bridge show recent "[time] Avatar | text" lines from playtest.log.
-                stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
-                with open(report / 'playtest.log', 'a') as log:
-                    log.write(f'[{stamp}] Avatar | {line}\n')
+            kinds = frozenset(event['kind'] for event in events if event['stuck'])
+            now = time.monotonic()
+            if line and line_key not in delivered_lines and caption_due(kinds, spoke_kinds, now - spoke_at):
+                write_hud_caption(report, line)
                 delivered_lines.add(line_key)
+                spoke_at, spoke_kinds = now, kinds
             stuck = ' [STUCK]' if any(event['stuck'] for event in events) else ''
             print(f"{row['at'][11:19]} ({seconds}s){stuck} {verdict.get('line', '')}", flush=True)
             notices = verdict.get('noticed')
