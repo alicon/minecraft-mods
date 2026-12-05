@@ -38,7 +38,7 @@ from results import (WALL_TIMEOUT, asserted_native_deadline, classify, compare, 
                      violation_category, violation_counts, violation_events)
 from worker import REPO, admit_workers, clean_source_build, collect_mac_trial, launch_trial, pool_lock, queue_gate_trials, snapshot, unpack
 from pool_supervisor import benchmark_host_receipts, recorded_java_pin
-from world_variety import FOCUS_GROUPS, gate_roster, record_world
+from world_variety import FOCUS_GROUPS, gate_roster, record_traversal, record_world
 from windows_worker import collect_windows_trial, launch_windows_trial
 
 
@@ -571,6 +571,9 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
                                           case, slot, handle, args.tick_rate, stop)
                 result = record_hud_condition(result, hud_debug)
                 result = record_world(result, case[1])
+                if (getattr(args, 'world_pool', None) or {}).get('focus') == 'terrain-traversal' and name in (
+                        'S1-stone', 'S2-iron'):
+                    result = record_traversal(result)
                 if track_gate:
                     try:
                         with samples(qa_home, write=True) as db:

@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from world_variety import TERRAIN_GROUPS, WATER_GROUPS, fresh_seed, gate_roster, record_world, seed_profiles
+from world_variety import TERRAIN_GROUPS, WATER_GROUPS, fresh_seed, gate_roster, record_traversal, record_world, seed_profiles
 
 
 class WorldVarietyTests(unittest.TestCase):
@@ -72,6 +72,18 @@ class WorldVarietyTests(unittest.TestCase):
         used = {row['seed'] for row in worlds
                 if row['biome'] == preferred['biome'] and row != preferred}
         self.assertEqual(fresh_seed(used, counts), preferred['seed'])
+
+    def test_native_terrain_counts_distinguish_blocked_stop_and_safe_arrival(self):
+        with TemporaryDirectory() as scratch:
+            trace = Path(scratch) / 'actions.jsonl'
+            rows = [{'action': 'terrain_traversal', 'event': 'attempt'},
+                    {'action': 'terrain_traversal', 'event': 'landed'},
+                    {'action': 'go_to', 'reason': 'stuck'}]
+            trace.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+            trial = {'report': scratch, 'outcome': 'fail-bot', 'category': 'Could not reach safe sidewalk'}
+            result = record_traversal(trial)['terrain_traversal']
+            self.assertEqual(result, {'trace_available': True, 'blocked_stop': True, 'attempts': 1,
+                                      'landings': 1, 'companion_waits': 0})
 
     def test_native_spawn_wins_over_seed_prediction(self):
         with TemporaryDirectory() as scratch:

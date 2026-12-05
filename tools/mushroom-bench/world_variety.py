@@ -162,3 +162,26 @@ def record_world(result, seed):
             'biome_source': 'native' if observed else 'screened' if profile else None,
             **({'creative_start': creative[1]} if creative else {}),
             **({'world_group': profile['group']} if profile else {})}
+
+
+def record_traversal(result):
+    report = result.get('report')
+    if not report or result['outcome'] == 'fail-harness':
+        return result
+    counts = Counter()
+    trace = Path(report) / 'actions.jsonl'
+    if trace.is_file():
+        with trace.open(encoding='utf-8', errors='replace') as stream:
+            for line in stream:
+                if 'terrain_traversal' not in line:
+                    continue
+                with suppress(ValueError, KeyError, TypeError):
+                    event = json.loads(line)
+                    if event['action'] == 'terrain_traversal' and event['event'] in (
+                            'attempt', 'landed', 'waiting-for-mushroom'):
+                        counts[event['event']] += 1
+    blocked = bool(re.search(r'stuck|unreachable|no (?:safe|dry) (?:route|way)|could not reach',
+                             str(result.get('category') or ''), re.IGNORECASE))
+    return {**result, 'terrain_traversal': {'trace_available': trace.is_file(), 'blocked_stop': blocked,
+                                           'attempts': counts['attempt'], 'landings': counts['landed'],
+                                           'companion_waits': counts['waiting-for-mushroom']}}
