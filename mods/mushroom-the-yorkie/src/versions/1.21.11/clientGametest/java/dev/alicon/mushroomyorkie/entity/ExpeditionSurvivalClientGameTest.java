@@ -189,7 +189,7 @@ public final class ExpeditionSurvivalClientGameTest implements FabricClientGameT
 				}
 				if ("portal".equals(stage) || "nether-supplies".equals(stage) || "nether-distant-supplies".equals(stage)) {
 					ExpeditionPortalClientScenario.run(context, server, ownerId, status, !"portal".equals(stage),
-							"nether-distant-supplies".equals(stage));
+							"nether-distant-supplies".equals(stage), originalDog);
 					return;
 				}
 				if ("shelter".equals(stage)) {
