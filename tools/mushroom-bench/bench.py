@@ -587,8 +587,9 @@ def production_pin(qa_home, host):
 
 def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_out=None, private_view=False):
     root = (held_out.evidence if held_out else qa_home / 'bench') / 'results'
-    live_view = not private_view and not held_out
-    paths = [root / f'{revision}.json', *sorted((root / revision).glob('*.json'), reverse=True)]
+    live_view = args.host != 'linux' and not private_view and not held_out
+    prefix = 'linux-' if args.host == 'linux' else ''
+    paths = [root / f'{prefix}{revision}.json', *sorted((root / revision).glob('*.json'), reverse=True)]
     bridge = max((qa_home / 'mac-runtime').glob('mc-agent-mcp-*.jar'),
                  key=lambda p: p.stat().st_mtime_ns, default=None)
     sections, conditions, attempts = {}, {}, []
@@ -600,12 +601,14 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
     if held_out:
         identity.update(scope='held-out', held_out_roster=held_out.identity)
     rosters = {}
+    linux_settings = (read_json(qa_home / 'dads-beast/pool-config.json')['linux_benchmark']
+                      if args.host == 'linux' else None)
     for path in paths:
         if not path.is_file():
             continue
         result = read_json(path)
         if (not result.get('finished_at') or any(result.get(key) != value for key, value in identity.items())
-                or result.get('chat_debug', False) or result.get('hud_debug', False)
+                or result.get('chat_debug', False) != (args.host == 'linux') or result.get('hud_debug', False)
                 or result.get('live_view', True) != live_view):
             continue
         accepted = False
@@ -615,6 +618,11 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
                 continue
             runs = section.get('runs', [])
             if any(trial.get('host') != args.host for trial in runs):
+                continue
+            if linux_settings and any(
+                    row.get('display') != linux_settings['display']
+                    or row.get('fps_cap') != linux_settings.get('fps_cap', 60)
+                    or row.get('heap_mib') != linux_settings.get('heap_mib', 1792) for row in runs):
                 continue
             if name not in rosters:
                 fixture_cases = (held_out.roster[name] if held_out
@@ -916,7 +924,7 @@ def parse_args():
     gate.add_argument('--change-kind', choices=('fix', 'refactor', 'infrastructure'), default='fix')
     gate.add_argument('--issue', type=int, help='post the verdict to the owning GitHub issue')
     gate.add_argument('--override', help='reason for an emergency infrastructure repair, posted to #191')
-    gate.add_argument('--host', choices=('mac', 'windows'), default='mac')
+    gate.add_argument('--host', choices=('mac', 'windows', 'linux'), default='mac')
     gate.add_argument('--tick-rate', type=int, choices=range(1, 1001), default=20, metavar='TPS')
     gate.add_argument('--slot-wait', type=int, default=3600, metavar='SECONDS')
     return parser.parse_args()

@@ -91,10 +91,10 @@ def benchmark_host_receipts(path, revision):
     if not isinstance(document, dict) or document.get("candidate") != revision:
         raise ValueError("The benchmark gate contains a different candidate.")
     if document.get("version") == 1:
-        return {document.get("host"): document} if document.get("host") in ("mac", "windows") else {}
+        return {document.get("host"): document} if document.get("host") in ("mac", "windows", "linux") else {}
     hosts = document.get("hosts")
     if document.get("version") != 2 or not isinstance(hosts, dict) or any(
-            host not in ("mac", "windows") or not isinstance(receipt, dict)
+            host not in ("mac", "windows", "linux") or not isinstance(receipt, dict)
             or receipt.get("version") != 1 or receipt.get("candidate") != revision
             or receipt.get("host") != host for host, receipt in hosts.items()):
         raise ValueError("The benchmark gate has invalid host receipts.")
