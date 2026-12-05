@@ -14,6 +14,7 @@ Brain map (Kahneman's Thinking, Fast and Slow, with parts named after the human 
   prefrontal cortex  the slow brain, System 2 (gpt-5): plans when stressed AND settled, then drives with the plan
   hippocampus        hippocampus.py: short-term spatial and visual memory (trail, felt bumps, older frames)
   efference copy     wheel.efference: expected vs felt movement, so pushing against something unseen is noticed
+  sleep              sleep.py: between games, consolidates finished games into general lessons both brains read
 
 Two brains share the player, like a person's. The fast brain (gpt-5-mini, minimal reasoning) glances at the
 game and may grab the wheel. Cortisol, a cheap stress score from the action log (see cortisol.py), decides how
@@ -47,6 +48,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mushroom-multiverse'))
 import cortisol  # noqa: E402
 import hippocampus  # noqa: E402
+import sleep  # noqa: E402
 import live_views  # noqa: E402
 import wheel  # noqa: E402
 
@@ -171,7 +173,9 @@ def objective(report):
 def think_deep(model, key, frames, report, why, memory='', older=()):
     """One slow, careful look at the whole situation. Returns the plan dict."""
     tried = wheel.tail(report / 'avatar-plan.jsonl', 3)
-    context = {'goal': objective(report), 'why_stuck': why, 'plans_that_did_not_work': tried,
+    goal = objective(report)
+    context = {'goal': goal, 'why_stuck': why, 'plans_that_did_not_work': tried,
+               'lessons_from_earlier_games': sleep.recall(sleep.rung_of(report), f'{goal} {" ".join(why)}', 10),
                'what_you_remember': memory, 'recent_actions': recent_actions(report, 80)}
     content = [{'type': 'text', 'text': DEEP_PROMPT + '\n\n' + json.dumps(context)[:14000]}]
     for seconds, (mime, pixels) in older:
@@ -192,8 +196,10 @@ def think_deep(model, key, frames, report, why, memory='', older=()):
         return json.loads(json.load(response)['choices'][0]['message']['content'])
 
 
-def ask(model, key, frames, actions, recent_thoughts, stress=None, memory=''):
+def ask(model, key, frames, actions, recent_thoughts, stress=None, memory='', lessons=''):
     context = '\n\nRecent thoughts: ' + json.dumps(list(recent_thoughts))
+    if lessons:
+        context += '\nLessons you learned from earlier games (heuristics, not rules):\n' + lessons
     if memory:
         context += '\nWhat you remember (oldest first; "felt" means you bumped into something you could not see):\n' + memory
     if stress:
@@ -313,7 +319,8 @@ def main():
             last_look = time.monotonic()
             try:
                 verdict, seconds = ask(args.model, key, list(frames), actions, recent_thoughts, (stress, why),
-                                       memory.recall(time.time(), lines=10))
+                                       memory.recall(time.time(), lines=10),
+                                       sleep.recall(sleep.rung_of(report), f'{objective(report)} {" ".join(why)}'))
             except urllib.error.HTTPError as error:
                 if error.code in (401, 403):
                     sys.exit(f'OpenAI rejected the key ({error.code}); fix the mushroom-watcher keychain item')
