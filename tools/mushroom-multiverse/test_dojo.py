@@ -89,12 +89,17 @@ class ClipTest(unittest.TestCase):
             frames = [f'frame-{index:03d}.png' for index in range(3)]
             for name in frames:
                 (source / name).write_bytes(png)
-            (source / 'clip.json').write_text(json.dumps({
-                'at': day + 'T12:00:00Z', 'rank': 13, 'score': 10, 'frames': frames,
-            }))
+            clip = {'at': day + 'T12:00:00Z', 'rank': 13, 'score': 10, 'frames': frames}
+            (source / 'clip.json').write_text(json.dumps(clip))
+            import_native_clips(root / 'dojo', 'gap', report)
+            caption = 'I jumped. Gravity had a counterargument.'
+            (source / 'clip.json').write_text(json.dumps({**clip, 'caption': caption}))
+            import_native_clips(root / 'dojo', 'gap', report)
+            (source / 'clip.json').write_text(json.dumps(clip))
             import_native_clips(root / 'dojo', 'gap', report)
             summary = dojo.summary(home, highlight_key='dojo-gap-' + day + '-fall')
             self.assertEqual(summary['highlights'][0]['kind'], 'fall')
+            self.assertEqual(summary['highlights'][0]['caption'], caption)
             self.assertEqual(dojo.clip_frame(root, 'gap', frames[0], day, 'fall'), png)
             self.assertIsNone(dojo.clip_frame(root, 'gap', frames[0], day, '../fall'))
             live = dojo.summary(home, [{'dojo': {'drill': 'ledge'}, 'platform': 'Mac'}])

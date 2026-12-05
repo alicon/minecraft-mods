@@ -42,7 +42,12 @@ def grade(row, kind):
 
 def keep_clip(source, destination, kind):
     row = read_clip(source)
-    if not row or grade(row, kind) <= grade(read_clip(destination), kind):
+    if not row:
+        return
+    previous = read_clip(destination)
+    incoming = (grade(row, kind), bool(row.get('caption')))
+    retained = (grade(previous, kind), bool(previous and previous.get('caption')))
+    if incoming <= retained:
         return
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination.parent) as temporary:
