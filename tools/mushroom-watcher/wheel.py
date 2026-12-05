@@ -74,6 +74,85 @@ def append(path, row):
         out.write(json.dumps(row) + '\n')
 
 
+def skill_tool(name, description, properties, required):
+    return {'type': 'function', 'function': {'name': name, 'description': description,
+            'parameters': {'type': 'object', 'properties': properties, 'required': required}}}
+
+
+SKILL_TOOLS = [
+    skill_tool('start_skill', 'Request one Rules skill without pausing the controller.',
+               {'name': {'type': 'string', 'enum': ['go_to', 'eat', 'shoot_at']},
+                'args': {'type': 'object', 'description': 'go_to: x,y,z. eat: {}. shoot_at: entity_id.'}},
+               ['name', 'args']),
+    skill_tool('skill_status', 'Check a skill handle from this run.', {'handle': {'type': 'string'}}, ['handle']),
+    skill_tool('cancel_skill', 'Stop a skill at the next action boundary.',
+               {'handle': {'type': 'string'}}, ['handle']),
+]
+SKILL_TOOL_NAMES = {tool['function']['name'] for tool in SKILL_TOOLS}
+
+
+class SkillMailbox:
+    def __init__(self, report):
+        self.root = report / 'skill-api'
+        self.handle = None
+        self.last_result = None
+
+    @property
+    def available(self):
+        return (self.root / 'requests').is_dir()
+
+    def status(self, handle):
+        if not isinstance(handle, str) or len(handle) != 32 or any(c not in '0123456789abcdef' for c in handle):
+            return {'error': 'Invalid skill handle'}
+        try:
+            return json.loads((self.root / 'statuses' / handle).read_text())
+        except FileNotFoundError:
+            try:
+                request = json.loads((self.root / 'requests' / handle).read_text())
+            except FileNotFoundError:
+                return {'error': 'Unknown skill handle'}
+            state = 'queued' if time.time() - request['at'] / 1000 <= 30 else 'cancelled'
+            return {'handle': handle, 'name': request['name'], 'state': state}
+
+    def context(self):
+        return {'current': self.status(self.handle) if self.handle else None, 'last_reply': self.last_result}
+
+    def active(self):
+        return self.handle and self.status(self.handle).get('state') in ('queued', 'running')
+
+    def call(self, name, args):
+        if name == 'start_skill':
+            if self.active():
+                return {'error': 'A skill is already active', **self.context()}
+            if not isinstance(args.get('name'), str) or not isinstance(args.get('args'), dict):
+                return {'error': 'Supply a skill name and arguments'}
+            handle = uuid.uuid4().hex
+            write_json(self.root / 'requests' / handle, {'at': int(time.time() * 1000), **args})
+            self.handle = handle
+            return {'handle': handle, 'name': args['name'], 'state': 'queued'}
+        handle = args.get('handle')
+        state = self.status(handle)
+        if name == 'cancel_skill' and state.get('state') in ('queued', 'running'):
+            write_json(self.root / 'cancels' / handle, {'at': now()})
+            return {**state, 'cancel_requested': True}
+        return state
+
+    def apply(self, reply):
+        used = False
+        for tool in reply.pop('_skill_calls', []):
+            name = tool['function']['name']
+            if name not in SKILL_TOOL_NAMES:
+                continue
+            try:
+                args = json.loads(tool['function'].get('arguments') or '{}')
+                if isinstance(args, dict):
+                    self.last_result = self.call(name, args)
+            except (OSError, ValueError) as error:
+                self.last_result = {'error': str(error)[:160]}
+            used = True
+        return used
+
+
 class Bridge:
     def __init__(self, report):
         config = json.loads((report / BRIDGE).read_text())

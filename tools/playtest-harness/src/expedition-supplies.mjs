@@ -13,6 +13,7 @@ import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   adoptAtNight, craftCampIronPickaxe, dogMealCount, earnIronKit, earnStoneKit, feedAdoptedDog, forageExpeditionMeal, inspectUsableCamp, prepareAdoptionCamp, MAX_IRON_QUARRY_STEPS,
   approachStarterTrunk, breakVisible, chopStarterTrunk, climbQuarry, collectDroppedLog, cutScoutingFoothold, daylightLoadoutIsVisible, descendQuarry, leaveQuarry,
@@ -37,6 +38,7 @@ import { shelterAtEndArrival } from './expedition-end-camp.mjs';
 import { reachEndIslandSurface } from './expedition-end-route.mjs';
 import { blazePowderCount, craftBlazePowder, earnBlazeRods } from './expedition-blaze-rods.mjs';
 import { clearGeneratedCrystals, readCrystalProgress, shootEndCrystal } from './expedition-end-crystals.mjs';
+import { openSkillMailbox } from './expedition-skills.mjs';
 import { fightEndDragon, recallAndExitEnd, recallEndCompanion } from './expedition-dragon-fight.mjs';
 import { fillExpeditionBuckets, prepareEndCombatKit, prepareFortressCombatKit } from './expedition-end-kit.mjs';
 import { craftEyes, crossEndPortal, descendToStronghold, enderEyeCount, findStrongholdPortalRoom } from './expedition-end-entry.mjs';
@@ -163,6 +165,10 @@ let id = 0;
 let lastPlayer;
 let companion;
 const recordPath = (action, evidence) => console.log(JSON.stringify({ at: new Date().toISOString(), action, ...evidence }));
+const runAvatarSkill = watchRun ? await openSkillMailbox(dirname(statusFile), recordPath) : null;
+const avatarSkillContext = new AsyncLocalStorage();
+let actionCalls = 0;
+let avatarSkillBoundary;
 const recoverBlockedWalk = process.env.MUSHROOM_EXPEDITION_WALK_DRIVER === 'baritone'
   ? blockedWalkRecovery((name, args) => playerAction(name, args), baritoneClient('Codex Expedition Survival'), recordPath)
   : null;
@@ -300,6 +306,26 @@ async function lightAtWaypoint() {
 }
 
 async function action(name, args = {}) {
+  if (avatarSkillContext.getStore()) return runAction(name, args);
+  if (avatarSkillBoundary) await avatarSkillBoundary;
+  if (runAvatarSkill && name === 'observe' && actionCalls === 0 && lastPlayer?.inWorld
+      && !lastPlayer.dead && !lastPlayer.screen) {
+    avatarSkillBoundary = avatarSkillContext.run(true, () => runAvatarSkill(action));
+    try {
+      await avatarSkillBoundary;
+    } finally {
+      avatarSkillBoundary = undefined;
+    }
+  }
+  actionCalls++;
+  try {
+    return await runAction(name, args);
+  } finally {
+    actionCalls--;
+  }
+}
+
+async function runAction(name, args = {}) {
   if (companion && interruptibleWork.has(name) && await checkCompanion(lastPlayer)) return null;
   let result = await playerAction(name, args);
   if (name === 'go_to' && recoverBlockedWalk && !result?.arrived) {
