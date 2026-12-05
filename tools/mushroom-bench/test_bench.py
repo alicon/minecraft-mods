@@ -703,6 +703,38 @@ class WindowsTransportTests(unittest.TestCase):
 
 
 class AttemptImportTests(unittest.TestCase):
+    def test_linux_baseline_reuses_only_native_scores_with_the_matching_fixture_runtime(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            production, adapted = 'a' * 40, 'b' * 40
+            settings = {'display': 'nvidia', 'fps_cap': 60, 'heap_mib': 1792}
+            identity = {'revision': production, 'tick_rate': 20, 'bridge_sha256': 'jar',
+                        'snapshot_sha256': 'archive', 'suite_sha256': 'suite', 'chat_debug': True}
+            runs, cases = [], []
+            changes = ({}, {'revision': production}, {'display': 'xvfb'}, {'outcome': 'fail-harness'})
+            for seed, change in enumerate(changes, start=1):
+                case = f'seed-{seed}'
+                report = root / case
+                report.mkdir()
+                (report / 'status').write_text('failed', encoding='utf-8')
+                (report / 'controller.log').write_text('AssertionError [ERR_ASSERTION]: stuck\n', encoding='utf-8')
+                row = {'revision': adapted, 'host': 'linux', 'fixture': case, 'seed': seed,
+                       'fixture_sha256': None, 'returncode': 1, 'outcome': 'fail-bot', 'report': str(report),
+                       **settings, **change}
+                (report / 'source-build.txt').write_text(f"Revision {row['revision']}", encoding='utf-8')
+                runs.append(row)
+                cases.append((case, seed, None))
+            name = 'S4-blaze'
+            attempt = root / 'prior.json'
+            write_json(attempt, {**identity, 'segments': {name: {'runs': runs}}})
+            expected = {**identity, 'fixture_adapter': {
+                'segments': [name], 'runtime_revisions': {'base': adapted},
+            }}
+            resumed = import_trials([attempt], expected, {name: cases}, {name: {'pass': PASS}},
+                                    linux_settings=settings)
+            self.assertEqual([row['revision'] for row in resumed.values()], [adapted])
+            self.assertEqual(list(resumed), [(name, 'seed-1')])
+
     def test_reclassifies_terminal_results_and_drops_cancelled_or_unready_trials(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

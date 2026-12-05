@@ -25,8 +25,10 @@ def fetch_report(worker, job_id, root):
             archive.extractall(root)
 
 
-def launch_linux_trial(pool, archive_digest, bridge_digest, revision, root, segment, case, slot, tick_rate, stop):
-    settings = read_json(pool / 'pool-config.json')['linux_benchmark']
+def launch_linux_trial(pool, archive_digest, bridge_digest, revision, root, segment, case, slot, tick_rate, stop,
+                       *, settings=None):
+    if settings is None:
+        settings = read_json(pool / 'pool-config.json')['linux_benchmark']
     worker = LinuxBenchmark(settings)
     runtime = worker.worker('runtime', revision)
     if (runtime.get('revision') != revision or runtime.get('archive_sha256') != archive_digest
