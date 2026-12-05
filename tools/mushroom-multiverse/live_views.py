@@ -42,8 +42,11 @@ class LiveView:
 
     def summary(self):
         title = {"assisted": "Assisted campaign", "benchmark": "Survival benchmark"}.get(self.stage, "Survival campaign")
+        lines = self.debug_lines()
+        decision = next((line.removeprefix("Decision · ") for line in lines if line.startswith("Decision · ")), None)
         return {"id": self.run, "platform": f"{self.host} · Java", "title": title,
-                "frame_available": self.frame_available, "debug_lines": self.debug_lines()}
+                "frame_available": self.frame_available, "debug_lines": lines,
+                **({"thinking": decision} if decision else {})}
 
     def debug_lines(self):
         if self.remote_run:

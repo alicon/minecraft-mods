@@ -101,11 +101,12 @@ def run_job(bench, job_id):
         'MUSHROOM_EXPEDITION_REVISION': revision, 'MUSHROOM_EXPEDITION_REPORT_ROOT': str(reports),
         'MUSHROOM_EXPEDITION_NODE': manifest['node'], 'MUSHROOM_EXPEDITION_POLICY': 'rules',
         'MUSHROOM_EXPEDITION_STAGE': request['stage'], 'MUSHROOM_EXPEDITION_SEED': str(request['seed']),
+        'MUSHROOM_EXPEDITION_SEGMENT': request.get('segment', request['stage']),
         'MUSHROOM_EXPEDITION_TICK_RATE': str(request['tick_rate']), 'MUSHROOM_EXPEDITION_SPAWN_RADIUS': '0',
         'MUSHROOM_EXPEDITION_CLIENT_FPS': str(request['fps_cap']),
         'MUSHROOM_EXPEDITION_CHAT_DEBUG': request.get('environment', {}).get('MUSHROOM_EXPEDITION_CHAT_DEBUG', '1'),
         'MUSHROOM_EXPEDITION_LANE': 'Linux',
-        'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
+        'MUSHROOM_EXPEDITION_HUD_DEBUG': request.get('environment', {}).get('MUSHROOM_EXPEDITION_HUD_DEBUG', '1'),
         'MUSHROOM_EXPEDITION_LIVE_VIEW': '1' if request.get('owner_live_view') is True else '0',
     }
     if request.get('fixture_sha256'):
@@ -151,7 +152,12 @@ def watched_report(job, report):
             or not LIVE_JOB.fullmatch(job.name) or not NATIVE_REPORT.fullmatch(report.name)):
         return None
     request = job / 'request.json'
-    if request.is_symlink() or not request.is_file() or read_json(request).get('owner_live_view') is not True:
+    if request.is_symlink() or not request.is_file():
+        return None
+    options = read_json(request)
+    if options.get('environment', {}).get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1':
+        return None
+    if options.get('owner_live_view') is not True and options.get('owner_thought_view') is not True:
         return None
     return report
 

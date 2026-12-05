@@ -27,7 +27,7 @@ from gate import (FIRST_LOOK, compare_gate, decisive_gate, gate_conditions, gate
                   tick_rate_mismatches, trial_roster)
 from heldout import configured_holdout
 from information_value import DATABASE, samples
-from java_information import record_gate_start, record_native_sample
+from java_information import hud_supported, record_gate_start, record_native_sample
 from linux_worker import launch_linux_trial
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room
 from regression_guards import regression_guards
@@ -43,7 +43,6 @@ DEFAULT_QA_HOME = Path.home() / 'Library/Application Support/MushroomQA'
 DEFINITIONS = Path(__file__).resolve().with_name('segments.json')
 CLIENT_GAME_TEST = ('mods/mushroom-the-yorkie/src/versions/1.21.11/clientGametest/java/'
                     'dev/alicon/mushroomyorkie/entity')
-HUD_SOURCE = f'{CLIENT_GAME_TEST}/ExpeditionDebugHud.java'
 PASSIVE_MONITOR_SOURCES = tuple(f'{CLIENT_GAME_TEST}/{file}.java' for file in (
     'MushroomInvariantMonitor', 'ExpeditionSurvivalClientGameTest',
     'ExpeditionReunionClientScenario', 'ExpeditionEndReturnClientScenario',
@@ -295,7 +294,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     unknown = (set(args.segments) if args.segments else set()) - definitions.keys()
     if unknown:
         raise ValueError(f'Unknown segments: {", ".join(sorted(unknown))}')
-    hud_debug = getattr(args, 'hud_debug', False)
+    requested_hud = getattr(args, 'hud_debug', None)
     chat_debug = getattr(args, 'chat_debug', args.host == 'linux')
     resume_standing = getattr(args, 'resume_standing', False)
     baritone_jar, baritone_sha256 = walking_profile(getattr(args, 'baritone_jar', None), args.host)
@@ -309,7 +308,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     resource = read_roster(resource_path, definitions, resource_selection) if resource_path else None
     private_resume = held_out and getattr(args, 'gate_priority', False) and all(
         path.resolve().is_relative_to((held_out.evidence / 'results').resolve()) for path in args.resume)
-    if held_out and (resource or replay_case or args.baseline or args.host == 'mixed' or hud_debug
+    if held_out and (resource or replay_case or args.baseline or args.host == 'mixed'
                      or resume_standing or args.resume and not private_resume or args.reattach
                      or getattr(args, 'reattach_mac', ())):
         raise ValueError('Held-out gate runs require an isolated native host and its frozen roster')
@@ -325,10 +324,13 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
         raise ValueError('--watch requires a public Linux trial outside the production baseline')
     live_view = ((args.host != 'linux' or linux_watch) and not private
                  and not getattr(args, 'gate_private_view', False))
-    if args.host == 'linux' and hud_debug:
-        raise ValueError('The Linux benchmark lane uses an uninstrumented native display for scoring')
-    if private and hud_debug:
-        raise ValueError('Keep the live HUD off in held-out runs')
+    if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
+        raise ValueError('--revision must identify an immutable commit by SHA')
+    revision = git('rev-parse', '--verify', args.revision + '^{commit}')
+    supports_hud = hud_supported(revision)
+    if requested_hud is True and not supports_hud:
+        raise ValueError('The pinned revision has no expedition HUD support')
+    hud_debug = supports_hud and requested_hud is not False
     names_to_run = args.segments or (RESOURCE_STAGES if resource else definitions)
     selected = {name: {**item, 'environment': {**item.get('environment', {}),
                                                'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1' if chat_debug else '0',
@@ -343,18 +345,20 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     if not live_view:
         for segment in selected.values():
             segment['environment']['MUSHROOM_EXPEDITION_LIVE_VIEW'] = '0'
+    for segment in selected.values():
+        if private:
+            segment['environment']['MUSHROOM_EXPEDITION_PRIVATE_RUN'] = '1'
+        else:
+            segment['environment']['MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW'] = '1'
+        if getattr(args, 'sample_hud_fps', False):
+            segment['environment']['MUSHROOM_EXPEDITION_HUD_SAMPLE_FPS'] = '1'
     if args.baseline and (args.segments is not None or args.k != K or args.tick_rate != 20
-                          or hud_debug or resume_standing):
-        raise ValueError('A production baseline requires fresh trials of the full fixed suite at 20 TPS with the HUD off')
+                          or hud_debug != supports_hud or resume_standing):
+        raise ValueError('A production baseline requires fresh trials of the full fixed suite at 20 TPS with the default HUD')
     if resume_standing and args.host == 'mixed':
         raise ValueError('Standing receipts require one benchmark host')
-    if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
-        raise ValueError('--revision must identify an immutable commit by SHA')
-    revision = git('rev-parse', '--verify', args.revision + '^{commit}')
     if baritone_jar and args.baseline and revision != production_pin(qa_home, args.host):
         raise ValueError('Only the live Mac walking profile can write a production baseline')
-    if hud_debug and not git('ls-tree', '-r', '--name-only', revision, '--', HUD_SOURCE):
-        raise ValueError('The pinned revision has no expedition HUD support')
     status = git('status', '--short', '--untracked-files=all')
     pool = qa_home / 'dads-beast'
     fixtures = bench / 'fixtures'
@@ -678,7 +682,8 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None):
     canonical = results / f'{prefix}{revision}.json'
     # The full result stays the revision's default after a segment rerun.
     existing = read_json(canonical) if canonical.exists() else None
-    if not hud_debug and (args.baseline or args.segments is None and args.k == K or not existing):
+    if (hud_debug == supports_hud and not getattr(args, 'sample_hud_fps', False)
+            and (args.baseline or args.segments is None and args.k == K or not existing)):
         write_json(canonical, output)
     if args.baseline:
         write_json(results / f'baseline-{prefix}{revision}.json', output)
@@ -704,7 +709,9 @@ def production_pin(qa_home, host):
 
 
 def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_out=None, private_view=False, baritone_sha256=None,
-                        bridge_sha256=None):
+                        bridge_sha256=None, hud_debug=None):
+    if hud_debug is None:
+        hud_debug = hud_supported(revision)
     root = (held_out.evidence if held_out else qa_home / 'bench') / 'results'
     live_view = args.host != 'linux' and not private_view and not held_out
     prefix = 'linux-' if args.host == 'linux' else ''
@@ -727,7 +734,7 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
         result = read_json(path)
         if (not result.get('finished_at') or any(result.get(key) != value for key, value in identity.items())
                 or result.get('chat_debug', False) != getattr(args, 'chat_debug', args.host == 'linux')
-                or result.get('hud_debug', False)
+                or result.get('hud_debug', False) != hud_debug
                 or result.get('baritone_sha256') != baritone_sha256
                 or result.get('walk_driver') != ('baritone' if baritone_sha256 else None)
                 or result.get('live_view', True) != live_view):
@@ -900,6 +907,10 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
             groups[runtime].append(name)
         return groups
 
+    gate_hud = all(hud_supported(runtime)
+                   for revision in (base, candidate) for runtime in runtime_groups(revision, selected))
+    metadata['hud_debug'] = gate_hud
+
     def measure(revision, names, *, resume_standing=True, held_out=None, k=K, resume_preview=True):
         combined = {'segments': {}}
         evidence = held_out.evidence if held_out else qa_home / 'bench'
@@ -912,7 +923,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
                                          baseline=False, host=args.host, slot_wait=args.slot_wait, resume=resume,
                                          reattach=[], reattach_mac=[], baritone_jar=arm_jar, bridge_sha256=bridge_digest,
                                          resume_standing=resume_standing and not holdout and not arm_jar,
-                                         chat_debug=getattr(args, 'chat_debug', args.host == 'linux'),
+                                         chat_debug=getattr(args, 'chat_debug', args.host == 'linux'), hud_debug=gate_hud,
                                          gate_priority=True, gate_private_view=bool(holdout), gate_preview=k < K)
             if held_out:
                 result = run(options, qa_home, definitions, held_out=held_out)
@@ -930,7 +941,9 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path):
         for revision in (base, candidate):
             combined = {'segments': {}}
             for runtime, scope in runtime_groups(revision, selected).items():
-                options = {'held_out': held_out, 'private_view': True} if holdout else {}
+                options = {'hud_debug': gate_hud}
+                if holdout:
+                    options.update(held_out=held_out, private_view=True)
                 digest = baritone_sha256 if revision == candidate else base_digest
                 if digest:
                     options['baritone_sha256'] = digest
@@ -1087,7 +1100,10 @@ def parse_args():
     execute.add_argument('--slot-wait', type=int, default=240, metavar='SECONDS')
     execute.add_argument('--baseline', action='store_true')
     execute.add_argument('--baritone-jar', type=Path)
-    execute.add_argument('--hud-debug', action='store_true')
+    execute.add_argument('--hud-debug', action=argparse.BooleanOptionalAction, default=None,
+                         help='Defaults to on for revisions providing the native thought HUD')
+    execute.add_argument('--sample-hud-fps', action='store_true',
+                         help='Record native in-world FPS samples for a paired HUD measurement')
     execute.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=True)
     execute.add_argument('--watch', action='store_true',
                          help='share a public Linux QA trial in the existing Multiverse live views')

@@ -14,6 +14,7 @@ import tempfile
 import time
 
 from fixtures import prepare_restore, read_json, sha256, unpack, write_json
+from java_information import hud_debug_value
 from mac_retention import mac_launcher_alive, mac_trial_disk_has_room, make_room_for_mac_trial
 from results import LAUNCH_PASS, classify, read_log, record_native_proof, violation_counts, wall_timeout_seconds
 
@@ -224,7 +225,7 @@ def environment(runtime, revision, root, segment, seed, port, restore, tick_rate
         'MUSHROOM_EXPEDITION_CHAT_DEBUG': '1',
         'MUSHROOM_EXPEDITION_SEGMENT': segment.get('id', segment['stage']),
         'MUSHROOM_EXPEDITION_LANE': 'Mac',
-        'MUSHROOM_EXPEDITION_HUD_DEBUG': '0',
+        'MUSHROOM_EXPEDITION_HUD_DEBUG': hud_debug_value(revision, segment),
         'MUSHROOM_EXPEDITION_LIVE_VIEW': '1',
     }
     env.update(segment.get('environment', {}))
@@ -285,14 +286,14 @@ def close_trial(process, root, reason):
 
 
 @contextmanager
-def legacy_debug_view(runtime, source, root, timeout, *, enabled):
+def legacy_debug_view(runtime, source, root, timeout, env):
     """Project logs outside snapshots that predate the native launcher hook."""
     viewer = None
-    if enabled and not (source / DEBUG_VIEW).is_file():
+    if not (source / DEBUG_VIEW).is_file():
         with suppress(OSError), (root / 'debug-view-launcher.log').open('w', encoding='utf-8') as log:
             viewer = subprocess.Popen(
                 [str(runtime / 'bin/node'), str(REPO / DEBUG_VIEW), '--benchmark-root', str(root), str(timeout)],
-                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             )
     try:
         yield
@@ -341,7 +342,8 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         live_view = env['MUSHROOM_EXPEDITION_LIVE_VIEW'] != '0'
         if not live_view:
             (source / '.mushroom-private-benchmark').touch()
-            (root / '.mushroom-private-benchmark').touch()
+            if env.get('MUSHROOM_EXPEDITION_PRIVATE_RUN') == '1' or env.get('MUSHROOM_EXPEDITION_OWNER_THOUGHT_VIEW') != '1':
+                (root / '.mushroom-private-benchmark').touch()
         else:
             write_json(source / 'benchmark-view.json',
                        {'stage': segment['stage'], 'segment': segment.get('id'), 'report_root': str(root)})
@@ -349,7 +351,7 @@ def launch_trial(runtime, jar, revision, source, root, segment, case, slot, hand
         # leaves space for the first Gradle build and client startup.
         wall_timeout = wall_timeout_seconds(segment['max_ticks'], tick_rate, startup_seconds=600)
         with (root / 'launcher.log').open('w', encoding='utf-8') as log, legacy_debug_view(
-                runtime, source, root, wall_timeout, enabled=live_view):
+                runtime, source, root, wall_timeout, env):
             process = subprocess.Popen(
                 ['/bin/sh', 'scripts/run-mushroom-java-survival.sh', str(jar)], cwd=source,
                 env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,

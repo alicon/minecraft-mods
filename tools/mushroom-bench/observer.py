@@ -115,7 +115,7 @@ def state_card(report, until):
             observed = json.loads(encoded) if len(encoded) <= 2048 else None
             if isinstance(observed, dict):
                 fields = ('lane', 'stage', 'driver', 'label', 'objective', 'progress', 'decision',
-                          'acted', 'discarded', 'player', 'mushroom', 'narration')
+                          'acted', 'discarded', 'player', 'mushroom', 'advice', 'thinking', 'seedLabel')
                 lines.append('Thought HUD ' + json.dumps({key: observed[key] for key in fields if key in observed}))
     except (OSError, ValueError):
         pass

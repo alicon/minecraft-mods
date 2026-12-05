@@ -24,7 +24,8 @@ from creative_rotation import CreativeRotation, NATIVE_PROOF
 from fixtures import K, cases, now, read_json, sha256, write_json
 from history import mac_report
 from information_value import fingerprint, heartbeat_ready, history, reserve, samples
-from java_information import chat_debug_value, choose_trial, java_inputs, needs_rig_review, record_java_result, world_identity
+from java_information import (chat_debug_value, choose_trial, hud_debug_value, java_inputs, needs_rig_review,
+                              record_java_result, world_identity)
 from thermostat import heat_requests_variety
 from kb import KNOWLEDGE_DATABASE, SCENARIO_CATALOG, record_creative
 from linux_worker import launch_linux_trial, recover_linux_trial
@@ -170,7 +171,10 @@ class Backlog:
     def native_trial(self, host, slot, lease, trial, run_id):
         archive, digest = self.archives[trial.revision]
         root = self.trial_path(trial, run_id)
-        segment = self.definition(trial)
+        definition = self.definition(trial)
+        segment = {**definition, 'environment': {
+            **definition.get('environment', {}), 'MUSHROOM_EXPEDITION_HUD_DEBUG': hud_debug_value(trial.revision, definition),
+        }}
         if host == 'windows':
             return launch_windows_trial(archive, digest, self.jar, self.bridge_digest, trial.revision, root,
                                         segment, trial.case, slot, trial.rate, self.native_stop)
@@ -207,7 +211,7 @@ class Backlog:
         chat_debug = chat_debug_value(self.definition(trial)) != '0'
         write_json(self.receipt_path(trial, run_id), {
             'revision': trial.revision, 'run_id': run_id, 'tick_rate': trial.rate,
-            'chat_debug': chat_debug, 'hud_debug': False,
+            'chat_debug': chat_debug, 'hud_debug': hud_debug_value(trial.revision, self.definition(trial)) == '1',
             'started_at': began, 'finished_at': now(), 'launcher_policy': 'rules',
             'snapshot_sha256': self.archives[trial.revision][1], 'bridge_sha256': self.bridge_digest,
             'hosts': [host], 'suite_sha256': self.suite_digest, 'standing_backlog': trial.label,
