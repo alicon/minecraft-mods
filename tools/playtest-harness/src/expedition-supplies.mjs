@@ -48,7 +48,7 @@ import { COMPANION_WEARABLES, MAT, craftLootedIron, equipCarriedCompanionGear, m
 import { shelterExitBeside } from './expedition-shelter.mjs';
 import { expeditionPolicy } from './expedition-policy.mjs';
 import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
-import { createSurvivalSupervisor } from './expedition-supervisor-handoff.mjs';
+import { createSurvivalSupervisor, recoverSurvivalAssertion } from './expedition-supervisor-handoff.mjs';
 import { SideQuestTiming } from './side-quest-timing.mjs';
 import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
 import { portalSiteBlock } from './expedition-portal-site.mjs';
@@ -897,15 +897,18 @@ async function runExpedition(start, stage) {
   const takeover = stage === 'expedition' && launchOwner && createSurvivalSupervisor(dirname(statusFile), async () =>
     await readFile(ownerFile, 'utf8') === launchOwner && await readFile(statusFile, 'utf8') === 'ready');
   for (;;) {
+    let gameplayReady = false;
     try {
-      return await playExpedition(start, stage, continued, takeover);
+      return await playExpedition(start, stage, continued, takeover, () => { gameplayReady = true; });
     } catch (error) {
       const checkpoint = expeditionCheckpoint;
       if (!(error instanceof ExpeditionCompanionDeath)) {
-        if (takeover && error instanceof ExpeditionStall && checkpoint) {
-          const recovered = await takeover(playerAction, await playerAction('observe'), {
-            objective: checkpoint.phase, reason: error.message, camp: checkpoint.camp,
-          });
+        if (takeover && gameplayReady && checkpoint) {
+          const recovered = error instanceof ExpeditionStall
+            ? await takeover(playerAction, await playerAction('observe'), {
+              objective: checkpoint.phase, reason: error.message, camp: checkpoint.camp,
+            })
+            : await recoverSurvivalAssertion(takeover, playerAction, error, checkpoint);
           if (recovered) {
             await narrate('Result', 'Supervisor verified an exit. Rules is resuming the current Survival job.');
             start = recovered;
@@ -980,7 +983,7 @@ async function planFieldRecovery(error, checkpoint, stage) {
   return { start, continued: next };
 }
 
-async function playExpedition(start, stage, continued, takeover) {
+async function playExpedition(start, stage, continued, takeover, beginGameplay) {
   const full = stage === 'expedition';
   const findStronghold = stage === 'stronghold' || full;
   const huntBlazes = stage === 'nether-powder' || findStronghold;
@@ -1326,6 +1329,7 @@ async function playExpedition(start, stage, continued, takeover) {
     && campTrail(productiveQuarry.trail)
     && String(productiveQuarry.trail.at(-1)) === String(productiveQuarry.stairs[0])), 'Invalid productive quarry route');
   await action('set_reflexes', { chargeRanged: false });
+  beginGameplay();
   if (checkpoint.phase === 'starter') {
     if (checkpoint.fieldRecovery) {
       companion = undefined;

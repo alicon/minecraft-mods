@@ -12,7 +12,7 @@ import { createFleetCampaign } from './expedition-fleet-campaign.mjs';
 import { quarryLandingIsClear } from './expedition-navigation.mjs';
 import { canRecoverDaylightFood, expeditionPlayerFoodCount, openNearbyExpeditionTable, retreatFromNearbyMob } from './expedition-home.mjs';
 
-import { createSurvivalSupervisor, executeSurvivalEgress } from './expedition-supervisor-handoff.mjs';
+import { createSurvivalSupervisor, executeSurvivalEgress, recoverSurvivalAssertion } from './expedition-supervisor-handoff.mjs';
 
 const report = process.env.MUSHROOM_ASSISTED_REPORT;
 const narrate = (kind, message) => appendFile(join(report, 'playtest.log'),
@@ -53,6 +53,33 @@ if (process.env.MUSHROOM_PILOT_CASE === 'avatar') {
 }
 
 assert.equal(process.env.MUSHROOM_EXPEDITION_SURVIVAL_PILOT, '1', 'Use the disposable pilot fixture');
+
+if (process.env.MUSHROOM_PILOT_CASE === 'assertion') {
+  const ownerPath = join(report, 'controller-owner');
+  const owner = await readFile(ownerPath, 'utf8');
+  const supervisor = createSurvivalSupervisor(report, async () => await readFile(ownerPath, 'utf8') === owner);
+  await input('stop');
+  const excavation = await stage('assertion-exit');
+  const goal = [excavation[0], excavation[1], excavation[2] + 2];
+  let recovered;
+  try {
+    const walk = await input('go_to', { pos: goal, stopDistance: 0.3, maxTicks: 30 });
+    assert.ok(walk?.arrived, 'Rules could not reach the workbench beyond the blocked exit');
+  } catch (error) {
+    if (!(error instanceof assert.AssertionError)) throw error;
+    recovered = await recoverSurvivalAssertion(supervisor, input, error, { phase: 'reach the workbench' });
+  }
+  assert.ok(recovered, 'The assertion recovery must verify safe footing outside the cut');
+  assert.ok(await openNearbyExpeditionTable(input), 'Rules must reach the workbench after handback');
+  const crafted = await input('craft', { item: 'minecraft:wooden_pickaxe', count: 1 });
+  assert.ok(crafted?.success, 'Rules must craft a new pickaxe after handback');
+  await input('stop', { closeScreen: true });
+  const finish = await input('observe');
+  await writeFile(join(report, 'survival-takeover-native.json'), JSON.stringify({
+    excavation, crafted, recoveredTick: recovered.gameTime, position: finish.position, tick: finish.gameTime,
+  }) + '\n');
+  process.exit(0);
+}
 
 if (process.env.MUSHROOM_PILOT_CASE === 'house') {
   const restored = JSON.parse(await readFile(join(report, 'restored-checkpoint.json'), 'utf8'));

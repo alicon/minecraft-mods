@@ -54,7 +54,7 @@ final class ExpeditionSurvivalPilotFixture {
 		BlockPos at = origin.south(switch (stage) {
 			case "food", "threat" -> 0;
 			case "hut" -> 12;
-			case "blocked-exit" -> 24;
+			case "blocked-exit", "assertion-exit" -> 24;
 			case "oak-house" -> 40;
 			case "spruce-house" -> 62;
 			default -> throw new AssertionError("Unknown Survival pilot fixture stage");
@@ -107,6 +107,7 @@ final class ExpeditionSurvivalPilotFixture {
 				level.setBlockAndUpdate(at.south(3).east(), Blocks.CRAFTING_TABLE.defaultBlockState());
 				owner.getInventory().add(new ItemStack(Items.WOODEN_PICKAXE));
 				owner.getInventory().add(new ItemStack(Items.STICK, 2));
+				if (stage.equals("assertion-exit")) owner.getInventory().add(new ItemStack(Items.OAK_PLANKS, 3));
 			}
 			owner.teleportTo(at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
 		});

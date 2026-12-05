@@ -134,7 +134,8 @@ def retry_delay(profile, failure):
     return CAMPAIGN_TIMEOUT_RETRY if profile == 'campaign-vision' and failure == 'timeout' else COOLDOWN
 
 
-def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=None):
+def advise(home, kind, prompt, headings=(), *, timeout=125, total_timeout=None, images=(), on_event=None):
+    deadline = None if total_timeout is None else time.monotonic() + total_timeout
     home.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=home) as temporary:
         state_path = home / 'providers.json'
@@ -154,19 +155,22 @@ def advise(home, kind, prompt, headings=(), *, timeout=125, images=(), on_event=
                     retry_at = min(retry_at, previous['checked_at'] + retry_delay(kind, previous.get('status')))
                 if time.time() < retry_at:
                     continue
+                attempt_timeout = timeout if deadline is None else min(timeout, deadline - time.monotonic())
+                if attempt_timeout <= 0:
+                    break
                 argv, output, takes_argument = available[name]
                 runtime = {}
                 if images and name in {'codex-guidance', 'codex-terra', 'codex-luna'} and argv[-1] == '-':
                     argv = [*argv[:-1], *(part for path in images for part in ('--image', str(path))), '-']
                 if on_event and name in {'codex-guidance', 'codex-terra', 'codex-luna'} and argv[1:2] == ['exec']:
                     argv = [*argv[:2], '--json', *argv[2:]]
-                    answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout,
+                    answer, error = run_provider(argv, output, takes_argument, prompt, temporary, attempt_timeout,
                                                  on_event=on_event)
                 elif name == 'codex' and output is not None:
-                    answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout,
+                    answer, error = run_provider(argv, output, takes_argument, prompt, temporary, attempt_timeout,
                                                  on_runtime=runtime.update)
                 else:
-                    answer, error = run_provider(argv, output, takes_argument, prompt, temporary, timeout)
+                    answer, error = run_provider(argv, output, takes_argument, prompt, temporary, attempt_timeout)
                 if not error and (not answer or not all(heading in answer.splitlines() for heading in headings)):
                     error = 'invalid_response'
                 now = int(time.time())
@@ -190,6 +194,7 @@ def main():
     parser.add_argument('--heading', action='append', default=[])
     parser.add_argument('--image', type=Path, action='append', default=[])
     parser.add_argument('--timeout', type=int, default=125)
+    parser.add_argument('--total-timeout', type=float)
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args()
     usage = {}
@@ -202,7 +207,8 @@ def main():
 
     try:
         provider, answer = advise(args.qa_home / 'meta-supervisor', args.kind, sys.stdin.read(), args.heading,
-                                  timeout=args.timeout, images=args.image, on_event=record_usage if args.json else None)
+                                  timeout=args.timeout, total_timeout=args.total_timeout,
+                                  images=args.image, on_event=record_usage if args.json else None)
     except RuntimeError as error:
         parser.exit(1, str(error) + '\n')
     if args.json:
