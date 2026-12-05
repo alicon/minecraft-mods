@@ -18,10 +18,13 @@ export function easeSteps(from, to, maxStep = 35) {
   });
 }
 
-export function withSmoothLook(action, { maxStep = 35, stepMs = 16, immediate = () => false } = {}) {
+export function withSmoothLook(action, {
+  maxStep = 35, stepMs = 16, immediate = () => false, direct = action,
+} = {}) {
   return async (name, args = {}) => {
     const angles = [args.yaw, args.pitch].filter(value => value !== undefined);
-    if (name !== 'look' || args.at !== undefined || immediate()
+    if (immediate(name)) return direct(name, args);
+    if (name !== 'look' || args.at !== undefined || args.entityId !== undefined
         || !angles.length || !angles.every(Number.isFinite)) return action(name, args);
     const pose = await action('observe');
     if (!Number.isFinite(pose?.yaw) || !Number.isFinite(pose?.pitch)) return action(name, args);
@@ -29,7 +32,7 @@ export function withSmoothLook(action, { maxStep = 35, stepMs = 16, immediate = 
     let result;
     for (const [index, step] of steps.entries()) {
       if (index > 0 && stepMs > 0) await sleep(stepMs);
-      result = await action('look', { ...args, ...step });
+      result = await direct('look', { ...args, ...step });
       if (result == null) return result;
     }
     return result;

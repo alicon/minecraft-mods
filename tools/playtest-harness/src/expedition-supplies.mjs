@@ -295,7 +295,7 @@ async function checkCompanion(player) {
   if (!player?.inWorld || !Number.isFinite(player.gameTime)) return false;
   if (player.gameTime - checkedCompanionAt < 6) return companionEmergency;
   checkedCompanionAt = player.gameTime;
-  companionEmergency = await defendCompanion(sendPlayerAction, player, companion);
+  companionEmergency = await defendCompanion(emergencyPlayerAction, player, companion);
   if (companionEmergency) {
     await narrate('Decision', 'Interrupted the current task to protect Mushroom from a nearby threat.', 10_000);
     console.log(JSON.stringify({ at: new Date().toISOString(), action: 'companion_emergency', dog: companion }));
@@ -303,9 +303,18 @@ async function checkCompanion(player) {
   return companionEmergency;
 }
 
-const playerAction = process.env.MUSHROOM_EXPEDITION_SMOOTH_LOOK === '1'
-  ? withSmoothLook(sendPlayerAction, { immediate: () => companionEmergency })
-  : sendPlayerAction;
+const smoothCamera = process.env.MUSHROOM_EXPEDITION_SMOOTH_LOOK === '1';
+const aimActions = new Set(['look', 'attack_entity', 'break_block', 'interact_block']);
+
+function emergencyPlayerAction(name, args = {}) {
+  return sendPlayerAction(name, smoothCamera && aimActions.has(name) ? { ...args, fastAim: true } : args);
+}
+
+const playerAction = smoothCamera ? withSmoothLook(sendPlayerAction, {
+  direct: emergencyPlayerAction,
+  immediate: name => aimActions.has(name) && (companionEmergency || lastPlayer?.onFire
+    || lastPlayer?.threats?.some(threat => threat.distance <= 4 && threat.type !== 'minecraft:enderman')),
+}) : sendPlayerAction;
 
 async function sendPlayerAction(name, args = {}) {
   // Native walking adjusts yaw and preserves pitch from the previous input.

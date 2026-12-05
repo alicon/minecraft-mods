@@ -710,6 +710,7 @@ git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patc
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-dragon-combat.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-companion-sleep.patch"
 git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-combat-response.patch"
+git -C "$BRIDGE_CHECKOUT" apply --unidiff-zero "$PWD/tools/playtest-harness/patches/mc-agent-mcp-interaction-aim.patch"
 ```
 
 The combat-response patch advances camera turns on the client tick. An assisted
@@ -720,6 +721,13 @@ fire, or exposure expiry hands movement to the client before the next driver
 command. A read-only call reports the trigger and whether the player reached
 cover. A `stop` cancels the guard. Run the assisted client with
 `MUSHROOM_EXPEDITION_SPECTATE=1` to service live screenshot requests every tick.
+
+The Java launcher enables the camera candidate in this source revision.
+Absolute controller looks use intermediate angles up to 35° apart. The last
+bridge patch eases targeted looks and turns before mining, attacking, or
+interacting with a block. The controller requests `fastAim` when defending
+Mushroom, on fire, or facing an immediate threat. Set
+`MUSHROOM_EXPEDITION_SMOOTH_LOOK=0` for a paired control with the same bridge JAR.
 
 The Java Survival launchers show Rules decisions, adviser summaries,
 and watchdog outcomes in Minecraft chat by default for disposable campaigns.

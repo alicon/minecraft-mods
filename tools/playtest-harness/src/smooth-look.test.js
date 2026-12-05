@@ -24,3 +24,39 @@ test('urgent and position-targeted looks go directly to the bridge', async () =>
   await withSmoothLook(raw, { immediate: () => true })('look', angle);
   assert.deepEqual(events, [['look', target], ['look', angle]]);
 });
+
+test('absolute aiming observes once and emits bounded direct steps without a second bridge turn', async () => {
+  const { withSmoothLook } = await import('./smooth-look.mjs');
+  const steps = [];
+  const actions = [];
+  const action = async name => {
+    actions.push(name);
+    return { yaw: 0, pitch: 12 };
+  };
+  const direct = async (name, args) => {
+    steps.push([name, args]);
+    return args;
+  };
+  const smooth = withSmoothLook(action, { direct, stepMs: 0, immediate: name => name === 'attack_entity' });
+  assert.deepEqual(await smooth('look', { yaw: 90 }), { yaw: 90 });
+  assert.deepEqual(actions, ['observe']);
+  assert.equal(steps.length, 4);
+  assert.ok(steps.every(([name]) => name === 'look'));
+  const positions = steps.map(([, args]) => args.yaw);
+  assert.ok(positions.every((yaw, index) => yaw - (positions[index - 1] ?? 0) <= 35));
+  await smooth('attack_entity', { entityId: 12 });
+  assert.deepEqual(steps.at(-1), ['attack_entity', { entityId: 12 }]);
+  await smooth('look', { entityId: 12 });
+  assert.deepEqual(actions, ['observe', 'look']);
+});
+
+test('interrupted steps stop immediately and preserve the bridge failure', async () => {
+  const { withSmoothLook } = await import('./smooth-look.mjs');
+  let attempts = 0;
+  const smooth = withSmoothLook(async () => ({ yaw: 0, pitch: 0 }), { direct: async () => {
+    attempts++;
+    return null;
+  }, stepMs: 0 });
+  assert.equal(await smooth('look', { yaw: 180 }), null);
+  assert.equal(attempts, 1);
+});
