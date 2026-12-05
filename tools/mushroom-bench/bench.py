@@ -360,7 +360,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
     if ladder and (resource or held_out or replay_case or args.baseline or observer_thread or baritone_jar
                    or resume_standing or args.host != ladder.host or args.tick_rate != 20
                    or requested_hud is not True or not chat_debug or getattr(args, 'sample_hud_fps', False)
-                   or getattr(args, 'watch', False) or args.reattach or getattr(args, 'reattach_mac', ())):
+                   or args.reattach or getattr(args, 'reattach_mac', ())):
         raise ValueError('Ladders require their frozen host roster, HUD and chat, and 20 TPS')
     private_resume = held_out and getattr(args, 'gate_priority', False) and all(
         path.resolve().is_relative_to((held_out.evidence / 'results').resolve()) for path in args.resume)
@@ -374,12 +374,12 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
         raise ValueError('Resource rosters use isolated Mac S0/S1 runs at 20 TPS')
     private_resource = bool(resource and resource['cohort'] == 'held-out')
     private = bool(held_out or private_resource)
-    linux_watch = getattr(args, 'watch', False)
-    if linux_watch and (args.host != 'linux' or private or args.baseline or replay_case
-                        or getattr(args, 'gate_private_view', False)):
-        raise ValueError('--watch requires a public Linux trial outside the production baseline')
-    live_view = ((args.host != 'linux' or linux_watch) and not private
-                 and not ladder and not getattr(args, 'gate_private_view', False))
+    watch = getattr(args, 'watch', False)
+    if watch and (args.host not in ('mac', 'linux') or private or args.baseline or replay_case
+                  or getattr(args, 'gate_priority', False) or getattr(args, 'gate_private_view', False)):
+        raise ValueError('--watch requires a public Mac or Linux practice trial')
+    live_view = ((args.host != 'linux' or watch) and not private
+                 and (not ladder or watch) and not getattr(args, 'gate_private_view', False))
     if not live_view and observer_thread:
         raise ValueError('Observer handoff requires a visible disposable trial')
     if not re.fullmatch(r'[0-9a-fA-F]{7,40}', args.revision):
@@ -676,7 +676,7 @@ def run(args, qa_home, definitions, *, replay_case=None, held_out=None, ladder=N
                     native_digest = adapted_digest if adapted else digest
                     result = launch_linux_trial(pool, native_digest, output['bridge_sha256'], native_source, case_root,
                                                 selected[name], case, slot, args.tick_rate, stop,
-                                                settings=linux_settings, watch=linux_watch)
+                                                settings=linux_settings, watch=watch)
                 else:
                     if adapted and not assisted_source.exists():
                         assisted_source.mkdir()
@@ -1407,7 +1407,7 @@ def parse_args():
                          help='Record native in-world FPS samples for a paired HUD measurement')
     execute.add_argument('--chat-debug', action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
     execute.add_argument('--watch', action='store_true',
-                         help='share a public Linux QA trial in the existing Multiverse live views')
+                         help='share a public Mac or Linux practice trial with the watcher and Multiverse')
     execute.add_argument('--host', choices=('mac', 'windows', 'linux', 'mixed'), default='mac')
     execute.add_argument('--observer-thread', type=UUID,
                          help='observe eligible disposable Mac trials and route calibrated findings')
