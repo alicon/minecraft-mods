@@ -116,6 +116,19 @@ def reclassify_trial(path, trial, case, revision, definition, *, verify_source=F
     return record_creative_kit(reclassified, report, definition.get('stage'), definition.get('environment', {}))
 
 
+def without_watcher(attempt, trial):
+    """Require an explicit disabled setting or native proof for older Mac and Linux receipts."""
+    for row in (attempt, trial):
+        if row.get('watcher_enabled') is True:
+            return False
+    report = Path(trial['report']) if trial.get('report') else None
+    if report and any((report / artifact).exists() for artifact in ('bridge.json', 'watcher.jsonl',
+                                                                     'watcher-narration.jsonl')):
+        return False
+    return (attempt.get('watcher_enabled') is False or trial.get('watcher_enabled') is False
+            or trial.get('host') == 'windows' or bool(report and (report / 'watcher-disabled').is_file()))
+
+
 def import_trials(paths, expected, roster, definitions, *, linux_settings=None, baseline=False):
     """Resume only settled cases with the same source, bridge, rate and fixture."""
     collected = {}
@@ -139,6 +152,8 @@ def import_trials(paths, expected, roster, definitions, *, linux_settings=None, 
                     raise ValueError(f'Prior attempt contains an observer-enabled trial: {path}')
                 match = by_fixture.get(trial['fixture'])
                 if match is None:
+                    continue
+                if expected.get('watcher_enabled') is False and not without_watcher(previous, trial):
                     continue
                 revision = case_revision(expected, name)
                 if scorable_only and trial['outcome'] == 'fail-harness' and not (Path(trial['report']) / 'source-build.txt').is_file():
@@ -912,7 +927,8 @@ def cached_gate_results(qa_home, revision, args, definitions, selected, *, held_
             if name in sections or not section or section.get('invalid'):
                 continue
             runs = section.get('runs', [])
-            if any(trial.get('host') != args.host or trial.get('observer_handoff', False) for trial in runs):
+            if any(trial.get('host') != args.host or trial.get('observer_handoff', False)
+                   or not without_watcher(result, trial) for trial in runs):
                 continue
             if linux_settings and any(not linux_evidence_matches(row, linux_settings) for row in runs):
                 continue
@@ -1103,7 +1119,7 @@ def evaluate_gate(args, qa_home, definitions, candidate, base, path, *, ladder=N
     metadata = {'version': 1, 'candidate': candidate, 'base': base, 'host': args.host,
                 'tick_rate': args.tick_rate, 'at': now(), 'scope': selected,
                 'changed_paths': changed, 'change_kind': args.change_kind,
-                'baritone_overlay': BARITONE_OVERLAY}
+                'baritone_overlay': BARITONE_OVERLAY, 'watcher_enabled': False}
     if end_entry_check:
         metadata['end_entry_regression'] = end_entry_check
     if full_suite:
