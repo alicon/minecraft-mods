@@ -64,3 +64,11 @@ test('a threat cancels Baritone before Rules can move again', async () => {
   assert.equal(await recover(move, blocked), blocked);
   assert.deepEqual(calls, ['/path_to', '/path_cancel']);
 });
+
+test('the dojo route plans for steep or long safe walks and preserves short Rules walks', async () => {
+  const { dojoTerrainPlan } = await import('./baritone-walk.mjs');
+  assert.equal(dojoTerrainPlan(ready, { pos: [4, 60, 4], maxTicks: 90 }), null);
+  assert.equal(dojoTerrainPlan(ready, { pos: [12, 65, 4], maxTicks: 90 }), 111);
+  assert.ok(dojoTerrainPlan(ready, { pos: [28, 60, 4], maxTicks: 90 }) > 90);
+  assert.equal(dojoTerrainPlan({ ...ready, inWater: true }, { pos: [25, 70, 4], maxTicks: 90 }), null);
+});
