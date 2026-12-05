@@ -14,7 +14,7 @@ from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
-from bench import import_trials, mac_reattach_requests, run as run_benchmark
+from bench import import_trials, mac_reattach_requests, result_path, run as run_benchmark
 from fixtures import freeze_segment, now, prepare_restore, read_json, sha256, tar_digest, write_json
 from heldout import HeldOut
 from mac_retention import discard_mac_fixture_copy, mac_trial_disk_has_room, make_room_for_mac_trial
@@ -350,6 +350,16 @@ class ClassifierTests(unittest.TestCase):
 
 
 class StatisticsTests(unittest.TestCase):
+    def test_linux_report_selectors_keep_platform_in_result_path(self):
+        revision = '0123456789abcdef0123456789abcdef01234567'
+        results = Path('/bench/results')
+        with patch('bench.git', return_value=revision) as resolve:
+            for prefix in ('', 'baseline-', 'linux-', 'baseline-linux-'):
+                with self.subTest(prefix=prefix):
+                    self.assertEqual(result_path(results, prefix + revision[:8]),
+                                     results / f'{prefix}{revision}.json')
+            resolve.assert_called_with('rev-parse', '--verify', revision[:8] + '^{commit}')
+
     def test_known_wilson_and_fisher_values(self):
         low, high = wilson95(3, 9)
         self.assertAlmostEqual(low, 0.1205838183869109)
