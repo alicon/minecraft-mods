@@ -105,6 +105,43 @@ export function newState({ drill, production, schedules = DEFAULT_SCHEDULES, see
   };
 }
 
+/** Forget scores earned with parameters the current drill cannot execute. */
+export function discardRetiredScores(state, production, space) {
+  const current = params => params && typeof params === 'object'
+    && Object.keys(production).every(key => Object.hasOwn(params, key))
+    && Object.entries(params).every(([key, value]) => {
+      const knob = Object.hasOwn(space, key) ? space[key] : null;
+      if (!knob) return Object.hasOwn(production, key) && Object.is(value, production[key]);
+      if (knob.type === 'enum') return knob.values.includes(value);
+      if (knob.type === 'bool') return typeof value === 'boolean';
+      return Number.isFinite(value) && value >= knob.min && value <= knob.max
+        && (knob.type !== 'int' || Number.isInteger(value));
+    });
+  const keep = records => Object.fromEntries(Object.entries(records ?? {}).filter(([, record]) => current(record?.params)));
+  const stats = keep(state.stats);
+  const elites = keep(state.elites);
+  let removed = Object.keys(state.stats ?? {}).length - Object.keys(stats).length
+    + Object.keys(state.elites ?? {}).length - Object.keys(elites).length;
+  state.stats = stats;
+  state.production = { ...state.production, params: production };
+  if (state.optimizer === 'portfolio' || state.elites) state.elites = elites;
+  if (state.provisional && !current(state.provisional.params)) {
+    delete state.provisional;
+    removed++;
+  }
+  if (!current(state.best?.params)) {
+    state.best = elites[state.level] ?? { params: production, score: null, samples: 0, level: state.level, chain: 'production' };
+    removed++;
+  }
+  for (const chain of state.chains) {
+    if (current(chain.incumbent)) continue;
+    Object.assign(chain, { incumbent: production, incumbentScore: null, temperature: chain.start,
+      rounds: 0, accepted: 0, improvements: 0, stale: 0, gain: 0, pairs: 0, reward: 0, clearWins: 0, voidRounds: 0 });
+    removed++;
+  }
+  return removed;
+}
+
 /** UCB over chains: favor recent gain per round, keep exploring rarely-used chains. */
 export function pickChain(state) {
   const total = state.chains.reduce((sum, chain) => sum + chain.rounds, 0) + 1;

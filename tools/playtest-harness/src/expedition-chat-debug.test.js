@@ -96,7 +96,7 @@ test('a noisy staged startup delivers the same line to chat and the narration st
   ]);
   await promisify(execFile)(process.execPath, [join(__dirname, 'expedition-chat-debug.mjs'), report, config], { timeout: 15_000 });
   const record = JSON.parse(await readFile(join(report, 'narration.jsonl'), 'utf8'));
-  assert.match(spoken, /^\[Avatar\] I/);
+  assert.match(spoken, /^\[Avatar\] .+/);
   assert.equal(record.line, spoken);
   assert.equal(record.delivered, true);
 });

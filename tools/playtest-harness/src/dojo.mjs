@@ -14,7 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createIdleMeter, sleepingExempt } from './idle-meter.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
 import { discardFrames, keepTryClips, recordTry } from './dojo-clip.mjs';
-import { DEFAULT_SCHEDULES, BELTS, MIN_SAMPLES, applyHotStart, belt, finishRound, newState, pairedSummary, planRound, reheatFromTransfer } from './dojo-anneal.mjs';
+import { DEFAULT_SCHEDULES, BELTS, MIN_SAMPLES, applyHotStart, belt, discardRetiredScores, finishRound, newState, pairedSummary, planRound, reheatFromTransfer } from './dojo-anneal.mjs';
 import { PRODUCTION_SURVIVE, SURVIVE_SPACE, surviveTry } from './dojo-survive.mjs';
 import { PRODUCTION_WALK, WALK_SPACE, walkTry } from './dojo-walk.mjs';
 import { AGILITY } from './expedition-agility.mjs';
@@ -251,6 +251,7 @@ async function anneal() {
   const sameChains = previous?.chains?.map(chain => chain.name).join() === schedules.map(chain => chain.name).join();
   const state = previous?.optimizer === 'portfolio' && previous.batch === batch && sameChains
     ? previous : newState({ drill, production, batch, seed: arenaSeed, optimizer: 'portfolio', schedules });
+  if (previous && discardRetiredScores(state, production, practiceSpace)) await say('I cleared scores earned with retired settings.');
   applyHotStart(state);
   if (reheatFromTransfer(state, process.env.MUSHROOM_DOJO_TRANSFER_REJECT)) await say('Reheated after transfer rejection');
   state.history ??= [];
@@ -323,6 +324,7 @@ async function confirm() {
   const saved = await readIfPresent(statePath);
   assert.ok(saved || override, 'Confirmation needs a saved champion or an explicit challenger');
   const state = saved ? JSON.parse(saved) : { nextArena: 0, best: {} };
+  if (saved) discardRetiredScores(state, production, practiceSpace);
   const champion = override ? { ...production, ...JSON.parse(override) }
     : state.best?.samples >= MIN_SAMPLES ? state.best.params : null;
   assert.ok(champion, 'The anneal state has no best with enough samples to confirm');

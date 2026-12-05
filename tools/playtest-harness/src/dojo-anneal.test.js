@@ -222,3 +222,24 @@ test('every portfolio starts hot, tolerates early losses, and cools only after a
   }
   assert.ok(accepted >= 120 && accepted <= 165, `accepted ${accepted}/200 twenty-point losses`);
 });
+
+test('the next paired round cannot resurrect an elite from a retired setting', () => {
+  const { discardRetiredScores, finishRound, newState, planRound } = anneal;
+  const production = { route: 'direct' };
+  const space = { route: { type: 'enum', values: ['direct', 'pathfinder'], structural: true } };
+  const state = newState({ drill: 'walk', production, optimizer: 'portfolio' });
+  const retired = { route: 'dig-one-off' };
+  state.stats.old = { params: retired, level: 1, n: 12, sum: 1140, sumSq: 108300 };
+  state.stats.current = { params: production, level: 1, n: 12, sum: 720, sumSq: 43200 };
+  state.best = state.elites[1] = state.provisional = { params: retired, level: 1, score: 95, samples: 12 };
+  Object.assign(state.chains[0], { incumbent: retired, incumbentScore: 95, temperature: 0.2, pairs: 24, reward: 10 });
+
+  assert.equal(discardRetiredScores(state, production, space), 5);
+  assert.equal(state.chains[0].temperature, 1);
+  assert.equal(state.chains[0].pairs, 0);
+  assert.ok(state.stats.current);
+  finishRound(state, planRound(state, space), [20, 20], [25, 25]);
+  assert.equal(state.level, 1);
+  assert.deepEqual(state.best.params, production);
+  assert.equal(discardRetiredScores(state, production, space), 0);
+});

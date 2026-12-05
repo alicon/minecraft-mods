@@ -137,7 +137,7 @@ def native_rows(result, item, drill, level, count):
         raise ValueError(f'Incomplete or non-production Dojo tries for {drill}')
     for row in rows:
         row.update(source_revision=result['revision'], platform=item['host'], fps_cap=item.get('fps_cap', 120),
-                   tick_rate=20, bridge_sha256=result['bridge_sha256'], hud_debug=result['hud_debug'],
+                   tick_rate=20, bridge_sha256=result['bridge_sha256'], hud_debug=result['hud_debug'], chat_debug=result['chat_debug'],
                    origin='assisted', report=str(report), slot=item['slot'])
     return rows
 
@@ -401,7 +401,7 @@ def cohort(qa, directory):
                         print(f'Dojo dashboard will retry {name} after the cohort: {error}', file=sys.stderr)
 
                 result = run_sessions(qa, revision, lane, profiles, plan['count'], tune_pairs=plan.get('tune_pairs'),
-                                      resume_tuning=not preview, transfer_rejects=plan.get('transfer_rejects'),
+                                      resume_tuning=plan.get('resume_tuning', not preview), transfer_rejects=plan.get('transfer_rejects'),
                                       on_native_receipt=publish_member if plan.get('parallel') else None,
                                       sample_fps=plan.get('sample_fps', False), watch_frames=plan.get('watch_frames', False))
                 evidence = import_sessions(qa, directory, plan, profiles, result)
