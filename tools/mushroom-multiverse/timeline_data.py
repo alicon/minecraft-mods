@@ -7,7 +7,7 @@ import time
 from audit import QA_HOME, SAMPLE_TTL, STALL_TIMEOUT, bug_counts, decode, identity, saved_campaigns, stall_recovery, stall_since
 from quests import MILESTONES
 
-PLATFORMS = ("Mac · Java", "Windows · Java", "Mac · Bedrock", "Switch · Bedrock", "Bedrock server")
+PLATFORMS = ("Mac · Java", "Linux · Java", "Windows · Java", "Mac · Bedrock", "Switch · Bedrock", "Bedrock server")
 OBSERVED = {"active", "stationary", "no_progress", "attention", "blocked", "held", "starting",
             "assisted", "in_game", "rig_in_use"}
 
@@ -40,6 +40,19 @@ def supervisor_lanes(current):
             lanes = {label: {key: lane[key] for key in ('state', 'reason', 'target', 'active', 'starting', 'held')
                              if key in lane}
                      for label, lane in snapshot.get('lanes', {}).items() if isinstance(lane, dict)}
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        pool = json.loads((QA_HOME / 'dads-beast/pool-state.json').read_text())
+        if 0 <= current - epoch(pool.get('at_utc')) <= SAMPLE_TTL:
+            linux = pool.get('linux') or {}
+            if linux.get('status') == 'online':
+                lanes['Linux · Java'] = {'state': 'running', 'reason': 'Linux Java benchmark lane',
+                                         'target': (pool.get('bench_slots') or {}).get('linux'),
+                                         'active': linux.get('bench_active_count'),
+                                         'starting': linux.get('starting_count')}
+            if (pool.get('windows') or {}).get('reason') == 'booted on demand':
+                lanes['Windows · Java'] = {'state': 'offline', 'reason': 'Windows boots on demand'}
     except (OSError, ValueError, AttributeError):
         pass
     try:
