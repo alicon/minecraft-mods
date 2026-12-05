@@ -18,10 +18,13 @@ import net.minecraft.world.level.block.Blocks;
 
 enum ExpeditionBenchmarkStart {
 	NETHER_ENTRY("nether-entry", "nether-powder", "nether", Level.NETHER),
+	NETHER_RETURN("return-with-blaze-rod", "prepared-nether-portal", "nether", Level.NETHER),
 	POST_BLAZE("post-blaze", "stronghold", "gather-eyes", Level.OVERWORLD),
 	ADOPT("adopt-mushroom", "prepared-adoption", "starter", Level.OVERWORLD),
 	BED("craft-bed", "starter", new Recipe(Items.WHITE_BED, 1, true,
 			List.of(new ItemStack(Items.WHITE_WOOL, 3), new ItemStack(Items.OAK_PLANKS, 3)))),
+	WOOD("gather-wood", "prepared-starter-gather", "stone", Level.OVERWORLD),
+	COBBLESTONE("mine-cobblestone", "prepared-starter-gather", "stone", Level.OVERWORLD),
 	FIND_IRON("find-exposed-iron", "prepared-iron-vein", "iron", Level.OVERWORLD),
 	MINE_IRON("mine-three-iron", "prepared-iron-vein", "iron", Level.OVERWORLD),
 	RETURN_IRON("return-iron-to-camp", "prepared-iron-field", "iron", Level.OVERWORLD),
@@ -29,6 +32,8 @@ enum ExpeditionBenchmarkStart {
 	IRON_SMELT("iron-smelt", "prepared-smelt", "iron", Level.OVERWORLD),
 	PORTAL_LIGHT("light-nether-portal", "prepared-nether-portal", "portal-site", Level.OVERWORLD),
 	PORTAL_CROSS("cross-nether-portal", "prepared-nether-portal", "portal-site", Level.OVERWORLD),
+	PORTAL_SITE("find-dry-portal-site", "prepared-portal-bank", "iron", Level.OVERWORLD),
+	PORTAL_CAST("cast-portal-frame", "prepared-portal-bank", "portal-site", Level.OVERWORLD),
 	WOODEN_PICKAXE("craft-wooden-pickaxe", "stone", new Recipe(Items.WOODEN_PICKAXE, 1, true,
 			List.of(new ItemStack(Items.OAK_PLANKS, 3), new ItemStack(Items.STICK, 2)))),
 	STONE_PICKAXE("craft-stone-pickaxe", "stone", new Recipe(Items.STONE_PICKAXE, 1, true,
@@ -93,6 +98,14 @@ enum ExpeditionBenchmarkStart {
 	}
 
 	void verify(ServerPlayer owner, MushroomYorkieEntity dog) {
+		if (portalBankRung()) {
+			var inventory = owner.getInventory();
+			if (inventory.countItem(Items.WATER_BUCKET) != 1 || inventory.countItem(Items.WHITE_BED) != 1
+					|| inventory.countItem(Items.OBSIDIAN) != 0 || dog.isOrderedToSit()) {
+				throw new AssertionError("The prepared lava bank requires one water bucket, a bed, and no carried obsidian");
+			}
+			return;
+		}
 		if (beforeAdoption() && (dog != null || owner.getInventory().countItem(ModItems.FIELD_GUIDE) != 0)) {
 			throw new AssertionError("The prepared starter must precede adoption");
 		}
@@ -101,6 +114,16 @@ enum ExpeditionBenchmarkStart {
 			if (inventory.countItem(Items.WHITE_BED) != 1 || inventory.countItem(Items.MUTTON) != 5
 					|| !owner.level().getBlockState(owner.blockPosition().south(2)).is(Blocks.RED_BED)) {
 				throw new AssertionError("The prepared adoption needs a camp bed and food for Mushroom");
+			}
+			return;
+		}
+		if (starterGatherRung()) {
+			var inventory = owner.getInventory();
+			boolean stocked = this == WOOD ? inventory.countItem(Items.WOODEN_AXE) == 1
+					&& inventory.countItem(Items.OAK_LOG) == 0 : inventory.countItem(Items.WOODEN_PICKAXE) == 1
+					&& inventory.countItem(Items.COBBLESTONE) == 0;
+			if (!stocked || inventory.countItem(Items.WHITE_BED) != 1) {
+				throw new AssertionError("The gather rung needs its tool and a bed before collecting materials");
 			}
 			return;
 		}
@@ -165,6 +188,10 @@ enum ExpeditionBenchmarkStart {
 		}
 		var stats = owner.getStats();
 		var inventory = owner.getInventory();
+		if (this == NETHER_RETURN && (inventory.countItem(Items.BLAZE_ROD) != 1
+				|| inventory.countItem(Items.WHITE_BED) != 1)) {
+			throw new AssertionError("Expected a blaze rod and carried bed before returning to the Overworld");
+		}
 		if (this == NETHER_ENTRY && (inventory.countItem(Items.BLAZE_ROD) != 0
 				|| inventory.countItem(Items.BLAZE_POWDER) != 0
 				|| stats.getValue(Stats.ENTITY_KILLED.get(EntityType.BLAZE)) != 0
@@ -184,8 +211,16 @@ enum ExpeditionBenchmarkStart {
 		return this == PORTAL_LIGHT || this == PORTAL_CROSS;
 	}
 
+	boolean portalBankRung() {
+		return this == PORTAL_SITE || this == PORTAL_CAST;
+	}
+
 	boolean beforeAdoption() {
 		return this == BED || this == ADOPT;
+	}
+
+	boolean starterGatherRung() {
+		return this == WOOD || this == COBBLESTONE;
 	}
 
 	boolean ironVeinRung() {

@@ -62,7 +62,7 @@ import { smeltExpeditionIron } from './expedition-furnace.mjs';
 import { SideQuestTiming } from './side-quest-timing.mjs';
 import { withSmoothLook } from './smooth-look.mjs';
 import { castFixturePortal, openCastPortalForm } from './expedition-portal-cast.mjs';
-import { portalSiteBlock } from './expedition-portal-site.mjs';
+import { findPortalCastingSite, portalSiteBlock } from './expedition-portal-site.mjs';
 import { NETHER, OVERWORLD, lightNetherPortal, netherRoundTrip, prepareNetherPortal, stageNetherPortal, withCompanion } from './expedition-nether.mjs';
 
 const configFile = new URL(
@@ -519,9 +519,9 @@ try {
   }
   const start = await action('observe');
   const restoreRequested = !resume && process.env.MUSHROOM_EXPEDITION_RESTORE_MANIFEST;
-  const netherEntryRestore = restoreRequested && stage === 'nether-powder' && start?.dimension === NETHER
+  const netherEntryRestore = restoreRequested && ['nether-powder', 'prepared-nether-portal'].includes(stage) && start?.dimension === NETHER
     ? JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8')) : null;
-  const restoredNetherEntry = netherEntryRestore?.benchmark_start === 'nether-entry'
+  const restoredNetherEntry = ['nether-entry', 'return-with-blaze-rod'].includes(netherEntryRestore?.benchmark_start)
     && netherEntryRestore.campaign?.stage === stage && netherEntryRestore.campaign?.phase === 'nether'
     && netherEntryRestore.campaign?.owner === start.name;
   const startDimension = ['end-crystal', 'generated-end-crystals', 'end-return'].includes(stage) ? 'minecraft:the_end' : OVERWORLD;
@@ -550,6 +550,23 @@ try {
     await runCaveExpedition(playerAction, fixture, narrate,
       label => replaceFile(join(report, 'cave-expedition-screenshot'), `${label}-${randomUUID()}`),
       result => replaceFile(join(report, 'cave-expedition-return.json'), JSON.stringify(result)));
+  } else if (stage === 'prepared-starter-gather') {
+    const { benchmark_start: rung, campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
+    const bed = campaign.camp.bed;
+    if (rung === 'gather-wood') {
+      await narrate('Objective', 'Find a tree and gather three logs.');
+      for (let log = 0; log < 3; log++) {
+        assert.ok(await harvestReachableLog(action, bed), 'Could not collect a log near camp');
+      }
+    } else {
+      await narrate('Objective', 'Mine and collect three cobblestone.');
+      const mined = new Set();
+      const stone = new Set(['minecraft:stone']);
+      const drops = new Set(['minecraft:cobblestone']);
+      for (let block = 0; block < 3; block++) {
+        assert.ok(await mineVisible(action, bed, mined, stone, drops), 'Could not collect enough cobblestone');
+      }
+    }
   } else if (stage === 'prepared-adoption') {
     const { campaign } = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
     await narrate('Objective', 'Adopt Mushroom from camp and give him a meal.');
@@ -596,19 +613,45 @@ try {
       }
       assert.equal(await oreCount(), 3, 'Could not collect three raw iron from the exposed vein');
     }
+  } else if (stage === 'prepared-portal-bank') {
+    const report = dirname(statusFile);
+    const { benchmark_start: rung, campaign } = JSON.parse(await readFile(join(report, 'restored-checkpoint.json'), 'utf8'));
+    companion = campaign.dog;
+    let goal;
+    if (rung === 'find-dry-portal-site') {
+      await narrate('Objective', 'Find dry footing for a Nether portal beside the lava bank.');
+      const player = await action('observe');
+      const center = [player.position.x, player.position.y, player.position.z].map(Math.floor);
+      const terrain = await action('get_blocks', { center, size: [33, 13, 33], format: 'json' });
+      const site = findPortalCastingSite(terrain, player);
+      assert.ok(site, 'Could not find a dry portal site at the lava bank');
+      await stageNetherPortal(action, companion, site.path.at(-1));
+      goal = { position: site.origin };
+    } else {
+      await narrate('Objective', 'Cast an unlit Nether portal frame from the lava bank.');
+      const { frame } = await prepareNetherPortal(action, craft, undefined, { companionUuid: companion });
+      assert.ok(!frame.lit && !frame.missing.length, 'Expected a complete cast frame before lighting it');
+      goal = { position: frame.opening, axis: frame.axis };
+    }
+    await replaceFile(join(report, 'prepared-bank-goal.json'), JSON.stringify(goal));
   } else if (stage === 'prepared-nether-portal') {
     const restored = JSON.parse(await readFile(join(dirname(statusFile), 'restored-checkpoint.json'), 'utf8'));
     companion = (await readFile(join(dirname(statusFile), 'portal-companion'), 'utf8')).trim();
-    const cross = restored.benchmark_start === 'cross-nether-portal';
-    await narrate('Objective', cross ? 'Cross the lit portal with Mushroom.' : 'Light the prepared Nether portal.');
-    const prepared = await prepareNetherPortal(action, craft, undefined, { companionUuid: companion });
-    assert.equal(prepared.frame.lit, cross, 'Unexpected starting state of the portal');
-    if (cross) {
-      await action('set_reflexes', { autoDefend: false, chargeRanged: false });
-      await walk(prepared.frame.opening, 0.3);
-      await withCompanion(action, NETHER, companion);
+    if (restored.benchmark_start === 'return-with-blaze-rod') {
+      await narrate('Objective', 'Bring the blaze rod and Mushroom back to the Overworld.');
+      await netherRoundTrip(action, companion, hold, undefined, NETHER);
     } else {
-      await lightNetherPortal(action, hold, prepared);
+      const cross = restored.benchmark_start === 'cross-nether-portal';
+      await narrate('Objective', cross ? 'Cross the lit portal with Mushroom.' : 'Light the prepared Nether portal.');
+      const prepared = await prepareNetherPortal(action, craft, undefined, { companionUuid: companion });
+      assert.equal(prepared.frame.lit, cross, 'Unexpected starting state of the portal');
+      if (cross) {
+        await action('set_reflexes', { autoDefend: false, chargeRanged: false });
+        await walk(prepared.frame.opening, 0.3);
+        await withCompanion(action, NETHER, companion);
+      } else {
+        await lightNetherPortal(action, hold, prepared);
+      }
     }
   } else if (stage === 'prepared-craft') {
     const { item, count, table } = JSON.parse(await readFile(join(dirname(statusFile), 'prepared-recipe.json'), 'utf8'));

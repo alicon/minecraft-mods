@@ -16,6 +16,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -29,6 +30,28 @@ import net.minecraft.world.phys.Vec3;
 
 final class ExpeditionIronClientScenario {
 	private ExpeditionIronClientScenario() {
+	}
+
+	static void runPreparedGather(ClientGameTestContext context, TestServerContext server, UUID ownerId,
+			Path status, ExpeditionSaveRecovery recovery) throws IOException {
+		var start = recovery == null ? null : recovery.benchmarkStart();
+		if (start == null || !start.starterGatherRung()) {
+			throw new AssertionError("Gathering requires its closed prepared save");
+		}
+		awaitPreparedGoal(context, server, ownerId, status, recovery, 2200,
+				"Expedition native prepared gathering passed: " + start.id, (owner, dog) -> {
+			var inventory = owner.getInventory();
+			if (start != ExpeditionBenchmarkStart.WOOD) {
+				return inventory.countItem(Items.COBBLESTONE) >= 3
+						&& owner.getStats().getValue(Stats.BLOCK_MINED.get(Blocks.STONE)) >= 3;
+			}
+			int logs = 0;
+			for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+				var stack = inventory.getItem(slot);
+				if (stack.is(ItemTags.LOGS)) logs += stack.getCount();
+			}
+			return logs >= 3;
+		});
 	}
 
 	static void runPreparedField(ClientGameTestContext context, TestServerContext server, UUID ownerId,

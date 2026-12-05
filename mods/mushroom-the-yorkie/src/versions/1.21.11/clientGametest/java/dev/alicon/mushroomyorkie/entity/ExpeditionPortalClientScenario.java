@@ -44,7 +44,7 @@ final class ExpeditionPortalClientScenario {
 	static void runPreparedRung(ClientGameTestContext context, TestServerContext server, UUID ownerId,
 			Path status, ExpeditionSaveRecovery recovery) throws IOException {
 		var start = recovery == null ? null : recovery.benchmarkStart();
-		if (start == null || !start.portalRung()) {
+		if (start == null || !start.portalRung() && start != ExpeditionBenchmarkStart.NETHER_RETURN) {
 			throw new AssertionError("The Nether portal rung requires its closed prepared save");
 		}
 		boolean cross = start == ExpeditionBenchmarkStart.PORTAL_CROSS;
@@ -58,7 +58,9 @@ final class ExpeditionPortalClientScenario {
 				server.runOnServer(minecraft -> {
 					var owner = minecraft.getPlayerList().getPlayer(ownerId);
 					var level = owner.level();
-					boolean goal = cross ? level.dimension() == Level.NETHER
+					boolean goal = start == ExpeditionBenchmarkStart.NETHER_RETURN
+							? level.dimension() == Level.OVERWORLD && owner.getInventory().countItem(Items.BLAZE_ROD) == 1
+							: cross ? level.dimension() == Level.NETHER
 							: level.dimension() == Level.OVERWORLD
 								&& level.getBlockState(opening).is(Blocks.NETHER_PORTAL)
 								&& owner.getStats().getValue(Stats.ITEM_USED.get(Items.FLINT_AND_STEEL)) > 0;

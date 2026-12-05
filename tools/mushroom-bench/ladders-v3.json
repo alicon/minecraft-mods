@@ -48,9 +48,13 @@
         "iron"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-starter-gather",
+      "benchmark_start": "gather-wood",
+      "max_ticks": 2400,
+      "native_marker": "Expedition native prepared gathering passed: gather-wood"
     },
     {
       "id": "craft-wooden-pickaxe",
@@ -80,9 +84,13 @@
         "iron"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-starter-gather",
+      "benchmark_start": "mine-cobblestone",
+      "max_ticks": 2400,
+      "native_marker": "Expedition native prepared gathering passed: mine-cobblestone"
     },
     {
       "id": "craft-stone-pickaxe",
@@ -310,9 +318,13 @@
         "portal-site"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-portal-bank",
+      "benchmark_start": "find-dry-portal-site",
+      "max_ticks": 1800,
+      "native_marker": "Expedition native prepared lava bank passed: find-dry-portal-site"
     },
     {
       "id": "gather-portal-obsidian",
@@ -338,9 +350,13 @@
         "nether"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-portal-bank",
+      "benchmark_start": "cast-portal-frame",
+      "max_ticks": 25000,
+      "native_marker": "Expedition native prepared lava bank passed: cast-portal-frame"
     },
     {
       "id": "locate-nether-fortress",
@@ -380,9 +396,13 @@
         "nether-returned"
       ],
       "start": {
-        "kind": "unavailable",
+        "kind": "archive",
         "origin": "assisted"
-      }
+      },
+      "stage": "prepared-nether-portal",
+      "benchmark_start": "return-with-blaze-rod",
+      "max_ticks": 2200,
+      "native_marker": "Expedition native prepared Nether portal passed: return-with-blaze-rod"
     },
     {
       "id": "craft-blaze-powder",

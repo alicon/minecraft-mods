@@ -118,7 +118,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		try (var reopened = recovery.openCopy(builder)) {
 			reopened.getClientWorld().waitForChunksRender();
 			// Score a disposable reopen after fluids have had time to settle.
-			if (start == ExpeditionBenchmarkStart.NETHER_ENTRY) context.waitTicks(200);
+			if (start.dimension == Level.NETHER) context.waitTicks(200);
 			UUID ownerId = context.computeOnClient(client -> client.player.getUUID());
 			recovery.verifyAndWriteCheckpoint(context, reopened, ownerId, status);
 		}
@@ -145,8 +145,29 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		if (start == ExpeditionBenchmarkStart.IRON_SMELT) {
 			home.setBlockAndUpdate(camp.south(4).east(2), Blocks.FURNACE.defaultBlockState());
 		}
+		if (start.starterGatherRung()) {
+			var face = camp.relative(seedDirection(home.getSeed()), 3).south(2);
+			for (var pos : BlockPos.betweenClosed(face.offset(-1, -1, -1), face.offset(1, 3, 1))) {
+				home.setBlockAndUpdate(pos, (pos.getY() < camp.getY() ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+			}
+			if (start == ExpeditionBenchmarkStart.WOOD) {
+				for (int y = 0; y < 4; y++) home.setBlockAndUpdate(face.above(y), Blocks.OAK_LOG.defaultBlockState());
+				for (var leaves : BlockPos.betweenClosed(face.offset(-1, 3, -1), face.offset(1, 3, 1))) {
+					if (!leaves.equals(face.above(3))) home.setBlockAndUpdate(leaves, Blocks.OAK_LEAVES.defaultBlockState());
+				}
+			} else {
+				for (var stone : BlockPos.betweenClosed(face.north(), face.south().above())) {
+					home.setBlockAndUpdate(stone, Blocks.STONE.defaultBlockState());
+				}
+			}
+		}
 		var level = home;
 		var landing = camp.south(2);
+		if (start.portalBankRung()) {
+			landing = camp.above(35);
+			ExpeditionPortalCastingClientScenario.prepareOpenBankTerrain(home, landing);
+			home.setDayTime(200);
+		}
 		if (start.ironVeinRung()) {
 			landing = prepareExposedVein(home, camp, start, home.getSeed());
 		}
@@ -170,7 +191,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 			}
 			landing = camp;
 		}
-		if (start == ExpeditionBenchmarkStart.NETHER_ENTRY) {
+		if (start.dimension == Level.NETHER) {
 			level = Objects.requireNonNull(server.getLevel(Level.NETHER));
 			var entrance = camp.north(3);
 			var linkedColumn = new BlockPos(Math.floorDiv(entrance.getX(), 8), 72, Math.floorDiv(entrance.getZ(), 8));
@@ -274,6 +295,21 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 
 	private static void equip(ServerPlayer owner, ExpeditionBenchmarkStart start) {
 		var inventory = owner.getInventory();
+		if (start.portalBankRung()) {
+			for (int i = 0; i < 3; i++) inventory.add(new ItemStack(Items.COBBLESTONE, 64));
+			inventory.add(new ItemStack(Items.WATER_BUCKET));
+			inventory.add(new ItemStack(Items.STONE_PICKAXE));
+			inventory.add(new ItemStack(Items.FLINT_AND_STEEL));
+			inventory.add(new ItemStack(Items.COOKED_BEEF, 4));
+			inventory.add(new ItemStack(Items.WHITE_BED));
+			return;
+		}
+		if (start.starterGatherRung()) {
+			inventory.add(new ItemStack(start == ExpeditionBenchmarkStart.WOOD ? Items.WOODEN_AXE : Items.WOODEN_PICKAXE));
+			inventory.add(new ItemStack(Items.WHITE_BED));
+			inventory.add(new ItemStack(Items.COOKED_BEEF, 4));
+			return;
+		}
 		if (start.ironFieldRung()) {
 			inventory.add(start == ExpeditionBenchmarkStart.RETURN_IRON ? new ItemStack(Items.RAW_IRON, 3)
 					: new ItemStack(Items.BUCKET));
@@ -321,9 +357,10 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 				new ItemStack(Items.COOKED_BEEF, 24), new ItemStack(ModItems.FIELD_GUIDE), new ItemStack(ModItems.CAMP_MAT))) {
 			inventory.add(item);
 		}
-		if ("1".equals(System.getenv("MUSHROOM_BENCH_FIXTURE_PACK_BED"))) {
+		if (start == ExpeditionBenchmarkStart.NETHER_RETURN || "1".equals(System.getenv("MUSHROOM_BENCH_FIXTURE_PACK_BED"))) {
 			inventory.add(new ItemStack(Items.WHITE_BED));
 		}
+		if (start == ExpeditionBenchmarkStart.NETHER_RETURN) inventory.add(new ItemStack(Items.BLAZE_ROD));
 		if (start == ExpeditionBenchmarkStart.POST_BLAZE) {
 			inventory.add(new ItemStack(Items.BLAZE_POWDER, ExpeditionSurvivalVictory.STRONGHOLD_EYES));
 			inventory.add(new ItemStack(Items.ENDER_PEARL, 16));
@@ -334,7 +371,7 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 	}
 
 	private static BlockPos prepareExposedVein(ServerLevel level, BlockPos camp, ExpeditionBenchmarkStart start, long seed) {
-		Direction facing = (seed & 1) == 0 ? Direction.EAST : Direction.WEST;
+		Direction facing = seedDirection(seed);
 		var entrance = camp.north(5);
 		for (var pos : BlockPos.betweenClosed(entrance.offset(-5, -1, -2), entrance.offset(5, 3, 2))) {
 			level.setBlockAndUpdate(pos, (pos.getY() < entrance.getY() ? Blocks.STONE : Blocks.AIR).defaultBlockState());
@@ -345,6 +382,10 @@ public final class ExpeditionBenchmarkFixtureClientGameTest implements FabricCli
 		}
 		return start == ExpeditionBenchmarkStart.FIND_IRON ? entrance.relative(facing.getOpposite(), 3)
 				: entrance.relative(facing);
+	}
+
+	private static Direction seedDirection(long seed) {
+		return (seed & 1) == 0 ? Direction.EAST : Direction.WEST;
 	}
 
 	private static JsonObject manifest(long seed, ExpeditionBenchmarkStart start, ServerPlayer owner,

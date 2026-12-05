@@ -45,7 +45,8 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 				&& !"end-return".equals(stage) && !"reunion".equals(stage) && !"prepared-smelt".equals(stage)
 				&& !"prepared-craft".equals(stage) && !"prepared-nether-portal".equals(stage)
 				&& !"prepared-iron-vein".equals(stage) && !"prepared-iron-field".equals(stage)
-				&& !"prepared-adoption".equals(stage)) {
+				&& !"prepared-adoption".equals(stage) && !"prepared-starter-gather".equals(stage)
+				&& !"prepared-portal-bank".equals(stage)) {
 			throw new AssertionError("The selected stage does not accept an archived save");
 		}
 		try {
@@ -278,7 +279,8 @@ record ExpeditionSaveRecovery(Path source, long seed, UUID owner, UUID dog, Json
 						|| level.getGameTime() < campaign.get("gameTime").getAsLong()
 						|| !(level.getEntity(dog) instanceof MushroomYorkieEntity mushroom)
 						|| !mushroom.isAlive() || !mushroom.isTame() || !mushroom.isOwnedBy(player)
-						|| "portal-site".equals(phase) && (benchmarkStart == null || !benchmarkStart.portalRung())
+						|| "portal-site".equals(phase) && (benchmarkStart == null
+								|| !benchmarkStart.portalRung() && !benchmarkStart.portalBankRung())
 								&& !ExpeditionCampaignCheckpoint.readyAtPortalSite(player, mushroom, campaign)
 						|| "nether".equals(phase) && !ExpeditionCampaignCheckpoint.readyForNether(player, mushroom)
 						|| !ExpeditionCampaignCheckpoint.inventory(player).equals(inventory)) {
