@@ -7,7 +7,7 @@ from kb import SCENARIO_CATALOG
 
 
 PLATFORM = 'Mac · Java'
-KIT_IDS = frozenset(('explorer', 'deep-miner', 'adventurer', 'random-loot', 'pyro'))
+KIT_IDS = frozenset(('explorer', 'deep-miner', 'adventurer', 'random-loot', 'pyro', 'diver-shell', 'diver-respiration'))
 NATIVE_PROOF = {
     'feeding': 'Expedition native feeding passed:',
     'portal': 'Expedition Nether round trip passed:',
@@ -15,6 +15,7 @@ NATIVE_PROOF = {
     'defense': 'Expedition companion defense passed:',
     'field-sleep': 'Expedition native field sleep passed:',
     'camp-return': 'Expedition native camp return and reserve passed:',
+    'deep-dive': 'Expedition native deep dive passed:',
     'forest-fire': 'Expedition native forest fire escape passed:',
     'cave-expedition': 'Expedition native cave round trip passed:',
     'strip-mining': 'Expedition native strip mining passed:',
@@ -91,6 +92,8 @@ class CreativeRotation:
         kit = self.kit_conditions(scenario, kit_cycle)
         environment = {'MUSHROOM_EXPEDITION_LIVE_VIEW': '1', **kit}
         origin = 'natural' if scenario in self.natural_groups and not kit else 'assisted'
+        if stage == 'deep-dive':
+            environment['MUSHROOM_EXPEDITION_DIVE_PROFILE'] = self.variants[scenario]
         if stage == 'forest-fire':
             environment['MUSHROOM_EXPEDITION_FIRE_PATTERN'] = self.variants[scenario]
         if stage == 'cave-expedition':
@@ -100,7 +103,7 @@ class CreativeRotation:
         if preset:
             environment['MUSHROOM_EXPEDITION_CREATIVE_START'] = preset
         return {
-            'id': scenario or stage, 'stage': stage, 'start': {'origin': origin}, 'max_ticks': {'stone': 38000, 'cave-expedition': 24000, 'forest-fire': 2800}.get(stage, 12000),
+            'id': scenario or stage, 'stage': stage, 'start': {'origin': origin}, 'max_ticks': {'stone': 38000, 'cave-expedition': 24000, 'forest-fire': 2800, 'deep-dive': 4800}.get(stage, 12000),
             'environment': environment,
             **({'rung': self.rungs[scenario]} if scenario in self.rungs else {}),
             'pass': {'status': 'finished', 'native_markers': [proof],

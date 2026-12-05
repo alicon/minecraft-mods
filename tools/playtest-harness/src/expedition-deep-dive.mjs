@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
+import { breakVisible, hold, swimToDryGround } from './expedition-home.mjs';
+
+const WATER_BREATHING = 'minecraft:potion';
+
+async function blockAt(action, pos) {
+  return (await action('get_blocks', { center: pos, size: [1, 1, 1], format: 'json' }))?.cells?.[0]?.b;
+}
+
+function towards([x, y, z], player) {
+  const dx = x + 0.5 - player.position.x;
+  const dz = z + 0.5 - player.position.z;
+  return { dx, dz, dy: y - player.position.y, yaw: Math.atan2(-dx, dz) * 180 / Math.PI };
+}
+
+async function swimPulse(action, target, player, horizontalOnly = false) {
+  const { dx, dy, dz, yaw } = towards(target, player);
+  const horizontal = Math.hypot(dx, dz);
+  if (horizontal < 0.55) {
+    if (horizontalOnly || Math.abs(dy) <= 0.8) return;
+    await action('move', { [dy > 0 ? 'jump' : 'sneak']: true, ticks: Math.abs(dy) > 3 ? 16 : 7 });
+    return;
+  }
+  const pitch = horizontalOnly || !player.inWater ? 0
+    : Math.max(-78, Math.min(78, -Math.atan2(dy, horizontal) * 180 / Math.PI));
+  await action('look', { yaw, pitch });
+  await action('move', { yaw, forward: true, sprint: player.inWater && horizontal > 1.2,
+    jump: player.inWater && dy > 2 && horizontalOnly === false, ticks: horizontal > 3 ? 18 : 8 });
+}
+
+export async function runDeepDive(action, report, narrate, mark) {
+  const config = JSON.parse(await readFile(join(report, 'deep-dive-fixture.json'), 'utf8'));
+  const { profile, surface_y: surface, floor_y: floor, deck, entry, chest, prismarine, up, down, probes } = config;
+  const liveFile = join(report, 'deep-dive-live.json');
+  let lastHud;
+  let potionUsed = false;
+
+  async function observe() {
+    const player = await action('observe');
+    assert.ok(player?.inWorld && !player.dead, 'The diver is no longer in the disposable world');
+    const sample = await readFile(liveFile, 'utf8').then(JSON.parse).catch(error => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    const bubbles = Math.max(0, Math.min(10, Math.ceil(10 * player.air / (sample?.max_air ?? 300))));
+    const goal = [`DIVE Y=${Math.floor(player.position.y)}`, `air ${bubbles}/10`,
+      sample?.door_pocket && 'door pocket refilled air', sample?.dog_state].filter(Boolean).join(' · ');
+    if (goal !== lastHud) {
+      lastHud = goal;
+      await narrate('Objective', goal);
+    }
+    return player;
+  }
+
+  async function breathe() {
+    if (potionUsed) return false;
+    potionUsed = true;
+    await hold(action, WATER_BREATHING);
+    await action('look', { pitch: -55 });
+    const drunk = await action('use_item', { ticks: 36 });
+    if (drunk?.completed) await narrate('Decision', 'Drink Water Breathing for the underwater work.');
+    return drunk?.completed === true;
+  }
+
+  async function reach(target, { horizontalOnly = false, minimumAir = 80, pulses = 38 } = {}) {
+    for (let tries = 0; tries < pulses; tries++) {
+      const player = await observe();
+      const { dx, dy, dz } = towards(target, player);
+      if (Math.hypot(dx, dz) <= 0.8 && (horizontalOnly || Math.abs(dy) <= 1.15)) return true;
+      if (player.inWater && player.air <= minimumAir && !await breathe() && player.air <= 45) return false;
+      await swimPulse(action, target, player, horizontalOnly);
+    }
+    return false;
+  }
+
+  async function tryProbe(probe) {
+    await hold(action, probe.item);
+    const result = await action('interact_block', { pos: probe.support, face: probe.face });
+    if (result?.screenOpened) await action('stop', { closeScreen: true });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (await blockAt(action, probe.target) === probe.item) return true;
+      await setTimeout(125);
+    }
+    return false;
+  }
+
+  async function lootWreck() {
+    const opened = await action('interact_block', { pos: chest });
+    if (opened?.screenOpened !== 'ContainerScreen') return false;
+    try {
+      const menu = await action('get_container');
+      for (const slot of menu?.slots.filter(stack => stack.section === 'container' && stack.count > 0) ?? []) {
+        await action('click_slot', { slot: slot.slot, action: 'shift' });
+      }
+      return (await action('get_inventory'))?.slots.some(stack => stack.id === 'minecraft:nautilus_shell');
+    } finally {
+      await action('stop', { closeScreen: true });
+    }
+  }
+
+  async function ascend() {
+    if (profile === 'currents') {
+      await reach([up[0], floor + 2, up[2]], { horizontalOnly: true, pulses: 14 });
+    }
+    const player = await observe();
+    if (player.inWater && player.air <= 100) await breathe();
+    if (!await swimToDryGround(action, player, false, deck)) return false;
+    const dry = await observe();
+    return dry.onGround && !dry.inWater;
+  }
+
+  const work = [chest[0] + 1, floor + 1, chest[2]];
+  const door = probes[0];
+  let entered = false;
+  let earned = false;
+  try {
+    await narrate('Objective', 'DIVE · enter from the pier and check where Mushroom goes');
+    const descent = profile === 'currents' ? [down[0], floor + 4, down[2]] : work;
+    entered = await reach(profile === 'currents' ? [down[0], surface - 1, down[2]] : entry,
+      { horizontalOnly: profile !== 'currents', pulses: 18 });
+    const submerged = await observe();
+    entered ||= submerged.inWater;
+    if (!entered) throw new Error('Could not enter the native dive lane');
+    assert.ok(await reach(descent), 'Could not safely reach the ocean floor');
+    assert.ok(await reach(work), 'Could not line up with the wreck and ruin');
+    if (profile === 'wreck') {
+      assert.ok(await tryProbe(door), 'The Java door did not place underwater');
+      // Open the door so the diver can swim into the air cells.
+      await action('interact_block', { pos: door.target });
+      for (let sample = 0; sample < 25 && (await observe()).air > 265; sample++) await setTimeout(300);
+      await reach(door.target, { minimumAir: 50, pulses: 14 });
+      await setTimeout(650);
+      await observe();
+      // Finish the remaining trials with breathing time to spare. Native
+      // scoring checks the resulting fluid state for each actual placement.
+      await breathe();
+      await reach(work, { pulses: 14 });
+      for (const probe of probes.slice(1)) await tryProbe(probe);
+    } else {
+      await breathe();
+    }
+    await mark('deep-dive-screenshot');
+    if (profile === 'ruin') {
+      const workNearOre = [prismarine[0] + 1, floor + 1, prismarine[2]];
+      assert.ok(await reach(workNearOre, { pulses: 18 }), 'Could not approach prismarine on the safe side of the ruins');
+      await breakVisible(action, prismarine);
+      await reach(prismarine, { pulses: 12 });
+      await setTimeout(400);
+      earned = (await action('get_inventory'))?.slots.some(stack => stack.id === 'minecraft:prismarine');
+    } else {
+      earned = await lootWreck();
+    }
+  } finally {
+    const player = await observe();
+    if (entered || player.inWater) {
+      await narrate('Decision', 'Return to air and regroup on the pier.');
+      assert.ok(await ascend(), 'The diver could not get back to a dry pier');
+    }
+  }
+  assert.ok(earned, 'The dive ended before the underwater objective was collected');
+}

@@ -19,13 +19,15 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.alchemy.Potions;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 
 /** Supplies only disposable creative-suite Survival starts. */
 record ExpeditionCreativeKit(String id, String scenario, long roll, Path report) {
-	private static final Set<String> PICKED_KITS = Set.of("explorer", "deep-miner", "adventurer", "random-loot", "pyro");
+	private static final Set<String> PICKED_KITS = Set.of("explorer", "deep-miner", "adventurer", "random-loot", "pyro", "diver-shell", "diver-respiration");
 
 	static ExpeditionCreativeKit read(String stage, Path report, boolean restoredOrLive) {
 		String id = System.getenv("MUSHROOM_EXPEDITION_KIT_ID");
@@ -34,7 +36,8 @@ record ExpeditionCreativeKit(String id, String scenario, long roll, Path report)
 		if (restoredOrLive || !PICKED_KITS.contains(id) || scenario == null
 				|| !scenario.matches("(?:creative|strip-mining)-[a-z0-9-]{1,55}")
 				|| "pyro".equals(id) != "forest-fire".equals(stage)
-				|| !Set.of("stone", "cave-expedition", "strip-mining", "path-handoff", "forest-fire").contains(stage)) {
+				|| id.startsWith("diver-") != "deep-dive".equals(stage)
+				|| !Set.of("stone", "cave-expedition", "strip-mining", "path-handoff", "forest-fire", "deep-dive").contains(stage)) {
 			throw new IllegalArgumentException("A starter kit requires a fresh assisted creative scenario");
 		}
 		return new ExpeditionCreativeKit(id, scenario, Long.parseLong(System.getenv("MUSHROOM_EXPEDITION_KIT_ROLL")), report);
@@ -64,6 +67,11 @@ record ExpeditionCreativeKit(String id, String scenario, long roll, Path report)
 			for (ItemStack item : loadout) {
 				if (!owner.getInventory().add(item.copy())) throw new IllegalStateException("Creative kit did not fit");
 			}
+			if (id != null && id.startsWith("diver-")) {
+				var helmet = diveHelmet(owner);
+				owner.setItemSlot(EquipmentSlot.HEAD, helmet);
+				receipt.add("head_equipment", itemReceipt(helmet));
+			}
 			if ("deep-miner".equals(id)) {
 				owner.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
 				owner.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
@@ -77,20 +85,7 @@ record ExpeditionCreativeKit(String id, String scenario, long roll, Path report)
 			}
 		}
 		var items = new JsonArray();
-		for (ItemStack stack : loadout) {
-			var item = new JsonObject();
-			item.addProperty("id", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
-			item.addProperty("count", stack.getCount());
-			if (!stack.getEnchantments().isEmpty()) {
-				var enchantments = new JsonObject();
-				for (var entry : stack.getEnchantments().entrySet()) {
-					var key = entry.getKey().unwrapKey().orElseThrow();
-					enchantments.addProperty(key.identifier().toString(), entry.getIntValue());
-				}
-				item.add("enchantments", enchantments);
-			}
-			items.add(item);
-		}
+		for (ItemStack stack : loadout) items.add(itemReceipt(stack));
 		receipt.add("items", items);
 		try {
 			Files.writeString(report.resolve("creative-kit.json"), receipt.toString());
@@ -107,8 +102,40 @@ record ExpeditionCreativeKit(String id, String scenario, long roll, Path report)
 				new ItemStack(Items.IRON_AXE), new ItemStack(Items.COOKED_BEEF, 12));
 	}
 
+	private static JsonObject itemReceipt(ItemStack stack) {
+		var item = new JsonObject();
+		item.addProperty("id", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+		item.addProperty("count", stack.getCount());
+		if (!stack.getEnchantments().isEmpty()) {
+			var enchantments = new JsonObject();
+			for (var entry : stack.getEnchantments().entrySet()) {
+				var key = entry.getKey().unwrapKey().orElseThrow();
+				enchantments.addProperty(key.identifier().toString(), entry.getIntValue());
+			}
+			item.add("enchantments", enchantments);
+		}
+		return item;
+	}
+
+	private ItemStack diveHelmet(ServerPlayer owner) {
+		if ("diver-shell".equals(id)) return new ItemStack(Items.TURTLE_HELMET);
+		var helmet = new ItemStack(Items.IRON_HELMET);
+		helmet.enchant(owner.level().registryAccess().lookupOrThrow(Registries.ENCHANTMENT)
+				.getOrThrow(Enchantments.RESPIRATION), 3);
+		return helmet;
+	}
+
+	static List<ItemStack> divingGear() {
+		return List.of(new ItemStack(Items.OAK_DOOR, 4), new ItemStack(Items.OAK_SIGN, 2),
+				new ItemStack(Items.OAK_FENCE_GATE, 2), new ItemStack(Items.OAK_TRAPDOOR, 2), new ItemStack(Items.LADDER, 4),
+				PotionContents.createItemStack(Items.POTION, Potions.WATER_BREATHING),
+				new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.COOKED_COD, 16),
+				new ItemStack(Items.SEA_LANTERN, 8), new ItemStack(Items.KELP, 4));
+	}
+
 	private List<ItemStack> loadout(ServerPlayer owner) {
 		if ("pyro".equals(id)) return pyroGear();
+		if (id.startsWith("diver-")) return divingGear();
 		// Every kit brings enough food, spare footing, and tools to attempt the
 		// selected skill. The specialist gear and loot vary above that floor.
 		var items = new ArrayList<>(List.of(
