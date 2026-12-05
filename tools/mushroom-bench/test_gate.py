@@ -329,13 +329,68 @@ class GateTests(unittest.TestCase):
             root = Path(temp)
             path = root / 'bench/gates' / f'{candidate}.json'
             with patch('bench.production_pin', return_value=base), \
-                    patch('bench.git', return_value='tools/playtest-harness/controller.mjs'), \
+                    patch('bench.git', return_value='tools/playtest-harness/src/expedition-end-entry.mjs'), \
                     patch('bench.cached_gate_results', side_effect=results):
                 self.assertEqual(evaluate_gate(args, root, {name: definition}, candidate, base, path), 1)
             receipt = read_json(path)['hosts']['mac']
             self.assertEqual(receipt['regressions'], [name])
             self.assertIn('S6-end-entry (regression guard)', rendered.getvalue())
             self.assertEqual(receipt['segments'][name]['regression_guard']['standing_cadence'], 3)
+
+    def test_unrelated_gate_only_collects_the_open_segment(self):
+        guard, target = 'S6-end-entry', 'S4-blaze'
+        definitions = {row['id']: row for row in read_json(DEFINITIONS) if row['id'] in (guard, target)}
+        arms = cohort(0, 8)
+        base, candidate = [arm['revision'] for arm in arms]
+        args = Namespace(claims=[target], host='mac', tick_rate=20, issue=None,
+                         override=None, change_kind='fix')
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
+            root = Path(temp)
+            path = root / 'bench/gates' / f'{candidate}.json'
+            with patch('bench.production_pin', return_value=base), \
+                    patch('bench.git', side_effect=['tools/playtest-harness/src/expedition-craft.mjs', '']), \
+                    patch('bench.cached_gate_results', side_effect=[(arm, []) for arm in arms]) as cached, \
+                    patch('bench.run') as native:
+                self.assertEqual(evaluate_gate(args, root, definitions, candidate, base, path), 0)
+            native.assert_not_called()
+            self.assertEqual([call.args[4] for call in cached.call_args_list], [[target], [target]])
+            receipt = read_json(path)['hosts']['mac']
+            self.assertEqual(receipt['measured_scope'], [target])
+            self.assertEqual(receipt['end_entry_regression']['decision'], 'skip')
+
+    def test_gate_uses_scored_history_to_fade_an_unchanged_ordinary_stage(self):
+        from information_value import reserve, samples
+
+        quiet, target = 'S3-portal', 'S4-blaze'
+        definitions = {row['id']: row for row in read_json(DEFINITIONS) if row['id'] in (quiet, target)}
+        arms = cohort(0, 8)
+        base, candidate = [arm['revision'] for arm in arms]
+        args = Namespace(claims=[target], host='mac', tick_rate=20, issue=None,
+                         override=None, change_kind='fix')
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
+            root = Path(temp)
+            path = root / 'bench/gates' / f'{candidate}.json'
+            with samples(root, write=True) as db:
+                for index in range(15):
+                    inputs = {'mod_build': 'mod', 'harness': 'bot', 'minecraft': '1.21.11',
+                              'scenario': quiet, 'fixture': f'fixture-{index}', 'platform': 'mac',
+                              'lane': 'Mac · Java'}
+                    run = f'scored-{index}'
+                    reserve(db, run, inputs, 'gate', 1764986400 + index, purpose='old control', budget=15,
+                            world='{"revision":"' + base + '","tick_rate":20}')
+                    db.execute('UPDATE qa_sample SET outcome=? WHERE run_id=?', ('fail', run))
+            with patch('bench.production_pin', return_value=base), \
+                    patch('bench.java_build', return_value=('mod', 'bot', '1.21.11')), \
+                    patch('bench.git', return_value='tools/playtest-harness/src/test-helper.mjs'), \
+                    patch('bench.changed_lines', return_value=0), \
+                    patch('java_priority.changed_lines', return_value=0), \
+                    patch('bench.cached_gate_results', side_effect=[(arm, []) for arm in arms]) as cached:
+                self.assertEqual(evaluate_gate(args, root, definitions, candidate, base, path), 0)
+            self.assertEqual([call.args[4] for call in cached.call_args_list], [[target], [target]])
+            weight = read_json(path)['hosts']['mac']['information_selection']
+            self.assertEqual(weight['omitted'], [quiet])
+            self.assertEqual(weight['mandatory'], [target])
+            self.assertTrue(weight['weights'][quiet]['faded'])
 
     def test_legacy_adapter_is_used_only_for_assisted_starts_on_both_arms(self):
         base, candidate, adapted_base, adapted_candidate = (char * 40 for char in 'abcd')

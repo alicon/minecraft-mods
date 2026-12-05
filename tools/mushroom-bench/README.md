@@ -170,12 +170,32 @@ after a restart. To drain the backlog, create `stop-standing` in the state
 directory. Remove it before resuming. Use a new state directory for a changed
 roster.
 
-Set `reduce_regression_guards` to `true` at the top of a new standing plan
-to schedule qualified guards less frequently. At 20 TPS on Mac, End entry
-runs each frozen start once per three full rotations of the ordinary
-segments. Both reference cohorts passed 10 of 10 trials. The qualification
-applies to the exact S6 definition and platform. Promotion gates still
-measure the full matched roster and label the guard in the verdict table.
+End entry (S6) passed both reference cohorts 10/10. Standing plans with
+information-value scheduling can use S6 for a spot check at most once
+per week per Java lane. Recent tracked gate samples also reset that
+clock. Eligible creative and unsettled trials have priority.
+
+The Java dispatcher ranks each fixture from its scored history. It uses
+the mean of a Beta(1,1) prior updated with pass and fail evidence weighted
+by `exp(-relevant changed lines / 100)`. Priority is `p(1-p)` plus up to
+0.20 for churn and 0.015 for a week of logarithmic staleness, with a 0.13
+floor. Dedicated source paths affect their own stages. Shared or unknown
+runtime paths count across stages. Unscored attempts and other platforms
+contribute no gameplay evidence.
+
+At the floor, repeated passes become weekly spot checks. Repeated failures
+wait for a relevant change or a gate claim. Gates keep related changes and
+all explicit claims in their paired scope, rank stages and public starts by
+weight, and record their omitted stages and pinned fixture order. Weekly
+memo scores summarize the fixture evidence by stage and platform.
+
+Promotion gates include matched S6 trials when the exact candidate
+changes the End-entry fixture, stronghold or eye route, portal handling,
+or related code in shared sources. Changes to the S6 definition and
+claims about End entry or S5 eyes also trigger the guard. The gate
+receipt records its decision. Automatic post-promotion baselines refresh
+the active stages and mark S6 as a guard in the scoreboard. Explicit full
+baselines and diagnostic commands retain access to the original S6 starts.
 
 ## Freeze archived starts
 
